@@ -74,6 +74,20 @@ public data ProviderPlanRowRecord [copy] {
     binding: ProviderBindingRecord;
 }
 
+public data ProviderPlanHeader [copy] {
+    name: ShortText;
+    provider_type: ShortText;
+    provider_application: ShortText;
+    provider_type_package_identity: OptionalDigest32;
+    has_provider_declaration: bool;
+    provider_declaration: ShortText;
+    target: ShortText;
+    trait_name: ShortText;
+    trait_package_identity: OptionalDigest32;
+    schema_digest: [u8; 32];
+    origin_package_identity: OptionalDigest32;
+}
+
 public data ProviderPlanRecord {
     name: ShortText;
     provider_type: ShortText;
@@ -636,28 +650,45 @@ machine sort_row_indices(
     }
 }
 
-// Mirrors `ProviderPlan::identity_digest` (`omega.provider-plan.blake3.v8\0` + canonical row order).
-public machine provider_plan_identity_digest(
-    plan: @ProviderPlanRecord,
-    enc: @mutable |dde|::DomainDigestEncoder
-) -> [u8; 32] {
-    |ss|::provider_plan_encoder_init(enc);
-    encode_short_text(enc, @plan.name);
-    encode_short_text(enc, @plan.provider_type);
-    encode_short_text(enc, @plan.provider_application);
-    encode_optional_package_identity(enc, @plan.provider_type_package_identity);
-    encode_short_text(enc, @plan.target);
-    |dde|::dde_raw(enc, @plan.schema_digest[..]);
+machine plan_header_from_record(
+    plan: @ProviderPlanRecord
+) -> ProviderPlanHeader {
+    ProviderPlanHeader {
+        name: plan.name,
+        provider_type: plan.provider_type,
+        provider_application: plan.provider_application,
+        provider_type_package_identity: plan.provider_type_package_identity,
+        has_provider_declaration: plan.has_provider_declaration,
+        provider_declaration: plan.provider_declaration,
+        target: plan.target,
+        trait_name: plan.trait_name,
+        trait_package_identity: plan.trait_package_identity,
+        schema_digest: plan.schema_digest,
+        origin_package_identity: plan.origin_package_identity
+    }
+}
 
-    let n: u64 = match plan.row_count <= MAX_PLAN_ROWS {
-        true -> plan.row_count,
-        _ -> MAX_PLAN_ROWS
-    };
-    mutable order: [u64; 16];
-    sort_row_indices(@plan.rows[..], n, @mutable order[..]);
-    |dde|::dde_len(enc, n);
-    encode_rows(@plan.rows[..], @order[..], n, 0u64, enc);
-    encode_optional_package_identity(enc, @plan.origin_package_identity);
+// Unbounded slice-based `ProviderPlan::identity_digest` (`omega.provider-plan.blake3.v8\0` + canonical row order).
+public machine provider_plan_identity_digest_slice(
+    header: @ProviderPlanHeader,
+    rows: @[ProviderPlanRowRecord],
+    order_scratch: @mutable [u64],
+    enc: @mutable |dde|::DomainDigestEncoder
+) -> [u8; 32]
+    requires rows.length <= order_scratch.length
+{
+    |ss|::provider_plan_encoder_init(enc);
+    encode_short_text(enc, @header.name);
+    encode_short_text(enc, @header.provider_type);
+    encode_short_text(enc, @header.provider_application);
+    encode_optional_package_identity(enc, @header.provider_type_package_identity);
+    encode_short_text(enc, @header.target);
+    |dde|::dde_raw(enc, @header.schema_digest[..]);
+
+    sort_row_indices(rows, rows.length, order_scratch);
+    |dde|::dde_len(enc, rows.length);
+    encode_rows(rows, @order_scratch[..], rows.length, 0u64, enc);
+    encode_optional_package_identity(enc, @header.origin_package_identity);
     |dde|::dde_finish(enc)
 
     machine encode_lifetimes(
@@ -726,6 +757,20 @@ public machine provider_plan_identity_digest(
     }
 }
 
+// Mirrors `ProviderPlan::identity_digest` (`omega.provider-plan.blake3.v8\0` + canonical row order).
+public machine provider_plan_identity_digest(
+    plan: @ProviderPlanRecord,
+    enc: @mutable |dde|::DomainDigestEncoder
+) -> [u8; 32] {
+    let header: ProviderPlanHeader = plan_header_from_record(plan);
+    let n: u64 = match plan.row_count <= MAX_PLAN_ROWS {
+        true -> plan.row_count,
+        _ -> MAX_PLAN_ROWS
+    };
+    mutable order: [u64; 16];
+    provider_plan_identity_digest_slice(@header, @plan.rows[0u64..n], @mutable order[..], enc)
+}
+
 machine fnv_short_text(
     hash: @mutable |fnv|::Fnv1a,
     t: @ShortText
@@ -786,35 +831,33 @@ machine fnv_package_identity(
     };
 }
 
-// Mirrors `ProviderPlan::compute_report_fingerprint`: streaming FNV-1a over
-// plan header, package identities, order-independent sorted rows, and schema digest.
-public machine provider_plan_report_fingerprint(
-    plan: @ProviderPlanRecord
-) -> u64 {
+// Unbounded slice-based `ProviderPlan::compute_report_fingerprint`.
+public machine provider_plan_report_fingerprint_slice(
+    header: @ProviderPlanHeader,
+    rows: @[ProviderPlanRowRecord],
+    order_scratch: @mutable [u64]
+) -> u64
+    requires rows.length <= order_scratch.length
+{
     let lbl_ptp: [u8; 21] = "provider-type-package";
     let lbl_sp: [u8; 14] = "schema-package";
     let lbl_pkg: [u8; 7] = "package";
     let lbl_cap: [u8; 23] = "checked-adapter-package";
     mutable hash: |fnv|::Fnv1a = |fnv|::fnv1a_new();
-    fnv_short_text(@mutable hash, @plan.name);
+    fnv_short_text(@mutable hash, @header.name);
     |fnv|::fnv1a_byte(@mutable hash, 10u8);
-    fnv_short_text(@mutable hash, @plan.provider_type);
+    fnv_short_text(@mutable hash, @header.provider_type);
     |fnv|::fnv1a_byte(@mutable hash, 10u8);
-    fnv_short_text(@mutable hash, @plan.target);
+    fnv_short_text(@mutable hash, @header.target);
     |fnv|::fnv1a_byte(@mutable hash, 10u8);
-    fnv_short_text(@mutable hash, @plan.trait_name);
-    fnv_package_identity(@mutable hash, @lbl_ptp[..], @plan.provider_type_package_identity);
-    fnv_package_identity(@mutable hash, @lbl_sp[..], @plan.trait_package_identity);
-    fnv_package_identity(@mutable hash, @lbl_pkg[..], @plan.origin_package_identity);
+    fnv_short_text(@mutable hash, @header.trait_name);
+    fnv_package_identity(@mutable hash, @lbl_ptp[..], @header.provider_type_package_identity);
+    fnv_package_identity(@mutable hash, @lbl_sp[..], @header.trait_package_identity);
+    fnv_package_identity(@mutable hash, @lbl_pkg[..], @header.origin_package_identity);
 
-    let n: u64 = match plan.row_count <= MAX_PLAN_ROWS {
-        true -> plan.row_count,
-        _ -> MAX_PLAN_ROWS
-    };
-    mutable order: [u64; 16];
-    sort_row_indices(@plan.rows[..], n, @mutable order[..]);
-    hash_rows(@plan.rows[..], @order[..], n, 0u64, @lbl_cap[..], @mutable hash);
-    |fnv|::fnv1a_bytes(@mutable hash, @plan.schema_digest[..]);
+    sort_row_indices(rows, rows.length, order_scratch);
+    hash_rows(rows, @order_scratch[..], rows.length, 0u64, @lbl_cap[..], @mutable hash);
+    |fnv|::fnv1a_bytes(@mutable hash, @header.schema_digest[..]);
     |fnv|::fnv1a_finish(hash)
 
     machine hash_lifetimes(
@@ -912,6 +955,20 @@ public machine provider_plan_report_fingerprint(
     }
 }
 
+// Mirrors `ProviderPlan::compute_report_fingerprint`: streaming FNV-1a over
+// plan header, package identities, order-independent sorted rows, and schema digest.
+public machine provider_plan_report_fingerprint(
+    plan: @ProviderPlanRecord
+) -> u64 {
+    let header: ProviderPlanHeader = plan_header_from_record(plan);
+    let n: u64 = match plan.row_count <= MAX_PLAN_ROWS {
+        true -> plan.row_count,
+        _ -> MAX_PLAN_ROWS
+    };
+    mutable order: [u64; 16];
+    provider_plan_report_fingerprint_slice(@header, @plan.rows[0u64..n], @mutable order[..])
+}
+
 // Verify a single provider binding record's lengths and discriminants before encoding.
 public machine provider_binding_record_is_well_formed(
     b: @ProviderBindingRecord
@@ -942,38 +999,90 @@ public machine encode_provider_binding_full_checked(
     }
 }
 
-// Verify every bounded length and binding discriminant in `plan` so
-// cryptographic digests never silently truncate oversized preimages.
-public machine provider_plan_record_is_well_formed(
-    plan: @ProviderPlanRecord
+// Verify every bounded length and binding discriminant across header + arbitrary row slice.
+public machine provider_plan_header_and_rows_are_well_formed(
+    header: @ProviderPlanHeader,
+    rows: @[ProviderPlanRowRecord]
 ) -> bool {
-    let hdr_ok: bool = plan.name.len <= MAX_SHORT_TEXT && plan.provider_type.len <= MAX_SHORT_TEXT && plan.provider_application.len <= MAX_SHORT_TEXT
-        && (!plan.has_provider_declaration || plan.provider_declaration.len <= MAX_SHORT_TEXT) && plan.target.len <= MAX_SHORT_TEXT && plan.trait_name.len <= MAX_SHORT_TEXT
-        && plan.row_count <= MAX_PLAN_ROWS;
+    let hdr_ok: bool = header.name.len <= MAX_SHORT_TEXT && header.provider_type.len <= MAX_SHORT_TEXT && header.provider_application.len <= MAX_SHORT_TEXT
+        && (!header.has_provider_declaration || header.provider_declaration.len <= MAX_SHORT_TEXT) && header.target.len <= MAX_SHORT_TEXT && header.trait_name.len <= MAX_SHORT_TEXT;
     transition hdr_ok {
-        true -> check_rows(@plan.rows[..], plan.row_count, 0u64),
+        true -> check_rows(rows, 0u64),
         _ -> false
     }
 
     machine check_rows(
         rows: @[ProviderPlanRowRecord],
-        n: u64,
         i: u64
     ) -> bool
-        requires n <= rows.length && i <= n
-        terminates by n - i
+        requires i <= rows.length
+        terminates by rows.length - i
     {
-        transition i < n {
+        transition i < rows.length {
             true -> {
                 let r: ProviderPlanRowRecord = rows[i];
                 let row_ok: bool = r.method.len <= MAX_SHORT_TEXT && r.requirement_identity.len <= MAX_SHORT_TEXT && r.declared_requirement_identity.len <= MAX_SHORT_TEXT
                     && r.lifetime_partition_len <= MAX_LIFETIME_PARTS && provider_binding_record_is_well_formed(@r.binding);
                 transition row_ok {
-                    true -> check_rows(rows, n, i + 1u64),
+                    true -> check_rows(rows, i + 1u64),
                     _ -> false
                 }
             },
             _ -> true
+        }
+    }
+}
+
+// Verify every bounded length and binding discriminant in `plan` so
+// cryptographic digests never silently truncate oversized preimages.
+public machine provider_plan_record_is_well_formed(
+    plan: @ProviderPlanRecord
+) -> bool {
+    transition plan.row_count <= MAX_PLAN_ROWS {
+        true -> {
+            let header: ProviderPlanHeader = plan_header_from_record(plan);
+            provider_plan_header_and_rows_are_well_formed(@header, @plan.rows[0u64..plan.row_count])
+        },
+        _ -> false
+    }
+}
+
+// Fail-closed unbounded BLAKE3 identity digest over caller-owned rows and scratch order slice.
+public machine provider_plan_identity_digest_slice_checked(
+    header: @ProviderPlanHeader,
+    rows: @[ProviderPlanRowRecord],
+    order_scratch: @mutable [u64],
+    enc: @mutable |dde|::DomainDigestEncoder,
+    out: @mutable [u8; 32]
+) -> bool {
+    transition rows.length <= order_scratch.length && provider_plan_header_and_rows_are_well_formed(header, rows) {
+        true -> {
+            $out = provider_plan_identity_digest_slice(header, rows, order_scratch, enc);
+            true
+        },
+        _ -> {
+            mutable z: [u8; 32];
+            $out = z;
+            false
+        }
+    }
+}
+
+// Fail-closed unbounded FNV-1a report fingerprint over caller-owned rows and scratch order slice.
+public machine provider_plan_report_fingerprint_slice_checked(
+    header: @ProviderPlanHeader,
+    rows: @[ProviderPlanRowRecord],
+    order_scratch: @mutable [u64],
+    out: @mutable u64
+) -> bool {
+    transition rows.length <= order_scratch.length && provider_plan_header_and_rows_are_well_formed(header, rows) {
+        true -> {
+            $out = provider_plan_report_fingerprint_slice(header, rows, order_scratch);
+            true
+        },
+        _ -> {
+            $out = 0u64;
+            false
         }
     }
 }

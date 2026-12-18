@@ -3,6 +3,7 @@
 // (`acceptance`, `evaluated_bindings`, `plans`, `providers`, `review_index`,
 // `selections`, `service_schemas`).
 
+use {wire}/hashes/digest_encoder.omg as dde;
 use {build_provider_schema_method_validation}/schema_method_validation.omg as smv;
 use {build_provider_closure_recovery}/closure_recovery.omg as cr;
 use {build_providers_settled_roster}/settled_roster.omg as sr;
@@ -51,6 +52,25 @@ public machine prov_evaluated_binding_usage_validate(
 public machine prov_empty_short_text(
 ) -> |pl|::ShortText {
     |pl|::empty_short_text()
+}
+
+public machine prov_plan_identity_digest_slice_checked(
+    header: @|pl|::ProviderPlanHeader,
+    rows: @[|pl|::ProviderPlanRowRecord],
+    order_scratch: @mutable [u64],
+    enc: @mutable |dde|::DomainDigestEncoder,
+    out: @mutable [u8; 32]
+) -> bool {
+    |pl|::provider_plan_identity_digest_slice_checked(header, rows, order_scratch, enc, out)
+}
+
+public machine prov_plan_report_fingerprint_slice_checked(
+    header: @|pl|::ProviderPlanHeader,
+    rows: @[|pl|::ProviderPlanRowRecord],
+    order_scratch: @mutable [u64],
+    out: @mutable u64
+) -> bool {
+    |pl|::provider_plan_report_fingerprint_slice_checked(header, rows, order_scratch, out)
 }
 
 public machine prov_recover_and_verify_provider_closure(
@@ -121,4 +141,21 @@ public machine prov_calling_plan_agrees(
     agreement: u8
 ) -> bool {
     |ss|::calling_plan_agrees(a, b, agreement)
+}
+
+public machine prov_schema_validate_calling_applications_slice(
+    method_requirements: @[u32],
+    calling_applications: @[|ss|::ServiceCallingApplication]
+) -> u8 {
+    |ss|::schema_validate_calling_applications_slice(method_requirements, calling_applications)
+}
+
+public machine prov_schema_calling_matches_slice(
+    left_apps: @[|ss|::ServiceCallingApplication],
+    left_req: u32,
+    right_apps: @[|ss|::ServiceCallingApplication],
+    right_req: u32,
+    agreement: u8
+) -> bool {
+    |ss|::schema_calling_matches_slice(left_apps, left_req, right_apps, right_req, agreement)
 }
