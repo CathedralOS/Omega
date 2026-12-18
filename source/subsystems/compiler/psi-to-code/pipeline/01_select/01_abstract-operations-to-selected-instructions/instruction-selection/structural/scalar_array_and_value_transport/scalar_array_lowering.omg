@@ -639,46 +639,127 @@ machine scan_instructions_loop(
     }
 }
 
-// Insertion sort for `ValueConstEntry` by `value_id` (only called when unsorted).
-machine sort_constants_insert(
-    arr: @mutable [ValueConstEntry],
-    pos: u64
+// O(N) non-decreasing fast-path + O(N log N) in-place max-heapsort for `ValueConstEntry` by `value_id`.
+machine constants_is_sorted_loop(
+    arr: @[ValueConstEntry],
+    len: u64,
+    idx: u64
 ) -> bool
-    requires pos < arr.length
-    terminates by pos
+    requires len <= arr.length
+    requires idx > 0u64
+    requires idx <= len
+    terminates by len - idx
 {
-    transition pos > 0u64 {
+    match idx < len {
         false -> true,
+        true ->
+            match arr[idx].value_id < arr[idx - 1u64].value_id {
+                true -> false,
+                false -> constants_is_sorted_loop(arr, len, idx + 1u64)
+            }
+    }
+}
+
+machine constants_sift_down(
+    arr: @mutable [ValueConstEntry],
+    end: u64,
+    root: u64,
+    steps_remaining: u64
+)
+    requires end <= arr.length
+    requires root < end
+    terminates by steps_remaining
+{
+    match steps_remaining > 0u64 && root < 4611686018427387903u64 {
+        false -> {},
         true -> {
-            let prev: ValueConstEntry = arr[pos - 1u64];
-            let curr: ValueConstEntry = arr[pos];
-            match prev.value_id > curr.value_id {
-                false -> true,
+            let left: u64 = root * 2u64 + 1u64;
+            match left < end && left < arr.length {
+                false -> {},
                 true -> {
-                    arr[pos - 1u64] = curr;
-                    arr[pos] = prev;
-                    sort_constants_insert(arr, pos - 1u64)
+                    let right: u64 = left + 1u64;
+                    let best_left: u64 = match arr[root].value_id < arr[left].value_id {
+                        true -> left,
+                        false -> root
+                    };
+                    let best: u64 = match right < end && right < arr.length {
+                        true ->
+                            match arr[best_left].value_id < arr[right].value_id {
+                                true -> right,
+                                false -> best_left
+                            },
+                        false -> best_left
+                    };
+                    match best == root {
+                        true -> {},
+                        false -> {
+                            let tmp: ValueConstEntry = arr[root];
+                            arr[root] = arr[best];
+                            arr[best] = tmp;
+                            constants_sift_down(arr, end, best, steps_remaining - 1u64)
+                        }
+                    }
                 }
             }
         }
     }
 }
 
-machine sort_constants_loop(
+machine constants_heapify_loop(
     arr: @mutable [ValueConstEntry],
     len: u64,
-    idx: u64
-) -> bool
+    rem: u64
+)
     requires len <= arr.length
-    requires idx <= len
-    terminates by len - idx
+    requires rem <= len
+    terminates by rem
 {
-    transition idx < len {
-        false -> true,
-        true -> {
-            _ = sort_constants_insert(arr, idx);
-            sort_constants_loop(arr, len, idx + 1u64)
+    match rem == 0u64 {
+        true -> {},
+        false -> {
+            let idx: u64 = rem - 1u64;
+            constants_sift_down(arr, len, idx, 64u64);
+            constants_heapify_loop(arr, len, idx)
         }
+    }
+}
+
+machine constants_extract_loop(
+    arr: @mutable [ValueConstEntry],
+    end: u64
+)
+    requires end <= arr.length
+    terminates by end
+{
+    match end <= 1u64 {
+        true -> {},
+        false -> {
+            let last: u64 = end - 1u64;
+            let tmp: ValueConstEntry = arr[0u64];
+            arr[0u64] = arr[last];
+            arr[last] = tmp;
+            constants_sift_down(arr, last, 0u64, 64u64);
+            constants_extract_loop(arr, last)
+        }
+    }
+}
+
+machine sort_constants(
+    arr: @mutable [ValueConstEntry],
+    len: u64
+)
+    requires len <= arr.length
+{
+    match len <= 1u64 {
+        true -> {},
+        false ->
+            match constants_is_sorted_loop(@arr[..], len, 1u64) {
+                true -> {},
+                false -> {
+                    constants_heapify_loop(arr, len, len / 2u64);
+                    constants_extract_loop(arr, len);
+                }
+            }
     }
 }
 
@@ -820,46 +901,127 @@ machine is_function_param_value(
     }
 }
 
-// Insertion sort for `BlockRead64` by `value_id`.
-machine sort_block_reads_insert(
-    arr: @mutable [BlockRead64],
-    pos: u64
+// O(N) non-decreasing fast-path + O(N log N) in-place max-heapsort for `BlockRead64` by `value_id`.
+machine block_reads_is_sorted_loop(
+    arr: @[BlockRead64],
+    len: u64,
+    idx: u64
 ) -> bool
-    requires pos < arr.length
-    terminates by pos
+    requires len <= arr.length
+    requires idx > 0u64
+    requires idx <= len
+    terminates by len - idx
 {
-    transition pos > 0u64 {
+    match idx < len {
         false -> true,
+        true ->
+            match arr[idx].value_id < arr[idx - 1u64].value_id {
+                true -> false,
+                false -> block_reads_is_sorted_loop(arr, len, idx + 1u64)
+            }
+    }
+}
+
+machine block_reads_sift_down(
+    arr: @mutable [BlockRead64],
+    end: u64,
+    root: u64,
+    steps_remaining: u64
+)
+    requires end <= arr.length
+    requires root < end
+    terminates by steps_remaining
+{
+    match steps_remaining > 0u64 && root < 4611686018427387903u64 {
+        false -> {},
         true -> {
-            let prev: BlockRead64 = arr[pos - 1u64];
-            let curr: BlockRead64 = arr[pos];
-            match prev.value_id > curr.value_id {
-                false -> true,
+            let left: u64 = root * 2u64 + 1u64;
+            match left < end && left < arr.length {
+                false -> {},
                 true -> {
-                    arr[pos - 1u64] = curr;
-                    arr[pos] = prev;
-                    sort_block_reads_insert(arr, pos - 1u64)
+                    let right: u64 = left + 1u64;
+                    let best_left: u64 = match arr[root].value_id < arr[left].value_id {
+                        true -> left,
+                        false -> root
+                    };
+                    let best: u64 = match right < end && right < arr.length {
+                        true ->
+                            match arr[best_left].value_id < arr[right].value_id {
+                                true -> right,
+                                false -> best_left
+                            },
+                        false -> best_left
+                    };
+                    match best == root {
+                        true -> {},
+                        false -> {
+                            let tmp: BlockRead64 = arr[root];
+                            arr[root] = arr[best];
+                            arr[best] = tmp;
+                            block_reads_sift_down(arr, end, best, steps_remaining - 1u64)
+                        }
+                    }
                 }
             }
         }
     }
 }
 
-machine sort_block_reads_loop(
+machine block_reads_heapify_loop(
     arr: @mutable [BlockRead64],
     len: u64,
-    idx: u64
-) -> bool
+    rem: u64
+)
     requires len <= arr.length
-    requires idx <= len
-    terminates by len - idx
+    requires rem <= len
+    terminates by rem
 {
-    transition idx < len {
-        false -> true,
-        true -> {
-            _ = sort_block_reads_insert(arr, idx);
-            sort_block_reads_loop(arr, len, idx + 1u64)
+    match rem == 0u64 {
+        true -> {},
+        false -> {
+            let idx: u64 = rem - 1u64;
+            block_reads_sift_down(arr, len, idx, 64u64);
+            block_reads_heapify_loop(arr, len, idx)
         }
+    }
+}
+
+machine block_reads_extract_loop(
+    arr: @mutable [BlockRead64],
+    end: u64
+)
+    requires end <= arr.length
+    terminates by end
+{
+    match end <= 1u64 {
+        true -> {},
+        false -> {
+            let last: u64 = end - 1u64;
+            let tmp: BlockRead64 = arr[0u64];
+            arr[0u64] = arr[last];
+            arr[last] = tmp;
+            block_reads_sift_down(arr, last, 0u64, 64u64);
+            block_reads_extract_loop(arr, last)
+        }
+    }
+}
+
+machine sort_block_reads(
+    arr: @mutable [BlockRead64],
+    len: u64
+)
+    requires len <= arr.length
+{
+    match len <= 1u64 {
+        true -> {},
+        false ->
+            match block_reads_is_sorted_loop(@arr[..], len, 1u64) {
+                true -> {},
+                false -> {
+                    block_reads_heapify_loop(arr, len, len / 2u64);
+                    block_reads_extract_loop(arr, len);
+                }
+            }
     }
 }
 
@@ -1211,7 +1373,7 @@ machine process_block_instructions_loop(
                                     match scratch.block_reads_sorted {
                                         true -> {},
                                         false -> {
-                                            _ = sort_block_reads_loop(@mutable scratch.block_reads[..], scratch.block_read_len, 0u64);
+                                            sort_block_reads(@mutable scratch.block_reads[..], scratch.block_read_len);
                                             scratch.block_reads_sorted = true;
                                         }
                                     };
@@ -1334,89 +1496,251 @@ machine process_blocks_loop(
     }
 }
 
-// Insertion sort for `ByteSliceArrayAlias` by `operation_id`.
-machine sort_aliases_insert(
-    arr: @mutable [ByteSliceArrayAlias],
-    pos: u64
+// O(N) non-decreasing fast-path + O(N log N) in-place max-heapsort for `ByteSliceArrayAlias` by `operation_id`.
+machine aliases_is_sorted_loop(
+    arr: @[ByteSliceArrayAlias],
+    len: u64,
+    idx: u64
 ) -> bool
-    requires pos < arr.length
-    terminates by pos
+    requires len <= arr.length
+    requires idx > 0u64
+    requires idx <= len
+    terminates by len - idx
 {
-    transition pos > 0u64 {
+    match idx < len {
         false -> true,
+        true ->
+            match arr[idx].operation_id < arr[idx - 1u64].operation_id {
+                true -> false,
+                false -> aliases_is_sorted_loop(arr, len, idx + 1u64)
+            }
+    }
+}
+
+machine aliases_sift_down(
+    arr: @mutable [ByteSliceArrayAlias],
+    end: u64,
+    root: u64,
+    steps_remaining: u64
+)
+    requires end <= arr.length
+    requires root < end
+    terminates by steps_remaining
+{
+    match steps_remaining > 0u64 && root < 4611686018427387903u64 {
+        false -> {},
         true -> {
-            let prev: ByteSliceArrayAlias = arr[pos - 1u64];
-            let curr: ByteSliceArrayAlias = arr[pos];
-            match prev.operation_id > curr.operation_id {
-                false -> true,
+            let left: u64 = root * 2u64 + 1u64;
+            match left < end && left < arr.length {
+                false -> {},
                 true -> {
-                    arr[pos - 1u64] = curr;
-                    arr[pos] = prev;
-                    sort_aliases_insert(arr, pos - 1u64)
+                    let right: u64 = left + 1u64;
+                    let best_left: u64 = match arr[root].operation_id < arr[left].operation_id {
+                        true -> left,
+                        false -> root
+                    };
+                    let best: u64 = match right < end && right < arr.length {
+                        true ->
+                            match arr[best_left].operation_id < arr[right].operation_id {
+                                true -> right,
+                                false -> best_left
+                            },
+                        false -> best_left
+                    };
+                    match best == root {
+                        true -> {},
+                        false -> {
+                            let tmp: ByteSliceArrayAlias = arr[root];
+                            arr[root] = arr[best];
+                            arr[best] = tmp;
+                            aliases_sift_down(arr, end, best, steps_remaining - 1u64)
+                        }
+                    }
                 }
             }
         }
     }
 }
 
-machine sort_aliases_loop(
+machine aliases_heapify_loop(
     arr: @mutable [ByteSliceArrayAlias],
     len: u64,
-    idx: u64
-) -> bool
+    rem: u64
+)
     requires len <= arr.length
-    requires idx <= len
-    terminates by len - idx
+    requires rem <= len
+    terminates by rem
 {
-    transition idx < len {
-        false -> true,
-        true -> {
-            _ = sort_aliases_insert(arr, idx);
-            sort_aliases_loop(arr, len, idx + 1u64)
+    match rem == 0u64 {
+        true -> {},
+        false -> {
+            let idx: u64 = rem - 1u64;
+            aliases_sift_down(arr, len, idx, 64u64);
+            aliases_heapify_loop(arr, len, idx)
         }
     }
 }
 
-// Insertion sort + dedup for `u32` `elidable_reads`.
-machine sort_u32_insert(
-    arr: @mutable [u32],
-    pos: u64
-) -> bool
-    requires pos < arr.length
-    terminates by pos
+machine aliases_extract_loop(
+    arr: @mutable [ByteSliceArrayAlias],
+    end: u64
+)
+    requires end <= arr.length
+    terminates by end
 {
-    transition pos > 0u64 {
+    match end <= 1u64 {
+        true -> {},
+        false -> {
+            let last: u64 = end - 1u64;
+            let tmp: ByteSliceArrayAlias = arr[0u64];
+            arr[0u64] = arr[last];
+            arr[last] = tmp;
+            aliases_sift_down(arr, last, 0u64, 64u64);
+            aliases_extract_loop(arr, last)
+        }
+    }
+}
+
+machine sort_aliases(
+    arr: @mutable [ByteSliceArrayAlias],
+    len: u64
+)
+    requires len <= arr.length
+{
+    match len <= 1u64 {
+        true -> {},
+        false ->
+            match aliases_is_sorted_loop(@arr[..], len, 1u64) {
+                true -> {},
+                false -> {
+                    aliases_heapify_loop(arr, len, len / 2u64);
+                    aliases_extract_loop(arr, len);
+                }
+            }
+    }
+}
+
+// O(N) non-decreasing fast-path + O(N log N) in-place max-heapsort for `u32` `elidable_reads`.
+machine u32_is_sorted_loop(
+    arr: @[u32],
+    len: u64,
+    idx: u64
+) -> bool
+    requires len <= arr.length
+    requires idx > 0u64
+    requires idx <= len
+    terminates by len - idx
+{
+    match idx < len {
         false -> true,
+        true ->
+            match arr[idx] < arr[idx - 1u64] {
+                true -> false,
+                false -> u32_is_sorted_loop(arr, len, idx + 1u64)
+            }
+    }
+}
+
+machine u32_sift_down(
+    arr: @mutable [u32],
+    end: u64,
+    root: u64,
+    steps_remaining: u64
+)
+    requires end <= arr.length
+    requires root < end
+    terminates by steps_remaining
+{
+    match steps_remaining > 0u64 && root < 4611686018427387903u64 {
+        false -> {},
         true -> {
-            let prev: u32 = arr[pos - 1u64];
-            let curr: u32 = arr[pos];
-            match prev > curr {
-                false -> true,
+            let left: u64 = root * 2u64 + 1u64;
+            match left < end && left < arr.length {
+                false -> {},
                 true -> {
-                    arr[pos - 1u64] = curr;
-                    arr[pos] = prev;
-                    sort_u32_insert(arr, pos - 1u64)
+                    let right: u64 = left + 1u64;
+                    let best_left: u64 = match arr[root] < arr[left] {
+                        true -> left,
+                        false -> root
+                    };
+                    let best: u64 = match right < end && right < arr.length {
+                        true ->
+                            match arr[best_left] < arr[right] {
+                                true -> right,
+                                false -> best_left
+                            },
+                        false -> best_left
+                    };
+                    match best == root {
+                        true -> {},
+                        false -> {
+                            let tmp: u32 = arr[root];
+                            arr[root] = arr[best];
+                            arr[best] = tmp;
+                            u32_sift_down(arr, end, best, steps_remaining - 1u64)
+                        }
+                    }
                 }
             }
         }
     }
 }
 
-machine sort_u32_loop(
+machine u32_heapify_loop(
     arr: @mutable [u32],
     len: u64,
-    idx: u64
-) -> bool
+    rem: u64
+)
     requires len <= arr.length
-    requires idx <= len
-    terminates by len - idx
+    requires rem <= len
+    terminates by rem
 {
-    transition idx < len {
-        false -> true,
-        true -> {
-            _ = sort_u32_insert(arr, idx);
-            sort_u32_loop(arr, len, idx + 1u64)
+    match rem == 0u64 {
+        true -> {},
+        false -> {
+            let idx: u64 = rem - 1u64;
+            u32_sift_down(arr, len, idx, 64u64);
+            u32_heapify_loop(arr, len, idx)
         }
+    }
+}
+
+machine u32_extract_loop(
+    arr: @mutable [u32],
+    end: u64
+)
+    requires end <= arr.length
+    terminates by end
+{
+    match end <= 1u64 {
+        true -> {},
+        false -> {
+            let last: u64 = end - 1u64;
+            let tmp: u32 = arr[0u64];
+            arr[0u64] = arr[last];
+            arr[last] = tmp;
+            u32_sift_down(arr, last, 0u64, 64u64);
+            u32_extract_loop(arr, last)
+        }
+    }
+}
+
+machine sort_u32(
+    arr: @mutable [u32],
+    len: u64
+)
+    requires len <= arr.length
+{
+    match len <= 1u64 {
+        true -> {},
+        false ->
+            match u32_is_sorted_loop(@arr[..], len, 1u64) {
+                true -> {},
+                false -> {
+                    u32_heapify_loop(arr, len, len / 2u64);
+                    u32_extract_loop(arr, len);
+                }
+            }
     }
 }
 
@@ -1487,7 +1811,7 @@ public machine analyze_byte_slice_array_aliases(
                                             transition scan.const_len <= 256u64 && scan.edge_len <= 128u64 && scan.written_len <= 128u64 {
                                                 false -> byte_slice_alias_plan_empty(),
                                                 true -> {
-                                                    _ = sort_constants_loop(@mutable scan.constants[..], scan.const_len, 0u64);
+                                                    sort_constants(@mutable scan.constants[..], scan.const_len);
                                                     let fp_ok: bool = match scan.edge_len > 0u64 {
                                                         false -> true,
                                                         true ->
@@ -1527,8 +1851,8 @@ public machine analyze_byte_slice_array_aliases(
                                                                     transition plan.alias_len <= 64u64 && plan.elidable_read_len <= 256u64 {
                                                                         false -> byte_slice_alias_plan_empty(),
                                                                         true -> {
-                                                                            _ = sort_aliases_loop(@mutable plan.aliases[..], plan.alias_len, 0u64);
-                                                                            _ = sort_u32_loop(@mutable plan.elidable_reads[..], plan.elidable_read_len, 0u64);
+                                                                            sort_aliases(@mutable plan.aliases[..], plan.alias_len);
+                                                                            sort_u32(@mutable plan.elidable_reads[..], plan.elidable_read_len);
                                                                             plan.elidable_read_len = dedup_u32_loop(
                                                                                 @mutable plan.elidable_reads[..],
                                                                                 plan.elidable_read_len,

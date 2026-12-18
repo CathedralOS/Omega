@@ -713,3 +713,161 @@ public machine test_wired_scalar_array_and_value_transport_entrypoints()
     let h2: u64 = |ep|::scalar_array_hash_place_id(12u64);
     require_true(h1 == |ep|::scalar_array_hash_place_id(11u64) && h1 != h2);
 }
+
+public machine test_byte_slice_array_alias_plan_reverse_order_heapsorts()
+    satisfies ScalarArrayAndValueTransportTests::run
+    crashes? Trap
+{
+    // Exercises unsorted heapsort paths for all 4 tables:
+    // - ValueConstEntry (descending result_value_id: 40, 30, 20, 10)
+    // - BlockRead64 (descending result_value_id: 41, 31, 21, 11)
+    // - ByteSliceArrayAlias (descending operation_id: 90, 50)
+    // - u32 elidable_reads (descending + duplicate read operation_ids: 88, 77, 66, 55, 66, 55, ...)
+    mutable params: [|sal|::SaStructuralParam; 1];
+    params[0u64] = |sal|::SaStructuralParam {
+        place_id: 1u64,
+        param_access: |sal|::SaStructuralAccess::Owned,
+        carrier: |sal|::SaByteSeqCarrier::BorrowedView,
+        has_carrier_access: true,
+        carrier_access: |sal|::SaStructuralAccess::SharedBorrow
+    };
+    let func_param_vals: [u32; 1] = [999u32];
+
+    mutable rows: [|sal|::SaInstructionRow; 11];
+    rows[0u64] = make_empty_sa_row();
+    rows[0u64].operation_id = 1u32;
+    rows[0u64].kind = |sal|::SaInstructionKind::ByteSequenceSubslice;
+    rows[0u64].source_place_id = 1u64;
+    rows[0u64].place_id = 500u64;
+
+    // 4 ConstantUnsigned + ByteSequenceRead pairs in strictly descending value_id and operation_id order.
+    rows[1u64] = make_empty_sa_row();
+    rows[1u64].operation_id = 89u32;
+    rows[1u64].has_result = true;
+    rows[1u64].result_value_id = 40u32;
+    rows[1u64].kind = |sal|::SaInstructionKind::ConstantUnsigned;
+    rows[1u64].constant_u64 = 10u64;
+
+    rows[2u64] = make_empty_sa_row();
+    rows[2u64].operation_id = 88u32;
+    rows[2u64].has_result = true;
+    rows[2u64].result_value_id = 41u32;
+    rows[2u64].result_is_u8 = true;
+    rows[2u64].kind = |sal|::SaInstructionKind::ByteSequenceRead;
+    rows[2u64].source_place_id = 500u64;
+    rows[2u64].index_value_id = 40u32;
+    rows[2u64].length_value_id = 1u32;
+
+    rows[3u64] = make_empty_sa_row();
+    rows[3u64].operation_id = 78u32;
+    rows[3u64].has_result = true;
+    rows[3u64].result_value_id = 30u32;
+    rows[3u64].kind = |sal|::SaInstructionKind::ConstantUnsigned;
+    rows[3u64].constant_u64 = 11u64;
+
+    rows[4u64] = make_empty_sa_row();
+    rows[4u64].operation_id = 77u32;
+    rows[4u64].has_result = true;
+    rows[4u64].result_value_id = 31u32;
+    rows[4u64].result_is_u8 = true;
+    rows[4u64].kind = |sal|::SaInstructionKind::ByteSequenceRead;
+    rows[4u64].source_place_id = 500u64;
+    rows[4u64].index_value_id = 30u32;
+    rows[4u64].length_value_id = 1u32;
+
+    rows[5u64] = make_empty_sa_row();
+    rows[5u64].operation_id = 67u32;
+    rows[5u64].has_result = true;
+    rows[5u64].result_value_id = 20u32;
+    rows[5u64].kind = |sal|::SaInstructionKind::ConstantUnsigned;
+    rows[5u64].constant_u64 = 12u64;
+
+    rows[6u64] = make_empty_sa_row();
+    rows[6u64].operation_id = 66u32;
+    rows[6u64].has_result = true;
+    rows[6u64].result_value_id = 21u32;
+    rows[6u64].result_is_u8 = true;
+    rows[6u64].kind = |sal|::SaInstructionKind::ByteSequenceRead;
+    rows[6u64].source_place_id = 500u64;
+    rows[6u64].index_value_id = 20u32;
+    rows[6u64].length_value_id = 1u32;
+
+    rows[7u64] = make_empty_sa_row();
+    rows[7u64].operation_id = 56u32;
+    rows[7u64].has_result = true;
+    rows[7u64].result_value_id = 10u32;
+    rows[7u64].kind = |sal|::SaInstructionKind::ConstantUnsigned;
+    rows[7u64].constant_u64 = 13u64;
+
+    rows[8u64] = make_empty_sa_row();
+    rows[8u64].operation_id = 55u32;
+    rows[8u64].has_result = true;
+    rows[8u64].result_value_id = 11u32;
+    rows[8u64].result_is_u8 = true;
+    rows[8u64].kind = |sal|::SaInstructionKind::ByteSequenceRead;
+    rows[8u64].source_place_id = 500u64;
+    rows[8u64].index_value_id = 10u32;
+    rows[8u64].length_value_id = 1u32;
+
+    // Two EstablishScalarArray ops in descending operation_id order (90 then 50) sharing overlapping reads.
+    rows[9u64] = make_empty_sa_row();
+    rows[9u64].operation_id = 90u32;
+    rows[9u64].kind = |sal|::SaInstructionKind::EstablishScalarArray;
+    rows[9u64].place_id = 2u64;
+    rows[9u64].elem_start = 0u64;
+    rows[9u64].elem_len = 4u64;
+    rows[9u64].element_is_u8 = true;
+    rows[9u64].shape_byte_size = 4u64;
+    rows[9u64].shape_alignment = 1u64;
+
+    rows[10u64] = make_empty_sa_row();
+    rows[10u64].operation_id = 50u32;
+    rows[10u64].kind = |sal|::SaInstructionKind::EstablishScalarArray;
+    rows[10u64].place_id = 3u64;
+    rows[10u64].elem_start = 1u64;
+    rows[10u64].elem_len = 3u64;
+    rows[10u64].element_is_u8 = true;
+    rows[10u64].shape_byte_size = 3u64;
+    rows[10u64].shape_alignment = 1u64;
+
+    let blocks: [|sal|::SaBlockSpan; 1] = [|sal|::SaBlockSpan { inst_start: 0u64, inst_len: 11u64 }];
+    let elem_pool: [u32; 4] = [41u32, 31u32, 21u32, 11u32];
+
+    let plan: |sal|::ByteSliceArrayAliasPlan = |sal|::analyze_byte_slice_array_aliases(
+        true,
+        @params[..],
+        @func_param_vals[..],
+        @blocks[..],
+        @rows[..],
+        @elem_pool[..]
+    );
+    require_true(plan.alias_len == 2u64);
+    require_true(plan.aliases[0u64].operation_id == 50u32 && plan.aliases[1u64].operation_id == 90u32);
+    let lk50: |sal|::ByteSliceAliasLookup = |sal|::plan_lookup_alias(@plan, 50u32);
+    let lk90: |sal|::ByteSliceAliasLookup = |sal|::plan_lookup_alias(@plan, 90u32);
+    require_true(lk50.found && lk50.alias.sequence_place_id == 500u64 && lk50.alias.base_offset == 11u32);
+    require_true(lk90.found && lk90.alias.sequence_place_id == 500u64 && lk90.alias.base_offset == 10u32);
+    require_true(plan.elidable_read_len == 4u64);
+    require_true(
+        plan.elidable_reads[0u64] == 55u32 && plan.elidable_reads[1u64] == 66u32 && plan.elidable_reads[2u64] == 77u32 && plan.elidable_reads[3u64] == 88u32
+    );
+    require_true(|sal|::plan_is_elidable_read(@plan, 55u32));
+    require_true(|sal|::plan_is_elidable_read(@plan, 88u32));
+    require_true(!|sal|::plan_is_elidable_read(@plan, 89u32));
+
+    // Negative twin: breaking offset contiguity of element 0 (10 -> 99) drops op 90 while keeping op 50 (offsets 11, 12, 13).
+    rows[1u64].constant_u64 = 99u64;
+    let partial: |sal|::ByteSliceArrayAliasPlan = |sal|::analyze_byte_slice_array_aliases(
+        true,
+        @params[..],
+        @func_param_vals[..],
+        @blocks[..],
+        @rows[..],
+        @elem_pool[..]
+    );
+    require_true(partial.alias_len == 1u64);
+    require_true(|sal|::plan_is_aliased_array(@partial, 50u32));
+    require_true(!|sal|::plan_is_aliased_array(@partial, 90u32));
+    require_true(partial.elidable_read_len == 3u64);
+    require_true(!|sal|::plan_is_elidable_read(@partial, 88u32));
+}
