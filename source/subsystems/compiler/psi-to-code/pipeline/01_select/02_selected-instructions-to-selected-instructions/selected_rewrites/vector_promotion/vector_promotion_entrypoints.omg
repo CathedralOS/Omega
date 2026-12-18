@@ -412,3 +412,43 @@ public machine vp_compute_in_call_cycle_scc_csr(
         tarjan_stack
     )
 }
+
+public machine vp_compute_chunk_liveness_csr(
+    num_blocks: u64,
+    succ_offsets: @[u64],
+    succ_targets: @[u64],
+    chunk_use_masks: @[u64],
+    chunk_kill_masks: @[u64],
+    edge_read_masks: @[u64],
+    live_in_out: @mutable [u64],
+    pred_counts: @mutable [u64],
+    pred_offsets: @mutable [u64],
+    pred_targets: @mutable [u64],
+    worklist: @mutable [u64],
+    in_worklist: @mutable [bool]
+) -> bool
+    requires num_blocks < succ_offsets.length
+        && num_blocks <= chunk_use_masks.length
+        && num_blocks <= chunk_kill_masks.length
+        && num_blocks <= edge_read_masks.length
+        && num_blocks <= live_in_out.length
+        && num_blocks <= pred_counts.length
+        && num_blocks < pred_offsets.length
+        && num_blocks <= worklist.length
+        && num_blocks <= in_worklist.length
+{
+    |vp|::compute_chunk_liveness_csr(
+        num_blocks,
+        succ_offsets,
+        succ_targets,
+        chunk_use_masks,
+        chunk_kill_masks,
+        edge_read_masks,
+        live_in_out,
+        pred_counts,
+        pred_offsets,
+        pred_targets,
+        worklist,
+        in_worklist
+    )
+}
