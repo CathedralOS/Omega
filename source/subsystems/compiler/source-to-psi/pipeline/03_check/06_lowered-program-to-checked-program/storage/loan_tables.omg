@@ -148,6 +148,281 @@ public machine build_action_cohort_csr(
     }
 }
 
+public data ActionCohortCsrResult [copy] {
+    ok: bool;
+    key_count: u64;
+}
+
+machine action_rows_are_sorted_loop(
+    rows: @[ActionCohortRow],
+    row_count: u64,
+    idx: u64
+) -> bool
+    requires row_count <= rows.length
+    requires idx > 0u64 && idx <= row_count
+    terminates by row_count - idx
+{
+    match idx < row_count {
+        false -> true,
+        true -> {
+            let cur: ActionCohortRow = rows[idx];
+            let prev: ActionCohortRow = rows[idx - 1u64];
+            match action_key_lt(cur.edge_id, cur.action_ordinal, prev.edge_id, prev.action_ordinal) {
+                true -> false,
+                false -> action_rows_are_sorted_loop(rows, row_count, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine action_order_lt(
+    copy_scratch: @[ActionCohortRow],
+    left_orig: u64,
+    right_orig: u64
+) -> bool {
+    match left_orig < copy_scratch.length && right_orig < copy_scratch.length {
+        false -> false,
+        true -> {
+            let left_row: ActionCohortRow = copy_scratch[left_orig];
+            let right_row: ActionCohortRow = copy_scratch[right_orig];
+            match action_key_lt(left_row.edge_id, left_row.action_ordinal, right_row.edge_id, right_row.action_ordinal) {
+                true -> true,
+                false ->
+                    match action_key_lt(right_row.edge_id, right_row.action_ordinal, left_row.edge_id, left_row.action_ordinal) {
+                        true -> false,
+                        false -> left_orig < right_orig
+                    }
+            }
+        }
+    }
+}
+
+machine init_action_scratch_loop(
+    rows: @[ActionCohortRow],
+    row_count: u64,
+    order_scratch: @mutable [u64],
+    copy_scratch: @mutable [ActionCohortRow],
+    idx: u64
+)
+    requires row_count <= rows.length
+    requires row_count <= order_scratch.length
+    requires row_count <= copy_scratch.length
+    requires idx <= row_count
+    terminates by row_count - idx
+{
+    match idx < row_count {
+        false -> {},
+        true -> {
+            order_scratch[idx] = idx;
+            copy_scratch[idx] = rows[idx];
+            init_action_scratch_loop(rows, row_count, order_scratch, copy_scratch, idx + 1u64)
+        }
+    }
+}
+
+machine sift_down_action_order(
+    order_scratch: @mutable [u64],
+    copy_scratch: @[ActionCohortRow],
+    heap_len: u64,
+    root: u64,
+    steps_remaining: u64
+)
+    requires heap_len <= order_scratch.length
+    requires root < heap_len
+    terminates by steps_remaining
+{
+    match steps_remaining > 0u64 && root < 4611686018427387903u64 {
+        false -> {},
+        true -> {
+            let left: u64 = root * 2u64 + 1u64;
+            match left < heap_len && left < order_scratch.length {
+                false -> {},
+                true -> {
+                    let right: u64 = left + 1u64;
+                    let best_left: u64 = match action_order_lt(copy_scratch, order_scratch[root], order_scratch[left]) {
+                        true -> left,
+                        false -> root
+                    };
+                    let best: u64 = match right < heap_len && right < order_scratch.length {
+                        true ->
+                            match action_order_lt(copy_scratch, order_scratch[best_left], order_scratch[right]) {
+                                true -> right,
+                                false -> best_left
+                            },
+                        false -> best_left
+                    };
+                    match best == root {
+                        true -> {},
+                        false -> {
+                            let saved: u64 = order_scratch[root];
+                            order_scratch[root] = order_scratch[best];
+                            order_scratch[best] = saved;
+                            sift_down_action_order(order_scratch, copy_scratch, heap_len, best, steps_remaining - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine build_action_order_heap(
+    order_scratch: @mutable [u64],
+    copy_scratch: @[ActionCohortRow],
+    heap_len: u64,
+    next_root: u64
+)
+    requires heap_len <= order_scratch.length
+    requires next_root <= heap_len
+    terminates by next_root
+{
+    match next_root == 0u64 {
+        true -> {},
+        false -> {
+            let root: u64 = next_root - 1u64;
+            sift_down_action_order(order_scratch, copy_scratch, heap_len, root, 64u64);
+            build_action_order_heap(order_scratch, copy_scratch, heap_len, root)
+        }
+    }
+}
+
+machine extract_action_order_heap(
+    order_scratch: @mutable [u64],
+    copy_scratch: @[ActionCohortRow],
+    heap_len: u64
+)
+    requires heap_len <= order_scratch.length
+    terminates by heap_len
+{
+    match heap_len <= 1u64 {
+        true -> {},
+        false -> {
+            let last: u64 = heap_len - 1u64;
+            let top: u64 = order_scratch[0u64];
+            order_scratch[0u64] = order_scratch[last];
+            order_scratch[last] = top;
+            sift_down_action_order(order_scratch, copy_scratch, last, 0u64, 64u64);
+            extract_action_order_heap(order_scratch, copy_scratch, last)
+        }
+    }
+}
+
+machine scatter_action_rows_loop(
+    rows: @mutable [ActionCohortRow],
+    row_count: u64,
+    order_scratch: @[u64],
+    copy_scratch: @[ActionCohortRow],
+    idx: u64
+) -> bool
+    requires row_count <= rows.length
+    requires row_count <= order_scratch.length
+    requires row_count <= copy_scratch.length
+    requires idx <= row_count
+    terminates by row_count - idx
+{
+    match idx < row_count {
+        false -> true,
+        true -> {
+            let src: u64 = order_scratch[idx];
+            match src < row_count {
+                false -> false,
+                true -> {
+                    rows[idx] = copy_scratch[src];
+                    scatter_action_rows_loop(rows, row_count, order_scratch, copy_scratch, idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine compress_action_csr_checked(
+    row_index: u64,
+    row_count: u64,
+    key_count: u64,
+    sorted_rows: @[ActionCohortRow],
+    action_keys: @mutable [ActionCohortKey],
+    action_offsets: @mutable [u64]
+) -> ActionCohortCsrResult
+    requires row_index <= row_count && row_count <= sorted_rows.length
+    requires key_count <= action_keys.length
+    requires key_count < action_offsets.length
+    ensures result.key_count <= action_keys.length && result.key_count < action_offsets.length
+    terminates by row_count - row_index
+{
+    match row_index >= row_count {
+        true -> {
+            action_offsets[key_count] = row_count;
+            ActionCohortCsrResult { ok: true, key_count: key_count }
+        },
+        false -> {
+            let cur: ActionCohortRow = sorted_rows[row_index];
+            let starts_new_key: bool = match key_count == 0u64 {
+                true -> true,
+                false -> {
+                    let prev_key: ActionCohortKey = action_keys[key_count - 1u64];
+                    prev_key.edge_id != cur.edge_id || prev_key.action_ordinal != cur.action_ordinal
+                }
+            };
+            match starts_new_key {
+                false -> compress_action_csr_checked(row_index + 1u64, row_count, key_count, sorted_rows, action_keys, action_offsets),
+                true ->
+                    match key_count < action_keys.length && key_count + 1u64 < action_offsets.length {
+                        false -> ActionCohortCsrResult { ok: false, key_count: 0u64 },
+                        true -> {
+                            action_keys[key_count] = ActionCohortKey { edge_id: cur.edge_id, action_ordinal: cur.action_ordinal };
+                            action_offsets[key_count] = row_index;
+                            compress_action_csr_checked(row_index + 1u64, row_count, key_count + 1u64, sorted_rows, action_keys, action_offsets)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+// O(N) fast-path + O(N log N) stable index-heapsort + fail-closed CSR builder for action cohorts.
+public machine build_action_cohort_csr_with_scratch(
+    rows: @mutable [ActionCohortRow],
+    row_count: u64,
+    action_keys: @mutable [ActionCohortKey],
+    action_offsets: @mutable [u64],
+    order_scratch: @mutable [u64],
+    copy_scratch: @mutable [ActionCohortRow]
+) -> ActionCohortCsrResult
+    requires row_count <= rows.length
+    requires action_offsets.length >= 1u64
+    ensures result.key_count <= action_keys.length && result.key_count < action_offsets.length
+{
+    match order_scratch.length < row_count || copy_scratch.length < row_count {
+        true -> ActionCohortCsrResult { ok: false, key_count: 0u64 },
+        false ->
+            match row_count == 0u64 {
+                true -> {
+                    action_offsets[0u64] = 0u64;
+                    ActionCohortCsrResult { ok: true, key_count: 0u64 }
+                },
+                false -> {
+                    let sort_ok: bool = match row_count <= 1u64 {
+                        true -> true,
+                        false ->
+                            match action_rows_are_sorted_loop(@rows[..], row_count, 1u64) {
+                                true -> true,
+                                false -> {
+                                    init_action_scratch_loop(@rows[..], row_count, order_scratch, copy_scratch, 0u64);
+                                    build_action_order_heap(order_scratch, @copy_scratch[..], row_count, row_count / 2u64);
+                                    extract_action_order_heap(order_scratch, @copy_scratch[..], row_count);
+                                    scatter_action_rows_loop(rows, row_count, @order_scratch[..], @copy_scratch[..], 0u64)
+                                }
+                            }
+                    };
+                    match sort_ok {
+                        false -> ActionCohortCsrResult { ok: false, key_count: 0u64 },
+                        true -> compress_action_csr_checked(0u64, row_count, 0u64, @rows[..], action_keys, action_offsets)
+                    }
+                }
+            }
+    }
+}
+
 machine bsearch_action_key(
     action_keys: @[ActionCohortKey],
     target_edge: u64,
@@ -1443,6 +1718,224 @@ public machine finalize_block_entry_observations(
     }
 }
 
+public data FinalizeEntryObservationsResult [copy] {
+    ok: bool;
+    count: u64;
+}
+
+machine entry_obs_are_sorted_loop(
+    rows: @[BlockEntryObservation],
+    count: u64,
+    idx: u64
+) -> bool
+    requires count <= rows.length
+    requires idx > 0u64 && idx <= count
+    terminates by count - idx
+{
+    match idx < count {
+        false -> true,
+        true ->
+            match rows[idx].place_key < rows[idx - 1u64].place_key {
+                true -> false,
+                false -> entry_obs_are_sorted_loop(rows, count, idx + 1u64)
+            }
+    }
+}
+
+machine entry_obs_order_lt(
+    copy_scratch: @[BlockEntryObservation],
+    left_orig: u64,
+    right_orig: u64
+) -> bool {
+    match left_orig < copy_scratch.length && right_orig < copy_scratch.length {
+        false -> false,
+        true -> {
+            let left_key: u64 = copy_scratch[left_orig].place_key;
+            let right_key: u64 = copy_scratch[right_orig].place_key;
+            match left_key < right_key {
+                true -> true,
+                false ->
+                    match left_key > right_key {
+                        true -> false,
+                        false -> left_orig < right_orig
+                    }
+            }
+        }
+    }
+}
+
+machine init_entry_obs_scratch_loop(
+    rows: @[BlockEntryObservation],
+    count: u64,
+    order_scratch: @mutable [u64],
+    copy_scratch: @mutable [BlockEntryObservation],
+    idx: u64
+)
+    requires count <= rows.length
+    requires count <= order_scratch.length
+    requires count <= copy_scratch.length
+    requires idx <= count
+    terminates by count - idx
+{
+    match idx < count {
+        false -> {},
+        true -> {
+            order_scratch[idx] = idx;
+            copy_scratch[idx] = rows[idx];
+            init_entry_obs_scratch_loop(rows, count, order_scratch, copy_scratch, idx + 1u64)
+        }
+    }
+}
+
+machine sift_down_entry_obs_order(
+    order_scratch: @mutable [u64],
+    copy_scratch: @[BlockEntryObservation],
+    heap_len: u64,
+    root: u64,
+    steps_remaining: u64
+)
+    requires heap_len <= order_scratch.length
+    requires root < heap_len
+    terminates by steps_remaining
+{
+    match steps_remaining > 0u64 && root < 4611686018427387903u64 {
+        false -> {},
+        true -> {
+            let left: u64 = root * 2u64 + 1u64;
+            match left < heap_len && left < order_scratch.length {
+                false -> {},
+                true -> {
+                    let right: u64 = left + 1u64;
+                    let best_left: u64 = match entry_obs_order_lt(copy_scratch, order_scratch[root], order_scratch[left]) {
+                        true -> left,
+                        false -> root
+                    };
+                    let best: u64 = match right < heap_len && right < order_scratch.length {
+                        true ->
+                            match entry_obs_order_lt(copy_scratch, order_scratch[best_left], order_scratch[right]) {
+                                true -> right,
+                                false -> best_left
+                            },
+                        false -> best_left
+                    };
+                    match best == root {
+                        true -> {},
+                        false -> {
+                            let saved: u64 = order_scratch[root];
+                            order_scratch[root] = order_scratch[best];
+                            order_scratch[best] = saved;
+                            sift_down_entry_obs_order(order_scratch, copy_scratch, heap_len, best, steps_remaining - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine build_entry_obs_order_heap(
+    order_scratch: @mutable [u64],
+    copy_scratch: @[BlockEntryObservation],
+    heap_len: u64,
+    next_root: u64
+)
+    requires heap_len <= order_scratch.length
+    requires next_root <= heap_len
+    terminates by next_root
+{
+    match next_root == 0u64 {
+        true -> {},
+        false -> {
+            let root: u64 = next_root - 1u64;
+            sift_down_entry_obs_order(order_scratch, copy_scratch, heap_len, root, 64u64);
+            build_entry_obs_order_heap(order_scratch, copy_scratch, heap_len, root)
+        }
+    }
+}
+
+machine extract_entry_obs_order_heap(
+    order_scratch: @mutable [u64],
+    copy_scratch: @[BlockEntryObservation],
+    heap_len: u64
+)
+    requires heap_len <= order_scratch.length
+    terminates by heap_len
+{
+    match heap_len <= 1u64 {
+        true -> {},
+        false -> {
+            let last: u64 = heap_len - 1u64;
+            let top: u64 = order_scratch[0u64];
+            order_scratch[0u64] = order_scratch[last];
+            order_scratch[last] = top;
+            sift_down_entry_obs_order(order_scratch, copy_scratch, last, 0u64, 64u64);
+            extract_entry_obs_order_heap(order_scratch, copy_scratch, last)
+        }
+    }
+}
+
+machine scatter_entry_obs_loop(
+    rows: @mutable [BlockEntryObservation],
+    count: u64,
+    order_scratch: @[u64],
+    copy_scratch: @[BlockEntryObservation],
+    idx: u64
+) -> bool
+    requires count <= rows.length
+    requires count <= order_scratch.length
+    requires count <= copy_scratch.length
+    requires idx <= count
+    terminates by count - idx
+{
+    match idx < count {
+        false -> true,
+        true -> {
+            let src: u64 = order_scratch[idx];
+            match src < count {
+                false -> false,
+                true -> {
+                    rows[idx] = copy_scratch[src];
+                    scatter_entry_obs_loop(rows, count, order_scratch, copy_scratch, idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// O(N) fast-path + O(N log N) stable index-heapsort + first-wins dedup for block entry observations.
+public machine finalize_block_entry_observations_with_scratch(
+    rows: @mutable [BlockEntryObservation],
+    count: u64,
+    order_scratch: @mutable [u64],
+    copy_scratch: @mutable [BlockEntryObservation]
+) -> FinalizeEntryObservationsResult
+    requires count <= rows.length
+    ensures result.count <= count
+{
+    match order_scratch.length < count || copy_scratch.length < count {
+        true -> FinalizeEntryObservationsResult { ok: false, count: 0u64 },
+        false ->
+            match count <= 1u64 {
+                true -> FinalizeEntryObservationsResult { ok: true, count: count },
+                false -> {
+                    let sort_ok: bool = match entry_obs_are_sorted_loop(@rows[..], count, 1u64) {
+                        true -> true,
+                        false -> {
+                            init_entry_obs_scratch_loop(@rows[..], count, order_scratch, copy_scratch, 0u64);
+                            build_entry_obs_order_heap(order_scratch, @copy_scratch[..], count, count / 2u64);
+                            extract_entry_obs_order_heap(order_scratch, @copy_scratch[..], count);
+                            scatter_entry_obs_loop(rows, count, @order_scratch[..], @copy_scratch[..], 0u64)
+                        }
+                    };
+                    match sort_ok {
+                        false -> FinalizeEntryObservationsResult { ok: false, count: 0u64 },
+                        true -> FinalizeEntryObservationsResult { ok: true, count: dedup_entry_obs_loop(1u64, 1u64, count, rows) }
+                    }
+                }
+            }
+    }
+}
+
 // Stable insertion sort by `cell_key` preserves authored operation order within each cell.
 machine shift_read_obs_down(
     idx: u64,
@@ -1549,6 +2042,238 @@ public machine build_block_read_observations_csr(
             let cells: u64 = pack_read_obs_csr_loop(0u64, count, 0u64, rows, out_cells, out_offsets);
             BlockReadObservationMeta { cell_count: cells, read_count: count }
         }
+    }
+}
+
+public data BlockReadObservationCheckedMeta [copy] {
+    ok: bool;
+    cell_count: u64;
+    read_count: u64;
+}
+
+machine read_obs_are_sorted_loop(
+    rows: @[BlockReadObservationRow],
+    count: u64,
+    idx: u64
+) -> bool
+    requires count <= rows.length
+    requires idx > 0u64 && idx <= count
+    terminates by count - idx
+{
+    match idx < count {
+        false -> true,
+        true ->
+            match rows[idx].cell_key < rows[idx - 1u64].cell_key {
+                true -> false,
+                false -> read_obs_are_sorted_loop(rows, count, idx + 1u64)
+            }
+    }
+}
+
+machine read_obs_order_lt(
+    copy_scratch: @[BlockReadObservationRow],
+    left_orig: u64,
+    right_orig: u64
+) -> bool {
+    match left_orig < copy_scratch.length && right_orig < copy_scratch.length {
+        false -> false,
+        true -> {
+            let left_key: u64 = copy_scratch[left_orig].cell_key;
+            let right_key: u64 = copy_scratch[right_orig].cell_key;
+            match left_key < right_key {
+                true -> true,
+                false ->
+                    match left_key > right_key {
+                        true -> false,
+                        false -> left_orig < right_orig
+                    }
+            }
+        }
+    }
+}
+
+machine init_read_obs_scratch_loop(
+    rows: @[BlockReadObservationRow],
+    count: u64,
+    order_scratch: @mutable [u64],
+    copy_scratch: @mutable [BlockReadObservationRow],
+    idx: u64
+)
+    requires count <= rows.length
+    requires count <= order_scratch.length
+    requires count <= copy_scratch.length
+    requires idx <= count
+    terminates by count - idx
+{
+    match idx < count {
+        false -> {},
+        true -> {
+            order_scratch[idx] = idx;
+            copy_scratch[idx] = rows[idx];
+            init_read_obs_scratch_loop(rows, count, order_scratch, copy_scratch, idx + 1u64)
+        }
+    }
+}
+
+machine sift_down_read_obs_order(
+    order_scratch: @mutable [u64],
+    copy_scratch: @[BlockReadObservationRow],
+    heap_len: u64,
+    root: u64,
+    steps_remaining: u64
+)
+    requires heap_len <= order_scratch.length
+    requires root < heap_len
+    terminates by steps_remaining
+{
+    match steps_remaining > 0u64 && root < 4611686018427387903u64 {
+        false -> {},
+        true -> {
+            let left: u64 = root * 2u64 + 1u64;
+            match left < heap_len && left < order_scratch.length {
+                false -> {},
+                true -> {
+                    let right: u64 = left + 1u64;
+                    let best_left: u64 = match read_obs_order_lt(copy_scratch, order_scratch[root], order_scratch[left]) {
+                        true -> left,
+                        false -> root
+                    };
+                    let best: u64 = match right < heap_len && right < order_scratch.length {
+                        true ->
+                            match read_obs_order_lt(copy_scratch, order_scratch[best_left], order_scratch[right]) {
+                                true -> right,
+                                false -> best_left
+                            },
+                        false -> best_left
+                    };
+                    match best == root {
+                        true -> {},
+                        false -> {
+                            let saved: u64 = order_scratch[root];
+                            order_scratch[root] = order_scratch[best];
+                            order_scratch[best] = saved;
+                            sift_down_read_obs_order(order_scratch, copy_scratch, heap_len, best, steps_remaining - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine build_read_obs_order_heap(
+    order_scratch: @mutable [u64],
+    copy_scratch: @[BlockReadObservationRow],
+    heap_len: u64,
+    next_root: u64
+)
+    requires heap_len <= order_scratch.length
+    requires next_root <= heap_len
+    terminates by next_root
+{
+    match next_root == 0u64 {
+        true -> {},
+        false -> {
+            let root: u64 = next_root - 1u64;
+            sift_down_read_obs_order(order_scratch, copy_scratch, heap_len, root, 64u64);
+            build_read_obs_order_heap(order_scratch, copy_scratch, heap_len, root)
+        }
+    }
+}
+
+machine extract_read_obs_order_heap(
+    order_scratch: @mutable [u64],
+    copy_scratch: @[BlockReadObservationRow],
+    heap_len: u64
+)
+    requires heap_len <= order_scratch.length
+    terminates by heap_len
+{
+    match heap_len <= 1u64 {
+        true -> {},
+        false -> {
+            let last: u64 = heap_len - 1u64;
+            let top: u64 = order_scratch[0u64];
+            order_scratch[0u64] = order_scratch[last];
+            order_scratch[last] = top;
+            sift_down_read_obs_order(order_scratch, copy_scratch, last, 0u64, 64u64);
+            extract_read_obs_order_heap(order_scratch, copy_scratch, last)
+        }
+    }
+}
+
+machine scatter_read_obs_loop(
+    rows: @mutable [BlockReadObservationRow],
+    count: u64,
+    order_scratch: @[u64],
+    copy_scratch: @[BlockReadObservationRow],
+    idx: u64
+) -> bool
+    requires count <= rows.length
+    requires count <= order_scratch.length
+    requires count <= copy_scratch.length
+    requires idx <= count
+    terminates by count - idx
+{
+    match idx < count {
+        false -> true,
+        true -> {
+            let src: u64 = order_scratch[idx];
+            match src < count {
+                false -> false,
+                true -> {
+                    rows[idx] = copy_scratch[src];
+                    scatter_read_obs_loop(rows, count, order_scratch, copy_scratch, idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// O(N) fast-path + O(N log N) stable index-heapsort + CSR pack for block read observations.
+public machine build_block_read_observations_csr_with_scratch(
+    rows: @mutable [BlockReadObservationRow],
+    count: u64,
+    out_cells: @mutable [u64],
+    out_offsets: @mutable [u64],
+    order_scratch: @mutable [u64],
+    copy_scratch: @mutable [BlockReadObservationRow]
+) -> BlockReadObservationCheckedMeta
+    requires count <= rows.length
+    requires count <= out_cells.length && count < out_offsets.length
+    ensures result.cell_count <= count
+{
+    match order_scratch.length < count || copy_scratch.length < count {
+        true -> BlockReadObservationCheckedMeta { ok: false, cell_count: 0u64, read_count: 0u64 },
+        false ->
+            match count == 0u64 {
+                true -> {
+                    out_offsets[0u64] = 0u64;
+                    BlockReadObservationCheckedMeta { ok: true, cell_count: 0u64, read_count: 0u64 }
+                },
+                false -> {
+                    let sort_ok: bool = match count <= 1u64 {
+                        true -> true,
+                        false ->
+                            match read_obs_are_sorted_loop(@rows[..], count, 1u64) {
+                                true -> true,
+                                false -> {
+                                    init_read_obs_scratch_loop(@rows[..], count, order_scratch, copy_scratch, 0u64);
+                                    build_read_obs_order_heap(order_scratch, @copy_scratch[..], count, count / 2u64);
+                                    extract_read_obs_order_heap(order_scratch, @copy_scratch[..], count);
+                                    scatter_read_obs_loop(rows, count, @order_scratch[..], @copy_scratch[..], 0u64)
+                                }
+                            }
+                    };
+                    match sort_ok {
+                        false -> BlockReadObservationCheckedMeta { ok: false, cell_count: 0u64, read_count: 0u64 },
+                        true -> {
+                            let cells: u64 = pack_read_obs_csr_loop(0u64, count, 0u64, @rows[..], out_cells, out_offsets);
+                            BlockReadObservationCheckedMeta { ok: true, cell_count: cells, read_count: count }
+                        }
+                    }
+                }
+            }
     }
 }
 
