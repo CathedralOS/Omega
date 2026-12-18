@@ -127,6 +127,10 @@ name = "compile_work_budget"
 path = "tests/commands/checks/compile_work_budget.rs"
 
 [[test]]
+name = "compile_scaling_cliffs"
+path = "tests/commands/checks/compile_scaling_cliffs.rs"
+
+[[test]]
 name = "floor_only_check"
 path = "tests/commands/checks/floor_only_check.rs"
 

@@ -1222,9 +1222,67 @@ pub(in crate::proofs::prove) struct ActiveCut {
     pub(in crate::proofs::prove) origin: Option<crate::known::DisjunctionOrigin>,
 }
 
+#[derive(Clone, Copy)]
+pub(in crate::proofs::prove) enum PropositionSlice<'a> {
+    Contiguous(&'a [Proposition]),
+    Borrowed(&'a [&'a Proposition]),
+}
+
+impl<'a> PropositionSlice<'a> {
+    pub(in crate::proofs::prove) fn len(&self) -> usize {
+        match self {
+            Self::Contiguous(slice) => slice.len(),
+            Self::Borrowed(slice) => slice.len(),
+        }
+    }
+
+    pub(in crate::proofs::prove) fn get(&self, index: usize) -> Option<&'a Proposition> {
+        match self {
+            Self::Contiguous(slice) => slice.get(index),
+            Self::Borrowed(slice) => slice.get(index).copied(),
+        }
+    }
+
+    pub(in crate::proofs::prove) fn iter(&self) -> PropositionSliceIter<'a> {
+        PropositionSliceIter {
+            slice: *self,
+            index: 0,
+        }
+    }
+
+    pub(in crate::proofs::prove) fn to_cow(self) -> std::borrow::Cow<'a, [Proposition]> {
+        match self {
+            Self::Contiguous(slice) => std::borrow::Cow::Borrowed(slice),
+            Self::Borrowed(slice) => {
+                std::borrow::Cow::Owned(slice.iter().map(|prop| (*prop).clone()).collect())
+            }
+        }
+    }
+}
+
+pub(in crate::proofs::prove) struct PropositionSliceIter<'a> {
+    slice: PropositionSlice<'a>,
+    index: usize,
+}
+
+impl<'a> Iterator for PropositionSliceIter<'a> {
+    type Item = &'a Proposition;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let item = self.slice.get(self.index)?;
+        self.index += 1;
+        Some(item)
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        let remaining = self.slice.len().saturating_sub(self.index);
+        (remaining, Some(remaining))
+    }
+}
+
 #[derive(Clone)]
 pub(in crate::proofs::prove) struct Assumptions<'a> {
-    pub(in crate::proofs::prove) original: &'a [Proposition],
+    pub(in crate::proofs::prove) original: PropositionSlice<'a>,
     pub(in crate::proofs::prove) local: Vec<&'a Proposition>,
     /// Extra kernel assumption slots opened around the current proof node
     /// without preparing a nested `Prover` (such as the active disjunction

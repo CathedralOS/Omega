@@ -247,6 +247,7 @@ pub use search::ProofSearchActivity;
 use search::fact_tables::exact_fact_hash_eligible;
 use search::fact_tables::{
     ActiveCut, Assumptions, BoundFactCursor, BoundFacts, ExactFacts, ImplicationConclusions,
+    PropositionSlice,
 };
 
 use crate::known::{Fact, ProofValues, ValueRows, is_branch_fact};
@@ -1404,7 +1405,28 @@ impl<'a> Prover<'a> {
         Self::prepare(
             context,
             Assumptions {
-                original: assumptions,
+                original: PropositionSlice::Contiguous(assumptions),
+                local: Vec::new(),
+                scoped_depth: 0,
+            },
+            axioms,
+            values,
+            activity,
+            None,
+        )
+    }
+
+    pub(crate) fn new_borrowed(
+        context: &'a PropositionContext,
+        assumptions: &'a [&'a Proposition],
+        axioms: &'a [Proposition],
+        values: &'a dyn ProofValues,
+        activity: &'a mut ProofSearchActivity,
+    ) -> Self {
+        Self::prepare(
+            context,
+            Assumptions {
+                original: PropositionSlice::Borrowed(assumptions),
                 local: Vec::new(),
                 scoped_depth: 0,
             },

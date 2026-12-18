@@ -896,6 +896,7 @@ impl<'source> Known<'source> {
                 matches!(fact.proposition(), Proposition::Implication { .. }).then_some(index)
             })
             .collect();
+        let mut discharged_implications: Vec<bool> = Vec::new();
         if !pending_implications.is_empty() {
             use std::hash::BuildHasher;
             let hash_builder = arena::BuildIndexHasher;
@@ -904,6 +905,13 @@ impl<'source> Known<'source> {
                     facts[index].proposition(),
                     Proposition::Implication { premise, .. }
                         if matches!(premise.as_ref(), Proposition::Disjunction(_))
+                )
+            });
+            let mut has_implication_premise = pending_implications.iter().any(|&index| {
+                matches!(
+                    facts[index].proposition(),
+                    Proposition::Implication { premise, .. }
+                        if matches!(premise.as_ref(), Proposition::Implication { .. })
                 )
             });
             const EMPTY_FACT_INDEX: u32 = u32::MAX;
@@ -978,8 +986,10 @@ impl<'source> Known<'source> {
             }
             let mut fact_hashes = FactHashIndex::with_capacity(facts.len());
             for (index, fact) in facts.iter().enumerate() {
-                if !has_disjunction_premise
-                    && matches!(fact.proposition(), Proposition::Disjunction(_))
+                if (!has_disjunction_premise
+                    && matches!(fact.proposition(), Proposition::Disjunction(_)))
+                    || (!has_implication_premise
+                        && matches!(fact.proposition(), Proposition::Implication { .. }))
                 {
                     continue;
                 }
@@ -1052,6 +1062,10 @@ impl<'source> Known<'source> {
                         }
                         _ => unreachable!("pending implication remained an implication"),
                     };
+                    if discharged_implications.len() <= implication {
+                        discharged_implications.resize(implication + 1, false);
+                    }
+                    discharged_implications[implication] = true;
                     let before = facts.len();
                     match conclusion {
                         Cow::Borrowed(borrowed) => {
@@ -1081,9 +1095,11 @@ impl<'source> Known<'source> {
                         }
                     }
                     for (index, fact) in facts.iter().enumerate().skip(before) {
-                        if has_disjunction_premise
-                            || !matches!(fact.proposition(), Proposition::Disjunction(_))
-                        {
+                        let skip_disjunction = !has_disjunction_premise
+                            && matches!(fact.proposition(), Proposition::Disjunction(_));
+                        let skip_implication = !has_implication_premise
+                            && matches!(fact.proposition(), Proposition::Implication { .. });
+                        if !skip_disjunction && !skip_implication {
                             fact_hashes
                                 .insert_if_absent(hash_builder.hash_one(fact.proposition()), index);
                         }
@@ -1095,6 +1111,22 @@ impl<'source> Known<'source> {
                                 for (i, existing) in facts[..before].iter().enumerate() {
                                     if matches!(existing.proposition(), Proposition::Disjunction(_))
                                     {
+                                        fact_hashes.insert_if_absent(
+                                            hash_builder.hash_one(existing.proposition()),
+                                            i,
+                                        );
+                                    }
+                                }
+                            }
+                            if !has_implication_premise
+                                && matches!(premise.as_ref(), Proposition::Implication { .. })
+                            {
+                                has_implication_premise = true;
+                                for (i, existing) in facts[..before].iter().enumerate() {
+                                    if matches!(
+                                        existing.proposition(),
+                                        Proposition::Implication { .. }
+                                    ) {
                                         fact_hashes.insert_if_absent(
                                             hash_builder.hash_one(existing.proposition()),
                                             i,
@@ -1213,6 +1245,71 @@ impl<'source> Known<'source> {
             arrival_equations: Vec::new(),
             arrival_definitions: ValueRows::default(),
         };
+        // Identify implications that are already discharged (their conclusions
+        // are already flattened into `result.facts`) or whose simple boolean
+        // premise is directly contradicted by an unambiguous boolean literal
+        // fact (so normalizing them would only yield a tautology). Skipping
+        // them avoids O(N^2) traversal and substitution over large sum-case
+        // exclusion tables while leaving the original facts intact in `facts`.
+        let inactive_implications: Vec<bool> = if result
+            .facts
+            .iter()
+            .any(|fact| matches!(fact.proposition(), Proposition::Implication { .. }))
+        {
+            let mut bool_states: Vec<(ValueId, u8)> = Vec::new();
+            for fact in &result.facts {
+                if let Proposition::Equal(
+                    ScalarTerm::Value {
+                        id,
+                        scalar_type: ScalarType::Boolean,
+                    },
+                    ScalarTerm::Boolean(value),
+                ) = fact.proposition()
+                {
+                    bool_states.push((*id, if *value { 1u8 } else { 2u8 }));
+                }
+            }
+            if bool_states.len() > 1 {
+                bool_states.sort_unstable_by_key(|(id, _)| *id);
+                let mut write = 0usize;
+                for read in 0..bool_states.len() {
+                    let (id, mask) = bool_states[read];
+                    if write > 0 && bool_states[write - 1].0 == id {
+                        bool_states[write - 1].1 |= mask;
+                    } else {
+                        bool_states[write] = (id, mask);
+                        write += 1;
+                    }
+                }
+                bool_states.truncate(write);
+            }
+            result
+                .facts
+                .iter()
+                .enumerate()
+                .map(|(index, fact)| {
+                    if discharged_implications.get(index).copied().unwrap_or(false) {
+                        return true;
+                    }
+                    if let Proposition::Implication { premise, .. } = fact.proposition()
+                        && let Proposition::Equal(
+                            ScalarTerm::Value {
+                                id,
+                                scalar_type: ScalarType::Boolean,
+                            },
+                            ScalarTerm::Boolean(expected),
+                        ) = premise.as_ref()
+                        && let Ok(position) = bool_states.binary_search_by_key(id, |(vid, _)| *vid)
+                    {
+                        let opposite_only = if *expected { 2u8 } else { 1u8 };
+                        return bool_states[position].1 == opposite_only;
+                    }
+                    false
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
         // Rows for the values these facts name; every other value of the
         // namespace reads as undefined (`ValueRows`). A branch reuses its
         // parent's Arc-backed family directly (any newly introduced value falls
@@ -1222,7 +1319,17 @@ impl<'source> Known<'source> {
             .and_then(BranchPreparation::parent_family)
             .cloned()
             .unwrap_or_else(|| {
-                ValueFamily::of(values, result.facts.iter().map(|fact| fact.proposition()))
+                ValueFamily::of(
+                    values,
+                    result
+                        .facts
+                        .iter()
+                        .enumerate()
+                        .filter(|&(index, _)| {
+                            !inactive_implications.get(index).copied().unwrap_or(false)
+                        })
+                        .map(|(_, fact)| fact.proposition()),
+                )
             })
             .rows(None::<usize>);
         for (index, &fact) in result.equations.iter().enumerate() {
@@ -1332,7 +1439,14 @@ impl<'source> Known<'source> {
             scope.begin(assumption_count, declared_count);
             scope.inherit_declared_proofs(&mut result.facts[..declared_count]);
         }
-        result.normalize(context, &mut defined, &mut conjuncts, values, branch);
+        result.normalize(
+            context,
+            &mut defined,
+            &mut conjuncts,
+            values,
+            branch,
+            &inactive_implications,
+        );
         result.arrival_definitions(&defined);
         result.definitions = defined;
         result
@@ -1717,6 +1831,7 @@ impl<'source> Known<'source> {
         conjuncts: &mut Vec<usize>,
         values: &dyn ProofValues,
         mut branch: Option<&mut BranchPreparation<'_>>,
+        inactive_implications: &[bool],
     ) {
         if self.equations.is_empty() {
             return;
@@ -1729,8 +1844,11 @@ impl<'source> Known<'source> {
         let mut queued: Vec<bool> = self
             .facts
             .iter()
-            .map(|fact| {
-                if fact.axiom.is_some() {
+            .enumerate()
+            .map(|(index, fact)| {
+                if fact.axiom.is_some()
+                    || inactive_implications.get(index).copied().unwrap_or(false)
+                {
                     return false;
                 }
                 if let Proposition::Equal(ScalarTerm::Value { id, .. }, _) = fact.proposition()

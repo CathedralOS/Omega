@@ -47,7 +47,8 @@ pub(crate) use goals::{
     split_mixed_identity_conjunction, unproved_conservation,
 };
 pub(crate) use knowledge_index::{
-    KnowledgeIndex, KnowledgeIndexPool, formed_observation_axioms, search_proof_evidence, unproved,
+    BorrowedHypotheses, KnowledgeIndex, KnowledgeIndexPool, formed_observation_axioms,
+    search_proof_evidence, unproved,
 };
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use knowledge_index::{NarrowedKnowledge, connected};

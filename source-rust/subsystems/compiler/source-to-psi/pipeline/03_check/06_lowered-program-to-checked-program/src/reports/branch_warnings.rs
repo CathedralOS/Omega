@@ -350,7 +350,7 @@ fn refutation_entry(
         return (None, false);
     };
     if let Some(index) = knowledge {
-        match index.narrowed_for_block_entry(
+        match index.narrowed_borrowed_for_block_entry(
             graph,
             tables,
             machine,
@@ -358,7 +358,7 @@ fn refutation_entry(
             block,
         ) {
             Ok(Some(known)) => (
-                refutation_from_hypotheses(context, tables, probe, known, activity),
+                refutation_from_borrowed_hypotheses(context, tables, probe, known, activity),
                 false,
             ),
             Ok(None) => (None, false),
@@ -385,14 +385,45 @@ fn refutation_full(
     activity: &mut ProofSearchActivity,
 ) -> Option<Vec<KnowledgeId>> {
     let probe = ObligationId::new(1)?;
-    let known = if let Some(index) = knowledge {
-        index
-            .full(graph, tables, machine, Construct::Obligation(probe), point)
-            .ok()?
+    if let Some(index) = knowledge {
+        let known = index
+            .full_borrowed(graph, tables, machine, Construct::Obligation(probe), point)
+            .ok()?;
+        refutation_from_borrowed_hypotheses(context, tables, probe, known, activity)
     } else {
-        hypotheses(graph, tables, machine, probe, point).ok()?
-    };
-    refutation_from_hypotheses(context, tables, probe, known, activity)
+        let known = hypotheses(graph, tables, machine, probe, point).ok()?;
+        refutation_from_hypotheses(context, tables, probe, known, activity)
+    }
+}
+
+fn refutation_from_borrowed_hypotheses(
+    context: &PropositionContext,
+    tables: &MachineTables,
+    probe: ObligationId,
+    known: crate::discharge::BorrowedHypotheses<'_>,
+    activity: &mut ProofSearchActivity,
+) -> Option<Vec<KnowledgeId>> {
+    let mut prover = prove::Prover::new_borrowed(
+        context,
+        &known.assumptions,
+        &known.axioms,
+        &tables.values,
+        activity,
+    );
+    let proof = prover.prove(&Proposition::Falsehood).ok()?;
+    let owned_assumptions: Vec<Proposition> = known
+        .assumptions
+        .iter()
+        .map(|prop| (*prop).clone())
+        .collect();
+    verify_refutation(
+        context,
+        probe,
+        &owned_assumptions,
+        &known.axioms,
+        known.assumption_rows,
+        proof,
+    )
 }
 
 /// One search and kernel decision. The accepted proof evidence already records
@@ -413,6 +444,24 @@ fn refutation_from_hypotheses(
         activity,
     );
     let proof = prover.prove(&Proposition::Falsehood).ok()?;
+    verify_refutation(
+        context,
+        probe,
+        &known.assumptions,
+        &known.axioms,
+        known.assumption_rows,
+        proof,
+    )
+}
+
+fn verify_refutation(
+    context: &PropositionContext,
+    probe: ObligationId,
+    assumptions: &[Proposition],
+    axioms: &[Proposition],
+    assumption_rows: Vec<KnowledgeId>,
+    proof: proof_admission::ProofNode,
+) -> Option<Vec<KnowledgeId>> {
     artifacts::compile_timings::counters::record_kernel_verification();
     let accepted = verify_obligation(
         context,
@@ -421,8 +470,8 @@ fn refutation_from_hypotheses(
             proposition: Proposition::Falsehood,
             class: ObligationClass::Derivable,
         },
-        &known.assumptions,
-        &known.axioms,
+        assumptions,
+        axioms,
         EvidenceRoute::ProofEvidenceDerived(ProofEvidenceEnvelope {
             identity: EvidenceIdentity::new(probe.get())?,
             proof_system_marker: ProofSystemMarker::CURRENT,
@@ -435,18 +484,17 @@ fn refutation_from_hypotheses(
     };
     // Keep authored row order regardless of the proof evidence's citation order.
     // Each retained citation must identify the exact supplied proposition.
-    let assumption_count = known.assumptions.len();
+    let assumption_count = assumptions.len();
     if assumption_count <= 64 {
         let mut used_mask = 0u64;
         for premise in acceptance.assumptions {
-            if known.assumptions.get(premise.index) != Some(&premise.proposition) {
+            if assumptions.get(premise.index) != Some(&premise.proposition) {
                 return None;
             }
             used_mask |= 1u64 << premise.index;
         }
         return Some(
-            known
-                .assumption_rows
+            assumption_rows
                 .into_iter()
                 .take(assumption_count)
                 .enumerate()
@@ -456,14 +504,13 @@ fn refutation_from_hypotheses(
     }
     let mut used = vec![0u64; assumption_count.div_ceil(64)];
     for premise in acceptance.assumptions {
-        if known.assumptions.get(premise.index) != Some(&premise.proposition) {
+        if assumptions.get(premise.index) != Some(&premise.proposition) {
             return None;
         }
         used[premise.index >> 6] |= 1u64 << (premise.index & 63);
     }
     Some(
-        known
-            .assumption_rows
+        assumption_rows
             .into_iter()
             .take(assumption_count)
             .enumerate()

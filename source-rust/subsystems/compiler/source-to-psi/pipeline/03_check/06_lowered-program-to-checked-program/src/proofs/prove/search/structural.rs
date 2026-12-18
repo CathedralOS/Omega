@@ -276,11 +276,12 @@ impl<'a> Prover<'a> {
                 continue;
             };
             let fact = self.facts[index].proof(&self.facts);
+            let original_assumptions = self.assumptions.original.to_cow();
             if [&proof, &fact].into_iter().all(|node| {
                 proof_admission::accept_proof_evidence(
                     self.context,
                     &node.conclusion,
-                    self.assumptions.original,
+                    &original_assumptions,
                     self.axioms,
                     node,
                 )
@@ -293,7 +294,7 @@ impl<'a> Prover<'a> {
                         proof_admission::accept_proof_evidence(
                             self.context,
                             condition,
-                            self.assumptions.original,
+                            &original_assumptions,
                             self.axioms,
                             &proof,
                         )
