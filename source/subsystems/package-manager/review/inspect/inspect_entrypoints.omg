@@ -373,6 +373,118 @@ public machine inspect_select_targets(
     |ipkg|::select_inspection_targets(requested, has_accepted_lock, accepted_targets, has_host_target, host_target, pool, out_targets)
 }
 
+public machine inspect_select_targets_into(
+    requested: @[|ipkg|::TargetIdentityEntry],
+    has_accepted_lock: bool,
+    accepted_targets: @[|ipkg|::TargetIdentityEntry],
+    has_host_target: bool,
+    host_target: |ipkg|::TargetIdentityEntry,
+    pool: @[u8],
+    out_targets: @mutable [|ipkg|::TargetIdentityEntry]
+) -> |ipkg|::SelectTargetsResult
+    ensures result.count <= out_targets.length
+    reaches none
+{
+    |ipkg|::select_inspection_targets_into(requested, has_accepted_lock, accepted_targets, has_host_target, host_target, pool, out_targets)
+}
+
+public machine inspect_begin_prepared_with_targets(
+    inspection_identity_token: u64,
+    details: bool,
+    offline: bool,
+    before_build_digest: @[u8; 32],
+    has_before_lock: bool,
+    before_lock_digest: @[u8; 32],
+    requested: @[|ipkg|::TargetIdentityEntry],
+    has_accepted_lock: bool,
+    accepted_targets: @[|ipkg|::TargetIdentityEntry],
+    has_accepted_root_source: bool,
+    accepted_root_req: @|ipkg|::RootSourceRequestSummary,
+    project_root: |ren|::TextSpan,
+    expected_context: @[u8; 32],
+    has_host_target: bool,
+    host_target: |ipkg|::TargetIdentityEntry,
+    max_report_bytes: u64,
+    pool: @[u8],
+    targets_out: @mutable [|ipkg|::TargetIdentityEntry],
+    header: @mutable |ipkg|::PreparedInspectionHeader
+) -> |ipkg|::BeginInspectionResult
+    reaches none
+{
+    |ipkg|::begin_prepared_inspection_with_targets(
+        inspection_identity_token,
+        details,
+        offline,
+        before_build_digest,
+        has_before_lock,
+        before_lock_digest,
+        requested,
+        has_accepted_lock,
+        accepted_targets,
+        has_accepted_root_source,
+        accepted_root_req,
+        project_root,
+        expected_context,
+        has_host_target,
+        host_target,
+        max_report_bytes,
+        pool,
+        targets_out,
+        header
+    )
+}
+
+public machine inspect_review_target_with_targets(
+    header: @mutable |ipkg|::PreparedInspectionHeader,
+    targets: @[|ipkg|::TargetIdentityEntry],
+    review_in: @|ipkg|::TargetSourcesReviewInput,
+    report_input: |prr|::PackageInspectionReportInput,
+    packages: @[|prr|::GraphPackageNode],
+    edges: @[|prr|::GraphEdgeRow],
+    path_steps: @[|prr|::InspectionPathStep],
+    accepted_occurrences: @[|prr|::AcceptedOccurrenceRow],
+    historical_rows: @[|prr|::AcceptedHistoricalRow],
+    fresh_reviews: @[|prr|::FreshReviewOccurrenceRow],
+    stages: @[|prr|::PreparationStageRow],
+    reach_entries: @[|prr|::PreparationReachEntry],
+    settled_paths: @[|ren|::TextSpan],
+    sealed_entries: @[|prep|::SealedOutputEntry],
+    pool: @[u8],
+    report_buf: @mutable [u8]
+) -> |ipkg|::ReviewTargetResult
+    reaches none
+{
+    |ipkg|::review_inspection_target_with_targets(
+        header,
+        targets,
+        review_in,
+        report_input,
+        packages,
+        edges,
+        path_steps,
+        accepted_occurrences,
+        historical_rows,
+        fresh_reviews,
+        stages,
+        reach_entries,
+        settled_paths,
+        sealed_entries,
+        pool,
+        report_buf
+    )
+}
+
+public machine inspect_finish_header(
+    header: @|ipkg|::PreparedInspectionHeader,
+    after_build_digest: @[u8; 32],
+    has_after_lock: bool,
+    after_lock_digest: @[u8; 32]
+) -> |ipkg|::PackageInspectionOutcome
+    reaches none
+{
+    |ipkg|::finish_package_inspection_header(header, after_build_digest, has_after_lock, after_lock_digest)
+}
+
 public machine inspect_begin_prepared(
     inspection_identity_token: u64,
     details: bool,
