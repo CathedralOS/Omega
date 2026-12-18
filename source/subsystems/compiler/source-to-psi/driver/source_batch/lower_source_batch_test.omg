@@ -3026,6 +3026,77 @@ public machine test_imported_case_payload_uses_the_constant_or_field_type()
     );
 }
 
+public machine test_default_member_keeps_the_suppliers_trait_application()
+    satisfies ImportedApplicationTests::run
+    crashes? Trap
+{
+    check_default_call(
+        "use helper.omg; use {leaf}/buffers/buffers.omg; use {omega}/core/math.omg; machine main() { let a: [u8; 4] = [0u8, 1u8, 2u8, 3u8]; let b: [u8; 4] = |buffers|::Selected::<3u64>::forward::<17u64>(a); }",
+        true
+    );
+    check_default_call(
+        "use helper.omg; use {leaf}/buffers/buffers.omg; use {omega}/core/math.omg; machine main() { let a: [u8; 4] = [0u8, 1u8, 2u8, 3u8]; let b: [u8; 4] = |buffers|::Selected::<4u64>::forward::<17u64>(a); }",
+        false
+    );
+}
+
+machine check_default_call(
+    entry: @[u8],
+    valid: bool
+)
+    crashes? Trap
+{
+    let supplier: @[u8] = "public const Bias: u64 = 1u64; public data Padded<const N: u64> = [u8; N + Bias]; public trait Forward<Value> { machine forward<const Count: u64>(value: Value) -> Value { value } } public Selected<const Count: u64> satisfies Forward<Padded<Count>> {}";
+    mutable pool: [u8; 2048];
+    mutable work: MultiFileLowerWorkspace;
+    resolve_imported_application(entry, supplier, @mutable pool[..], @mutable work);
+    let outcome: |type_batch|::ModuleResult = |type_batch|::type_with_entry(
+        entry,
+        @work.pages[0].parsed.roots,
+        @work.entry_binding,
+        @pool[..],
+        @work.pages[1..],
+        @work.bindings[..],
+        @mutable work.symbols,
+        @mutable work.typed,
+        @mutable work.typed_pages[..]
+    );
+    match outcome {
+        |type_batch|::ModuleResult::Complete -> {
+            check(valid);
+            |type_batch|::load_page(@work.typed_pages[0], @mutable work.typed);
+            let application: u32 = find_application(@work.typed.default_trait_applications[..], 0);
+            check(|types|::type_kind(@work.typed.pool, application) == |types|::TY_KIND_GENERIC_INSTANCE);
+            check(|types|::type_data_a(@work.typed.pool, application) == work.bindings[1].root_syms[2]);
+            let first: u64 = |types|::type_data_b(@work.typed.pool, application) as u64;
+            match first < work.typed.pool.args.length {
+                false -> check(false),
+                true ->
+                    match |types|::array_length(@work.typed.pool, work.typed.pool.args[first]) {
+                        |types|::FixedArrayLength::Literal { value } -> check(value == 4),
+                        _ -> check(false)
+                    }
+            };
+        },
+        |type_batch|::ModuleResult::Refused { source_id, refusal } -> check(!valid && source_id == 0 && refusal.kind == |types|::TYPE_REFUSAL_TYPE_MISMATCH),
+        _ -> check(false)
+    };
+
+    machine find_application(
+        rows: @[u32],
+        index: u64
+    ) -> u32
+        requires index <= rows.length
+        terminates by rows.length - index
+    {
+        transition {
+            index == rows.length -> 0,
+            rows[index] != 0 -> rows[index],
+            _ -> find_application(rows, index + 1)
+        }
+    }
+}
+
 machine check_imported_case(
     entry: @[u8],
     valid: bool
