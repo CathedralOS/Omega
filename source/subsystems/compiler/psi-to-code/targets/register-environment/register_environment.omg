@@ -106,7 +106,11 @@ public machine admits_pointer_displacement(
                 _ ->
                     match target.architecture == |tp|::ARCH_AARCH64 {
                         true -> (byte_offset % byte_size == 0u32) && (byte_offset / byte_size <= 4095u32),
-                        _ -> false
+                        _ ->
+                            match target.architecture == |tp|::ARCH_RISCV64 {
+                                true -> byte_offset < 2048u32,
+                                _ -> false
+                            }
                     }
             }
     }
@@ -142,7 +146,11 @@ public machine admits_scalar_unsigned_immediate(
         _ ->
             match target.architecture == |tp|::ARCH_AARCH64 {
                 true -> immediate <= 4095u64 || (immediate <= 16773120u64 && (immediate & 4095u64) == 0u64),
-                _ -> false
+                _ ->
+                    match target.architecture == |tp|::ARCH_RISCV64 {
+                        true -> immediate < 2048u64,
+                        _ -> false
+                    }
             }
     }
 }
@@ -154,14 +162,18 @@ public machine admits_scalar_add_offset(
 ) -> bool {
     match target.architecture == |tp|::ARCH_X86_64 {
         true -> true,
-        _ -> {
-            let wide_offset: i64 = offset as i64;
-            let magnitude: u64 = match wide_offset >= 0i64 {
-                true -> wide_offset as u64,
-                false -> (0i64 - wide_offset) as u64
-            };
-            admits_scalar_unsigned_immediate(target, magnitude)
-        }
+        _ ->
+            match target.architecture == |tp|::ARCH_RISCV64 {
+                true -> offset >= -2048i32 && offset <= 2047i32,
+                _ -> {
+                    let wide_offset: i64 = offset as i64;
+                    let magnitude: u64 = match wide_offset >= 0i64 {
+                        true -> wide_offset as u64,
+                        false -> (0i64 - wide_offset) as u64
+                    };
+                    admits_scalar_unsigned_immediate(target, magnitude)
+                }
+            }
     }
 }
 

@@ -6,6 +6,7 @@ use {backend_register_model}/reservation_profiles.omg as rp;
 use catalog.omg as cat;
 use register_environment.omg as re;
 use alpha.omg as al;
+use riscv64.omg as rv64;
 use register_environment_entrypoints.omg as entry;
 
 public data RegEnvTestBufs {
@@ -133,6 +134,7 @@ public machine test_frame_abi_preservation_and_displacement_immediates(
     let macos_x64: |tp|::NativeTarget = make_target(|tp|::ARCH_X86_64, |tp|::FMT_MACHO);
     let win_x64: |tp|::NativeTarget = make_target(|tp|::ARCH_X86_64, |tp|::FMT_COFF);
     let linux_arm64: |tp|::NativeTarget = make_target(|tp|::ARCH_AARCH64, |tp|::FMT_ELF);
+    let linux_riscv64: |tp|::NativeTarget = make_target(|tp|::ARCH_RISCV64, |tp|::FMT_ELF);
     let macos_arm64: |tp|::NativeTarget = make_target(|tp|::ARCH_AARCH64, |tp|::FMT_MACHO);
     let win_arm64: |tp|::NativeTarget = make_target(|tp|::ARCH_AARCH64, |tp|::FMT_COFF);
     let wasm32: |tp|::NativeTarget = make_target(|tp|::ARCH_WASM32, |tp|::FMT_WASM_MODULE);
@@ -162,6 +164,10 @@ public machine test_frame_abi_preservation_and_displacement_immediates(
     require_true(|re|::admits_pointer_displacement(linux_arm64, 32760u32, 8u32));
     require_true(!|re|::admits_pointer_displacement(linux_arm64, 32768u32, 8u32));
     require_true(!|re|::admits_pointer_displacement(linux_arm64, 4u32, 8u32));
+    require_true(|re|::admits_pointer_displacement(linux_riscv64, 0u32, 8u32));
+    require_true(|re|::admits_pointer_displacement(linux_riscv64, 2047u32, 8u32));
+    require_true(!|re|::admits_pointer_displacement(linux_riscv64, 2048u32, 8u32));
+    require_true(!|re|::admits_pointer_displacement(linux_riscv64, 0u32, 3u32));
     require_true(!|re|::admits_pointer_displacement(wasm32, 0u32, 8u32));
 
     // Packed vector displacements: x86-64 admits 4/8/16/32/64 (through 512-bit ZMM); AArch64 admits 4/8/16 only.
@@ -188,6 +194,9 @@ public machine test_frame_abi_preservation_and_displacement_immediates(
     require_true(!|re|::admits_scalar_unsigned_immediate(linux_arm64, 4097u64));
     require_true(|re|::admits_scalar_unsigned_immediate(linux_arm64, 16773120u64));
     require_true(!|re|::admits_scalar_unsigned_immediate(linux_arm64, 16777216u64));
+    require_true(|re|::admits_scalar_unsigned_immediate(linux_riscv64, 0u64));
+    require_true(|re|::admits_scalar_unsigned_immediate(linux_riscv64, 2047u64));
+    require_true(!|re|::admits_scalar_unsigned_immediate(linux_riscv64, 2048u64));
     require_true(!|re|::admits_scalar_unsigned_immediate(wasm32, 0u64));
 
     // Signed scalar add offsets.
@@ -199,6 +208,10 @@ public machine test_frame_abi_preservation_and_displacement_immediates(
     require_true(!|re|::admits_scalar_add_offset(linux_arm64, -4097i32));
     require_true(|re|::admits_scalar_add_offset(linux_arm64, -16773120i32));
     require_true(!|re|::admits_scalar_add_offset(linux_arm64, min_i32));
+    require_true(!|re|::admits_scalar_add_offset(linux_riscv64, -2049i32));
+    require_true(|re|::admits_scalar_add_offset(linux_riscv64, -2048i32));
+    require_true(|re|::admits_scalar_add_offset(linux_riscv64, 2047i32));
+    require_true(!|re|::admits_scalar_add_offset(linux_riscv64, 2048i32));
     require_true(!|re|::admits_scalar_add_offset(wasm32, 0i32));
 }
 
@@ -260,6 +273,7 @@ public machine test_conservative_baseline_reservation_policy(
     };
 
     let linux_arm64: |tp|::NativeTarget = make_target(|tp|::ARCH_AARCH64, |tp|::FMT_ELF);
+    let linux_riscv64: |tp|::NativeTarget = make_target(|tp|::ARCH_RISCV64, |tp|::FMT_ELF);
     let macos_arm64: |tp|::NativeTarget = make_target(|tp|::ARCH_AARCH64, |tp|::FMT_MACHO);
     let win_arm64: |tp|::NativeTarget = make_target(|tp|::ARCH_AARCH64, |tp|::FMT_COFF);
 
@@ -622,6 +636,159 @@ public machine test_alpha_physical_register_model_and_allocation_window(
                 require_true(v.allocatable == expected_alloc);
                 require_true(m.class_view_pool[idx] == v.id && m.view_unit_pool[idx] == u.id);
                 check_views(m, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine test_riscv64_physical_register_model_and_lp64d_roles(
+    _bufs: @mutable RegEnvTestBufs
+)
+    satisfies RegisterEnvironmentTests::run
+    crashes? Trap
+{
+    mutable model: |rv64|::Riscv64PhysicalModel;
+    |entry|::register_environment_build_riscv64_model(@mutable model);
+
+    let gpr_name: |rv|::SliceRange = model.classes[0u64].name;
+    let fpr_name: |rv|::SliceRange = model.classes[1u64].name;
+    let conv_name: |rv|::SliceRange = model.convention.name;
+    require_true(gpr_name.start <= gpr_name.end && gpr_name.end <= 256u64);
+    require_true(fpr_name.start <= fpr_name.end && fpr_name.end <= 256u64);
+    require_true(conv_name.start <= conv_name.end && conv_name.end <= 256u64);
+    require_true(|tp|::bytes_eq(@model.name_pool[gpr_name.start..gpr_name.end], "gpr64"));
+    require_true(|tp|::bytes_eq(@model.name_pool[fpr_name.start..fpr_name.end], "fpr64"));
+    require_true(|tp|::bytes_eq(@model.name_pool[conv_name.start..conv_name.end], "lp64d"));
+    require_true(model.classes[0u64].views.start == 0u64 && model.classes[0u64].views.end == 32u64);
+    require_true(model.classes[1u64].views.start == 32u64 && model.classes[1u64].views.end == 64u64);
+    require_true(model.convention.stack_alignment == 16u16 && model.convention.red_zone_bytes == 0u16);
+    require_true(model.convention.argument_views.start == 64u64 && model.convention.argument_views.end == 80u64);
+    require_true(model.convention.result_views.start == 80u64 && model.convention.result_views.end == 84u64);
+    require_true(model.convention.fixed.start == 84u64 && model.convention.fixed.end == 88u64);
+    require_true(model.convention.callee_saved.start == 88u64 && model.convention.callee_saved.end == 112u64);
+    require_true(model.convention.caller_saved.start == 112u64 && model.convention.caller_saved.end == 148u64);
+
+    // Check fixed (x0, x2, x3, x4) and result views (a0, a1, fa0, fa1).
+    require_true(model.view_unit_pool[80u64] == 10u16 && model.view_unit_pool[81u64] == 11u16);
+    require_true(model.view_unit_pool[82u64] == 42u16 && model.view_unit_pool[83u64] == 43u16);
+    require_true(model.view_unit_pool[84u64] == 0u16 && model.view_unit_pool[85u64] == 2u16);
+    require_true(model.view_unit_pool[86u64] == 3u16 && model.view_unit_pool[87u64] == 4u16);
+
+    // Check argument views (a0..a7, fa0..fa7).
+    check_args(@model, 0u64);
+    // Check all 64 views, register lookup, unit kinds, and allocatable flags.
+    check_views(@model, 0u64);
+
+    // Out-of-range view ID returns not found.
+    require_true(!|entry|::register_environment_riscv64_register(64u16).found);
+    require_true(!|entry|::register_environment_riscv64_register(65535u16).found);
+
+    // Verify caller_saved and callee_saved pool contents match predicates.
+    check_callee_pool(@model, 0u64);
+    check_caller_pool(@model, 0u64);
+
+    machine check_args(
+        m: @|rv64|::Riscv64PhysicalModel,
+        slot: u64
+    )
+        requires slot <= 8u64
+        terminates by 8u64 - slot
+        crashes? Trap
+    {
+        match slot >= 8u64 {
+            true -> {},
+            false -> {
+                require_true(m.view_unit_pool[64u64 + slot] == ((10u64 + slot) as u16));
+                require_true(m.view_unit_pool[72u64 + slot] == ((42u64 + slot) as u16));
+                check_args(m, slot + 1u64)
+            }
+        }
+    }
+
+    machine check_views(
+        m: @|rv64|::Riscv64PhysicalModel,
+        idx: u64
+    )
+        requires idx <= 64u64
+        terminates by 64u64 - idx
+        crashes? Trap
+    {
+        match idx >= 64u64 {
+            true -> {},
+            false -> {
+                let v: |rv|::RegisterView = m.views[idx];
+                let u: |rv|::RegisterUnit = m.units[idx];
+                let lk: |rv64|::Riscv64RegisterLookup = |entry|::register_environment_riscv64_register(v.id);
+                require_true(u.id == (idx as u16) && u.bits == 64u16);
+                require_true(v.id == (idx as u16) && v.bits == 64u16 && v.write_semantics == |rv|::WRITE_SEM_EXACT_VIEW);
+                let expected_kind: u8 = match idx < 32u64 {
+                    true ->
+                        match idx == 2u64 {
+                            true -> |rv|::UNIT_KIND_STACK_POINTER,
+                            false -> |rv|::UNIT_KIND_INTEGER_LANE
+                        },
+                    false -> |rv|::UNIT_KIND_VECTOR_LANE
+                };
+                require_true(u.kind == expected_kind);
+                let expected_bank: u8 = match idx < 32u64 {
+                    true -> |rv64|::RISCV64_BANK_X,
+                    false -> |rv64|::RISCV64_BANK_F
+                };
+                let expected_reg: u8 = match idx < 32u64 {
+                    true -> idx as u8,
+                    false -> (idx - 32u64) as u8
+                };
+                require_true(lk.found && lk.bank == expected_bank && lk.register == expected_reg);
+                let expected_alloc: bool = match idx < 32u64 {
+                    true -> idx == 9u64 || (idx >= 18u64 && idx <= 27u64),
+                    false -> {
+                        let fr: u64 = idx - 32u64;
+                        fr == 8u64 || fr == 9u64 || (fr >= 18u64 && fr <= 27u64)
+                    }
+                };
+                require_true(v.allocatable == expected_alloc);
+                require_true(m.class_view_pool[idx] == v.id && m.view_unit_pool[idx] == u.id);
+                check_views(m, idx + 1u64)
+            }
+        }
+    }
+
+    machine check_callee_pool(
+        m: @|rv64|::Riscv64PhysicalModel,
+        idx: u64
+    )
+        requires idx <= 24u64
+        terminates by 24u64 - idx
+        crashes? Trap
+    {
+        match idx >= 24u64 {
+            true -> {},
+            false -> {
+                let u: u16 = m.view_unit_pool[88u64 + idx];
+                require_true(|rv64|::riscv64_unit_is_callee_saved(u));
+                require_true(!|rv64|::riscv64_unit_is_caller_saved(u));
+                require_true(!|rv64|::riscv64_unit_is_fixed(u));
+                check_callee_pool(m, idx + 1u64)
+            }
+        }
+    }
+
+    machine check_caller_pool(
+        m: @|rv64|::Riscv64PhysicalModel,
+        idx: u64
+    )
+        requires idx <= 36u64
+        terminates by 36u64 - idx
+        crashes? Trap
+    {
+        match idx >= 36u64 {
+            true -> {},
+            false -> {
+                let u: u16 = m.view_unit_pool[112u64 + idx];
+                require_true(|rv64|::riscv64_unit_is_caller_saved(u));
+                require_true(!|rv64|::riscv64_unit_is_callee_saved(u));
+                require_true(!|rv64|::riscv64_unit_is_fixed(u));
+                check_caller_pool(m, idx + 1u64)
             }
         }
     }
