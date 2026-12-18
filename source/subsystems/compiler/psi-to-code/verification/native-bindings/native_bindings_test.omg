@@ -1309,3 +1309,167 @@ public machine test_provenance_csr_u32_eighty_machines_types_and_fail_closed()
         @mutable type_worklist[..]
     ));
 }
+
+public machine test_heapsort_boundaries_suppliers_and_opaque_roster_48()
+    satisfies NativeBindingsTests::run
+    crashes? Trap
+{
+    // 1. check_unique_boundaries_into: 48 ascending (0 scratch), 48 reversed (48 vs 47 scratch), dup.
+    mutable asc_ids: [u64; 48];
+    mutable rev_ids: [u64; 48];
+    fill_ids_48(@mutable asc_ids[..], false, 0u64);
+    fill_ids_48(@mutable rev_ids[..], true, 0u64);
+    mutable empty_u64: [u64; 0];
+    mutable scratch_47: [u64; 47];
+    mutable scratch_48: [u64; 48];
+    require_true(|bd|::check_unique_boundaries_into(@asc_ids[..], @mutable empty_u64[..]) == |bd|::BOUNDARY_UNIQUE_OK);
+    require_true(|bd|::check_unique_boundaries_into(@rev_ids[..], @mutable scratch_47[..]) == |bd|::BOUNDARY_UNIQUE_CAPACITY);
+    require_true(|bd|::check_unique_boundaries_into(@rev_ids[..], @mutable scratch_48[..]) == |bd|::BOUNDARY_UNIQUE_OK);
+    rev_ids[30u64] = rev_ids[5u64];
+    require_true(|bd|::check_unique_boundaries_into(@rev_ids[..], @mutable scratch_48[..]) == |bd|::BOUNDARY_UNIQUE_DUPLICATE);
+
+    // 2. sort_and_dedup_entry_table_suppliers: 48 reversed paired suppliers -> 24 sorted unique.
+    mutable suppliers: [|bd|::EntryTableSupplier; 48];
+    fill_suppliers_48(@mutable suppliers[..], 0u64);
+    let unique_count: u64 = |bd|::sort_and_dedup_entry_table_suppliers(@mutable suppliers[..]);
+    require_true(unique_count == 24u64);
+    require_true(check_suppliers_24(@suppliers[..], 0u64));
+    // Re-running on strictly sorted prefix takes O(n) fast path.
+    require_true(|bd|::sort_and_dedup_entry_table_suppliers(@mutable suppliers[0u64..24u64]) == 24u64);
+
+    // 3. validate_opaque_applications_roster_into: 48 sorted/reversed/missing/dup cases.
+    mutable exp_sorted: [|bd|::OpaqueCustodyRow; 48];
+    mutable act_reversed: [|bd|::OpaqueCustodyRow; 48];
+    fill_opaque_48(@mutable exp_sorted[..], false, 0u64);
+    fill_opaque_48(@mutable act_reversed[..], true, 0u64);
+    mutable empty_rows: [|bd|::OpaqueCustodyRow; 0];
+    mutable empty_seen: [bool; 0];
+    mutable rows_47: [|bd|::OpaqueCustodyRow; 47];
+    mutable rows_48: [|bd|::OpaqueCustodyRow; 48];
+
+    // Identical strictly-sorted rosters succeed with zero scratch.
+    require_true(|bd|::validate_opaque_applications_roster_into(@exp_sorted[..], @exp_sorted[..], @mutable empty_rows[..], @mutable empty_seen[..]) == |bd|::OPAQUE_OK);
+    // Reversed expected against sorted actual succeeds with zero actual_scratch & zero seen_scratch (inline u64 mask).
+    require_true(|bd|::validate_opaque_applications_roster_into(@act_reversed[..], @exp_sorted[..], @mutable empty_rows[..], @mutable empty_seen[..]) == |bd|::OPAQUE_OK);
+    // Unsorted actual fails closed with undersized 47-slot scratch, succeeds with 48-slot scratch.
+    require_true(|bd|::validate_opaque_applications_roster_into(@exp_sorted[..], @act_reversed[..], @mutable rows_47[..], @mutable empty_seen[..]) == |bd|::OPAQUE_ERR_CAPACITY);
+    require_true(|bd|::validate_opaque_applications_roster_into(@exp_sorted[..], @act_reversed[..], @mutable rows_48[..], @mutable empty_seen[..]) == |bd|::OPAQUE_OK);
+
+    // Missing custody takes precedence.
+    mutable missing_act: [|bd|::OpaqueCustodyRow; 48] = act_reversed;
+    missing_act[10u64].shape_root = 999u16;
+    require_true(|bd|::validate_opaque_applications_roster_into(@exp_sorted[..], @missing_act[..], @mutable rows_48[..], @mutable empty_seen[..]) == |bd|::OPAQUE_ERR_MISSING_CUSTODY);
+
+    // Duplicate in expected against distinct actual of equal length is refused via inline seen mask.
+    mutable dup_exp: [|bd|::OpaqueCustodyRow; 48] = exp_sorted;
+    dup_exp[30u64] = dup_exp[2u64];
+    require_true(|bd|::validate_opaque_applications_roster_into(@dup_exp[..], @exp_sorted[..], @mutable empty_rows[..], @mutable empty_seen[..]) == |bd|::OPAQUE_ERR_DUP_OR_UNMATCHED);
+    require_true(|bd|::validate_opaque_applications_roster_into(@dup_exp[..], @act_reversed[..], @mutable rows_48[..], @mutable empty_seen[..]) == |bd|::OPAQUE_ERR_DUP_OR_UNMATCHED);
+
+    // Duplicate in actual is refused (both unsorted via actual_scratch and nondecreasing via zero-scratch sorted path).
+    mutable dup_act: [|bd|::OpaqueCustodyRow; 48] = exp_sorted;
+    dup_act[30u64] = dup_act[2u64];
+    require_true(|bd|::validate_opaque_applications_roster_into(@dup_exp[..], @dup_act[..], @mutable rows_48[..], @mutable empty_seen[..]) == |bd|::OPAQUE_ERR_DUP_OR_UNMATCHED);
+    mutable dup_act_sorted: [|bd|::OpaqueCustodyRow; 48] = exp_sorted;
+    dup_act_sorted[3u64] = dup_act_sorted[2u64];
+    require_true(|bd|::validate_opaque_applications_roster_into(@dup_act_sorted[..], @dup_act_sorted[..], @mutable empty_rows[..], @mutable empty_seen[..]) == |bd|::OPAQUE_ERR_DUP_OR_UNMATCHED);
+
+    machine fill_ids_48(
+        out: @mutable [u64],
+        reversed: bool,
+        i: u64
+    )
+        requires out.length >= 48u64 && i <= 48u64
+        terminates by 48u64 - i
+    {
+        transition i < 48u64 {
+            true -> {
+                out[i] = match reversed {
+                    true -> 48u64 - i,
+                    _ -> i + 1u64
+                };
+                fill_ids_48(out, reversed, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine fill_suppliers_48(
+        out: @mutable [|bd|::EntryTableSupplier],
+        i: u64
+    )
+        requires out.length >= 48u64 && i <= 48u64
+        terminates by 48u64 - i
+    {
+        transition i < 48u64 {
+            true -> {
+                let k: u64 = 24u64 - (i / 2u64);
+                let kind: u8 = match k <= 12u64 {
+                    true -> |bd|::SUPPLIER_PHYSICAL_ENTRY,
+                    _ -> |bd|::SUPPLIER_FOREIGN_EXPORT
+                };
+                out[i] = |bd|::EntryTableSupplier {
+                    kind: kind,
+                    machine_id: k,
+                    boundary_id: match kind == |bd|::SUPPLIER_PHYSICAL_ENTRY {
+                        true -> k * 10u64,
+                        _ -> 0u64
+                    }
+                };
+                fill_suppliers_48(out, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine check_suppliers_24(
+        arr: @[|bd|::EntryTableSupplier],
+        i: u64
+    ) -> bool
+        requires arr.length >= 24u64 && i <= 24u64
+        terminates by 24u64 - i
+    {
+        transition i < 24u64 {
+            true -> {
+                let k: u64 = i + 1u64;
+                let expected_kind: u8 = match k <= 12u64 {
+                    true -> |bd|::SUPPLIER_PHYSICAL_ENTRY,
+                    _ -> |bd|::SUPPLIER_FOREIGN_EXPORT
+                };
+                match arr[i].kind == expected_kind && arr[i].machine_id == k {
+                    true -> check_suppliers_24(arr, i + 1u64),
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+
+    machine fill_opaque_48(
+        out: @mutable [|bd|::OpaqueCustodyRow],
+        reversed: bool,
+        i: u64
+    )
+        requires out.length >= 48u64 && i <= 48u64
+        terminates by 48u64 - i
+    {
+        transition i < 48u64 {
+            true -> {
+                let v: u64 = match reversed {
+                    true -> 48u64 - i,
+                    _ -> i + 1u64
+                };
+                out[i] = |bd|::OpaqueCustodyRow {
+                    shape_root: v as u16,
+                    report_fingerprint: v + 10u64,
+                    selected_commitment: v * 3u64,
+                    conformance_commitment: v * 5u64,
+                    schema_version: 1u32,
+                    checked_semantic_copy: false
+                };
+                fill_opaque_48(out, reversed, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+}
