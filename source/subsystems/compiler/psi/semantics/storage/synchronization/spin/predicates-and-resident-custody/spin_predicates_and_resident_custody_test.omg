@@ -403,16 +403,16 @@ public machine test_observation_predicate_dag_unbounded_slices()
     let g40: |opd|::Guard = |opd|::Guard { node: 40u64, inverted: false };
     let g41: |opd|::Guard = |opd|::Guard { node: 41u64, inverted: false };
 
-    let r37: |opd|::PredEvalResult = |opd|::reduce_predicate_dag_slice(@nodes[..], g37, @mutable answers[..]);
+    let r37: |opd|::PredEvalResult = |ep|::spin_predicates_reduce_predicate_dag_slice(@nodes[..], g37, @mutable answers[..]);
     assert_true(r37.status == |opd|::PRED_OK);
     assert_true(r37.obs == |opd|::OBS_TRUE);
 
-    let r40: |opd|::PredEvalResult = |opd|::reduce_predicate_dag_slice(@nodes[..], g40, @mutable answers[..]);
+    let r40: |opd|::PredEvalResult = |ep|::spin_predicates_reduce_predicate_dag_slice(@nodes[..], g40, @mutable answers[..]);
     assert_true(r40.status == |opd|::PRED_OK);
     assert_true(r40.obs == |opd|::OBS_UNPROVED);
 
     // Out-of-active-range guard must return OBS_UNPROVED instead of reading dirty trailing slot 41.
-    let r41: |opd|::PredEvalResult = |opd|::reduce_predicate_dag_slice(@nodes[..], g41, @mutable answers[..]);
+    let r41: |opd|::PredEvalResult = |ep|::spin_predicates_reduce_predicate_dag_slice(@nodes[..], g41, @mutable answers[..]);
     assert_true(r41.status == |opd|::PRED_OK);
     assert_true(r41.obs == |opd|::OBS_UNPROVED);
 
@@ -431,7 +431,14 @@ public machine test_observation_predicate_dag_unbounded_slices()
         pivot: 10u64
     };
     fill_u64_loop(@mutable answers[..], 0u64, 999u64);
-    let d_disjoint: |opd|::PredEvalResult = |opd|::decide_stable_word_slice(@nodes[..], g40, @tests_disjoint[..], 0u64, 100u64, @mutable answers[..]);
+    let d_disjoint: |opd|::PredEvalResult = |ep|::spin_predicates_decide_stable_word_slice(
+        @nodes[..],
+        g40,
+        @tests_disjoint[..],
+        0u64,
+        100u64,
+        @mutable answers[..]
+    );
     assert_true(d_disjoint.status == |opd|::PRED_OK);
     assert_true(d_disjoint.obs == |opd|::OBS_FALSE);
 
@@ -449,16 +456,30 @@ public machine test_observation_predicate_dag_unbounded_slices()
         positive: true,
         pivot: 5u64
     };
-    let d_overlap: |opd|::PredEvalResult = |opd|::decide_stable_word_slice(@nodes[..], g40, @tests_overlap[..], 0u64, 100u64, @mutable answers[..]);
+    let d_overlap: |opd|::PredEvalResult = |ep|::spin_predicates_decide_stable_word_slice(
+        @nodes[..],
+        g40,
+        @tests_overlap[..],
+        0u64,
+        100u64,
+        @mutable answers[..]
+    );
     assert_true(d_overlap.status == |opd|::PRED_OK);
     assert_true(d_overlap.obs == |opd|::OBS_UNPROVED);
 
     // Fail-closed capacity checks (40 slots < 40 + 1 needed).
-    let r_cap: |opd|::PredEvalResult = |opd|::reduce_predicate_dag_slice(@nodes[..], g37, @mutable answers[0u64..40u64]);
+    let r_cap: |opd|::PredEvalResult = |ep|::spin_predicates_reduce_predicate_dag_slice(@nodes[..], g37, @mutable answers[0u64..40u64]);
     assert_true(r_cap.status == |opd|::PRED_ERR_CAPACITY);
     assert_true(r_cap.obs == |opd|::OBS_UNPROVED);
 
-    let d_cap: |opd|::PredEvalResult = |opd|::decide_stable_word_slice(@nodes[..], g40, @tests_disjoint[..], 0u64, 100u64, @mutable answers[0u64..40u64]);
+    let d_cap: |opd|::PredEvalResult = |ep|::spin_predicates_decide_stable_word_slice(
+        @nodes[..],
+        g40,
+        @tests_disjoint[..],
+        0u64,
+        100u64,
+        @mutable answers[0u64..40u64]
+    );
     assert_true(d_cap.status == |opd|::PRED_ERR_CAPACITY);
     assert_true(d_cap.obs == |opd|::OBS_UNPROVED);
 
@@ -471,7 +492,7 @@ public machine test_observation_predicate_dag_unbounded_slices()
         positive: true,
         pivot: 10u64
     };
-    let d_oob: |opd|::PredEvalResult = |opd|::decide_stable_word_slice(@nodes[..], g40, @tests_oob[..], 0u64, 100u64, @mutable answers[..]);
+    let d_oob: |opd|::PredEvalResult = |ep|::spin_predicates_decide_stable_word_slice(@nodes[..], g40, @tests_oob[..], 0u64, 100u64, @mutable answers[..]);
     assert_true(d_oob.status == |opd|::PRED_ERR_INVALID_NODE);
     assert_true(d_oob.obs == |opd|::OBS_UNPROVED);
 
@@ -482,7 +503,7 @@ public machine test_observation_predicate_dag_unbounded_slices()
     // Empty DAG works even with a 0-length scratch slice.
     mutable empty_nodes: [|opd|::PredNode; 0];
     mutable empty_answers: [u64; 0];
-    let r_empty: |opd|::PredEvalResult = |opd|::reduce_predicate_dag_slice(@empty_nodes[..], alw, @mutable empty_answers[..]);
+    let r_empty: |opd|::PredEvalResult = |ep|::spin_predicates_reduce_predicate_dag_slice(@empty_nodes[..], alw, @mutable empty_answers[..]);
     assert_true(r_empty.status == |opd|::PRED_OK);
     assert_true(r_empty.obs == |opd|::OBS_TRUE);
 }
