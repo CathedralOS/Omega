@@ -87,7 +87,7 @@ fn declared_result_leaves(
     result: &terminal_psi::BoundaryStructuralResultDeclaration,
     groups: &[DeclaredResultLifetime],
     count: usize,
-) -> Result<Vec<Vec<StructuralPathSegment>>, &'static str> {
+) -> Result<crate::borrowed_storage::SegmentPool<StructuralPathSegment>, &'static str> {
     let mut declared = Vec::with_capacity(count);
     for group in groups {
         declared.extend(group.results.iter());
@@ -124,7 +124,12 @@ fn declared_result_leaves(
     }) {
         return Err("boundary lifetime groups do not cover its complete result frontier");
     }
-    Ok(leaves.into_iter().map(|leaf| leaf.path).collect())
+    let mut pool = crate::borrowed_storage::SegmentPool::default();
+    for leaf in leaves {
+        pool.push(&leaf.path)
+            .ok_or("boundary result leaf pool overflow")?;
+    }
+    Ok(pool)
 }
 
 pub(crate) fn provider_lifetime_debts(
@@ -546,7 +551,7 @@ pub fn boundary_result_slots(
                 path: descriptor.path,
                 origins: vec![DescriptorStoredOrigin::Provider(DescriptorProviderOrigin {
                     boundary: boundary.id,
-                    output: DescriptorProviderOutput::Result(path.clone()),
+                    output: DescriptorProviderOutput::Result(path.to_vec()),
                     invocations: Vec::new(),
                     projection: crate::borrowed_storage::Projection::new(&[]),
                     lifetime_dependencies: dependencies.clone(),
@@ -673,7 +678,7 @@ fn boundary_result_lifetimes_and_leaves_indexed<'boundary>(
 ) -> Result<
     (
         &'boundary [DeclaredResultLifetime],
-        Vec<Vec<StructuralPathSegment>>,
+        crate::borrowed_storage::SegmentPool<StructuralPathSegment>,
     ),
     &'static str,
 > {
@@ -692,14 +697,14 @@ fn boundary_result_lifetimes_and_leaves_indexed<'boundary>(
             ) {
                 Err("boundary result has an unresolved declared lifetime frontier")
             } else {
-                Ok((&[], Vec::new()))
+                Ok((&[], crate::borrowed_storage::SegmentPool::default()))
             };
         }
     };
     let count = super::validate_result_lifetime_groups(groups)?;
     let BoundaryMachineResult::Structural(result) = &boundary.result else {
         return if groups.is_empty() {
-            Ok((groups, Vec::new()))
+            Ok((groups, crate::borrowed_storage::SegmentPool::default()))
         } else {
             Err("nonstructural boundary result advertises borrowed lifetime leaves")
         };
