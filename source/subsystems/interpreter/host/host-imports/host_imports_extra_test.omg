@@ -1764,6 +1764,52 @@ public machine test_clock_selector_poll_timespec_and_windows_word_codecs()
     require_true(|clk|::validate_clock_effect_buffers(|clk|::CLOCK_IMPL_READ_TIMESPEC, 0u64, 1u64) == |clk|::CLOCK_EXEC_OK);
     require_true(|clk|::validate_clock_status_result(|clk|::CLOCK_RESULT_I32, -22i64));
     require_true(!|clk|::validate_clock_status_result(|clk|::CLOCK_RESULT_I32, 3000000000i64));
+
+    // 5. Timer wait classification admits Poll + finite Windows Sleep and refuses other ops (`#22255`).
+    let win_sleep: |clk|::ClockSelectResult = |clk|::select_clock_implementation(
+        false,
+        |clk|::CLOCK_TARGET_WINDOWS_X64,
+        0u64,
+        |clk|::CLOCK_LOCATOR_PE_BY_NAME,
+        "kernel32.dll",
+        "Sleep"
+    );
+    require_true(win_sleep.matched && win_sleep.implementation == |clk|::CLOCK_IMPL_WINDOWS_SLEEP);
+    require_true(|clk|::clock_impl_is_timer_wait(|clk|::CLOCK_IMPL_POLL));
+    require_true(|clk|::clock_impl_is_timer_wait(|clk|::CLOCK_IMPL_WINDOWS_SLEEP));
+    require_true(!|clk|::clock_impl_is_timer_wait(|clk|::CLOCK_IMPL_READ));
+    require_true(!|clk|::clock_impl_is_timer_wait(|clk|::CLOCK_IMPL_READ_TIMESPEC));
+    require_true(!|clk|::clock_impl_is_timer_wait(|clk|::CLOCK_IMPL_NANOSLEEP));
+    require_true(!|clk|::clock_impl_is_timer_wait(|clk|::CLOCK_IMPL_WINDOWS_COUNTER));
+    require_true(!|clk|::clock_impl_is_timer_wait(|clk|::CLOCK_IMPL_WINDOWS_FREQUENCY));
+    require_true(!|clk|::clock_impl_is_timer_wait(|clk|::CLOCK_IMPL_WINDOWS_FILETIME));
+    require_true(!|clk|::clock_impl_is_timer_wait(|clk|::CLOCK_IMPL_NONE));
+    require_true(|hid|::classify_bound_adapter_synchronization(
+        |hid|::ADAPTER_CLOCK,
+        false,
+        |clk|::clock_impl_is_timer_wait(win_sleep.implementation),
+        |hid|::SYNC_CLASS_UNCLASSIFIED
+    ) == |hid|::SYNC_CLASS_TIMERS);
+    require_true(|hid|::classify_bound_adapter_synchronization(
+        |hid|::ADAPTER_CLOCK,
+        false,
+        |clk|::clock_impl_is_timer_wait(|clk|::CLOCK_IMPL_NANOSLEEP),
+        |hid|::SYNC_CLASS_UNCLASSIFIED
+    ) == |hid|::SYNC_CLASS_UNCLASSIFIED);
+
+    // 6. `advance_clock_with_timer_wait` advances snapshot time and refuses a busy clock without parking.
+    mutable timer_snap: |clk|::ClockSnapshotState = |clk|::ClockSnapshotState {
+        monotonic_nanoseconds: 1000u64,
+        unix_nanoseconds: 5000u64,
+        has_wait_ceiling: true,
+        remaining_wait_nanoseconds: 10000000u64
+    };
+    let sleep_ns: |clk|::SleepDurationResult = |clk|::windows_sleep_milliseconds_to_nanoseconds(5u64);
+    require_true(sleep_ns.status == |clk|::SLEEP_STATUS_OK && sleep_ns.duration_nanoseconds == 5000000u64);
+    require_true(|clk|::advance_clock_with_timer_wait(@mutable timer_snap, true, sleep_ns.duration_nanoseconds) == |clk|::CLOCK_STATUS_UNAVAILABLE);
+    require_true(timer_snap.monotonic_nanoseconds == 1000u64 && timer_snap.remaining_wait_nanoseconds == 10000000u64);
+    require_true(|clk|::advance_clock_with_timer_wait(@mutable timer_snap, false, sleep_ns.duration_nanoseconds) == |clk|::CLOCK_STATUS_OK);
+    require_true(timer_snap.monotonic_nanoseconds == 5001000u64 && timer_snap.unix_nanoseconds == 5005000u64 && timer_snap.remaining_wait_nanoseconds == 5000000u64);
 }
 
 public machine test_topology_admission_and_sysctl_codecs()

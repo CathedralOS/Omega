@@ -698,6 +698,15 @@ public machine test_clock_admission_platform_selection_and_validation()
         exact_foreign_call_admitted: true
     };
     require_true(|ca|::validate_clock_admission(win_filetime_ok) == |ca|::CLOCK_ADMIT_OK);
+    require_true(|ca|::clock_impl_is_timer_wait(|ca|::CLOCK_IMPL_POLL));
+    require_true(|ca|::clock_impl_is_timer_wait(|ca|::CLOCK_IMPL_WIN_SLEEP));
+    require_true(!|ca|::clock_impl_is_timer_wait(|ca|::CLOCK_IMPL_READ));
+    require_true(!|ca|::clock_impl_is_timer_wait(|ca|::CLOCK_IMPL_READ_TIMESPEC));
+    require_true(!|ca|::clock_impl_is_timer_wait(|ca|::CLOCK_IMPL_NANOSLEEP));
+    require_true(!|ca|::clock_impl_is_timer_wait(|ca|::CLOCK_IMPL_WIN_COUNTER));
+    require_true(!|ca|::clock_impl_is_timer_wait(|ca|::CLOCK_IMPL_WIN_FREQUENCY));
+    require_true(!|ca|::clock_impl_is_timer_wait(|ca|::CLOCK_IMPL_WIN_FILETIME));
+    require_true(!|ca|::clock_impl_is_timer_wait(|ca|::CLOCK_IMPL_NONE));
 }
 
 public machine test_borrowed_storage_compact_array_pointer_plan_path_search_and_stage()
