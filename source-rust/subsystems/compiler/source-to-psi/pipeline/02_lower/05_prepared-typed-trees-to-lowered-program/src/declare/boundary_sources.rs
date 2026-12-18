@@ -24,7 +24,7 @@ pub(crate) struct BoundaryDeclarationSource {
     pub callable: String,
     pub(crate) origin: BoundaryOrigin,
     pub(super) machine: String,
-    pub(super) state: String,
+    pub(crate) state: String,
     pub(super) semantic: String,
     pub(super) parameter_types: Vec<String>,
     pub(super) parameter_modes: Vec<(bool, bool, language_core::BindingRelevance)>,

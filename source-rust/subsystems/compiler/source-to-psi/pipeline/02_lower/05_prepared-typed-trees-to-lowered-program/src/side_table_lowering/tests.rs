@@ -576,20 +576,16 @@ fn attach_provider_selections_publishes_calling_policy_inherited_receivers_and_u
         "inherited conformance question must target the declaring parent trait"
     );
 
-    // Negative twin: unselected conformance is still statically checked (provider: None)
-    // without being published as a selected provider.
+    // Unselected conformance is statically checked as a provider candidate
+    // without being published as a selected Build provider in provider_selections.
     assert_eq!(elaboration.module.interfaces.provider_selections.len(), 1);
     assert_eq!(elaboration.static_conformances.len(), 2);
     assert!(
         elaboration
             .static_conformances
             .iter()
-            .any(|question| question.provider.is_some())
-            && elaboration
-                .static_conformances
-                .iter()
-                .any(|question| question.provider.is_none()),
-        "both selected and unselected conformances must be queued for Stage 06 checking"
+            .all(|question| question.provider.is_some()),
+        "both selected and unselected boundary conformances must carry provider candidate metadata for Stage 06 checking"
     );
 }
 

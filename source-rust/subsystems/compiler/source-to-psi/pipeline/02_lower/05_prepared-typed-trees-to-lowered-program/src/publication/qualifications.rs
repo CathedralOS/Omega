@@ -626,11 +626,16 @@ impl Qualifications {
                         }
                     }
                     RouteKind::Requirement { boundary: true } => {
+                        let state_identity = issuer
+                            .declaration
+                            .as_deref()
+                            .map(|text| self.identities.intern(text))
+                            .unwrap_or_else(|| {
+                                self.identities.intern(&format!("{}::entry", issuer.name))
+                            });
                         ordered.push((
                             StructuralEstablishmentRoute::BoundaryRequirement {
-                                declaration: NominalDeclarationIdentity::new(
-                                    self.identities.intern(&format!("{}::entry", issuer.name)),
-                                ),
+                                declaration: NominalDeclarationIdentity::new(state_identity),
                                 requirement_identity: name,
                             },
                             issuer.bodies.clone(),

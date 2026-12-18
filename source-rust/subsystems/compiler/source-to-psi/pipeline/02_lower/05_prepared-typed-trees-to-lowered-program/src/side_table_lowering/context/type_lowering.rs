@@ -201,6 +201,7 @@ impl<'a> SideTableContext<'a> {
                 case_field_names: CaseFieldNames::new(),
             });
         self.record_metadata.push(meta);
+        self.qualified_record_bases.push((base_id, id));
         Ok(id)
     }
 
@@ -427,6 +428,7 @@ impl<'a> SideTableContext<'a> {
                 case_field_names: CaseFieldNames::default(),
             });
         self.record_metadata.push(meta);
+        self.qualified_record_bases.push((base_id, id));
         Ok(id)
     }
 
@@ -1326,17 +1328,63 @@ impl<'a> SideTableContext<'a> {
                         continue;
                     }
                     if contract_sig.is_place(runtime_position) {
-                        param_lifetimes.clear();
-                        super::super::declarations::written_lifetimes(
-                            self.syntax,
-                            parameter.type_reference,
-                            &mut param_lifetimes,
-                        );
-                        if param_lifetimes
-                            .iter()
-                            .any(|name| result_lifetimes.contains(name))
-                        {
-                            lifetime_inputs.push(lane);
+                        let mut param_ref = parameter.type_reference;
+                        while param_ref.is_valid() {
+                            if let syntax_trees::types::TypeReferenceNode::Constrained {
+                                base_type,
+                                ..
+                            } = self.syntax.type_references.type_reference(param_ref)
+                            {
+                                param_ref = *base_type;
+                            } else {
+                                break;
+                            }
+                        }
+                        match self.syntax.type_references.type_reference(param_ref) {
+                            syntax_trees::types::TypeReferenceNode::Reference {
+                                referee,
+                                lifetime,
+                                ..
+                            } => {
+                                let referent = lifetime.as_ref().is_some_and(|name| {
+                                    let text = name.as_str(self.syntax);
+                                    result_lifetimes.iter().any(|res| res == text)
+                                });
+                                param_lifetimes.clear();
+                                super::super::declarations::written_lifetimes(
+                                    self.syntax,
+                                    *referee,
+                                    &mut param_lifetimes,
+                                );
+                                let stored = param_lifetimes
+                                    .iter()
+                                    .any(|name| result_lifetimes.contains(name));
+                                if referent || stored {
+                                    lifetime_inputs.push(crate::callables::CallableLifetimeInput {
+                                        lane,
+                                        referent,
+                                        stored,
+                                    });
+                                }
+                            }
+                            _ => {
+                                param_lifetimes.clear();
+                                super::super::declarations::written_lifetimes(
+                                    self.syntax,
+                                    param_ref,
+                                    &mut param_lifetimes,
+                                );
+                                if param_lifetimes
+                                    .iter()
+                                    .any(|name| result_lifetimes.contains(name))
+                                {
+                                    lifetime_inputs.push(crate::callables::CallableLifetimeInput {
+                                        lane,
+                                        referent: false,
+                                        stored: true,
+                                    });
+                                }
+                            }
                         }
                         lane += 1;
                     }

@@ -296,6 +296,17 @@ impl<'a> SideTableContext<'a> {
         source: StructuralTypeId,
         destination: StructuralTypeId,
     ) -> bool {
+        let mut refined_cursor = destination;
+        while let Some(&(base, _)) = self
+            .qualified_record_bases
+            .iter()
+            .find(|&&(_, refined)| refined == refined_cursor)
+        {
+            if base == source {
+                return true;
+            }
+            refined_cursor = base;
+        }
         if self
             .data_instances
             .iter_owner_records()

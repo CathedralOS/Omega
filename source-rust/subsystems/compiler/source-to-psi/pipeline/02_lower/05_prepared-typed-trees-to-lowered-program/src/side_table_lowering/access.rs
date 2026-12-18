@@ -41,6 +41,7 @@ pub(super) struct AccessPolicyPlan {
 
 pub(crate) struct Issuer {
     pub name: String,
+    pub declaration: Option<String>,
     pub kind: RouteKind,
     pub bodies: Vec<MachineId>,
     pub schema: Option<(String, Vec<u8>)>,
@@ -269,7 +270,7 @@ fn issuer(context: &SideTableContext<'_>, route: ExpressionHandle) -> Option<Iss
         .resolved
         .expression_symbol(context.dense_index, *target)?;
     let mut schema = None;
-    let (name, kind) =
+    let (name, declaration, kind) =
         if let Some((owner_symbol, ordinal)) = context.resolved.trait_method(selected) {
             let declaration = context.trait_definition(owner_symbol)?;
             let owner = declaration.name.as_str(syntax);
@@ -397,8 +398,25 @@ fn issuer(context: &SideTableContext<'_>, route: ExpressionHandle) -> Option<Iss
                     bodies.push(plan.machine_id);
                 }
             }
+            let qualified = format!("{owner}::{method}");
+            let nominal_state = declaration
+                .is_boundary
+                .then(|| {
+                    context.sources.and_then(|sources| {
+                        super::declarations::nominal_source(
+                            sources,
+                            declared_source,
+                            &qualified,
+                            MachineId::new(1).expect("nonzero machine id"),
+                        )
+                        .ok()
+                        .map(|nominal| nominal.identity(Some("entry")))
+                    })
+                })
+                .flatten();
             (
-                format!("{owner}::{method}"),
+                qualified,
+                nominal_state,
                 RouteKind::Requirement {
                     boundary: declaration.is_boundary,
                 },
@@ -426,10 +444,11 @@ fn issuer(context: &SideTableContext<'_>, route: ExpressionHandle) -> Option<Iss
             } else {
                 RouteKind::Exact
             };
-            (declaration.name.as_str(syntax).to_owned(), route_kind)
+            (declaration.name.as_str(syntax).to_owned(), None, route_kind)
         };
     Some(Issuer {
         name,
+        declaration,
         kind,
         bodies,
         schema,

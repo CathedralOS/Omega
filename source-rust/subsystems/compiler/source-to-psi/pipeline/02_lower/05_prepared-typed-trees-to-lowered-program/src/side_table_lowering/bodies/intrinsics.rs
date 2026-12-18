@@ -271,6 +271,29 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             ));
         }
 
+        let reusable_context = if matches!(
+            context_expr.kind,
+            ExpressionKind::Borrow { .. } | ExpressionKind::Slot(_)
+        ) {
+            context_expr
+        } else if let Some(ctx_ty) = context_expr.result {
+            let ctx_slot = self
+                .scope
+                .push_local(ctx_ty, None, "__reflect_context".to_owned());
+            out.push(Statement::Bind {
+                slot: ctx_slot,
+                value: context_expr,
+            });
+            Expression {
+                call_context: None,
+                kind: ExpressionKind::Slot(ctx_slot),
+                result: Some(ctx_ty),
+                source,
+            }
+        } else {
+            context_expr
+        };
+
         for (decl_pos, rt_index, field_name, stable_number, is_erased, field_ty, qualified_type) in
             field_entries
         {
@@ -334,18 +357,43 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             };
 
             let mut call_args = Vec::with_capacity(3);
-            let ctx_arg = if matches!(context_expr.kind, ExpressionKind::Borrow { .. }) {
-                context_expr.clone()
+            let ctx_arg = if matches!(reusable_context.kind, ExpressionKind::Borrow { .. }) {
+                reusable_context.clone()
+            } else if let Some(ValueType::Record(record, qualification, regions)) =
+                reusable_context.result
+                && let Some(StorageShape::Reference { referent, .. }) =
+                    self.context.records.get(record).map(|row| &row.shape)
+            {
+                let referent_ty =
+                    element_value_type_for_record(self.context, *referent, qualification)
+                        .unwrap_or(ValueType::Record(*referent, qualification, regions));
+                let referent_expr = Expression {
+                    call_context: None,
+                    kind: ExpressionKind::Referent(Box::new(reusable_context.clone())),
+                    result: Some(referent_ty),
+                    source,
+                };
+                Expression {
+                    call_context: None,
+                    kind: ExpressionKind::Borrow {
+                        access: language_core::ReferenceAccess::Mutable,
+                        place: Box::new(referent_expr),
+                        home: None,
+                        window: None,
+                    },
+                    result: Some(referent_ty),
+                    source,
+                }
             } else {
                 Expression {
                     call_context: None,
                     kind: ExpressionKind::Borrow {
                         access: language_core::ReferenceAccess::Mutable,
-                        place: Box::new(context_expr.clone()),
+                        place: Box::new(reusable_context.clone()),
                         home: None,
                         window: None,
                     },
-                    result: context_expr.result,
+                    result: reusable_context.result,
                     source,
                 }
             };

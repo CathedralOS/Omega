@@ -1119,14 +1119,10 @@ fn attach_provider_contracts(
                     == terminal_check_tables::contracts::StaticImplementation::Machine(
                         method.candidate_machine,
                     )
-                    && if selection.selected {
-                        question.provider.as_ref().is_some_and(|provider| {
-                            provider.boundary == boundary_id
-                                && provider.declaration.identity() == provider_declaration
-                        })
-                    } else {
-                        question.provider.is_none()
-                    }
+                    && question.provider.as_ref().is_some_and(|provider| {
+                        provider.boundary == boundary_id
+                            && provider.declaration.identity() == provider_declaration
+                    })
             });
             if already_queued {
                 continue;
@@ -1299,20 +1295,18 @@ fn attach_provider_contracts(
                     captured_scalars: Vec::new(),
                     required,
                     envelope,
-                    provider: selection.selected.then(|| {
-                        terminal_check_tables::contracts::StaticProviderCandidate {
-                            boundary: boundary_id,
-                            declaration: terminal_psi::NominalDeclarationIdentity::new(
-                                provider_declaration,
-                            ),
-                            provider_identity: selection.provider_name.to_owned(),
-                            source_requirement: method.requirement_name.to_owned(),
-                            source_candidate: format!(
-                                "{}::{}",
-                                selection.provider_name, method.method_name
-                            ),
-                            package: selection.package,
-                        }
+                    provider: Some(terminal_check_tables::contracts::StaticProviderCandidate {
+                        boundary: boundary_id,
+                        declaration: terminal_psi::NominalDeclarationIdentity::new(
+                            provider_declaration,
+                        ),
+                        provider_identity: selection.provider_name.to_owned(),
+                        source_requirement: method.requirement_name.to_owned(),
+                        source_candidate: format!(
+                            "{}::{}",
+                            selection.provider_name, method.method_name
+                        ),
+                        package: selection.package,
                     }),
                 },
             );
