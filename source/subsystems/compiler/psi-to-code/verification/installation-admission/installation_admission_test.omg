@@ -4,13 +4,13 @@ use {installation_conditions}/interrupt_stack.omg as cond_stack;
 use {installation_conditions}/review.omg as cond_review;
 use {installation_admission_selected_control_and_spills}/selected_control_and_spills.omg as ctrl_spills;
 use {installation_admission_selected_expressions}/selected_expressions.omg as sel_exprs;
-use admit_installation_guards.omg as grd;
-use arrival.omg as arr;
-use authority.omg as auth;
-use ram.omg as rm;
-use cpu.omg as cp;
+use guards/admit_installation_guards.omg as grd;
+use guards/arrival.omg as arr;
+use guards/authority.omg as auth;
+use resources/ram.omg as rm;
+use resources/cpu.omg as cp;
 use selected.omg as sel;
-use installation_admission_entrypoints.omg as iae;
+use installation_admission.omg as iae;
 
 public data InstallationAdmissionBufs {
     entries: [|grd|::PlacementKey; 8];

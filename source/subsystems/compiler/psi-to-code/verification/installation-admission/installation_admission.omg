@@ -1,11 +1,19 @@
-// Unified entrypoints for all 6 `installation_admission` modules:
-// `admit_installation_guards`, `arrival`, `authority`, `cpu`, `ram`, and `selected`.
+// Canonical entry point for `installation_admission`.
+//
+// Directory map:
+// - `installation_admission.omg` -- package entry point wiring guards, resources, and selected checks
+// - `guards/`                    -- guard admission (`admit_installation_guards.omg`), arrival (`arrival.omg`),
+//                                   and bound authority (`authority.omg`)
+// - `resources/`                 -- CPU (`cpu.omg`) and RAM (`ram.omg`) installation resource verification
+// - `selected.omg`               -- selected-instruction admission coordinating `selected_control_and_spills/`
+//                                   and `selected_expressions/`
+// - `bound-installations/`, `conditions/`, `selected_control_and_spills/`, `selected_expressions/` -- child sub-packages
 
-use admit_installation_guards.omg as grd;
-use arrival.omg as arr;
-use authority.omg as auth;
-use cpu.omg as cp;
-use ram.omg as rm;
+use guards/admit_installation_guards.omg as grd;
+use guards/arrival.omg as arr;
+use guards/authority.omg as auth;
+use resources/cpu.omg as cp;
+use resources/ram.omg as rm;
 use selected.omg as sel;
 
 // 1. admit_installation_guards.omg

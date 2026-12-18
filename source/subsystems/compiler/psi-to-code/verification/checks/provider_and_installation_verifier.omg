@@ -1,10 +1,10 @@
 // Installation admission, provider admission, provider correspondence,
 // native-binding admission, and target-provider verification.
 
-use {installation_admission}/admit_installation_guards.omg as inst_guards;
-use {installation_admission}/ram.omg as inst_ram;
-use {installation_admission}/arrival.omg as inst_arrival;
-use {installation_admission}/cpu.omg as inst_cpu;
+use {installation_admission}/guards/admit_installation_guards.omg as inst_guards;
+use {installation_admission}/resources/ram.omg as inst_ram;
+use {installation_admission}/guards/arrival.omg as inst_arrival;
+use {installation_admission}/resources/cpu.omg as inst_cpu;
 use {native_provider_admission}/admission_and_handles.omg as prov_admission;
 use {native_provider_admission}/installation_and_bindings.omg as prov_install;
 use {provider_correspondence}/boundary.omg as prov_boundary;
