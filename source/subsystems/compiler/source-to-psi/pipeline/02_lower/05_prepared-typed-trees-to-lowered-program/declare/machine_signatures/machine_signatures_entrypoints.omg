@@ -53,3 +53,38 @@ public machine validate_scope_symbols(
 {
     |msig|::validate_scope_symbols(scope, len)
 }
+
+public machine build_applied_scope(
+    params: @[|msig|::MachineParam],
+    args: @[|msig|::ScopeBinding],
+    is_rigid: bool,
+    outer_scope: @[|msig|::ScopeBinding],
+    out: @mutable [|msig|::ScopeBinding]
+) -> |msig|::AppliedScopeResult
+    ensures result.out_len <= out.length
+{
+    |msig|::build_applied_scope(params, args, is_rigid, outer_scope, out)
+}
+
+public machine build_applied_scope_indexed(
+    params: @[|msig|::MachineParam],
+    args: @[|msig|::ScopeBinding],
+    is_rigid: bool,
+    outer_scope: @[|msig|::ScopeBinding],
+    out: @mutable [|msig|::ScopeBinding],
+    seen_slots: @mutable [u32]
+) -> |msig|::AppliedScopeResult
+    ensures result.out_len <= out.length
+{
+    |msig|::build_applied_scope_indexed(params, args, is_rigid, outer_scope, out, seen_slots)
+}
+
+public machine build_alternative_scope(
+    params: @[|msig|::MachineParam],
+    args: @[|msig|::AltArg],
+    out: @mutable [|msig|::ScopeBinding]
+) -> |msig|::AlternativeScopeResult
+    ensures result.scope_len <= out.length
+{
+    |msig|::build_alternative_scope(params, args, out)
+}

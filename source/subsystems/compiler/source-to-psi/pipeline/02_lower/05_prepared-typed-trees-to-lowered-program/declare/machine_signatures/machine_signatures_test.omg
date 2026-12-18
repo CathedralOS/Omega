@@ -222,3 +222,128 @@ public machine test_machine_signatures_entrypoints_wiring()
     ];
     assert_true(|entry|::validate_scope_symbols(@scope[..], 2u64) == |msig|::MSIG_OK);
 }
+
+machine init_200_params_and_alt_args(
+    params: @mutable [|msig|::MachineParam],
+    alt_args: @mutable [|msig|::AltArg],
+    app_args: @mutable [|msig|::ScopeBinding],
+    idx: u64
+)
+    requires params.length == 200u64
+    requires alt_args.length == 200u64
+    requires app_args.length == 200u64
+    requires idx <= 200u64
+    terminates by 200u64 - idx
+{
+    match idx >= 200u64 {
+        true -> {},
+        false -> {
+            params[idx] = |msig|::MachineParam {
+                symbol: idx + 1000u64,
+                kind: |msig|::PARAM_TYPE,
+                requires_unqualified: (idx & 1u64) == 1u64
+            };
+            let alt_kind: u64 = match idx % 4u64 {
+                0u64 -> |msig|::ALT_SOURCE,
+                1u64 -> |msig|::ALT_CARRIER_FIXED,
+                2u64 -> |msig|::ALT_CARRIER_UNBOUNDED,
+                _ -> |msig|::ALT_CARRIER_OTHER
+            };
+            alt_args[idx] = |msig|::AltArg { kind: alt_kind, val_or_ref: idx + 5000u64 };
+            app_args[idx] = |msig|::ScopeBinding { symbol: 0u64, val_kind: |msig|::VAL_CONCRETE, val_id: idx };
+            init_200_params_and_alt_args(params, alt_args, app_args, idx + 1u64)
+        }
+    }
+}
+
+machine init_100_outer_scope(
+    outer: @mutable [|msig|::ScopeBinding],
+    idx: u64
+)
+    requires outer.length == 100u64
+    requires idx <= 100u64
+    terminates by 100u64 - idx
+{
+    match idx >= 100u64 {
+        true -> {},
+        false -> {
+            // 0..24 duplicate symbols from params (1000..1024), 25..49 non-rigid concrete (skipped), 50..99 fresh rigid (50 added).
+            let sym: u64 = match idx < 25u64 {
+                true -> idx + 1000u64,
+                false -> idx + 2000u64
+            };
+            let vk: u64 = match idx >= 25u64 && idx < 50u64 {
+                true -> |msig|::VAL_CONCRETE,
+                false -> |msig|::VAL_RIGID
+            };
+            outer[idx] = |msig|::ScopeBinding { symbol: sym, val_kind: vk, val_id: idx };
+            init_100_outer_scope(outer, idx + 1u64)
+        }
+    }
+}
+
+machine poison_seen_slots(
+    slots: @mutable [u32],
+    idx: u64
+)
+    requires idx <= slots.length
+    terminates by slots.length - idx
+{
+    match idx >= slots.length {
+        true -> {},
+        false -> {
+            slots[idx] = 0xfeedfaceu32;
+            poison_seen_slots(slots, idx + 1u64)
+        }
+    }
+}
+
+public machine test_unbounded_alternative_scope_and_indexed_applied_scope()
+    satisfies Stage05MachineSignaturesTests::run
+    crashes? Trap
+{
+    // 1. 200 params (> 128 legacy cap) in build_alternative_scope via entrypoint.
+    mutable params: [|msig|::MachineParam; 200];
+    mutable alt_args: [|msig|::AltArg; 200];
+    mutable app_args: [|msig|::ScopeBinding; 200];
+    init_200_params_and_alt_args(@mutable params[..], @mutable alt_args[..], @mutable app_args[..], 0u64);
+    mutable alt_out: [|msig|::ScopeBinding; 200];
+    let alt: |msig|::AlternativeScopeResult = |entry|::build_alternative_scope(@params[..], @alt_args[..], @mutable alt_out[..]);
+    // 50 each of SOURCE (idx%4==0), FIXED (idx%4==1, req_unqual=true -> 0 open_qual), UNBOUNDED (idx%4==2, req_unqual=false -> 50 open_qual), OTHER (idx%4==3).
+    assert_true(alt.status == |msig|::MSIG_OK && alt.scope_len == 200u64);
+    assert_true(alt.source_alt_count == 50u64 && alt.width_binder_count == 50u64 && alt.open_qual_count == 50u64 && alt.rigid_carrier_count == 50u64);
+    assert_true(alt_out[0u64].symbol == 1000u64 && alt_out[199u64].symbol == 1199u64 && alt_out[199u64].val_id == 199u64);
+
+    // Negative twin: undersized out fails closed for alternative scope.
+    mutable short_alt_out: [|msig|::ScopeBinding; 199];
+    assert_true(|entry|::build_alternative_scope(@params[..], @alt_args[..], @mutable short_alt_out[..]).status == |msig|::MSIG_FOREIGN);
+
+    // 2. O(N+M) build_applied_scope_indexed with 200 params + 100 outer bindings (50 fresh rigid -> 250 total) over dirty scratch.
+    mutable outer: [|msig|::ScopeBinding; 100];
+    init_100_outer_scope(@mutable outer[..], 0u64);
+    mutable app_out: [|msig|::ScopeBinding; 250];
+    mutable seen_slots: [u32; 512];
+    poison_seen_slots(@mutable seen_slots[..], 0u64);
+    let idx_res: |msig|::AppliedScopeResult = |entry|::build_applied_scope_indexed(
+        @params[..],
+        @app_args[..],
+        true,
+        @outer[..],
+        @mutable app_out[..],
+        @mutable seen_slots[..]
+    );
+    assert_true(idx_res.status == |msig|::MSIG_OK && idx_res.out_len == 250u64);
+    assert_true(app_out[0u64].symbol == 1000u64 && app_out[199u64].symbol == 1199u64 && app_out[200u64].symbol == 2050u64 && app_out[249u64].symbol == 2099u64);
+
+    // Negative twins: fail-closed on applied_params overflow, outer-rigid merge overflow, and seen_slots probe exhaustion.
+    mutable short_params_out: [|msig|::ScopeBinding; 199];
+    assert_true(|entry|::build_applied_scope(@params[..], @app_args[..], false, @outer[..], @mutable short_params_out[..]).status == |msig|::MSIG_FOREIGN);
+    assert_true(|entry|::build_applied_scope_indexed(@params[..], @app_args[..], false, @outer[..], @mutable short_params_out[..], @mutable seen_slots[..]).status == |msig|::MSIG_FOREIGN);
+
+    mutable short_merge_out: [|msig|::ScopeBinding; 249];
+    assert_true(|entry|::build_applied_scope(@params[..], @app_args[..], true, @outer[..], @mutable short_merge_out[..]).status == |msig|::MSIG_FOREIGN);
+    assert_true(|entry|::build_applied_scope_indexed(@params[..], @app_args[..], true, @outer[..], @mutable short_merge_out[..], @mutable seen_slots[..]).status == |msig|::MSIG_FOREIGN);
+
+    mutable tiny_slots: [u32; 64];
+    assert_true(|entry|::build_applied_scope_indexed(@params[..], @app_args[..], true, @outer[..], @mutable app_out[..], @mutable tiny_slots[..]).status == |msig|::MSIG_FOREIGN);
+}
