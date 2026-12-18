@@ -939,7 +939,20 @@ machine follow(
             let nested: bool = inputs.successor_name.len != 0;
             let next: Continuation = match pending == 0 {
                 true -> Continuation::Joined { count: 0 },
-                false -> blocks? continue_build(command, display, outcome, inputs, @frontend_workspace.parsed, runtime, library, target, root, child)
+                false ->
+                    blocks? continue_build(
+                        command,
+                        display,
+                        outcome,
+                        |local|::Admission::NotApplication,
+                        inputs,
+                        @frontend_workspace.parsed,
+                        runtime,
+                        library,
+                        target,
+                        root,
+                        child
+                    )
             };
             transition next {
                 Continuation::Reported -> BuildInputResult::ChildFailure,
@@ -1773,7 +1786,7 @@ machine child_reason(
     match result {
         |children|::Result::DuplicateAlias -> "duplicate product dependency alias in staged Build",
         |children|::Result::InvalidName -> "invalid dependency alias or declared package name",
-        |children|::Result::Checked { .. } -> "Build inputs still require package and provider admission",
+        |children|::Result::Checked { .. } -> "checked dependencies did not supply the requested Build stage",
         |children|::Result::Capacity -> "dependencies exceed hosted plan storage",
         _ -> "invalid registration on the completed Build"
     }
@@ -1840,6 +1853,7 @@ machine supply_library(
 
 machine plan_children<'stage>(
     outcome: BuildInputResult,
+    admission: |local|::Admission,
     target: u8,
     root: @[u8],
     inputs: @'stage |build_sources|::Workspace,
@@ -1867,9 +1881,14 @@ machine plan_children<'stage>(
         _ -> 0
     };
     transition {
-        next == 0 -> ChildStep::Refused {
-                reason: child_reason(|children|::check(host, @mutable child.candidates))
-            },
+        next == 0 -> {
+            let checked: |children|::Result = |children|::check(host, @mutable child.candidates);
+            let reason: @[u8] = match checked {
+                |children|::Result::Checked { .. } -> |local|::admission_message(admission),
+                _ -> child_reason(checked)
+            };
+            ChildStep::Refused { reason: reason }
+        },
         size == 0 || size > used || used > inputs.pool.length || stage.len == 0 || stage.start > used || stage.len > used - stage.start ->
             ChildStep::Refused { reason: "invalid retained Build entry" },
         _ -> {
@@ -2883,6 +2902,7 @@ machine continue_build(
     command: SourceCommand,
     path: @[u8],
     outcome: BuildInputResult,
+    admission: |local|::Admission,
     inputs: @|build_sources|::Workspace,
     parsed: @|syntax|::ParsedText,
     runtime: @mutable |activation|::InterpreterWorkspace,
@@ -2902,7 +2922,7 @@ machine continue_build(
         false -> Continuation::Reported,
         true -> {
             let host: @|requests|::Host = @runtime.dependencies.host;
-            let next: Continuation = match plan_children(outcome, target, root, inputs, parsed, @runtime.product_text[..], host, child) {
+            let next: Continuation = match plan_children(outcome, admission, target, root, inputs, parsed, @runtime.product_text[..], host, child) {
                 ChildStep::Refused { reason } -> {
                     source_error(command, "", path, "", ": ", reason);
                     Continuation::Reported
@@ -3249,19 +3269,24 @@ public machine prepare_application(
     crashes? Abort
 {
     product.machine_id = 0;
-    let accepted: bool = match outcome {
+    let admission: |local|::Admission = match outcome {
         BuildInputResult::Activation { result,.. } ->
-            !request.is_successor && !request.run_tests && !request.compare_tests && |local|::accepts(
-                result,
-                @execution.dependencies,
-                @execution.product_text[..],
-                |frontend|::build_request_sites(publication),
-                target,
-                @mutable product.planning.providers,
-                @mutable product.selected
-            ),
-        _ -> false
+            match request.is_successor || request.run_tests || request.compare_tests {
+                true -> |local|::Admission::NotApplication,
+                false ->
+                    |local|::admit(
+                        result,
+                        @execution.dependencies,
+                        @execution.product_text[..],
+                        |frontend|::build_request_sites(publication),
+                        target,
+                        @mutable product.planning.providers,
+                        @mutable product.selected
+                    )
+            },
+        _ -> |local|::Admission::NotApplication
     };
+    let accepted: bool = admission in |local|::Admission::Accepted;
     let logical_path: @[u8] = match accepted {
         true -> |bound|::author(inputs, root_path),
         false -> ""
@@ -3270,7 +3295,7 @@ public machine prepare_application(
     transition {
         outcome in BuildInputResult::ChildFailure -> false,
         !accepted -> {
-            _ = blocks? continue_build(command, root_display, outcome, inputs, parsed, execution, children, target, root, child);
+            _ = blocks? continue_build(command, root_display, outcome, admission, inputs, parsed, execution, children, target, root, child);
             false
         },
         logical_path.length == 0 || length == 0 || length > inputs.pool.length -> {
@@ -3672,7 +3697,7 @@ machine finish_application<'stage, 'library>(
 {
     transition planned {
         |local|::PlanResult::InvalidDependencies { reason } -> fail_child(command, display_path, child_reason(reason)),
-        |local|::PlanResult::NeedsPackages -> fail_child(command, display_path, "Build inputs still require package and provider admission"),
+        |local|::PlanResult::NeedsPackages -> fail_child(command, display_path, "Application package closure is not readable"),
         |local|::PlanResult::InvalidCount -> {
             mutable message: [u8; 8192];
             mutable repeated: |rel|::SyntaxSpan;
