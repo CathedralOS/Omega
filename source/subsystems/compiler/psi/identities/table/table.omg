@@ -22,6 +22,14 @@ public data IdentityTable [copy] {
     invocation_local_len: u64;
 }
 
+public data IdentityTableHeader [copy] {
+    text_len: u64;
+    entries_len: u64;
+    has_invocation: bool;
+    invocation_scope: u64;
+    invocation_local_len: u64;
+}
+
 public data InternResult [copy] {
     status: u8;
     index: u32;
@@ -29,12 +37,71 @@ public data InternResult [copy] {
 
 public machine index_is_absent(
     idx: u32
-) -> bool {
+) -> bool
+    reaches none
+{
     idx == INDEX_ABSENT
 }
 
+public machine table_header_of(
+    t: @IdentityTable
+) -> IdentityTableHeader
+    reaches none
+{
+    IdentityTableHeader {
+        text_len: t.text_len,
+        entries_len: t.entries_len,
+        has_invocation: t.has_invocation,
+        invocation_scope: t.invocation_scope,
+        invocation_local_len: t.invocation_local_len
+    }
+}
+
+public machine table_init_portable_slice(
+    header: @mutable IdentityTableHeader,
+    entry_starts: @mutable [u64],
+    entry_lens: @mutable [u64]
+) -> u8
+    reaches none
+{
+    transition entry_starts.length > 0u64 && entry_lens.length > 0u64 {
+        false -> INTERN_ERR_CAPACITY,
+        true -> {
+            header.text_len = 0u64;
+            header.entries_len = 1u64;
+            header.has_invocation = false;
+            header.invocation_scope = 0u64;
+            header.invocation_local_len = 0u64;
+            entry_starts[0u64] = 0u64;
+            entry_lens[0u64] = 0u64;
+            INTERN_OK
+        }
+    }
+}
+
+public machine table_init_for_invocation_slice(
+    header: @mutable IdentityTableHeader,
+    entry_starts: @mutable [u64],
+    entry_lens: @mutable [u64],
+    scope_id: u64
+) -> u8
+    reaches none
+{
+    let status: u8 = table_init_portable_slice(header, entry_starts, entry_lens);
+    transition status == INTERN_OK {
+        false -> status,
+        true -> {
+            header.has_invocation = true;
+            header.invocation_scope = scope_id;
+            INTERN_OK
+        }
+    }
+}
+
 public machine table_new_portable(
-) -> IdentityTable {
+) -> IdentityTable
+    reaches none
+{
     mutable t: IdentityTable;
     // Entry 0 is always the absent empty string "".
     t.entries_len = 1u64;
@@ -45,57 +112,68 @@ public machine table_new_portable(
 
 public machine table_new_for_invocation(
     scope_id: u64
-) -> IdentityTable {
+) -> IdentityTable
+    reaches none
+{
     mutable t: IdentityTable = table_new_portable();
     t.has_invocation = true;
     t.invocation_scope = scope_id;
     t
 }
 
-machine bytes_eq_slice_step(
-    buf: @[u8],
-    buf_start: u64,
-    needle: @[u8],
+machine two_slices_eq_step(
+    left: @[u8],
+    left_start: u64,
+    right: @[u8],
+    right_start: u64,
     byte_index: u64,
     len: u64
 ) -> bool
     requires byte_index <= len
-    requires buf_start <= buf.length
-    requires len <= buf.length - buf_start
-    requires len <= needle.length
+    requires left_start <= left.length
+    requires len <= left.length - left_start
+    requires right_start <= right.length
+    requires len <= right.length - right_start
+    reaches none
     terminates by len - byte_index
 {
     transition byte_index == len {
         true -> true,
         false -> {
-            transition buf[buf_start + byte_index] != needle[byte_index] {
+            transition left[left_start + byte_index] != right[right_start + byte_index] {
                 true -> false,
-                false -> bytes_eq_slice_step(buf, buf_start, needle, byte_index + 1u64, len)
+                false -> two_slices_eq_step(left, left_start, right, right_start, byte_index + 1u64, len)
             }
         }
     }
 }
 
-machine table_entry_eq_slice(
-    t: @IdentityTable,
+machine table_entry_eq_slice_raw(
+    text_bytes: @[u8],
+    text_len: u64,
+    entry_starts: @[u64],
+    entry_lens: @[u64],
     slot: u64,
     needle: @[u8],
     needle_len: u64
 ) -> bool
-    requires slot < 16u64
+    requires slot < entry_starts.length
+    requires slot < entry_lens.length
+    requires text_len <= text_bytes.length
     requires needle_len <= needle.length
+    reaches none
 {
-    let start: u64 = t.entry_starts[slot];
-    let entry_len: u64 = t.entry_lens[slot];
+    let start: u64 = entry_starts[slot];
+    let entry_len: u64 = entry_lens[slot];
     transition entry_len != needle_len {
         true -> false,
         false -> {
-            transition start <= 256u64 {
+            transition start <= text_len {
                 false -> false,
                 true -> {
-                    transition entry_len <= 256u64 - start {
+                    transition entry_len <= text_len - start && start <= text_bytes.length && entry_len <= text_bytes.length - start {
                         false -> false,
-                        true -> bytes_eq_slice_step(@t.text_bytes[..], start, needle, 0u64, entry_len)
+                        true -> two_slices_eq_step(text_bytes, start, needle, 0u64, 0u64, entry_len)
                     }
                 }
             }
@@ -103,26 +181,51 @@ machine table_entry_eq_slice(
     }
 }
 
-machine index_of_step(
-    t: @IdentityTable,
+machine index_of_slice_step(
+    text_bytes: @[u8],
+    text_len: u64,
+    entry_starts: @[u64],
+    entry_lens: @[u64],
     entry_index: u64,
     len: u64,
     needle: @[u8],
     needle_len: u64
 ) -> u32
     requires entry_index <= len
-    requires len <= 16u64
+    requires len <= entry_starts.length
+    requires len <= entry_lens.length
+    requires len <= 4294967295u64
+    requires text_len <= text_bytes.length
     requires needle_len <= needle.length
+    reaches none
     terminates by len - entry_index
 {
     transition entry_index == len {
         true -> INDEX_NOT_FOUND,
         false -> {
-            transition table_entry_eq_slice(t, entry_index, needle, needle_len) {
+            transition table_entry_eq_slice_raw(text_bytes, text_len, entry_starts, entry_lens, entry_index, needle, needle_len) {
                 true -> entry_index as u32,
-                false -> index_of_step(t, entry_index + 1u64, len, needle, needle_len)
+                false -> index_of_slice_step(text_bytes, text_len, entry_starts, entry_lens, entry_index + 1u64, len, needle, needle_len)
             }
         }
+    }
+}
+
+public machine table_index_of_slice(
+    header: IdentityTableHeader,
+    text_bytes: @[u8],
+    entry_starts: @[u64],
+    entry_lens: @[u64],
+    needle: @[u8],
+    needle_len: u64
+) -> u32
+    requires needle_len <= needle.length
+    reaches none
+{
+    let entries_len: u64 = header.entries_len;
+    transition entries_len <= entry_starts.length && entries_len <= entry_lens.length && entries_len <= 4294967295u64 && header.text_len <= text_bytes.length {
+        false -> INDEX_NOT_FOUND,
+        true -> index_of_slice_step(text_bytes, header.text_len, entry_starts, entry_lens, 0u64, entries_len, needle, needle_len)
     }
 }
 
@@ -132,12 +235,9 @@ public machine table_index_of(
     needle_len: u64
 ) -> u32
     requires needle_len <= needle.length
+    reaches none
 {
-    let entries_len: u64 = t.entries_len;
-    transition entries_len <= 16u64 && t.text_len <= 256u64 {
-        false -> INDEX_NOT_FOUND,
-        true -> index_of_step(t, 0u64, entries_len, needle, needle_len)
-    }
+    table_index_of_slice(table_header_of(t), @t.text_bytes[..], @t.entry_starts[..], @t.entry_lens[..], needle, needle_len)
 }
 
 machine contains_local_step(
@@ -148,6 +248,7 @@ machine contains_local_step(
 ) -> bool
     requires local_index <= len
     requires len <= locals.length
+    reaches none
     terminates by len - local_index
 {
     transition local_index == len {
@@ -161,15 +262,30 @@ machine contains_local_step(
     }
 }
 
+public machine table_is_invocation_local_slice(
+    header: IdentityTableHeader,
+    text_bytes: @[u8],
+    entry_starts: @[u64],
+    entry_lens: @[u64],
+    invocation_local: @[u32],
+    id: u32
+) -> bool
+    reaches none
+{
+    let loc_len: u64 = header.invocation_local_len;
+    transition loc_len <= invocation_local.length && header.entries_len <= entry_starts.length && header.entries_len <= entry_lens.length && header.text_len <= text_bytes.length {
+        false -> false,
+        true -> contains_local_step(invocation_local, 0u64, loc_len, id)
+    }
+}
+
 public machine table_is_invocation_local(
     t: @IdentityTable,
     id: u32
-) -> bool {
-    let loc_len: u64 = t.invocation_local_len;
-    transition loc_len <= 16u64 && t.entries_len <= 16u64 && t.text_len <= 256u64 {
-        false -> false,
-        true -> contains_local_step(@t.invocation_local[..], 0u64, loc_len, id)
-    }
+) -> bool
+    reaches none
+{
+    table_is_invocation_local_slice(table_header_of(t), @t.text_bytes[..], @t.entry_starts[..], @t.entry_lens[..], @t.invocation_local[..], id)
 }
 
 machine copy_bytes_in_step(
@@ -183,6 +299,7 @@ machine copy_bytes_in_step(
     requires dst_start <= dst.length
     requires len <= dst.length - dst_start
     requires len <= src.length
+    reaches none
     terminates by len - byte_index
 {
     transition byte_index == len {
@@ -194,34 +311,149 @@ machine copy_bytes_in_step(
     }
 }
 
+public machine table_intern_slice(
+    header: @mutable IdentityTableHeader,
+    text_bytes: @mutable [u8],
+    entry_starts: @mutable [u64],
+    entry_lens: @mutable [u64],
+    invocation_local_cap: u64,
+    text: @[u8],
+    text_len: u64
+) -> InternResult
+    requires text_len <= text.length
+    reaches none
+{
+    transition header.entries_len <= entry_starts.length && header.entries_len <= entry_lens.length && header.entries_len <= 4294967295u64 && header.invocation_local_len <= invocation_local_cap
+            && header.text_len <= text_bytes.length {
+        false -> InternResult { status: INTERN_ERR_CAPACITY, index: 0u32 },
+        true -> {
+            let hdr_val: IdentityTableHeader = IdentityTableHeader {
+                text_len: header.text_len,
+                entries_len: header.entries_len,
+                has_invocation: header.has_invocation,
+                invocation_scope: header.invocation_scope,
+                invocation_local_len: header.invocation_local_len
+            };
+            let existing: u32 = table_index_of_slice(hdr_val, @text_bytes[..], @entry_starts[..], @entry_lens[..], text, text_len);
+            transition existing != INDEX_NOT_FOUND {
+                true -> InternResult { status: INTERN_OK, index: existing },
+                false -> {
+                    let slot: u64 = header.entries_len;
+                    let cur_pos: u64 = header.text_len;
+                    transition slot < entry_starts.length && slot < entry_lens.length && slot < 4294967295u64 && cur_pos <= text_bytes.length {
+                        false -> InternResult { status: INTERN_ERR_CAPACITY, index: 0u32 },
+                        true -> {
+                            transition text_len <= text_bytes.length - cur_pos {
+                                false -> InternResult { status: INTERN_ERR_CAPACITY, index: 0u32 },
+                                true -> {
+                                    copy_bytes_in_step(text_bytes, cur_pos, text, 0u64, text_len);
+                                    entry_starts[slot] = cur_pos;
+                                    entry_lens[slot] = text_len;
+                                    header.entries_len = slot + 1u64;
+                                    header.text_len = cur_pos + text_len;
+                                    InternResult { status: INTERN_OK, index: slot as u32 }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 public machine table_intern(
     t: @mutable IdentityTable,
     text: @[u8],
     text_len: u64
 ) -> InternResult
     requires text_len <= text.length
+    reaches none
 {
-    transition t.entries_len <= 16u64 && t.invocation_local_len <= 16u64 && t.text_len <= 256u64 {
-        false -> InternResult { status: INTERN_ERR_CAPACITY, index: 0u32 },
-        true -> {
-            let existing: u32 = table_index_of(t, text, text_len);
-            transition existing != INDEX_NOT_FOUND {
-                true -> InternResult { status: INTERN_OK, index: existing },
-                false -> {
-                    let slot: u64 = t.entries_len;
-                    let cur_pos: u64 = t.text_len;
-                    transition slot < 16u64 && cur_pos <= 256u64 {
-                        false -> InternResult { status: INTERN_ERR_CAPACITY, index: 0u32 },
+    mutable hdr: IdentityTableHeader = IdentityTableHeader {
+        text_len: t.text_len,
+        entries_len: t.entries_len,
+        has_invocation: t.has_invocation,
+        invocation_scope: t.invocation_scope,
+        invocation_local_len: t.invocation_local_len
+    };
+    let res: InternResult = table_intern_slice(
+        @mutable hdr,
+        @mutable t.text_bytes[..],
+        @mutable t.entry_starts[..],
+        @mutable t.entry_lens[..],
+        16u64,
+        text,
+        text_len
+    );
+    t.text_len = hdr.text_len;
+    t.entries_len = hdr.entries_len;
+    res
+}
+
+public machine table_intern_invocation_local_slice(
+    header: @mutable IdentityTableHeader,
+    text_bytes: @mutable [u8],
+    entry_starts: @mutable [u64],
+    entry_lens: @mutable [u64],
+    invocation_local: @mutable [u32],
+    coord: @[u8],
+    coord_len: u64
+) -> InternResult
+    requires coord_len <= coord.length
+    reaches none
+{
+    transition !header.has_invocation {
+        true -> InternResult { status: INTERN_ERR_NOT_INVOCATION, index: 0u32 },
+        false -> {
+            transition header.entries_len <= entry_starts.length && header.entries_len <= entry_lens.length && header.entries_len <= 4294967295u64
+                    && header.invocation_local_len <= invocation_local.length && header.text_len <= text_bytes.length {
+                false -> InternResult { status: INTERN_ERR_CAPACITY, index: 0u32 },
+                true -> {
+                    let hdr_val: IdentityTableHeader = IdentityTableHeader {
+                        text_len: header.text_len,
+                        entries_len: header.entries_len,
+                        has_invocation: header.has_invocation,
+                        invocation_scope: header.invocation_scope,
+                        invocation_local_len: header.invocation_local_len
+                    };
+                    let existing: u32 = table_index_of_slice(hdr_val, @text_bytes[..], @entry_starts[..], @entry_lens[..], coord, coord_len);
+                    transition existing != INDEX_NOT_FOUND {
                         true -> {
-                            transition text_len <= 256u64 - cur_pos {
+                            transition table_is_invocation_local_slice(
+                                    hdr_val,
+                                    @text_bytes[..],
+                                    @entry_starts[..],
+                                    @entry_lens[..],
+                                    @invocation_local[..],
+                                    existing
+                                ) {
+                                true -> InternResult { status: INTERN_OK, index: existing },
+                                false -> InternResult { status: INTERN_ERR_COLLIDES_PORTABLE, index: 0u32 }
+                            }
+                        },
+                        false -> {
+                            let loc_len: u64 = header.invocation_local_len;
+                            transition loc_len < invocation_local.length {
                                 false -> InternResult { status: INTERN_ERR_CAPACITY, index: 0u32 },
                                 true -> {
-                                    copy_bytes_in_step(@mutable t.text_bytes[..], cur_pos, text, 0u64, text_len);
-                                    t.entry_starts[slot] = cur_pos;
-                                    t.entry_lens[slot] = text_len;
-                                    t.entries_len = slot + 1u64;
-                                    t.text_len = cur_pos + text_len;
-                                    InternResult { status: INTERN_OK, index: slot as u32 }
+                                    let res: InternResult = table_intern_slice(
+                                        header,
+                                        text_bytes,
+                                        entry_starts,
+                                        entry_lens,
+                                        invocation_local.length,
+                                        coord,
+                                        coord_len
+                                    );
+                                    transition res.status != INTERN_OK {
+                                        true -> res,
+                                        false -> {
+                                            invocation_local[loc_len] = res.index;
+                                            header.invocation_local_len = loc_len + 1u64;
+                                            res
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -238,85 +470,53 @@ public machine table_intern_invocation_local(
     coord_len: u64
 ) -> InternResult
     requires coord_len <= coord.length
+    reaches none
 {
-    transition !t.has_invocation {
-        true -> InternResult { status: INTERN_ERR_NOT_INVOCATION, index: 0u32 },
-        false -> {
-            transition t.entries_len <= 16u64 && t.invocation_local_len <= 16u64 && t.text_len <= 256u64 {
-                false -> InternResult { status: INTERN_ERR_CAPACITY, index: 0u32 },
-                true -> {
-                    let existing: u32 = table_index_of(t, coord, coord_len);
-                    transition existing != INDEX_NOT_FOUND {
-                        true -> {
-                            transition table_is_invocation_local(t, existing) {
-                                true -> InternResult { status: INTERN_OK, index: existing },
-                                false -> InternResult { status: INTERN_ERR_COLLIDES_PORTABLE, index: 0u32 }
-                            }
-                        },
-                        false -> {
-                            let loc_len: u64 = t.invocation_local_len;
-                            transition loc_len < 16u64 {
-                                false -> InternResult { status: INTERN_ERR_CAPACITY, index: 0u32 },
-                                true -> {
-                                    let res: InternResult = table_intern(t, coord, coord_len);
-                                    transition res.status != INTERN_OK {
-                                        true -> res,
-                                        false -> {
-                                            t.invocation_local[loc_len] = res.index;
-                                            t.invocation_local_len = loc_len + 1u64;
-                                            res
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
+    mutable hdr: IdentityTableHeader = IdentityTableHeader {
+        text_len: t.text_len,
+        entries_len: t.entries_len,
+        has_invocation: t.has_invocation,
+        invocation_scope: t.invocation_scope,
+        invocation_local_len: t.invocation_local_len
+    };
+    let res: InternResult = table_intern_invocation_local_slice(
+        @mutable hdr,
+        @mutable t.text_bytes[..],
+        @mutable t.entry_starts[..],
+        @mutable t.entry_lens[..],
+        @mutable t.invocation_local[..],
+        coord,
+        coord_len
+    );
+    t.text_len = hdr.text_len;
+    t.entries_len = hdr.entries_len;
+    t.invocation_local_len = hdr.invocation_local_len;
+    res
 }
 
-machine two_bufs_eq_step(
-    left: [u8; 256],
-    left_start: u64,
-    right: [u8; 256],
-    right_start: u64,
-    byte_index: u64,
-    len: u64
-) -> bool
-    requires byte_index <= len
-    requires left_start <= 256u64
-    requires len <= 256u64 - left_start
-    requires right_start <= 256u64
-    requires len <= 256u64 - right_start
-    terminates by len - byte_index
-{
-    transition byte_index == len {
-        true -> true,
-        false -> {
-            transition left[left_start + byte_index] != right[right_start + byte_index] {
-                true -> false,
-                false -> two_bufs_eq_step(left, left_start, right, right_start, byte_index + 1u64, len)
-            }
-        }
-    }
-}
-
-// Compares text at a_idx in table a with b_idx in table b.
+// Compares text at a_idx in slice-backed table a with b_idx in slice-backed table b.
 // If require_nonempty is true, empty strings compare false.
-public machine table_texts_equal(
-    a: @IdentityTable,
+public machine table_texts_equal_slice(
+    a_hdr: IdentityTableHeader,
+    a_text: @[u8],
+    a_starts: @[u64],
+    a_lens: @[u64],
     a_idx: u32,
-    b: @IdentityTable,
+    b_hdr: IdentityTableHeader,
+    b_text: @[u8],
+    b_starts: @[u64],
+    b_lens: @[u64],
     b_idx: u32,
     require_nonempty: bool
-) -> bool {
-    let a_len: u64 = a.entries_len;
-    let b_len: u64 = b.entries_len;
-    let a_text_len: u64 = a.text_len;
-    let b_text_len: u64 = b.text_len;
-    transition a_len <= 16u64 && b_len <= 16u64 && a_text_len <= 256u64 && b_text_len <= 256u64 {
+) -> bool
+    reaches none
+{
+    let a_len: u64 = a_hdr.entries_len;
+    let b_len: u64 = b_hdr.entries_len;
+    let a_text_len: u64 = a_hdr.text_len;
+    let b_text_len: u64 = b_hdr.text_len;
+    transition a_len <= a_starts.length && a_len <= a_lens.length && b_len <= b_starts.length && b_len <= b_lens.length && a_text_len <= a_text.length
+            && b_text_len <= b_text.length {
         false -> false,
         true -> {
             let ai: u64 = a_idx as u64;
@@ -324,20 +524,20 @@ public machine table_texts_equal(
             transition ai < a_len && bi < b_len {
                 false -> false,
                 true -> {
-                    let left_start: u64 = a.entry_starts[ai];
-                    let left_len: u64 = a.entry_lens[ai];
-                    let right_start: u64 = b.entry_starts[bi];
-                    let right_len: u64 = b.entry_lens[bi];
+                    let left_start: u64 = a_starts[ai];
+                    let left_len: u64 = a_lens[ai];
+                    let right_start: u64 = b_starts[bi];
+                    let right_len: u64 = b_lens[bi];
                     transition left_len != right_len || (require_nonempty && left_len == 0u64) {
                         true -> false,
                         false -> {
-                            transition left_start <= a_text_len && right_start <= b_text_len && left_start <= 256u64 && right_start <= 256u64 {
+                            transition left_start <= a_text_len && right_start <= b_text_len && left_start <= a_text.length && right_start <= b_text.length {
                                 false -> false,
                                 true -> {
-                                    transition left_len <= a_text_len - left_start && left_len <= b_text_len - right_start && left_len <= 256u64 - left_start
-                                            && left_len <= 256u64 - right_start {
+                                    transition left_len <= a_text_len - left_start && left_len <= b_text_len - right_start && left_len <= a_text.length - left_start
+                                            && left_len <= b_text.length - right_start {
                                         false -> false,
-                                        true -> two_bufs_eq_step(a.text_bytes, left_start, b.text_bytes, right_start, 0u64, left_len)
+                                        true -> two_slices_eq_step(a_text, left_start, b_text, right_start, 0u64, left_len)
                                     }
                                 }
                             }
@@ -349,12 +549,88 @@ public machine table_texts_equal(
     }
 }
 
+public machine table_texts_equal(
+    a: @IdentityTable,
+    a_idx: u32,
+    b: @IdentityTable,
+    b_idx: u32,
+    require_nonempty: bool
+) -> bool
+    reaches none
+{
+    table_texts_equal_slice(
+        table_header_of(a),
+        @a.text_bytes[..],
+        @a.entry_starts[..],
+        @a.entry_lens[..],
+        a_idx,
+        table_header_of(b),
+        @b.text_bytes[..],
+        @b.entry_starts[..],
+        @b.entry_lens[..],
+        b_idx,
+        require_nonempty
+    )
+}
+
+public machine table_same_invocation_declaration_slice(
+    a_hdr: IdentityTableHeader,
+    a_text: @[u8],
+    a_starts: @[u64],
+    a_lens: @[u64],
+    a_locals: @[u32],
+    a_idx: u32,
+    b_hdr: IdentityTableHeader,
+    b_text: @[u8],
+    b_starts: @[u64],
+    b_lens: @[u64],
+    b_locals: @[u32],
+    b_idx: u32
+) -> bool
+    reaches none
+{
+    table_is_invocation_local_slice(a_hdr, a_text, a_starts, a_lens, a_locals, a_idx) && table_is_invocation_local_slice(
+        b_hdr,
+        b_text,
+        b_starts,
+        b_lens,
+        b_locals,
+        b_idx
+    ) && a_hdr.has_invocation && b_hdr.has_invocation && a_hdr.invocation_scope == b_hdr.invocation_scope && table_texts_equal_slice(
+        a_hdr,
+        a_text,
+        a_starts,
+        a_lens,
+        a_idx,
+        b_hdr,
+        b_text,
+        b_starts,
+        b_lens,
+        b_idx,
+        false
+    )
+}
+
 public machine table_same_invocation_declaration(
     a: @IdentityTable,
     a_idx: u32,
     b: @IdentityTable,
     b_idx: u32
-) -> bool {
-    table_is_invocation_local(a, a_idx) && table_is_invocation_local(b, b_idx) && a.has_invocation && b.has_invocation && a.invocation_scope == b.invocation_scope
-        && table_texts_equal(a, a_idx, b, b_idx, false)
+) -> bool
+    reaches none
+{
+    table_same_invocation_declaration_slice(
+        table_header_of(a),
+        @a.text_bytes[..],
+        @a.entry_starts[..],
+        @a.entry_lens[..],
+        @a.invocation_local[..],
+        a_idx,
+        table_header_of(b),
+        @b.text_bytes[..],
+        @b.entry_starts[..],
+        @b.entry_lens[..],
+        @b.invocation_local[..],
+        b_idx
+    )
 }

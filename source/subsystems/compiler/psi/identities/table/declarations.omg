@@ -34,81 +34,299 @@ public data CheckedMachineDeclaration [copy] {
     specialization: CheckedMachineSpecialization;
 }
 
+public machine nominal_same_identity_as_slice(
+    a_id: u32,
+    a_hdr: |tbl|::IdentityTableHeader,
+    a_text: @[u8],
+    a_starts: @[u64],
+    a_lens: @[u64],
+    a_locals: @[u32],
+    b_id: u32,
+    b_hdr: |tbl|::IdentityTableHeader,
+    b_text: @[u8],
+    b_starts: @[u64],
+    b_lens: @[u64],
+    b_locals: @[u32]
+) -> bool
+    reaches none
+{
+    transition |tbl|::table_is_invocation_local_slice(a_hdr, a_text, a_starts, a_lens, a_locals, a_id) || |tbl|::table_is_invocation_local_slice(
+            b_hdr,
+            b_text,
+            b_starts,
+            b_lens,
+            b_locals,
+            b_id
+        ) {
+        true -> |tbl|::table_same_invocation_declaration_slice(a_hdr, a_text, a_starts, a_lens, a_locals, a_id, b_hdr, b_text, b_starts, b_lens, b_locals, b_id),
+        false -> |tbl|::table_texts_equal_slice(a_hdr, a_text, a_starts, a_lens, a_id, b_hdr, b_text, b_starts, b_lens, b_id, true)
+    }
+}
+
 public machine nominal_same_identity_as(
     a_id: u32,
     a_tbl: @|tbl|::IdentityTable,
     b_id: u32,
     b_tbl: @|tbl|::IdentityTable
-) -> bool {
-    transition |tbl|::table_is_invocation_local(a_tbl, a_id) || |tbl|::table_is_invocation_local(b_tbl, b_id) {
-        true -> |tbl|::table_same_invocation_declaration(a_tbl, a_id, b_tbl, b_id),
-        false -> |tbl|::table_texts_equal(a_tbl, a_id, b_tbl, b_id, true)
-    }
+) -> bool
+    reaches none
+{
+    nominal_same_identity_as_slice(
+        a_id,
+        |tbl|::table_header_of(a_tbl),
+        @a_tbl.text_bytes[..],
+        @a_tbl.entry_starts[..],
+        @a_tbl.entry_lens[..],
+        @a_tbl.invocation_local[..],
+        b_id,
+        |tbl|::table_header_of(b_tbl),
+        @b_tbl.text_bytes[..],
+        @b_tbl.entry_starts[..],
+        @b_tbl.entry_lens[..],
+        @b_tbl.invocation_local[..]
+    )
 }
 
 public machine checked_declaration_matches_selection(
     decl: CheckedMachineDeclaration,
     identity: u32,
     contract: u64
-) -> bool {
+) -> bool
+    reaches none
+{
     decl.semantic_declaration == identity && decl.contract == contract && contract != 0u64
 }
 
-machine capture_same_identity_as(
+machine capture_same_identity_as_slice(
     a: CheckedMachineCapture,
-    a_tbl: @|tbl|::IdentityTable,
+    a_hdr: |tbl|::IdentityTableHeader,
+    a_text: @[u8],
+    a_starts: @[u64],
+    a_lens: @[u64],
     b: CheckedMachineCapture,
-    b_tbl: @|tbl|::IdentityTable
-) -> bool {
-    a.template_commitment == b.template_commitment && a.specialization_commitment == b.specialization_commitment && |tbl|::table_texts_equal(
-        a_tbl,
+    b_hdr: |tbl|::IdentityTableHeader,
+    b_text: @[u8],
+    b_starts: @[u64],
+    b_lens: @[u64]
+) -> bool
+    reaches none
+{
+    a.template_commitment == b.template_commitment && a.specialization_commitment == b.specialization_commitment && |tbl|::table_texts_equal_slice(
+        a_hdr,
+        a_text,
+        a_starts,
+        a_lens,
         a.template_identity,
-        b_tbl,
+        b_hdr,
+        b_text,
+        b_starts,
+        b_lens,
         b.template_identity,
         true
     )
 }
 
-machine param_types_same_step(
-    a_params: [u32; 4],
-    a_tbl: @|tbl|::IdentityTable,
-    b_params: [u32; 4],
-    b_tbl: @|tbl|::IdentityTable,
-    parameter_index: u64,
-    len: u64
+machine param_types_same_slice_step(
+    a_params: @[u32],
+    a_hdr: |tbl|::IdentityTableHeader,
+    a_text: @[u8],
+    a_starts: @[u64],
+    a_lens: @[u64],
+    b_params: @[u32],
+    b_hdr: |tbl|::IdentityTableHeader,
+    b_text: @[u8],
+    b_starts: @[u64],
+    b_lens: @[u64],
+    parameter_index: u64
 ) -> bool
-    requires parameter_index <= len
-    requires len <= 4u64
-    terminates by len - parameter_index
+    requires a_params.length == b_params.length
+    requires parameter_index <= a_params.length
+    reaches none
+    terminates by a_params.length - parameter_index
 {
-    transition parameter_index == len {
+    transition parameter_index == a_params.length {
         true -> true,
         false -> {
-            transition !|tbl|::table_texts_equal(a_tbl, a_params[parameter_index], b_tbl, b_params[parameter_index], false) {
+            transition !|tbl|::table_texts_equal_slice(
+                    a_hdr,
+                    a_text,
+                    a_starts,
+                    a_lens,
+                    a_params[parameter_index],
+                    b_hdr,
+                    b_text,
+                    b_starts,
+                    b_lens,
+                    b_params[parameter_index],
+                    false
+                ) {
                 true -> false,
-                false -> param_types_same_step(a_params, a_tbl, b_params, b_tbl, parameter_index + 1u64, len)
+                false ->
+                    param_types_same_slice_step(a_params, a_hdr, a_text, a_starts, a_lens, b_params, b_hdr, b_text, b_starts, b_lens, parameter_index + 1u64)
             }
         }
     }
 }
 
-machine spec_same_identity_as(
+machine spec_same_identity_as_slice(
     a: CheckedMachineSpecialization,
-    a_tbl: @|tbl|::IdentityTable,
+    a_hdr: |tbl|::IdentityTableHeader,
+    a_text: @[u8],
+    a_starts: @[u64],
+    a_lens: @[u64],
+    a_locals: @[u32],
     b: CheckedMachineSpecialization,
-    b_tbl: @|tbl|::IdentityTable
-) -> bool {
+    b_hdr: |tbl|::IdentityTableHeader,
+    b_text: @[u8],
+    b_starts: @[u64],
+    b_lens: @[u64],
+    b_locals: @[u32]
+) -> bool
+    reaches none
+{
     transition a.commitment != b.commitment || a.has_capture != b.has_capture {
         true -> false,
         false -> {
-            let cap_ok: bool = !a.has_capture || capture_same_identity_as(a.capture, a_tbl, b.capture, b_tbl);
-            cap_ok && |tbl|::table_texts_equal(a_tbl, a.template_callable, b_tbl, b.template_callable, true) && |tbl|::table_texts_equal(
-                a_tbl,
+            let cap_ok: bool = !a.has_capture || capture_same_identity_as_slice(
+                a.capture,
+                a_hdr,
+                a_text,
+                a_starts,
+                a_lens,
+                b.capture,
+                b_hdr,
+                b_text,
+                b_starts,
+                b_lens
+            );
+            cap_ok && |tbl|::table_texts_equal_slice(
+                a_hdr,
+                a_text,
+                a_starts,
+                a_lens,
+                a.template_callable,
+                b_hdr,
+                b_text,
+                b_starts,
+                b_lens,
+                b.template_callable,
+                true
+            ) && |tbl|::table_texts_equal_slice(
+                a_hdr,
+                a_text,
+                a_starts,
+                a_lens,
                 a.template_semantic_declaration,
-                b_tbl,
+                b_hdr,
+                b_text,
+                b_starts,
+                b_lens,
                 b.template_semantic_declaration,
                 true
-            ) && nominal_same_identity_as(a.template, a_tbl, b.template, b_tbl) && nominal_same_identity_as(a.template_entry, a_tbl, b.template_entry, b_tbl)
+            ) && nominal_same_identity_as_slice(a.template, a_hdr, a_text, a_starts, a_lens, a_locals, b.template, b_hdr, b_text, b_starts, b_lens, b_locals)
+                && nominal_same_identity_as_slice(
+                a.template_entry,
+                a_hdr,
+                a_text,
+                a_starts,
+                a_lens,
+                a_locals,
+                b.template_entry,
+                b_hdr,
+                b_text,
+                b_starts,
+                b_lens,
+                b_locals
+            )
+        }
+    }
+}
+
+public machine checked_declaration_same_identity_as_slice(
+    a: CheckedMachineDeclaration,
+    a_params: @[u32],
+    a_hdr: |tbl|::IdentityTableHeader,
+    a_text: @[u8],
+    a_starts: @[u64],
+    a_lens: @[u64],
+    a_locals: @[u32],
+    b: CheckedMachineDeclaration,
+    b_params: @[u32],
+    b_hdr: |tbl|::IdentityTableHeader,
+    b_text: @[u8],
+    b_starts: @[u64],
+    b_lens: @[u64],
+    b_locals: @[u32]
+) -> bool
+    reaches none
+{
+    // Cheap O(1) checks first before string table lookups.
+    transition a.published_may_suspend != b.published_may_suspend || a.published_may_block != b.published_may_block || a.contract != b.contract
+            || a_params.length != b_params.length || a.has_specialization != b.has_specialization {
+        true -> false,
+        false -> {
+            let base_ok: bool = nominal_same_identity_as_slice(
+                a.machine,
+                a_hdr,
+                a_text,
+                a_starts,
+                a_lens,
+                a_locals,
+                b.machine,
+                b_hdr,
+                b_text,
+                b_starts,
+                b_lens,
+                b_locals
+            ) && nominal_same_identity_as_slice(a.state, a_hdr, a_text, a_starts, a_lens, a_locals, b.state, b_hdr, b_text, b_starts, b_lens, b_locals)
+                && |tbl|::table_texts_equal_slice(
+                a_hdr,
+                a_text,
+                a_starts,
+                a_lens,
+                a.semantic_declaration,
+                b_hdr,
+                b_text,
+                b_starts,
+                b_lens,
+                b.semantic_declaration,
+                false
+            ) && param_types_same_slice_step(a_params, a_hdr, a_text, a_starts, a_lens, b_params, b_hdr, b_text, b_starts, b_lens, 0u64) && |tbl|::table_texts_equal_slice(
+                a_hdr,
+                a_text,
+                a_starts,
+                a_lens,
+                a.callable,
+                b_hdr,
+                b_text,
+                b_starts,
+                b_lens,
+                b.callable,
+                false
+            ) && |tbl|::table_texts_equal_slice(a_hdr, a_text, a_starts, a_lens, a.result_type, b_hdr, b_text, b_starts, b_lens, b.result_type, false);
+            transition !base_ok {
+                true -> false,
+                false -> {
+                    transition !a.has_specialization {
+                        true -> true,
+                        false ->
+                            spec_same_identity_as_slice(
+                                a.specialization,
+                                a_hdr,
+                                a_text,
+                                a_starts,
+                                a_lens,
+                                a_locals,
+                                b.specialization,
+                                b_hdr,
+                                b_text,
+                                b_starts,
+                                b_lens,
+                                b_locals
+                            )
+                    }
+                }
+            }
         }
     }
 }
@@ -118,37 +336,28 @@ public machine checked_declaration_same_identity_as(
     a_tbl: @|tbl|::IdentityTable,
     b: CheckedMachineDeclaration,
     b_tbl: @|tbl|::IdentityTable
-) -> bool {
-    // Cheap O(1) checks first before string table lookups; reject out-of-capacity parameter counts.
+) -> bool
+    reaches none
+{
     let plen: u64 = a.parameter_types_len;
-    transition a.published_may_suspend != b.published_may_suspend || a.published_may_block != b.published_may_block || a.contract != b.contract
-            || plen != b.parameter_types_len || plen > 4u64 || a.has_specialization != b.has_specialization {
+    transition plen != b.parameter_types_len || plen > 4u64 {
         true -> false,
-        false -> {
-            let base_ok: bool = nominal_same_identity_as(a.machine, a_tbl, b.machine, b_tbl) && nominal_same_identity_as(a.state, a_tbl, b.state, b_tbl)
-                && |tbl|::table_texts_equal(a_tbl, a.semantic_declaration, b_tbl, b.semantic_declaration, false) && param_types_same_step(
-                a.parameter_types,
-                a_tbl,
-                b.parameter_types,
-                b_tbl,
-                0u64,
-                plen
-            ) && |tbl|::table_texts_equal(a_tbl, a.callable, b_tbl, b.callable, false) && |tbl|::table_texts_equal(
-                a_tbl,
-                a.result_type,
-                b_tbl,
-                b.result_type,
-                false
-            );
-            transition !base_ok {
-                true -> false,
-                false -> {
-                    transition !a.has_specialization {
-                        true -> true,
-                        false -> spec_same_identity_as(a.specialization, a_tbl, b.specialization, b_tbl)
-                    }
-                }
-            }
-        }
+        false ->
+            checked_declaration_same_identity_as_slice(
+                a,
+                @a.parameter_types[0u64..plen],
+                |tbl|::table_header_of(a_tbl),
+                @a_tbl.text_bytes[..],
+                @a_tbl.entry_starts[..],
+                @a_tbl.entry_lens[..],
+                @a_tbl.invocation_local[..],
+                b,
+                @b.parameter_types[0u64..plen],
+                |tbl|::table_header_of(b_tbl),
+                @b_tbl.text_bytes[..],
+                @b_tbl.entry_starts[..],
+                @b_tbl.entry_lens[..],
+                @b_tbl.invocation_local[..]
+            )
     }
 }

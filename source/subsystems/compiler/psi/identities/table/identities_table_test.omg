@@ -212,3 +212,321 @@ public machine test_wired_identities_table_entrypoints(
     require_true(!|ep|::identities_table_nominal_same_identity_as(ra.index, @ta, rc.index, @tb));
     let _bufs_used: u64 = bufs.buf.length;
 }
+
+data SliceTableBufs {
+    hdr_a: |tbl|::IdentityTableHeader;
+    text_a: [u8; 512];
+    starts_a: [u64; 48];
+    lens_a: [u64; 48];
+    locals_a: [u32; 24];
+    hdr_b: |tbl|::IdentityTableHeader;
+    text_b: [u8; 512];
+    starts_b: [u64; 48];
+    lens_b: [u64; 48];
+    locals_b: [u32; 24];
+    params_a: [u32; 8];
+    params_b: [u32; 8];
+    scratch: [u8; 10];
+}
+
+machine fill_label_10(
+    buf: @mutable [u8],
+    prefix: u8,
+    id: u64
+)
+    requires buf.length >= 10u64
+    reaches none
+{
+    buf[0u64] = prefix;
+    buf[1u64] = 95u8;
+    buf[2u64] = 105u8;
+    buf[3u64] = 100u8;
+    buf[4u64] = 101u8;
+    buf[5u64] = 110u8;
+    buf[6u64] = 116u8;
+    buf[7u64] = 95u8;
+    buf[8u64] = (48u64 + ((id / 10u64) % 10u64)) as u8;
+    buf[9u64] = (48u64 + (id % 10u64)) as u8;
+}
+
+machine intern_many_portable_loop(
+    hdr: @mutable |tbl|::IdentityTableHeader,
+    text: @mutable [u8],
+    starts: @mutable [u64],
+    lens: @mutable [u64],
+    scratch: @mutable [u8],
+    idx: u64,
+    count: u64,
+    reverse: bool
+) -> bool
+    requires scratch.length >= 10u64
+    requires idx <= count
+    reaches none
+    terminates by count - idx
+{
+    transition idx == count {
+        true -> true,
+        false -> {
+            let logical: u64 = match reverse {
+                true -> (count - 1u64) - idx,
+                false -> idx
+            };
+            fill_label_10(scratch, 80u8, logical);
+            let res: |tbl|::InternResult = |tbl|::table_intern_slice(hdr, text, starts, lens, 24u64, @scratch[..], 10u64);
+            transition res.status == |tbl|::INTERN_OK {
+                false -> false,
+                true -> intern_many_portable_loop(hdr, text, starts, lens, scratch, idx + 1u64, count, reverse)
+            }
+        }
+    }
+}
+
+machine intern_many_local_loop(
+    hdr: @mutable |tbl|::IdentityTableHeader,
+    text: @mutable [u8],
+    starts: @mutable [u64],
+    lens: @mutable [u64],
+    locals: @mutable [u32],
+    scratch: @mutable [u8],
+    idx: u64,
+    count: u64,
+    reverse: bool
+) -> bool
+    requires scratch.length >= 10u64
+    requires idx <= count
+    reaches none
+    terminates by count - idx
+{
+    transition idx == count {
+        true -> true,
+        false -> {
+            let logical: u64 = match reverse {
+                true -> (count - 1u64) - idx,
+                false -> idx
+            };
+            fill_label_10(scratch, 76u8, logical);
+            let res: |tbl|::InternResult = |tbl|::table_intern_invocation_local_slice(hdr, text, starts, lens, locals, @scratch[..], 10u64);
+            transition res.status == |tbl|::INTERN_OK {
+                false -> false,
+                true -> intern_many_local_loop(hdr, text, starts, lens, locals, scratch, idx + 1u64, count, reverse)
+            }
+        }
+    }
+}
+
+machine fill_params_pair_loop(
+    params_a: @mutable [u32],
+    params_b: @mutable [u32],
+    idx: u64
+)
+    requires idx <= 8u64 && params_a.length >= 8u64 && params_b.length >= 8u64
+    reaches none
+    terminates by 8u64 - idx
+{
+    transition idx == 8u64 {
+        true -> {},
+        false -> {
+            // In table A portable logical k is at slot 1 + k; in table B (reversed) it is at slot 20 - k.
+            params_a[idx] = (1u64 + idx) as u32;
+            params_b[idx] = (20u64 - idx) as u32;
+            fill_params_pair_loop(params_a, params_b, idx + 1u64)
+        }
+    }
+}
+
+// Test 4: Unbounded slice APIs exceeding legacy 16-entry / 256-byte / 16-local / 4-param caps.
+public machine test_identities_table_unbounded_slices(
+    bufs: @mutable TestBufs
+)
+    satisfies IdentitiesTableTests::run
+    crashes? Trap
+{
+    mutable st: SliceTableBufs;
+    // Empty slice capacity fails closed on init.
+    require_true(|tbl|::table_init_portable_slice(@mutable st.hdr_a, @mutable st.starts_a[0u64..0u64], @mutable st.lens_a[..]) == |tbl|::INTERN_ERR_CAPACITY);
+
+    require_true(|tbl|::table_init_for_invocation_slice(@mutable st.hdr_a, @mutable st.starts_a[..], @mutable st.lens_a[..], 777u64) == |tbl|::INTERN_OK);
+    require_true(|tbl|::table_init_for_invocation_slice(@mutable st.hdr_b, @mutable st.starts_b[..], @mutable st.lens_b[..], 777u64) == |tbl|::INTERN_OK);
+
+    // Intern 20 portable (200 bytes) + 20 invocation-local (200 bytes) = 41 entries & 400 bytes (> 16 / 256 / 16)!
+    require_true(intern_many_portable_loop(
+        @mutable st.hdr_a,
+        @mutable st.text_a[..],
+        @mutable st.starts_a[..],
+        @mutable st.lens_a[..],
+        @mutable st.scratch[..],
+        0u64,
+        20u64,
+        false
+    ));
+    require_true(intern_many_local_loop(
+        @mutable st.hdr_a,
+        @mutable st.text_a[..],
+        @mutable st.starts_a[..],
+        @mutable st.lens_a[..],
+        @mutable st.locals_a[..],
+        @mutable st.scratch[..],
+        0u64,
+        20u64,
+        false
+    ));
+    require_true(st.hdr_a.entries_len == 41u64 && st.hdr_a.text_len == 400u64 && st.hdr_a.invocation_local_len == 20u64);
+
+    // Intern in reverse order into table B.
+    require_true(intern_many_portable_loop(
+        @mutable st.hdr_b,
+        @mutable st.text_b[..],
+        @mutable st.starts_b[..],
+        @mutable st.lens_b[..],
+        @mutable st.scratch[..],
+        0u64,
+        20u64,
+        true
+    ));
+    require_true(intern_many_local_loop(
+        @mutable st.hdr_b,
+        @mutable st.text_b[..],
+        @mutable st.starts_b[..],
+        @mutable st.lens_b[..],
+        @mutable st.locals_b[..],
+        @mutable st.scratch[..],
+        0u64,
+        20u64,
+        true
+    ));
+    require_true(st.hdr_b.entries_len == 41u64 && st.hdr_b.text_len == 400u64 && st.hdr_b.invocation_local_len == 20u64);
+
+    // Portable logical 19 -> slot 20 in A, slot 1 in B.
+    require_true(|dec|::nominal_same_identity_as_slice(
+        20u32,
+        st.hdr_a,
+        @st.text_a[..],
+        @st.starts_a[..],
+        @st.lens_a[..],
+        @st.locals_a[..],
+        1u32,
+        st.hdr_b,
+        @st.text_b[..],
+        @st.starts_b[..],
+        @st.lens_b[..],
+        @st.locals_b[..]
+    ));
+    // Invocation-local logical 19 -> slot 40 in A, slot 21 in B (same scope 777 -> match!).
+    require_true(|dec|::nominal_same_identity_as_slice(
+        40u32,
+        st.hdr_a,
+        @st.text_a[..],
+        @st.starts_a[..],
+        @st.lens_a[..],
+        @st.locals_a[..],
+        21u32,
+        st.hdr_b,
+        @st.text_b[..],
+        @st.starts_b[..],
+        @st.lens_b[..],
+        @st.locals_b[..]
+    ));
+    // Different invocation scope -> rejected.
+    mutable hdr_b_diff_scope: |tbl|::IdentityTableHeader = st.hdr_b;
+    hdr_b_diff_scope.invocation_scope = 888u64;
+    require_true(!|dec|::nominal_same_identity_as_slice(
+        40u32,
+        st.hdr_a,
+        @st.text_a[..],
+        @st.starts_a[..],
+        @st.lens_a[..],
+        @st.locals_a[..],
+        21u32,
+        hdr_b_diff_scope,
+        @st.text_b[..],
+        @st.starts_b[..],
+        @st.lens_b[..],
+        @st.locals_b[..]
+    ));
+
+    // Cross-table checked declaration equality with 8 parameter types (> legacy 4-param cap).
+    fill_params_pair_loop(@mutable st.params_a[..], @mutable st.params_b[..], 0u64);
+    mutable da: |dec|::CheckedMachineDeclaration;
+    da.
+    machine = 40u32;
+    da.state = 20u32;
+    da.semantic_declaration = 1u32;
+    da.callable = 10u32;
+    da.result_type = 15u32;
+    da.contract = 9001u64;
+
+    mutable db: |dec|::CheckedMachineDeclaration;
+    db.
+    machine = 21u32;
+    db.state = 1u32;
+    db.semantic_declaration = 20u32;
+    db.callable = 11u32;
+    db.result_type = 6u32;
+    db.contract = 9001u64;
+
+    require_true(|dec|::checked_declaration_same_identity_as_slice(
+        da,
+        @st.params_a[..],
+        st.hdr_a,
+        @st.text_a[..],
+        @st.starts_a[..],
+        @st.lens_a[..],
+        @st.locals_a[..],
+        db,
+        @st.params_b[..],
+        st.hdr_b,
+        @st.text_b[..],
+        @st.starts_b[..],
+        @st.lens_b[..],
+        @st.locals_b[..]
+    ));
+    // Mismatch on 8th parameter (index 7, beyond legacy 4) fails closed!
+    st.params_b[7u64] = 1u32;
+    require_true(!|dec|::checked_declaration_same_identity_as_slice(
+        da,
+        @st.params_a[..],
+        st.hdr_a,
+        @st.text_a[..],
+        @st.starts_a[..],
+        @st.lens_a[..],
+        @st.locals_a[..],
+        db,
+        @st.params_b[..],
+        st.hdr_b,
+        @st.text_b[..],
+        @st.starts_b[..],
+        @st.lens_b[..],
+        @st.locals_b[..]
+    ));
+
+    // Fail-closed capacity checks when text, entry, or local buffers are exhausted.
+    fill_label_10(@mutable st.scratch[..], 88u8, 99u64);
+    require_true(|tbl|::table_intern_slice(
+        @mutable st.hdr_a,
+        @mutable st.text_a[0u64..405u64],
+        @mutable st.starts_a[..],
+        @mutable st.lens_a[..],
+        24u64,
+        @st.scratch[..],
+        10u64
+    ).status == |tbl|::INTERN_ERR_CAPACITY);
+    require_true(|tbl|::table_intern_slice(
+        @mutable st.hdr_a,
+        @mutable st.text_a[..],
+        @mutable st.starts_a[0u64..41u64],
+        @mutable st.lens_a[..],
+        24u64,
+        @st.scratch[..],
+        10u64
+    ).status == |tbl|::INTERN_ERR_CAPACITY);
+    require_true(|tbl|::table_intern_invocation_local_slice(
+        @mutable st.hdr_a,
+        @mutable st.text_a[..],
+        @mutable st.starts_a[..],
+        @mutable st.lens_a[..],
+        @mutable st.locals_a[0u64..20u64],
+        @st.scratch[..],
+        10u64
+    ).status == |tbl|::INTERN_ERR_CAPACITY);
+    let _used: u64 = bufs.buf.length;
+}
