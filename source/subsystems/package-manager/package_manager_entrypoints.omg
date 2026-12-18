@@ -4,14 +4,32 @@
 use package_manager_envelope.omg as env;
 use driver/driver.omg as drv;
 use driver/build_edit.omg as bedit;
+use driver/cache_policy.omg as cpol;
 use driver/command_plan.omg as cplan;
+use driver/publication_lifecycle.omg as plife;
 use driver/publication_recovery.omg as precov;
 use driver/review_admission.omg as radm;
+use driver/source_policy.omg as spol;
 use driver/staged_entry.omg as sentry;
+use driver/transaction_driver.omg as txdrv;
+use driver/upgrade_compare.omg as ucmp;
+use {package_manager_bundled_artifact_store_and_storage}/bundled_artifact_store_and_storage.omg as artifact_store;
 use {package_manager_lockfile_primitives}/lockfile.omg as lock_core;
 use {package_manager_lockfile_primitives}/lockfile_entrypoints.omg as lock_ep;
 use {package_manager_lockfile_primitives}/lockfile_wire.omg as lock_wire;
+use {package_manager_review_compare}/assembly.omg as compare_assembly;
+use {package_manager_review_compare}/limits.omg as compare_limits;
+use {package_manager_review_compare}/merge.omg as compare_merge;
+use {package_manager_review_compare}/replacements.omg as compare_replacements;
 use {package_manager_source_acquisition_local}/local_entrypoints.omg as local_acq;
+use {package_manager_transaction_review_and_state}/transaction_review_and_state.omg as txn_state;
+use {package_manager_workspace_path_and_acceptance}/workspace_path_and_acceptance.omg as workspace_acceptance;
+use {pm_catalog_and_accepted}/accepted_source_admission.omg as accepted_admission;
+use {pm_restricted_build_grants}/restricted_build_grants.omg as build_grants;
+use {pm_reviewed_host_packages}/reviewed_host_packages.omg as host_packages;
+use {pm_subject_validation_and_pins}/git_pin_policy.omg as git_pins;
+use {pm_transaction_planning_and_proposal}/command_lifecycle.omg as tx_life;
+use {source_acquisition_selection}/selection.omg as acq_selection;
 
 public machine pm_validate_envelope(
     enabled: bool
@@ -120,4 +138,398 @@ public machine pm_local_valid_source_relative_path(
     path: @[u8]
 ) -> bool {
     |local_acq|::local_valid_source_relative_path(path)
+}
+
+public machine pm_evaluate_cache_custody_policy_with_scratch(
+    child_entry_name: @[u8],
+    policy_input: @|cpol|::CacheCustodyPolicyInput,
+    lru_entries: @[|artifact_store|::LruEntry],
+    lru_entry_count: u64,
+    cache_max_bytes: u64,
+    lru_candidates_scratch: @mutable [|artifact_store|::LruCandidate],
+    lru_evicted_flags_out: @mutable [bool]
+) -> |cpol|::CacheCustodyPolicySummary {
+    |cpol|::evaluate_cache_custody_policy_with_scratch(
+        child_entry_name,
+        policy_input,
+        lru_entries,
+        lru_entry_count,
+        cache_max_bytes,
+        lru_candidates_scratch,
+        lru_evicted_flags_out
+    )
+}
+
+public machine pm_evaluate_host_and_build_audit_policy_with_scratch(
+    host_lock_is_absolute: bool,
+    host_lock_expected_hex: @[u8],
+    host_lock_byte_count: u64,
+    host_lock_maximum_bytes: u64,
+    host_lock_actual_digest: @[u8; 32],
+    host_lock_valid_utf8: bool,
+    has_target_profile: bool,
+    root_role: u8,
+    root_package: u64,
+    occurrences: @[|host_packages|::ReviewedOccurrenceRow],
+    semantic_grants: @[|host_packages|::SemanticGrantRow],
+    build_sections: @[|build_grants|::SectionOriginMatch],
+    phase_admitted: bool,
+    required_build_grant_bit: u64,
+    build_review_document: @[u8],
+    build_decision_line: @[u8],
+    expected_build_key: @[u8; 32],
+    product_packages_scratch: @mutable [u64],
+    seen_roles_scratch: @mutable [u64],
+    deployment_masks_scratch: @mutable [u64]
+) -> |cpol|::HostAndBuildAuditPolicySummary {
+    |cpol|::evaluate_host_and_build_audit_policy_with_scratch(
+        host_lock_is_absolute,
+        host_lock_expected_hex,
+        host_lock_byte_count,
+        host_lock_maximum_bytes,
+        host_lock_actual_digest,
+        host_lock_valid_utf8,
+        has_target_profile,
+        root_role,
+        root_package,
+        occurrences,
+        semantic_grants,
+        build_sections,
+        phase_admitted,
+        required_build_grant_bit,
+        build_review_document,
+        build_decision_line,
+        expected_build_key,
+        product_packages_scratch,
+        seen_roles_scratch,
+        deployment_masks_scratch
+    )
+}
+
+public machine pm_validate_git_revision_and_pin_policy_slice(
+    revision_text: @[u8],
+    maximum_revision_length: u64,
+    accepted_packages: @[u64],
+    accepted_package_count: u64,
+    requested_updates: @[u64],
+    requested_update_count: u64,
+    has_pins: bool,
+    offline: bool,
+    pin_policy_acquisition: u64,
+    update_lineages: @[u64],
+    update_lineage_count: u64,
+    accepted_git_entries: @[|git_pins|::AcceptedGitEntry],
+    accepted_git_entry_count: u64,
+    request_lineage: u64,
+    request_locator: u64,
+    request_revision: u64,
+    request_is_full_hex_commit: bool,
+    request_hex_commit_id: u64
+) -> |spol|::GitRevisionAndPinSummary {
+    |drv|::validate_git_revision_and_pin_policy_slice(
+        revision_text,
+        maximum_revision_length,
+        accepted_packages,
+        accepted_package_count,
+        requested_updates,
+        requested_update_count,
+        has_pins,
+        offline,
+        pin_policy_acquisition,
+        update_lineages,
+        update_lineage_count,
+        accepted_git_entries,
+        accepted_git_entry_count,
+        request_lineage,
+        request_locator,
+        request_revision,
+        request_is_full_hex_commit,
+        request_hex_commit_id
+    )
+}
+
+public machine pm_validate_capture_and_workspace_member_paths_slice(
+    path_pool: @[u8],
+    capture_spans: @[|acq_selection|::PathSpan],
+    has_requester_member: bool,
+    requester_member: @[u8],
+    member_location: @[u8],
+    entries_scratch: @mutable [|acq_selection|::CaptureEntry],
+    segments_scratch: @mutable [|workspace_acceptance|::PathSegment]
+) -> |spol|::CapturePathsValidationSummary {
+    |drv|::validate_capture_and_workspace_member_paths_slice(
+        path_pool,
+        capture_spans,
+        has_requester_member,
+        requester_member,
+        member_location,
+        entries_scratch,
+        segments_scratch
+    )
+}
+
+public machine pm_verify_locked_source_and_acceptance_slice(
+    context_matches: bool,
+    root_matches: bool,
+    dependencies_match: bool,
+    current_packages: @[|workspace_acceptance|::PackageEntry],
+    current_package_count: u64,
+    accepted_packages: @[|workspace_acceptance|::PackageEntry],
+    accepted_package_count: u64,
+    expected_compiler_id: u64,
+    locked_packages: @[|accepted_admission|::LockedPackageRow],
+    locked_package_count: u64,
+    locked_edges: @[|accepted_admission|::LockedEdgeRow],
+    locked_edge_count: u64,
+    root_key: u64,
+    actual_key: u64,
+    actual_resolution: u64,
+    actual_navigation: u64,
+    actual_projection_hash: u64,
+    purpose: u64,
+    ordinal: u64,
+    request_hash: u64,
+    build_origin_lineage: u64,
+    build_origin_navigation: u64,
+    build_origin_resolution: u64
+) -> |spol|::LockedSourceAdmissionSummary {
+    |drv|::verify_locked_source_and_acceptance_slice(
+        context_matches,
+        root_matches,
+        dependencies_match,
+        current_packages,
+        current_package_count,
+        accepted_packages,
+        accepted_package_count,
+        expected_compiler_id,
+        locked_packages,
+        locked_package_count,
+        locked_edges,
+        locked_edge_count,
+        root_key,
+        actual_key,
+        actual_resolution,
+        actual_navigation,
+        actual_projection_hash,
+        purpose,
+        ordinal,
+        request_hash,
+        build_origin_lineage,
+        build_origin_navigation,
+        build_origin_resolution
+    )
+}
+
+public machine pm_plan_publication_transaction_with_scratch(
+    targets: @[u64],
+    source_target: u64,
+    has_refresh_selection: bool,
+    requested_update_keys: @[u64],
+    has_accepted_graph: bool,
+    accepted_package_keys: @[u64],
+    review_rows: @[|txn_state|::TargetReviewRow],
+    review_row_count: u64,
+    is_resume: bool,
+    review_byte_limit: u64,
+    old_source_input: |txn_state|::OldSourceRecoveryInput,
+    state_directory_exists: bool,
+    has_pending_journal: bool,
+    build_matches_before: bool,
+    lock_matches_before: bool,
+    proposal_present: bool,
+    proposal_digest_matches: bool,
+    matched_keys_scratch: @mutable [u64]
+) -> |plife|::PublicationPlanSummary {
+    |plife|::plan_publication_transaction_with_scratch(
+        targets,
+        source_target,
+        has_refresh_selection,
+        requested_update_keys,
+        has_accepted_graph,
+        accepted_package_keys,
+        review_rows,
+        review_row_count,
+        is_resume,
+        review_byte_limit,
+        old_source_input,
+        state_directory_exists,
+        has_pending_journal,
+        build_matches_before,
+        lock_matches_before,
+        proposal_present,
+        proposal_digest_matches,
+        matched_keys_scratch
+    )
+}
+
+public machine pm_resolve_transaction_targets_with_scratch(
+    requested_ids: @[u64],
+    has_lock: bool,
+    lock_bytes: @[u8],
+    has_host_target: bool,
+    host_target_id: u64,
+    accepted_ids_scratch: @mutable [u64],
+    out_targets: @mutable [u64]
+) -> |txdrv|::TargetListOutcome
+    ensures result.count <= out_targets.length
+{
+    |txdrv|::resolve_transaction_targets_with_scratch(requested_ids, has_lock, lock_bytes, has_host_target, host_target_id, accepted_ids_scratch, out_targets)
+}
+
+public machine pm_encode_published_lock_v4_with_scratch(
+    target_ids: @[u64],
+    proposed_build: @[u8],
+    has_before_lock: bool,
+    before_lock: @[u8],
+    pool_scratch: @mutable [u8],
+    targets_scratch: @mutable [|lock_wire|::LockTargetWireRecord],
+    occs_scratch: @mutable [|lock_wire|::LockOccurrenceWireRecord],
+    output: @mutable [u8]
+) -> |txdrv|::LockEncodeOutcome
+    ensures result.written <= output.length
+{
+    |txdrv|::encode_published_lock_v4_with_scratch(
+        target_ids,
+        proposed_build,
+        has_before_lock,
+        before_lock,
+        pool_scratch,
+        targets_scratch,
+        occs_scratch,
+        output
+    )
+}
+
+public machine pm_plan_and_encode_publication_from_outcomes_with_slices(
+    command_kind: u8,
+    target_ids: @[u64],
+    review_present: @[bool],
+    review_bytes: @[u64],
+    review_outcomes: @[u64],
+    review_row_count: u64,
+    is_resume: bool,
+    proposal_bytes: @[u8],
+    before_build: @[u8],
+    after_build: @[u8],
+    has_before_lock: bool,
+    before_lock: @[u8],
+    after_lock: @[u8],
+    maximum_file_bytes: u64,
+    maximum_journal_bytes: u64,
+    review_rows_scratch: @mutable [|txn_state|::TargetReviewRow],
+    matched_keys_scratch: @mutable [u64],
+    receipts_scratch: @mutable [|tx_life|::CompletionReviewReceipt],
+    journal_out: @mutable [u8]
+) -> |txdrv|::JournalPrepareOutcome
+    ensures result.journal_written <= journal_out.length
+{
+    |txdrv|::plan_and_encode_publication_from_outcomes_with_slices(
+        command_kind,
+        target_ids,
+        review_present,
+        review_bytes,
+        review_outcomes,
+        review_row_count,
+        is_resume,
+        proposal_bytes,
+        before_build,
+        after_build,
+        has_before_lock,
+        before_lock,
+        after_lock,
+        maximum_file_bytes,
+        maximum_journal_bytes,
+        review_rows_scratch,
+        matched_keys_scratch,
+        receipts_scratch,
+        journal_out
+    )
+}
+
+public machine pm_plan_and_encode_publication_journal_with_slices(
+    command_kind: u8,
+    target_ids: @[u64],
+    review_rows: @[|txn_state|::TargetReviewRow],
+    review_row_count: u64,
+    is_resume: bool,
+    proposal_bytes: @[u8],
+    before_build: @[u8],
+    after_build: @[u8],
+    has_before_lock: bool,
+    before_lock: @[u8],
+    after_lock: @[u8],
+    maximum_file_bytes: u64,
+    maximum_journal_bytes: u64,
+    matched_keys_scratch: @mutable [u64],
+    receipts_scratch: @mutable [|tx_life|::CompletionReviewReceipt],
+    journal_out: @mutable [u8]
+) -> |txdrv|::JournalPrepareOutcome
+    ensures result.journal_written <= journal_out.length
+{
+    |txdrv|::plan_and_encode_publication_journal_with_slices(
+        command_kind,
+        target_ids,
+        review_rows,
+        review_row_count,
+        is_resume,
+        proposal_bytes,
+        before_build,
+        after_build,
+        has_before_lock,
+        before_lock,
+        after_lock,
+        maximum_file_bytes,
+        maximum_journal_bytes,
+        matched_keys_scratch,
+        receipts_scratch,
+        journal_out
+    )
+}
+
+public machine pm_evaluate_upgrade_review_diff_with_scratch(
+    has_baseline: bool,
+    accepted_target_tag: u8,
+    requested_target_tag: u8,
+    baseline_root_digest: [u8; 32],
+    candidate_root_digest: [u8; 32],
+    baseline_root_role: u8,
+    candidate_root_role: u8,
+    baseline_package_digests: @[[u8; 32]],
+    candidate_package_digests: @[[u8; 32]],
+    baseline_dependencies: @[|compare_replacements|::DependencySelectionRecord],
+    candidate_dependencies: @[|compare_replacements|::DependencySelectionRecord],
+    baseline_rows: @[|compare_merge|::AcceptanceRowRecord],
+    candidate_rows: @[|compare_merge|::AcceptanceRowRecord],
+    baseline_context: |compare_merge|::CheckedContextSummary,
+    candidate_context: |compare_merge|::CheckedContextSummary,
+    limits: |compare_limits|::PackagePolicyChangeLimits,
+    baseline_source_bytes: @[u8],
+    candidate_source_bytes: @[u8],
+    aligned_pairs_scratch: @mutable [|compare_assembly|::AlignedPackagePair],
+    replacement_records_scratch: @mutable [|compare_replacements|::SourceReplacementRecord],
+    row_changes_scratch: @mutable [|compare_merge|::PolicyRowChangeRecord]
+) -> |ucmp|::UpgradeReviewDiffSummary {
+    |ucmp|::evaluate_upgrade_review_diff_with_scratch(
+        has_baseline,
+        accepted_target_tag,
+        requested_target_tag,
+        baseline_root_digest,
+        candidate_root_digest,
+        baseline_root_role,
+        candidate_root_role,
+        baseline_package_digests,
+        candidate_package_digests,
+        baseline_dependencies,
+        candidate_dependencies,
+        baseline_rows,
+        candidate_rows,
+        baseline_context,
+        candidate_context,
+        limits,
+        baseline_source_bytes,
+        candidate_source_bytes,
+        aligned_pairs_scratch,
+        replacement_records_scratch,
+        row_changes_scratch
+    )
 }
