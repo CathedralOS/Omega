@@ -6,8 +6,8 @@ refusing any image that retains a referenced dynamic import.
 
 use diagnostics::Diagnostic;
 use image::{
-    ExecutableImageOutput, FinalImage, PlacedDataRegionInventory, apply_relocations,
-    place_data_regions, place_executable_regions,
+    ExecutableImageOutput, FinalImage, OutputBuffer, PlacedDataRegionInventory, place_data_extent,
+    place_executable_extent,
 };
 
 mod headers;
@@ -24,7 +24,7 @@ use sections::plan_elf_sections;
 const EM_X86_64: u16 = 62;
 const EM_AARCH64: u16 = 183;
 
-pub fn emit_elf_executable(mut image: FinalImage) -> Result<ExecutableImageOutput, Diagnostic> {
+pub fn emit_elf_executable(image: FinalImage) -> Result<ExecutableImageOutput, Diagnostic> {
     let (machine, format) = match (image.target.object_format, image.target.architecture) {
         (target::ObjectFormat::Elf, target::Architecture::Aarch64) => {
             (EM_AARCH64, "elf64-aarch64-executable")
@@ -69,10 +69,6 @@ pub fn emit_elf_executable(mut image: FinalImage) -> Result<ExecutableImageOutpu
     let layout = sections.final_image_layout();
     let entry_address = elf_entry_address(&image, sections.text_address)?;
 
-    apply_relocations(&mut image, &layout, "ELF direct image")?;
-    let executable_regions = place_executable_regions(&image, layout)?;
-    let data_regions = place_data_regions(&image, layout)?;
-
     let text = sections.text_offset..sections.text_offset + image.memory.text.len();
     let has_data = !image.memory.data.is_empty();
     let data = if has_data {
@@ -81,35 +77,60 @@ pub fn emit_elf_executable(mut image: FinalImage) -> Result<ExecutableImageOutpu
         text.end..text.end
     };
     let final_len = if has_data { data.end } else { text.end };
-    let mut bytes = Vec::with_capacity(final_len);
+    let mut output =
+        OutputBuffer::with_capacity(final_len, image.relocation_table.relocations.len());
     write_elf_header(
-        &mut bytes,
+        &mut output,
         machine,
         entry_address,
         sections.text_offset,
         sections.data_offset,
     );
     write_text_program_header(
-        &mut bytes,
+        &mut output,
         sections.text_offset,
         text.len(),
         sections.page_size,
     );
     write_data_program_header(
-        &mut bytes,
+        &mut output,
         sections.data_offset,
         sections.data_address,
         data.len(),
         sections.data_memory_size,
         sections.page_size,
     );
-    bytes.resize(sections.text_offset, 0);
-    bytes.extend_from_slice(&image.memory.text);
+    output.pad_to(sections.text_offset);
+    output.write_bytes(&image.memory.text);
     if has_data {
-        bytes.resize(data.start, 0);
-        bytes.extend_from_slice(&image.memory.data);
+        output.pad_to(data.start);
+        output.write_bytes(&image.memory.data);
     }
-    let bytes = image::ImageBytes::from(bytes);
+    output.record_final_image_relocations(
+        &image,
+        &layout,
+        text.start,
+        data.start,
+        "ELF direct image",
+    )?;
+    output.apply_fixups(
+        image.target.architecture,
+        [0, text.start, data.start],
+        [0, layout.text_address, layout.data_address],
+        "ELF direct image",
+    )?;
+    let executable_regions = place_executable_extent(
+        &output.as_bytes()[text.clone()],
+        image.executable_regions,
+        layout.text_address,
+    )?;
+    let data_regions = place_data_extent(
+        &output.as_bytes()[data.clone()],
+        image.data_regions,
+        layout.data_address,
+        "initialized-data",
+    )?;
+    let bytes = output.into_image_bytes();
     let text_bytes = text.len();
     let data_bytes = data.len();
     Ok(ExecutableImageOutput {

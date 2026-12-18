@@ -3,6 +3,7 @@ use crate::file_layout::constants::{
     MACHO_MAIN_COMMAND_SIZE,
 };
 use crate::file_layout::layout::align_to;
+use image::OutputBuffer;
 use std::borrow::Cow;
 
 const LOAD_DYLINKER_COMMAND: [u8; MACHO_LOAD_DYLINKER_COMMAND_SIZE] = [
@@ -15,24 +16,19 @@ const BUILD_VERSION_COMMAND: [u8; MACHO_EXECUTABLE_BUILD_VERSION_COMMAND_SIZE] =
     0x00, 0x00, 0x0d, 0x00, 0x01, 0x00, 0x00, 0x00, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
 ];
 
-pub(crate) fn write_macho_load_dylinker_command(bytes: &mut Vec<u8>) {
-    bytes.extend_from_slice(&LOAD_DYLINKER_COMMAND);
+pub(crate) fn write_macho_load_dylinker_command(output: &mut OutputBuffer) {
+    output.write_bytes(&LOAD_DYLINKER_COMMAND);
 }
 
-pub(crate) fn write_macho_main_command(bytes: &mut Vec<u8>, entry_offset: usize) {
-    let mut cmd = [0u8; MACHO_MAIN_COMMAND_SIZE];
-    cmd[0..4].copy_from_slice(&0x8000_0028u32.to_le_bytes());
-    cmd[4..8].copy_from_slice(&(MACHO_MAIN_COMMAND_SIZE as u32).to_le_bytes());
-    cmd[8..16].copy_from_slice(
-        &u64::try_from(entry_offset)
-            .expect("Mach-O entry offset overflow")
-            .to_le_bytes(),
-    );
-    bytes.extend_from_slice(&cmd);
+pub(crate) fn write_macho_main_command(output: &mut OutputBuffer, entry_offset: usize) {
+    output.write_u32_le(0x8000_0028);
+    output.write_u32_le(MACHO_MAIN_COMMAND_SIZE as u32);
+    output.write_u64_le(u64::try_from(entry_offset).expect("Mach-O entry offset overflow"));
+    output.write_u64_le(0);
 }
 
-pub(crate) fn write_macho_executable_build_version_command(bytes: &mut Vec<u8>) {
-    bytes.extend_from_slice(&BUILD_VERSION_COMMAND);
+pub(crate) fn write_macho_executable_build_version_command(output: &mut OutputBuffer) {
+    output.write_bytes(&BUILD_VERSION_COMMAND);
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -96,28 +92,26 @@ impl MachoDylib {
     }
 }
 
-pub(crate) fn write_macho_load_dylib_command(bytes: &mut Vec<u8>, dylib: &MachoDylib) {
-    write_macho_dylib_command(bytes, dylib, 0xc);
+pub(crate) fn write_macho_load_dylib_command(output: &mut OutputBuffer, dylib: &MachoDylib) {
+    write_macho_dylib_command(output, dylib, 0xc);
 }
 
-pub(crate) fn write_macho_id_dylib_command(bytes: &mut Vec<u8>, dylib: &MachoDylib) {
-    write_macho_dylib_command(bytes, dylib, 0xd);
+pub(crate) fn write_macho_id_dylib_command(output: &mut OutputBuffer, dylib: &MachoDylib) {
+    write_macho_dylib_command(output, dylib, 0xd);
 }
 
-fn write_macho_dylib_command(bytes: &mut Vec<u8>, dylib: &MachoDylib, command: u32) {
-    let start = bytes.len();
+fn write_macho_dylib_command(output: &mut OutputBuffer, dylib: &MachoDylib, command: u32) {
+    let start = output.len();
     let command_size = dylib.command_size();
-    let mut header = [0u8; 24];
-    header[0..4].copy_from_slice(&command.to_le_bytes());
-    header[4..8].copy_from_slice(&(command_size as u32).to_le_bytes());
-    header[8..12].copy_from_slice(&24u32.to_le_bytes()); // dylib.name str offset (immediately after the header)
-    header[12..16].copy_from_slice(&dylib.timestamp.to_le_bytes());
-    header[16..20].copy_from_slice(&dylib.current_version.to_le_bytes());
-    header[20..24].copy_from_slice(&dylib.compatibility_version.to_le_bytes());
-    bytes.extend_from_slice(&header);
-    bytes.extend_from_slice(dylib.path.as_ref());
-    bytes.push(0);
-    bytes.resize(start + command_size, 0);
+    output.write_u32_le(command);
+    output.write_u32_le(command_size as u32);
+    output.write_u32_le(24); // dylib.name str offset (immediately after the header)
+    output.write_u32_le(dylib.timestamp);
+    output.write_u32_le(dylib.current_version);
+    output.write_u32_le(dylib.compatibility_version);
+    output.write_bytes(dylib.path.as_ref());
+    output.write_u8(0);
+    output.pad_to(start + command_size);
 }
 
 #[cfg(test)]

@@ -377,12 +377,21 @@ pub(crate) fn patch_import_thunks(
     Ok(())
 }
 
+#[cfg(test)]
 pub(crate) fn validate_import_thunk_footprints(
     image: &FinalImage,
     thunks: &[PeImportThunk],
 ) -> Result<(), Diagnostic> {
+    validate_import_thunk_footprints_in_bytes(image, &image.memory.text, thunks)
+}
+
+pub(crate) fn validate_import_thunk_footprints_in_bytes(
+    image: &FinalImage,
+    text_bytes: &[u8],
+    thunks: &[PeImportThunk],
+) -> Result<(), Diagnostic> {
     for thunk in thunks {
-        image.validate_slot_thunk("PE", &thunk.symbol, thunk.text_offset)?;
+        image.validate_slot_thunk_in_bytes("PE", &thunk.symbol, text_bytes, thunk.text_offset)?;
     }
     Ok(())
 }

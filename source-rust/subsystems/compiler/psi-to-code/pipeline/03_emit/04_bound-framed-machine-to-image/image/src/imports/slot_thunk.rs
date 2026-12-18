@@ -205,17 +205,32 @@ impl FinalImage {
         symbol: &str,
         text_offset: usize,
     ) -> Result<(), Diagnostic> {
+        self.validate_slot_thunk_in_bytes(format, symbol, &self.memory.text, text_offset)
+    }
+
+    /// Check that the thunk at `text_offset` in `text_bytes` kept its canonical
+    /// branch through relocation and that its region still claims the branch's footprint.
+    pub fn validate_slot_thunk_in_bytes(
+        &self,
+        format: &str,
+        symbol: &str,
+        text_bytes: &[u8],
+        text_offset: usize,
+    ) -> Result<(), Diagnostic> {
         let isa = SlotThunkIsa::try_of(self.target.architecture)
             .ok_or_else(|| thunk_error(format, symbol, "does not support native slot thunks"))?;
-        let range = self.slot_thunk_range(format, symbol, text_offset)?;
-        if !isa.is_canonical(&self.memory.text[range]) {
+        let byte_count = isa.byte_count();
+        let end = text_offset
+            .checked_add(byte_count)
+            .filter(|&end| end <= text_bytes.len())
+            .ok_or_else(|| thunk_error(format, symbol, "exceeds .text"))?;
+        if !isa.is_canonical(&text_bytes[text_offset..end]) {
             return Err(thunk_error(
                 format,
                 symbol,
                 "does not match the ISA's canonical slot branch",
             ));
         }
-        let byte_count = isa.byte_count();
         let matches = |region: &&FinalExecutableRegion| {
             region.origin == FinalExecutableRegionOrigin::ImportThunk
                 && region.section_offset == text_offset

@@ -25,9 +25,19 @@ struct MachoRebaseSite {
 }
 
 impl MachoRebaseInfo {
+    #[cfg(test)]
     pub(crate) fn validate_patched_preferred_pointers(
         &self,
         image: &FinalImage,
+        layout: &FinalImageLayout,
+    ) -> Result<Vec<crate::MachoRebasePointer>, Diagnostic> {
+        self.validate_patched_preferred_pointers_in_data(image, &image.memory.data, layout)
+    }
+
+    pub(crate) fn validate_patched_preferred_pointers_in_data(
+        &self,
+        image: &FinalImage,
+        data_bytes: &[u8],
         layout: &FinalImageLayout,
     ) -> Result<Vec<crate::MachoRebasePointer>, Diagnostic> {
         let mut pointers = Vec::with_capacity(self.sites.len());
@@ -49,7 +59,7 @@ impl MachoRebaseInfo {
                 Diagnostic::error("Mach-O rebase pointer site overflows")
                     .with_refusal_kind(diagnostics::NativeRefusalKind::MachoImageEmissionFailed)
             })?;
-            let bytes = image.memory.data.get(site.offset..end).ok_or_else(|| {
+            let bytes = data_bytes.get(site.offset..end).ok_or_else(|| {
                 Diagnostic::error("Mach-O rebase pointer site exceeds initialized data")
                     .with_refusal_kind(diagnostics::NativeRefusalKind::MachoImageEmissionFailed)
             })?;

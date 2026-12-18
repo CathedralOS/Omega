@@ -300,12 +300,26 @@ fn thunk_diagnostic(symbol: &str, detail: &str) -> Diagnostic {
         .with_refusal_kind(diagnostics::NativeRefusalKind::MachoImageEmissionFailed)
 }
 
+#[cfg(test)]
 pub(crate) fn validate_import_thunk_footprints(
     image: &FinalImage,
     thunks: &[MachoImportThunk],
 ) -> Result<(), Diagnostic> {
+    validate_import_thunk_footprints_in_bytes(image, &image.memory.text, thunks)
+}
+
+pub(crate) fn validate_import_thunk_footprints_in_bytes(
+    image: &FinalImage,
+    text_bytes: &[u8],
+    thunks: &[MachoImportThunk],
+) -> Result<(), Diagnostic> {
     for thunk in thunks {
-        image.validate_slot_thunk("Mach-O", &thunk.symbol, thunk.text_offset)?;
+        image.validate_slot_thunk_in_bytes(
+            "Mach-O",
+            &thunk.symbol,
+            text_bytes,
+            thunk.text_offset,
+        )?;
     }
     Ok(())
 }

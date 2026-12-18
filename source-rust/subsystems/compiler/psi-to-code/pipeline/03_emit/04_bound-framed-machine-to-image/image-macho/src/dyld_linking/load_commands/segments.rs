@@ -3,6 +3,7 @@ use crate::file_layout::constants::{
     MACHO_EXECUTABLE_BASE, MACHO_SECTION_SIZE, MACHO_SEGMENT_COMMAND_SIZE,
 };
 use crate::file_layout::layout::{align_to_u64, alignment_power};
+use image::OutputBuffer;
 
 macro_rules! u64 {
     ($a:expr => $b:expr) => {
@@ -29,12 +30,12 @@ const PAGEZERO_SEGMENT: [u8; MACHO_SEGMENT_COMMAND_SIZE] = {
     seg
 };
 
-pub(crate) fn write_macho_pagezero_segment(bytes: &mut Vec<u8>) {
-    bytes.extend_from_slice(&PAGEZERO_SEGMENT);
+pub(crate) fn write_macho_pagezero_segment(bytes: &mut OutputBuffer) {
+    bytes.write_bytes(&PAGEZERO_SEGMENT);
 }
 
 pub(crate) fn write_macho_executable_text_segment(
-    bytes: &mut Vec<u8>,
+    bytes: &mut OutputBuffer,
     text_offset: usize,
     text_size: usize,
     text_file_size: usize,
@@ -71,7 +72,7 @@ pub(crate) fn write_macho_executable_text_segment(
 }
 
 pub(crate) fn write_macho_executable_data_segment(
-    bytes: &mut Vec<u8>,
+    bytes: &mut OutputBuffer,
     data_offset: usize,
     data_size: usize,
     bss_address: u64,
@@ -108,7 +109,7 @@ pub(crate) fn write_macho_executable_data_segment(
 }
 
 pub(crate) fn write_macho_linkedit_segment(
-    bytes: &mut Vec<u8>,
+    bytes: &mut OutputBuffer,
     vmaddr: u64,
     file_offset: usize,
     file_size: usize,
@@ -126,7 +127,11 @@ pub(crate) fn write_macho_linkedit_segment(
     write_reserved_u32s(bytes, 2);
 }
 
-fn write_macho_executable_data_section(bytes: &mut Vec<u8>, data_offset: usize, data_size: usize) {
+fn write_macho_executable_data_section(
+    bytes: &mut OutputBuffer,
+    data_offset: usize,
+    data_size: usize,
+) {
     write_fixed_string_16(bytes, "__data");
     write_fixed_string_16(bytes, "__DATA");
     write_u64(bytes, MACHO_EXECUTABLE_BASE + data_offset as u64);
@@ -140,7 +145,7 @@ fn write_macho_executable_data_section(bytes: &mut Vec<u8>, data_offset: usize, 
 }
 
 fn write_macho_executable_bss_section(
-    bytes: &mut Vec<u8>,
+    bytes: &mut OutputBuffer,
     bss_address: u64,
     bss_size: usize,
     bss_alignment: usize,

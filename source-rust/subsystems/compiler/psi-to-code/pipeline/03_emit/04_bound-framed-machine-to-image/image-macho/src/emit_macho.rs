@@ -40,8 +40,8 @@ pub(crate) use ::wire::codec_bytes;
 
 use diagnostics::Diagnostic;
 use image::{
-    ExecutableImageOutput, FinalImage, PlacedDataRegionInventory, place_data_regions,
-    place_executable_regions,
+    ExecutableImageOutput, FinalImage, OutputBuffer, PlacedDataRegionInventory, place_data_extent,
+    place_executable_extent,
 };
 
 #[path = "shared_component/shared_component.rs"]
@@ -65,8 +65,8 @@ mod tests;
 
 pub use dyld_linking::imports::validate_macho_import_binding_pairing;
 use dyld_linking::imports::{
-    bind_info_size, install_import_thunks, patch_import_thunks, validate_import_thunk_footprints,
-    write_macho_bind_info_for_segment,
+    bind_info_size, install_import_thunks, patch_import_thunks,
+    validate_import_thunk_footprints_in_bytes, write_macho_bind_info_for_segment,
 };
 use dyld_linking::load_commands::{
     write_macho_code_signature_command, write_macho_dyld_info_command, write_macho_dylib_header,
@@ -98,51 +98,81 @@ pub fn emit_macho_executable_signed(
     emit_macho_container_contents(image, code_signature_identifier, isa, None, &[])
 }
 
-fn build_macho_symtab(
-    image: &FinalImage,
-    layout: &image::FinalImageLayout,
-) -> (Vec<u8>, Vec<u8>, usize) {
-    let symbol_count = image.symbol_table.symbols.len();
-    if symbol_count == 0 {
-        return (Vec::new(), Vec::new(), 0);
+fn measure_macho_symtab(image: &FinalImage) -> (usize, usize, usize) {
+    if image.symbol_table.symbols.is_empty() {
+        return (0, 0, 0);
     }
-    let mut nlists = Vec::with_capacity(symbol_count * 16);
-    let mut strtab = Vec::with_capacity(symbol_count * 16 + 1);
-    strtab.push(0u8); // Mach-O string table begins with NUL at offset 0.
-    let mut nsyms = 0usize;
-    let has_data = !image.memory.data.is_empty();
-    let bss_sect: u8 = if has_data { 3 } else { 2 };
-    for (_, sym) in image.symbol_table.symbols.iter() {
-        if sym.name.is_empty() {
+    let mut strtab_len = 1usize; // Mach-O string table begins with NUL at offset 0.
+    let mut symbol_count = 0usize;
+    for (_, symbol) in image.symbol_table.symbols.iter() {
+        if symbol.name.is_empty() || symbol.section == image::FinalImageSection::None {
             continue;
         }
-        let (n_sect, n_value) = match sym.section {
-            image::FinalImageSection::Text => (1u8, layout.text_address + sym.offset as u64),
-            image::FinalImageSection::Data => (2u8, layout.data_address + sym.offset as u64),
-            image::FinalImageSection::Bss => (bss_sect, layout.bss_address + sym.offset as u64),
+        if !symbol.name.starts_with('_') {
+            strtab_len += 1;
+        }
+        strtab_len += symbol.name.len() + 1;
+        symbol_count += 1;
+    }
+    if symbol_count == 0 {
+        return (0, 0, 0);
+    }
+    let aligned_strtab_len = file_layout::layout::align_to(strtab_len, 8);
+    (symbol_count * 16, aligned_strtab_len, symbol_count)
+}
+
+fn write_macho_symtab_into(
+    output: &mut OutputBuffer,
+    image: &FinalImage,
+    layout: &image::FinalImageLayout,
+    symtab_offset: usize,
+    strtab_offset: usize,
+    strtab_len: usize,
+) {
+    let has_data = !image.memory.data.is_empty();
+    let bss_section: u8 = if has_data { 3 } else { 2 };
+
+    output.pad_to(symtab_offset);
+    let mut string_offset = 1usize;
+    for (_, symbol) in image.symbol_table.symbols.iter() {
+        if symbol.name.is_empty() {
+            continue;
+        }
+        let (section_index, symbol_value) = match symbol.section {
+            image::FinalImageSection::Text => (1u8, layout.text_address + symbol.offset as u64),
+            image::FinalImageSection::Data => (2u8, layout.data_address + symbol.offset as u64),
+            image::FinalImageSection::Bss => {
+                (bss_section, layout.bss_address + symbol.offset as u64)
+            }
             image::FinalImageSection::None => continue,
         };
-        let strx = u32::try_from(strtab.len()).expect("Mach-O strtab overflow");
-        if !sym.name.starts_with('_') {
-            strtab.push(b'_');
-        }
-        strtab.extend_from_slice(sym.name.as_bytes());
-        strtab.push(0);
+        let strx = u32::try_from(string_offset).expect("Mach-O strtab overflow");
         // nlist_64: n_strx (u32), n_type (u8 = N_SECT 0x0e), n_sect (u8), n_desc (u16), n_value (u64)
-        let mut entry = [0u8; 16];
-        entry[0..4].copy_from_slice(&strx.to_le_bytes());
-        entry[4] = 0x0e;
-        entry[5] = n_sect;
-        entry[8..16].copy_from_slice(&n_value.to_le_bytes());
-        nlists.extend_from_slice(&entry);
-        nsyms += 1;
+        output.write_u32_le(strx);
+        output.write_u8(0x0e);
+        output.write_u8(section_index);
+        output.write_u16_le(0);
+        output.write_u64_le(symbol_value);
+
+        if !symbol.name.starts_with('_') {
+            string_offset += 1;
+        }
+        string_offset += symbol.name.len() + 1;
     }
-    if nsyms == 0 {
-        return (Vec::new(), Vec::new(), 0);
+
+    output.pad_to(strtab_offset);
+    output.write_u8(0);
+    for (_, symbol) in image.symbol_table.symbols.iter() {
+        if symbol.name.is_empty() || symbol.section == image::FinalImageSection::None {
+            continue;
+        }
+        if !symbol.name.starts_with('_') {
+            output.write_u8(b'_');
+        }
+        output.write_bytes(symbol.name.as_bytes());
+        output.write_u8(0);
     }
-    let aligned_strtab = file_layout::layout::align_to(strtab.len(), 8);
-    strtab.resize(aligned_strtab, 0);
-    (nlists, strtab, nsyms)
+    output.pad_to(strtab_offset + strtab_len);
 }
 
 fn emit_macho_container_contents(
@@ -206,11 +236,10 @@ fn emit_macho_container_contents(
     );
     let export_bytes =
         shared_component::export_trie(&image, exports, plan.text_offset, plan.data_offset)?;
-    let initial_layout = plan.final_image_layout();
-    let (symtab_bytes, strtab_bytes, nsyms) = if identity.is_none() {
-        build_macho_symtab(&image, &initial_layout)
+    let (symtab_len, strtab_len, nsyms) = if identity.is_none() {
+        measure_macho_symtab(&image)
     } else {
-        (Vec::new(), Vec::new(), 0)
+        (0, 0, 0)
     };
     if identity.is_some() || nsyms > 0 {
         let text_offset = plan.text_offset;
@@ -225,8 +254,8 @@ fn emit_macho_container_contents(
             isa,
             identity,
             export_bytes.len(),
-            symtab_bytes.len(),
-            strtab_bytes.len(),
+            symtab_len,
+            strtab_len,
         );
         if plan.text_offset != text_offset
             || plan.data_offset != data_offset
@@ -246,22 +275,18 @@ fn emit_macho_container_contents(
     let layout = plan.final_image_layout();
 
     patch_import_thunks(&mut image, &layout, &import_thunks)?;
-    image::apply_relocations(&mut image, &layout, "Mach-O direct executable")?;
-    let rebase_pointers = rebase_info.validate_patched_preferred_pointers(&image, &layout)?;
-    validate_import_thunk_footprints(&image, &import_thunks)?;
-    let executable_regions = place_executable_regions(&image, layout)?;
-    let data_regions = place_data_regions(&image, layout)?;
 
     let file_size = plan.code_signature_offset + plan.code_signature_size;
-    let mut bytes = Vec::with_capacity(file_size);
+    let mut output =
+        OutputBuffer::with_capacity(file_size, image.relocation_table.relocations.len());
     if identity.is_some() {
-        write_macho_dylib_header(&mut bytes, plan.command_count, plan.sizeofcmds, isa);
+        write_macho_dylib_header(&mut output, plan.command_count, plan.sizeofcmds, isa);
     } else {
-        write_macho_executable_header(&mut bytes, plan.command_count, plan.sizeofcmds, isa);
-        write_macho_pagezero_segment(&mut bytes);
+        write_macho_executable_header(&mut output, plan.command_count, plan.sizeofcmds, isa);
+        write_macho_pagezero_segment(&mut output);
     }
     write_macho_executable_text_segment(
-        &mut bytes,
+        &mut output,
         plan.text_offset,
         image.memory.text.len(),
         plan.text_file_size,
@@ -269,7 +294,7 @@ fn emit_macho_container_contents(
     );
     if plan.has_data_segment {
         write_macho_executable_data_segment(
-            &mut bytes,
+            &mut output,
             plan.data_offset,
             image.memory.data.len(),
             plan.bss_address,
@@ -279,22 +304,22 @@ fn emit_macho_container_contents(
         );
     }
     if identity.is_none() {
-        write_macho_load_dylinker_command(&mut bytes);
+        write_macho_load_dylinker_command(&mut output);
     }
-    write_macho_uuid_command(&mut bytes);
-    write_macho_executable_build_version_command(&mut bytes);
+    write_macho_uuid_command(&mut output);
+    write_macho_executable_build_version_command(&mut output);
     if let Some(entry_offset) = entry_offset {
-        write_macho_main_command(&mut bytes, entry_offset);
+        write_macho_main_command(&mut output, entry_offset);
     }
     if let Some(identity) = identity {
-        write_macho_id_dylib_command(&mut bytes, identity);
+        write_macho_id_dylib_command(&mut output, identity);
     }
     for dylib in &dylibs {
-        write_macho_load_dylib_command(&mut bytes, dylib);
+        write_macho_load_dylib_command(&mut output, dylib);
     }
     if plan.has_dyld_info {
         write_macho_dyld_info_command(
-            &mut bytes,
+            &mut output,
             plan.rebase_offset,
             rebase_bytes.len(),
             plan.bind_offset,
@@ -302,68 +327,104 @@ fn emit_macho_container_contents(
         );
     }
     if identity.is_some() {
-        write_macho_exports_trie_command(&mut bytes, plan.export_offset, export_bytes.len());
+        write_macho_exports_trie_command(&mut output, plan.export_offset, export_bytes.len());
     }
     write_macho_linkedit_segment(
-        &mut bytes,
+        &mut output,
         plan.linkedit_vmaddr,
         plan.linkedit_offset,
         plan.linkedit_filesize,
         plan.linkedit_vmsize,
     );
     write_macho_symtab_command(
-        &mut bytes,
+        &mut output,
         plan.symtab_offset,
         nsyms,
         plan.strtab_offset,
-        strtab_bytes.len(),
+        strtab_len,
     );
-    write_macho_dysymtab_command(&mut bytes, nsyms);
+    write_macho_dysymtab_command(&mut output, nsyms);
     write_macho_code_signature_command(
-        &mut bytes,
+        &mut output,
         plan.code_signature_offset,
         plan.code_signature_size,
     );
     let text = plan.text_offset..plan.text_offset + image.memory.text.len();
     let data = plan.data_offset..plan.data_offset + image.memory.data.len();
-    bytes.resize(plan.text_offset, 0);
-    bytes.extend_from_slice(&image.memory.text);
+    output.pad_to(plan.text_offset);
+    output.write_bytes(&image.memory.text);
     if plan.has_data_segment {
-        bytes.resize(plan.data_offset, 0);
-        bytes.extend(&image.memory.data);
+        output.pad_to(plan.data_offset);
+        output.write_bytes(&image.memory.data);
     }
-    bytes.resize(plan.rebase_offset, 0);
-    bytes.extend_from_slice(rebase_bytes);
-    bytes.resize(plan.bind_offset, 0);
-    bytes.extend_from_slice(bind_info);
-    bytes.resize(plan.export_offset, 0);
-    bytes.extend(&export_bytes);
+    output.record_final_image_relocations(
+        &image,
+        &layout,
+        text.start,
+        data.start,
+        "Mach-O direct executable",
+    )?;
+    output.apply_fixups(
+        image.target.architecture,
+        [0, text.start, data.start],
+        [0, layout.text_address, layout.data_address],
+        "Mach-O direct executable",
+    )?;
+    let relocated_data: &[u8] = if plan.has_data_segment {
+        &output.as_bytes()[data.clone()]
+    } else {
+        &[]
+    };
+    let rebase_pointers =
+        rebase_info.validate_patched_preferred_pointers_in_data(&image, relocated_data, &layout)?;
+    validate_import_thunk_footprints_in_bytes(
+        &image,
+        &output.as_bytes()[text.clone()],
+        &import_thunks,
+    )?;
+    output.pad_to(plan.rebase_offset);
+    output.write_bytes(rebase_bytes);
+    output.pad_to(plan.bind_offset);
+    output.write_bytes(bind_info);
+    output.pad_to(plan.export_offset);
+    output.write_bytes(&export_bytes);
     if nsyms > 0 {
-        bytes.resize(plan.symtab_offset, 0);
-        bytes.extend(&symtab_bytes);
-        bytes.resize(plan.strtab_offset, 0);
-        bytes.extend(&strtab_bytes);
+        write_macho_symtab_into(
+            &mut output,
+            &image,
+            &layout,
+            plan.symtab_offset,
+            plan.strtab_offset,
+            strtab_len,
+        );
     }
-    bytes.resize(plan.code_signature_offset, 0);
+    output.pad_to(plan.code_signature_offset);
     let code_signature = code_signature::macho_ad_hoc_code_signature_for_container(
-        &bytes,
+        output.as_bytes(),
         plan.text_file_size,
         code_signature_identifier,
         isa,
         identity.is_none(),
     );
-    bytes.extend(code_signature);
+    output.write_bytes(&code_signature);
 
     // Default compilation does not reparse its own container. This crate's
     // tests reparse every container they emit; retained-artifact validation
     // replays the loader mapping and object fixups independently
     // (`validate_macho_loader_mapping`, `validate_macho_object_fixups`).
     if cfg!(test) {
+        let container_bytes = output.as_bytes();
+        let relocated_text = &container_bytes[text.clone()];
+        let relocated_data = if plan.has_data_segment {
+            &container_bytes[data.clone()]
+        } else {
+            &[]
+        };
         dyld_linking::loader_mapping::validate_macho_container_mapping(
-            &bytes,
+            container_bytes,
             layout,
-            &image.memory.text,
-            &image.memory.data,
+            relocated_text,
+            relocated_data,
             image.memory.bss_size,
             isa,
             identity,
@@ -377,15 +438,15 @@ fn emit_macho_container_contents(
             })
             .collect();
         dyld_linking::loader_fixups::validate_macho_loader_fixups_for_segment(
-            &bytes,
-            &image.memory.data,
+            container_bytes,
+            relocated_data,
             &rebase_pointers,
             &import_pointers,
             data_segment.unwrap_or(0),
         )?;
         if identity.is_some() {
             shared_component::validate_export_trie(
-                &bytes,
+                container_bytes,
                 &image,
                 exports,
                 plan.text_offset,
@@ -394,7 +455,23 @@ fn emit_macho_container_contents(
         }
     }
 
-    let bytes = image::ImageBytes::from(bytes);
+    let executable_regions = place_executable_extent(
+        &output.as_bytes()[text.clone()],
+        image.executable_regions,
+        layout.text_address,
+    )?;
+    let data_regions = place_data_extent(
+        if plan.has_data_segment {
+            &output.as_bytes()[data.clone()]
+        } else {
+            &[]
+        },
+        image.data_regions,
+        layout.data_address,
+        "initialized-data",
+    )?;
+
+    let bytes = output.into_image_bytes();
     let text_bytes = text.len();
     let data_bytes = data.len();
     Ok(ExecutableImageOutput {
