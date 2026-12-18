@@ -1,3 +1,4 @@
+use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {psi_wire_block_wire}/block_wire.omg;
 use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as calling;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
@@ -1314,6 +1315,52 @@ public machine test_publish_canonical_psiart_v4_and_verify_closed_module(
         @mutable bufs.out_bytes[..]
     );
     require_ok(!exact_shift.ok && exact_shift.written == 0 && exact_shift.error_code == |canonical_stage07|::CANONICAL_PUB_UNSUPPORTED_OP);
+}
+
+public machine test_package_storage_uses_the_defining_file_and_key(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
+    satisfies PublishCanonicalPsiartTests::run
+    crashes? Trap
+{
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
+    mutable typed: |typed_table|::TypedSyntaxSideTable;
+    mutable program: |lowered_ir|::LoweredProgram;
+    build_constant_add_program(@mutable resolved, @mutable typed, @mutable program);
+    let scope: u32 = |resolved_table|::insert_symbol_raw(@mutable resolved, |resolved_table|::KIND_MODULE, |resolved_table|::SYMBOL_NONE, 0, false, 0, 0, 0);
+    let owner: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_DATA, scope, "Packet");
+    require_ok(owner > 0 && (owner as u64) <= program.records.length);
+    let ty: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_DATA, owner, 0, 0);
+    program.records[(owner - 1) as u64] = |lowered_ir|::SourceRecord::Fields { first: 0, count: 0 };
+    _ = |lowered_ir|::append_local(@mutable program, 100, ty, true, false);
+    program.machines[0].local_count = 1;
+    program.machines[0].param_count = 1;
+    mutable verdict: |checked_verdict|::CheckedProgramVerdict;
+    |checked_verdict|::init_checked_verdict(@mutable verdict);
+    verdict.admitted = true;
+    let filename: u32 = |resolved_table|::intern_name(@mutable resolved.names, "wire.omg");
+    let empty: |provenance|::PackageKeyIdentity = resolved.product_package;
+    require_ok(|resolved_table|::retain_file(
+        @mutable resolved,
+        |resolved_table|::ModuleFile {
+            scope: scope,
+            filename: filename,
+            owner: |resolved_table|::FileOwner::Package { key: empty }
+        }
+    ));
+    require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    resolved.product_package.digest[0] = 3;
+    require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    mutable dependency: |provenance|::PackageKeyIdentity;
+    dependency.digest[0] = 2;
+    resolved.imported_files[0].owner = |resolved_table|::FileOwner::Package { key: dependency };
+    require_ok(|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    let row: |canonical_publish|::PublishedStructuralTypeSpec = bufs.workspace.input.structural_types[0];
+    require_ok(row.has_type_coordinate && row.name_start <= bufs.workspace.input.name_pool.length && row.name_len <= bufs.workspace.input.name_pool.length - row.name_start);
+    require_ok(slices_equal(
+        @bufs.workspace.input.name_pool[row.name_start..row.name_start + row.name_len],
+        "named(name(nominal\\(package-owner\\(32:0200000000000000000000000000000000000000000000000000000000000000\\)\\,path\\(wire.omg::Packet\\)\\)))"
+    ));
 }
 
 public machine test_contract_types_use_their_catalog_path_only_for_installed_owners(
@@ -4410,18 +4457,19 @@ public machine test_provider_options_use_source_labels_and_declared_storage(
     require_ok(|options|::shape(@bufs.workspace.input, 1, false).storage == 0);
     label(@mutable bufs.workspace.input, 2, "Unknown");
     require_ok(|options|::shape(@bufs.workspace.input, 1, false).storage == 0);
-    bufs.workspace.input.structural_types[0].case_count = 16;
-    bufs.workspace.input.structural_case_count = 17;
-    targets(@mutable bufs.workspace.input, 16);
+    let count: u64 = |selections|::TARGET_COUNT as u64;
+    bufs.workspace.input.structural_types[0].case_count = count;
+    bufs.workspace.input.structural_case_count = 1 + (|selections|::TARGET_COUNT as u64);
+    targets(@mutable bufs.workspace.input, |selections|::TARGET_COUNT as u64);
     let platform: |options|::Shape = |options|::shape(@bufs.workspace.input, 1, true);
     require_ok(platform.storage == 1 && platform.target);
-    match |options|::read(@platform, 1, 16) {
+    match |options|::read(@platform, 1, count + 1 - (|selections|::TARGET_LINUX_X86_64 as u64)) {
         |options|::Choice::Target { code } -> require_ok(code == |selections|::TARGET_LINUX_X86_64),
         _ -> {
             crash Trap;
         }
     };
-    label(@mutable bufs.workspace.input, 15, "linux_x86_64");
+    label(@mutable bufs.workspace.input, 1, "linux_x86_64");
     require_ok(|options|::shape(@bufs.workspace.input, 1, true).storage == 0);
     require_ok(|selections|::product_target_from_canonical_name("linux_x86_64") == |selections|::TARGET_LINUX_X86_64);
     require_ok(|selections|::product_target_from_canonical_name("LinuxX86_64") == |selections|::TARGET_NONE);
@@ -4442,7 +4490,7 @@ machine targets(
     input: @mutable |canonical_publish|::CanonicalPublishInput,
     left: u64
 )
-    requires left <= 16
+    requires left <= (|selections|::TARGET_COUNT as u64)
     terminates by left
     crashes? Trap
 {
@@ -4450,7 +4498,7 @@ machine targets(
         false -> {},
         true -> {
             mutable text: [u8; 32];
-            let length: u64 = |selections|::product_target_write_source_case((16 - left) as u8, @mutable text[..], 0).next_pos;
+            let length: u64 = |selections|::product_target_write_source_case(((|selections|::TARGET_COUNT as u64) - left) as u8, @mutable text[..], 0).next_pos;
             match length > 0 && length <= text.length {
                 true -> label(input, left, @text[..length]),
                 false -> {
@@ -4543,12 +4591,12 @@ public machine test_provider_publication_pairs_the_applied_option_with_its_activ
         multiplicity: |declaration|::MULTIPLICITY_UNRESTRICTED,
         descriptor_cleanup: true,
         first_case: 1,
-        case_count: 16,
+        case_count: |selections|::TARGET_COUNT as u64,
         ..
     };
     bufs.workspace.input.structural_types[1] = |canonical_publish|::PublishedStructuralTypeSpec { id: 2, .. };
-    bufs.workspace.input.structural_case_count = 17;
-    targets(@mutable bufs.workspace.input, 16);
+    bufs.workspace.input.structural_case_count = 1 + (|selections|::TARGET_COUNT as u64);
+    targets(@mutable bufs.workspace.input, |selections|::TARGET_COUNT as u64);
     require_ok(target > 0 && (target as u64) <= bufs.workspace.storage_types.ids.length);
     bufs.workspace.storage_types.ids[(target -1) as u64] = 1;
     program.inst_count = 4;
@@ -4642,7 +4690,7 @@ public machine test_provider_publication_pairs_the_applied_option_with_its_activ
     typed.selection_names = zero_value::<|resolved_table|::NamePool>();
     let saved: |providers|::Binding = bufs.workspace.boundaries.requests.providers.rows[0];
     require_ok(saved.prepare.operation_id == 5 && saved.select.operation_id == 8 && !saved.targeted);
-    require_ok(saved.option.storage == 1 && saved.option.target && saved.option.cases[1] == 16);
+    require_ok(saved.option.storage == 1 && saved.option.target && saved.option.cases[|selections|::TARGET_LINUX_X86_64 as u64] == (|selections|::TARGET_COUNT as u64) + 1 - (|selections|::TARGET_LINUX_X86_64 as u64));
     require_ok(|resolved_table|::name_equals(@bufs.workspace.boundaries.requests.providers.names, saved.request.provider.name, "|hosted|::LinuxX64"));
     require_ok(!|providers|::retain(
         @typed,

@@ -11,6 +11,7 @@ use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {psi_wire_structural_field_wire}/structural_field_wire.omg as field_wire;
 use {psi_wire_structural_type_wire}/structural_type_wire.omg as type_wire;
 use production/stored_views.omg as views;
+use production/boundary_identity.omg as identities;
 use applied_storage.omg as applications;
 use constant_storage.omg as constants;
 
@@ -383,16 +384,15 @@ machine application_name(
     let start: u64 = input.name_len;
     let integers: bool = |constants|::closed(resolved, typed, receiver);
     let prefix: @[u8] = match argument == 0 && !integers {
-        true -> "named(name(",
-        false -> "generic(name("
+        true -> "named(",
+        false -> "generic("
     };
     let symbol: u32 = |typed_table|::type_data_a(@typed.pool, argument);
     transition {
         argument != 0 && fixed_storage_scalar(argument) == 0 && !|applications|::known_owner(resolved, symbol) -> Name { .. },
         !append(input, prefix) || !nominal(resolved, owner, input) -> Name { full: true, .. },
-        argument != 0 && (!append(input, "),named(name(") || !argument_name(resolved, typed, argument, symbol, input) || !append(input, ")")) ->
+        argument != 0 && (!append(input, ",named(") || !argument_name(resolved, typed, argument, symbol, input) || !append(input, ")")) ->
             Name { full: true, .. },
-        !append(input, ")") -> Name { full: true, .. },
         integers && !|constants|::append_arguments(@typed.pool, receiver, input) -> Name { full: true, .. },
         !append(input, ")") -> Name { full: true, .. },
         _ -> Name { start: start, len: input.name_len -| start, .. }
@@ -413,7 +413,7 @@ machine application_name(
         input: @mutable |canonical_publish|::CanonicalPublishInput
     ) -> bool {
         transition fixed_storage_scalar(argument) != 0 {
-            true -> |canonical_publish|::push_scalar_spelling(input, scalar_type_for_type_id(typed, argument)),
+            true -> append(input, "name(") && |canonical_publish|::push_scalar_spelling(input, scalar_type_for_type_id(typed, argument)) && append(input, ")"),
             false -> nominal(resolved, symbol, input)
         }
     }
@@ -430,18 +430,33 @@ machine application_name(
                 let module_name: @[u8] = |resolved_table|::isa_module_prefix(resolved, resolved.symbol_parent[slot]);
                 let installed: bool = resolved.build_prelude_data[slot] || |applications|::installed_record(resolved, symbol) || module_name.length > 0
                     || |resolved_table|::contract_module(resolved, resolved.symbol_parent[slot]);
-                transition installed && !append(input, "nominal\\(toolchain-owner\\,path\\(") {
-                    true -> false,
-                    false -> {
+                transition {
+                    !installed && resolved.symbol_parent[slot] != |resolved_table|::ROOT_SYMBOL -> package_name(resolved, symbol, input),
+                    !append(input, "name(") || (installed && !append(input, "nominal\\(toolchain-owner\\,path\\(")) -> false,
+                    _ -> {
                         let path: @[u8] = match installed {
                             true -> module_name,
                             false -> "root::"
                         };
                         let name: Name = push_name(resolved, symbol, path, input);
-                        !name.full && name.len > 0 && (!installed || append(input, "\\)\\)"))
+                        !name.full && name.len > 0 && (!installed || append(input, "\\)\\)")) && append(input, ")")
                     }
                 }
             }
+        }
+    }
+
+    // Encode the defining path as a nominal identity first. Nested atoms
+    // escape the path and then the complete name at their respective levels.
+    machine package_name(
+        resolved: @|resolved_table|::ResolvedSyntaxSideTable,
+        symbol: u32,
+        input: @mutable |canonical_publish|::CanonicalPublishInput
+    ) -> bool {
+        let path: Name = push_declaration_path(resolved, symbol, input);
+        transition path.owner {
+            |resolved_table|::FileOwner::Package { key } -> path.len > 0 && |identities|::encode_storage(input, path.start, @key.digest),
+            _ -> false
         }
     }
 }

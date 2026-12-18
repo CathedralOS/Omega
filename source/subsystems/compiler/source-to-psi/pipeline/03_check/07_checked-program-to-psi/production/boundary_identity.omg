@@ -56,12 +56,29 @@ machine trait_application(
     append(result, ",arguments(),lifetimes())")
 }
 
-// Replace the just-written path with the service application. The
-// standalone nominal is an input to the encoding, not a second name.
+// Replace the just-written path with its application. Both coordinates
+// escape the complete package nominal as a single atom.
 public machine encode_service(
     input: @mutable |codec|::CanonicalPublishInput,
     first: u64,
     key: @[u8; 32]
+) -> bool {
+    package_application(input, first, key, true)
+}
+
+public machine encode_storage(
+    input: @mutable |codec|::CanonicalPublishInput,
+    first: u64,
+    key: @[u8; 32]
+) -> bool {
+    package_application(input, first, key, false)
+}
+
+machine package_application(
+    input: @mutable |codec|::CanonicalPublishInput,
+    first: u64,
+    key: @[u8; 32],
+    service: bool
 ) -> bool {
     let end: u64 = input.name_len;
     transition {
@@ -71,7 +88,13 @@ public machine encode_service(
             declaration.writer = |encoding|::start();
             |encoding|::nominal(@mutable declaration.bytes[..], @mutable declaration.writer, key, @input.name_pool[first..end]);
             mutable application: Text;
-            trait_application(text(@declaration), @mutable application);
+            match service {
+                true -> trait_application(text(@declaration), @mutable application),
+                false -> {
+                    application.writer = |encoding|::start();
+                    atom(@mutable application, "name", text(@declaration));
+                }
+            };
             transition declaration.writer.ok && application.writer.ok {
                 false -> false,
                 true -> {
