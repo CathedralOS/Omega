@@ -25,6 +25,16 @@ public machine trl_classify_domain_constraint_subject(
     |acs|::classify_domain_constraint_subject(name_bytes, argument_count)
 }
 
+public machine trl_resolve_arithmetic_result_carrier_into(
+    type_nodes: @[|acs|::ArithmeticTypeNode],
+    constraint_nodes: @[|acs|::ArithmeticConstraintNode],
+    root_type_node: u32,
+    cast_policy: u32,
+    visited: @mutable [bool]
+) -> |acs|::ArithmeticCarrierResolution {
+    |acs|::resolve_arithmetic_result_carrier_into(type_nodes, constraint_nodes, root_type_node, cast_policy, visited)
+}
+
 // 3. const_argument_normalization.omg
 public machine trl_plan_domain_index_normalization(
     indices: @[|can|::IndexSlot],

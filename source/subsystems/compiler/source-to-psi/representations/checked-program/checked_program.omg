@@ -192,24 +192,32 @@ public data PropositionNode [copy] {
     conclusion: u64;
 }
 
-// Mirrors `withhold_unpublishable_guarantees::publishable` over flat arenas
-// using an explicit bounded worklist stack (zero call-stack recursion).
-public machine proposition_is_publishable(
+const MEASURE_STRIDE: u64 = 1048577u64;
+
+data PushChildrenOut [copy] {
+    ok: bool;
+    sp: u64;
+}
+
+// Unbounded scratch-backed counterpart to `proposition_is_publishable`,
+// lifting the legacy 256-proposition and 64-stack caps while failing closed
+// when caller scratch slices are undersized or overflow.
+public machine proposition_is_publishable_into(
     prop_idx: u64,
     props: @[PropositionNode],
     child_props: @[u64],
-    clause_values: @[ClauseValueView]
+    clause_values: @[ClauseValueView],
+    stack: @mutable [u64],
+    visited: @mutable [u8]
 ) -> bool
     reaches none
 {
-    match props.length <= 256u64 {
+    match props.length <= MAX_POOL_LEN && stack.length > 0u64 && stack.length <= MAX_POOL_LEN && props.length <= visited.length {
         false -> false,
         true -> {
-            mutable stack: [u64; 64];
-            mutable visited: [u8; 256];
-            zero_visited(@mutable visited[..], 0u64, props.length);
-            stack[0] = prop_idx;
-            work(@mutable stack[..], 1u64, props, child_props, clause_values, @mutable visited[..], props.length)
+            zero_visited(visited, 0u64, props.length);
+            stack[0u64] = prop_idx;
+            work(stack, 1u64, props, child_props, clause_values, visited, props.length)
         }
     }
 
@@ -238,9 +246,14 @@ public machine proposition_is_publishable(
         start: u64,
         len: u64,
         pos: u64
-    ) -> u64
-        requires stack.length <= 64u64 && sp <= stack.length && start <= MAX_POOL_LEN && len <= MAX_POOL_LEN && start + len <= child_props.length && pos <= len
-        ensures result <= 65u64
+    ) -> PushChildrenOut
+        requires stack.length <= MAX_POOL_LEN
+            && sp <= stack.length
+            && start <= MAX_POOL_LEN
+            && len <= MAX_POOL_LEN
+            && start + len <= child_props.length
+            && pos <= len
+        ensures result.sp <= stack.length
         reaches none
         terminates by len - pos
     {
@@ -251,9 +264,9 @@ public machine proposition_is_publishable(
                         stack[sp] = child_props[start + pos];
                         push_children(stack, sp + 1u64, child_props, start, len, pos + 1u64)
                     },
-                    _ -> 65u64
+                    _ -> PushChildrenOut { ok: false, sp: sp }
                 },
-            _ -> sp
+            _ -> PushChildrenOut { ok: true, sp: sp }
         }
     }
 
@@ -266,9 +279,13 @@ public machine proposition_is_publishable(
         visited: @mutable [u8],
         rem_unvisited: u64
     ) -> bool
-        requires stack.length <= 64u64 && sp <= stack.length && props.length <= 256u64 && props.length <= visited.length && rem_unvisited <= 256u64
+        requires stack.length <= MAX_POOL_LEN
+            && sp <= stack.length
+            && props.length <= MAX_POOL_LEN
+            && props.length <= visited.length
+            && rem_unvisited <= MAX_POOL_LEN
         reaches none
-        terminates by 65u64 * rem_unvisited + sp
+        terminates by MEASURE_STRIDE * rem_unvisited + sp
     {
         transition sp > 0u64 {
             false -> true,
@@ -301,9 +318,16 @@ public machine proposition_is_publishable(
                                             2u8 ->
                                                 match node.range_start <= MAX_POOL_LEN && node.range_len <= MAX_POOL_LEN && node.range_start + node.range_len <= child_props.length {
                                                     true -> {
-                                                        let pushed: u64 = push_children(stack, next_sp, child_props, node.range_start, node.range_len, 0u64);
-                                                        match pushed <= stack.length && 65u64 * (rem_unvisited - 1u64) + pushed < 65u64 * rem_unvisited + sp {
-                                                            true -> work(stack, pushed, props, child_props, clause_values, visited, rem_unvisited - 1u64),
+                                                        let pushed: PushChildrenOut = push_children(
+                                                            stack,
+                                                            next_sp,
+                                                            child_props,
+                                                            node.range_start,
+                                                            node.range_len,
+                                                            0u64
+                                                        );
+                                                        match pushed.ok && MEASURE_STRIDE * (rem_unvisited - 1u64) + pushed.sp < MEASURE_STRIDE * rem_unvisited + sp {
+                                                            true -> work(stack, pushed.sp, props, child_props, clause_values, visited, rem_unvisited - 1u64),
                                                             _ -> false
                                                         }
                                                     },
@@ -312,9 +336,16 @@ public machine proposition_is_publishable(
                                             3u8 ->
                                                 match node.range_start <= MAX_POOL_LEN && node.range_len <= MAX_POOL_LEN && node.range_start + node.range_len <= child_props.length {
                                                     true -> {
-                                                        let pushed: u64 = push_children(stack, next_sp, child_props, node.range_start, node.range_len, 0u64);
-                                                        match pushed <= stack.length && 65u64 * (rem_unvisited - 1u64) + pushed < 65u64 * rem_unvisited + sp {
-                                                            true -> work(stack, pushed, props, child_props, clause_values, visited, rem_unvisited - 1u64),
+                                                        let pushed: PushChildrenOut = push_children(
+                                                            stack,
+                                                            next_sp,
+                                                            child_props,
+                                                            node.range_start,
+                                                            node.range_len,
+                                                            0u64
+                                                        );
+                                                        match pushed.ok && MEASURE_STRIDE * (rem_unvisited - 1u64) + pushed.sp < MEASURE_STRIDE * rem_unvisited + sp {
+                                                            true -> work(stack, pushed.sp, props, child_props, clause_values, visited, rem_unvisited - 1u64),
                                                             _ -> false
                                                         }
                                                     },
@@ -322,7 +353,7 @@ public machine proposition_is_publishable(
                                                 },
                                             4u8 -> {
                                                 let sp1: u64 = next_sp + 1u64;
-                                                match sp1 < stack.length && 65u64 * (rem_unvisited - 1u64) + (sp1 + 1u64) < 65u64 * rem_unvisited + sp {
+                                                match sp1 < stack.length && MEASURE_STRIDE * (rem_unvisited - 1u64) + (sp1 + 1u64) < MEASURE_STRIDE * rem_unvisited + sp {
                                                     true -> {
                                                         stack[next_sp] = node.premise;
                                                         stack[sp1] = node.conclusion;
@@ -342,24 +373,43 @@ public machine proposition_is_publishable(
     }
 }
 
-// Retains only publishable ensures clauses in-place, preserving relative order.
-// Returns the new retained length. Entry `requires` clauses are never filtered.
-public machine withhold_unpublishable_guarantees(
-    ensures_props: @mutable [u64],
+// Mirrors `withhold_unpublishable_guarantees::publishable` over flat arenas
+// using an explicit bounded worklist stack (legacy 64-stack / 256-prop wrapper).
+public machine proposition_is_publishable(
+    prop_idx: u64,
     props: @[PropositionNode],
     child_props: @[u64],
     clause_values: @[ClauseValueView]
+) -> bool
+    reaches none
+{
+    mutable stack: [u64; 64];
+    mutable visited: [u8; 256];
+    proposition_is_publishable_into(prop_idx, props, child_props, clause_values, @mutable stack[..], @mutable visited[..])
+}
+
+// Unbounded scratch-backed counterpart to `withhold_unpublishable_guarantees`,
+// reusing caller-owned `stack` and `visited` across all ensures clauses.
+public machine withhold_unpublishable_guarantees_into(
+    ensures_props: @mutable [u64],
+    props: @[PropositionNode],
+    child_props: @[u64],
+    clause_values: @[ClauseValueView],
+    stack: @mutable [u64],
+    visited: @mutable [u8]
 ) -> u64
     ensures result <= ensures_props.length
     reaches none
 {
-    compact(ensures_props, props, child_props, clause_values, 0u64, 0u64)
+    compact(ensures_props, props, child_props, clause_values, stack, visited, 0u64, 0u64)
 
     machine compact(
         ensures_props: @mutable [u64],
         props: @[PropositionNode],
         child_props: @[u64],
         clause_values: @[ClauseValueView],
+        stack: @mutable [u64],
+        visited: @mutable [u8],
         read_idx: u64,
         write_idx: u64
     ) -> u64
@@ -371,17 +421,33 @@ public machine withhold_unpublishable_guarantees(
         transition read_idx < ensures_props.length {
             true -> {
                 let p: u64 = ensures_props[read_idx];
-                match proposition_is_publishable(p, props, child_props, clause_values) {
+                match proposition_is_publishable_into(p, props, child_props, clause_values, stack, visited) {
                     true -> {
                         ensures_props[write_idx] = p;
-                        compact(ensures_props, props, child_props, clause_values, read_idx + 1u64, write_idx + 1u64)
+                        compact(ensures_props, props, child_props, clause_values, stack, visited, read_idx + 1u64, write_idx + 1u64)
                     },
-                    _ -> compact(ensures_props, props, child_props, clause_values, read_idx + 1u64, write_idx)
+                    _ -> compact(ensures_props, props, child_props, clause_values, stack, visited, read_idx + 1u64, write_idx)
                 }
             },
             _ -> write_idx
         }
     }
+}
+
+// Retains only publishable ensures clauses in-place, preserving relative order.
+// Returns the new retained length. Entry `requires` clauses are never filtered.
+public machine withhold_unpublishable_guarantees(
+    ensures_props: @mutable [u64],
+    props: @[PropositionNode],
+    child_props: @[u64],
+    clause_values: @[ClauseValueView]
+) -> u64
+    ensures result <= ensures_props.length
+    reaches none
+{
+    mutable stack: [u64; 64];
+    mutable visited: [u8; 256];
+    withhold_unpublishable_guarantees_into(ensures_props, props, child_props, clause_values, @mutable stack[..], @mutable visited[..])
 }
 
 // --- Publication validation (`validate` in checked_program.rs) --------------
