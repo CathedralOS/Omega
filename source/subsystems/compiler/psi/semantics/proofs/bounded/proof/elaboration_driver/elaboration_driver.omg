@@ -188,6 +188,11 @@ public machine plan_disjunction_intro_tags(
     }
 }
 
+public data PropsEqualResult [copy] {
+    ok: bool;
+    equal: bool;
+}
+
 machine push_prop_pairs(
     prop_lists: @[u32],
     a_start: u32,
@@ -196,9 +201,9 @@ machine push_prop_pairs(
     offset: u32,
     stack_a: @mutable [u32],
     stack_b: @mutable [u32],
-    top: u32
-) -> u32
-    requires offset <= len
+    top: u64
+) -> u64
+    requires offset <= len && top <= stack_a.length && top <= stack_b.length
     reaches none
     terminates by len - offset
 {
@@ -207,12 +212,12 @@ machine push_prop_pairs(
         _ -> {
             let ia: u64 = (a_start as u64) + (offset as u64);
             let ib: u64 = (b_start as u64) + (offset as u64);
-            match ia >= prop_lists.length || ib >= prop_lists.length || (top as u64) >= stack_a.length || (top as u64) >= stack_b.length || top >= INVALID_TERM {
-                true -> INVALID_TERM,
+            match ia >= prop_lists.length || ib >= prop_lists.length || top >= stack_a.length || top >= stack_b.length || top >= 1000000u64 {
+                true -> 1000001u64,
                 _ -> {
-                    stack_a[top as u64] = prop_lists[ia];
-                    stack_b[top as u64] = prop_lists[ib];
-                    push_prop_pairs(prop_lists, a_start, b_start, len, offset + 1u32, stack_a, stack_b, top + 1u32)
+                    stack_a[top] = prop_lists[ia];
+                    stack_b[top] = prop_lists[ib];
+                    push_prop_pairs(prop_lists, a_start, b_start, len, offset + 1u32, stack_a, stack_b, top + 1u64)
                 }
             }
         }
@@ -224,91 +229,90 @@ machine props_equal_loop(
     prop_lists: @[u32],
     stack_a: @mutable [u32],
     stack_b: @mutable [u32],
-    top: u32,
+    top: u64,
     rem_expansions: u32
-) -> bool
-    requires top <= 16u32 && rem_expansions <= 64u32
+) -> PropsEqualResult
+    requires top <= stack_a.length && top <= stack_b.length && top <= 1000000u64 && rem_expansions <= 10000000u32
     reaches none
-    terminates by 17u32 * rem_expansions + top
+    terminates by 1000001u64 * (rem_expansions as u64) + top
 {
-    match top == 0u32 {
-        true -> true,
+    match top == 0u64 {
+        true -> PropsEqualResult { ok: true, equal: true },
         _ -> {
-            let next_top: u32 = top - 1u32;
-            match (next_top as u64) >= stack_a.length || (next_top as u64) >= stack_b.length {
-                true -> false,
+            let next_top: u64 = top - 1u64;
+            let a: u32 = stack_a[next_top];
+            let b: u32 = stack_b[next_top];
+            match a == b {
+                true ->
+                    match (a as u64) < props.length && props[a as u64].kind <= PROP_DISJUNCTION {
+                        true -> props_equal_loop(props, prop_lists, stack_a, stack_b, next_top, rem_expansions),
+                        _ -> PropsEqualResult { ok: true, equal: false }
+                    },
                 _ -> {
-                    let a: u32 = stack_a[next_top as u64];
-                    let b: u32 = stack_b[next_top as u64];
-                    match a == b {
-                        true ->
-                            match (a as u64) < props.length && props[a as u64].kind <= PROP_DISJUNCTION {
-                                true -> props_equal_loop(props, prop_lists, stack_a, stack_b, next_top, rem_expansions),
-                                _ -> false
-                            },
+                    let a_idx: u64 = a as u64;
+                    let b_idx: u64 = b as u64;
+                    match a_idx >= props.length || b_idx >= props.length {
+                        true -> PropsEqualResult { ok: true, equal: false },
                         _ -> {
-                            let a_idx: u64 = a as u64;
-                            let b_idx: u64 = b as u64;
-                            match a_idx >= props.length || b_idx >= props.length {
-                                true -> false,
-                                _ -> {
-                                    let pa: PropDesc = props[a_idx];
-                                    let pb: PropDesc = props[b_idx];
-                                    match pa.kind != pb.kind {
-                                        true -> false,
+                            let pa: PropDesc = props[a_idx];
+                            let pb: PropDesc = props[b_idx];
+                            match pa.kind != pb.kind {
+                                true -> PropsEqualResult { ok: true, equal: false },
+                                _ ->
+                                    match pa.kind {
+                                        0u8 ->
+                                            match pa.lhs == pb.lhs {
+                                                true -> props_equal_loop(props, prop_lists, stack_a, stack_b, next_top, rem_expansions),
+                                                _ -> PropsEqualResult { ok: true, equal: false }
+                                            },
+                                        1u8 ->
+                                            match pa.lhs == pb.lhs && pa.rhs == pb.rhs {
+                                                true -> props_equal_loop(props, prop_lists, stack_a, stack_b, next_top, rem_expansions),
+                                                _ -> PropsEqualResult { ok: true, equal: false }
+                                            },
+                                        2u8 ->
+                                            match rem_expansions == 0u32 || next_top + 1u64 >= stack_a.length || next_top + 1u64 >= stack_b.length
+                                                    || next_top + 2u64 > 1000000u64 {
+                                                true -> PropsEqualResult { ok: false, equal: false },
+                                                _ -> {
+                                                    stack_a[next_top] = pa.lhs;
+                                                    stack_b[next_top] = pb.lhs;
+                                                    stack_a[next_top + 1u64] = pa.rhs;
+                                                    stack_b[next_top + 1u64] = pb.rhs;
+                                                    props_equal_loop(props, prop_lists, stack_a, stack_b, next_top + 2u64, rem_expansions - 1u32)
+                                                }
+                                            },
                                         _ ->
-                                            match pa.kind {
-                                                0u8 ->
-                                                    match pa.lhs == pb.lhs {
-                                                        true -> props_equal_loop(props, prop_lists, stack_a, stack_b, next_top, rem_expansions),
-                                                        _ -> false
-                                                    },
-                                                1u8 ->
-                                                    match pa.lhs == pb.lhs && pa.rhs == pb.rhs {
-                                                        true -> props_equal_loop(props, prop_lists, stack_a, stack_b, next_top, rem_expansions),
-                                                        _ -> false
-                                                    },
-                                                2u8 -> {
-                                                    let t0: u64 = next_top as u64;
-                                                    let t1: u64 = t0 + 1u64;
-                                                    match rem_expansions == 0u32 || t1 >= stack_a.length || t1 >= stack_b.length || next_top + 2u32 > 16u32 {
-                                                        true -> false,
-                                                        _ -> {
-                                                            stack_a[t0] = pa.lhs;
-                                                            stack_b[t0] = pb.lhs;
-                                                            stack_a[t1] = pa.rhs;
-                                                            stack_b[t1] = pb.rhs;
-                                                            let next_rem: u32 = rem_expansions - 1u32;
-                                                            let pushed: u32 = next_top + 2u32;
-                                                            props_equal_loop(props, prop_lists, stack_a, stack_b, pushed, next_rem)
-                                                        }
-                                                    }
-                                                },
+                                            match pa.kind != PROP_CONJUNCTION && pa.kind != PROP_DISJUNCTION {
+                                                true -> PropsEqualResult { ok: true, equal: false },
                                                 _ ->
-                                                    match (pa.kind != PROP_CONJUNCTION && pa.kind != PROP_DISJUNCTION) || rem_expansions == 0u32
-                                                            || pa.slice_len != pb.slice_len {
-                                                        true -> false,
-                                                        _ -> {
-                                                            let pushed: u32 = push_prop_pairs(
-                                                                prop_lists,
-                                                                pa.slice_start,
-                                                                pb.slice_start,
-                                                                pa.slice_len,
-                                                                0u32,
-                                                                stack_a,
-                                                                stack_b,
-                                                                next_top
-                                                            );
-                                                            let next_rem: u32 = rem_expansions - 1u32;
-                                                            match pushed <= 16u32 && 17u32 * next_rem + pushed < 17u32 * rem_expansions + top {
-                                                                true -> props_equal_loop(props, prop_lists, stack_a, stack_b, pushed, next_rem),
-                                                                _ -> false
+                                                    match pa.slice_len != pb.slice_len {
+                                                        true -> PropsEqualResult { ok: true, equal: false },
+                                                        _ ->
+                                                            match rem_expansions == 0u32 {
+                                                                true -> PropsEqualResult { ok: false, equal: false },
+                                                                _ -> {
+                                                                    let pushed: u64 = push_prop_pairs(
+                                                                        prop_lists,
+                                                                        pa.slice_start,
+                                                                        pb.slice_start,
+                                                                        pa.slice_len,
+                                                                        0u32,
+                                                                        stack_a,
+                                                                        stack_b,
+                                                                        next_top
+                                                                    );
+                                                                    let next_rem: u32 = rem_expansions - 1u32;
+                                                                    match pushed <= 1000000u64 && pushed <= stack_a.length && pushed <= stack_b.length
+                                                                            && 1000001u64 * (next_rem as u64) + pushed < 1000001u64 * (rem_expansions as u64) + top {
+                                                                        true -> props_equal_loop(props, prop_lists, stack_a, stack_b, pushed, next_rem),
+                                                                        _ -> PropsEqualResult { ok: false, equal: false }
+                                                                    }
+                                                                }
                                                             }
-                                                        }
                                                     }
                                             }
                                     }
-                                }
                             }
                         }
                     }
@@ -316,6 +320,53 @@ machine props_equal_loop(
             }
         }
     }
+}
+
+public machine props_equal_slice(
+    props: @[PropDesc],
+    prop_lists: @[u32],
+    a: u32,
+    b: u32,
+    max_expansions: u32,
+    stack_a: @mutable [u32],
+    stack_b: @mutable [u32]
+) -> PropsEqualResult
+    reaches none
+{
+    match a == b {
+        true -> PropsEqualResult {
+                ok: true,
+                equal: (a as u64) < props.length && props[a as u64].kind <= PROP_DISJUNCTION
+            },
+        _ ->
+            match stack_a.length == 0u64 || stack_b.length == 0u64 {
+                true -> PropsEqualResult { ok: false, equal: false },
+                _ -> {
+                    stack_a[0u64] = a;
+                    stack_b[0u64] = b;
+                    let clamped_exp: u32 = match max_expansions <= 10000000u32 {
+                        true -> max_expansions,
+                        _ -> 10000000u32
+                    };
+                    props_equal_loop(props, prop_lists, stack_a, stack_b, 1u64, clamped_exp)
+                }
+            }
+    }
+}
+
+machine props_equal_ok(
+    props: @[PropDesc],
+    prop_lists: @[u32],
+    a: u32,
+    b: u32,
+    max_expansions: u32,
+    stack_a: @mutable [u32],
+    stack_b: @mutable [u32]
+) -> bool
+    reaches none
+{
+    let res: PropsEqualResult = props_equal_slice(props, prop_lists, a, b, max_expansions, stack_a, stack_b);
+    res.ok && res.equal
 }
 
 public machine props_equal(
@@ -326,16 +377,9 @@ public machine props_equal(
 ) -> bool
     reaches none
 {
-    match a == b {
-        true -> (a as u64) < props.length && props[a as u64].kind <= PROP_DISJUNCTION,
-        _ -> {
-            mutable stack_a: [u32; 16];
-            mutable stack_b: [u32; 16];
-            stack_a[0u64] = a;
-            stack_b[0u64] = b;
-            props_equal_loop(props, prop_lists, @mutable stack_a[..], @mutable stack_b[..], 1u32, 64u32)
-        }
-    }
+    mutable stack_a: [u32; 16];
+    mutable stack_b: [u32; 16];
+    props_equal_ok(props, prop_lists, a, b, 64u32, @mutable stack_a[..], @mutable stack_b[..])
 }
 
 public machine check_equality_symmetry_conclusion(
@@ -687,7 +731,10 @@ machine check_conjunct_conclusions(
     child_start: u32,
     exp_start: u32,
     len: u32,
-    offset: u32
+    offset: u32,
+    eq_max_expansions: u32,
+    eq_stack_a: @mutable [u32],
+    eq_stack_b: @mutable [u32]
 ) -> bool
     requires offset <= len
     reaches none
@@ -705,8 +752,21 @@ machine check_conjunct_conclusions(
                     match child_id >= nodes.length {
                         true -> false,
                         _ ->
-                            match props_equal(props, prop_lists, nodes[child_id].conclusion, prop_lists[ei]) {
-                                true -> check_conjunct_conclusions(props, prop_lists, nodes, child_lists, child_start, exp_start, len, offset + 1u32),
+                            match props_equal_ok(props, prop_lists, nodes[child_id].conclusion, prop_lists[ei], eq_max_expansions, eq_stack_a, eq_stack_b) {
+                                true ->
+                                    check_conjunct_conclusions(
+                                        props,
+                                        prop_lists,
+                                        nodes,
+                                        child_lists,
+                                        child_start,
+                                        exp_start,
+                                        len,
+                                        offset + 1u32,
+                                        eq_max_expansions,
+                                        eq_stack_a,
+                                        eq_stack_b
+                                    ),
                                 _ -> false
                             }
                     }
@@ -724,7 +784,10 @@ machine check_disjunction_branches(
     branch_start: u32,
     branch_len: u32,
     goal_prop: u32,
-    offset: u32
+    offset: u32,
+    eq_max_expansions: u32,
+    eq_stack_a: @mutable [u32],
+    eq_stack_b: @mutable [u32]
 ) -> bool
     requires offset <= branch_len
     reaches none
@@ -741,8 +804,21 @@ machine check_disjunction_branches(
                     match branch_id >= nodes.length {
                         true -> false,
                         _ ->
-                            match props_equal(props, prop_lists, nodes[branch_id].conclusion, goal_prop) {
-                                true -> check_disjunction_branches(props, prop_lists, nodes, child_lists, branch_start, branch_len, goal_prop, offset + 1u32),
+                            match props_equal_ok(props, prop_lists, nodes[branch_id].conclusion, goal_prop, eq_max_expansions, eq_stack_a, eq_stack_b) {
+                                true ->
+                                    check_disjunction_branches(
+                                        props,
+                                        prop_lists,
+                                        nodes,
+                                        child_lists,
+                                        branch_start,
+                                        branch_len,
+                                        goal_prop,
+                                        offset + 1u32,
+                                        eq_max_expansions,
+                                        eq_stack_a,
+                                        eq_stack_b
+                                    ),
                                 _ -> false
                             }
                     }
@@ -771,7 +847,10 @@ machine finish_regular_node(
     ev0: u32,
     ev1: u32,
     ev2: u32,
-    out_term: @mutable [u32]
+    out_term: @mutable [u32],
+    eq_max_expansions: u32,
+    eq_stack_a: @mutable [u32],
+    eq_stack_b: @mutable [u32]
 ) -> u8
     requires term_count.length >= 1u64 && out_term.length >= 1u64 && ambient_assumptions.length <= 65536u64 && axioms.length <= 65536u64
     reaches none
@@ -793,7 +872,7 @@ machine finish_regular_node(
             match idx < ambient_len {
                 true -> {
                     let expected: u32 = ambient_assumptions[idx as u64];
-                    match !props_equal(props, prop_lists, expected, node.conclusion) {
+                    match !props_equal_ok(props, prop_lists, expected, node.conclusion, eq_max_expansions, eq_stack_a, eq_stack_b) {
                         true -> ELAB_ERR_ASSUMPTION_MISMATCH,
                         _ ->
                             match depth <= idx {
@@ -826,7 +905,7 @@ machine finish_regular_node(
                         true -> ELAB_ERR_UNKNOWN_ASSUMPTION,
                         _ -> {
                             let expected: u32 = local_roster[local_idx as u64];
-                            match !props_equal(props, prop_lists, expected, node.conclusion) {
+                            match !props_equal_ok(props, prop_lists, expected, node.conclusion, eq_max_expansions, eq_stack_a, eq_stack_b) {
                                 true -> ELAB_ERR_ASSUMPTION_MISMATCH,
                                 _ -> {
                                     let pos: u32 = local_positions[local_idx as u64];
@@ -865,7 +944,7 @@ machine finish_regular_node(
                 true -> ELAB_ERR_UNKNOWN_AXIOM,
                 _ -> {
                     let ax: u32 = axioms[idx as u64];
-                    match !props_equal(props, prop_lists, ax, node.conclusion) {
+                    match !props_equal_ok(props, prop_lists, ax, node.conclusion, eq_max_expansions, eq_stack_a, eq_stack_b) {
                         true -> ELAB_ERR_AXIOM_MISMATCH,
                         _ -> {
                             let pos: u32 = (ambient_assumptions.length as u32) + idx;
@@ -916,7 +995,10 @@ machine finish_regular_node(
                                             node.child_slice_start,
                                             goal.slice_start,
                                             goal.slice_len,
-                                            0u32
+                                            0u32,
+                                            eq_max_expansions,
+                                            eq_stack_a,
+                                            eq_stack_b
                                         ) {
                                         true -> ELAB_ERR_CONJUNCT_MISMATCH,
                                         _ ->
@@ -979,7 +1061,15 @@ machine finish_regular_node(
                                             match sel_idx >= prop_lists.length {
                                                 true -> ELAB_ERR_UNKNOWN_CONJUNCT,
                                                 _ ->
-                                                    match !props_equal(props, prop_lists, prop_lists[sel_idx], node.conclusion) {
+                                                    match !props_equal_ok(
+                                                            props,
+                                                            prop_lists,
+                                                            prop_lists[sel_idx],
+                                                            node.conclusion,
+                                                            eq_max_expansions,
+                                                            eq_stack_a,
+                                                            eq_stack_b
+                                                        ) {
                                                         true -> ELAB_ERR_CONJUNCT_MISMATCH,
                                                         _ -> {
                                                             let t: u32 = build_conjunction_elim_term(terms, term_count, ev0, prem.slice_len, node.index_param);
@@ -1018,7 +1108,15 @@ machine finish_regular_node(
                                     match d_idx >= prop_lists.length {
                                         true -> ELAB_ERR_UNKNOWN_DISJUNCT,
                                         _ ->
-                                            match !props_equal(props, prop_lists, prop_lists[d_idx], nodes[child_idx].conclusion) {
+                                            match !props_equal_ok(
+                                                    props,
+                                                    prop_lists,
+                                                    prop_lists[d_idx],
+                                                    nodes[child_idx].conclusion,
+                                                    eq_max_expansions,
+                                                    eq_stack_a,
+                                                    eq_stack_b
+                                                ) {
                                                 true -> ELAB_ERR_DISJUNCT_MISMATCH,
                                                 _ -> {
                                                     let pair: u32 = build_disjunction_intro_term(
@@ -1070,10 +1168,18 @@ machine finish_regular_node(
                             match imp_prop.kind != PROP_IMPLICATION {
                                 true -> ELAB_ERR_RULE_PREMISE_MISMATCH,
                                 _ ->
-                                    match !props_equal(props, prop_lists, nodes[prem_idx].conclusion, imp_prop.lhs) {
+                                    match !props_equal_ok(
+                                            props,
+                                            prop_lists,
+                                            nodes[prem_idx].conclusion,
+                                            imp_prop.lhs,
+                                            eq_max_expansions,
+                                            eq_stack_a,
+                                            eq_stack_b
+                                        ) {
                                         true -> ELAB_ERR_IMPLICATION_PREMISE_MISMATCH,
                                         _ ->
-                                            match !props_equal(props, prop_lists, node.conclusion, imp_prop.rhs) {
+                                            match !props_equal_ok(props, prop_lists, node.conclusion, imp_prop.rhs, eq_max_expansions, eq_stack_a, eq_stack_b) {
                                                 true -> ELAB_ERR_IMPLICATION_CONCLUSION_MISMATCH,
                                                 _ -> {
                                                     let app: u32 = alloc_term(terms, term_count, TermNode { kind: TERM_APP, a: ev0, b: ev1, c: 0u32 });
@@ -1198,6 +1304,10 @@ machine drive_loop(
     ambient_cache: @mutable [AmbientCacheRow],
     ambient_len: @mutable [u32],
     out_term: @mutable [u32],
+    max_steps: u64,
+    eq_max_expansions: u32,
+    eq_stack_a: @mutable [u32],
+    eq_stack_b: @mutable [u32],
     cur_is_case: bool,
     cur_node_id: u32,
     cur_case_prop_start: u32,
@@ -1285,6 +1395,10 @@ machine drive_loop(
                                 ambient_cache,
                                 ambient_len,
                                 out_term,
+                                max_steps,
+                                eq_max_expansions,
+                                eq_stack_a,
+                                eq_stack_b,
                                 false,
                                 branch0,
                                 0u32,
@@ -1307,7 +1421,7 @@ machine drive_loop(
                     }
                 },
                 _ -> {
-                    match steps >= MAX_ELABORATION_STEPS {
+                    match steps >= max_steps {
                         true -> fail_outcome(ELAB_ERR_DEPTH_LIMIT, steps, term_count[0u64], ambient_hits, exact_hits, depth, roster_len),
                         _ -> {
                             let next_steps: u64 = steps + 1u64;
@@ -1338,6 +1452,10 @@ machine drive_loop(
                                         ambient_cache,
                                         ambient_len,
                                         out_term,
+                                        max_steps,
+                                        eq_max_expansions,
+                                        eq_stack_a,
+                                        eq_stack_b,
                                         row.term_id,
                                         row.uses_local,
                                         pending_len,
@@ -1402,6 +1520,10 @@ machine drive_loop(
                                                         ambient_cache,
                                                         ambient_len,
                                                         out_term,
+                                                        max_steps,
+                                                        eq_max_expansions,
+                                                        eq_stack_a,
+                                                        eq_stack_b,
                                                         shifted,
                                                         false,
                                                         pending_len,
@@ -1510,6 +1632,10 @@ machine drive_loop(
                                                                                 ambient_cache,
                                                                                 ambient_len,
                                                                                 out_term,
+                                                                                max_steps,
+                                                                                eq_max_expansions,
+                                                                                eq_stack_a,
+                                                                                eq_stack_b,
                                                                                 false,
                                                                                 p.child0,
                                                                                 0u32,
@@ -1590,6 +1716,10 @@ machine drive_loop(
                                                                         ambient_cache,
                                                                         ambient_len,
                                                                         out_term,
+                                                                        max_steps,
+                                                                        eq_max_expansions,
+                                                                        eq_stack_a,
+                                                                        eq_stack_b,
                                                                         false,
                                                                         p.child0,
                                                                         0u32,
@@ -1634,7 +1764,10 @@ machine drive_loop(
                                                                         INVALID_TERM,
                                                                         INVALID_TERM,
                                                                         INVALID_TERM,
-                                                                        out_term
+                                                                        out_term,
+                                                                        eq_max_expansions,
+                                                                        eq_stack_a,
+                                                                        eq_stack_b
                                                                     );
                                                                     match st != ELAB_OK {
                                                                         true ->
@@ -1680,6 +1813,10 @@ machine drive_loop(
                                                                                 ambient_cache,
                                                                                 ambient_len,
                                                                                 out_term,
+                                                                                max_steps,
+                                                                                eq_max_expansions,
+                                                                                eq_stack_a,
+                                                                                eq_stack_b,
                                                                                 t,
                                                                                 uses_local,
                                                                                 pending_len,
@@ -1755,6 +1892,10 @@ machine drive_loop(
                                                                                 ambient_cache,
                                                                                 ambient_len,
                                                                                 out_term,
+                                                                                max_steps,
+                                                                                eq_max_expansions,
+                                                                                eq_stack_a,
+                                                                                eq_stack_b,
                                                                                 false,
                                                                                 first_child,
                                                                                 0u32,
@@ -1811,6 +1952,10 @@ machine unwind_loop(
     ambient_cache: @mutable [AmbientCacheRow],
     ambient_len: @mutable [u32],
     out_term: @mutable [u32],
+    max_steps: u64,
+    eq_max_expansions: u32,
+    eq_stack_a: @mutable [u32],
+    eq_stack_b: @mutable [u32],
     val: u32,
     val_uses_local: bool,
     pending_len: u32,
@@ -1916,6 +2061,10 @@ machine unwind_loop(
                                                         ambient_cache,
                                                         ambient_len,
                                                         out_term,
+                                                        max_steps,
+                                                        eq_max_expansions,
+                                                        eq_stack_a,
+                                                        eq_stack_b,
                                                         false,
                                                         next_child,
                                                         0u32,
@@ -1955,7 +2104,10 @@ machine unwind_loop(
                                                         ev0,
                                                         ev1,
                                                         ev2,
-                                                        out_term
+                                                        out_term,
+                                                        eq_max_expansions,
+                                                        eq_stack_a,
+                                                        eq_stack_b
                                                     );
                                                     match st != ELAB_OK {
                                                         true -> fail_outcome(st, steps, term_count[0u64], ambient_hits, exact_hits, depth, roster_len),
@@ -1991,6 +2143,10 @@ machine unwind_loop(
                                                                 ambient_cache,
                                                                 ambient_len,
                                                                 out_term,
+                                                                max_steps,
+                                                                eq_max_expansions,
+                                                                eq_stack_a,
+                                                                eq_stack_b,
                                                                 done_term,
                                                                 combined_local,
                                                                 top_idx,
@@ -2043,7 +2199,15 @@ machine unwind_loop(
                                                 _ -> {
                                                     let body: ProofNodeDesc = nodes[p.child0 as u64];
                                                     let goal: PropDesc = props[p.conclusion as u64];
-                                                    match !props_equal(props, prop_lists, body.conclusion, goal.rhs) {
+                                                    match !props_equal_ok(
+                                                            props,
+                                                            prop_lists,
+                                                            body.conclusion,
+                                                            goal.rhs,
+                                                            eq_max_expansions,
+                                                            eq_stack_a,
+                                                            eq_stack_b
+                                                        ) {
                                                         true ->
                                                             fail_outcome(
                                                                 ELAB_ERR_IMPLICATION_CONCLUSION_MISMATCH,
@@ -2092,6 +2256,10 @@ machine unwind_loop(
                                                                         ambient_cache,
                                                                         ambient_len,
                                                                         out_term,
+                                                                        max_steps,
+                                                                        eq_max_expansions,
+                                                                        eq_stack_a,
+                                                                        eq_stack_b,
                                                                         lam,
                                                                         true,
                                                                         top_idx,
@@ -2200,6 +2368,10 @@ machine unwind_loop(
                                                                                 ambient_cache,
                                                                                 ambient_len,
                                                                                 out_term,
+                                                                                max_steps,
+                                                                                eq_max_expansions,
+                                                                                eq_stack_a,
+                                                                                eq_stack_b,
                                                                                 true,
                                                                                 INVALID_NODE,
                                                                                 disj_prop.slice_start,
@@ -2241,7 +2413,10 @@ machine unwind_loop(
                                                     frame.case_branch_start,
                                                     frame.case_len,
                                                     p.conclusion,
-                                                    0u32
+                                                    0u32,
+                                                    eq_max_expansions,
+                                                    eq_stack_a,
+                                                    eq_stack_b
                                                 ) {
                                                 true ->
                                                     fail_outcome(
@@ -2274,6 +2449,10 @@ machine unwind_loop(
                                                         ambient_cache,
                                                         ambient_len,
                                                         out_term,
+                                                        max_steps,
+                                                        eq_max_expansions,
+                                                        eq_stack_a,
+                                                        eq_stack_b,
                                                         val,
                                                         true,
                                                         top_idx,
@@ -2376,6 +2555,10 @@ machine unwind_loop(
                                                                 ambient_cache,
                                                                 ambient_len,
                                                                 out_term,
+                                                                max_steps,
+                                                                eq_max_expansions,
+                                                                eq_stack_a,
+                                                                eq_stack_b,
                                                                 false,
                                                                 branch1,
                                                                 0u32,
@@ -2457,6 +2640,10 @@ machine unwind_loop(
                                                                 ambient_cache,
                                                                 ambient_len,
                                                                 out_term,
+                                                                max_steps,
+                                                                eq_max_expansions,
+                                                                eq_stack_a,
+                                                                eq_stack_b,
                                                                 true,
                                                                 INVALID_NODE,
                                                                 frame.case_prop_start + 1u32,
@@ -2530,6 +2717,10 @@ machine unwind_loop(
                                                 ambient_cache,
                                                 ambient_len,
                                                 out_term,
+                                                max_steps,
+                                                eq_max_expansions,
+                                                eq_stack_a,
+                                                eq_stack_b,
                                                 elim,
                                                 true,
                                                 top_idx,
@@ -2555,7 +2746,7 @@ machine unwind_loop(
     }
 }
 
-public machine elaborate_proof_dag(
+public machine elaborate_proof_dag_slice(
     props: @[PropDesc],
     prop_lists: @[u32],
     nodes: @[ProofNodeDesc],
@@ -2568,7 +2759,12 @@ public machine elaborate_proof_dag(
     local_roster: @mutable [u32],
     local_positions: @mutable [u32],
     scoped_cache: @mutable [ScopedCacheRow],
-    ambient_cache: @mutable [AmbientCacheRow]
+    ambient_cache: @mutable [AmbientCacheRow],
+    max_steps: u64,
+    remaining_fuel: u64,
+    eq_max_expansions: u32,
+    eq_stack_a: @mutable [u32],
+    eq_stack_b: @mutable [u32]
 ) -> ElaborationOutcome
     reaches none
 {
@@ -2604,6 +2800,10 @@ public machine elaborate_proof_dag(
                         ambient_cache,
                         @mutable ambient_len[..],
                         @mutable out_term[..],
+                        max_steps,
+                        eq_max_expansions,
+                        eq_stack_a,
+                        eq_stack_b,
                         false,
                         root_node,
                         0u32,
@@ -2620,9 +2820,50 @@ public machine elaborate_proof_dag(
                         0u64,
                         0u32,
                         0u32,
-                        16384u64
+                        remaining_fuel
                     )
             }
         }
     }
+}
+
+public machine elaborate_proof_dag(
+    props: @[PropDesc],
+    prop_lists: @[u32],
+    nodes: @[ProofNodeDesc],
+    child_lists: @[u32],
+    ambient_assumptions: @[u32],
+    axioms: @[u32],
+    root_node: u32,
+    terms: @mutable [TermNode],
+    pending: @mutable [PendingFrame],
+    local_roster: @mutable [u32],
+    local_positions: @mutable [u32],
+    scoped_cache: @mutable [ScopedCacheRow],
+    ambient_cache: @mutable [AmbientCacheRow]
+) -> ElaborationOutcome
+    reaches none
+{
+    mutable eq_stack_a: [u32; 16];
+    mutable eq_stack_b: [u32; 16];
+    elaborate_proof_dag_slice(
+        props,
+        prop_lists,
+        nodes,
+        child_lists,
+        ambient_assumptions,
+        axioms,
+        root_node,
+        terms,
+        pending,
+        local_roster,
+        local_positions,
+        scoped_cache,
+        ambient_cache,
+        MAX_ELABORATION_STEPS,
+        16384u64,
+        64u32,
+        @mutable eq_stack_a[..],
+        @mutable eq_stack_b[..]
+    )
 }
