@@ -1,0 +1,83 @@
+use {omega}/language/core/cryptography/siphash.omg;
+use {omega}/language/core/numeric/numeric_conversion.omg as numeric;
+
+// Big-endian integer fields, including the CRC and tag.
+public machine read(
+    bytes: @[u8]
+) -> u64 {
+    transition {
+        _ -> fold(bytes, 0, 0)
+    }
+    machine fold(
+        bytes: @[u8],
+        index: u64,
+        value: u64
+    ) -> u64
+        requires index <= bytes.length
+        terminates by bytes.length - index
+    {
+        transition index < bytes.length {
+            true -> fold(bytes, index + 1, (value <<% 8u64) | (bytes[index] as u64)),
+            false -> value
+        }
+    }
+}
+
+public machine write(
+    bytes: @mutable [u8],
+    count: u64,
+    value: u64
+)
+    requires count <= bytes.length
+    terminates by count
+{
+    transition count > 0 {
+        true -> {
+            bytes[count - 1] = |numeric|::narrow_u64_to_u8_wrapping(value);
+            write(bytes, count - 1, value >> 8u64)
+        },
+        false -> {}
+    }
+}
+
+// Reflected IEEE CRC-32.
+machine step(
+    value: u64,
+    bits: u64
+) -> u64
+    terminates by bits
+{
+    transition {
+        bits == 0 -> value,
+        (value & 1u64) == 0 -> step(value >> 1u64, bits - 1),
+        _ -> step((value >> 1u64) ^ 0xedb88320u64, bits - 1)
+    }
+}
+
+public machine crc32(
+    bytes: @[u8]
+) -> u64 {
+    transition {
+        _ -> update(bytes, 0, 0xffffffffu64)
+    }
+    machine update(
+        bytes: @[u8],
+        index: u64,
+        value: u64
+    ) -> u64
+        requires index <= bytes.length
+        terminates by bytes.length - index
+    {
+        transition index < bytes.length {
+            true -> update(bytes, index + 1, step(value ^ (bytes[index] as u64), 8)),
+            false -> value ^ 0xffffffffu64
+        }
+    }
+}
+
+// Public test-vector key. The tag covers the header, payload and wire CRC.
+public machine tag(
+    bytes: @[u8]
+) -> u64 {
+    |siphash|::siphash24(bytes, 0x0706050403020100u64, 0x0f0e0d0c0b0a0908u64)
+}

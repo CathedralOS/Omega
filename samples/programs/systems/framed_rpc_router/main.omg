@@ -1,0 +1,103 @@
+// Expected exit: 0.
+use codec.omg;
+use stream.omg;
+use router.omg;
+use traffic.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
+use {system}/console.omg;
+
+machine hexadecimal(
+    output: @mutable [u8; 16],
+    remaining: u64,
+    value: u64
+)
+    requires remaining <= 16
+    terminates by remaining
+{
+    let alphabet: @[u8] = "0123456789abcdef";
+    transition remaining > 0 && alphabet.length == 16 {
+        true -> {
+            output[remaining - 1] = alphabet[value % 16u64];
+            hexadecimal(output, remaining - 1, value >> 4u64)
+        },
+        false -> {}
+    }
+}
+
+machine rejects_damage(
+) -> bool
+    crashes? Trap
+{
+    mutable damaged: |traffic|::Stream;
+    |traffic|::corrupt(@mutable damaged);
+    mutable receiver: |stream|::Receiver;
+    |stream|::feed(@mutable receiver, @damaged.bytes[0..60]);
+    let integrity: bool = receiver.bad_crc == 1 && receiver.bad_tag == 1 && receiver.connection.phase == |router|::Phase::Open && receiver.connection.outstanding == 0
+        && receiver.connection.refused == 0;
+    let oversize: [u8; 4] = [0xa5, 2, 1, 15];
+    |stream|::feed(@mutable receiver, @oversize[..]);
+    |stream|::feed(@mutable receiver, @damaged.bytes[0..18]);
+    integrity && receiver.failed && receiver.used == 4 && receiver.connection.refused == 0
+}
+
+machine entry_start()
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput
+    crashes? Trap
+    terminates?
+{
+    mutable traffic: |traffic|::Stream;
+    |traffic|::generate(@mutable traffic);
+    mutable receiver: |stream|::Receiver;
+    |stream|::feed(@mutable receiver, @traffic.bytes[0..2]);
+    |stream|::feed(@mutable receiver, @traffic.bytes[2..90]);
+    let partial: bool = receiver.used == 26 && receiver.connection.outstanding == 1;
+    |stream|::feed(@mutable receiver, "");
+    |stream|::feed(@mutable receiver, @traffic.bytes[90..98]);
+    let multiplexed: bool = receiver.used == 7 && receiver.connection.outstanding == 2;
+    |stream|::feed(@mutable receiver, @traffic.bytes[98..180]);
+    let draining: bool = receiver.connection.phase == |router|::Phase::Draining && receiver.connection.completed == 1 && receiver.connection.outstanding == 1;
+    |stream|::feed(@mutable receiver, @traffic.bytes[180..245]);
+    let pending: bool = receiver.connection.outstanding == 1 && receiver.connection.completed == 1;
+    |stream|::feed(@mutable receiver, @traffic.bytes[245..264]);
+    let valid: bool = partial && multiplexed && draining && pending && traffic.length == 264 && receiver.connection.phase == |router|::Phase::Closed
+        && receiver.connection.outstanding == 0 && receiver.connection.completed == 2 && receiver.connection.refused == 6 && receiver.used == 0
+        && receiver.wrapped == 6 && !receiver.failed && receiver.bad_crc == 0 && receiver.bad_tag == 0 && receiver.connection.checksum == 0x0202ccf6051a3823u64
+        && |codec|::crc32("123456789") == 0xcbf43926u64 && |codec|::tag("") == 0x726fdb47dd0e0e31u64 && rejects_damage() && checks_capacity()
+        && rejects_magic();
+    transition valid {
+        true -> {
+            mutable output: [u8; 16];
+            hexadecimal(@mutable output, 16, receiver.connection.checksum);
+            |console|::Console::write_line(@output[..]);
+            |process_exit|::ProcessExit::exit_process(0);
+        },
+        false -> {
+            |process_exit|::ProcessExit::exit_process(1);
+        }
+    }
+}
+
+machine checks_capacity(
+) -> bool
+    crashes? Trap
+{
+    mutable wire: |traffic|::Stream;
+    |traffic|::capacity(@mutable wire);
+    mutable receiver: |stream|::Receiver;
+    |stream|::feed(@mutable receiver, @wire.bytes[0..49]);
+    let incomplete: bool = receiver.used == 31 && receiver.connection.outstanding == 0;
+    |stream|::feed(@mutable receiver, @wire.bytes[49..94]);
+    let retained: bool = receiver.connection.refused == 2 && receiver.connection.outstanding == 1 && receiver.connection.completed == 0;
+    |stream|::feed(@mutable receiver, @wire.bytes[94..134]);
+    incomplete && retained && wire.length == 134 && receiver.connection.completed == 1 && receiver.connection.phase == |router|::Phase::Closed
+        && receiver.used == 0 && !receiver.failed
+}
+
+machine rejects_magic(
+) -> bool {
+    mutable receiver: |stream|::Receiver;
+    let invalid: [u8; 4] = [0, 1, 0, 0];
+    |stream|::feed(@mutable receiver, @invalid[..]);
+    receiver.failed && receiver.connection.phase == |router|::Phase::Waiting
+}

@@ -1,0 +1,96 @@
+use codec.omg;
+use router.omg;
+
+public data Receiver {
+    storage: [u8; 64];
+    head: u64;
+    used: u64;
+    failed: bool;
+    bad_crc: u64;
+    bad_tag: u64;
+    wrapped: u64;
+    connection: |router|::Connection;
+}
+
+machine verify(
+    connection: @mutable |router|::Connection,
+    bad_crc: @mutable u64,
+    bad_tag: @mutable u64,
+    frame: @[u8]
+)
+    requires frame.length >= 18
+{
+    let body_end: u64 = frame.length - 12;
+    let tag_start: u64 = frame.length - 8;
+    transition {
+        |codec|::crc32(@frame[0..body_end]) != |codec|::read(@frame[body_end..tag_start]) -> {
+            $bad_crc = $bad_crc +% 1;
+        },
+        |codec|::tag(@frame[0..tag_start]) != |codec|::read(@frame[tag_start..frame.length]) -> {
+            $bad_tag = $bad_tag +% 1;
+        },
+        _ -> |router|::route(connection, @frame[0..6], @frame[6..body_end])
+    }
+}
+
+// Mirror writes so that even a frame spanning the wrap point can be borrowed
+// as a single slice. Finish dispatch before reusing any of its bytes.
+machine accept(
+    receiver: @mutable Receiver,
+    octet: u8
+) {
+    let start: u64 = receiver.head % 32u64;
+    let tail: u64 = (start +% receiver.used) % 32u64;
+    receiver.storage[tail] = octet;
+    receiver.storage[tail + 32] = octet;
+    receiver.used = receiver.used +% 1;
+    transition receiver.used >= 4 {
+        true -> {
+            let size: u64 = 18u64 + (receiver.storage[start + 3] as u64);
+            let end: u64 = start + size;
+            transition {
+                receiver.storage[start] != 0xa5u8 || size > 32 || end > receiver.storage.length -> {
+                    receiver.failed = true;
+                },
+                receiver.used == size -> {
+                    verify(@mutable receiver.connection, @mutable receiver.bad_crc, @mutable receiver.bad_tag, @receiver.storage[start..end]);
+                    receiver.head = end % 32u64;
+                    receiver.used = 0;
+                    transition end > 32 {
+                        true -> {
+                            receiver.wrapped = receiver.wrapped +% 1;
+                        },
+                        false -> {}
+                    }
+                },
+                _ -> {}
+            }
+        },
+        false -> {}
+    }
+}
+
+public machine feed(
+    receiver: @mutable Receiver,
+    chunk: @[u8]
+) {
+    transition {
+        _ -> consume(receiver, chunk, 0)
+    }
+    machine consume(
+        receiver: @mutable Receiver,
+        chunk: @[u8],
+        index: u64
+    )
+        requires index <= chunk.length
+        terminates by chunk.length - index
+    {
+        transition index < chunk.length && !receiver.failed {
+            true -> {
+                accept(receiver, chunk[index]);
+                consume(receiver, chunk, index + 1)
+            },
+            false -> {}
+        }
+    }
+}

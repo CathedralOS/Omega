@@ -1,0 +1,127 @@
+use codec.omg;
+
+public data Phase {
+    case Waiting;
+    case Open;
+    case Draining;
+    case Closed;
+}
+
+public data Pending [copy] {
+    active: bool;
+    request_id: u64;
+    service: u8;
+    expected: u64;
+}
+
+public data Connection {
+    phase: Phase;
+    slots: [Pending; 4];
+    outstanding: u64;
+    completed: u64;
+    refused: u64;
+    checksum: u64;
+}
+
+machine refuse(
+    connection: @mutable Connection
+) {
+    connection.refused = connection.refused +% 1;
+}
+
+// Service 1 sums octets. Service 2 computes the payload CRC.
+machine sum(
+    payload: @[u8],
+    index: u64,
+    total: u64
+) -> u64
+    requires index <= payload.length
+    terminates by payload.length - index
+{
+    transition index < payload.length {
+        true -> sum(payload, index + 1, total +% (payload[index] as u64)),
+        false -> total
+    }
+}
+
+machine request(
+    connection: @mutable Connection,
+    request_id: u64,
+    service: u8,
+    payload: @[u8]
+) {
+    let slot: u64 = request_id % 4u64;
+    transition {
+        connection.slots[slot].active || (service != 1 && service != 2) -> refuse(connection),
+        _ -> {
+            let expected: u64 = match service == 1 {
+                true -> sum(payload, 0, 0),
+                false -> |codec|::crc32(payload)
+            };
+            connection.slots[slot] = Pending {
+                active: true,
+                request_id: request_id,
+                service: service,
+                expected: expected
+            };
+            connection.outstanding = connection.outstanding +% 1;
+        }
+    }
+}
+
+machine response(
+    connection: @mutable Connection,
+    request_id: u64,
+    service: u8,
+    payload: @[u8]
+) {
+    let slot: u64 = request_id % 4u64;
+    let pending: Pending = connection.slots[slot];
+    transition {
+        !pending.active || pending.request_id != request_id || pending.service != service || payload.length != 4 || |codec|::read(payload) != pending.expected ->
+            refuse(connection),
+        _ -> {
+            connection.slots[slot].active = false;
+            connection.outstanding = connection.outstanding -% 1;
+            connection.completed = connection.completed +% 1;
+            connection.checksum = (connection.checksum *% 65537u64) ^ (request_id <<% 32u64) ^ pending.expected;
+            transition connection.phase == Phase::Draining && connection.outstanding == 0 {
+                true -> {
+                    connection.phase = Phase::Closed;
+                },
+                false -> {}
+            }
+        }
+    }
+}
+
+public machine route(
+    connection: @mutable Connection,
+    header: @[u8],
+    payload: @[u8]
+)
+    requires header.length == 6
+{
+    let kind: u8 = header[1];
+    let service: u8 = header[2];
+    let request_id: u64 = |codec|::read(@header[4..6]);
+    let control: bool = service == 0 && request_id == 0 && payload.length == 0;
+    transition {
+        kind == 1 && control && connection.phase == Phase::Waiting -> {
+            connection.phase = Phase::Open;
+        },
+        kind == 2 && connection.phase == Phase::Open -> request(connection, request_id, service, payload),
+        kind == 3 && (connection.phase == Phase::Open || connection.phase == Phase::Draining) -> response(connection, request_id, service, payload),
+        kind == 4 && control && connection.phase == Phase::Open -> {
+            transition connection.outstanding == 0 {
+                true -> {
+                    connection.phase = Phase::Closed;
+                },
+                false -> {
+                    connection.phase = Phase::Draining;
+                }
+            }
+        },
+        _ -> refuse(connection)
+    }
+}

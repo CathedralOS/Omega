@@ -1,0 +1,109 @@
+use codec.omg;
+use {omega}/language/core/numeric/numeric_conversion.omg as numeric;
+
+public data Stream {
+    bytes: [u8; 512];
+    length: u64;
+}
+
+machine copy_payload(
+    destination: @mutable [u8],
+    payload: @[u8],
+    index: u64
+)
+    requires destination.length == payload.length, index <= payload.length
+    terminates by payload.length - index
+{
+    transition index < payload.length {
+        true -> {
+            destination[index] = payload[index];
+            copy_payload(destination, payload, index + 1)
+        },
+        false -> {}
+    }
+}
+
+machine append(
+    output: @mutable Stream,
+    kind: u8,
+    service: u8,
+    request_id: u64,
+    payload: @[u8]
+)
+    crashes? Trap
+{
+    let start: u64 = output.length;
+    transition start <= 480 && payload.length <= 14 && request_id <= 65535 {
+        true -> {
+            let body_end: u64 = start + 6 + payload.length;
+            let tag_start: u64 = body_end + 4;
+            let end: u64 = tag_start + 8;
+            output.bytes[start] = 0xa5u8;
+            output.bytes[start + 1] = kind;
+            output.bytes[start + 2] = service;
+            output.bytes[start + 3] = |numeric|::narrow_u64_to_u8_wrapping(payload.length);
+            |codec|::write(@mutable output.bytes[start + 4..start + 6], 2, request_id);
+            copy_payload(@mutable output.bytes[start + 6..body_end], payload, 0);
+            let crc: u64 = |codec|::crc32(@output.bytes[start..body_end]);
+            |codec|::write(@mutable output.bytes[body_end..tag_start], 4, crc);
+            let mac: u64 = |codec|::tag(@output.bytes[start..tag_start]);
+            |codec|::write(@mutable output.bytes[tag_start..end], 8, mac);
+            output.length = end;
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine generate(
+    output: @mutable Stream
+)
+    crashes? Trap
+{
+    let samples: [u8; 5] = [0, 255, 1, 2, 3];
+    let sum: [u8; 4] = [0, 0, 1, 5];
+    let crc: [u8; 4] = [0xcb, 0xf4, 0x39, 0x26];
+    append(output, 2, 1, 257, @samples[..]);
+    append(output, 1, 0, 0, "");
+    append(output, 2, 1, 257, @samples[..]);
+    append(output, 2, 2, 514, "123456789");
+    append(output, 2, 1, 261, "collision");
+    append(output, 3, 2, 514, @crc[..]);
+    append(output, 3, 2, 514, @crc[..]);
+    append(output, 4, 0, 0, "");
+    append(output, 2, 1, 259, "late");
+    append(output, 3, 1, 257, @crc[..]);
+    append(output, 3, 1, 257, @sum[..]);
+    append(output, 1, 0, 0, "");
+}
+
+// Damage a payload and a tag independently, keeping the second CRC valid.
+public machine corrupt(
+    output: @mutable Stream
+)
+    crashes? Trap
+{
+    append(output, 1, 0, 0, "");
+    append(output, 2, 1, 257, "abc");
+    append(output, 2, 1, 257, "abc");
+    output.bytes[24] = output.bytes[24] ^ 1u8;
+    output.bytes[59] = output.bytes[59] ^ 1u8;
+}
+
+// A full ring starting at offset 18. The first reply aliases the same slot
+// but belongs to a different request. The second uses the wrong service.
+public machine capacity(
+    output: @mutable Stream
+)
+    crashes? Trap
+{
+    let reply: [u8; 4] = [0, 0, 0, 14];
+    let ones: [u8; 14] = [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1];
+    append(output, 1, 0, 0, "");
+    append(output, 2, 1, 65535, @ones[..]);
+    append(output, 3, 1, 65531, @reply[..]);
+    append(output, 3, 2, 65535, @reply[..]);
+    append(output, 3, 1, 65535, @reply[..]);
+    append(output, 4, 0, 0, "");
+}
