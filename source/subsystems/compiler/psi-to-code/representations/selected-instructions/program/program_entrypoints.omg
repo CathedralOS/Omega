@@ -59,3 +59,78 @@ public machine prog_value_ranges_verify_invariants(
 ) -> u8 {
     |sp_vr|::verify_invariants(ranges)
 }
+
+public machine prog_value_ranges_verify_invariants_slices(
+    register_ranges: @[|sp_vr|::RegisterRangeEntry],
+    register_range_count: u64,
+    block_offsets: @[u32],
+    block_offset_count: u64,
+    block_entries: @[|sp_vr|::RegisterRangeEntry],
+    block_entry_count: u64
+) -> u8
+    requires register_range_count <= register_ranges.length
+    requires block_offset_count <= block_offsets.length
+    requires block_entry_count <= block_entries.length
+{
+    |sp_vr|::verify_invariants_slices(register_ranges, register_range_count, block_offsets, block_offset_count, block_entries, block_entry_count)
+}
+
+public machine prog_value_ranges_verify_for_function_slices(
+    register_ranges: @[|sp_vr|::RegisterRangeEntry],
+    register_range_count: u64,
+    block_offsets: @[u32],
+    block_offset_count: u64,
+    block_entries: @[|sp_vr|::RegisterRangeEntry],
+    block_entry_count: u64,
+    ids_are_positions: bool,
+    virtual_register_ids: @[u32],
+    virtual_register_count: u64,
+    block_ids: @[u32],
+    block_count: u64
+) -> u8
+    requires register_range_count <= register_ranges.length
+    requires block_offset_count <= block_offsets.length
+    requires block_entry_count <= block_entries.length
+    requires virtual_register_count <= virtual_register_ids.length
+    requires block_count <= block_ids.length
+{
+    |sp_vr|::verify_for_function_slices(
+        register_ranges,
+        register_range_count,
+        block_offsets,
+        block_offset_count,
+        block_entries,
+        block_entry_count,
+        ids_are_positions,
+        virtual_register_ids,
+        virtual_register_count,
+        block_ids,
+        block_count
+    )
+}
+
+public machine prog_value_ranges_range_at_block_slices(
+    register_ranges: @[|sp_vr|::RegisterRangeEntry],
+    register_range_count: u64,
+    block_offsets: @[u32],
+    block_offset_count: u64,
+    block_entries: @[|sp_vr|::RegisterRangeEntry],
+    block_entry_count: u64,
+    register: u32,
+    block_id: u32
+) -> |sp_vr|::OptValueRange
+    requires register_range_count <= register_ranges.length
+    requires block_offset_count <= block_offsets.length
+    requires block_entry_count <= block_entries.length
+{
+    |sp_vr|::range_at_block_slices(
+        register_ranges,
+        register_range_count,
+        block_offsets,
+        block_offset_count,
+        block_entries,
+        block_entry_count,
+        register,
+        block_id
+    )
+}
