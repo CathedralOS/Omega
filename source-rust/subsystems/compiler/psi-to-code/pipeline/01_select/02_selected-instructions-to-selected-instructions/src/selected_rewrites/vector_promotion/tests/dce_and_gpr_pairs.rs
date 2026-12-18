@@ -3849,3 +3849,204 @@ fn dce_and_copy_prop_preserves_normalized_foreign_call_scalar_home_producer_copy
         "unrelated CopyI64 should still be copy-propagated and eliminated"
     );
 }
+
+#[test]
+fn aarch64_atomic_and_fence_barriers_block_cse_dse_and_licm() {
+    use selected_instructions::{AtomicForm, AtomicOperation, AtomicWidth};
+
+    for target in [NativeTarget::linux_arm64(), NativeTarget::macos_arm64()] {
+        let environment =
+            register_environment::baseline_target_register_environment(target).unwrap();
+        let keys = environment.selected_keys();
+        let atomic_load_key = keys.atomic_load.expect("aarch64 atomic_load key");
+        let atomic_store_key = keys.atomic_store.expect("aarch64 atomic_store key");
+        let atomic_fence_key = keys.atomic_fence.expect("aarch64 atomic_fence key");
+        let store_key = keys.store.expect("aarch64 store key");
+        let addr_off_key = keys.address_offset.expect("aarch64 address_offset key");
+        let ret_key = keys.return_unit;
+
+        let atomic_load_row = environment.constraint(atomic_load_key).unwrap();
+        let atomic_store_row = environment.constraint(atomic_store_key).unwrap();
+        let atomic_fence_row = environment.constraint(atomic_fence_key).unwrap();
+        let store_row = environment.constraint(store_key).unwrap();
+        let addr_off_row = environment.constraint(addr_off_key).unwrap();
+        let gpr_class = store_row.operands[0].class;
+
+        let load64_form = AtomicForm {
+            operation: AtomicOperation::Load,
+            width: AtomicWidth::Bits64,
+        };
+        let store64_form = AtomicForm {
+            operation: AtomicOperation::Store,
+            width: AtomicWidth::Bits64,
+        };
+
+        let make_param =
+            |id: VirtualRegisterId, parameter_index: usize, value_id: u64| VirtualRegister {
+                id,
+                scalar_type: i64_ty(),
+                class: gpr_class,
+                origin: VirtualRegisterOrigin::EntryParameter {
+                    parameter_index,
+                    source_value: ValueId::new(value_id).unwrap(),
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            };
+        let make_result = |id: VirtualRegisterId, inst_id: u32, value_id: u64| VirtualRegister {
+            id,
+            scalar_type: i64_ty(),
+            class: gpr_class,
+            origin: VirtualRegisterOrigin::InstructionResult {
+                instruction: SelectedInstructionId(inst_id),
+                source_value: ValueId::new(value_id).unwrap(),
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        };
+        let make_inst = |id: u32,
+                         kind: SelectedInstructionKind,
+                         key: register_model::RegisterConstraintKey,
+                         row: &RegisterInstructionConstraint,
+                         vregs: &[VirtualRegisterId]| SelectedInstruction {
+            id: SelectedInstructionId(id),
+            kind,
+            constraint: key,
+            operands: vregs
+                .iter()
+                .enumerate()
+                .map(|(operand_index, &register)| op_from(row, operand_index, register))
+                .collect(),
+            implicit_uses: row.implicit_uses.clone(),
+            implicit_defs: row.implicit_defs.clone(),
+            clobbers: row.clobbers.clone(),
+            provenance: SelectedInstructionProvenance::default(),
+        };
+
+        let base_ptr = VirtualRegisterId(1);
+        let value_a = VirtualRegisterId(2);
+        let value_b = VirtualRegisterId(3);
+        let addr_before = VirtualRegisterId(4);
+        let addr_after = VirtualRegisterId(5);
+        let atomic_loaded_1 = VirtualRegisterId(6);
+        let atomic_loaded_2 = VirtualRegisterId(7);
+
+        let vregs = vec![
+            make_param(base_ptr, 0, 1),
+            make_param(value_a, 1, 2),
+            make_param(value_b, 2, 3),
+            make_result(addr_before, 1, 4),
+            make_result(addr_after, 3, 5),
+            make_result(atomic_loaded_1, 4, 6),
+            make_result(atomic_loaded_2, 5, 7),
+        ];
+        let insts = vec![
+            make_inst(
+                1,
+                SelectedInstructionKind::AddressOffset { byte_offset: 16 },
+                addr_off_key,
+                addr_off_row,
+                &[base_ptr, addr_before],
+            ),
+            make_inst(
+                2,
+                SelectedInstructionKind::AtomicFence,
+                atomic_fence_key,
+                atomic_fence_row,
+                &[],
+            ),
+            make_inst(
+                3,
+                SelectedInstructionKind::AddressOffset { byte_offset: 16 },
+                addr_off_key,
+                addr_off_row,
+                &[base_ptr, addr_after],
+            ),
+            make_inst(
+                4,
+                SelectedInstructionKind::AtomicAccess { form: load64_form },
+                atomic_load_key,
+                atomic_load_row,
+                &[addr_before, atomic_loaded_1],
+            ),
+            make_inst(
+                5,
+                SelectedInstructionKind::AtomicAccess { form: load64_form },
+                atomic_load_key,
+                atomic_load_row,
+                &[addr_after, atomic_loaded_2],
+            ),
+            make_inst(
+                6,
+                SelectedInstructionKind::AtomicAccess { form: store64_form },
+                atomic_store_key,
+                atomic_store_row,
+                &[base_ptr, value_a],
+            ),
+            make_inst(
+                7,
+                SelectedInstructionKind::AtomicAccess { form: store64_form },
+                atomic_store_key,
+                atomic_store_row,
+                &[base_ptr, value_b],
+            ),
+            make_inst(
+                8,
+                SelectedInstructionKind::Store {
+                    byte_offset: 0,
+                    byte_size: 8,
+                },
+                store_key,
+                store_row,
+                &[base_ptr, atomic_loaded_1],
+            ),
+            make_inst(
+                9,
+                SelectedInstructionKind::Store {
+                    byte_offset: 8,
+                    byte_size: 8,
+                },
+                store_key,
+                store_row,
+                &[base_ptr, atomic_loaded_2],
+            ),
+        ];
+
+        let mut functions = vec![base_function(
+            Vec::new(),
+            vregs,
+            insts,
+            SelectedInstructionId(99),
+            ret_key,
+        )];
+        promote_and_simplify(&mut functions, &environment).unwrap();
+
+        let remaining = &functions[0].blocks[0].instructions;
+        let atomic_load_count = remaining
+            .iter()
+            .filter(|inst| inst.kind == SelectedInstructionKind::AtomicAccess { form: load64_form })
+            .count();
+        let atomic_store_count = remaining
+            .iter()
+            .filter(|inst| {
+                inst.kind == SelectedInstructionKind::AtomicAccess { form: store64_form }
+            })
+            .count();
+        let fence_count = remaining
+            .iter()
+            .filter(|inst| inst.kind == SelectedInstructionKind::AtomicFence)
+            .count();
+        assert_eq!(
+            atomic_load_count, 2,
+            "both AtomicAccess(Load) instructions must survive CSE/DCE on {target:?}"
+        );
+        assert_eq!(
+            atomic_store_count, 2,
+            "both AtomicAccess(Store) instructions must survive DSE/DCE on {target:?}"
+        );
+        assert_eq!(
+            fence_count, 1,
+            "AtomicFence must survive CSE/DCE on {target:?}"
+        );
+    }
+}

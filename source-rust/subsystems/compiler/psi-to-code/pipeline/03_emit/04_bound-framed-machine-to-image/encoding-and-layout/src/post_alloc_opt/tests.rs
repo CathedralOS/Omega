@@ -2928,3 +2928,110 @@ fn x86_single_span_folds_require_dead_flags_and_exact_operands() {
     assert_eq!(optimize(&add, true), [0x48, 0x8d, 0x04, 0x37]);
     assert_eq!(optimize(&add, false), add);
 }
+
+#[test]
+fn aarch64_atomics_and_fences_decode_as_barriers_and_block_scheduler_reordering() {
+    use super::aarch64_decode::decode_aarch64;
+    use super::aarch64_ldpstp::optimize_aarch64_region;
+    use super::scheduler::schedule_region;
+
+    // Every AArch64 atomic & fence opcode must decode conservatively as a barrier.
+    let barrier_words: &[(&str, u32)] = &[
+        ("ldarb", 0x08df_fc20),
+        ("ldarh", 0x48df_fc20),
+        ("ldar w", 0x88df_fc20),
+        ("ldar x", 0xc8df_fc20),
+        ("stlrb", 0x089f_fc20),
+        ("stlrh", 0x489f_fc20),
+        ("stlr w", 0x889f_fc20),
+        ("stlr x", 0xc89f_fc20),
+        ("ldaxrb", 0x085f_fd2b),
+        ("ldaxrh", 0x485f_fd2b),
+        ("ldaxr w", 0x885f_fd2b),
+        ("ldaxr x", 0xc85f_fd2b),
+        ("stlxrb", 0x0811_fd30),
+        ("stlxrh", 0x4811_fd30),
+        ("stlxr w", 0x8811_fd30),
+        ("stlxr x", 0xc811_fd30),
+        ("ldaxp", 0xc87f_9822),
+        ("stlxp", 0xc831_9822),
+        ("dmb sy", 0xd503_3fbf),
+        ("dmb ish", 0xd503_3bbf),
+        ("dmb ld", 0xd503_3dbf),
+        ("dmb st", 0xd503_3ebf),
+        ("clrex", 0xd503_3f5f),
+    ];
+    for &(mnemonic, word) in barrier_words {
+        assert!(
+            decode_aarch64(word).is_barrier,
+            "AArch64 {mnemonic} ({word:#010x}) must decode as a scheduling barrier"
+        );
+    }
+
+    // Acquire load / DMB barrier: scheduler must NEVER hoist a non-atomic load above it,
+    // even when the post-barrier load has high latency and zero register dependency with
+    // the barrier or earlier instructions.
+    let add_x6_x7_1 = 0x9100_04e6_u32; // add x6, x7, #1
+    let ldr_x4_x2_8 = 0xf940_0444_u32; // ldr x4, [x2, #8]
+    let add_x5_x4_1 = 0x9100_0485_u32; // add x5, x4, #1
+    for &(label, barrier_word) in &[("ldar x", 0xc8df_fc23_u32), ("dmb sy", 0xd503_3fbf_u32)] {
+        let region_words = [add_x6_x7_1, barrier_word, ldr_x4_x2_8, add_x5_x4_1];
+        let decoded: Vec<_> = region_words
+            .iter()
+            .map(|&word| decode_aarch64(word))
+            .collect();
+        if let Some(order) = schedule_region(&decoded) {
+            let barrier_pos = order.iter().position(|&index| index == 1).unwrap();
+            let load_pos = order.iter().position(|&index| index == 2).unwrap();
+            assert!(
+                load_pos > barrier_pos,
+                "scheduler hoisted non-atomic load above {label}: order={order:?}"
+            );
+        }
+    }
+
+    // Release store / DMB barrier: scheduler must NEVER sink a non-atomic store below it.
+    let str_x0_x2_0 = 0xf900_0040_u32; // str x0, [x2]
+    let add_x8_x9_1 = 0x9100_0528_u32; // add x8, x9, #1
+    for &(label, barrier_word) in &[("stlr x", 0xc89f_fc61_u32), ("dmb sy", 0xd503_3fbf_u32)] {
+        let region_words = [str_x0_x2_0, barrier_word, add_x8_x9_1, add_x6_x7_1];
+        let decoded: Vec<_> = region_words
+            .iter()
+            .map(|&word| decode_aarch64(word))
+            .collect();
+        if let Some(order) = schedule_region(&decoded) {
+            let store_pos = order.iter().position(|&index| index == 0).unwrap();
+            let barrier_pos = order.iter().position(|&index| index == 1).unwrap();
+            assert!(
+                store_pos < barrier_pos,
+                "scheduler sunk non-atomic store below {label}: order={order:?}"
+            );
+        }
+    }
+
+    // ldp/stp pairing must NEVER hoist a post-acquire load or sink/hoist a pre-release store
+    // across an atomic or fence barrier.
+    let ldr_x1_x0_0 = 0xf940_0001_u32; // ldr x1, [x0, #0]
+    let ldr_x2_x0_8 = 0xf940_0402_u32; // ldr x2, [x0, #8]
+    for &(label, barrier_word) in &[("ldar x", 0xc8df_fc63_u32), ("dmb sy", 0xd503_3fbf_u32)] {
+        let before = [Some(ldr_x1_x0_0), Some(barrier_word), Some(ldr_x2_x0_8)];
+        let mut words = before;
+        assert!(
+            !optimize_aarch64_region(&mut words),
+            "ldp pairing must not hoist non-atomic load across {label}"
+        );
+        assert_eq!(words, before);
+    }
+
+    let str_x1_x0_0 = 0xf900_0001_u32; // str x1, [x0, #0]
+    let str_x2_x0_8 = 0xf900_0402_u32; // str x2, [x0, #8]
+    for &(label, barrier_word) in &[("stlr x", 0xc89f_fc63_u32), ("dmb sy", 0xd503_3fbf_u32)] {
+        let before = [Some(str_x1_x0_0), Some(barrier_word), Some(str_x2_x0_8)];
+        let mut words = before;
+        assert!(
+            !optimize_aarch64_region(&mut words),
+            "stp pairing must not reorder non-atomic stores across {label}"
+        );
+        assert_eq!(words, before);
+    }
+}
