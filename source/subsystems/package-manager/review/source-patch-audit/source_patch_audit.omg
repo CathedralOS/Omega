@@ -60,23 +60,47 @@ public machine bounded_out_init(
     };
 }
 
-machine copy_into_out_loop(
-    out: @mutable BoundedOut,
-    base: u64,
+public data BoundedSliceResult [copy] {
+    err: u8;
+    len: u64;
+}
+
+machine copy_slice_bytes_loop(
+    dst: @mutable [u8],
     src: @[u8],
-    src_off: u64,
-    count: u64,
     idx: u64
 )
-    requires base <= MAX_OUT_BUF, count <= MAX_OUT_BUF - base, src_off <= src.length, count <= src.length - src_off, idx <= count
-    terminates by count - idx
+    requires dst.length == src.length, idx <= dst.length
+    terminates by dst.length - idx
 {
-    transition idx < count {
+    transition idx < dst.length {
         true -> {
-            out.buf[base + idx] = src[src_off + idx];
-            copy_into_out_loop(out, base, src, src_off, count, idx + 1u64)
+            dst[idx] = src[idx];
+            copy_slice_bytes_loop(dst, src, idx + 1u64)
         },
         false -> {}
+    }
+}
+
+public machine bounded_slice_push_range(
+    dst: @mutable [u8],
+    cur_len: u64,
+    max_bytes: u64,
+    src: @[u8],
+    src_off: u64,
+    count: u64
+) -> BoundedSliceResult
+    requires src_off <= src.length, count <= src.length - src_off
+    ensures result.len <= dst.length || result.err != AUDIT_OK
+{
+    transition cur_len <= max_bytes && max_bytes <= dst.length && count <= max_bytes - cur_len {
+        true -> {
+            let end_dst: u64 = cur_len + count;
+            let end_src: u64 = src_off + count;
+            copy_slice_bytes_loop(@mutable dst[cur_len..end_dst], @src[src_off..end_src], 0u64);
+            BoundedSliceResult { err: AUDIT_OK, len: end_dst }
+        },
+        false -> BoundedSliceResult { err: ERR_OUTPUT_EXCEEDED, len: cur_len }
     }
 }
 
@@ -88,16 +112,9 @@ public machine bounded_out_push_range(
 ) -> u8
     requires src_off <= src.length, count <= src.length - src_off
 {
-    let cur: u64 = out.len;
-    let lim: u64 = out.max_bytes;
-    transition cur <= lim && lim <= MAX_OUT_BUF && count <= lim - cur && count <= MAX_OUT_BUF - cur {
-        true -> {
-            copy_into_out_loop(out, cur, src, src_off, count, 0u64);
-            out.len = cur + count;
-            AUDIT_OK
-        },
-        false -> ERR_OUTPUT_EXCEEDED
-    }
+    let res: BoundedSliceResult = bounded_slice_push_range(@mutable out.buf[..], out.len, out.max_bytes, src, src_off, count);
+    out.len = res.len;
+    res.err
 }
 
 public machine bounded_out_push(
@@ -168,48 +185,50 @@ machine hex_digit(
 }
 
 // Batched clean-ASCII-run escaper matching our backported Rust optimization in `BoundedOutput::push_escaped`.
-machine push_escaped_loop(
-    out: @mutable BoundedOut,
+machine push_escaped_slice_loop(
+    dst: @mutable [u8],
+    cur_len: u64,
+    max_bytes: u64,
     bytes: @[u8],
     idx: u64,
     run_start: u64
-) -> u8
+) -> BoundedSliceResult
     requires idx <= bytes.length, run_start <= idx
     terminates by bytes.length - idx
 {
     transition idx < bytes.length {
         false -> {
             transition run_start < bytes.length {
-                true -> bounded_out_push_range(out, bytes, run_start, bytes.length - run_start),
-                false -> AUDIT_OK
+                true -> bounded_slice_push_range(dst, cur_len, max_bytes, bytes, run_start, bytes.length - run_start),
+                false -> BoundedSliceResult { err: AUDIT_OK, len: cur_len }
             }
         },
         true -> {
             let b: u8 = bytes[idx];
             match is_clean_printable(b) {
-                true -> push_escaped_loop(out, bytes, idx + 1u64, run_start),
+                true -> push_escaped_slice_loop(dst, cur_len, max_bytes, bytes, idx + 1u64, run_start),
                 false -> {
-                    let flush_err: u8 = match run_start < idx {
-                        true -> bounded_out_push_range(out, bytes, run_start, idx - run_start),
-                        false -> AUDIT_OK
+                    let flushed: BoundedSliceResult = match run_start < idx {
+                        true -> bounded_slice_push_range(dst, cur_len, max_bytes, bytes, run_start, idx - run_start),
+                        false -> BoundedSliceResult { err: AUDIT_OK, len: cur_len }
                     };
-                    match flush_err != AUDIT_OK {
-                        true -> flush_err,
+                    match flushed.err != AUDIT_OK {
+                        true -> flushed,
                         false -> {
-                            let esc_err: u8 = match b == 92u8 {
-                                true -> bounded_out_push(out, "\\\\"),
+                            let escaped: BoundedSliceResult = match b == 92u8 {
+                                true -> bounded_slice_push_range(dst, flushed.len, max_bytes, "\\\\", 0u64, 2u64),
                                 false -> {
                                     mutable esc: [u8; 4];
                                     esc[0] = 92u8;
                                     esc[1] = 120u8;
                                     esc[2] = hex_digit((b >> 4u8) & 15u8);
                                     esc[3] = hex_digit(b & 15u8);
-                                    bounded_out_push(out, @esc[..])
+                                    bounded_slice_push_range(dst, flushed.len, max_bytes, @esc[..], 0u64, 4u64)
                                 }
                             };
-                            match esc_err != AUDIT_OK {
-                                true -> esc_err,
-                                false -> push_escaped_loop(out, bytes, idx + 1u64, idx + 1u64)
+                            match escaped.err != AUDIT_OK {
+                                true -> escaped,
+                                false -> push_escaped_slice_loop(dst, escaped.len, max_bytes, bytes, idx + 1u64, idx + 1u64)
                             }
                         }
                     }
@@ -247,16 +266,25 @@ machine escaped_fits_loop(
     }
 }
 
+public machine bounded_slice_push_escaped(
+    dst: @mutable [u8],
+    cur_len: u64,
+    max_bytes: u64,
+    bytes: @[u8]
+) -> BoundedSliceResult {
+    transition cur_len <= max_bytes && max_bytes <= dst.length && escaped_fits_loop(bytes, 0u64, max_bytes - cur_len) {
+        false -> BoundedSliceResult { err: ERR_OUTPUT_EXCEEDED, len: cur_len },
+        true -> push_escaped_slice_loop(dst, cur_len, max_bytes, bytes, 0u64, 0u64)
+    }
+}
+
 public machine bounded_out_push_escaped(
     out: @mutable BoundedOut,
     bytes: @[u8]
 ) -> u8 {
-    let cur: u64 = out.len;
-    let lim: u64 = out.max_bytes;
-    transition cur <= lim && lim <= MAX_OUT_BUF && escaped_fits_loop(bytes, 0u64, lim - cur) {
-        false -> ERR_OUTPUT_EXCEEDED,
-        true -> push_escaped_loop(out, bytes, 0u64, 0u64)
-    }
+    let res: BoundedSliceResult = bounded_slice_push_escaped(@mutable out.buf[..], out.len, out.max_bytes, bytes);
+    out.len = res.len;
+    res.err
 }
 
 // =========================================================================
@@ -308,21 +336,22 @@ public data SplitLinesResult [copy] {
     capacity_exceeded: bool;
 }
 
-machine split_lines_loop(
+machine split_lines_slice_loop(
     bytes: @[u8],
     idx: u64,
     start: u64,
     count: u64,
-    out: @mutable [SourceLineSpan; 16]
+    out: @mutable [SourceLineSpan]
 ) -> SplitLinesResult
-    requires idx <= bytes.length, start <= idx, count <= MAX_DIFF_LINES
+    requires idx <= bytes.length, start <= idx, count <= out.length
+    ensures result.count <= out.length
     terminates by bytes.length - idx
 {
     transition idx < bytes.length {
         false -> {
             transition start < bytes.length {
                 true -> {
-                    transition count < MAX_DIFF_LINES {
+                    transition count < out.length {
                         true -> {
                             out[count] = SourceLineSpan { start: start, len: bytes.length - start, has_lf: false };
                             SplitLinesResult { count: count + 1u64, capacity_exceeded: false }
@@ -336,25 +365,34 @@ machine split_lines_loop(
         true -> {
             match bytes[idx] == 10u8 {
                 true -> {
-                    transition count < MAX_DIFF_LINES {
+                    transition count < out.length {
                         true -> {
                             out[count] = SourceLineSpan { start: start, len: idx - start, has_lf: true };
-                            split_lines_loop(bytes, idx + 1u64, idx + 1u64, count + 1u64, out)
+                            split_lines_slice_loop(bytes, idx + 1u64, idx + 1u64, count + 1u64, out)
                         },
                         false -> SplitLinesResult { count: count, capacity_exceeded: true }
                     }
                 },
-                false -> split_lines_loop(bytes, idx + 1u64, start, count, out)
+                false -> split_lines_slice_loop(bytes, idx + 1u64, start, count, out)
             }
         }
     }
+}
+
+public machine split_lines_into(
+    bytes: @[u8],
+    out: @mutable [SourceLineSpan]
+) -> SplitLinesResult
+    ensures result.count <= out.length
+{
+    split_lines_slice_loop(bytes, 0u64, 0u64, 0u64, out)
 }
 
 public machine split_lines(
     bytes: @[u8],
     out: @mutable [SourceLineSpan; 16]
 ) -> SplitLinesResult {
-    split_lines_loop(bytes, 0u64, 0u64, 0u64, out)
+    split_lines_into(bytes, @mutable out[..])
 }
 
 // ASCII-subset model text check (rejects NUL bytes; UTF-8 multi-byte valid flag passed for non-ASCII).
@@ -594,22 +632,22 @@ public data CoalesceHunksResult [copy] {
     capacity_exceeded: bool;
 }
 
-machine edits_valid_and_fit_loop(
+machine edits_valid_and_fit_slice_loop(
     edits: @[EditStep],
-    edit_len: u64,
+    max_hunks: u64,
     idx: u64,
     hunk_count: u64,
     last_end: u64
 ) -> bool
-    requires edit_len <= edits.length, edit_len <= MAX_EDITS, idx <= edit_len, hunk_count <= 16u64
-    terminates by edit_len - idx
+    requires edits.length <= 1073741824u64, idx <= edits.length, hunk_count <= max_hunks
+    terminates by edits.length - idx
 {
-    transition idx < edit_len {
+    transition idx < edits.length {
         false -> true,
         true -> {
             let e: EditStep = edits[idx];
             match e.kind == EDIT_EQUAL {
-                true -> edits_valid_and_fit_loop(edits, edit_len, idx + 1u64, hunk_count, last_end),
+                true -> edits_valid_and_fit_slice_loop(edits, max_hunks, idx + 1u64, hunk_count, last_end),
                 false ->
                     match e.kind == EDIT_REMOVE || e.kind == EDIT_ADD {
                         false -> false,
@@ -621,15 +659,15 @@ machine edits_valid_and_fit_loop(
                                 false -> 0u64
                             };
                             let raw_end: u64 = idx + CONTEXT_LINES + 1u64;
-                            let end: u64 = match raw_end < edit_len {
+                            let end: u64 = match raw_end < edits.length {
                                 true -> raw_end,
-                                false -> edit_len
+                                false -> edits.length
                             };
                             transition hunk_count > 0u64 && start <= last_end {
-                                true -> edits_valid_and_fit_loop(edits, edit_len, idx + 1u64, hunk_count, end),
+                                true -> edits_valid_and_fit_slice_loop(edits, max_hunks, idx + 1u64, hunk_count, end),
                                 false -> {
-                                    transition hunk_count < 16u64 {
-                                        true -> edits_valid_and_fit_loop(edits, edit_len, idx + 1u64, hunk_count + 1u64, end),
+                                    transition hunk_count < max_hunks {
+                                        true -> edits_valid_and_fit_slice_loop(edits, max_hunks, idx + 1u64, hunk_count + 1u64, end),
                                         false -> false
                                     }
                                 }
@@ -641,22 +679,22 @@ machine edits_valid_and_fit_loop(
     }
 }
 
-machine coalesce_hunks_loop(
+machine coalesce_hunks_slice_loop(
     edits: @[EditStep],
-    edit_len: u64,
     idx: u64,
     hunk_count: u64,
-    hunks: @mutable [HunkRange; 16]
+    hunks: @mutable [HunkRange]
 ) -> CoalesceHunksResult
-    requires edit_len <= edits.length, edit_len <= MAX_EDITS, idx <= edit_len, hunk_count <= 16u64
-    terminates by edit_len - idx
+    requires edits.length <= 1073741824u64, idx <= edits.length, hunk_count <= hunks.length
+    ensures result.count <= hunks.length
+    terminates by edits.length - idx
 {
-    transition idx < edit_len {
+    transition idx < edits.length {
         false -> CoalesceHunksResult { count: hunk_count, capacity_exceeded: false },
         true -> {
             let e: EditStep = edits[idx];
             match e.kind == EDIT_EQUAL {
-                true -> coalesce_hunks_loop(edits, edit_len, idx + 1u64, hunk_count, hunks),
+                true -> coalesce_hunks_slice_loop(edits, idx + 1u64, hunk_count, hunks),
                 false -> {
                     let start: u64 = match idx >= CONTEXT_LINES {
                         true -> {
@@ -665,20 +703,20 @@ machine coalesce_hunks_loop(
                         false -> 0u64
                     };
                     let raw_end: u64 = idx + CONTEXT_LINES + 1u64;
-                    let end: u64 = match raw_end < edit_len {
+                    let end: u64 = match raw_end < edits.length {
                         true -> raw_end,
-                        false -> edit_len
+                        false -> edits.length
                     };
                     transition hunk_count > 0u64 && start <= hunks[hunk_count - 1u64].end {
                         true -> {
                             hunks[hunk_count - 1u64].end = end;
-                            coalesce_hunks_loop(edits, edit_len, idx + 1u64, hunk_count, hunks)
+                            coalesce_hunks_slice_loop(edits, idx + 1u64, hunk_count, hunks)
                         },
                         false -> {
-                            transition hunk_count < 16u64 {
+                            transition hunk_count < hunks.length {
                                 true -> {
                                     hunks[hunk_count] = HunkRange { start: start, end: end };
-                                    coalesce_hunks_loop(edits, edit_len, idx + 1u64, hunk_count + 1u64, hunks)
+                                    coalesce_hunks_slice_loop(edits, idx + 1u64, hunk_count + 1u64, hunks)
                                 },
                                 false -> CoalesceHunksResult { count: hunk_count, capacity_exceeded: true }
                             }
@@ -690,6 +728,18 @@ machine coalesce_hunks_loop(
     }
 }
 
+public machine coalesce_hunk_ranges_into(
+    edits: @[EditStep],
+    hunks: @mutable [HunkRange]
+) -> CoalesceHunksResult
+    ensures result.count <= hunks.length
+{
+    transition edits.length <= 1073741824u64 && edits_valid_and_fit_slice_loop(edits, hunks.length, 0u64, 0u64, 0u64) {
+        false -> CoalesceHunksResult { count: 0u64, capacity_exceeded: true },
+        true -> coalesce_hunks_slice_loop(edits, 0u64, 0u64, hunks)
+    }
+}
+
 public machine coalesce_hunk_ranges(
     edits: @[EditStep],
     edit_len: u64,
@@ -697,10 +747,7 @@ public machine coalesce_hunk_ranges(
 ) -> CoalesceHunksResult
     requires edit_len <= edits.length, edit_len <= MAX_EDITS
 {
-    transition edits_valid_and_fit_loop(edits, edit_len, 0u64, 0u64, 0u64) {
-        false -> CoalesceHunksResult { count: 0u64, capacity_exceeded: true },
-        true -> coalesce_hunks_loop(edits, edit_len, 0u64, 0u64, hunks)
-    }
+    coalesce_hunk_ranges_into(@edits[0u64..edit_len], @mutable hunks[..])
 }
 
 // =========================================================================
