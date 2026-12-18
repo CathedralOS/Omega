@@ -29,6 +29,10 @@ EPSILON_EXECUTION_DRIVER_SIZE=2150
 EPSILON_EXECUTION_DRIVER_SHA256=ab79416b4278d3b132a4fd432485f1b90e868c0549af96e604e2e8da570d1baa
 EPSILON_EVALUATOR_RECEIPT_SIZE=700468
 EPSILON_EVALUATOR_RECEIPT_SHA256=a1001c6266f202b9c52549179f04ddee4271031d99e63bd5b89fba3d860af427
+# Same diagnostic driver compiled under DCREQ profile 2 (ConstructionBytesV1,
+# 8 MiB application input cap) for compiler-sized (>4 MiB) Omega D customers.
+EPSILON_CONSTRUCTION_RECEIPT_SIZE=701308
+EPSILON_CONSTRUCTION_RECEIPT_SHA256=bb34b0e397547251176936ac39bd1f275cb67ccbb33df56215d719eba5336ce5
 
 # Append bootstrap/epsilon/interpreter.delta to the packed interpreter source
 # and compile through Delta with its bound support. The resulting evaluator
