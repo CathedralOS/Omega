@@ -142,6 +142,28 @@ public data TargetReductionResult [copy] {
     coefficients: [i64; 32];
 }
 
+// Compact basis row paired with an external flat row-major `basis_uses` slice
+// (`basis_uses[row_index * equation_count .. (row_index + 1) * equation_count]`),
+// lifting the legacy 32-equation inline-array ceiling up to `MAX_EQUATIONS` (256).
+public data LinearBasisRow [copy] {
+    active: bool;
+    pivot_atom: u64;
+    form: LinearForm;
+}
+
+public data BasisBuildSliceResult [copy] {
+    succeeded: bool;
+    basis_count: u64;
+    has_contradiction: bool;
+    contradiction_constant: i64;
+}
+
+public data TargetReductionSliceResult [copy] {
+    solved: bool;
+    residual: i64;
+    used_equation_count: u64;
+}
+
 public data OrderPremise [copy] {
     active: bool;
     strict_order: bool;
@@ -186,6 +208,11 @@ public data ValueEqualityDef [copy] {
     is_self_equal: bool;
     dep_count: u64;
     deps: [u64; 8];
+}
+
+public data AcyclicFilterResult [copy] {
+    succeeded: bool;
+    kept_count: u64;
 }
 
 data AtomSearchResult [copy] {
@@ -1349,7 +1376,7 @@ const EXPR_FRAME_WAIT_LEFT: u8 = 1u8;
 const EXPR_FRAME_WAIT_RIGHT: u8 = 2u8;
 const EXPR_FRAME_WAIT_EMBED: u8 = 3u8;
 
-data ExprWorkFrame [copy] {
+public data ExprWorkFrame [copy] {
     stage: u8;
     node_index: u64;
     is_scalar_mode: bool;
@@ -1463,8 +1490,7 @@ machine normalize_expr_workstack_step(
 ) -> ExprNormalizeResult
     requires node_count <= nodes.length
     requires atom_count <= atoms.length
-    requires frame_count <= MAX_EXPR_DEPTH
-    requires MAX_EXPR_DEPTH <= frames.length
+    requires frame_count <= frames.length
     requires result_form.term_count <= MAX_FORM_TERMS
     ensures result.form.term_count <= MAX_FORM_TERMS
     ensures result.next_atom_count <= atoms.length
@@ -1588,7 +1614,7 @@ machine normalize_expr_workstack_step(
                                                             )
                                                     },
                                                 true ->
-                                                    match top_frame.node_index < node_count && frame_count < MAX_EXPR_DEPTH {
+                                                    match top_frame.node_index < node_count && frame_count < frames.length {
                                                         false ->
                                                             normalize_expr_workstack_step(
                                                                 nodes,
@@ -1809,7 +1835,7 @@ machine normalize_expr_workstack_step(
                                                         false ->
                                                             match expr_kind_is_binary(current_node.kind) {
                                                                 true ->
-                                                                    match carrier_is_computational(current_node.carrier_kind) && frame_count < MAX_EXPR_DEPTH {
+                                                                    match carrier_is_computational(current_node.carrier_kind) && frame_count < frames.length {
                                                                         false ->
                                                                             normalize_expr_workstack_step(
                                                                                 nodes,
@@ -1936,7 +1962,7 @@ machine normalize_expr_workstack_step(
                                                 false ->
                                                     match expr_kind_is_binary(current_node.kind) {
                                                         true ->
-                                                            match frame_count < MAX_EXPR_DEPTH {
+                                                            match frame_count < frames.length {
                                                                 false ->
                                                                     normalize_expr_workstack_step(
                                                                         nodes,
@@ -1972,7 +1998,7 @@ machine normalize_expr_workstack_step(
                                                         false ->
                                                             match current_node.kind == LINEAR_EXPR_EMBED {
                                                                 true ->
-                                                                    match frame_count < MAX_EXPR_DEPTH {
+                                                                    match frame_count < frames.length {
                                                                         false ->
                                                                             normalize_expr_workstack_step(
                                                                                 nodes,
@@ -2054,6 +2080,29 @@ machine normalize_expr_workstack_step(
     }
 }
 
+public machine linear_form_from_expr_slice(
+    nodes: @[LinearExprNode],
+    node_count: u64,
+    root_index: u64,
+    atoms: @mutable [AtomDescriptor],
+    atom_count: u64,
+    frames: @mutable [ExprWorkFrame],
+    step_budget: u64
+) -> ExprNormalizeResult
+    requires node_count <= nodes.length
+    requires atom_count <= atoms.length
+    ensures result.form.term_count <= MAX_FORM_TERMS
+    ensures result.next_atom_count <= atoms.length
+{
+    match frames.length == 0u64 || step_budget == 0u64 {
+        true -> expr_normalize_failed(atom_count),
+        false -> {
+            frames[0u64] = expr_work_frame_eval(root_index, false, atom_count);
+            normalize_expr_workstack_step(nodes, node_count, atoms, atom_count, frames, 1u64, false, false, linear_form_zero(), step_budget)
+        }
+    }
+}
+
 public machine linear_form_from_expr(
     nodes: @[LinearExprNode],
     node_count: u64,
@@ -2067,8 +2116,7 @@ public machine linear_form_from_expr(
     ensures result.next_atom_count <= atoms.length
 {
     mutable frames: [ExprWorkFrame; 32];
-    frames[0u64] = expr_work_frame_eval(root_index, false, atom_count);
-    normalize_expr_workstack_step(nodes, node_count, atoms, atom_count, @mutable frames[..], 1u64, false, false, linear_form_zero(), MAX_EXPR_WORK_STEPS)
+    linear_form_from_expr_slice(nodes, node_count, root_index, atoms, atom_count, @mutable frames[..], MAX_EXPR_WORK_STEPS)
 }
 
 // Read-only normalization mirroring `Form::of_existing` / `Form::of_existing_scalar`:
@@ -2102,8 +2150,7 @@ machine normalize_existing_expr_workstack_step(
 ) -> LinearFormResult
     requires node_count <= nodes.length
     requires atom_count <= atoms.length
-    requires frame_count <= MAX_EXPR_DEPTH
-    requires MAX_EXPR_DEPTH <= frames.length
+    requires frame_count <= frames.length
     requires result_form.term_count <= MAX_FORM_TERMS
     ensures result.form.term_count <= MAX_FORM_TERMS
     terminates by remaining_steps
@@ -2231,7 +2278,7 @@ machine normalize_existing_expr_workstack_step(
                                                         }
                                                     },
                                                 true ->
-                                                    match top_frame.node_index < node_count && frame_count < MAX_EXPR_DEPTH {
+                                                    match top_frame.node_index < node_count && frame_count < frames.length {
                                                         false ->
                                                             normalize_existing_expr_workstack_step(
                                                                 nodes,
@@ -2480,7 +2527,7 @@ machine normalize_existing_expr_workstack_step(
                                                         false ->
                                                             match expr_kind_is_binary(current_node.kind) {
                                                                 true ->
-                                                                    match carrier_is_computational(current_node.carrier_kind) && frame_count < MAX_EXPR_DEPTH {
+                                                                    match carrier_is_computational(current_node.carrier_kind) && frame_count < frames.length {
                                                                         false ->
                                                                             normalize_existing_expr_workstack_step(
                                                                                 nodes,
@@ -2591,7 +2638,7 @@ machine normalize_existing_expr_workstack_step(
                                                 false ->
                                                     match expr_kind_is_binary(current_node.kind) {
                                                         true ->
-                                                            match frame_count < MAX_EXPR_DEPTH {
+                                                            match frame_count < frames.length {
                                                                 false ->
                                                                     normalize_existing_expr_workstack_step(
                                                                         nodes,
@@ -2627,7 +2674,7 @@ machine normalize_existing_expr_workstack_step(
                                                         false ->
                                                             match current_node.kind == LINEAR_EXPR_EMBED {
                                                                 true ->
-                                                                    match frame_count < MAX_EXPR_DEPTH {
+                                                                    match frame_count < frames.length {
                                                                         false ->
                                                                             normalize_existing_expr_workstack_step(
                                                                                 nodes,
@@ -2693,6 +2740,28 @@ machine normalize_existing_expr_workstack_step(
     }
 }
 
+public machine linear_form_from_existing_expr_slice(
+    nodes: @[LinearExprNode],
+    node_count: u64,
+    root_index: u64,
+    atoms: @[AtomDescriptor],
+    atom_count: u64,
+    frames: @mutable [ExprWorkFrame],
+    step_budget: u64
+) -> LinearFormResult
+    requires node_count <= nodes.length
+    requires atom_count <= atoms.length
+    ensures result.form.term_count <= MAX_FORM_TERMS
+{
+    match frames.length == 0u64 || step_budget == 0u64 {
+        true -> linear_form_failed(),
+        false -> {
+            frames[0u64] = expr_work_frame_eval(root_index, false, atom_count);
+            normalize_existing_expr_workstack_step(nodes, node_count, atoms, atom_count, frames, 1u64, false, false, linear_form_zero(), step_budget)
+        }
+    }
+}
+
 public machine linear_form_from_existing_expr(
     nodes: @[LinearExprNode],
     node_count: u64,
@@ -2705,19 +2774,40 @@ public machine linear_form_from_existing_expr(
     ensures result.form.term_count <= MAX_FORM_TERMS
 {
     mutable frames: [ExprWorkFrame; 32];
-    frames[0u64] = expr_work_frame_eval(root_index, false, atom_count);
-    normalize_existing_expr_workstack_step(
-        nodes,
-        node_count,
-        atoms,
-        atom_count,
-        @mutable frames[..],
-        1u64,
-        false,
-        false,
-        linear_form_zero(),
-        MAX_EXPR_WORK_STEPS
-    )
+    linear_form_from_existing_expr_slice(nodes, node_count, root_index, atoms, atom_count, @mutable frames[..], MAX_EXPR_WORK_STEPS)
+}
+
+// Mirrors `Form::is_linear_scalar` (`linear.rs` lines 472-527) over caller-owned
+// scratch atom and workstack slices.
+public machine is_linear_scalar_expr_slice(
+    nodes: @[LinearExprNode],
+    node_count: u64,
+    root_index: u64,
+    scratch_atoms: @mutable [AtomDescriptor],
+    frames: @mutable [ExprWorkFrame],
+    step_budget: u64
+) -> bool
+    requires node_count <= nodes.length
+{
+    match frames.length == 0u64 || step_budget == 0u64 {
+        true -> false,
+        false -> {
+            frames[0u64] = expr_work_frame_eval(root_index, true, 0u64);
+            let normalized: ExprNormalizeResult = normalize_expr_workstack_step(
+                nodes,
+                node_count,
+                scratch_atoms,
+                0u64,
+                frames,
+                1u64,
+                false,
+                false,
+                linear_form_zero(),
+                step_budget
+            );
+            normalized.succeeded
+        }
+    }
 }
 
 // Mirrors `Form::is_linear_scalar` (`linear.rs` lines 472-527).
@@ -2730,20 +2820,7 @@ public machine is_linear_scalar_expr(
 {
     mutable scratch_atoms: [AtomDescriptor; 64];
     mutable frames: [ExprWorkFrame; 32];
-    frames[0u64] = expr_work_frame_eval(root_index, true, 0u64);
-    let normalized: ExprNormalizeResult = normalize_expr_workstack_step(
-        nodes,
-        node_count,
-        @mutable scratch_atoms[..],
-        0u64,
-        @mutable frames[..],
-        1u64,
-        false,
-        false,
-        linear_form_zero(),
-        MAX_EXPR_WORK_STEPS
-    );
-    normalized.succeeded
+    is_linear_scalar_expr_slice(nodes, node_count, root_index, @mutable scratch_atoms[..], @mutable frames[..], MAX_EXPR_WORK_STEPS)
 }
 
 // --- 6. Nonnegative Difference Predicates (1:1 with `linear.rs::diff_is_nonnegative`) ---
@@ -3043,12 +3120,6 @@ machine swap_linear_rows(
 )
     requires equation_count <= MAX_BASIS_EQUATIONS
 {
-    let saved_active: bool = first_row.active;
-    first_row.active = second_row.active;
-    second_row.active = saved_active;
-    let saved_pivot: u64 = first_row.pivot_atom;
-    first_row.pivot_atom = second_row.pivot_atom;
-    second_row.pivot_atom = saved_pivot;
     let saved_form: LinearForm = first_row.form;
     first_row.form = second_row.form;
     second_row.form = saved_form;
@@ -3684,6 +3755,764 @@ public machine check_linear_equality_contradiction(
                 true -> target.form.constant != 0i64,
                 false -> {
                     let reduction: TargetReductionResult = reduce_linear_target(basis, basis_count, equation_count, @target.form);
+                    reduction.solved && reduction.residual != 0i64
+                }
+            }
+    }
+}
+
+// --- 7b. Flat Row-Major Slice Basis & Target Reduction (up to `MAX_EQUATIONS`) ---
+
+machine zero_i64_prefix_step(
+    values: @mutable [i64],
+    count: u64,
+    index: u64
+)
+    requires count <= values.length
+    requires index <= count
+    terminates by count - index
+{
+    match index < count {
+        false -> {},
+        true -> {
+            values[index] = 0i64;
+            zero_i64_prefix_step(values, count, index + 1u64)
+        }
+    }
+}
+
+machine swap_i64_slices_step(
+    first: @mutable [i64],
+    second: @mutable [i64],
+    count: u64,
+    index: u64
+)
+    requires count <= first.length
+    requires count <= second.length
+    requires index <= count
+    terminates by count - index
+{
+    match index < count {
+        false -> {},
+        true -> {
+            let saved: i64 = first[index];
+            first[index] = second[index];
+            second[index] = saved;
+            swap_i64_slices_step(first, second, count, index + 1u64)
+        }
+    }
+}
+
+machine subtract_scaled_i64_slices_step(
+    current: @mutable [i64],
+    previous: @[i64],
+    count: u64,
+    index: u64,
+    quotient: i64
+) -> bool
+    requires count <= current.length
+    requires count <= previous.length
+    requires index <= count
+    terminates by count - index
+{
+    match index < count {
+        false -> true,
+        true -> {
+            let scaled_other: OptionalI64 = checked_mul_i64(previous[index], quotient);
+            match scaled_other.present {
+                false -> false,
+                true -> {
+                    let updated: OptionalI64 = checked_sub_i64(current[index], scaled_other.value);
+                    match updated.present {
+                        false -> false,
+                        true -> {
+                            current[index] = updated.value;
+                            subtract_scaled_i64_slices_step(current, previous, count, index + 1u64, quotient)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine row_reduce_with_slice_step(
+    current_form: @mutable LinearForm,
+    current_uses: @mutable [i64],
+    previous_form: @mutable LinearForm,
+    previous_uses: @mutable [i64],
+    pivot_atom: u64,
+    equation_count: u64,
+    remaining_steps: u64
+) -> bool
+    requires equation_count <= current_uses.length
+    requires equation_count <= previous_uses.length
+    terminates by remaining_steps
+{
+    let current_coeff: OptionalI64 = linear_form_get_coefficient(current_form, pivot_atom);
+    match current_coeff.present {
+        false -> true,
+        true ->
+            match remaining_steps == 0u64 {
+                true -> false,
+                false -> {
+                    let leading_coeff: OptionalI64 = linear_form_get_coefficient(previous_form, pivot_atom);
+                    match leading_coeff.present {
+                        false -> false,
+                        true -> {
+                            let current_abs: OptionalI64 = checked_abs_i64(current_coeff.value);
+                            let leading_abs: OptionalI64 = checked_abs_i64(leading_coeff.value);
+                            match current_abs.present && leading_abs.present {
+                                false -> false,
+                                true ->
+                                    match current_abs.value < leading_abs.value {
+                                        true -> {
+                                            let saved_current: LinearForm = linear_form_copy(current_form);
+                                            let saved_previous: LinearForm = linear_form_copy(previous_form);
+                                            linear_form_assign(current_form, @saved_previous);
+                                            linear_form_assign(previous_form, @saved_current);
+                                            swap_i64_slices_step(current_uses, previous_uses, equation_count, 0u64);
+                                            row_reduce_with_slice_step(
+                                                current_form,
+                                                current_uses,
+                                                previous_form,
+                                                previous_uses,
+                                                pivot_atom,
+                                                equation_count,
+                                                remaining_steps - 1u64
+                                            )
+                                        },
+                                        false -> {
+                                            let quotient: OptionalI64 = checked_div_i64(current_coeff.value, leading_coeff.value);
+                                            match quotient.present {
+                                                false -> false,
+                                                true -> {
+                                                    let negative_quotient: OptionalI64 = checked_neg_i64(quotient.value);
+                                                    match negative_quotient.present {
+                                                        false -> false,
+                                                        true -> {
+                                                            let reduced_form: LinearFormResult = linear_form_add_scaled(
+                                                                current_form,
+                                                                previous_form,
+                                                                negative_quotient.value
+                                                            );
+                                                            match reduced_form.succeeded {
+                                                                false -> false,
+                                                                true -> {
+                                                                    linear_form_assign(current_form, @reduced_form.form);
+                                                                    let uses_updated: bool = subtract_scaled_i64_slices_step(
+                                                                        current_uses,
+                                                                        @previous_uses[..],
+                                                                        equation_count,
+                                                                        0u64,
+                                                                        quotient.value
+                                                                    );
+                                                                    match uses_updated {
+                                                                        false -> false,
+                                                                        true ->
+                                                                            row_reduce_with_slice_step(
+                                                                                current_form,
+                                                                                current_uses,
+                                                                                previous_form,
+                                                                                previous_uses,
+                                                                                pivot_atom,
+                                                                                equation_count,
+                                                                                remaining_steps - 1u64
+                                                                            )
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine reduce_row_against_basis_slice_step(
+    working_form: @mutable LinearForm,
+    working_uses: @mutable [i64],
+    basis: @mutable [LinearBasisRow],
+    basis_uses: @mutable [i64],
+    basis_count: u64,
+    basis_index: u64,
+    row_offset: u64,
+    equation_count: u64
+) -> bool
+    requires basis_count <= basis.length
+    requires basis_index <= basis_count
+    requires equation_count <= working_uses.length
+    requires row_offset <= basis_uses.length
+    terminates by basis_count - basis_index
+{
+    match basis_index < basis_count {
+        false -> true,
+        true ->
+            match equation_count <= basis_uses.length - row_offset {
+                false -> false,
+                true -> {
+                    let row_end: u64 = row_offset + equation_count;
+                    let basis_row: LinearBasisRow = basis[basis_index];
+                    mutable previous_form: LinearForm = basis_row.form;
+                    let reduced: bool = row_reduce_with_slice_step(
+                        working_form,
+                        working_uses,
+                        @mutable previous_form,
+                        @mutable basis_uses[row_offset..row_end],
+                        basis_row.pivot_atom,
+                        equation_count,
+                        MAX_EUCLIDEAN_STEPS
+                    );
+                    basis[basis_index] = LinearBasisRow {
+                        active: basis_row.active,
+                        pivot_atom: basis_row.pivot_atom,
+                        form: previous_form
+                    };
+                    match reduced {
+                        false -> false,
+                        true ->
+                            reduce_row_against_basis_slice_step(
+                                working_form,
+                                working_uses,
+                                basis,
+                                basis_uses,
+                                basis_count,
+                                basis_index + 1u64,
+                                row_end,
+                                equation_count
+                            )
+                    }
+                }
+            }
+    }
+}
+
+machine basis_build_slice_failed(
+) -> BasisBuildSliceResult
+    ensures !result.succeeded
+    ensures result.basis_count == 0u64
+{
+    BasisBuildSliceResult {
+        succeeded: false,
+        basis_count: 0u64,
+        has_contradiction: false,
+        contradiction_constant: 0i64
+    }
+}
+
+machine build_linear_basis_slice_step(
+    equation_forms: @[LinearForm],
+    equation_count: u64,
+    equation_index: u64,
+    basis: @mutable [LinearBasisRow],
+    basis_uses: @mutable [i64],
+    basis_count: u64,
+    basis_uses_offset: u64,
+    working_uses: @mutable [i64],
+    has_contradiction: bool,
+    contradiction_constant: i64,
+    contradiction_uses: @mutable [i64]
+) -> BasisBuildSliceResult
+    requires equation_count <= equation_forms.length
+    requires equation_count <= MAX_EQUATIONS
+    requires equation_count <= working_uses.length
+    requires equation_count <= contradiction_uses.length
+    requires equation_index <= equation_count
+    requires basis_count <= basis.length
+    requires basis_uses_offset <= basis_uses.length
+    ensures result.basis_count <= basis.length
+    terminates by equation_count - equation_index
+{
+    match equation_index < equation_count {
+        false ->
+            BasisBuildSliceResult {
+                succeeded: true,
+                basis_count: basis_count,
+                has_contradiction: has_contradiction,
+                contradiction_constant: contradiction_constant
+            },
+        true -> {
+            let input_form: LinearForm = equation_forms[equation_index];
+            match input_form.term_count <= MAX_FORM_TERMS {
+                false -> basis_build_slice_failed(),
+                true -> {
+                    mutable working_form: LinearForm = input_form;
+                    zero_i64_prefix_step(working_uses, equation_count, 0u64);
+                    working_uses[equation_index] = 1i64;
+                    let reduced: bool = reduce_row_against_basis_slice_step(
+                        @mutable working_form,
+                        working_uses,
+                        basis,
+                        basis_uses,
+                        basis_count,
+                        0u64,
+                        0u64,
+                        equation_count
+                    );
+                    match reduced {
+                        false -> basis_build_slice_failed(),
+                        true ->
+                            match working_form.term_count > 0u64 && working_form.term_count <= MAX_FORM_TERMS {
+                                true ->
+                                    match basis_count < basis.length && equation_count <= basis_uses.length - basis_uses_offset {
+                                        false -> basis_build_slice_failed(),
+                                        true -> {
+                                            let row_end: u64 = basis_uses_offset + equation_count;
+                                            basis[basis_count] = LinearBasisRow {
+                                                active: true,
+                                                pivot_atom: working_form.terms[0u64].atom_id,
+                                                form: working_form
+                                            };
+                                            copy_uses_step(@mutable basis_uses[basis_uses_offset..row_end], @working_uses[..], equation_count, 0u64);
+                                            build_linear_basis_slice_step(
+                                                equation_forms,
+                                                equation_count,
+                                                equation_index + 1u64,
+                                                basis,
+                                                basis_uses,
+                                                basis_count + 1u64,
+                                                row_end,
+                                                working_uses,
+                                                has_contradiction,
+                                                contradiction_constant,
+                                                contradiction_uses
+                                            )
+                                        }
+                                    },
+                                false ->
+                                    match !has_contradiction && working_form.constant != 0i64 {
+                                        true -> {
+                                            copy_uses_step(contradiction_uses, @working_uses[..], equation_count, 0u64);
+                                            build_linear_basis_slice_step(
+                                                equation_forms,
+                                                equation_count,
+                                                equation_index + 1u64,
+                                                basis,
+                                                basis_uses,
+                                                basis_count,
+                                                basis_uses_offset,
+                                                working_uses,
+                                                true,
+                                                working_form.constant,
+                                                contradiction_uses
+                                            )
+                                        },
+                                        false ->
+                                            build_linear_basis_slice_step(
+                                                equation_forms,
+                                                equation_count,
+                                                equation_index + 1u64,
+                                                basis,
+                                                basis_uses,
+                                                basis_count,
+                                                basis_uses_offset,
+                                                working_uses,
+                                                has_contradiction,
+                                                contradiction_constant,
+                                                contradiction_uses
+                                            )
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Flat row-major slice basis builder mirroring `linear.rs::build_basis` up to
+// `MAX_EQUATIONS` (256), dirty-scratch safe across `basis_uses`, `working_uses`,
+// and `contradiction_uses`.
+public machine build_linear_basis_slice(
+    equation_forms: @[LinearForm],
+    equation_count: u64,
+    basis: @mutable [LinearBasisRow],
+    basis_uses: @mutable [i64],
+    working_uses: @mutable [i64],
+    contradiction_uses: @mutable [i64]
+) -> BasisBuildSliceResult
+    requires equation_count <= equation_forms.length
+    ensures result.basis_count <= basis.length
+{
+    match equation_count <= MAX_EQUATIONS && equation_count <= working_uses.length && equation_count <= contradiction_uses.length {
+        false -> basis_build_slice_failed(),
+        true -> {
+            zero_i64_prefix_step(contradiction_uses, equation_count, 0u64);
+            build_linear_basis_slice_step(equation_forms, equation_count, 0u64, basis, basis_uses, 0u64, 0u64, working_uses, false, 0i64, contradiction_uses)
+        }
+    }
+}
+
+machine target_reduction_slice_failed(
+) -> TargetReductionSliceResult
+    ensures !result.solved
+    ensures result.used_equation_count == 0u64
+{
+    TargetReductionSliceResult { solved: false, residual: 0i64, used_equation_count: 0u64 }
+}
+
+machine divide_uses_exact_slice_step(
+    uses: @[i64],
+    coefficients: @mutable [i64],
+    equation_count: u64,
+    equation_index: u64,
+    divisor: i64,
+    nonzero_count: u64
+) -> OptionalU64
+    requires equation_count <= uses.length
+    requires equation_count <= coefficients.length
+    requires equation_index <= equation_count
+    requires nonzero_count <= equation_count
+    ensures result.value <= equation_count
+    terminates by equation_count - equation_index
+{
+    match equation_index < equation_count {
+        false -> some_u64(nonzero_count),
+        true -> {
+            let current_use: i64 = uses[equation_index];
+            let remainder: OptionalI64 = checked_rem_i64(current_use, divisor);
+            match remainder.present && remainder.value == 0i64 {
+                false -> none_u64(),
+                true -> {
+                    let exact_quotient: OptionalI64 = checked_div_i64(current_use, divisor);
+                    match exact_quotient.present {
+                        false -> none_u64(),
+                        true -> {
+                            coefficients[equation_index] = exact_quotient.value;
+                            let next_nonzero: u64 = match exact_quotient.value != 0i64 && nonzero_count < equation_count {
+                                true -> nonzero_count + 1u64,
+                                false -> nonzero_count
+                            };
+                            divide_uses_exact_slice_step(uses, coefficients, equation_count, equation_index + 1u64, divisor, next_nonzero)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine reduce_target_against_basis_slice_step(
+    basis: @[LinearBasisRow],
+    basis_uses: @[i64],
+    basis_count: u64,
+    basis_index: u64,
+    row_offset: u64,
+    equation_count: u64,
+    working_form: @mutable LinearForm,
+    working_uses: @mutable [i64],
+    target_scale: i64
+) -> OptionalI64
+    requires basis_count <= basis.length
+    requires basis_index <= basis_count
+    requires equation_count <= working_uses.length
+    requires row_offset <= basis_uses.length
+    terminates by basis_count - basis_index
+{
+    match basis_index < basis_count {
+        false -> some_i64(target_scale),
+        true ->
+            match equation_count <= basis_uses.length - row_offset {
+                false -> none_i64(),
+                true -> {
+                    let row_end: u64 = row_offset + equation_count;
+                    let basis_row: LinearBasisRow = basis[basis_index];
+                    let pivot_atom: u64 = basis_row.pivot_atom;
+                    let current_coeff: OptionalI64 = linear_form_get_coefficient(working_form, pivot_atom);
+                    match current_coeff.present {
+                        false ->
+                            reduce_target_against_basis_slice_step(
+                                basis,
+                                basis_uses,
+                                basis_count,
+                                basis_index + 1u64,
+                                row_end,
+                                equation_count,
+                                working_form,
+                                working_uses,
+                                target_scale
+                            ),
+                        true -> {
+                            let leading_coeff: OptionalI64 = linear_form_get_coefficient(@basis_row.form, pivot_atom);
+                            match leading_coeff.present {
+                                false -> none_i64(),
+                                true -> {
+                                    let leading_abs: OptionalI64 = checked_abs_i64(leading_coeff.value);
+                                    let current_abs: OptionalI64 = checked_abs_i64(current_coeff.value);
+                                    match leading_abs.present && current_abs.present {
+                                        false -> none_i64(),
+                                        true -> {
+                                            let greatest_common_divisor: i64 = gcd_nonnegative_i64(leading_abs.value, current_abs.value);
+                                            match greatest_common_divisor <= 0i64 {
+                                                true -> none_i64(),
+                                                false -> {
+                                                    let scale_factor: OptionalI64 = checked_div_i64(leading_coeff.value, greatest_common_divisor);
+                                                    let subtract_factor: OptionalI64 = checked_div_i64(current_coeff.value, greatest_common_divisor);
+                                                    match scale_factor.present && subtract_factor.present {
+                                                        false -> none_i64(),
+                                                        true -> {
+                                                            let negative_subtract: OptionalI64 = checked_neg_i64(subtract_factor.value);
+                                                            let scaled_form: LinearFormResult = linear_form_scale(working_form, scale_factor.value);
+                                                            match negative_subtract.present && scaled_form.succeeded {
+                                                                false -> none_i64(),
+                                                                true -> {
+                                                                    let reduced_form: LinearFormResult = linear_form_add_scaled(
+                                                                        @scaled_form.form,
+                                                                        @basis_row.form,
+                                                                        negative_subtract.value
+                                                                    );
+                                                                    let next_scale: OptionalI64 = checked_mul_i64(target_scale, scale_factor.value);
+                                                                    match reduced_form.succeeded && next_scale.present {
+                                                                        false -> none_i64(),
+                                                                        true -> {
+                                                                            linear_form_assign(working_form, @reduced_form.form);
+                                                                            let uses_ok: bool = scale_and_subtract_uses_step(
+                                                                                working_uses,
+                                                                                @basis_uses[row_offset..row_end],
+                                                                                equation_count,
+                                                                                0u64,
+                                                                                scale_factor.value,
+                                                                                subtract_factor.value
+                                                                            );
+                                                                            match uses_ok {
+                                                                                false -> none_i64(),
+                                                                                true ->
+                                                                                    reduce_target_against_basis_slice_step(
+                                                                                        basis,
+                                                                                        basis_uses,
+                                                                                        basis_count,
+                                                                                        basis_index + 1u64,
+                                                                                        row_end,
+                                                                                        equation_count,
+                                                                                        working_form,
+                                                                                        working_uses,
+                                                                                        next_scale.value
+                                                                                    )
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+// Mirrors `CachedLinearSystem::reduce_target` over a flat row-major basis slice
+// (`equation_count <= MAX_EQUATIONS`), writing exact coefficients into
+// `exact_coefficients[0..equation_count]`. Dirty-scratch safe.
+public machine reduce_linear_target_slice(
+    basis: @[LinearBasisRow],
+    basis_uses: @[i64],
+    basis_count: u64,
+    equation_count: u64,
+    target_form: @LinearForm,
+    working_uses: @mutable [i64],
+    exact_coefficients: @mutable [i64]
+) -> TargetReductionSliceResult
+    requires basis_count <= basis.length
+{
+    match equation_count <= MAX_EQUATIONS && equation_count <= working_uses.length && equation_count <= exact_coefficients.length && target_form.term_count <= MAX_FORM_TERMS {
+        false -> target_reduction_slice_failed(),
+        true -> {
+            mutable working_form: LinearForm = linear_form_copy(target_form);
+            zero_i64_prefix_step(working_uses, equation_count, 0u64);
+            zero_i64_prefix_step(exact_coefficients, equation_count, 0u64);
+            let final_scale: OptionalI64 = reduce_target_against_basis_slice_step(
+                basis,
+                basis_uses,
+                basis_count,
+                0u64,
+                0u64,
+                equation_count,
+                @mutable working_form,
+                working_uses,
+                1i64
+            );
+            match final_scale.present && final_scale.value != 0i64 && working_form.term_count == 0u64 {
+                false -> target_reduction_slice_failed(),
+                true -> {
+                    let const_remainder: OptionalI64 = checked_rem_i64(working_form.constant, final_scale.value);
+                    let const_quotient: OptionalI64 = checked_div_i64(working_form.constant, final_scale.value);
+                    let negative_scale: OptionalI64 = checked_neg_i64(final_scale.value);
+                    match const_remainder.present && const_remainder.value == 0i64 && const_quotient.present && negative_scale.present {
+                        false -> target_reduction_slice_failed(),
+                        true -> {
+                            let used_count: OptionalU64 = divide_uses_exact_slice_step(
+                                @working_uses[..],
+                                exact_coefficients,
+                                equation_count,
+                                0u64,
+                                negative_scale.value,
+                                0u64
+                            );
+                            match used_count.present {
+                                false -> target_reduction_slice_failed(),
+                                true -> TargetReductionSliceResult {
+                                        solved: true,
+                                        residual: const_quotient.value,
+                                        used_equation_count: used_count.value
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine solve_linear_constant_slice(
+    basis: @[LinearBasisRow],
+    basis_uses: @[i64],
+    basis_count: u64,
+    equation_count: u64,
+    subject_form: @LinearForm,
+    working_uses: @mutable [i64],
+    exact_coefficients: @mutable [i64]
+) -> OptionalI64
+    requires basis_count <= basis.length
+{
+    match subject_form.term_count <= MAX_FORM_TERMS {
+        false -> none_i64(),
+        true ->
+            match subject_form.term_count == 0u64 {
+                true -> some_i64(subject_form.constant),
+                false -> {
+                    let reduction: TargetReductionSliceResult = reduce_linear_target_slice(
+                        basis,
+                        basis_uses,
+                        basis_count,
+                        equation_count,
+                        subject_form,
+                        working_uses,
+                        exact_coefficients
+                    );
+                    match reduction.solved {
+                        true -> some_i64(reduction.residual),
+                        false -> none_i64()
+                    }
+                }
+            }
+    }
+}
+
+public machine solve_linear_equality_from_basis_slice(
+    basis: @[LinearBasisRow],
+    basis_uses: @[i64],
+    basis_count: u64,
+    equation_count: u64,
+    left_form: @LinearForm,
+    right_form: @LinearForm,
+    working_uses: @mutable [i64],
+    exact_coefficients: @mutable [i64]
+) -> TargetReductionSliceResult
+    requires basis_count <= basis.length
+{
+    let target: LinearFormResult = linear_form_subtract(left_form, right_form);
+    match target.succeeded && !linear_form_is_zero(@target.form) {
+        false -> target_reduction_slice_failed(),
+        true -> {
+            let reduction: TargetReductionSliceResult = reduce_linear_target_slice(
+                basis,
+                basis_uses,
+                basis_count,
+                equation_count,
+                @target.form,
+                working_uses,
+                exact_coefficients
+            );
+            match reduction.solved && reduction.residual == 0i64 && reduction.used_equation_count >= 1u64 && reduction.used_equation_count <= MAX_CHAIN_EQUATIONS {
+                true -> reduction,
+                false -> target_reduction_slice_failed()
+            }
+        }
+    }
+}
+
+public machine solve_linear_order_from_basis_slice(
+    basis: @[LinearBasisRow],
+    basis_uses: @[i64],
+    basis_count: u64,
+    equation_count: u64,
+    left_form: @LinearForm,
+    right_form: @LinearForm,
+    strict_order: bool,
+    working_uses: @mutable [i64],
+    exact_coefficients: @mutable [i64]
+) -> TargetReductionSliceResult
+    requires basis_count <= basis.length
+{
+    let target: LinearFormResult = linear_form_subtract(left_form, right_form);
+    match target.succeeded {
+        false -> target_reduction_slice_failed(),
+        true -> {
+            let reduction: TargetReductionSliceResult = reduce_linear_target_slice(
+                basis,
+                basis_uses,
+                basis_count,
+                equation_count,
+                @target.form,
+                working_uses,
+                exact_coefficients
+            );
+            let residual_ok: bool = match strict_order {
+                true -> reduction.residual < 0i64,
+                false -> reduction.residual <= 0i64
+            };
+            match reduction.solved && residual_ok && reduction.used_equation_count >= 1u64 && reduction.used_equation_count <= MAX_CHAIN_EQUATIONS {
+                true -> reduction,
+                false -> target_reduction_slice_failed()
+            }
+        }
+    }
+}
+
+public machine check_linear_equality_contradiction_slice(
+    basis: @[LinearBasisRow],
+    basis_uses: @[i64],
+    basis_count: u64,
+    equation_count: u64,
+    left_form: @LinearForm,
+    right_form: @LinearForm,
+    working_uses: @mutable [i64],
+    exact_coefficients: @mutable [i64]
+) -> bool
+    requires basis_count <= basis.length
+{
+    let target: LinearFormResult = linear_form_subtract(left_form, right_form);
+    match target.succeeded {
+        false -> false,
+        true ->
+            match target.form.term_count == 0u64 {
+                true -> target.form.constant != 0i64,
+                false -> {
+                    let reduction: TargetReductionSliceResult = reduce_linear_target_slice(
+                        basis,
+                        basis_uses,
+                        basis_count,
+                        equation_count,
+                        @target.form,
+                        working_uses,
+                        exact_coefficients
+                    );
                     reduction.solved && reduction.residual != 0i64
                 }
             }
@@ -4761,6 +5590,11 @@ machine enqueue_deps_step(
     }
 }
 
+data ReachabilityOutcome [copy] {
+    reaches_subject: bool;
+    overflowed: bool;
+}
+
 machine reaches_subject_worklist_step(
     definitions: @[ValueEqualityDef],
     kept_def_indices: @[u64],
@@ -4771,17 +5605,17 @@ machine reaches_subject_worklist_step(
     seen: @mutable [u64],
     seen_count: u64,
     remaining_steps: u64
-) -> bool
+) -> ReachabilityOutcome
     requires kept_count <= kept_def_indices.length
     requires worklist_count <= worklist.length
     requires seen_count <= seen.length
     terminates by remaining_steps
 {
     match worklist_count == 0u64 {
-        true -> false,
+        true -> ReachabilityOutcome { reaches_subject: false, overflowed: false },
         false ->
             match remaining_steps == 0u64 {
-                true -> true,
+                true -> ReachabilityOutcome { reaches_subject: false, overflowed: true },
                 false -> {
                     let top_index: u64 = worklist_count - 1u64;
                     let current_subject: u64 = worklist[top_index];
@@ -4802,7 +5636,7 @@ machine reaches_subject_worklist_step(
                         true -> {
                             let kept_def: ValueEqualityDef = definitions[def_index];
                             match kept_def.dep_count <= MAX_VALUE_DEPS {
-                                false -> true,
+                                false -> ReachabilityOutcome { reaches_subject: false, overflowed: true },
                                 true -> {
                                     let enqueued: EnqueueDepsResult = enqueue_deps_step(
                                         @kept_def.deps[..],
@@ -4814,20 +5648,24 @@ machine reaches_subject_worklist_step(
                                         seen,
                                         seen_count
                                     );
-                                    match enqueued.reaches_subject || enqueued.overflowed {
-                                        true -> true,
+                                    match enqueued.overflowed {
+                                        true -> ReachabilityOutcome { reaches_subject: false, overflowed: true },
                                         false ->
-                                            reaches_subject_worklist_step(
-                                                definitions,
-                                                kept_def_indices,
-                                                kept_count,
-                                                forbidden_subject,
-                                                worklist,
-                                                enqueued.next_worklist_count,
-                                                seen,
-                                                enqueued.next_seen_count,
-                                                remaining_steps - 1u64
-                                            )
+                                            match enqueued.reaches_subject {
+                                                true -> ReachabilityOutcome { reaches_subject: true, overflowed: false },
+                                                false ->
+                                                    reaches_subject_worklist_step(
+                                                        definitions,
+                                                        kept_def_indices,
+                                                        kept_count,
+                                                        forbidden_subject,
+                                                        worklist,
+                                                        enqueued.next_worklist_count,
+                                                        seen,
+                                                        enqueued.next_seen_count,
+                                                        remaining_steps - 1u64
+                                                    )
+                                            }
                                     }
                                 }
                             }
@@ -4838,89 +5676,223 @@ machine reaches_subject_worklist_step(
     }
 }
 
-machine filter_acyclic_step(
+machine filter_acyclic_slice_step(
     definitions: @[ValueEqualityDef],
     definition_count: u64,
     definition_index: u64,
     linear_only: bool,
+    fail_on_overflow: bool,
     kept_def_indices: @mutable [u64],
     kept_fact_indices: @mutable [u64],
+    worklist: @mutable [u64],
+    seen: @mutable [u64],
     kept_count: u64
-) -> u64
+) -> AcyclicFilterResult
     requires definition_count <= definitions.length
     requires definition_index <= definition_count
     requires kept_count <= kept_fact_indices.length
     requires kept_count <= kept_def_indices.length
-    ensures result <= kept_fact_indices.length
+    ensures result.kept_count <= kept_fact_indices.length
     terminates by definition_count - definition_index
 {
     match definition_index < definition_count {
-        false -> kept_count,
+        false -> AcyclicFilterResult { succeeded: true, kept_count: kept_count },
         true -> {
             let candidate: ValueEqualityDef = definitions[definition_index];
             let already_defined: bool = find_kept_subject_step(definitions, @kept_def_indices[..], kept_count, candidate.subject_id, 0u64) != INVALID_INDEX;
             let eligible: bool = candidate.is_integer_subject && !candidate.is_self_equal && !already_defined && candidate.dep_count <= MAX_VALUE_DEPS
                 && !(linear_only && candidate.is_value_subject && !candidate.is_linear_rhs);
-            match eligible && kept_count < kept_fact_indices.length && kept_count < kept_def_indices.length {
+            match eligible {
                 false ->
-                    filter_acyclic_step(definitions, definition_count, definition_index + 1u64, linear_only, kept_def_indices, kept_fact_indices, kept_count),
-                true -> {
-                    mutable worklist: [u64; 64];
-                    mutable seen: [u64; 64];
-                    let seeded: EnqueueDepsResult = enqueue_deps_step(
-                        @candidate.deps[..],
-                        candidate.dep_count,
-                        0u64,
-                        candidate.subject_id,
-                        @mutable worklist[..],
-                        0u64,
-                        @mutable seen[..],
-                        0u64
-                    );
-                    let cyclic: bool = match seeded.reaches_subject || seeded.overflowed {
-                        true -> true,
+                    filter_acyclic_slice_step(
+                        definitions,
+                        definition_count,
+                        definition_index + 1u64,
+                        linear_only,
+                        fail_on_overflow,
+                        kept_def_indices,
+                        kept_fact_indices,
+                        worklist,
+                        seen,
+                        kept_count
+                    ),
+                true ->
+                    match kept_count < kept_fact_indices.length && kept_count < kept_def_indices.length {
                         false ->
-                            reaches_subject_worklist_step(
-                                definitions,
-                                @kept_def_indices[..],
-                                kept_count,
-                                candidate.subject_id,
-                                @mutable worklist[..],
-                                seeded.next_worklist_count,
-                                @mutable seen[..],
-                                seeded.next_seen_count,
-                                MAX_VALUE_WORKLIST
-                            )
-                    };
-                    match cyclic {
+                            match fail_on_overflow {
+                                true -> AcyclicFilterResult { succeeded: false, kept_count: 0u64 },
+                                false ->
+                                    filter_acyclic_slice_step(
+                                        definitions,
+                                        definition_count,
+                                        definition_index + 1u64,
+                                        linear_only,
+                                        fail_on_overflow,
+                                        kept_def_indices,
+                                        kept_fact_indices,
+                                        worklist,
+                                        seen,
+                                        kept_count
+                                    )
+                            },
                         true ->
-                            filter_acyclic_step(
-                                definitions,
-                                definition_count,
-                                definition_index + 1u64,
-                                linear_only,
-                                kept_def_indices,
-                                kept_fact_indices,
-                                kept_count
-                            ),
-                        false -> {
-                            kept_def_indices[kept_count] = definition_index;
-                            kept_fact_indices[kept_count] = candidate.fact_index;
-                            filter_acyclic_step(
-                                definitions,
-                                definition_count,
-                                definition_index + 1u64,
-                                linear_only,
-                                kept_def_indices,
-                                kept_fact_indices,
-                                kept_count + 1u64
-                            )
-                        }
+                            match candidate.dep_count == 0u64 {
+                                true -> {
+                                    kept_def_indices[kept_count] = definition_index;
+                                    kept_fact_indices[kept_count] = candidate.fact_index;
+                                    filter_acyclic_slice_step(
+                                        definitions,
+                                        definition_count,
+                                        definition_index + 1u64,
+                                        linear_only,
+                                        fail_on_overflow,
+                                        kept_def_indices,
+                                        kept_fact_indices,
+                                        worklist,
+                                        seen,
+                                        kept_count + 1u64
+                                    )
+                                },
+                                false ->
+                                    match kept_count == 0u64 {
+                                        true ->
+                                            match u64_array64_contains_step(@candidate.deps[..], candidate.dep_count, candidate.subject_id, 0u64) {
+                                                true ->
+                                                    filter_acyclic_slice_step(
+                                                        definitions,
+                                                        definition_count,
+                                                        definition_index + 1u64,
+                                                        linear_only,
+                                                        fail_on_overflow,
+                                                        kept_def_indices,
+                                                        kept_fact_indices,
+                                                        worklist,
+                                                        seen,
+                                                        kept_count
+                                                    ),
+                                                false -> {
+                                                    kept_def_indices[kept_count] = definition_index;
+                                                    kept_fact_indices[kept_count] = candidate.fact_index;
+                                                    filter_acyclic_slice_step(
+                                                        definitions,
+                                                        definition_count,
+                                                        definition_index + 1u64,
+                                                        linear_only,
+                                                        fail_on_overflow,
+                                                        kept_def_indices,
+                                                        kept_fact_indices,
+                                                        worklist,
+                                                        seen,
+                                                        kept_count + 1u64
+                                                    )
+                                                }
+                                            },
+                                        false -> {
+                                            let seeded: EnqueueDepsResult = enqueue_deps_step(
+                                                @candidate.deps[..],
+                                                candidate.dep_count,
+                                                0u64,
+                                                candidate.subject_id,
+                                                worklist,
+                                                0u64,
+                                                seen,
+                                                0u64
+                                            );
+                                            let reach: ReachabilityOutcome = match seeded.overflowed {
+                                                true -> ReachabilityOutcome { reaches_subject: false, overflowed: true },
+                                                false ->
+                                                    match seeded.reaches_subject {
+                                                        true -> ReachabilityOutcome { reaches_subject: true, overflowed: false },
+                                                        false ->
+                                                            reaches_subject_worklist_step(
+                                                                definitions,
+                                                                @kept_def_indices[..],
+                                                                kept_count,
+                                                                candidate.subject_id,
+                                                                worklist,
+                                                                seeded.next_worklist_count,
+                                                                seen,
+                                                                seeded.next_seen_count,
+                                                                seen.length
+                                                            )
+                                                    }
+                                            };
+                                            match reach.overflowed {
+                                                true ->
+                                                    match fail_on_overflow {
+                                                        true -> AcyclicFilterResult { succeeded: false, kept_count: 0u64 },
+                                                        false ->
+                                                            filter_acyclic_slice_step(
+                                                                definitions,
+                                                                definition_count,
+                                                                definition_index + 1u64,
+                                                                linear_only,
+                                                                fail_on_overflow,
+                                                                kept_def_indices,
+                                                                kept_fact_indices,
+                                                                worklist,
+                                                                seen,
+                                                                kept_count
+                                                            )
+                                                    },
+                                                false ->
+                                                    match reach.reaches_subject {
+                                                        true ->
+                                                            filter_acyclic_slice_step(
+                                                                definitions,
+                                                                definition_count,
+                                                                definition_index + 1u64,
+                                                                linear_only,
+                                                                fail_on_overflow,
+                                                                kept_def_indices,
+                                                                kept_fact_indices,
+                                                                worklist,
+                                                                seen,
+                                                                kept_count
+                                                            ),
+                                                        false -> {
+                                                            kept_def_indices[kept_count] = definition_index;
+                                                            kept_fact_indices[kept_count] = candidate.fact_index;
+                                                            filter_acyclic_slice_step(
+                                                                definitions,
+                                                                definition_count,
+                                                                definition_index + 1u64,
+                                                                linear_only,
+                                                                fail_on_overflow,
+                                                                kept_def_indices,
+                                                                kept_fact_indices,
+                                                                worklist,
+                                                                seen,
+                                                                kept_count + 1u64
+                                                            )
+                                                        }
+                                                    }
+                                            }
+                                        }
+                                    }
+                            }
                     }
-                }
             }
         }
     }
+}
+
+// Unbounded slice entry mirroring `Prover::acyclic_value_equalities`: lifts the
+// 64-entry fixed `kept_def_indices`, `worklist`, and `seen` ceilings and fails
+// closed (`succeeded == false`) on scratch or output buffer overflow.
+public machine filter_acyclic_value_equalities_slice(
+    definitions: @[ValueEqualityDef],
+    definition_count: u64,
+    linear_only: bool,
+    kept_def_indices: @mutable [u64],
+    worklist: @mutable [u64],
+    seen: @mutable [u64],
+    kept_fact_indices: @mutable [u64]
+) -> AcyclicFilterResult
+    requires definition_count <= definitions.length
+    ensures result.kept_count <= kept_fact_indices.length
+{
+    filter_acyclic_slice_step(definitions, definition_count, 0u64, linear_only, true, kept_def_indices, kept_fact_indices, worklist, seen, 0u64)
 }
 
 // Mirrors `Prover::acyclic_value_equalities` (`linear.rs` lines 1748-1805):
@@ -4936,5 +5908,19 @@ public machine filter_acyclic_value_equalities(
     ensures result <= kept_fact_indices.length
 {
     mutable kept_def_indices: [u64; 64];
-    filter_acyclic_step(definitions, definition_count, 0u64, linear_only, @mutable kept_def_indices[..], kept_fact_indices, 0u64)
+    mutable worklist: [u64; 64];
+    mutable seen: [u64; 64];
+    let filtered: AcyclicFilterResult = filter_acyclic_slice_step(
+        definitions,
+        definition_count,
+        0u64,
+        linear_only,
+        false,
+        @mutable kept_def_indices[..],
+        kept_fact_indices,
+        @mutable worklist[..],
+        @mutable seen[..],
+        0u64
+    );
+    filtered.kept_count
 }

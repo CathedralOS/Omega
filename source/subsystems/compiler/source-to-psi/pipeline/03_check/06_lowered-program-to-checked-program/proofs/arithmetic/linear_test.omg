@@ -968,3 +968,404 @@ public machine test_capacity_bounds_and_acyclic_value_equality_refusals()
     assert_condition(kept_linear_count == 2u64);
     assert_condition(kept_linear[0u64] == 10u64 && kept_linear[1u64] == 11u64);
 }
+
+machine fill_i64_dirty(
+    buf: @mutable [i64],
+    val: i64,
+    idx: u64
+)
+    requires idx <= buf.length
+    terminates by buf.length - idx
+{
+    match idx < buf.length {
+        false -> {},
+        true -> {
+            buf[idx] = val;
+            fill_i64_dirty(buf, val, idx + 1u64)
+        }
+    }
+}
+
+machine fill_u64_dirty(
+    buf: @mutable [u64],
+    val: u64,
+    idx: u64
+)
+    requires idx <= buf.length
+    terminates by buf.length - idx
+{
+    match idx < buf.length {
+        false -> {},
+        true -> {
+            buf[idx] = val;
+            fill_u64_dirty(buf, val, idx + 1u64)
+        }
+    }
+}
+
+machine build_deep_add_chain(
+    nodes: @mutable [|linear_prover|::LinearExprNode],
+    one_index: u64,
+    depth: u64,
+    idx: u64,
+    is_scalar: bool
+)
+    requires depth <= nodes.length
+    requires 2u64 <= depth
+    requires idx >= 2u64 && idx <= depth
+    terminates by depth - idx
+{
+    match idx < depth {
+        false -> {},
+        true -> {
+            let carrier: u8 = match is_scalar {
+                true -> |linear_prover|::CARRIER_SIGNED_COMPUTATIONAL,
+                false -> |linear_prover|::CARRIER_MATHEMATICAL
+            };
+            nodes[idx] = make_binary_node(|linear_prover|::LINEAR_EXPR_ADD, carrier, idx - 1u64, one_index, is_scalar);
+            build_deep_add_chain(nodes, one_index, depth, idx + 1u64, is_scalar)
+        }
+    }
+}
+
+machine build_chain_equations(
+    equations: @mutable [|linear_prover|::LinearForm],
+    count: u64,
+    idx: u64
+)
+    requires count <= equations.length
+    requires count >= 1u64
+    requires idx >= 1u64 && idx <= count
+    terminates by count - idx
+    crashes? Trap
+{
+    match idx < count {
+        false -> {},
+        true -> {
+            let cur_atom: |linear_prover|::LinearForm = |linear_prover|::linear_form_atom(idx);
+            let prev_atom: |linear_prover|::LinearForm = |linear_prover|::linear_form_atom(idx - 1u64);
+            let diff: |linear_prover|::LinearFormResult = |linear_prover|::linear_form_subtract(@cur_atom, @prev_atom);
+            assert_condition(diff.succeeded);
+            let one_form: |linear_prover|::LinearForm = |linear_prover|::linear_form_constant(1i64);
+            let eq_form: |linear_prover|::LinearFormResult = |linear_prover|::linear_form_subtract(@diff.form, @one_form);
+            assert_condition(eq_form.succeeded);
+            equations[idx] = eq_form.form;
+            build_chain_equations(equations, count, idx + 1u64)
+        }
+    }
+}
+
+machine build_acyclic_chain_defs(
+    defs: @mutable [|linear_prover|::ValueEqualityDef],
+    chain_len: u64,
+    idx: u64
+)
+    requires chain_len <= defs.length
+    requires chain_len <= 1000u64
+    requires idx <= chain_len
+    terminates by chain_len - idx
+{
+    match idx < chain_len {
+        false -> {},
+        true -> {
+            defs[idx].fact_index = 100u64 + idx;
+            defs[idx].subject_id = idx;
+            defs[idx].is_value_subject = true;
+            defs[idx].is_integer_subject = true;
+            defs[idx].is_linear_rhs = true;
+            defs[idx].is_self_equal = false;
+            defs[idx].dep_count = 1u64;
+            defs[idx].deps[0u64] = idx + 1u64;
+            build_acyclic_chain_defs(defs, chain_len, idx + 1u64)
+        }
+    }
+}
+
+public machine test_unbounded_linear_slices_and_pivot_swap()
+    satisfies LinearArithmeticTests::run
+    crashes? Trap
+{
+    // 1. Regression for Euclidean odd-swap pivot_atom preservation (both legacy and slice):
+    // eq0: 2*x - 4 = 0, eq1: x - 2 = 0 -> single swap must preserve basis[0].pivot_atom == 0.
+    let atom_x: |linear_prover|::LinearForm = |linear_prover|::linear_form_atom(0u64);
+    let two_x: |linear_prover|::LinearFormResult = |linear_prover|::linear_form_scale(@atom_x, 2i64);
+    assert_condition(two_x.succeeded);
+    let const_four: |linear_prover|::LinearForm = |linear_prover|::linear_form_constant(4i64);
+    let const_two: |linear_prover|::LinearForm = |linear_prover|::linear_form_constant(2i64);
+    let eq_two_x: |linear_prover|::LinearFormResult = |linear_prover|::linear_form_subtract(@two_x.form, @const_four);
+    let eq_one_x: |linear_prover|::LinearFormResult = |linear_prover|::linear_form_subtract(@atom_x, @const_two);
+    assert_condition(eq_two_x.succeeded && eq_one_x.succeeded);
+
+    mutable swap_eqs: [|linear_prover|::LinearForm; 2];
+    swap_eqs[0u64] = eq_two_x.form;
+    swap_eqs[1u64] = eq_one_x.form;
+
+    mutable legacy_swap_basis: [|linear_prover|::LinearRow; 2];
+    let legacy_built: |linear_prover|::BasisBuildResult = |linear_prover|::build_linear_basis(@swap_eqs[..], 2u64, @mutable legacy_swap_basis[..]);
+    assert_condition(legacy_built.succeeded && legacy_built.basis_count == 1u64 && !legacy_built.has_contradiction);
+    assert_condition(legacy_swap_basis[0u64].pivot_atom == 0u64);
+    let legacy_x_val: |linear_prover|::OptionalI64 = |linear_prover|::solve_linear_constant(@legacy_swap_basis[..], legacy_built.basis_count, 2u64, @atom_x);
+    assert_condition(legacy_x_val.present && legacy_x_val.value == 2i64);
+
+    // 2. Expression normalization beyond the legacy 32-frame depth ceiling.
+    mutable deep_nodes: [|linear_prover|::LinearExprNode; 42];
+    deep_nodes[0u64] = make_literal_node(1i64, false);
+    deep_nodes[1u64] = make_atom_node(77u64, |linear_prover|::CARRIER_MATHEMATICAL, 64u64, false);
+    build_deep_add_chain(@mutable deep_nodes[..], 0u64, 42u64, 2u64, false);
+
+    mutable atoms_legacy: [|linear_prover|::AtomDescriptor; 4];
+    let legacy_deep: |linear_prover|::ExprNormalizeResult = |linear_prover|::linear_form_from_expr(
+        @deep_nodes[..],
+        42u64,
+        41u64,
+        @mutable atoms_legacy[..],
+        0u64
+    );
+    assert_condition(!legacy_deep.succeeded);
+
+    mutable atoms_slice: [|linear_prover|::AtomDescriptor; 4];
+    mutable deep_frames: [|linear_prover|::ExprWorkFrame; 64];
+    let slice_deep: |linear_prover|::ExprNormalizeResult = |linear_prover|::linear_form_from_expr_slice(
+        @deep_nodes[..],
+        42u64,
+        41u64,
+        @mutable atoms_slice[..],
+        0u64,
+        @mutable deep_frames[..],
+        512u64
+    );
+    assert_condition(slice_deep.succeeded && slice_deep.next_atom_count == 1u64);
+    assert_condition(slice_deep.form.term_count == 1u64 && slice_deep.form.constant == 40i64);
+
+    let existing_deep: |linear_prover|::LinearFormResult = |linear_prover|::linear_form_from_existing_expr_slice(
+        @deep_nodes[..],
+        42u64,
+        41u64,
+        @atoms_slice[..],
+        slice_deep.next_atom_count,
+        @mutable deep_frames[..],
+        512u64
+    );
+    assert_condition(existing_deep.succeeded && existing_deep.form.term_count == 1u64 && existing_deep.form.constant == 40i64);
+
+    // Fail-closed twins for undersized frame slice and zero step budget.
+    let empty_frames_fail: |linear_prover|::ExprNormalizeResult = |linear_prover|::linear_form_from_expr_slice(
+        @deep_nodes[..],
+        42u64,
+        41u64,
+        @mutable atoms_slice[..],
+        0u64,
+        @mutable deep_frames[0u64..0u64],
+        512u64
+    );
+    assert_condition(!empty_frames_fail.succeeded);
+    let zero_steps_fail: |linear_prover|::LinearFormResult = |linear_prover|::linear_form_from_existing_expr_slice(
+        @deep_nodes[..],
+        42u64,
+        41u64,
+        @atoms_slice[..],
+        slice_deep.next_atom_count,
+        @mutable deep_frames[..],
+        0u64
+    );
+    assert_condition(!zero_steps_fail.succeeded);
+
+    mutable deep_scalar_nodes: [|linear_prover|::LinearExprNode; 42];
+    deep_scalar_nodes[0u64] = make_literal_node(1i64, true);
+    deep_scalar_nodes[1u64] = make_atom_node(88u64, |linear_prover|::CARRIER_SIGNED_COMPUTATIONAL, 64u64, true);
+    build_deep_add_chain(@mutable deep_scalar_nodes[..], 0u64, 42u64, 2u64, true);
+    mutable scalar_atoms: [|linear_prover|::AtomDescriptor; 8];
+    assert_condition(!|linear_prover|::is_linear_scalar_expr(@deep_scalar_nodes[..], 42u64, 41u64));
+    assert_condition(|linear_prover|::is_linear_scalar_expr_slice(
+        @deep_scalar_nodes[..],
+        42u64,
+        41u64,
+        @mutable scalar_atoms[..],
+        @mutable deep_frames[..],
+        512u64
+    ));
+    assert_condition(!|linear_prover|::is_linear_scalar_expr_slice(
+        @deep_scalar_nodes[..],
+        42u64,
+        41u64,
+        @mutable scalar_atoms[..],
+        @mutable deep_frames[0u64..16u64],
+        512u64
+    ));
+
+    // 3. Flat row-major basis & reduction beyond legacy MAX_BASIS_EQUATIONS = 32 (40 equations):
+    // a_0 = 10, a_k = a_{k-1} + 1 for k = 1..39 => a_39 = 49.
+    mutable chain_eqs: [|linear_prover|::LinearForm; 40];
+    let const_ten: |linear_prover|::LinearForm = |linear_prover|::linear_form_constant(10i64);
+    let eq0_res: |linear_prover|::LinearFormResult = |linear_prover|::linear_form_subtract(@atom_x, @const_ten);
+    assert_condition(eq0_res.succeeded);
+    chain_eqs[0u64] = eq0_res.form;
+    build_chain_equations(@mutable chain_eqs[..], 40u64, 1u64);
+
+    mutable flat_basis: [|linear_prover|::LinearBasisRow; 40];
+    mutable flat_basis_uses: [i64; 1600];
+    mutable flat_working_uses: [i64; 40];
+    mutable flat_contradiction_uses: [i64; 40];
+    mutable flat_exact_coeffs: [i64; 40];
+    // Pre-dirty all scratch slices to verify dirty-scratch safety.
+    fill_i64_dirty(@mutable flat_basis_uses[..], 99i64, 0u64);
+    fill_i64_dirty(@mutable flat_working_uses[..], 99i64, 0u64);
+    fill_i64_dirty(@mutable flat_contradiction_uses[..], 99i64, 0u64);
+    fill_i64_dirty(@mutable flat_exact_coeffs[..], 99i64, 0u64);
+
+    let flat_built: |linear_prover|::BasisBuildSliceResult = |linear_prover|::build_linear_basis_slice(
+        @chain_eqs[..],
+        40u64,
+        @mutable flat_basis[..],
+        @mutable flat_basis_uses[..],
+        @mutable flat_working_uses[..],
+        @mutable flat_contradiction_uses[..]
+    );
+    assert_condition(flat_built.succeeded && flat_built.basis_count == 40u64 && !flat_built.has_contradiction);
+
+    let atom_39: |linear_prover|::LinearForm = |linear_prover|::linear_form_atom(39u64);
+    let atom_38: |linear_prover|::LinearForm = |linear_prover|::linear_form_atom(38u64);
+    let val_39: |linear_prover|::OptionalI64 = |linear_prover|::solve_linear_constant_slice(
+        @flat_basis[..],
+        @flat_basis_uses[..],
+        flat_built.basis_count,
+        40u64,
+        @atom_39,
+        @mutable flat_working_uses[..],
+        @mutable flat_exact_coeffs[..]
+    );
+    assert_condition(val_39.present && val_39.value == 49i64);
+
+    // Proving a_39 == 49 needs all 40 equations -> exceeds real Rust MAX_CHAIN_EQUATIONS = 32 -> must fail closed!
+    let const_49: |linear_prover|::LinearForm = |linear_prover|::linear_form_constant(49i64);
+    let over_chain_eq: |linear_prover|::TargetReductionSliceResult = |linear_prover|::solve_linear_equality_from_basis_slice(
+        @flat_basis[..],
+        @flat_basis_uses[..],
+        flat_built.basis_count,
+        40u64,
+        @atom_39,
+        @const_49,
+        @mutable flat_working_uses[..],
+        @mutable flat_exact_coeffs[..]
+    );
+    assert_condition(!over_chain_eq.solved);
+
+    // Proving a_39 == a_38 + 1 uses only eq[39] (1 <= 32) -> must succeed!
+    let one_const: |linear_prover|::LinearForm = |linear_prover|::linear_form_constant(1i64);
+    let atom_38_plus_1: |linear_prover|::LinearFormResult = |linear_prover|::linear_form_add(@atom_38, @one_const);
+    assert_condition(atom_38_plus_1.succeeded);
+    let local_eq: |linear_prover|::TargetReductionSliceResult = |linear_prover|::solve_linear_equality_from_basis_slice(
+        @flat_basis[..],
+        @flat_basis_uses[..],
+        flat_built.basis_count,
+        40u64,
+        @atom_39,
+        @atom_38_plus_1.form,
+        @mutable flat_working_uses[..],
+        @mutable flat_exact_coeffs[..]
+    );
+    assert_condition(local_eq.solved && local_eq.residual == 0i64 && local_eq.used_equation_count == 1u64);
+    assert_condition(flat_exact_coeffs[39u64] != 0i64 && flat_exact_coeffs[0u64] == 0i64);
+
+    // Strict order a_38 < a_39 (uses 1 equation) and contradiction a_39 == 50.
+    let local_order: |linear_prover|::TargetReductionSliceResult = |linear_prover|::solve_linear_order_from_basis_slice(
+        @flat_basis[..],
+        @flat_basis_uses[..],
+        flat_built.basis_count,
+        40u64,
+        @atom_38,
+        @atom_39,
+        true,
+        @mutable flat_working_uses[..],
+        @mutable flat_exact_coeffs[..]
+    );
+    assert_condition(local_order.solved && local_order.residual == -1i64 && local_order.used_equation_count == 1u64);
+
+    let const_50: |linear_prover|::LinearForm = |linear_prover|::linear_form_constant(50i64);
+    assert_condition(|linear_prover|::check_linear_equality_contradiction_slice(
+        @flat_basis[..],
+        @flat_basis_uses[..],
+        flat_built.basis_count,
+        40u64,
+        @atom_39,
+        @const_50,
+        @mutable flat_working_uses[..],
+        @mutable flat_exact_coeffs[..]
+    ));
+
+    // Fail-closed twins for undersized basis_uses, working_uses, and exact_coefficients.
+    let short_uses_build: |linear_prover|::BasisBuildSliceResult = |linear_prover|::build_linear_basis_slice(
+        @chain_eqs[..],
+        40u64,
+        @mutable flat_basis[..],
+        @mutable flat_basis_uses[0u64..1599u64],
+        @mutable flat_working_uses[..],
+        @mutable flat_contradiction_uses[..]
+    );
+    assert_condition(!short_uses_build.succeeded);
+    let short_work_reduce: |linear_prover|::TargetReductionSliceResult = |linear_prover|::reduce_linear_target_slice(
+        @flat_basis[..],
+        @flat_basis_uses[..],
+        flat_built.basis_count,
+        40u64,
+        @atom_39,
+        @mutable flat_working_uses[0u64..39u64],
+        @mutable flat_exact_coeffs[..]
+    );
+    assert_condition(!short_work_reduce.solved);
+
+    // 4. Acyclic value equality filtering beyond legacy 64-definition cap (72-node chain + 1 cycle).
+    mutable chain_defs: [|linear_prover|::ValueEqualityDef; 73];
+    build_acyclic_chain_defs(@mutable chain_defs[..], 72u64, 0u64);
+    chain_defs[72u64].fact_index = 999u64;
+    chain_defs[72u64].subject_id = 72u64;
+    chain_defs[72u64].is_value_subject = true;
+    chain_defs[72u64].is_integer_subject = true;
+    chain_defs[72u64].is_linear_rhs = true;
+    chain_defs[72u64].is_self_equal = false;
+    chain_defs[72u64].dep_count = 1u64;
+    chain_defs[72u64].deps[0u64] = 0u64;
+
+    mutable kept_defs_buf: [u64; 80];
+    mutable worklist_buf: [u64; 80];
+    mutable seen_buf: [u64; 80];
+    mutable kept_facts_buf: [u64; 80];
+    fill_u64_dirty(@mutable kept_defs_buf[..], 8888u64, 0u64);
+    fill_u64_dirty(@mutable worklist_buf[..], 8888u64, 0u64);
+    fill_u64_dirty(@mutable seen_buf[..], 8888u64, 0u64);
+    fill_u64_dirty(@mutable kept_facts_buf[..], 8888u64, 0u64);
+
+    let filtered_ok: |linear_prover|::AcyclicFilterResult = |linear_prover|::filter_acyclic_value_equalities_slice(
+        @chain_defs[..],
+        73u64,
+        true,
+        @mutable kept_defs_buf[..],
+        @mutable worklist_buf[..],
+        @mutable seen_buf[..],
+        @mutable kept_facts_buf[..]
+    );
+    assert_condition(filtered_ok.succeeded && filtered_ok.kept_count == 72u64);
+    assert_condition(kept_facts_buf[0u64] == 100u64 && kept_facts_buf[71u64] == 171u64);
+
+    // Fail-closed twins for undersized kept_defs_buf and seen_buf.
+    let short_kept_fail: |linear_prover|::AcyclicFilterResult = |linear_prover|::filter_acyclic_value_equalities_slice(
+        @chain_defs[..],
+        73u64,
+        true,
+        @mutable kept_defs_buf[0u64..64u64],
+        @mutable worklist_buf[..],
+        @mutable seen_buf[..],
+        @mutable kept_facts_buf[..]
+    );
+    assert_condition(!short_kept_fail.succeeded);
+    let short_seen_fail: |linear_prover|::AcyclicFilterResult = |linear_prover|::filter_acyclic_value_equalities_slice(
+        @chain_defs[..],
+        73u64,
+        true,
+        @mutable kept_defs_buf[..],
+        @mutable worklist_buf[..],
+        @mutable seen_buf[0u64..4u64],
+        @mutable kept_facts_buf[..]
+    );
+    assert_condition(!short_seen_fail.succeeded);
+}
