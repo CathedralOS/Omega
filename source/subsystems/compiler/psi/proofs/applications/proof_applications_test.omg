@@ -457,3 +457,359 @@ public machine test_visited_empty_fast_path_and_intrusive_bound_buckets(
     // All 4 machines were visited with empty bindings -> lower 4 bits set in visited_empty_mask.
     require_true(bufs.ws.visited_empty_mask == 15u64);
 }
+
+machine fill_unbounded_plan_machines(
+    machines: @mutable [|pa|::ProofApplicationMachine],
+    machine_count: @mutable u64,
+    symbols: @mutable [u32],
+    symbol_count: @mutable u64,
+    total_machines: u64,
+    idx: u64
+)
+    requires total_machines <= machines.length && total_machines <= 1000u64 && idx <= total_machines
+    terminates by total_machines - idx
+{
+    transition idx < total_machines {
+        true -> {
+            let machine_id: u32 = (100u64 + idx) as u32;
+            let state_arr: [u32; 4] = [
+                (1000u64 + idx * 4u64) as u32,
+                (1001u64 + idx * 4u64) as u32,
+                (1002u64 + idx * 4u64) as u32,
+                (1003u64 + idx * 4u64) as u32
+            ];
+            let state_span: |pa|::SymSpan = |pa|::plan_push_symbols_slice(symbols, symbol_count, @state_arr[..]);
+            _ = |pa|::plan_add_machine_slice(
+                machines,
+                machine_count,
+                |pa|::ProofApplicationMachine {
+                    machine_id: machine_id,
+                    states: state_span,
+                    binders: |pa|::span_empty(),
+                    dynamic_realizations: |pa|::span_empty(),
+                    product_selected: true
+                }
+            );
+            fill_unbounded_plan_machines(machines, machine_count, symbols, symbol_count, total_machines, idx + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine fill_unbounded_decl_deps(
+    decl_deps: @mutable [|pa|::ProofDeclarationDependencies],
+    decl_dep_count: @mutable u64,
+    symbols: @mutable [u32],
+    symbol_count: @mutable u64,
+    total_rows: u64,
+    idx: u64
+)
+    requires total_rows <= decl_deps.length && total_rows <= 1000u64 && idx <= total_rows
+    terminates by total_rows - idx
+{
+    transition idx < total_rows {
+        true -> {
+            let decl_id: u32 = (2000u64 + idx) as u32;
+            let dep_arr: [u32; 1] = [(2001u64 + idx) as u32];
+            let dep_span: |pa|::SymSpan = |pa|::plan_push_symbols_slice(symbols, symbol_count, @dep_arr[..]);
+            _ = |pa|::plan_add_decl_deps_slice(
+                decl_deps,
+                decl_dep_count,
+                |pa|::ProofDeclarationDependencies {
+                    declaration: decl_id,
+                    dependencies: dep_span,
+                    signatures: |pa|::span_empty()
+                }
+            );
+            fill_unbounded_decl_deps(decl_deps, decl_dep_count, symbols, symbol_count, total_rows, idx + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine fill_unbounded_graph_chain(
+    graph_machines: @mutable [|pa|::ProofCallMachine],
+    graph_machine_count: @mutable u64,
+    calls: @mutable [|pa|::ProofApplicationCall],
+    call_count: @mutable u64,
+    bindings: @mutable [|pa|::ProofStaticBinding],
+    binding_count: @mutable u64,
+    cleanup: @mutable [u32],
+    cleanup_count: @mutable u64,
+    chain_len: u64,
+    idx: u64
+)
+    requires chain_len <= graph_machines.length && chain_len <= 1000u64 && idx <= chain_len
+    terminates by chain_len - idx
+{
+    transition idx < chain_len {
+        true -> {
+            let machine_id: u32 = (100u64 + idx) as u32;
+            let next_id: u32 = (101u64 + idx) as u32;
+            // Two calls per node: 70 * 2 = 140 calls (> MAX_CALLS 128), plus 135+ bindings/cleanup across the chain.
+            let b_arr: [|pa|::ProofStaticBinding; 2] = [
+                |pa|::ProofStaticBinding {
+                    parameter: 9000u32,
+                    selected: next_id,
+                    arguments: |pa|::span_empty()
+                },
+                |pa|::ProofStaticBinding {
+                    parameter: 9001u32,
+                    selected: machine_id,
+                    arguments: |pa|::span_empty()
+                }
+            ];
+            let b_span: |pa|::SymSpan = |pa|::graph_push_bindings_slice(bindings, binding_count, @b_arr[..]);
+            let c_arr: [|pa|::ProofApplicationCall; 2] = [
+                |pa|::ProofApplicationCall {
+                    binder: 0u32,
+                    callee: next_id,
+                    state: 0u32,
+                    operator: 0u32,
+                    arguments: |pa|::span_empty()
+                },
+                |pa|::ProofApplicationCall {
+                    binder: 0u32,
+                    callee: next_id,
+                    state: 0u32,
+                    operator: 0u32,
+                    arguments: b_span
+                }
+            ];
+            let calls_span: |pa|::SymSpan = |pa|::graph_push_calls_slice(calls, call_count, @c_arr[..]);
+            let cl_arr: [u32; 2] = [next_id, next_id];
+            let cl_span: |pa|::SymSpan = |pa|::graph_push_cleanup_slice(cleanup, cleanup_count, @cl_arr[..]);
+            _ = |pa|::graph_add_machine_slice(
+                graph_machines,
+                graph_machine_count,
+                |pa|::ProofCallMachine { machine_id: machine_id, calls: calls_span, cleanup: cl_span }
+            );
+            fill_unbounded_graph_chain(
+                graph_machines,
+                graph_machine_count,
+                calls,
+                call_count,
+                bindings,
+                binding_count,
+                cleanup,
+                cleanup_count,
+                chain_len,
+                idx + 1u64
+            )
+        },
+        _ -> {}
+    }
+}
+
+public machine test_unbounded_proof_applications_slices(
+    bufs: @mutable ProofAppsTestBufs
+)
+    satisfies ProofAppsTests::run
+    crashes? Trap
+{
+    |pa|::plan_init(@mutable bufs.plan);
+    // 72 machines (> MAX_MACHINES 64, exercising machine indices >= 64 beyond a 64-bit mask),
+    // 360 symbols (> MAX_SYMBOLS 256), 70 decl deps (> MAX_DECL_DEPS 64),
+    // 140 calls (> MAX_CALLS 128), 140 static bindings (> MAX_BINDINGS 128), 140 cleanup (> MAX_CLEANUP 128),
+    // and > 256 invocation edges & rt_bindings.
+    mutable plan_machines: [|pa|::ProofApplicationMachine; 72];
+    mutable plan_machine_count: u64 = 0u64;
+    mutable plan_symbols: [u32; 384];
+    mutable plan_symbol_count: u64 = 0u64;
+    mutable decl_deps: [|pa|::ProofDeclarationDependencies; 72];
+    mutable decl_dep_count: u64 = 0u64;
+
+    fill_unbounded_plan_machines(@mutable plan_machines[..], @mutable plan_machine_count, @mutable plan_symbols[..], @mutable plan_symbol_count, 72u64, 0u64);
+    fill_unbounded_decl_deps(@mutable decl_deps[..], @mutable decl_dep_count, @mutable plan_symbols[..], @mutable plan_symbol_count, 70u64, 0u64);
+    require_true(plan_machine_count == 72u64);
+    require_true(plan_symbol_count == 358u64);
+    require_true(decl_dep_count == 70u64);
+    require_true(|pa|::plan_machines_sorted_by_id_slice(@plan_machines[..], 72u64));
+    require_true(|pa|::decl_deps_sorted_by_declaration_slice(@decl_deps[..], 70u64));
+
+    // Callable lookup past index 64 both by direct machine id and by state symbol (> 256 symbols).
+    let direct_high: |pa|::OptDecl = |pa|::plan_callable_slice(@plan_machines[..], 72u64, @plan_symbols[..], 358u64, 170u32);
+    require_true(direct_high.found && direct_high.decl == 170u32);
+    let state_high: |pa|::OptDecl = |pa|::plan_callable_slice(@plan_machines[..], 72u64, @plan_symbols[..], 358u64, 1282u32);
+    require_true(state_high.found && state_high.decl == 170u32);
+
+    // Declaration closure & membership across 70 chained rows (> MAX_DECL_DEPS 64).
+    let decl_seeds: [u32; 1] = [2000u32];
+    mutable decl_out: [u32; 80];
+    let closure_len: u64 = |pa|::plan_declaration_closure_slice(@decl_deps[..], 70u64, @plan_symbols[..], 358u64, @decl_seeds[..], @mutable decl_out[..]);
+    require_true(closure_len == 71u64);
+    require_true(decl_out[0u64] == 2000u32 && decl_out[70u64] == 2070u32);
+    let member_len: u64 = |pa|::plan_declaration_membership_slice(@decl_deps[..], 70u64, @plan_symbols[..], 358u64, @decl_seeds[..], @mutable decl_out[..]);
+    require_true(member_len == 70u64 && decl_out[0u64] == 2001u32 && decl_out[69u64] == 2070u32);
+
+    // Build call graph chain of length 70 (100 -> 101 -> ... -> 170) with 140 calls, 140 bindings, 140 cleanup.
+    mutable graph_machines: [|pa|::ProofCallMachine; 72];
+    mutable graph_machine_count: u64 = 0u64;
+    mutable graph_calls: [|pa|::ProofApplicationCall; 144];
+    mutable graph_call_count: u64 = 0u64;
+    mutable graph_bindings: [|pa|::ProofStaticBinding; 144];
+    mutable graph_binding_count: u64 = 0u64;
+    mutable graph_cleanup: [u32; 144];
+    mutable graph_cleanup_count: u64 = 0u64;
+    fill_unbounded_graph_chain(
+        @mutable graph_machines[..],
+        @mutable graph_machine_count,
+        @mutable graph_calls[..],
+        @mutable graph_call_count,
+        @mutable graph_bindings[..],
+        @mutable graph_binding_count,
+        @mutable graph_cleanup[..],
+        @mutable graph_cleanup_count,
+        70u64,
+        0u64
+    );
+    require_true(graph_machine_count == 70u64 && graph_call_count == 140u64 && graph_binding_count == 140u64 && graph_cleanup_count == 140u64);
+    require_true(|pa|::graph_machines_sorted_by_id_slice(@graph_machines[..], 70u64));
+
+    mutable header: |pa|::WalkStateHeader;
+    mutable rt_bindings: [|pa|::RuntimeBinding; 640];
+    mutable pending: [|pa|::Application; 640];
+    mutable visited: [|pa|::Application; 320];
+    mutable visited_flags: [u8; 72];
+    mutable visited_bound_head: [u32; 72];
+    mutable visited_next: [u32; 320];
+    mutable out_machines: [u32; 80];
+    mutable out_calls: [u32; 80];
+    mutable out_invocations: [|pa|::ProofInvocationEdge; 640];
+    let no_prov: [|pa|::ProviderEdge; 1] = [|pa|::ProviderEdge { requirement: 0u32, realization: 0u32 }];
+
+    // Full reachability from root 100 reaches all 71 machines (100..=170) with both empty and bound applications.
+    let root_100: [u32; 1] = [100u32];
+    |pa|::reachability_run_slice(
+        @plan_machines[..],
+        72u64,
+        @plan_symbols[..],
+        358u64,
+        @graph_machines[..],
+        70u64,
+        @graph_calls[..],
+        140u64,
+        @graph_bindings[..],
+        140u64,
+        @graph_cleanup[..],
+        140u64,
+        @mutable header,
+        @mutable rt_bindings[..],
+        @mutable pending[..],
+        @mutable visited[..],
+        @mutable visited_flags[..],
+        @mutable visited_bound_head[..],
+        @mutable visited_next[..],
+        @mutable out_machines[..],
+        @mutable out_calls[..],
+        @mutable out_invocations[..],
+        false,
+        @no_prov[0u64..0u64],
+        true,
+        @root_100[..]
+    );
+    require_true(!header.overflow);
+    require_true(header.machine_len == 71u64);
+    require_true(u32_list_contains(@out_machines[..], header.machine_len, 100u32));
+    require_true(u32_list_contains(@out_machines[..], header.machine_len, 170u32));
+    require_true(!u32_list_contains(@out_machines[..], header.machine_len, 171u32));
+    // Machine 100 visited empty (1), machines 101..=170 visited empty + bound (70 * 2 = 140) => 141 unique visits.
+    require_true(header.visited_len == 141u64);
+    // Invocation edges exceed legacy MAX_EDGES (256): 139 expanded nodes * 4 edges = 556 edges.
+    require_true(header.invocation_len == 556u64);
+    require_true(header.rt_binding_count == 278u64);
+
+    // Incremental step with root 171 discovers only machine 171 (index 71 >= 64) while reusing visited_flags for 100..=170.
+    let root_171: [u32; 1] = [171u32];
+    |pa|::invocation_machines_walk_step_slice(
+        @plan_machines[..],
+        72u64,
+        @plan_symbols[..],
+        358u64,
+        @graph_machines[..],
+        70u64,
+        @graph_calls[..],
+        140u64,
+        @graph_bindings[..],
+        140u64,
+        @graph_cleanup[..],
+        140u64,
+        @mutable header,
+        @mutable rt_bindings[..],
+        @mutable pending[..],
+        @mutable visited[..],
+        @mutable visited_flags[..],
+        @mutable visited_bound_head[..],
+        @mutable visited_next[..],
+        @mutable out_machines[..],
+        @mutable out_calls[..],
+        @mutable out_invocations[..],
+        @no_prov[0u64..0u64],
+        @root_171[..]
+    );
+    require_true(!header.overflow);
+    require_true(header.machine_len == 1u64 && out_machines[0u64] == 171u32);
+    require_true(header.visited_len == 142u64);
+    require_true(header.invocation_len == 0u64);
+
+    // Repeating root 171 discovers 0 new machines because visited_flags[71] persisted across steps.
+    |pa|::invocation_walk_step_slice(
+        @plan_machines[..],
+        72u64,
+        @plan_symbols[..],
+        358u64,
+        @graph_machines[..],
+        70u64,
+        @graph_calls[..],
+        140u64,
+        @graph_bindings[..],
+        140u64,
+        @graph_cleanup[..],
+        140u64,
+        @mutable header,
+        @mutable rt_bindings[..],
+        @mutable pending[..],
+        @mutable visited[..],
+        @mutable visited_flags[..],
+        @mutable visited_bound_head[..],
+        @mutable visited_next[..],
+        @mutable out_machines[..],
+        @mutable out_calls[..],
+        @mutable out_invocations[..],
+        @no_prov[0u64..0u64],
+        @root_171[..]
+    );
+    require_true(!header.overflow && header.machine_len == 0u64);
+
+    // Fail-closed negative twin: undersized visited_flags slice (< plan_machine_count) sets header.overflow = true.
+    mutable short_flags: [u8; 64];
+    |pa|::reachability_run_slice(
+        @plan_machines[..],
+        72u64,
+        @plan_symbols[..],
+        358u64,
+        @graph_machines[..],
+        70u64,
+        @graph_calls[..],
+        140u64,
+        @graph_bindings[..],
+        140u64,
+        @graph_cleanup[..],
+        140u64,
+        @mutable header,
+        @mutable rt_bindings[..],
+        @mutable pending[..],
+        @mutable visited[..],
+        @mutable short_flags[..],
+        @mutable visited_bound_head[..],
+        @mutable visited_next[..],
+        @mutable out_machines[..],
+        @mutable out_calls[..],
+        @mutable out_invocations[..],
+        false,
+        @no_prov[0u64..0u64],
+        true,
+        @root_100[..]
+    );
+    require_true(header.overflow);
+}
