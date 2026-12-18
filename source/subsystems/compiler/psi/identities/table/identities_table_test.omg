@@ -272,7 +272,7 @@ machine intern_many_portable_loop(
                 false -> idx
             };
             fill_label_10(scratch, 80u8, logical);
-            let res: |tbl|::InternResult = |tbl|::table_intern_slice(hdr, text, starts, lens, 24u64, @scratch[..], 10u64);
+            let res: |tbl|::InternResult = |ep|::identities_table_intern_slice(hdr, text, starts, lens, 24u64, @scratch[..], 10u64);
             transition res.status == |tbl|::INTERN_OK {
                 false -> false,
                 true -> intern_many_portable_loop(hdr, text, starts, lens, scratch, idx + 1u64, count, reverse)
@@ -305,7 +305,7 @@ machine intern_many_local_loop(
                 false -> idx
             };
             fill_label_10(scratch, 76u8, logical);
-            let res: |tbl|::InternResult = |tbl|::table_intern_invocation_local_slice(hdr, text, starts, lens, locals, @scratch[..], 10u64);
+            let res: |tbl|::InternResult = |ep|::identities_table_intern_invocation_local_slice(hdr, text, starts, lens, locals, @scratch[..], 10u64);
             transition res.status == |tbl|::INTERN_OK {
                 false -> false,
                 true -> intern_many_local_loop(hdr, text, starts, lens, locals, scratch, idx + 1u64, count, reverse)
@@ -343,10 +343,10 @@ public machine test_identities_table_unbounded_slices(
 {
     mutable st: SliceTableBufs;
     // Empty slice capacity fails closed on init.
-    require_true(|tbl|::table_init_portable_slice(@mutable st.hdr_a, @mutable st.starts_a[0u64..0u64], @mutable st.lens_a[..]) == |tbl|::INTERN_ERR_CAPACITY);
+    require_true(|ep|::identities_table_init_portable_slice(@mutable st.hdr_a, @mutable st.starts_a[0u64..0u64], @mutable st.lens_a[..]) == |tbl|::INTERN_ERR_CAPACITY);
 
-    require_true(|tbl|::table_init_for_invocation_slice(@mutable st.hdr_a, @mutable st.starts_a[..], @mutable st.lens_a[..], 777u64) == |tbl|::INTERN_OK);
-    require_true(|tbl|::table_init_for_invocation_slice(@mutable st.hdr_b, @mutable st.starts_b[..], @mutable st.lens_b[..], 777u64) == |tbl|::INTERN_OK);
+    require_true(|ep|::identities_table_init_for_invocation_slice(@mutable st.hdr_a, @mutable st.starts_a[..], @mutable st.lens_a[..], 777u64) == |tbl|::INTERN_OK);
+    require_true(|ep|::identities_table_init_for_invocation_slice(@mutable st.hdr_b, @mutable st.starts_b[..], @mutable st.lens_b[..], 777u64) == |tbl|::INTERN_OK);
 
     // Intern 20 portable (200 bytes) + 20 invocation-local (200 bytes) = 41 entries & 400 bytes (> 16 / 256 / 16)!
     require_true(intern_many_portable_loop(
@@ -396,8 +396,41 @@ public machine test_identities_table_unbounded_slices(
     ));
     require_true(st.hdr_b.entries_len == 41u64 && st.hdr_b.text_len == 400u64 && st.hdr_b.invocation_local_len == 20u64);
 
+    // Direct facade checks for index_of_slice, is_invocation_local_slice, texts_equal_slice, and same_invocation_declaration_slice.
+    fill_label_10(@mutable st.scratch[..], 80u8, 19u64);
+    require_true(|ep|::identities_table_index_of_slice(st.hdr_a, @st.text_a[..], @st.starts_a[..], @st.lens_a[..], @st.scratch[..], 10u64) == 20u32);
+    require_true(|ep|::identities_table_is_invocation_local_slice(st.hdr_a, @st.text_a[..], @st.starts_a[..], @st.lens_a[..], @st.locals_a[..], 40u32));
+    require_true(!|ep|::identities_table_is_invocation_local_slice(st.hdr_a, @st.text_a[..], @st.starts_a[..], @st.lens_a[..], @st.locals_a[..], 20u32));
+    require_true(|ep|::identities_table_texts_equal_slice(
+        st.hdr_a,
+        @st.text_a[..],
+        @st.starts_a[..],
+        @st.lens_a[..],
+        20u32,
+        st.hdr_b,
+        @st.text_b[..],
+        @st.starts_b[..],
+        @st.lens_b[..],
+        1u32,
+        true
+    ));
+    require_true(|ep|::identities_table_same_invocation_declaration_slice(
+        st.hdr_a,
+        @st.text_a[..],
+        @st.starts_a[..],
+        @st.lens_a[..],
+        @st.locals_a[..],
+        40u32,
+        st.hdr_b,
+        @st.text_b[..],
+        @st.starts_b[..],
+        @st.lens_b[..],
+        @st.locals_b[..],
+        21u32
+    ));
+
     // Portable logical 19 -> slot 20 in A, slot 1 in B.
-    require_true(|dec|::nominal_same_identity_as_slice(
+    require_true(|ep|::identities_table_nominal_same_identity_as_slice(
         20u32,
         st.hdr_a,
         @st.text_a[..],
@@ -412,7 +445,7 @@ public machine test_identities_table_unbounded_slices(
         @st.locals_b[..]
     ));
     // Invocation-local logical 19 -> slot 40 in A, slot 21 in B (same scope 777 -> match!).
-    require_true(|dec|::nominal_same_identity_as_slice(
+    require_true(|ep|::identities_table_nominal_same_identity_as_slice(
         40u32,
         st.hdr_a,
         @st.text_a[..],
@@ -429,7 +462,7 @@ public machine test_identities_table_unbounded_slices(
     // Different invocation scope -> rejected.
     mutable hdr_b_diff_scope: |tbl|::IdentityTableHeader = st.hdr_b;
     hdr_b_diff_scope.invocation_scope = 888u64;
-    require_true(!|dec|::nominal_same_identity_as_slice(
+    require_true(!|ep|::identities_table_nominal_same_identity_as_slice(
         40u32,
         st.hdr_a,
         @st.text_a[..],
@@ -464,7 +497,7 @@ public machine test_identities_table_unbounded_slices(
     db.result_type = 6u32;
     db.contract = 9001u64;
 
-    require_true(|dec|::checked_declaration_same_identity_as_slice(
+    require_true(|ep|::identities_table_checked_declaration_same_identity_as_slice(
         da,
         @st.params_a[..],
         st.hdr_a,
@@ -482,7 +515,7 @@ public machine test_identities_table_unbounded_slices(
     ));
     // Mismatch on 8th parameter (index 7, beyond legacy 4) fails closed!
     st.params_b[7u64] = 1u32;
-    require_true(!|dec|::checked_declaration_same_identity_as_slice(
+    require_true(!|ep|::identities_table_checked_declaration_same_identity_as_slice(
         da,
         @st.params_a[..],
         st.hdr_a,
@@ -501,7 +534,7 @@ public machine test_identities_table_unbounded_slices(
 
     // Fail-closed capacity checks when text, entry, or local buffers are exhausted.
     fill_label_10(@mutable st.scratch[..], 88u8, 99u64);
-    require_true(|tbl|::table_intern_slice(
+    require_true(|ep|::identities_table_intern_slice(
         @mutable st.hdr_a,
         @mutable st.text_a[0u64..405u64],
         @mutable st.starts_a[..],
@@ -510,7 +543,7 @@ public machine test_identities_table_unbounded_slices(
         @st.scratch[..],
         10u64
     ).status == |tbl|::INTERN_ERR_CAPACITY);
-    require_true(|tbl|::table_intern_slice(
+    require_true(|ep|::identities_table_intern_slice(
         @mutable st.hdr_a,
         @mutable st.text_a[..],
         @mutable st.starts_a[0u64..41u64],
@@ -519,7 +552,7 @@ public machine test_identities_table_unbounded_slices(
         @st.scratch[..],
         10u64
     ).status == |tbl|::INTERN_ERR_CAPACITY);
-    require_true(|tbl|::table_intern_invocation_local_slice(
+    require_true(|ep|::identities_table_intern_invocation_local_slice(
         @mutable st.hdr_a,
         @mutable st.text_a[..],
         @mutable st.starts_a[..],

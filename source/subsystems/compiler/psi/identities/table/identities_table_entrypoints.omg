@@ -1,3 +1,6 @@
+// Canonical facade entrypoints for `psi/identities/table`, wiring all
+// portable, invocation-local, and unbounded caller-slice APIs.
+
 use declarations.omg as dec;
 use table.omg as tbl;
 
@@ -10,6 +13,61 @@ public machine identities_table_nominal_same_identity_as(
     |dec|::nominal_same_identity_as(a_id, a_tbl, b_id, b_tbl)
 }
 
+public machine identities_table_nominal_same_identity_as_slice(
+    a_id: u32,
+    a_hdr: |tbl|::IdentityTableHeader,
+    a_text: @[u8],
+    a_starts: @[u64],
+    a_lens: @[u64],
+    a_locals: @[u32],
+    b_id: u32,
+    b_hdr: |tbl|::IdentityTableHeader,
+    b_text: @[u8],
+    b_starts: @[u64],
+    b_lens: @[u64],
+    b_locals: @[u32]
+) -> bool
+    reaches none
+{
+    |dec|::nominal_same_identity_as_slice(a_id, a_hdr, a_text, a_starts, a_lens, a_locals, b_id, b_hdr, b_text, b_starts, b_lens, b_locals)
+}
+
+public machine identities_table_checked_declaration_same_identity_as_slice(
+    a: |dec|::CheckedMachineDeclaration,
+    a_params: @[u32],
+    a_hdr: |tbl|::IdentityTableHeader,
+    a_text: @[u8],
+    a_starts: @[u64],
+    a_lens: @[u64],
+    a_locals: @[u32],
+    b: |dec|::CheckedMachineDeclaration,
+    b_params: @[u32],
+    b_hdr: |tbl|::IdentityTableHeader,
+    b_text: @[u8],
+    b_starts: @[u64],
+    b_lens: @[u64],
+    b_locals: @[u32]
+) -> bool
+    reaches none
+{
+    |dec|::checked_declaration_same_identity_as_slice(
+        a,
+        a_params,
+        a_hdr,
+        a_text,
+        a_starts,
+        a_lens,
+        a_locals,
+        b,
+        b_params,
+        b_hdr,
+        b_text,
+        b_starts,
+        b_lens,
+        b_locals
+    )
+}
+
 public machine identities_table_new_portable(
 ) -> |tbl|::IdentityTable {
     |tbl|::table_new_portable()
@@ -19,4 +77,119 @@ public machine identities_table_index_is_absent(
     idx: u32
 ) -> bool {
     |tbl|::index_is_absent(idx)
+}
+
+public machine identities_table_init_portable_slice(
+    header: @mutable |tbl|::IdentityTableHeader,
+    entry_starts: @mutable [u64],
+    entry_lens: @mutable [u64]
+) -> u8
+    reaches none
+{
+    |tbl|::table_init_portable_slice(header, entry_starts, entry_lens)
+}
+
+public machine identities_table_init_for_invocation_slice(
+    header: @mutable |tbl|::IdentityTableHeader,
+    entry_starts: @mutable [u64],
+    entry_lens: @mutable [u64],
+    scope_id: u64
+) -> u8
+    reaches none
+{
+    |tbl|::table_init_for_invocation_slice(header, entry_starts, entry_lens, scope_id)
+}
+
+public machine identities_table_index_of_slice(
+    header: |tbl|::IdentityTableHeader,
+    text_bytes: @[u8],
+    entry_starts: @[u64],
+    entry_lens: @[u64],
+    needle: @[u8],
+    needle_len: u64
+) -> u32
+    requires needle_len <= needle.length
+    reaches none
+{
+    |tbl|::table_index_of_slice(header, text_bytes, entry_starts, entry_lens, needle, needle_len)
+}
+
+public machine identities_table_is_invocation_local_slice(
+    header: |tbl|::IdentityTableHeader,
+    text_bytes: @[u8],
+    entry_starts: @[u64],
+    entry_lens: @[u64],
+    invocation_local: @[u32],
+    id: u32
+) -> bool
+    reaches none
+{
+    |tbl|::table_is_invocation_local_slice(header, text_bytes, entry_starts, entry_lens, invocation_local, id)
+}
+
+public machine identities_table_intern_slice(
+    header: @mutable |tbl|::IdentityTableHeader,
+    text_bytes: @mutable [u8],
+    entry_starts: @mutable [u64],
+    entry_lens: @mutable [u64],
+    invocation_local_cap: u64,
+    text: @[u8],
+    text_len: u64
+) -> |tbl|::InternResult
+    requires text_len <= text.length
+    reaches none
+{
+    |tbl|::table_intern_slice(header, text_bytes, entry_starts, entry_lens, invocation_local_cap, text, text_len)
+}
+
+public machine identities_table_intern_invocation_local_slice(
+    header: @mutable |tbl|::IdentityTableHeader,
+    text_bytes: @mutable [u8],
+    entry_starts: @mutable [u64],
+    entry_lens: @mutable [u64],
+    invocation_local: @mutable [u32],
+    coord: @[u8],
+    coord_len: u64
+) -> |tbl|::InternResult
+    requires coord_len <= coord.length
+    reaches none
+{
+    |tbl|::table_intern_invocation_local_slice(header, text_bytes, entry_starts, entry_lens, invocation_local, coord, coord_len)
+}
+
+public machine identities_table_texts_equal_slice(
+    a_hdr: |tbl|::IdentityTableHeader,
+    a_text: @[u8],
+    a_starts: @[u64],
+    a_lens: @[u64],
+    a_idx: u32,
+    b_hdr: |tbl|::IdentityTableHeader,
+    b_text: @[u8],
+    b_starts: @[u64],
+    b_lens: @[u64],
+    b_idx: u32,
+    require_nonempty: bool
+) -> bool
+    reaches none
+{
+    |tbl|::table_texts_equal_slice(a_hdr, a_text, a_starts, a_lens, a_idx, b_hdr, b_text, b_starts, b_lens, b_idx, require_nonempty)
+}
+
+public machine identities_table_same_invocation_declaration_slice(
+    a_hdr: |tbl|::IdentityTableHeader,
+    a_text: @[u8],
+    a_starts: @[u64],
+    a_lens: @[u64],
+    a_locals: @[u32],
+    a_idx: u32,
+    b_hdr: |tbl|::IdentityTableHeader,
+    b_text: @[u8],
+    b_starts: @[u64],
+    b_lens: @[u64],
+    b_locals: @[u32],
+    b_idx: u32
+) -> bool
+    reaches none
+{
+    |tbl|::table_same_invocation_declaration_slice(a_hdr, a_text, a_starts, a_lens, a_locals, a_idx, b_hdr, b_text, b_starts, b_lens, b_locals, b_idx)
 }
