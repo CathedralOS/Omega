@@ -217,6 +217,12 @@ machine compile_batches(
                         selected_profile,
                         selections,
                         @mutable workspace.emit_workspace.state,
+                        @mutable workspace.emit_workspace.function_ids[..],
+                        @mutable workspace.emit_workspace.function_offsets[..],
+                        @mutable workspace.emit_workspace.call_patch_offsets[..],
+                        @mutable workspace.emit_workspace.call_target_machines[..],
+                        @mutable workspace.emit_workspace.alpha_symbols[..],
+                        @mutable workspace.emit_workspace.alpha_patches[..],
                         image_output,
                         first,
                         input.function_count

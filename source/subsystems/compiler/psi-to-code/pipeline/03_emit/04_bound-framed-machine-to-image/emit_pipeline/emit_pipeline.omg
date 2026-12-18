@@ -114,7 +114,8 @@ const ARM64_OPC_UXTH_W: u32 = 1392524288u32; // 0x5300_3C00 (UBFM Wd, Wn, #0, #1
 
 // Two outgoing edges per block plus the transfer from the prologue.
 const MAX_BRANCH_PATCHES: u64 = 2u64 * |bound_ir|::MAX_BOUND_BLOCKS + 1u64;
-const MAX_CALL_PATCHES: u64 = |bound_ir|::MAX_BOUND_FUNCTIONS;
+public const DEFAULT_FUNCTION_TABLE_CAPACITY: u64 = 256u64;
+public const DEFAULT_CALL_PATCH_CAPACITY: u64 = 1024u64;
 const PATCH_X86_REL32: u8 = 1u8;
 const PATCH_ARM64_B26: u8 = 2u8;
 const PATCH_ARM64_BCOND19: u8 = 3u8;
@@ -165,13 +166,7 @@ public data EmitScratch {
     patch_kinds: [u8; MAX_BRANCH_PATCHES];
     patch_cond_codes: [u8; MAX_BRANCH_PATCHES];
     patch_count: u64;
-    function_ids: [u64; |bound_ir|::MAX_BOUND_FUNCTIONS];
-    function_offsets: [u64; |bound_ir|::MAX_BOUND_FUNCTIONS];
-    call_patch_offsets: [u64; MAX_CALL_PATCHES];
-    call_target_machines: [u64; MAX_CALL_PATCHES];
     call_patch_count: u64;
-    alpha_symbols: [|alpha|::AlphaPackageSymbol; |bound_ir|::MAX_BOUND_FUNCTIONS];
-    alpha_patches: [|alpha|::AlphaCallPatch; MAX_CALL_PATCHES];
     flags_dead_after_cache: [u8; |bound_ir|::MAX_BOUND_BLOCKS];
 }
 
@@ -454,14 +449,16 @@ machine apply_branch_patches(
 
 machine record_call_patch(
     workspace: @mutable EmitScratch,
+    call_patch_offsets: @mutable [u64],
+    call_target_machines: @mutable [u64],
     text_offset: u64,
     target_machine_id: u64
 ) -> bool {
     let slot: u64 = workspace.call_patch_count;
-    transition slot < MAX_CALL_PATCHES {
+    transition slot < call_patch_offsets.length && slot < call_target_machines.length {
         true -> {
-            workspace.call_patch_offsets[slot] = text_offset;
-            workspace.call_target_machines[slot] = target_machine_id;
+            call_patch_offsets[slot] = text_offset;
+            call_target_machines[slot] = target_machine_id;
             workspace.call_patch_count = slot + 1u64;
             true
         },
@@ -470,28 +467,30 @@ machine record_call_patch(
 }
 
 machine find_function_text_offset(
-    workspace: @EmitScratch,
+    function_ids: @[u64],
+    function_offsets: @[u64],
     fn_count: u64,
     wanted_machine_id: u64
 ) -> u64
-    requires fn_count <= |bound_ir|::MAX_BOUND_FUNCTIONS
+    requires fn_count <= function_ids.length && fn_count <= function_offsets.length
 {
-    scan(workspace, 0u64, fn_count, wanted_machine_id)
+    scan(function_ids, function_offsets, 0u64, fn_count, wanted_machine_id)
 
     machine scan(
-        ws: @EmitScratch,
+        ids: @[u64],
+        offsets: @[u64],
         idx: u64,
         limit: u64,
         wanted_id: u64
     ) -> u64
-        requires idx <= limit && limit <= |bound_ir|::MAX_BOUND_FUNCTIONS
+        requires idx <= limit && limit <= ids.length && limit <= offsets.length
         terminates by limit - idx
     {
         transition idx < limit {
             true ->
-                match ws.function_ids[idx] == wanted_id {
-                    true -> ws.function_offsets[idx],
-                    false -> scan(ws, idx + 1u64, limit, wanted_id)
+                match ids[idx] == wanted_id {
+                    true -> offsets[idx],
+                    false -> scan(ids, offsets, idx + 1u64, limit, wanted_id)
                 },
             false -> INVALID_OFFSET
         }
@@ -501,35 +500,42 @@ machine find_function_text_offset(
 machine apply_call_patches(
     text_store: @mutable [u8],
     workspace: @EmitScratch,
+    function_ids: @[u64],
+    function_offsets: @[u64],
+    call_patch_offsets: @[u64],
+    call_target_machines: @[u64],
     function_count: u64,
     architecture: u8
 ) -> bool
-    requires function_count <= |bound_ir|::MAX_BOUND_FUNCTIONS
+    requires function_count <= function_ids.length && function_count <= function_offsets.length
 {
     let count: u64 = workspace.call_patch_count;
-    transition count <= MAX_CALL_PATCHES {
-        true -> patch_loop(text_store, workspace, function_count, architecture, 0, count),
+    transition count <= call_patch_offsets.length && count <= call_target_machines.length {
+        true -> patch_loop(text_store, function_ids, function_offsets, call_patch_offsets, call_target_machines, function_count, architecture, 0, count),
         false -> false
     }
 
     machine patch_loop(
         text: @mutable [u8],
-        scratch: @EmitScratch,
+        ids: @[u64],
+        offsets: @[u64],
+        patch_offsets: @[u64],
+        target_machines: @[u64],
         functions: u64,
         target_architecture: u8,
         index: u64,
         limit: u64
     ) -> bool
-        requires index <= limit && limit <= MAX_CALL_PATCHES && functions <= |bound_ir|::MAX_BOUND_FUNCTIONS
+        requires index <= limit && limit <= patch_offsets.length && limit <= target_machines.length && functions <= ids.length && functions <= offsets.length
         terminates by limit - index
     {
         transition index < limit {
             false -> true,
             true -> {
-                let callee: u64 = find_function_text_offset(scratch, functions, scratch.call_target_machines[index]);
-                transition |image_emission|::resolve_direct_call(target_architecture, text, scratch.call_patch_offsets[index], callee) {
+                let callee: u64 = find_function_text_offset(ids, offsets, functions, target_machines[index]);
+                transition |image_emission|::resolve_direct_call(target_architecture, text, patch_offsets[index], callee) {
                     false -> false,
-                    true -> patch_loop(text, scratch, functions, target_architecture, index + 1, limit)
+                    true -> patch_loop(text, ids, offsets, patch_offsets, target_machines, functions, target_architecture, index + 1, limit)
                 }
             }
         }
@@ -2857,7 +2863,9 @@ machine encode_x86_64_instruction(
     inst: |bound_ir|::BoundInstructionEntry,
     site: u64,
     cursor: EncodeCursor,
-    workspace: @mutable EmitScratch
+    workspace: @mutable EmitScratch,
+    call_patch_offsets: @mutable [u64],
+    call_target_machines: @mutable [u64]
 ) -> EncodeCursor {
     let op: u8 = inst.opcode;
     let dst: u8 = inst.destination_preg;
@@ -4388,7 +4396,13 @@ machine encode_x86_64_instruction(
                 slots > |bound_ir|::MAX_PARAMETERS || layout.shadow_bytes > 32 -> INVALID_OFFSET,
                 _ -> emit_x86_adjust_rsp(text_store, true, slots * 8 + (layout.shadow_bytes as u64), returned, workspace)
             };
-            let recorded: bool = after_call <= REL32_SPAN && record_call_patch(workspace, patch_off, inst.call_target_id);
+            let recorded: bool = after_call <= REL32_SPAN && record_call_patch(
+                workspace,
+                call_patch_offsets,
+                call_target_machines,
+                patch_off,
+                inst.call_target_id
+            );
             transition !recorded {
                 true -> EncodeCursor {
                         status: EMIT_REFUSAL_CODE_ENCODING,
@@ -4980,7 +4994,9 @@ machine encode_aarch64_instruction(
     inst: |bound_ir|::BoundInstructionEntry,
     site: u64,
     cursor: EncodeCursor,
-    workspace: @mutable EmitScratch
+    workspace: @mutable EmitScratch,
+    call_patch_offsets: @mutable [u64],
+    call_target_machines: @mutable [u64]
 ) -> EncodeCursor {
     let op: u8 = inst.opcode;
     let dst: u8 = inst.destination_preg;
@@ -6028,7 +6044,13 @@ machine encode_aarch64_instruction(
         op == |selected_ir|::SEL_OP_CALL_DIRECT -> {
             let patch_off: u64 = cursor.text_len;
             let after_bl: u64 = append_u32_le_text(ARM64_OPC_BL, cursor.text_len, text_store);
-            let recorded: bool = after_bl <= REL32_SPAN && record_call_patch(workspace, patch_off, inst.call_target_id);
+            let recorded: bool = after_bl <= REL32_SPAN && record_call_patch(
+                workspace,
+                call_patch_offsets,
+                call_target_machines,
+                patch_off,
+                inst.call_target_id
+            );
             transition !recorded {
                 true -> EncodeCursor {
                         status: EMIT_REFUSAL_CODE_ENCODING,
@@ -7141,6 +7163,12 @@ machine emit_container(
 // table. Callers supply their text storage for the entire batch sequence.
 public data EmitPipelineWorkspace {
     text_bytes: [u8; |bound_ir|::MAX_BOUND_INSTRUCTIONS * 128u64];
+    function_ids: [u64; DEFAULT_FUNCTION_TABLE_CAPACITY];
+    function_offsets: [u64; DEFAULT_FUNCTION_TABLE_CAPACITY];
+    call_patch_offsets: [u64; DEFAULT_CALL_PATCH_CAPACITY];
+    call_target_machines: [u64; DEFAULT_CALL_PATCH_CAPACITY];
+    alpha_symbols: [|alpha|::AlphaPackageSymbol; DEFAULT_FUNCTION_TABLE_CAPACITY];
+    alpha_patches: [|alpha|::AlphaCallPatch; DEFAULT_CALL_PATCH_CAPACITY];
     state: EmitScratch;
 }
 
@@ -7152,6 +7180,12 @@ public machine emit_batch(
     selected_profile: u8,
     selections: |selections|::OptimizationSelections,
     workspace: @mutable EmitScratch,
+    function_ids: @mutable [u64],
+    function_offsets: @mutable [u64],
+    call_patch_offsets: @mutable [u64],
+    call_target_machines: @mutable [u64],
+    alpha_symbols: @mutable [|alpha|::AlphaPackageSymbol],
+    alpha_patches: @mutable [|alpha|::AlphaCallPatch],
     image_output: @mutable [u8],
     first: u64,
     total: u64
@@ -7174,9 +7208,33 @@ public machine emit_batch(
         !|publication|::entry_matches_profile(bound.entry, selected_profile) || !|target_profile_mod|::profile_has_native_realization(selected_profile) ->
             failed_emit(EMIT_REFUSAL_UNSUPPORTED_TARGET, selected_profile as u64, selected_profile),
         selected_profile != |target_profile_mod|::PROFILE_ALPHA_BOOTSTRAP && text_store.length > REL32_SPAN ->
-            emit_hosted_image(@mutable text_store[..REL32_SPAN], bound, selected_profile, workspace, image_output, first, total),
+            emit_hosted_image(
+                @mutable text_store[..REL32_SPAN],
+                bound,
+                selected_profile,
+                workspace,
+                function_ids,
+                function_offsets,
+                call_patch_offsets,
+                call_target_machines,
+                image_output,
+                first,
+                total
+            ),
         selected_profile != |target_profile_mod|::PROFILE_ALPHA_BOOTSTRAP ->
-            emit_hosted_image(text_store, bound, selected_profile, workspace, image_output, first, total),
+            emit_hosted_image(
+                text_store,
+                bound,
+                selected_profile,
+                workspace,
+                function_ids,
+                function_offsets,
+                call_patch_offsets,
+                call_target_machines,
+                image_output,
+                first,
+                total
+            ),
         bound.target_arch != |bound_ir|::BOUND_ARCH_ALPHA || bound.abi != |bound_ir|::BOUND_ABI_ALPHA || bound.frame_protocol_codec != |bound_ir|::BOUND_CODEC_ALPHA ->
             failed_emit(EMIT_REFUSAL_ARCH_MISMATCH, bound.target_arch as u64, selected_profile),
         first == 0 && total == bound.function_count ->
@@ -7196,7 +7254,7 @@ public machine emit_batch(
                         ..
                     }
             },
-        _ -> emit_alpha_batched_image(text_store, bound, selected_profile, workspace, image_output, first, total)
+        _ -> emit_alpha_batched_image(text_store, bound, selected_profile, workspace, alpha_symbols, alpha_patches, image_output, first, total)
     }
 }
 
@@ -7277,12 +7335,15 @@ machine emit_alpha_batched_image(
     bound: @|bound_ir|::BoundFramedMachineProgram,
     selected_profile: u8,
     workspace: @mutable EmitScratch,
+    alpha_symbols: @mutable [|alpha|::AlphaPackageSymbol],
+    alpha_patches: @mutable [|alpha|::AlphaCallPatch],
     image_output: @mutable [u8],
     first: u64,
     total: u64
 ) -> EmittedNativeImage {
-    transition total == 0u64 || total > |bound_ir|::MAX_BOUND_FUNCTIONS || first > total || bound.function_count == 0u64 || bound.function_count > total - first
-            || bound.block_count == 0u64 || bound.block_count > |bound_ir|::MAX_BOUND_BLOCKS || bound.instruction_count > |bound_ir|::MAX_BOUND_INSTRUCTIONS {
+    transition total == 0u64 || total > alpha_symbols.length || first > total || bound.function_count == 0u64 || bound.function_count > total - first
+            || bound.function_count > |bound_ir|::MAX_BOUND_FUNCTIONS || bound.block_count == 0u64 || bound.block_count > |bound_ir|::MAX_BOUND_BLOCKS
+            || bound.instruction_count > |bound_ir|::MAX_BOUND_INSTRUCTIONS {
         true -> failed_emit(EMIT_REFUSAL_EMPTY_PROGRAM, 0u64, selected_profile),
         false -> {
             match first == 0u64 {
@@ -7298,7 +7359,7 @@ machine emit_alpha_batched_image(
             let sym_end: u64 = first + bound.function_count;
             transition {
                 base < |alpha_tape|::ENTRY_STUB_BYTES || base > text_store.length -> failed_emit(EMIT_REFUSAL_BUFFER_TOO_SMALL, base, selected_profile),
-                patch_base > MAX_CALL_PATCHES -> failed_emit(EMIT_REFUSAL_CODE_ENCODING, patch_base, selected_profile),
+                patch_base > alpha_patches.length -> failed_emit(EMIT_REFUSAL_CODE_ENCODING, patch_base, selected_profile),
                 _ -> {
                     let empty_imports: [|alpha|::AlphaPackageSymbol; 0] = [];
                     match |alpha|::encode_package_relocatable(
@@ -7306,15 +7367,15 @@ machine emit_alpha_batched_image(
                             base,
                             @empty_imports[..],
                             @mutable text_store[base..],
-                            @mutable workspace.alpha_symbols[first..sym_end],
-                            @mutable workspace.alpha_patches[patch_base..]
+                            @mutable alpha_symbols[first..sym_end],
+                            @mutable alpha_patches[patch_base..]
                         ) {
                         |alpha|::RelocatablePackageOutcome::BufferTooSmall -> failed_emit(EMIT_REFUSAL_BUFFER_TOO_SMALL, base, selected_profile),
                         |alpha|::RelocatablePackageOutcome::Unsupported -> failed_emit(EMIT_REFUSAL_UNSUPPORTED_OP, first, selected_profile),
                         |alpha|::RelocatablePackageOutcome::SymbolBufferTooSmall -> failed_emit(EMIT_REFUSAL_INVALID_SPAN, first, selected_profile),
                         |alpha|::RelocatablePackageOutcome::PatchBufferTooSmall -> failed_emit(EMIT_REFUSAL_CODE_ENCODING, patch_base, selected_profile),
                         |alpha|::RelocatablePackageOutcome::Ready { length, symbol_count, patch_count } -> {
-                            transition symbol_count != bound.function_count || length > text_store.length - base || patch_count > MAX_CALL_PATCHES - patch_base {
+                            transition symbol_count != bound.function_count || length > text_store.length - base || patch_count > alpha_patches.length - patch_base {
                                 true -> failed_emit(EMIT_REFUSAL_CODE_ENCODING, first, selected_profile),
                                 false -> {
                                     let next_len: u64 = base + length;
@@ -7333,20 +7394,17 @@ machine emit_alpha_batched_image(
                                             failed_emit(EMIT_BATCH_PENDING, first, selected_profile)
                                         },
                                         false -> {
+                                            workspace.call_patch_count = next_patches;
                                             transition next_len > image_output.length {
                                                 true -> failed_emit(EMIT_REFUSAL_BUFFER_TOO_SMALL, next_len, selected_profile),
                                                 false -> {
                                                     let patched: bool = |alpha|::patch_package_calls(
                                                         @mutable text_store[..next_len],
                                                         0u64,
-                                                        @workspace.alpha_patches[..next_patches],
-                                                        @workspace.alpha_symbols[..total]
+                                                        @alpha_patches[..next_patches],
+                                                        @alpha_symbols[..total]
                                                     );
-                                                    let entry_addr: u64 = find_alpha_entry_address(
-                                                        @workspace.alpha_symbols[..total],
-                                                        bound.entry_machine_id,
-                                                        0u64
-                                                    );
+                                                    let entry_addr: u64 = find_alpha_entry_address(@alpha_symbols[..total], bound.entry_machine_id, 0u64);
                                                     transition !patched || entry_addr < |alpha_tape|::ENTRY_STUB_BYTES || entry_addr >= next_len {
                                                         true -> failed_emit(EMIT_REFUSAL_INVALID_SPAN, next_patches, selected_profile),
                                                         false ->
@@ -7378,6 +7436,10 @@ machine emit_hosted_image(
     bound: @|bound_ir|::BoundFramedMachineProgram,
     selected_profile: u8,
     workspace: @mutable EmitScratch,
+    function_ids: @mutable [u64],
+    function_offsets: @mutable [u64],
+    call_patch_offsets: @mutable [u64],
+    call_target_machines: @mutable [u64],
     image_output: @mutable [u8],
     first: u64,
     total: u64
@@ -7393,9 +7455,10 @@ machine emit_hosted_image(
     transition !arch_ok {
         true -> failed_emit(EMIT_REFUSAL_ARCH_MISMATCH, bound.target_arch as u64, selected_profile),
         false -> {
-            transition total > |bound_ir|::MAX_BOUND_FUNCTIONS || first > total || bound.function_count > total - first || bound.function_count == 0u64
-                    || bound.block_count == 0u64 || bound.function_count > |bound_ir|::MAX_BOUND_FUNCTIONS || first > |bound_ir|::MAX_BOUND_FUNCTIONS - bound.function_count
-                    || bound.block_count > |bound_ir|::MAX_BOUND_BLOCKS || bound.instruction_count > |bound_ir|::MAX_BOUND_INSTRUCTIONS {
+            transition total > function_ids.length || total > function_offsets.length || first > total || bound.function_count > total - first
+                    || first > function_ids.length || bound.function_count > function_ids.length - first || first > function_offsets.length || bound.function_count > function_offsets.length - first
+                    || bound.function_count == 0u64 || bound.block_count == 0u64 || bound.function_count > |bound_ir|::MAX_BOUND_FUNCTIONS || bound.block_count > |bound_ir|::MAX_BOUND_BLOCKS
+                    || bound.instruction_count > |bound_ir|::MAX_BOUND_INSTRUCTIONS {
                 true -> failed_emit(EMIT_REFUSAL_EMPTY_PROGRAM, 0u64, selected_profile),
                 false -> {
                     match first == 0 {
@@ -7420,7 +7483,11 @@ machine emit_hosted_image(
                         bound.function_count,
                         first,
                         init_cursor,
-                        workspace
+                        workspace,
+                        function_ids,
+                        function_offsets,
+                        call_patch_offsets,
+                        call_target_machines
                     );
                     transition after_fns.status != EMIT_OK || after_fns.text_len == 0u64 || after_fns.text_len > text_store.length {
                         true ->
@@ -7448,10 +7515,19 @@ machine emit_hosted_image(
                                     let calls_ok: bool = apply_call_patches(
                                         @mutable text_store[..after_fns.text_len],
                                         workspace,
+                                        @function_ids[..total],
+                                        @function_offsets[..total],
+                                        @call_patch_offsets[..],
+                                        @call_target_machines[..],
                                         total,
                                         native_target.architecture
                                     );
-                                    let entry_offset: u64 = find_function_text_offset(workspace, total, bound.entry_machine_id);
+                                    let entry_offset: u64 = find_function_text_offset(
+                                        @function_ids[..total],
+                                        @function_offsets[..total],
+                                        total,
+                                        bound.entry_machine_id
+                                    );
                                     transition !calls_ok || entry_offset >= after_fns.text_len {
                                         true -> failed_emit(EMIT_REFUSAL_INVALID_SPAN, workspace.call_patch_count, selected_profile),
                                         false ->
@@ -7482,9 +7558,18 @@ machine emit_hosted_image(
         fn_count: u64,
         base: u64,
         cursor: EncodeCursor,
-        ws: @mutable EmitScratch
+        ws: @mutable EmitScratch,
+        function_ids: @mutable [u64],
+        function_offsets: @mutable [u64],
+        call_patch_offsets: @mutable [u64],
+        call_target_machines: @mutable [u64]
     ) -> EncodeCursor
-        requires fn_index <= fn_count && fn_count <= |bound_ir|::MAX_BOUND_FUNCTIONS && base <= |bound_ir|::MAX_BOUND_FUNCTIONS
+        requires fn_index <= fn_count
+            && fn_count <= |bound_ir|::MAX_BOUND_FUNCTIONS
+            && base <= function_ids.length
+            && fn_count <= function_ids.length - base
+            && base <= function_offsets.length
+            && fn_count <= function_offsets.length - base
         terminates by fn_count - fn_index
     {
         transition fn_index >= fn_count || cursor.status != EMIT_OK {
@@ -7493,8 +7578,8 @@ machine emit_hosted_image(
                 let func: |bound_ir|::BoundFunctionEntry = prog.functions[fn_index];
                 let bstart: u64 = func.blocks_start;
                 let blen: u64 = func.blocks_len;
-                transition fn_index >= |bound_ir|::MAX_BOUND_FUNCTIONS - base || blen == 0u64 || bstart >= |bound_ir|::MAX_BOUND_BLOCKS || blen > |bound_ir|::MAX_BOUND_BLOCKS - bstart
-                        || bstart > prog.block_count || blen > prog.block_count - bstart {
+                transition blen == 0u64 || bstart >= |bound_ir|::MAX_BOUND_BLOCKS || blen > |bound_ir|::MAX_BOUND_BLOCKS - bstart || bstart > prog.block_count
+                        || blen > prog.block_count - bstart {
                     true -> EncodeCursor {
                             status: EMIT_REFUSAL_INVALID_SPAN,
                             site: fn_index,
@@ -7502,8 +7587,8 @@ machine emit_hosted_image(
                             encoded_count: cursor.encoded_count
                         },
                     false -> {
-                        ws.function_ids[base + fn_index] = func.machine_id;
-                        ws.function_offsets[base + fn_index] = cursor.text_len;
+                        function_ids[base + fn_index] = func.machine_id;
+                        function_offsets[base + fn_index] = cursor.text_len;
                         ws.patch_count = 0u64;
                         ws.block_base = bstart;
                         ws.dense_prefix = true;
@@ -7595,7 +7680,9 @@ machine emit_hosted_image(
                                             blen,
                                             fn_cursor,
                                             @mutable flag_events[..],
-                                            ws
+                                            ws,
+                                            call_patch_offsets,
+                                            call_target_machines
                                         );
                                         transition after_blocks.status != EMIT_OK {
                                             true -> after_blocks,
@@ -7612,7 +7699,21 @@ machine emit_hosted_image(
                                                             text_len: 0u64,
                                                             encoded_count: after_blocks.encoded_count
                                                         },
-                                                    false -> encode_all_functions(text_store, prog, profile, fn_index + 1u64, fn_count, base, after_blocks, ws)
+                                                    false ->
+                                                        encode_all_functions(
+                                                            text_store,
+                                                            prog,
+                                                            profile,
+                                                            fn_index + 1u64,
+                                                            fn_count,
+                                                            base,
+                                                            after_blocks,
+                                                            ws,
+                                                            function_ids,
+                                                            function_offsets,
+                                                            call_patch_offsets,
+                                                            call_target_machines
+                                                        )
                                                 }
                                             }
                                         }
@@ -7656,7 +7757,9 @@ machine emit_hosted_image(
         blen: u64,
         cursor: EncodeCursor,
         flag_events: @mutable [u8],
-        ws: @mutable EmitScratch
+        ws: @mutable EmitScratch,
+        call_patch_offsets: @mutable [u64],
+        call_target_machines: @mutable [u64]
     ) -> EncodeCursor
         requires boffset <= blen
             && blen <= |bound_ir|::MAX_BOUND_BLOCKS
@@ -7706,7 +7809,9 @@ machine emit_hosted_image(
                             0u64,
                             ilen,
                             cursor,
-                            ws
+                            ws,
+                            call_patch_offsets,
+                            call_target_machines
                         );
                         transition after_insts.status != EMIT_OK {
                             true -> after_insts,
@@ -7797,7 +7902,9 @@ machine emit_hosted_image(
                                             blen,
                                             after_term,
                                             flag_events,
-                                            ws
+                                            ws,
+                                            call_patch_offsets,
+                                            call_target_machines
                                         )
                                     }
                                 }
@@ -7823,7 +7930,9 @@ machine emit_hosted_image(
         ioffset: u64,
         ilen: u64,
         cursor: EncodeCursor,
-        ws: @mutable EmitScratch
+        ws: @mutable EmitScratch,
+        call_patch_offsets: @mutable [u64],
+        call_target_machines: @mutable [u64]
     ) -> EncodeCursor
         requires events.length == ilen && ioffset <= ilen && istart <= |bound_ir|::MAX_BOUND_INSTRUCTIONS && ilen <= |bound_ir|::MAX_BOUND_INSTRUCTIONS - istart
         terminates by ilen - ioffset
@@ -7864,7 +7973,9 @@ machine emit_hosted_image(
                             ioffset + 1u64,
                             ilen,
                             next_cursor,
-                            ws
+                            ws,
+                            call_patch_offsets,
+                            call_target_machines
                         )
                     },
                     false -> {
@@ -7989,7 +8100,18 @@ machine emit_hosted_image(
                                     },
                                     is_x64 -> {
                                         match !packed && (inst.opcode == |selected_ir|::SEL_OP_STORE_MEM || inst.opcode == |selected_ir|::SEL_OP_LOAD_MEM) {
-                                            true -> encode_x86_64_instruction(bank, text_store, false, inst, islot, pre_cursor, ws),
+                                            true ->
+                                                encode_x86_64_instruction(
+                                                    bank,
+                                                    text_store,
+                                                    false,
+                                                    inst,
+                                                    islot,
+                                                    pre_cursor,
+                                                    ws,
+                                                    call_patch_offsets,
+                                                    call_target_machines
+                                                ),
                                             false -> {
                                                 let live: |flags|::FlagsLivenessStep = |flags|::flags_dead_step(
                                                     flags_cursor,
@@ -7998,11 +8120,21 @@ machine emit_hosted_image(
                                                     flags_dead_at_end
                                                 );
                                                 next_flags = live.cursor;
-                                                encode_x86_64_instruction(bank, text_store, live.dead, inst, islot, pre_cursor, ws)
+                                                encode_x86_64_instruction(
+                                                    bank,
+                                                    text_store,
+                                                    live.dead,
+                                                    inst,
+                                                    islot,
+                                                    pre_cursor,
+                                                    ws,
+                                                    call_patch_offsets,
+                                                    call_target_machines
+                                                )
                                             }
                                         }
                                     },
-                                    _ -> encode_aarch64_instruction(text_store, inst, islot, pre_cursor, ws)
+                                    _ -> encode_aarch64_instruction(text_store, inst, islot, pre_cursor, ws, call_patch_offsets, call_target_machines)
                                 };
                                 transition encoded_cursor.status != EMIT_OK {
                                     true -> encoded_cursor,
@@ -8053,7 +8185,9 @@ machine emit_hosted_image(
                                             ioffset + 1u64,
                                             ilen,
                                             next_cursor,
-                                            ws
+                                            ws,
+                                            call_patch_offsets,
+                                            call_target_machines
                                         )
                                     }
                                 }

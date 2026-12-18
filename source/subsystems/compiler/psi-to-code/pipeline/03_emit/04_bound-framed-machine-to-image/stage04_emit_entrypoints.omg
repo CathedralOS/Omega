@@ -138,6 +138,12 @@ public machine stage04_emit_native_image(
         selected_profile,
         |selections|::opt_selections_empty(),
         @mutable workspace.state,
+        @mutable workspace.function_ids[..],
+        @mutable workspace.function_offsets[..],
+        @mutable workspace.call_patch_offsets[..],
+        @mutable workspace.call_target_machines[..],
+        @mutable workspace.alpha_symbols[..],
+        @mutable workspace.alpha_patches[..],
         image_output,
         0u64,
         bound.function_count
