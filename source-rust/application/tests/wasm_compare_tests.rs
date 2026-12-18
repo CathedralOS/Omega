@@ -890,39 +890,38 @@ fn wasm32_wasi_auto_vectorized_integer_loops_agree() {
         ],
     );
     for (directory, options) in [
-        ("vector", &["--compare-tests"][..]),
+        ("vector", &[][..]),
         ("scalar", &["--disable-optimization", "AutoVectorize"]),
     ] {
         let output = project::omega(
             scratch.path(),
             &[
-                &["build", "--target", "wasm32_wasi", "--build-dir", directory][..],
+                &[
+                    "build",
+                    "--compare-tests",
+                    "--target",
+                    "wasm32_wasi",
+                    "--build-dir",
+                    directory,
+                ][..],
                 options,
                 &["build.omg"],
             ]
             .concat(),
         );
         let vectorized = directory == "vector";
-        if vectorized {
-            assert_compare_passed(
-                "auto_vectorize_wasm",
-                "wasm32_wasi",
-                &output,
-                &[
-                    "check_multiply_add",
-                    "check_halfwords",
-                    "check_truncation",
-                    "check_narrow_store",
-                    "check_offset_conversions",
-                ],
-            );
-        } else {
-            assert!(
-                output.status.success(),
-                "{}",
-                String::from_utf8_lossy(&output.stderr)
-            );
-        }
+        assert_compare_passed(
+            directory,
+            "wasm32_wasi",
+            &output,
+            &[
+                "check_multiply_add",
+                "check_halfwords",
+                "check_truncation",
+                "check_narrow_store",
+                "check_offset_conversions",
+            ],
+        );
         // Compare the published entry modules as well. Scalar execution alone
         // would pass every arithmetic check if the optimizer never fired.
         let image = std::fs::read(
@@ -933,7 +932,11 @@ fn wasm32_wasi_auto_vectorized_integer_loops_agree() {
         )
         .unwrap();
         for (instruction, encoding) in [
-            ("i32x4.mul", &[0xfd, 0xb5, 0x01][..]),
+            ("i32x4.splat followed by local.set", &[0xfd, 0x11, 0x21][..]),
+            ("i16x8.splat followed by local.set", &[0xfd, 0x10, 0x21]),
+            ("fourth v128.load", &[0xfd, 0x00, 0, 48]),
+            ("fourth v128.store", &[0xfd, 0x0b, 0, 48]),
+            ("i32x4.mul", &[0xfd, 0xb5, 0x01]),
             ("i32x4.add", &[0xfd, 0xae, 0x01]),
             ("i16x8.add", &[0xfd, 0x8e, 0x01]),
             ("i32x4.shl", &[0xfd, 0xab, 0x01]),
