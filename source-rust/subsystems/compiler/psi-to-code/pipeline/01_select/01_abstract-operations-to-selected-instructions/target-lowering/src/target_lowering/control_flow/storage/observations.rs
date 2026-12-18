@@ -25,6 +25,7 @@ pub(crate) fn lower(
     prepared: &crate::target_lowering::function_signature::PreparedFunctionSignature,
 ) -> Result<(), LoweringError> {
     let (function, structural_types, live, operations, provenance) = site.parts();
+    let allow_scalar_cleanup = live.allow_scalar_cleanup;
     let mut values = scalar_values(live, &prepared.scalar_parameters, structural_types)?;
 
     let lower_byte_observation = |operation, values, provenance_operations| {
@@ -159,6 +160,7 @@ pub(crate) fn lower(
                 *right,
                 IntegerBinaryKind::Arithmetic(*arithmetic),
                 *psi_operation,
+                allow_scalar_cleanup,
             )?;
             provenance.operations.push(*psi_operation);
             (
@@ -197,7 +199,12 @@ pub(crate) fn lower(
             result,
             ..
         } => {
-            if !try_lower_integer_operation(operation, &mut values, &mut provenance.operations)? {
+            if !try_lower_integer_operation(
+                operation,
+                &mut values,
+                &mut provenance.operations,
+                allow_scalar_cleanup,
+            )? {
                 return Err(LoweringError::unsupported_control_flow(function.machine));
             }
             let known = values
@@ -369,7 +376,15 @@ pub(crate) fn lower(
                 };
                 Ok(KnownScalar::BooleanRuntime(expression))
             };
-            let known = equal_boolean(operand(*left)?, operand(*right)?, *psi_operation, *result)?;
+            let known = equal_boolean(
+                *left,
+                operand(*left)?,
+                *right,
+                operand(*right)?,
+                *psi_operation,
+                *result,
+                allow_scalar_cleanup,
+            )?;
             provenance.operations.push(*psi_operation);
             (
                 *psi_operation,
@@ -427,6 +442,7 @@ pub(crate) fn lower(
                     right_value,
                     *psi_operation,
                     *result,
+                    allow_scalar_cleanup,
                 )?
             } else {
                 order_integer(
@@ -437,6 +453,7 @@ pub(crate) fn lower(
                     *psi_operation,
                     *result,
                     matches!(operation, AbstractOperation::IntegerLessOrEqual { .. }),
+                    allow_scalar_cleanup,
                 )?
             };
             provenance.operations.push(*psi_operation);
@@ -840,5 +857,156 @@ mod tests {
             find_sorted_overflow(&overflow, &id_30),
             Some(KnownScalar::Boolean(false))
         ));
+    }
+
+    #[test]
+    fn scalar_cleanup_gates_integer_immediate_folding() {
+        use abstract_operations::{
+            IntegerArithmetic, IntegerArithmeticOperator, IntegerOverflowPolicy,
+            IntegerShiftDirection, IntegerShiftPolicy,
+        };
+        use semantic_vocabulary::{
+            BlockId, IntegerType, IntegerValue, OperationId, ScalarBitOperation,
+        };
+
+        let live = LiveDefinitions {
+            borrowed_reference_sources: std::sync::Arc::new(Default::default()),
+            stored_reference_effects: std::sync::Arc::new(Default::default()),
+            reference_position: (BlockId::new(1).unwrap(), 0),
+            access_formals: Vec::new(),
+            structural_homes: Default::default(),
+            integers: Default::default(),
+            booleans: Default::default(),
+            scalar_homes: Default::default(),
+            ieee_float_constants: Default::default(),
+            scalar_block_parameters: Default::default(),
+            views: Default::default(),
+            block_views: Default::default(),
+            address_joins: Default::default(),
+            owned_arrivals: Default::default(),
+            lengths: Default::default(),
+            trivial_affine_locals: Default::default(),
+            references: Default::default(),
+            retired_reference_roots: Default::default(),
+            reference_edge_exits: Vec::new(),
+            allow_scalar_cleanup: false,
+        };
+        let catalog = abstract_operations::StructuralTypeCatalog::default();
+        let types = StructuralTypeLookup::new(
+            &catalog,
+            target::TargetProfile::LinuxX64
+                .native_realization()
+                .unwrap(),
+            None,
+            &[],
+        )
+        .unwrap();
+
+        let u32_type = IntegerType::new(IntegerSign::Unsigned, 32).unwrap();
+        let u64_type = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+        let op = OperationId::new(1).unwrap();
+        let left_id = ValueId::new(1).unwrap();
+        let right_id = ValueId::new(2).unwrap();
+        let result_id = ValueId::new(3).unwrap();
+
+        let run_case = |operation: &AbstractOperation, allow_cleanup: bool| {
+            let mut values = ScalarValues::new(&live, &[], &types);
+            values.insert(
+                left_id,
+                KnownScalar::Integer {
+                    scalar_type: u32_type,
+                    value: KnownInteger::Immediate(IntegerValue::Unsigned(12)),
+                },
+            );
+            values.insert(
+                right_id,
+                KnownScalar::Integer {
+                    scalar_type: u32_type,
+                    value: KnownInteger::Immediate(IntegerValue::Unsigned(2)),
+                },
+            );
+            let mut provenance = Vec::new();
+            assert!(
+                try_lower_integer_operation(operation, &mut values, &mut provenance, allow_cleanup)
+                    .unwrap()
+            );
+            values.remove(&result_id).unwrap()
+        };
+
+        let cases = [
+            AbstractOperation::IntegerArithmetic {
+                psi_operation: op,
+                result: result_id,
+                scalar_type: u32_type,
+                arithmetic: IntegerArithmetic::new(
+                    IntegerOverflowPolicy::Wrapping,
+                    IntegerArithmeticOperator::Add,
+                    None,
+                )
+                .unwrap(),
+                left: left_id,
+                right: right_id,
+            },
+            AbstractOperation::IntegerBitwiseAnd {
+                psi_operation: op,
+                result: result_id,
+                scalar_type: u32_type,
+                left: left_id,
+                right: right_id,
+            },
+            AbstractOperation::IntegerBitwiseNot {
+                psi_operation: op,
+                result: result_id,
+                scalar_type: u32_type,
+                operand: left_id,
+            },
+            AbstractOperation::IntegerBitOp {
+                psi_operation: op,
+                result: result_id,
+                scalar_type: u32_type,
+                operation: ScalarBitOperation::TrailingZeros,
+                operand: left_id,
+            },
+            AbstractOperation::IntegerWiden {
+                psi_operation: op,
+                result: result_id,
+                source_type: u32_type,
+                target_type: u64_type,
+                operand: left_id,
+            },
+            AbstractOperation::IntegerShift {
+                psi_operation: op,
+                result: result_id,
+                value_type: u32_type,
+                count_type: u32_type,
+                policy: IntegerShiftPolicy::Wrapping,
+                direction: IntegerShiftDirection::Left,
+                value: left_id,
+                count: right_id,
+            },
+        ];
+
+        for operation in &cases {
+            assert!(
+                matches!(
+                    run_case(operation, false),
+                    KnownScalar::Integer {
+                        value: KnownInteger::Runtime(_),
+                        ..
+                    }
+                ),
+                "expected unfolded runtime expression when TargetScalarCleanup is disabled for {operation:?}"
+            );
+            assert!(
+                matches!(
+                    run_case(operation, true),
+                    KnownScalar::Integer {
+                        value: KnownInteger::Immediate(_),
+                        ..
+                    }
+                ),
+                "expected folded immediate when TargetScalarCleanup is enabled for {operation:?}"
+            );
+        }
     }
 }

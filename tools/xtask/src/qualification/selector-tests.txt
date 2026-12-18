@@ -48,6 +48,7 @@ instruction_selection::selection::scalar_graph::arithmetic::integer_arithmetic::
 instruction_selection::selection::scalar_graph::arithmetic::integer_arithmetic::tests::immediate_constants_folds_byte_subslice_read_indices_within_u12
 instruction_selection::selection::scalar_graph::arithmetic::integer_arithmetic::tests::immediate_constants_folds_exact_add_sub_and_compare_across_widths_and_predicates
 instruction_selection::selection::scalar_graph::arithmetic::integer_arithmetic::tests::immediate_constants_folds_power_of_two_multiply_and_unsigned_divide
+instruction_selection::selection::scalar_graph::arithmetic::integer_arithmetic::tests::immediate_folding_policy_gates_power_of_two_and_static_compare_and_dce
 instruction_selection::selection::scalar_graph::arithmetic::integer_arithmetic::tests::mask_identity_requires_every_cleared_bit_to_be_zero
 instruction_selection::selection::scalar_graph::arithmetic::integer_arithmetic::tests::proved_value_ranges_folds_signed_power_of_two_div_rem_and_static_compares
 instruction_selection::selection::scalar_graph::arithmetic::integer_arithmetic::tests::scoped_boolean_outcomes_cross_parallel_bindings_only_when_every_edge_agrees

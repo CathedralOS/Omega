@@ -280,6 +280,7 @@ pub(crate) fn select_function(
             publication,
             Some(&byte_slice_aliases),
             &scoped_ranges,
+            input.target_scalar_cleanup,
         );
     let mut builder = Builder {
         environment,
@@ -416,7 +417,11 @@ pub(crate) fn select_function(
         Some(&builder.transport.byte_slice_aliases),
         &absorbed_branch_constants,
         scoped_ranges,
-        input.signed_power_of_two_remainder,
+        integer_arithmetic::ImmediateFoldingPolicy {
+            signed_power_of_two_remainder: input.signed_power_of_two_remainder,
+            power_of_two_multiply_or_divide: input.target_instruction_fusion,
+            static_compare: input.target_scalar_cleanup,
+        },
     );
     structural::entry(function, source, hardware_entry, environment, &mut builder)?;
     if let Some(hardware_entry) = hardware_entry {

@@ -8,6 +8,7 @@ use target_operations::{BoundarySettlementBinding, ScalarFunctionAbi, TargetFunc
 
 mod native_boundaries;
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn lower_function(
     function: &AbstractFunction,
     optimized: &optimization_unit::PsiOptimizationFunction,
@@ -24,6 +25,7 @@ pub(super) fn lower_function(
     selected_calls: &crate::target_lowering::selected_boundary_calls::SelectedCallsByCall,
     native_callbacks: &crate::target_lowering::coordination::native_callbacks::NativeCallbacksByOperation,
     installed_interrupts: Option<&provider_admission::AdmittedInstalledInterruptCohort>,
+    allow_scalar_cleanup: bool,
 ) -> Result<TargetFunction, LoweringError> {
     if let Some((operation, boundary)) =
         native_boundaries::unsupported_scalar_call(function, settlements, selected_calls)
@@ -52,5 +54,6 @@ pub(super) fn lower_function(
         scalar_abis,
         native_callbacks,
         installed_interrupts,
+        allow_scalar_cleanup,
     )
 }

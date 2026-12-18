@@ -144,6 +144,9 @@ pub(crate) mod optimized {
         let bindings =
             super::provider_evidence::bind_provider_executions(optimized.plan(), settlements)
                 .map_err(|error| error.with_boundary_context(optimized.plan()))?;
+        let allow_scalar_cleanup = target_rules
+            .selections()
+            .contains(optimization_core::Optimization::TargetScalarCleanup);
         let program =
             super::coordination::lower_to_target_operations_with_settlements_and_installation(
                 optimized.plan(),
@@ -153,6 +156,7 @@ pub(crate) mod optimized {
                 installation.as_ref(),
                 lowering_facts.native_callbacks().callbacks(),
                 Some(&lowering_facts),
+                allow_scalar_cleanup,
             )
             .map_err(|error| error.with_boundary_context(optimized.plan()))?;
         let prepared = Arc::new(prepare(

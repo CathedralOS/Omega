@@ -16,6 +16,7 @@ pub(in crate::target_lowering::scalar) fn lower_shift(
     policy: IntegerShiftPolicy,
     direction: IntegerShiftDirection,
     psi_operation: semantic_vocabulary::OperationId,
+    allow_scalar_cleanup: bool,
 ) -> Result<KnownInteger, LoweringError> {
     let mismatch = || LoweringError::IntegerOperandTypeMismatch {
         operation: IntegerOperandMismatchKind::Shift(policy),
@@ -35,7 +36,7 @@ pub(in crate::target_lowering::scalar) fn lower_shift(
             IntegerShiftPolicy::Wrapping,
             KnownInteger::Immediate(value),
             KnownInteger::Immediate(count),
-        ) => policy
+        ) if allow_scalar_cleanup => policy
             .evaluate(direction, value_type, value, count_type, count)
             .map(KnownInteger::Immediate)
             .ok_or_else(mismatch),

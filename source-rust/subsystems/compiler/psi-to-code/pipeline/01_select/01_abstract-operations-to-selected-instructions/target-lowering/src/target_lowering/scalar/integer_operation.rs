@@ -45,6 +45,7 @@ pub(crate) fn try_lower_integer_operation(
     operation: &AbstractOperation,
     values: &mut ScalarValues<'_>,
     provenance: &mut Vec<semantic_vocabulary::OperationId>,
+    allow_scalar_cleanup: bool,
 ) -> Result<bool, LoweringError> {
     let (psi_operation, result, scalar_type, value) = match operation {
         AbstractOperation::IntegerConstant {
@@ -86,6 +87,7 @@ pub(crate) fn try_lower_integer_operation(
                 *right,
                 IntegerBinaryKind::Arithmetic(*arithmetic),
                 *psi_operation,
+                allow_scalar_cleanup,
             )?,
         ),
         AbstractOperation::IntegerBitwiseNot {
@@ -108,7 +110,7 @@ pub(crate) fn try_lower_integer_operation(
                 None => return Err(LoweringError::UnknownValue(*operand)),
             };
             let value = match operand_value {
-                KnownInteger::Immediate(value) => {
+                KnownInteger::Immediate(value) if allow_scalar_cleanup => {
                     KnownInteger::Immediate(scalar_type.bitwise_not(value).ok_or(
                         LoweringError::IntegerOperandTypeMismatch {
                             operation: IntegerOperandMismatchKind::Bitwise,
@@ -116,12 +118,10 @@ pub(crate) fn try_lower_integer_operation(
                         },
                     )?)
                 }
-                KnownInteger::Runtime(expression) => {
-                    KnownInteger::Runtime(TargetIntegerExpression::BitwiseNot {
-                        psi_operation: *psi_operation,
-                        operand: Box::new(expression),
-                    })
-                }
+                operand_value => KnownInteger::Runtime(TargetIntegerExpression::BitwiseNot {
+                    psi_operation: *psi_operation,
+                    operand: Box::new(operand_value.into_expression(*operand)),
+                }),
             };
             (*psi_operation, *result, *scalar_type, value)
         }
@@ -145,16 +145,14 @@ pub(crate) fn try_lower_integer_operation(
                 None => return Err(LoweringError::UnknownValue(*operand)),
             };
             let value = match operand_value {
-                KnownInteger::Immediate(value) => KnownInteger::Immediate(
+                KnownInteger::Immediate(value) if allow_scalar_cleanup => KnownInteger::Immediate(
                     fold_bit_op(*bit_op, *scalar_type, value).ok_or_else(mismatch)?,
                 ),
-                KnownInteger::Runtime(expression) => {
-                    KnownInteger::Runtime(TargetIntegerExpression::BitOp {
-                        psi_operation: *psi_operation,
-                        operation: *bit_op,
-                        operand: Box::new(expression),
-                    })
-                }
+                operand_value => KnownInteger::Runtime(TargetIntegerExpression::BitOp {
+                    psi_operation: *psi_operation,
+                    operation: *bit_op,
+                    operand: Box::new(operand_value.into_expression(*operand)),
+                }),
             };
             (*psi_operation, *result, *scalar_type, value)
         }
@@ -178,19 +176,19 @@ pub(crate) fn try_lower_integer_operation(
                 None => return Err(LoweringError::UnknownValue(*operand)),
             };
             let value = match operand_value {
-                KnownInteger::Immediate(value) => KnownInteger::Immediate(
+                KnownInteger::Immediate(value) if allow_scalar_cleanup => KnownInteger::Immediate(
                     source_type
                         .widen_value_to(*target_type, value)
                         .ok_or_else(mismatch)?,
                 ),
-                KnownInteger::Runtime(expression) if source_type.can_widen_to(*target_type) => {
+                operand_value if source_type.can_widen_to(*target_type) => {
                     KnownInteger::Runtime(TargetIntegerExpression::IntegerWiden {
                         psi_operation: *psi_operation,
                         source_type: *source_type,
-                        operand: Box::new(expression),
+                        operand: Box::new(operand_value.into_expression(*operand)),
                     })
                 }
-                KnownInteger::Runtime(_) => return Err(mismatch()),
+                _ => return Err(mismatch()),
             };
             (*psi_operation, *result, *target_type, value)
         }
@@ -260,6 +258,7 @@ pub(crate) fn try_lower_integer_operation(
                     *right,
                     kind,
                     *psi_operation,
+                    allow_scalar_cleanup,
                 )?,
             )
         }
@@ -286,6 +285,7 @@ pub(crate) fn try_lower_integer_operation(
                 *policy,
                 *direction,
                 *psi_operation,
+                allow_scalar_cleanup,
             )?,
         ),
         _ => return Ok(false),

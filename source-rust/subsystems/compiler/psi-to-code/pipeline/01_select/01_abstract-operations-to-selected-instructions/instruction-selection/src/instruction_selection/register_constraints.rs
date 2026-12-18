@@ -24,10 +24,11 @@ pub(crate) fn selection_constraints(
             );
         }
         let required =
-            crate::instruction_selection::selection::value_transport::required_values_with_publication(
+            crate::instruction_selection::selection::value_transport::required_values_with_publication_and_cleanup(
                 function,
                 &assembly_values,
                 plan.publication.function(function.machine),
+                legalized.target_scalar_cleanup,
             );
         let fn_start = fixed_inputs.len();
         if let Some(hardware_entry) = abi.and_then(|abi| abi.assembly_hardware_entry) {
