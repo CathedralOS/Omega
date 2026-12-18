@@ -545,3 +545,285 @@ public machine test_wired_all_behavior_exclusions_entrypoints(
     let z: [u8; 32] = |entry|::behavior_exclusions_zero_digest32();
     require_true(|entry|::behavior_exclusions_digest32_eq(z, z));
 }
+
+public machine test_exclusions_and_receipts_unbounded_slices(
+    bufs: @mutable BehaviorExclusionsTestBufs
+)
+    satisfies BehaviorExclusionsTests::run
+    crashes? Trap
+{
+    // 1. Exclusions union & membership with 36 unique services + 24 absent services (exceeding old 16 cap):
+    mutable lhs_svcs: [u64; 40] = zero_value::<[u64; 40]>();
+    mutable lhs_abs: [u64; 32] = zero_value::<[u64; 32]>();
+    mutable lhs_counts: |ex|::ExclusionCounts = |ex|::exclusion_counts_empty();
+    lhs_counts.crash_mask = |ex|::CRASH_BIT_TRAP;
+
+    mutable rhs_svcs: [u64; 24] = zero_value::<[u64; 24]>();
+    mutable rhs_abs: [u64; 24] = zero_value::<[u64; 24]>();
+    mutable rhs_counts: |ex|::ExclusionCounts = |ex|::exclusion_counts_empty();
+    rhs_counts.crash_mask = |ex|::CRASH_BIT_ABORT;
+
+    // Insert 24 services (ids 1..25) into lhs, 20 services (ids 13..33 -> 12 overlap + 8 new = 32 total) into rhs.
+    insert_range_svcs(@mutable lhs_svcs[..], @mutable lhs_counts, 1u64, 25u64);
+    insert_range_svcs(@mutable rhs_svcs[..], @mutable rhs_counts, 13u64, 33u64);
+    insert_range_abs(@mutable lhs_abs[..], @mutable lhs_counts, 100u64, 114u64);
+    insert_range_abs(@mutable rhs_abs[..], @mutable rhs_counts, 110u64, 124u64);
+
+    require_true(lhs_counts.service_count == 24u64 && rhs_counts.service_count == 20u64);
+    require_true(|entry|::behavior_exclusions_union_into(
+        @mutable lhs_svcs[..],
+        @mutable lhs_abs[..],
+        @mutable lhs_counts,
+        @rhs_svcs[..],
+        @rhs_abs[..],
+        rhs_counts
+    ));
+    require_true(lhs_counts.service_count == 32u64 && lhs_counts.absent_service_count == 24u64);
+    require_true(lhs_counts.crash_mask == (|ex|::CRASH_BIT_TRAP | |ex|::CRASH_BIT_ABORT));
+    require_true(|ex|::excludes_service_slice(@lhs_svcs[..], lhs_counts.service_count, 1u64));
+    require_true(|ex|::excludes_service_slice(@lhs_svcs[..], lhs_counts.service_count, 32u64));
+    require_true(!|ex|::excludes_service_slice(@lhs_svcs[..], lhs_counts.service_count, 33u64));
+
+    // Fail-closed when destination slice is undersized for union:
+    mutable tiny_svcs: [u64; 4] = zero_value::<[u64; 4]>();
+    mutable tiny_abs: [u64; 4] = zero_value::<[u64; 4]>();
+    mutable tiny_counts: |ex|::ExclusionCounts = |ex|::exclusion_counts_empty();
+    require_true(!|entry|::behavior_exclusions_union_into(
+        @mutable tiny_svcs[..],
+        @mutable tiny_abs[..],
+        @mutable tiny_counts,
+        @rhs_svcs[..],
+        @rhs_abs[..],
+        rhs_counts
+    ));
+
+    // 2. Receipt sealing, integrity, and saved-publication verification with 32 selected machines & 24 services (> 16 cap):
+    mutable text_pool: [u8; 128] = zero_value::<[u8; 128]>();
+    // Target "arm64" at [0..5], followed by 24 distinct 4-byte service names "s00\0".."s23\0" at [8 + i*4 .. 8 + i*4 + 3].
+    text_pool[0u64] = 97u8;
+    text_pool[1u64] = 114u8;
+    text_pool[2u64] = 109u8;
+    text_pool[3u64] = 54u8;
+    text_pool[4u64] = 52u8;
+    mutable svc_spans: [|rcpt|::ByteSpan; 24] = zero_value::<[|rcpt|::ByteSpan; 24]>();
+    init_service_pool_24(@mutable text_pool[..], @mutable svc_spans[..], 0u64);
+
+    mutable machines32: [u64; 32] = zero_value::<[u64; 32]>();
+    init_machines_32(@mutable machines32[..], 0u64);
+
+    let art_id: [u8; 32] = fill_digest32(11u8);
+    let prog_fp: [u8; 32] = fill_digest32(22u8);
+    let prov_cl: [u8; 32] = fill_digest32(33u8);
+    let auth_rev: [u8; 32] = fill_digest32(44u8);
+    let real_id: [u8; 32] = fill_digest32(55u8);
+    let target_sp: |rcpt|::ByteSpan = |rcpt|::ByteSpan { start: 0u64, len: 5u64 };
+
+    let draft_hdr: |rcpt|::ReceiptHeader = |rcpt|::ReceiptHeader {
+        schema: |rcpt|::BEHAVIOR_EXCLUSION_SCHEMA_V1,
+        artifact_identity: art_id,
+        vocabulary_marker: 7u32,
+        program_fingerprint: prog_fp,
+        target_span: target_sp,
+        entry: 100u64,
+        selected_provider_closure: prov_cl,
+        terminal_authority_closure_review: auth_rev,
+        has_realization_identity: true,
+        realization_identity: real_id,
+        exclusion_masks: |rcpt|::CanonicalExclusionMasks { crash_mask: |ex|::CRASH_BIT_TRAP, physical_mask: 3u16 },
+        evidence_digest: |rcpt|::zero_digest32()
+    };
+
+    let sealed: |rcpt|::ReceiptSealResult = |entry|::behavior_exclusions_receipt_seal_slice(
+        @mutable bufs.enc,
+        draft_hdr,
+        @machines32[..],
+        @svc_spans[..],
+        @text_pool[..]
+    );
+    require_true(sealed.ok);
+    require_true(!|rcpt|::digest32_eq(sealed.header.evidence_digest, |rcpt|::zero_digest32()));
+
+    let check_inputs: |rcpt|::SavedPublicationCheckHeader = |rcpt|::SavedPublicationCheckHeader {
+        artifact_identity: art_id,
+        vocabulary_marker: 7u32,
+        program_fingerprint: prog_fp,
+        target_span: target_sp,
+        entry: 100u64,
+        selected_provider_closure: prov_cl,
+        terminal_authority_closure_review: auth_rev,
+        has_realization_identity: true,
+        realization_identity: real_id
+    };
+
+    // Exact 32-machine scope + subset (20 of 24) required services succeeds:
+    require_true(|entry|::behavior_exclusions_verify_saved_publication_claim_slice(
+        @mutable bufs.enc,
+        check_inputs,
+        @machines32[..],
+        sealed.header,
+        @machines32[..],
+        @svc_spans[..],
+        |rcpt|::CanonicalExclusionMasks { crash_mask: |ex|::CRASH_BIT_TRAP, physical_mask: 1u16 },
+        @svc_spans[0u64..20u64],
+        @text_pool[..]
+    ) == |rcpt|::RCPT_OK);
+
+    // Scope mismatch (31 vs 32 machines) fails closed with RCPT_ERR_SCOPE_DIFFERS:
+    require_true(|entry|::behavior_exclusions_verify_saved_publication_claim_slice(
+        @mutable bufs.enc,
+        check_inputs,
+        @machines32[0u64..31u64],
+        sealed.header,
+        @machines32[..],
+        @svc_spans[..],
+        |rcpt|::CanonicalExclusionMasks { crash_mask: |ex|::CRASH_BIT_TRAP, physical_mask: 1u16 },
+        @svc_spans[0u64..20u64],
+        @text_pool[..]
+    ) == |rcpt|::RCPT_ERR_SCOPE_DIFFERS);
+
+    // Stronger required policy (requiring Abort bit not in claimed receipt) fails closed with RCPT_ERR_WEAKER_POLICY:
+    require_true(|entry|::behavior_exclusions_verify_saved_publication_claim_slice(
+        @mutable bufs.enc,
+        check_inputs,
+        @machines32[..],
+        sealed.header,
+        @machines32[..],
+        @svc_spans[..],
+        |rcpt|::CanonicalExclusionMasks { crash_mask: |ex|::CRASH_BIT_ABORT, physical_mask: 1u16 },
+        @svc_spans[0u64..20u64],
+        @text_pool[..]
+    ) == |rcpt|::RCPT_ERR_WEAKER_POLICY);
+
+    // Tampered machine list fails digest integrity with RCPT_ERR_DIGEST_MISMATCH:
+    mutable tampered_machines: [u64; 32] = machines32;
+    tampered_machines[31u64] = 9999u64;
+    require_true(|entry|::behavior_exclusions_verify_saved_publication_claim_slice(
+        @mutable bufs.enc,
+        check_inputs,
+        @tampered_machines[..],
+        sealed.header,
+        @tampered_machines[..],
+        @svc_spans[..],
+        |rcpt|::CanonicalExclusionMasks { crash_mask: |ex|::CRASH_BIT_TRAP, physical_mask: 1u16 },
+        @svc_spans[0u64..20u64],
+        @text_pool[..]
+    ) == |rcpt|::RCPT_ERR_DIGEST_MISMATCH);
+
+    // Out-of-bounds service span fails sealing cleanly:
+    mutable bad_spans: [|rcpt|::ByteSpan; 1] = [|rcpt|::ByteSpan { start: 200u64, len: 4u64 }];
+    require_true(!|entry|::behavior_exclusions_receipt_seal_slice(@mutable bufs.enc, draft_hdr, @machines32[..], @bad_spans[..], @text_pool[..]).ok);
+
+    machine insert_range_svcs(
+        svcs: @mutable [u64],
+        counts: @mutable |ex|::ExclusionCounts,
+        cur: u64,
+        end: u64
+    )
+        requires cur <= end
+        crashes? Trap
+        terminates by end - cur
+    {
+        transition cur < end {
+            true -> {
+                require_true(|entry|::behavior_exclusions_with_service_into(svcs, counts, cur));
+                insert_range_svcs(svcs, counts, cur + 1u64, end)
+            },
+            _ -> {}
+        }
+    }
+
+    machine insert_range_abs(
+        abs: @mutable [u64],
+        counts: @mutable |ex|::ExclusionCounts,
+        cur: u64,
+        end: u64
+    )
+        requires cur <= end
+        crashes? Trap
+        terminates by end - cur
+    {
+        transition cur < end {
+            true -> {
+                require_true(|ex|::exclusions_with_absent_service_into(abs, counts, cur));
+                insert_range_abs(abs, counts, cur + 1u64, end)
+            },
+            _ -> {}
+        }
+    }
+
+    machine init_service_pool_24(
+        pool: @mutable [u8],
+        spans: @mutable [|rcpt|::ByteSpan],
+        i: u64
+    )
+        requires pool.length >= 128u64 && spans.length >= 24u64 && i <= 24u64
+        terminates by 24u64 - i
+    {
+        transition i < 24u64 {
+            true -> {
+                let start: u64 = 8u64 + (i * 4u64);
+                pool[start] = 115u8;
+                pool[start + 1u64] = (48u64 + (i / 10u64)) as u8;
+                pool[start + 2u64] = (48u64 + (i % 10u64)) as u8;
+                spans[i] = |rcpt|::ByteSpan { start: start, len: 3u64 };
+                init_service_pool_24(pool, spans, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine init_machines_32(
+        machines: @mutable [u64],
+        i: u64
+    )
+        requires machines.length >= 32u64 && i <= 32u64
+        terminates by 32u64 - i
+    {
+        transition i < 32u64 {
+            true -> {
+                machines[i] = 100u64 + i;
+                init_machines_32(machines, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine fill_digest32(
+        b: u8
+    ) -> [u8; 32] {
+        [
+            b,
+            b,
+            b,
+            b,
+            b,
+            b,
+            b,
+            b,
+            b,
+            b,
+            b,
+            b,
+            b,
+            b,
+            b,
+            b,
+            b,
+            b,
+            b,
+            b,
+            b,
+            b,
+            b,
+            b,
+            b,
+            b,
+            b,
+            b,
+            b,
+            b,
+            b,
+            b
+        ]
+    }
+}
