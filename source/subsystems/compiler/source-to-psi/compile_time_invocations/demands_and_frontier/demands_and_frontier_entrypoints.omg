@@ -132,6 +132,136 @@ public machine daf_value_kind_waits_for_itself(
     |dv|::value_kind_waits_for_itself(kind)
 }
 
+public machine daf_compute_computation_reach_with_scratch(
+    dependency_slots: @[|dem|::DependencySlotRow],
+    dependency_edges: @[|dem|::SymbolKey],
+    only_described_edges: @[|dem|::SymbolKey],
+    refusal_owners: @[|dem|::RefusalOwnerRow],
+    start_roots: @[|dem|::SymbolKey],
+    start_root_start: u64,
+    start_root_count: u64,
+    pending_stack_scratch: @mutable [|dem|::SymbolKey],
+    described_stack_scratch: @mutable [|dem|::SymbolKey],
+    source_output: @mutable [|dem|::SymbolKey],
+    executed_output: @mutable [|dem|::SymbolKey]
+) -> |dv|::ComputationReachResult
+    reaches none
+    requires start_root_start <= start_roots.length
+    requires start_root_count <= start_roots.length - start_root_start
+    ensures result.source_count <= source_output.length
+    ensures result.executed_count <= executed_output.length
+{
+    |dv|::compute_computation_reach_with_scratch(
+        dependency_slots,
+        dependency_edges,
+        only_described_edges,
+        refusal_owners,
+        start_roots,
+        start_root_start,
+        start_root_count,
+        pending_stack_scratch,
+        described_stack_scratch,
+        source_output,
+        executed_output
+    )
+}
+
+public machine daf_settle_in_demand_order_slices(
+    descriptors: @[|dv|::DemandedValueDescriptor],
+    holder_symbols: @[|dem|::SymbolKey],
+    root_symbols: @[|dem|::SymbolKey],
+    const_symbols: @[|dem|::SymbolKey],
+    dependency_slots: @[|dem|::DependencySlotRow],
+    dependency_edges: @[|dem|::SymbolKey],
+    only_described_edges: @[|dem|::SymbolKey],
+    refusal_owners: @[|dem|::RefusalOwnerRow],
+    behaviors: @[|dv|::ValueEvaluationBehavior],
+    has_first_program: bool,
+    first_program_generation: u64,
+    first_program_shared_layouts: bool,
+    worker_count: u64,
+    fail_refresh_on_round: bool,
+    fail_refresh_round_number: u64,
+    log: @mutable |dv|::SettlementLogHeader,
+    evaluated_positions: @mutable [u32],
+    evaluated_round_numbers: @mutable [u64],
+    recorded_reaches: @mutable [|dv|::RecordedReachEntry],
+    cycle_notes: @mutable [|dv|::CycleDiagnosticNote],
+    holder_starts_scratch: @mutable [u32],
+    flat_holders_scratch: @mutable [|dem|::SymbolKey],
+    read_starts_scratch: @mutable [u32],
+    flat_reads_scratch: @mutable [|dem|::SymbolKey],
+    waits_for_itself_scratch: @mutable [bool],
+    reach_source_scratch: @mutable [|dem|::SymbolKey],
+    reach_executed_scratch: @mutable [|dem|::SymbolKey],
+    pending_stack_scratch: @mutable [|dem|::SymbolKey],
+    described_stack_scratch: @mutable [|dem|::SymbolKey],
+    waiting_for_scratch: @mutable [u32],
+    need_starts_scratch: @mutable [u32],
+    needs_scratch: @mutable [u32],
+    reader_starts_scratch: @mutable [u32],
+    readers_scratch: @mutable [u32],
+    settled_scratch: @mutable [bool],
+    ready_scratch: @mutable [u32],
+    held_bindings_scratch: @mutable [|ord|::HolderBinding],
+    reader_counts_scratch: @mutable [u32],
+    next_reader_cursors_scratch: @mutable [u32],
+    visit_steps_scratch: @mutable [u32],
+    walk_path_scratch: @mutable [u32],
+    round_positions_scratch: @mutable [u32],
+    round_demands_scratch: @mutable [|dv|::RoundDemandRow],
+    batch_judgments_scratch: @mutable [|dv|::JudgedCallRecord]
+) -> u8
+    reaches none
+{
+    |dv|::settle_in_demand_order_slices(
+        descriptors,
+        holder_symbols,
+        root_symbols,
+        const_symbols,
+        dependency_slots,
+        dependency_edges,
+        only_described_edges,
+        refusal_owners,
+        behaviors,
+        has_first_program,
+        first_program_generation,
+        first_program_shared_layouts,
+        worker_count,
+        fail_refresh_on_round,
+        fail_refresh_round_number,
+        log,
+        evaluated_positions,
+        evaluated_round_numbers,
+        recorded_reaches,
+        cycle_notes,
+        holder_starts_scratch,
+        flat_holders_scratch,
+        read_starts_scratch,
+        flat_reads_scratch,
+        waits_for_itself_scratch,
+        reach_source_scratch,
+        reach_executed_scratch,
+        pending_stack_scratch,
+        described_stack_scratch,
+        waiting_for_scratch,
+        need_starts_scratch,
+        needs_scratch,
+        reader_starts_scratch,
+        readers_scratch,
+        settled_scratch,
+        ready_scratch,
+        held_bindings_scratch,
+        reader_counts_scratch,
+        next_reader_cursors_scratch,
+        visit_steps_scratch,
+        walk_path_scratch,
+        round_positions_scratch,
+        round_demands_scratch,
+        batch_judgments_scratch
+    )
+}
+
 // 4. demands.omg
 public machine daf_symbol_key_is_valid(
     symbol: |dem|::SymbolKey

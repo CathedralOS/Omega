@@ -3622,3 +3622,325 @@ public machine test_demand_order_unbounded_100_dag_and_80_cycle()
     assert_true(cyc.kind == |order_engine|::ROUND_KIND_NO_FIRST_STEP && cyc.item_count == 10u64);
     assert_true(out_positions[0u64] == 70u32 && out_positions[1u64] == 71u32 && out_positions[9u64] == 79u32);
 }
+
+machine build_300_reach_chain(
+    slots: @mutable [|demand_types|::DependencySlotRow],
+    edges: @mutable [|demand_types|::SymbolKey],
+    only_desc: @mutable [|demand_types|::SymbolKey],
+    idx: u64
+)
+    requires idx <= 300u64 && slots.length >= 300u64 && edges.length >= 300u64 && only_desc.length >= 1u64
+    terminates by 300u64 - idx
+{
+    transition idx < 300u64 {
+        false -> {},
+        true -> {
+            let sym: |demand_types|::SymbolKey = |demand_types|::SymbolKey { arena_index: (idx + 1u64) as u32, generation: 1u32 };
+            match idx < 299u64 {
+                true -> {
+                    let next_sym: |demand_types|::SymbolKey = |demand_types|::SymbolKey { arena_index: (idx + 2u64) as u32, generation: 1u32 };
+                    edges[idx] = next_sym;
+                    // Transition from executable to described-only at node 149 -> 150.
+                    match idx == 149u64 {
+                        true -> {
+                            only_desc[0u64] = next_sym;
+                            slots[idx] = |demand_types|::DependencySlotRow {
+                                owner_symbol: sym,
+                                edge_start: idx,
+                                edge_count: 1u64,
+                                only_described_start: 0u64,
+                                only_described_count: 1u64
+                            };
+                        },
+                        false -> {
+                            slots[idx] = |demand_types|::DependencySlotRow {
+                                owner_symbol: sym,
+                                edge_start: idx,
+                                edge_count: 1u64,
+                                only_described_start: 0u64,
+                                only_described_count: 0u64
+                            };
+                        }
+                    };
+                },
+                false -> {
+                    slots[idx] = |demand_types|::DependencySlotRow {
+                        owner_symbol: sym,
+                        edge_start: 0u64,
+                        edge_count: 0u64,
+                        only_described_start: 0u64,
+                        only_described_count: 0u64
+                    };
+                }
+            };
+            build_300_reach_chain(slots, edges, only_desc, idx + 1u64)
+        }
+    }
+}
+
+machine build_80_settlement_dag(
+    descs: @mutable [|value_engine|::DemandedValueDescriptor],
+    holders: @mutable [|demand_types|::SymbolKey],
+    roots: @mutable [|demand_types|::SymbolKey],
+    dep_slots: @mutable [|demand_types|::DependencySlotRow],
+    dep_edges: @mutable [|demand_types|::SymbolKey],
+    behaviors: @mutable [|value_engine|::ValueEvaluationBehavior],
+    idx: u64
+)
+    requires idx <= 80u64 && descs.length >= 80u64 && holders.length >= 80u64 && roots.length >= 80u64
+    requires dep_slots.length >= 80u64 && dep_edges.length >= 80u64 && behaviors.length >= 80u64
+    terminates by 80u64 - idx
+{
+    transition idx < 80u64 {
+        false -> {},
+        true -> {
+            let sym: |demand_types|::SymbolKey = |demand_types|::SymbolKey { arena_index: (idx + 1u64) as u32, generation: 1u32 };
+            holders[idx] = sym;
+            // 4 layers of 20 values each: 0..20 have no deps; `i >= 20` depends on `i - 20`.
+            let root_start: u32 = idx as u32;
+            let root_end: u32 = match idx < 20u64 {
+                true -> root_start,
+                false -> (idx + 1u64) as u32
+            };
+            match idx >= 20u64 {
+                true -> {
+                    let prev_idx: u64 = idx - 20u64;
+                    let prev_sym: |demand_types|::SymbolKey = |demand_types|::SymbolKey { arena_index: (prev_idx + 1u64) as u32, generation: 1u32 };
+                    roots[idx] = prev_sym;
+                },
+                false -> {
+                    roots[idx] = |demand_types|::NO_SYMBOL_KEY;
+                }
+            };
+            dep_slots[idx] = |demand_types|::DependencySlotRow {
+                owner_symbol: sym,
+                edge_start: 0u64,
+                edge_count: 0u64,
+                only_described_start: 0u64,
+                only_described_count: 0u64
+            };
+            dep_edges[idx] = sym;
+            descs[idx] = |value_engine|::DemandedValueDescriptor {
+                kind: |value_engine|::VALUE_KIND_INITIALIZER,
+                local_index: idx as u32,
+                holder_start: idx as u32,
+                holder_end: (idx + 1u64) as u32,
+                root_start: root_start,
+                root_end: root_end,
+                has_span: false,
+                span: |demand_types|::EMPTY_SOURCE_SPAN,
+                description_id: idx + 1u64
+            };
+            let call_key: |value_engine|::PlannedCallKey = |value_engine|::PlannedCallKey {
+                program_kind: |value_engine|::CALL_PROGRAM_GENERAL,
+                requester_symbol: sym,
+                target_symbol: sym,
+                argument_fingerprint: idx + 1u64
+            };
+            behaviors[idx] = |value_engine|::ValueEvaluationBehavior {
+                has_planned_call: true,
+                planned_call: call_key,
+                actual_call: call_key,
+                succeeds: true,
+                entry_id: idx + 1u64,
+                error_code: 0u64
+            };
+            build_80_settlement_dag(descs, holders, roots, dep_slots, dep_edges, behaviors, idx + 1u64)
+        }
+    }
+}
+
+public machine test_demanded_values_unbounded_300_reach_and_80_settlement()
+    satisfies DemandsAndFrontierTests::run
+    crashes? Trap
+{
+    // 1. 300-symbol reach chain (> legacy 256-entry stack cap) split 150 executed + 150 described-only.
+    mutable slots300: [|demand_types|::DependencySlotRow; 300];
+    mutable edges300: [|demand_types|::SymbolKey; 300];
+    mutable only_desc1: [|demand_types|::SymbolKey; 1];
+    let empty_refusals: [|demand_types|::RefusalOwnerRow; 0] = [];
+    build_300_reach_chain(@mutable slots300[..], @mutable edges300[..], @mutable only_desc1[..], 0u64);
+    let root300: [|demand_types|::SymbolKey; 1] = [|demand_types|::SymbolKey { arena_index: 1u32, generation: 1u32 }];
+    mutable pending300: [|demand_types|::SymbolKey; 300];
+    mutable described300: [|demand_types|::SymbolKey; 300];
+    mutable src300: [|demand_types|::SymbolKey; 300];
+    mutable exec300: [|demand_types|::SymbolKey; 300];
+    let reach_ok: |value_engine|::ComputationReachResult = |daf_ep|::daf_compute_computation_reach_with_scratch(
+        @slots300[..],
+        @edges300[..],
+        @only_desc1[..],
+        @empty_refusals[..],
+        @root300[..],
+        0u64,
+        1u64,
+        @mutable pending300[..],
+        @mutable described300[..],
+        @mutable src300[..],
+        @mutable exec300[..]
+    );
+    assert_true(!reach_ok.overflowed && reach_ok.source_count == 300u64 && reach_ok.executed_count == 150u64);
+
+    // Negative twin: undersized source_output fails closed with overflowed == true.
+    let reach_short: |value_engine|::ComputationReachResult = |daf_ep|::daf_compute_computation_reach_with_scratch(
+        @slots300[..],
+        @edges300[..],
+        @only_desc1[..],
+        @empty_refusals[..],
+        @root300[..],
+        0u64,
+        1u64,
+        @mutable pending300[..],
+        @mutable described300[..],
+        @mutable src300[0u64..128u64],
+        @mutable exec300[..]
+    );
+    assert_true(reach_short.overflowed);
+
+    // 2. 80-value 4-layer settlement DAG (> legacy SETTLE_MAX_VALUES = 64) composing demand_order_*_slices.
+    mutable descs80: [|value_engine|::DemandedValueDescriptor; 80];
+    mutable holders80: [|demand_types|::SymbolKey; 80];
+    mutable roots80: [|demand_types|::SymbolKey; 80];
+    mutable dep_slots80: [|demand_types|::DependencySlotRow; 80];
+    mutable dep_edges80: [|demand_types|::SymbolKey; 80];
+    mutable behaviors80: [|value_engine|::ValueEvaluationBehavior; 80];
+    let empty_syms: [|demand_types|::SymbolKey; 0] = [];
+    build_80_settlement_dag(
+        @mutable descs80[..],
+        @mutable holders80[..],
+        @mutable roots80[..],
+        @mutable dep_slots80[..],
+        @mutable dep_edges80[..],
+        @mutable behaviors80[..],
+        0u64
+    );
+
+    mutable log_hdr: |value_engine|::SettlementLogHeader = |value_engine|::settlement_log_header_empty();
+    mutable eval_pos: [u32; 80];
+    mutable eval_rnd: [u64; 80];
+    mutable rec_reach: [|value_engine|::RecordedReachEntry; 80];
+    mutable cyc_notes: [|value_engine|::CycleDiagnosticNote; 80];
+    mutable hs80: [u32; 81];
+    mutable flat_h80: [|demand_types|::SymbolKey; 80];
+    mutable rs80: [u32; 81];
+    mutable flat_r80: [|demand_types|::SymbolKey; 80];
+    mutable sw80: [bool; 80];
+    mutable r_src80: [|demand_types|::SymbolKey; 80];
+    mutable r_exec80: [|demand_types|::SymbolKey; 80];
+    mutable p_stk80: [|demand_types|::SymbolKey; 80];
+    mutable d_stk80: [|demand_types|::SymbolKey; 80];
+    mutable wf80: [u32; 80];
+    mutable ns80: [u32; 81];
+    mutable needs80: [u32; 80];
+    mutable rds80: [u32; 81];
+    mutable readers80: [u32; 80];
+    mutable settled80: [bool; 80];
+    mutable ready80: [u32; 80];
+    mutable held_b80: [|order_engine|::HolderBinding; 80];
+    mutable rcnt80: [u32; 80];
+    mutable rcur80: [u32; 80];
+    mutable vis80: [u32; 80];
+    mutable wlk80: [u32; 80];
+    mutable rpos80: [u32; 80];
+    mutable rdem80: [|value_engine|::RoundDemandRow; 80];
+    mutable bjudg80: [|value_engine|::JudgedCallRecord; 80];
+
+    let st: u8 = |daf_ep|::daf_settle_in_demand_order_slices(
+        @descs80[..],
+        @holders80[..],
+        @roots80[..],
+        @empty_syms[..],
+        @dep_slots80[..],
+        @dep_edges80[..],
+        @empty_syms[..],
+        @empty_refusals[..],
+        @behaviors80[..],
+        true,
+        10u64,
+        false,
+        4u64,
+        false,
+        0u64,
+        @mutable log_hdr,
+        @mutable eval_pos[..],
+        @mutable eval_rnd[..],
+        @mutable rec_reach[..],
+        @mutable cyc_notes[..],
+        @mutable hs80[..],
+        @mutable flat_h80[..],
+        @mutable rs80[..],
+        @mutable flat_r80[..],
+        @mutable sw80[..],
+        @mutable r_src80[..],
+        @mutable r_exec80[..],
+        @mutable p_stk80[..],
+        @mutable d_stk80[..],
+        @mutable wf80[..],
+        @mutable ns80[..],
+        @mutable needs80[..],
+        @mutable rds80[..],
+        @mutable readers80[..],
+        @mutable settled80[..],
+        @mutable ready80[..],
+        @mutable held_b80[..],
+        @mutable rcnt80[..],
+        @mutable rcur80[..],
+        @mutable vis80[..],
+        @mutable wlk80[..],
+        @mutable rpos80[..],
+        @mutable rdem80[..],
+        @mutable bjudg80[..]
+    );
+    assert_true(st == |value_engine|::SETTLE_STATUS_OK);
+    assert_true(log_hdr.rounds_executed == 4u64 && log_hdr.evaluated_count == 80u64 && log_hdr.shared_call_rounds == 4u64);
+    assert_true(log_hdr.recorded_reach_count == 60u64 && log_hdr.used_first_program);
+    assert_true(eval_pos[0u64] == 0u32 && eval_rnd[0u64] == 0u64 && eval_pos[79u64] == 79u32 && eval_rnd[79u64] == 3u64);
+
+    // Negative twin: undersized waiting_for_scratch fails closed with SETTLE_STATUS_CAPACITY_EXCEEDED.
+    let st_short: u8 = |daf_ep|::daf_settle_in_demand_order_slices(
+        @descs80[..],
+        @holders80[..],
+        @roots80[..],
+        @empty_syms[..],
+        @dep_slots80[..],
+        @dep_edges80[..],
+        @empty_syms[..],
+        @empty_refusals[..],
+        @behaviors80[..],
+        true,
+        10u64,
+        false,
+        4u64,
+        false,
+        0u64,
+        @mutable log_hdr,
+        @mutable eval_pos[..],
+        @mutable eval_rnd[..],
+        @mutable rec_reach[..],
+        @mutable cyc_notes[..],
+        @mutable hs80[..],
+        @mutable flat_h80[..],
+        @mutable rs80[..],
+        @mutable flat_r80[..],
+        @mutable sw80[..],
+        @mutable r_src80[..],
+        @mutable r_exec80[..],
+        @mutable p_stk80[..],
+        @mutable d_stk80[..],
+        @mutable wf80[0u64..64u64],
+        @mutable ns80[..],
+        @mutable needs80[..],
+        @mutable rds80[..],
+        @mutable readers80[..],
+        @mutable settled80[..],
+        @mutable ready80[..],
+        @mutable held_b80[..],
+        @mutable rcnt80[..],
+        @mutable rcur80[..],
+        @mutable vis80[..],
+        @mutable wlk80[..],
+        @mutable rpos80[..],
+        @mutable rdem80[..],
+        @mutable bjudg80[..]
+    );
+    assert_true(st_short == |value_engine|::SETTLE_STATUS_CAPACITY_EXCEEDED);
+}
