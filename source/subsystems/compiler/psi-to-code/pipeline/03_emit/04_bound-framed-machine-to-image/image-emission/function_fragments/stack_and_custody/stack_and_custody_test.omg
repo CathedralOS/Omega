@@ -5,6 +5,14 @@ public trait StackAndCustodyTests {
         crashes? Trap;
 }
 
+public data StackAndCustodyTestFn = machine() crashes? Trap;
+
+public machine run_stack_and_custody_test<const Test: StackAndCustodyTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine assert_true(
     cond: bool
 )
@@ -154,4 +162,30 @@ public machine test_write_line_custody()
         layout_total: 42u64
     };
     assert_true(!|sc|::linux_write_line_envelope_is_exact(wl_bad_off));
+}
+
+public machine test_caller_edge_range_soa()
+    satisfies StackAndCustodyTests::run
+    crashes? Trap
+{
+    let empty: [u64; 0] = [];
+    assert_true(|sc|::call_edges_sorted(@empty[..]));
+    let r_empty: |sc|::CallerEdgeRange = |sc|::find_caller_edge_range_soa(@empty[..], 1u64);
+    assert_true(r_empty.start == 0u64 && r_empty.count == 0u64);
+
+    let sorted: [u64; 6] = [1u64, 3u64, 3u64, 7u64, 7u64, 7u64];
+    assert_true(|sc|::call_edges_sorted(@sorted[..]));
+    let r1: |sc|::CallerEdgeRange = |sc|::find_caller_edge_range_soa(@sorted[..], 1u64);
+    let r3: |sc|::CallerEdgeRange = |sc|::find_caller_edge_range_soa(@sorted[..], 3u64);
+    let r5: |sc|::CallerEdgeRange = |sc|::find_caller_edge_range_soa(@sorted[..], 5u64);
+    let r7: |sc|::CallerEdgeRange = |sc|::find_caller_edge_range_soa(@sorted[..], 7u64);
+    let r9: |sc|::CallerEdgeRange = |sc|::find_caller_edge_range_soa(@sorted[..], 9u64);
+    assert_true(r1.start == 0u64 && r1.count == 1u64);
+    assert_true(r3.start == 1u64 && r3.count == 2u64);
+    assert_true(r5.start == 3u64 && r5.count == 0u64);
+    assert_true(r7.start == 3u64 && r7.count == 3u64);
+    assert_true(r9.start == 6u64 && r9.count == 0u64);
+
+    let unsorted: [u64; 3] = [3u64, 1u64, 7u64];
+    assert_true(!|sc|::call_edges_sorted(@unsorted[..]));
 }

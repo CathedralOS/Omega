@@ -145,6 +145,12 @@ pub(super) fn temporary_stack_index(
     rows: &[FunctionTemporaryStack],
     machine: MachineId,
 ) -> Result<usize, Error> {
+    let probe_index = machine.get().saturating_sub(1) as usize;
+    if let Some(row) = rows.get(probe_index)
+        && row.machine == machine
+    {
+        return Ok(probe_index);
+    }
     rows.binary_search_by_key(&machine, |row| row.machine)
         .map_err(|_| Error::Mismatch("missing selected function for temporary stack replay"))
 }
@@ -167,11 +173,16 @@ fn ordered_temporary_stack_rows(
 
 pub(super) fn temporary_stack_bytes_by_function(
     source: &ObjectEmissionInput,
-) -> Result<Vec<FunctionTemporaryStack>, Error> {
-    ordered_temporary_stack_rows(
-        source.emission_facts().physical.temporary_stack.clone(),
-        "temporary stack plan repeats a function",
-    )
+) -> Result<std::borrow::Cow<'_, [FunctionTemporaryStack]>, Error> {
+    let rows = source.emission_facts().physical.temporary_stack.as_slice();
+    if rows
+        .windows(2)
+        .all(|pair| pair[0].machine < pair[1].machine)
+    {
+        return Ok(std::borrow::Cow::Borrowed(rows));
+    }
+    ordered_temporary_stack_rows(rows.to_vec(), "temporary stack plan repeats a function")
+        .map(std::borrow::Cow::Owned)
 }
 
 fn mix_u64(raw: u64) -> usize {

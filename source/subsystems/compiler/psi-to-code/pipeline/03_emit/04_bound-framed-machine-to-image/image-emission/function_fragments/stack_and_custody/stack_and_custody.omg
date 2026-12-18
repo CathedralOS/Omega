@@ -249,3 +249,105 @@ public machine linux_write_line_envelope_is_exact(
             }
     }
 }
+
+public data CallerEdgeRange [copy] {
+    start: u64;
+    count: u64;
+}
+
+// Returns true when `caller_ids` is sorted in non-decreasing order so
+// `find_caller_edge_range_soa` can slice per-caller internal calls in O(log C).
+public machine call_edges_sorted(
+    caller_ids: @[u64]
+) -> bool {
+    match caller_ids.length <= 1u64 {
+        true -> true,
+        false -> scan_sorted(caller_ids, 1u64)
+    }
+
+    machine scan_sorted(
+        caller_ids: @[u64],
+        idx: u64
+    ) -> bool
+        requires idx >= 1u64 && idx <= caller_ids.length
+        terminates by caller_ids.length - idx
+    {
+        transition idx < caller_ids.length {
+            false -> true,
+            true ->
+                match caller_ids[idx - 1u64] <= caller_ids[idx] {
+                    false -> false,
+                    true -> scan_sorted(caller_ids, idx + 1u64)
+                }
+        }
+    }
+}
+
+// Dense SoA O(log C) per-caller internal call range query over sorted `caller_ids`,
+// mirroring `source/stack_calls.rs::InternalCallIndex::edges_for`.
+public machine find_caller_edge_range_soa(
+    caller_ids: @[u64],
+    target_caller: u64
+) -> CallerEdgeRange
+    ensures result.start <= caller_ids.length && result.count <= caller_ids.length - result.start
+{
+    let first: u64 = lower_bound(caller_ids, 0u64, caller_ids.length, target_caller);
+    let end: u64 = upper_bound(caller_ids, first, caller_ids.length - first, target_caller);
+    CallerEdgeRange { start: first, count: end - first }
+
+    machine lower_bound(
+        caller_ids: @[u64],
+        lo: u64,
+        len: u64,
+        target: u64
+    ) -> u64
+        requires lo <= caller_ids.length && len <= caller_ids.length - lo
+        ensures result <= caller_ids.length
+        terminates by len
+    {
+        transition len == 0u64 {
+            true -> lo,
+            false -> {
+                let half: u64 = len / 2u64;
+                match half < len && half < caller_ids.length - lo {
+                    false -> lo,
+                    true -> {
+                        let mid: u64 = lo + half;
+                        match caller_ids[mid] < target {
+                            true -> lower_bound(caller_ids, mid + 1u64, len - half - 1u64, target),
+                            false -> lower_bound(caller_ids, lo, half, target)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine upper_bound(
+        caller_ids: @[u64],
+        lo: u64,
+        len: u64,
+        target: u64
+    ) -> u64
+        requires lo <= caller_ids.length && len <= caller_ids.length - lo
+        ensures result >= lo && result <= caller_ids.length
+        terminates by len
+    {
+        transition len == 0u64 {
+            true -> lo,
+            false -> {
+                let half: u64 = len / 2u64;
+                match half < len && half < caller_ids.length - lo {
+                    false -> lo,
+                    true -> {
+                        let mid: u64 = lo + half;
+                        match caller_ids[mid] <= target {
+                            true -> upper_bound(caller_ids, mid + 1u64, len - half - 1u64, target),
+                            false -> upper_bound(caller_ids, lo, half, target)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

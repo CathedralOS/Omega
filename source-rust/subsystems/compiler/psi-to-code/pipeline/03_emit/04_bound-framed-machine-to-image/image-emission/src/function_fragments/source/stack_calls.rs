@@ -28,27 +28,36 @@ impl From<&machine_code::PlacedInternalMachineCallResolution> for CallStackEdge 
 
 pub(in crate::function_fragments) struct InternalCallIndex<'input> {
     calls: &'input [machine_code::PlacedInternalMachineCallResolution],
-    order: Vec<(MachineId, usize)>,
+    order: Option<Vec<(MachineId, usize)>>,
 }
 
 impl<'input> InternalCallIndex<'input> {
     pub(in crate::function_fragments) fn build(source: &'input ObjectEmissionInput) -> Self {
         let calls = &source.text_section().resolved_internal_machine_calls;
-        let mut order: Vec<(MachineId, usize)> = calls
-            .iter()
-            .enumerate()
-            .map(|(call_index, call)| (call.caller, call_index))
-            .collect();
-        if !order.is_sorted() {
+        let order = (!calls.is_sorted_by_key(|call| call.caller)).then(|| {
+            let mut order: Vec<(MachineId, usize)> = calls
+                .iter()
+                .enumerate()
+                .map(|(call_index, call)| (call.caller, call_index))
+                .collect();
             order.sort_unstable();
-        }
+            order
+        });
         Self { calls, order }
     }
 
     fn edges_for(&self, machine: MachineId) -> Vec<CallStackEdge> {
-        let first = self.order.partition_point(|&(caller, _)| caller < machine);
-        let count = self.order[first..].partition_point(|&(caller, _)| caller == machine);
-        self.order[first..first + count]
+        let Some(order) = self.order.as_deref() else {
+            let first = self.calls.partition_point(|call| call.caller < machine);
+            let count = self.calls[first..].partition_point(|call| call.caller == machine);
+            return self.calls[first..first + count]
+                .iter()
+                .map(CallStackEdge::from)
+                .collect();
+        };
+        let first = order.partition_point(|&(caller, _)| caller < machine);
+        let count = order[first..].partition_point(|&(caller, _)| caller == machine);
+        order[first..first + count]
             .iter()
             .map(|&(_, call_index)| CallStackEdge::from(&self.calls[call_index]))
             .collect()

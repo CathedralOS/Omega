@@ -112,8 +112,8 @@ fn validate_original(
             "object foreign call plans differ from retained publication",
         ));
     }
-    if source::replayed_temporary_stack_bytes_by_function(replay)?
-        != source::temporary_stack_bytes_by_function(&artifact.emission_input)?
+    if source::replayed_temporary_stack_bytes_by_function(replay)?.as_slice()
+        != source::temporary_stack_bytes_by_function(&artifact.emission_input)?.as_ref()
     {
         return Err(Error::Mismatch(
             "temporary stack plan differs from retained instructions",
@@ -196,7 +196,7 @@ fn validate(
         Vec::new()
     } else {
         let replayed = source::decoded_temporary_stack_bytes_by_function(source)?;
-        if replayed != source::temporary_stack_bytes_by_function(source)? {
+        if replayed.as_slice() != source::temporary_stack_bytes_by_function(source)?.as_ref() {
             return Err(Error::Mismatch(
                 "temporary stack plan differs from independently decoded instruction effects",
             ));
