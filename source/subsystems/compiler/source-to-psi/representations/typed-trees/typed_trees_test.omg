@@ -301,3 +301,109 @@ public machine test_selection_exclusions_unbounded_slices_and_heapsort_compactio
         }
     }
 }
+
+public machine test_package_openings_unbounded_slices_and_heapsort_compaction(
+    _bufs: @mutable TypedTreesTestBufs
+)
+    satisfies TypedTreesTests::run
+    crashes? Trap
+{
+    // 1. 160 descending duplicated projections (> legacy 64 cap) compact cleanly to 80 sorted rows.
+    mutable rows: [|po|::OpenedPackageField; 162];
+    fill_descending_dup_projections(@mutable rows[..], 0u64);
+    mutable count: u64 = 160u64;
+    require_true(|tte|::tte_compact_package_projections_slice(@mutable rows[..], @mutable count) == |po|::RETAIN_OK);
+    require_true(count == 80u64);
+    verify_sorted_projections(@rows[..], 0u64);
+
+    // 2. Binary lookups and unbounded retain beyond legacy 64 cap.
+    let first_key: |po|::HandleKey = |po|::HandleKey { arena_index: 1u32, generation: 1u32 };
+    let last_key: |po|::HandleKey = |po|::HandleKey { arena_index: 80u32, generation: 1u32 };
+    let found_first: |po|::ProjectionLookup = |tte|::tte_find_package_projection_slice(@rows[..], 80u64, first_key);
+    let found_last: |po|::ProjectionLookup = |tte|::tte_find_package_projection_slice(@rows[..], 80u64, last_key);
+    require_true(found_first.found && found_first.position == 0u64);
+    require_true(found_last.found && found_last.position == 79u64);
+
+    // Monotonic tail insert (81), interior insert (40, gen 2), exact duplicate, and conflict.
+    let tail_row: |po|::OpenedPackageField = |po|::OpenedPackageField {
+        expression: |po|::HandleKey { arena_index: 81u32, generation: 1u32 },
+        field: 810u64,
+        opening: 81u64,
+        result_type: 1081u64
+    };
+    let mid_row: |po|::OpenedPackageField = |po|::OpenedPackageField {
+        expression: |po|::HandleKey { arena_index: 40u32, generation: 2u32 },
+        field: 402u64,
+        opening: 40u64,
+        result_type: 1042u64
+    };
+    let conflict_row: |po|::OpenedPackageField = |po|::OpenedPackageField {
+        expression: |po|::HandleKey { arena_index: 40u32, generation: 2u32 },
+        field: 402u64,
+        opening: 999u64,
+        result_type: 1042u64
+    };
+    require_true(|tte|::tte_retain_package_projection_slice(@mutable rows[..], @mutable count, tail_row) == |po|::RETAIN_OK);
+    require_true(|tte|::tte_retain_package_projection_slice(@mutable rows[..], @mutable count, mid_row) == |po|::RETAIN_OK);
+    require_true(|tte|::tte_retain_package_projection_slice(@mutable rows[..], @mutable count, mid_row) == |po|::RETAIN_OK);
+    require_true(|tte|::tte_retain_package_projection_slice(@mutable rows[..], @mutable count, conflict_row) == |po|::RETAIN_CONFLICT);
+    require_true(count == 82u64);
+
+    // Strictly-sorted fast path on already-compacted table succeeds idempotently.
+    require_true(|tte|::tte_compact_package_projections_slice(@mutable rows[..], @mutable count) == |po|::RETAIN_OK);
+    require_true(count == 82u64);
+
+    // 3. Bulk compaction detects conflicting duplicate keys and refuses invalid/full slices.
+    mutable conflict_batch: [|po|::OpenedPackageField; 2] = [mid_row, conflict_row];
+    mutable conflict_count: u64 = 2u64;
+    require_true(|tte|::tte_compact_package_projections_slice(@mutable conflict_batch[..], @mutable conflict_count) == |po|::RETAIN_CONFLICT);
+    require_true(conflict_count == 2u64);
+
+    mutable full_slice: [|po|::OpenedPackageField; 1] = [mid_row];
+    mutable full_count: u64 = 1u64;
+    require_true(|tte|::tte_retain_package_projection_slice(@mutable full_slice[..], @mutable full_count, tail_row) == |po|::RETAIN_FULL);
+    mutable bad_count: u64 = 2u64;
+    require_true(|tte|::tte_compact_package_projections_slice(@mutable full_slice[..], @mutable bad_count) == |po|::RETAIN_FULL);
+
+    machine fill_descending_dup_projections(
+        dst: @mutable [|po|::OpenedPackageField],
+        idx: u64
+    )
+        requires dst.length == 162u64 && idx <= 80u64
+        terminates by 80u64 - idx
+    {
+        transition idx < 80u64 {
+            false -> {},
+            true -> {
+                let k: u64 = 80u64 - idx;
+                let row: |po|::OpenedPackageField = |po|::OpenedPackageField {
+                    expression: |po|::HandleKey { arena_index: k as u32, generation: 1u32 },
+                    field: k * 10u64,
+                    opening: k,
+                    result_type: 1000u64 + k
+                };
+                dst[idx] = row;
+                dst[80u64 + idx] = row;
+                fill_descending_dup_projections(dst, idx + 1u64)
+            }
+        }
+    }
+
+    machine verify_sorted_projections(
+        vals: @[|po|::OpenedPackageField],
+        idx: u64
+    )
+        requires vals.length == 162u64 && idx <= 80u64
+        terminates by 80u64 - idx
+        crashes? Trap
+    {
+        transition idx < 80u64 {
+            false -> {},
+            true -> {
+                let k: u64 = idx + 1u64;
+                require_true(vals[idx].expression.arena_index == k as u32 && vals[idx].expression.generation == 1u32 && vals[idx].field == k * 10u64);
+                verify_sorted_projections(vals, idx + 1u64)
+            }
+        }
+    }
+}
