@@ -1488,6 +1488,75 @@ public machine test_runtime_array_read_binds_the_declared_index_and_extent(
     require_ok(!admit(bufs));
 }
 
+public machine test_wide_array_keeps_its_address_and_all_stores(
+    bufs: @mutable RecordFieldTestBufs
+)
+    satisfies RecordFieldTests::run
+    crashes? Trap
+{
+    let count: u64 = 1024;
+    let end: u64 = |abstract_ir|::MAX_ABSTRACT_OPERATIONS;
+    let start: u64 = end - count - 1;
+    mutable arguments: [u64; 1024];
+    fill(@mutable arguments[..], 0);
+    let full: |places|::FieldStep = initialize(bufs, @arguments[..], start);
+    require_ok(full.ok && full.next_dest == end);
+    let home: |abstract_ir|::AdmittedOpInput = bufs.bridge_workspace.input_program.operations[start];
+    require_ok(home.operation_kind == |abstract_ir|::ADMIT_OP_FRAME_ADDRESS && home.result_value_id == count + 1 && home.local_storage_bytes == 8192);
+    let high: |abstract_ir|::AdmittedOpInput = bufs.bridge_workspace.input_program.operations[start + 1];
+    let low: |abstract_ir|::AdmittedOpInput = bufs.bridge_workspace.input_program.operations[end - 1];
+    require_ok(high.left_value_id == home.result_value_id && high.right_value_id == count && high.storage_byte_offset == 8184);
+    require_ok(low.left_value_id == home.result_value_id && low.right_value_id == 1 && low.storage_byte_offset == 0);
+
+    require_ok(!initialize(bufs, @arguments[..], start + 1).ok);
+
+    machine initialize(
+        bufs: @mutable RecordFieldTestBufs,
+        arguments: @[u64],
+        start: u64
+    ) -> |places|::FieldStep {
+        let count: u64 = arguments.length;
+        let op: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+            kind: |structural|::OP_ESTABLISH_SCALAR_ARRAY,
+            result: |scalar_body|::ScalarValue { scalar_type: |scalar_body|::unit_result_type(), .. },
+            left: 1,
+            right: count,
+            argument_count: count,
+            ..
+        };
+        mutable locals: |places|::LocalFields;
+        locals.next_register = count +| 1;
+        locals.layout.array_storage[0] = true;
+        locals.layout.array_elements[0] = |scalar_body|::unsigned_type(64);
+        |places|::lower(
+            @bufs.publish_input.blocks.records,
+            arguments,
+            @mutable locals,
+            op,
+            |abstract_ir|::SCALAR_TYPE_UNIT,
+            true,
+            start,
+            @mutable bufs.bridge_workspace.input_program
+        )
+    }
+
+    machine fill(
+        args: @mutable [u64],
+        i: u64
+    )
+        requires i <= args.length
+        terminates by args.length - i
+    {
+        transition i < args.length {
+            true -> {
+                args[i] = i + 1;
+                fill(args, i + 1)
+            },
+            false -> {}
+        }
+    }
+}
+
 public machine test_explicit_array_projects_the_ordered_scalar_values(
     bufs: @mutable RecordFieldTestBufs
 )
