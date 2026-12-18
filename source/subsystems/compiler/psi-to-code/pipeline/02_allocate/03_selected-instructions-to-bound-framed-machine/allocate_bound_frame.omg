@@ -305,34 +305,44 @@ machine map_layout_custody_to_protocol(
 machine populate_solved_homes_loop(
     domain_count: u64,
     domain_index: u64,
+    solved_assigned_homes: @[u64],
     solver_view_to_physical_view: @[u16],
     domain_register_classes: @[u16],
-    workspace: @mutable Stage03AllocationWorkspace
+    invariant_homes: @mutable [|invariants_check|::HomeAssignmentRow],
+    preservation_homes: @mutable [|preservation|::HomeRow],
+    assigned_physical_views: @mutable [u16]
 ) -> bool
-    requires domain_count <= MAX_ALLOC_DOMAINS && domain_index <= domain_count
-    requires domain_count <= domain_register_classes.length
+    requires domain_index <= domain_count && domain_count <= 4294967296u64
+    requires domain_count <= solved_assigned_homes.length && domain_count <= domain_register_classes.length
+    requires domain_count <= invariant_homes.length && domain_count <= preservation_homes.length && domain_count <= assigned_physical_views.length
     terminates by domain_count - domain_index
 {
     transition domain_index < domain_count {
         false -> true,
         true -> {
-            let solver_view_index: u64 = workspace.solver.assigned_homes[domain_index];
+            let solver_view_index: u64 = solved_assigned_homes[domain_index];
             match solver_view_index < solver_view_to_physical_view.length && solver_view_index <= 4294967295u64 {
                 false -> false,
                 true -> {
                     let physical_view_id: u16 = solver_view_to_physical_view[solver_view_index];
                     let register_class_id: u16 = domain_register_classes[domain_index];
-                    workspace.invariant_homes[domain_index] = |invariants_check|::HomeAssignmentRow {
-                        vreg: domain_index as u32,
-                        view_id: solver_view_index as u32
-                    };
-                    workspace.preservation_homes[domain_index] = |preservation|::HomeRow {
+                    invariant_homes[domain_index] = |invariants_check|::HomeAssignmentRow { vreg: domain_index as u32, view_id: solver_view_index as u32 };
+                    preservation_homes[domain_index] = |preservation|::HomeRow {
                         virtual_register: domain_index as u32,
                         class_id: register_class_id,
                         view_id: physical_view_id
                     };
-                    workspace.assigned_physical_views[domain_index] = physical_view_id;
-                    populate_solved_homes_loop(domain_count, domain_index + 1u64, solver_view_to_physical_view, domain_register_classes, workspace)
+                    assigned_physical_views[domain_index] = physical_view_id;
+                    populate_solved_homes_loop(
+                        domain_count,
+                        domain_index + 1u64,
+                        solved_assigned_homes,
+                        solver_view_to_physical_view,
+                        domain_register_classes,
+                        invariant_homes,
+                        preservation_homes,
+                        assigned_physical_views
+                    )
                 }
             }
         }
@@ -342,23 +352,25 @@ machine populate_solved_homes_loop(
 machine copy_callee_save_slots_loop(
     slot_count: u64,
     slot_index: u64,
-    workspace: @mutable Stage03AllocationWorkspace
+    callee_save_storage_slots: @[|callee_save_storage|::CalleeSaveSlotOut],
+    callee_save_frame_slots: @mutable [|frame_layout|::CalleeSaveFrameSlot]
 )
-    requires slot_count <= MAX_ALLOC_SAVED_SLOTS && slot_index <= slot_count
+    requires slot_index <= slot_count
+    requires slot_count <= callee_save_storage_slots.length && slot_count <= callee_save_frame_slots.length
     terminates by slot_count - slot_index
 {
     transition slot_index < slot_count {
         false -> {},
         true -> {
-            let derived_slot: |callee_save_storage|::CalleeSaveSlotOut = workspace.callee_save_storage_slots[slot_index];
-            workspace.callee_save_frame_slots[slot_index] = |frame_layout|::CalleeSaveFrameSlot {
+            let derived_slot: |callee_save_storage|::CalleeSaveSlotOut = callee_save_storage_slots[slot_index];
+            callee_save_frame_slots[slot_index] = |frame_layout|::CalleeSaveFrameSlot {
                 abstract_slot: derived_slot.slot_id,
                 storage_view: derived_slot.storage_view,
                 frame_offset_bytes: derived_slot.abstract_offset_bytes,
                 size_bytes: derived_slot.size_bytes,
                 alignment_bytes: derived_slot.alignment_bytes
             };
-            copy_callee_save_slots_loop(slot_count, slot_index + 1u64, workspace)
+            copy_callee_save_slots_loop(slot_count, slot_index + 1u64, callee_save_storage_slots, callee_save_frame_slots)
         }
     }
 }
@@ -368,30 +380,34 @@ machine copy_callee_save_slots_loop(
 machine populate_unwind_restores_reversed_loop(
     slot_count: u64,
     slot_index: u64,
-    workspace: @mutable Stage03AllocationWorkspace
+    callee_save_frame_slots: @[|frame_layout|::CalleeSaveFrameSlot],
+    unwind_restore_rows: @mutable [|frame_protocol|::UnwindRestoreRow]
 )
-    requires slot_count <= MAX_ALLOC_SAVED_SLOTS && slot_index <= slot_count
+    requires slot_index <= slot_count
+    requires slot_count <= callee_save_frame_slots.length && slot_count <= unwind_restore_rows.length
     terminates by slot_count - slot_index
 {
     transition slot_index < slot_count {
         false -> {},
         true -> {
             let source_index: u64 = (slot_count - 1u64) - slot_index;
-            let frame_slot: |frame_layout|::CalleeSaveFrameSlot = workspace.callee_save_frame_slots[source_index];
-            workspace.unwind_restore_rows[slot_index] = |frame_protocol|::UnwindRestoreRow {
+            let frame_slot: |frame_layout|::CalleeSaveFrameSlot = callee_save_frame_slots[source_index];
+            unwind_restore_rows[slot_index] = |frame_protocol|::UnwindRestoreRow {
                 view_id: frame_slot.storage_view as u32,
                 frame_offset_bytes: frame_slot.frame_offset_bytes,
                 size_bytes: frame_slot.size_bytes
             };
-            populate_unwind_restores_reversed_loop(slot_count, slot_index + 1u64, workspace)
+            populate_unwind_restores_reversed_loop(slot_count, slot_index + 1u64, callee_save_frame_slots, unwind_restore_rows)
         }
     }
 }
 
-// Executes the full canonical Stage 03 pipeline for one selected function,
-// failing closed on any ABI, call-plan, register-home, preservation, frame,
-// protocol, manifest, import-recipe, or binding-seal violation.
-public machine allocate_and_bind_function(
+// Executes the full canonical Stage 03 pipeline for one selected function over
+// caller-owned scratch and output slices (lifting fixed local-slot, saved-slot,
+// witness, and high-unit workspace caps), failing closed on any capacity, ABI,
+// call-plan, register-home, preservation, frame, protocol, manifest,
+// import-recipe, or binding-seal violation.
+public machine allocate_and_bind_function_into(
     request: Stage03AllocationRequest,
     solver_problem: @|home_solver|::SolverProblem,
     solver_view_to_physical_view: @[u16],
@@ -417,7 +433,22 @@ public machine allocate_and_bind_function(
     stable_loans: @[u64],
     transformations: @[u8],
     fixed_activations: @[|bound_entries|::BoundFixedActivationCall],
-    workspace: @mutable Stage03AllocationWorkspace
+    solver: @mutable |home_solver|::ExactSolverWorkspace,
+    invariant_homes: @mutable [|invariants_check|::HomeAssignmentRow],
+    invariant_assigned_slots: @mutable [|invariants_check|::AssignedSlot],
+    preservation_homes: @mutable [|preservation|::HomeRow],
+    preservation_home_scratch: @mutable [|preservation|::HomeRow],
+    preservation_high_units: @mutable [u16],
+    preservation_witnesses: @mutable [|preservation|::WitnessRow],
+    modified_callee_units: @mutable [u16],
+    assigned_physical_views: @mutable [u16],
+    callee_save_storage_slots: @mutable [|callee_save_storage|::CalleeSaveSlotOut],
+    callee_save_frame_slots: @mutable [|frame_layout|::CalleeSaveFrameSlot],
+    placed_local_slots: @mutable [|frame_layout|::PlacedLocalSlot],
+    unwind_restore_rows: @mutable [|frame_protocol|::UnwindRestoreRow],
+    planned_protocol_functions: @mutable [|frame_protocol|::PlannedFrameFunction],
+    planned_frame_slots: @mutable [|frame_protocol|::PlannedFrameSlot],
+    manifest_overflow_scratch: @mutable [u16]
 ) -> Stage03AllocatedBoundFunction {
     let target_contract: TargetContractOutcome = canonical_target_frame_contract(request.target_architecture, request.frame_abi);
     match !target_contract.valid {
@@ -441,20 +472,19 @@ public machine allocate_and_bind_function(
                         true -> fail_allocation(ALLOC_ERR_CALL_PLAN_TARGET, 1u32, request),
                         false -> {
                             let domain_count: u64 = solver_problem.domain_count;
-                            match domain_count > MAX_ALLOC_DOMAINS || domain_count > domain_register_classes.length || local_slots.length > MAX_ALLOC_LOCALS {
+                            match domain_count > MAX_ALLOC_DOMAINS || domain_count > domain_register_classes.length || domain_count > invariant_homes.length
+                                    || domain_count > preservation_homes.length || domain_count > assigned_physical_views.length || local_slots.length > placed_local_slots.length
+                                    || planned_protocol_functions.length == 0u64 {
                                 true -> fail_allocation(ALLOC_ERR_CAPACITY, 1u32, request),
                                 false ->
                                     match !|home_solver|::problem_is_valid(solver_problem) {
                                         true -> fail_allocation(ALLOC_ERR_INVALID_SOLVER_PROBLEM, 1u32, request),
                                         false -> {
-                                            let width_bounds: |home_solver|::WidthResult = |home_solver|::mcs_treewidth_bounds(
-                                                solver_problem,
-                                                @mutable workspace.solver
-                                            );
+                                            let width_bounds: |home_solver|::WidthResult = |home_solver|::mcs_treewidth_bounds(solver_problem, solver);
                                             let solve_outcome: |home_solver|::SolveResult = |production|::solve_prepared_homes(
                                                 solver_problem,
                                                 request.max_solver_trials,
-                                                @mutable workspace.solver
+                                                solver
                                             );
                                             match solve_outcome.status != |home_solver|::SOLVER_STATUS_OPTIMAL || !solve_outcome.has_optimum {
                                                 true -> {
@@ -471,7 +501,7 @@ public machine allocate_and_bind_function(
                                                 false -> {
                                                     let score_outcome: |home_solver|::ScoreResult = |home_solver|::score_homes(
                                                         solver_problem,
-                                                        @workspace.solver.assigned_homes[0u64..domain_count]
+                                                        @solver.assigned_homes[0u64..domain_count]
                                                     );
                                                     match !score_outcome.valid || score_outcome.saved_count != solve_outcome.saved_count || score_outcome.broken_copies != solve_outcome.broken_copies {
                                                         true -> fail_allocation(ALLOC_ERR_HOME_SCORE_INVALID, 1u32, request),
@@ -479,9 +509,12 @@ public machine allocate_and_bind_function(
                                                             let homes_populated: bool = populate_solved_homes_loop(
                                                                 domain_count,
                                                                 0u64,
+                                                                @solver.assigned_homes[..],
                                                                 solver_view_to_physical_view,
                                                                 domain_register_classes,
-                                                                workspace
+                                                                invariant_homes,
+                                                                preservation_homes,
+                                                                assigned_physical_views
                                                             );
                                                             match !homes_populated {
                                                                 true -> fail_allocation(ALLOC_ERR_HOME_INVARIANT, 1u32, request),
@@ -489,10 +522,10 @@ public machine allocate_and_bind_function(
                                                                     let invariant_outcome: |invariants_check|::InvariantResult = |invariants_check|::verify_function_register_homes(
                                                                         domain_count,
                                                                         view_footprint_masks,
-                                                                        @workspace.invariant_homes[0u64..domain_count],
+                                                                        @invariant_homes[0u64..domain_count],
                                                                         live_ranges,
                                                                         interferences,
-                                                                        @mutable workspace.invariant_assigned_slots[..]
+                                                                        invariant_assigned_slots
                                                                     );
                                                                     match invariant_outcome.error != |invariants_check|::INV_OK {
                                                                         true ->
@@ -518,7 +551,19 @@ public machine allocate_and_bind_function(
                                                                                 stable_loans,
                                                                                 transformations,
                                                                                 fixed_activations,
-                                                                                workspace
+                                                                                @preservation_homes[0u64..domain_count],
+                                                                                preservation_home_scratch,
+                                                                                preservation_high_units,
+                                                                                preservation_witnesses,
+                                                                                modified_callee_units,
+                                                                                @assigned_physical_views[0u64..domain_count],
+                                                                                callee_save_storage_slots,
+                                                                                callee_save_frame_slots,
+                                                                                placed_local_slots,
+                                                                                unwind_restore_rows,
+                                                                                planned_protocol_functions,
+                                                                                planned_frame_slots,
+                                                                                manifest_overflow_scratch
                                                                             )
                                                                     }
                                                                 }
@@ -557,9 +602,21 @@ public machine allocate_and_bind_function(
         stable_loans: @[u64],
         transformations: @[u8],
         fixed_activations: @[|bound_entries|::BoundFixedActivationCall],
-        workspace: @mutable Stage03AllocationWorkspace
+        preservation_homes_slice: @[|preservation|::HomeRow],
+        preservation_home_scratch: @mutable [|preservation|::HomeRow],
+        preservation_high_units: @mutable [u16],
+        preservation_witnesses: @mutable [|preservation|::WitnessRow],
+        modified_callee_units: @mutable [u16],
+        assigned_physical_views_slice: @[u16],
+        callee_save_storage_slots: @mutable [|callee_save_storage|::CalleeSaveSlotOut],
+        callee_save_frame_slots: @mutable [|frame_layout|::CalleeSaveFrameSlot],
+        placed_local_slots: @mutable [|frame_layout|::PlacedLocalSlot],
+        unwind_restore_rows: @mutable [|frame_protocol|::UnwindRestoreRow],
+        planned_protocol_functions: @mutable [|frame_protocol|::PlannedFrameFunction],
+        planned_frame_slots: @mutable [|frame_protocol|::PlannedFrameSlot],
+        manifest_overflow_scratch: @mutable [u16]
     ) -> Stage03AllocatedBoundFunction
-        requires domain_count <= MAX_ALLOC_DOMAINS && local_slots.length <= MAX_ALLOC_LOCALS
+        requires local_slots.length <= placed_local_slots.length && planned_protocol_functions.length >= 1u64
     {
         let function_rows: [|preservation|::FunctionRow; 1] = [|preservation|::FunctionRow { machine_id: request.machine_id, home_machine_id: request.machine_id, is_hardware_entry: request.is_hardware_entry, block_count: request.block_count, inst_start: 0u64, inst_end: instructions.length, home_start: 0u64, home_end: domain_count }];
         let preservation_outcome: |preservation|::PreservationResult = |preservation|::derive_callee_saved_requirements(
@@ -571,73 +628,83 @@ public machine allocate_and_bind_function(
             instructions,
             operands,
             implicit_units,
-            @workspace.preservation_homes[0u64..domain_count],
+            preservation_homes_slice,
             physical_views,
             view_write_units,
             callee_saved_units,
             callee_saved_units.length,
             request.max_preservation_commits,
-            @mutable workspace.preservation_high_units[..],
-            @mutable workspace.preservation_home_scratch[..],
-            @mutable workspace.preservation_witnesses[..],
-            @mutable workspace.modified_callee_units[..]
+            preservation_high_units,
+            preservation_home_scratch,
+            preservation_witnesses,
+            modified_callee_units
         );
-        match preservation_outcome.status != |preservation|::PRES_OK || preservation_outcome.modified_unit_count > MAX_ALLOC_SAVED_SLOTS {
+        match preservation_outcome.status != |preservation|::PRES_OK || preservation_outcome.modified_unit_count > modified_callee_units.length {
             true -> fail_allocation(ALLOC_ERR_PRESERVATION, preservation_outcome.status, request),
             false -> {
                 let storage_outcome: |callee_save_storage|::CalleeSaveStorageResult = |callee_save_storage|::derive_callee_save_storage(
-                    @workspace.modified_callee_units[..],
+                    @modified_callee_units[..],
                     preservation_outcome.modified_unit_count,
                     storage_groups,
                     storage_groups.length,
                     storage_group_units,
-                    @mutable workspace.callee_save_storage_slots[..]
+                    callee_save_storage_slots
                 );
-                match storage_outcome.status != |callee_save_storage|::STORAGE_OK || storage_outcome.slot_count > MAX_ALLOC_SAVED_SLOTS {
+                match storage_outcome.status != |callee_save_storage|::STORAGE_OK {
                     true -> fail_allocation(ALLOC_ERR_CALLEE_SAVE_STORAGE, storage_outcome.status as u32, request),
-                    false -> {
-                        copy_callee_save_slots_loop(storage_outcome.slot_count, 0u64, workspace);
-                        let layout_outcome: |frame_layout|::FunctionFrameLayoutResult = |frame_layout|::plan_function_frame_layout(
-                            target_contract.contract,
-                            request.frame_policy,
-                            request.contains_call,
-                            request.writes_link_register,
-                            outgoing_args,
-                            outgoing_args.length,
-                            local_slots,
-                            local_slots.length,
-                            stable_loans,
-                            stable_loans.length,
-                            storage_outcome.abstract_area_bytes,
-                            @mutable workspace.callee_save_frame_slots[..],
-                            storage_outcome.slot_count,
-                            @mutable workspace.placed_local_slots[..]
-                        );
-                        match layout_outcome.status != |frame_layout|::LAYOUT_OK {
-                            true -> {
-                                let layout_error: u32 = match layout_outcome.status == |frame_layout|::LAYOUT_ERR_EXCEEDS_MAX_FRAME {
-                                    true -> ALLOC_ERR_FRAME_OVERFLOW,
-                                    false -> ALLOC_ERR_FRAME_LAYOUT
-                                };
-                                fail_allocation(layout_error, layout_outcome.status as u32, request)
-                            },
-                            false ->
-                                continue_after_layout(
-                                    request,
-                                    target_contract,
-                                    domain_count,
-                                    is_chordal,
-                                    broken_copies,
-                                    storage_outcome.slot_count,
+                    false ->
+                        match storage_outcome.slot_count > callee_save_storage_slots.length || storage_outcome.slot_count > callee_save_frame_slots.length
+                                || storage_outcome.slot_count > unwind_restore_rows.length || storage_outcome.slot_count > planned_frame_slots.length {
+                            true -> fail_allocation(ALLOC_ERR_CAPACITY, 2u32, request),
+                            false -> {
+                                copy_callee_save_slots_loop(storage_outcome.slot_count, 0u64, @callee_save_storage_slots[..], callee_save_frame_slots);
+                                let layout_outcome: |frame_layout|::FunctionFrameLayoutResult = |frame_layout|::plan_function_frame_layout(
+                                    target_contract.contract,
+                                    request.frame_policy,
+                                    request.contains_call,
+                                    request.writes_link_register,
+                                    outgoing_args,
+                                    outgoing_args.length,
+                                    local_slots,
                                     local_slots.length,
-                                    layout_outcome,
-                                    protocol_views,
-                                    transformations,
-                                    fixed_activations,
-                                    workspace
-                                )
+                                    stable_loans,
+                                    stable_loans.length,
+                                    storage_outcome.abstract_area_bytes,
+                                    callee_save_frame_slots,
+                                    storage_outcome.slot_count,
+                                    placed_local_slots
+                                );
+                                match layout_outcome.status != |frame_layout|::LAYOUT_OK {
+                                    true -> {
+                                        let layout_error: u32 = match layout_outcome.status == |frame_layout|::LAYOUT_ERR_EXCEEDS_MAX_FRAME {
+                                            true -> ALLOC_ERR_FRAME_OVERFLOW,
+                                            false -> ALLOC_ERR_FRAME_LAYOUT
+                                        };
+                                        fail_allocation(layout_error, layout_outcome.status as u32, request)
+                                    },
+                                    false ->
+                                        continue_after_layout(
+                                            request,
+                                            target_contract,
+                                            domain_count,
+                                            is_chordal,
+                                            broken_copies,
+                                            storage_outcome.slot_count,
+                                            local_slots.length,
+                                            layout_outcome,
+                                            protocol_views,
+                                            transformations,
+                                            fixed_activations,
+                                            assigned_physical_views_slice,
+                                            @callee_save_frame_slots[..],
+                                            unwind_restore_rows,
+                                            planned_protocol_functions,
+                                            planned_frame_slots,
+                                            manifest_overflow_scratch
+                                        )
+                                }
+                            }
                         }
-                    }
                 }
             }
         }
@@ -655,11 +722,17 @@ public machine allocate_and_bind_function(
         protocol_views: @[|frame_protocol|::RegisterViewInfo],
         transformations: @[u8],
         fixed_activations: @[|bound_entries|::BoundFixedActivationCall],
-        workspace: @mutable Stage03AllocationWorkspace
+        assigned_physical_views_slice: @[u16],
+        callee_save_frame_slots: @[|frame_layout|::CalleeSaveFrameSlot],
+        unwind_restore_rows: @mutable [|frame_protocol|::UnwindRestoreRow],
+        planned_protocol_functions: @mutable [|frame_protocol|::PlannedFrameFunction],
+        planned_frame_slots: @mutable [|frame_protocol|::PlannedFrameSlot],
+        manifest_overflow_scratch: @mutable [u16]
     ) -> Stage03AllocatedBoundFunction
-        requires domain_count <= MAX_ALLOC_DOMAINS && saved_slot_count <= MAX_ALLOC_SAVED_SLOTS
+        requires saved_slot_count <= callee_save_frame_slots.length && saved_slot_count <= unwind_restore_rows.length
+        requires planned_protocol_functions.length >= 1u64
     {
-        populate_unwind_restores_reversed_loop(saved_slot_count, 0u64, workspace);
+        populate_unwind_restores_reversed_loop(saved_slot_count, 0u64, callee_save_frame_slots, unwind_restore_rows);
         let protocol_custody: u8 = map_layout_custody_to_protocol(layout_outcome.return_custody_kind);
         let protocol_header: |frame_protocol|::FrameProtocolHeader = |frame_protocol|::FrameProtocolHeader {
             policy: |frame_protocol|::POLICY_CANONICAL_FIXED_FRAME_V1,
@@ -676,11 +749,11 @@ public machine allocate_and_bind_function(
             protocol_header,
             1u64,
             @protocol_function_inputs[..],
-            @workspace.unwind_restore_rows[0u64..saved_slot_count],
+            @unwind_restore_rows[0u64..saved_slot_count],
             protocol_views,
             protocol_views.length,
-            @mutable workspace.planned_protocol_functions[..],
-            @mutable workspace.planned_frame_slots[..]
+            planned_protocol_functions,
+            planned_frame_slots
         );
         match protocol_plan.status != |frame_protocol|::PROTO_OK || protocol_plan.planned_count != 1u64 {
             true -> fail_allocation(ALLOC_ERR_FRAME_PROTOCOL, protocol_plan.status as u32, request),
@@ -688,8 +761,8 @@ public machine allocate_and_bind_function(
                 let manifest_stats: |alloc_manifest|::ManifestStatistics = |alloc_manifest|::reconstruct_manifest_statistics(
                     request.manifest_roots,
                     transformations,
-                    @workspace.assigned_physical_views[0u64..domain_count],
-                    @mutable workspace.manifest_overflow_scratch[..]
+                    assigned_physical_views_slice,
+                    manifest_overflow_scratch
                 );
                 match manifest_stats.verdict != |alloc_manifest|::MANIFEST_OK {
                     true -> fail_allocation(ALLOC_ERR_MANIFEST, manifest_stats.verdict, request),
@@ -709,9 +782,15 @@ public machine allocate_and_bind_function(
                                             frame_origin_valid: true,
                                             import_origin_valid: true
                                         };
-                                        let obligation_count: u32 = match layout_outcome.probe_touches <= 4294967263u32 {
-                                            true -> (saved_slot_count as u32) + layout_outcome.probe_touches,
-                                            false -> 4294967295u32
+                                        let obligation_count: u32 = match saved_slot_count <= 4294967295u64 {
+                                            false -> 4294967295u32,
+                                            true -> {
+                                                let saved_u32: u32 = saved_slot_count as u32;
+                                                match layout_outcome.probe_touches <= 4294967295u32 - saved_u32 {
+                                                    true -> saved_u32 + layout_outcome.probe_touches,
+                                                    false -> 4294967295u32
+                                                }
+                                            }
                                         };
                                         let encoding_requirements: |bound_machine|::BoundEncodingRequirementsSummary = |bound_machine|::BoundEncodingRequirementsSummary {
                                             publication_digest: request.publication_digest,
@@ -728,7 +807,7 @@ public machine allocate_and_bind_function(
                                         match !|bound_machine|::bound_function_body_is_valid(sealed_body, fixed_activations) {
                                             true -> fail_allocation(ALLOC_ERR_BOUND_SEAL, 1u32, request),
                                             false -> {
-                                                let planned_fn: |frame_protocol|::PlannedFrameFunction = workspace.planned_protocol_functions[0u64];
+                                                let planned_fn: |frame_protocol|::PlannedFrameFunction = planned_protocol_functions[0u64];
                                                 Stage03AllocatedBoundFunction {
                                                     status: ALLOC_OK,
                                                     detail_code: 0u32,
@@ -771,4 +850,78 @@ public machine allocate_and_bind_function(
             }
         }
     }
+}
+
+// Legacy fixed-workspace facade delegating to `allocate_and_bind_function_into`.
+public machine allocate_and_bind_function(
+    request: Stage03AllocationRequest,
+    solver_problem: @|home_solver|::SolverProblem,
+    solver_view_to_physical_view: @[u16],
+    domain_register_classes: @[u16],
+    view_footprint_masks: @[u64],
+    live_ranges: @[|invariants_check|::LiveRangeRow],
+    interferences: @[|invariants_check|::InterferenceEdge],
+    instructions: @[|preservation|::InstructionRow],
+    operands: @[|preservation|::OperandRow],
+    implicit_units: @[u16],
+    physical_views: @[|preservation|::PhysicalViewRow],
+    view_write_units: @[u16],
+    callee_saved_units: @[u16],
+    storage_groups: @[|callee_save_storage|::StorageGroupSpec],
+    storage_group_units: @[u16],
+    protocol_views: @[|frame_protocol|::RegisterViewInfo],
+    machine_index_rows: @[|internal_calls|::MachineIndexRow],
+    descriptor_scalar_args: @[u64],
+    descriptor_block_instructions: @[|call_plan_guard|::DescriptorBlockInst],
+    descriptor_vregs: @[|call_plan_guard|::DescriptorVreg],
+    outgoing_args: @[|frame_layout|::OutgoingArgSlotIn],
+    local_slots: @[|frame_layout|::LocalSlotIn],
+    stable_loans: @[u64],
+    transformations: @[u8],
+    fixed_activations: @[|bound_entries|::BoundFixedActivationCall],
+    workspace: @mutable Stage03AllocationWorkspace
+) -> Stage03AllocatedBoundFunction {
+    allocate_and_bind_function_into(
+        request,
+        solver_problem,
+        solver_view_to_physical_view,
+        domain_register_classes,
+        view_footprint_masks,
+        live_ranges,
+        interferences,
+        instructions,
+        operands,
+        implicit_units,
+        physical_views,
+        view_write_units,
+        callee_saved_units,
+        storage_groups,
+        storage_group_units,
+        protocol_views,
+        machine_index_rows,
+        descriptor_scalar_args,
+        descriptor_block_instructions,
+        descriptor_vregs,
+        outgoing_args,
+        local_slots,
+        stable_loans,
+        transformations,
+        fixed_activations,
+        @mutable workspace.solver,
+        @mutable workspace.invariant_homes[..],
+        @mutable workspace.invariant_assigned_slots[..],
+        @mutable workspace.preservation_homes[..],
+        @mutable workspace.preservation_home_scratch[..],
+        @mutable workspace.preservation_high_units[..],
+        @mutable workspace.preservation_witnesses[..],
+        @mutable workspace.modified_callee_units[..],
+        @mutable workspace.assigned_physical_views[..],
+        @mutable workspace.callee_save_storage_slots[..],
+        @mutable workspace.callee_save_frame_slots[..],
+        @mutable workspace.placed_local_slots[..],
+        @mutable workspace.unwind_restore_rows[..],
+        @mutable workspace.planned_protocol_functions[..],
+        @mutable workspace.planned_frame_slots[..],
+        @mutable workspace.manifest_overflow_scratch[..]
+    )
 }
