@@ -11,6 +11,10 @@ public data Frame [copy] {
     writable: bool;
     precise: bool;
     fields: u64;
+    // Callback substitution distinguishes a whole formal from a set
+    // of field paths even if the flattened leaves happen to coincide.
+    roots: u64;
+    has_paths: bool;
 }
 
 machine range_mask(
@@ -34,6 +38,8 @@ public machine read(
     frame.writable = !|sets|::empty(locals.writable_parameters);
     frame.precise = tag.value == 1;
     frame.fields = 0;
+    frame.roots = 0;
+    frame.has_paths = false;
     transition {
         !tag.ok || tag.value > 1 -> false,
         tag.value == 0 -> true,
@@ -60,7 +66,7 @@ machine read_paths(
             let count: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, pos);
             let place: u64 = (formal.value as u64) + 1;
             transition {
-                !formal.ok || !count.ok || place > locals.slots.length || !|sets|::contains (locals.writable_parameters, place) -> false,
+                !formal.ok || formal.value >= 64 || !count.ok || place > locals.slots.length || !|sets|::contains (locals.writable_parameters, place) -> false,
                 _ -> {
                     let home: |homes|::Place = locals.slots[place - 1];
                     mutable path: |homes|::FieldPath;
@@ -71,6 +77,14 @@ machine read_paths(
                     transition fields == 0 || (fields & frame.fields) != 0 {
                         true -> false,
                         false -> {
+                            match count.value == 0 {
+                                true -> {
+                                    frame.roots = frame.roots | (1u64 <<% (formal.value as u64));
+                                },
+                                false -> {
+                                    frame.has_paths = true;
+                                }
+                            };
                             frame.fields = frame.fields | fields;
                             read_paths(bytes, pos, locals, frame, remaining - 1)
                         }
