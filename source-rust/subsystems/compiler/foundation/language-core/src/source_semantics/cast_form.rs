@@ -1,3 +1,7 @@
+// Distinguishes value conversions (`as T`), reference-access recasts, and
+// domain-adjustment cast runs (`=D`, `-D`, `+D`) carried from parsing through
+// typing, lowering, and package review.
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, record_storage::Record)]
 pub enum CastForm {
     #[default]

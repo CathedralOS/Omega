@@ -1,3 +1,6 @@
+// Unit tests pinning the default variant and canonical wire strings of
+// `DomainPredicatePresence`.
+
 use super::DomainPredicatePresence;
 
 #[test]

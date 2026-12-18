@@ -1,3 +1,6 @@
+// Unit tests verifying that `FloatIntegerConversion::validate` rejects
+// mismatched projections, catalog commitments, and integer carriers.
+
 use super::*;
 use crate::{ScalarType, ValueId};
 

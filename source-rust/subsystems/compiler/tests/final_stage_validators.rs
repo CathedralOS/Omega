@@ -1,4 +1,6 @@
 //! A saved program is validated against the exact target and requested emission.
+// Support integration test for `compiler`: checks `CompileRequest` size bounds,
+// producer-trust and target-binding custody refusals, and stage-validator applicability.
 
 use compiler::stage_validators::{
     NativeValidationError, StageValidationResult, StageValidatorRequest,

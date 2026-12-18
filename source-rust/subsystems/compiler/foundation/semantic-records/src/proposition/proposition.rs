@@ -1,9 +1,15 @@
-/*
-We define the proposition calculus (`Proposition`, `PropositionContext`),
-arbitrary-precision integer types and mathematical terms (`integer_types`),
-erased proof-only terms (`proof_terms`), and dense `ValueId` remapping
-(`value_ids`).
-*/
+// We assemble the compiler's proposition calculus here: `Proposition` and
+// `PropositionContext` (`propositions`), fixed/address/unbounded `IntegerType`
+// and `IntegerMathTerm` (`integer_types`), `ScalarType` and `ScalarTerm`
+// (`scalar_terms`), erased `ProofTerm` (`proof_terms`), and dense `ValueId`
+// remapping (`value_ids`). Expression cloning (`expression_clone`) and
+// stack-safe `Drop`/`Eq`/`Ord`/`Hash` (`expression_ops`) live in sibling
+// submodules so deeply nested trees cannot overflow the Rust call stack.
+
+// This module owns only the data representations, structural operations, and
+// well-formedness validators for propositions and terms. It does not discharge
+// obligations, simplify formulas, or evaluate runtime values; those belong to
+// the lowered-form checker and downstream consumers.
 
 #[path = "expression_clone/expression_clone.rs"]
 mod expression_clone;

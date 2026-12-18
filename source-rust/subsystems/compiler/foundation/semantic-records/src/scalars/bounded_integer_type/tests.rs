@@ -1,3 +1,7 @@
+// Unit tests verifying that `BoundedIntegerType::new` rejects inverted,
+// out-of-range, wrong-sign, and address-carrier ranges while admitting valid
+// singleton intervals.
+
 use super::{BoundedIntegerType, IntegerType, IntegerValue};
 use crate::IntegerSign;
 

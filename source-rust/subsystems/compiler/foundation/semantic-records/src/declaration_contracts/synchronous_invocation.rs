@@ -1,3 +1,5 @@
+// Defines portable synchronous invocation paths and call targets with signature-bounds and canonical-order validation.
+
 /// Names in a published invocation step survive moving a declaration between artifacts.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
 pub enum InvocationStep {
@@ -120,6 +122,8 @@ impl<S> SynchronousInvocation<S> {
 
 impl SynchronousInvocation<String> {
     pub fn validate_entries(entries: &[Self], parameter_count: usize) -> Result<(), &'static str> {
+        // Strict ascending order (`pair[0] < pair[1]`) enforces both canonical
+        // sorting and deduplication in one pass.
         if entries.windows(2).any(|pair| pair[0] >= pair[1]) {
             return Err("synchronous invocations are unordered or repeated");
         }

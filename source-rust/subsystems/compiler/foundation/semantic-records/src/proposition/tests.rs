@@ -1,3 +1,7 @@
+// Unit tests for `Proposition`, `ScalarTerm`, `IntegerMathTerm`, `ProofTerm`,
+// `ClauseIdentity`, and `PropositionContext` covering commutativity, typed
+// arithmetic, deep-tree stack safety, and validation rules.
+
 use super::{
     IntegerMathTerm, IntegerSign, IntegerType, IntegerValue, ProofTerm, ProofTermField,
     Proposition, PropositionContext, PropositionError, ScalarTerm, ScalarType,
@@ -1226,6 +1230,8 @@ fn deeply_nested_terms_validate_off_the_call_stack() {
         );
     }
     assert_eq!(math.validate(), Ok(()));
+    // We leak these 100,000-node chains on purpose so test teardown does not
+    // spend time or risk stack overflow dropping synthetic depth-stress trees.
     std::mem::forget(math);
 
     let mut scalar = ScalarTerm::boolean(true);

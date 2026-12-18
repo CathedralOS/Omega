@@ -1,5 +1,18 @@
-//! Canonical list of public float operations and their source declaration forms.
-//! Targets index by name; consumers verify form, source, signature, and contract.
+// We define the canonical table of 104 public float operations
+// (`CANONICAL_FLOAT_DECLARATIONS` and its parallel name-only view
+// `CANONICAL_FLOAT_OPERATIONS`), indexed by dense `FloatOperationId(u8)`.
+// `canonical_float_declaration` extracts the designated declaration from bare,
+// `toolchain::`, `operator::`, or `named-callable(...)` requirement spellings
+// while rejecting arguments or trailing tokens that try to smuggle a second
+// candidate. `NumericTargetCapabilities` maps each `FloatOperationId` to its
+// target support mode (`CatalogIntrinsic`, `CheckedMachine`, or `Unsupported`).
+
+// Scope boundary: source closure uses `NumericTargetCapabilities` to verify
+// support and checked-machine realizations without ABI or ISA details; native
+// planning handles ISA selection and floating-point control-state checks.
+
+// Provenance: declaration-form and requirement-parsing unit tests live in
+// `tests.rs` beside this file.
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FloatDeclarationForm {
@@ -43,13 +56,13 @@ impl FloatOperationId {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FloatDeclaration {
-    pub id: FloatOperationId,
+    pub id: FloatOperationId, // Dense index into `CANONICAL_FLOAT_DECLARATIONS` and `NumericTargetCapabilities::operations`.
     pub owner: FloatCarrier,
     pub owner_name: &'static str,
     pub member: &'static str,
-    pub conversion_source: Option<FloatCarrier>,
+    pub conversion_source: Option<FloatCarrier>, // `Some` only for `from_*` conversion operations.
     pub kind: FloatOperationKind,
-    pub name: &'static str,
+    pub name: &'static str, // Canonical `Owner::member` spelling.
     pub form: FloatDeclarationForm,
 }
 
@@ -219,6 +232,9 @@ pub fn canonical_float_declaration(requirement: &str) -> Option<FloatDeclaration
     closed_parameters(parameters.strip_suffix(')')?).then(|| canonical_exact_entry(operation))?
 }
 
+// Starts at `depth = 1` because the caller already consumed the opening `(`,
+// and rejects trailing text after the matching `)` by failing if `depth` hits
+// zero before the final byte.
 fn closed_parameters(parameters: &str) -> bool {
     let mut depth = 1usize;
     for byte in parameters.bytes() {
@@ -266,7 +282,7 @@ pub enum NumericOperationSupport {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NumericTargetCapabilities {
     pub target: &'static str,
-    pub operations: Vec<NumericOperationSupport>,
+    pub operations: Vec<NumericOperationSupport>, // Indexed by `FloatOperationId::index()`.
 }
 
 impl NumericTargetCapabilities {

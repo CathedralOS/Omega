@@ -1,3 +1,8 @@
+// Integration tests verifying that 32,768-deep `ScalarTerm`, `IntegerMathTerm`,
+// `Proposition`, `ProofTerm`, and `ContentProjectionScalar` trees clone,
+// compare, order, hash, fingerprint, and drop on 1-2 MiB thread stacks without
+// overflowing the stack.
+
 use semantic_vocabulary::{
     ContentAlgebra, ContentAlgebraKind, ContentProjectionExpression, ContentProjectionScalar,
     IntegerMathTerm, IntegerSign, IntegerType, IntegerValue, PlaceId, ProofTerm, ProofTermField,

@@ -1,4 +1,15 @@
-//! Copy proof operands without using one Rust stack frame per expression.
+// We implement `Clone` for `IntegerMathTerm` and `ScalarTerm` with a hybrid
+// depth-bounded recursion (`INLINE_CLONE_DEPTH = 32`) that spills into a
+// `#[cold]` iterative post-order worklist (`clone_tree`). Shallow terms clone
+// on the stack with no heap worklist allocation; deep trees switch to the
+// explicit worklist before they can overflow the Rust call stack.
+
+// In `clone_tree`, we visit the last operand first so that popping completed
+// copies from `cloned_operands` while rebuilding the parent hands back
+// operands in their original declaration order.
+
+// Leaf-cloning and operand-order tests live in `tests.rs`.
+
 use crate::{IntegerMathTerm, ScalarReadProjection, ScalarTerm};
 
 const INLINE_CLONE_DEPTH: u8 = 32;

@@ -1,9 +1,9 @@
-//! Portable, normalized service identities admitted on one dependency use.
+// Defines portable dependency service-reach sets, execution reach policies, and flat sorted call-origin lookup tables.
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Default, record_storage::Record)]
 pub struct DependencyReach {
-    services: Vec<String>,
-    deferred: Vec<String>,
+    services: Vec<String>, // Strictly ascending, deduplicated canonical application identities.
+    deferred: Vec<String>, // Strictly ascending, deduplicated unresolved source paths; never treated as active grants.
 }
 
 impl DependencyReach {
@@ -60,6 +60,10 @@ impl DependencyReach {
     }
 
     pub fn admits(&self, service: &str) -> bool {
+        // :EndpointGuardedSearch
+        // Most reach tables hold 0–2 entries or miss outside the sorted bounds;
+        // probing both endpoints first settles those cases in 1–2 comparisons
+        // before binary-searching the interior `1..last_index`.
         let Some(first) = self.services.first() else {
             return false;
         };
@@ -94,6 +98,8 @@ impl DependencyReach {
         {
             return false;
         }
+        // Both `services` lists are strictly sorted, so a single two-pointer
+        // merge walk checks inclusion in O(|self| + |limit|) without binary search.
         let mut limit_index = 0usize;
         for service in &self.services {
             while limit_index < limit.services.len() && limit.services[limit_index] < *service {
@@ -147,6 +153,7 @@ pub struct ExecutionReachPolicy {
 }
 
 fn find_sorted_pair_key<K: Ord, V>(entries: &[(K, V)], target: &K) -> Result<usize, usize> {
+    // :EndpointGuardedSearch
     let Some((first, _)) = entries.first() else {
         return Err(0);
     };
@@ -177,6 +184,8 @@ fn extend_sorted_pairs<K: Ord, V>(
     entries: &mut Vec<(K, V)>,
     incoming: impl IntoIterator<Item = (K, V)>,
 ) {
+    // Fast-path when incoming keys arrive already strictly ascending; otherwise
+    // `sort_by` (stable) + overwrite-on-duplicate preserves last-write-wins order.
     let mut needs_sort = false;
     let mut needs_dedup = false;
     for (key, value) in incoming {
@@ -298,6 +307,7 @@ impl<'a> DependencyCallOriginList<'a> {
     }
 
     pub fn contains(self, origin: &DependencyCallOrigin) -> bool {
+        // :EndpointGuardedSearch
         let Some((_, first)) = self.entries.first() else {
             return false;
         };
@@ -381,6 +391,7 @@ impl DependencyCallOrigins {
     }
 
     pub fn get(&self, key: &DependencyCallSite) -> Option<DependencyCallOriginList<'_>> {
+        // :EndpointGuardedSearch
         let (first_site, _) = self.entries.first()?;
         if key < first_site {
             return None;

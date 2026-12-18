@@ -1,8 +1,15 @@
+// Implements stack-safe `Drop`, `Clone`, `PartialEq`, `Eq`, `PartialOrd`,
+// `Ord`, and `Hash` for `Proposition` using 32-frame bounded recursion with
+// iterative fallbacks.
+
 use super::Proposition;
 use std::cell::RefCell;
 
 const INLINE_PROP_DEPTH: u8 = 32;
 
+// Thread-local scratch stack lets deep iterative drops reuse one allocation;
+// we fall back to a local `Vec` on re-entrancy or TLS teardown and shrink
+// oversized buffers back to 256 so one huge tree does not pin memory.
 thread_local! {
     static PROPOSITION_DROP_STACK: RefCell<Vec<Proposition>> = const { RefCell::new(Vec::new()) };
 }
@@ -690,6 +697,8 @@ enum PropCmpStep<'a> {
     Order(std::cmp::Ordering),
 }
 
+// @Volatile: variant ranks define `Ord` for `Proposition` (used in canonical
+// sorting and deduplication); new variants append at the end (`CpuSupports = 26`).
 const fn proposition_rank(proposition: &Proposition) -> u8 {
     use Proposition::*;
     match proposition {
@@ -1155,6 +1164,7 @@ impl std::hash::Hash for Proposition {
     }
 }
 
+// Match derived `Vec<T>` length-prefix hashing without constructing children.
 fn hash_member_count<H: std::hash::Hasher>(count: usize, state: &mut H) {
     use std::hash::Hash;
     vec![(); count].hash(state);

@@ -1,3 +1,5 @@
+// Integration tests pinning `BuiltinTypeAtom` carrier/slot contracts, spelling recognition, and `FixedCoreDeclaration` ordinals.
+
 use symbols::BuiltinTypeAtom;
 
 /*

@@ -1,10 +1,14 @@
-/*
-We define source-authored bit-fragment and record storage geometry
-(`authored_storage`), target-supplied carrier layout (`target_carrier_layout`),
-atomic cell types (`atomic_cell`), structural place roots and affine
-construction coordinates (`structural_places`), reference origin extents
-(`reference_origins`), and content conservation projections (`content`).
-*/
+// We group the storage-geometry and place/content vocabulary records here:
+// - `authored_storage`: source-authored record sizes, alignments, and
+//   bit-fragment transfer recipes.
+// - `target_carrier_layout`: target-supplied pointer, descriptor, and case-tag
+//   byte sizes and alignments.
+// - `atomic_cell`: scalar types permitted inside atomic cells.
+// - `structural_places`: roots of structural places and affine construction
+//   coordinates.
+// - `reference_origins`: extent classification for reference origins.
+// - `content`: content-algebra projections, place paths, and canonical
+//   conservation equations.
 
 pub(crate) mod atomic_cell;
 

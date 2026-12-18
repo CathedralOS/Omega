@@ -1,4 +1,9 @@
-//! Retained identities for external bindings, declaration table coordinates and service reach.
+// We define retained declaration-contract identities: external binding mechanisms
+// and identities (`Syscall` and `CompilerIntrinsic`), zero-sentinel `u32` table
+// coordinates (`SemanticDomainId`, `ServiceReachId`, `ServiceReachRowId`,
+// `ExternalBindingId`, `RankingViewId`), and the built-in `RankingViewId` catalog.
+
+// `RankingViewId` canonical path round-trip tests live in `ranking_tests.rs`.
 
 pub(crate) mod callable;
 
@@ -16,6 +21,8 @@ impl ExternalBindingMechanism {
         }
     }
 
+    // @Volatile: tags start at 2 (`Syscall => 2`, `CompilerIntrinsic => 3`) because
+    // 0 and 1 are reserved in downstream external-binding identity encodings.
     pub const fn identity_tag(self) -> u8 {
         match self {
             Self::Syscall => 2,
@@ -107,6 +114,8 @@ impl RankingViewId {
     }
 
     pub fn catalog_declaration(self) -> Option<RankingViewDeclaration> {
+        // `SLICE_LENGTH` has a canonical path for round-tripping but is not a `Nat`
+        // catalog declaration, so we intentionally return `None` for it.
         let (name, subject_count) = match self {
             Self::NAT_DESCENDING => ("Descending", 1),
             Self::NAT_BOUNDED_DISTANCE => ("BoundedDistance", 2),

@@ -1,6 +1,13 @@
-//! Byte observations shared by Core declarations and compiled operations.
-//! The compiler checks each declaration against its fixed Core catalog before
-//! using one of these observations for a call.
+// We define the closed set of byte-sequence observations (`ByteSequencePredicate`)
+// shared between `core/collections/byte_observation.omg` and compiled
+// operations, together with runtime evaluation (`holds_for`), subslice
+// preservation, implication (`AsciiOnly` -> `ValidUtf8`), and 4-bit mask
+// encoding. The compiler checks each declaration against its fixed Core catalog
+// before attaching one of these observations to a call.
+
+// Scope boundary: this module owns only the predicate vocabulary and its
+// algebraic/runtime properties; fact tracking and call checking live in the
+// source-to-psi checker.
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
 pub enum ByteSequencePredicate {
@@ -27,6 +34,9 @@ impl ByteSequencePredicate {
         }
     }
 
+    // Slicing a valid UTF-8 sequence can split a multi-byte scalar value, and
+    // slicing a non-empty sequence can produce an empty slice; `NoNul` and
+    // `AsciiOnly` are per-byte properties, so every subslice inherits them.
     pub fn is_subslice_preserving(self) -> bool {
         match self {
             Self::NoNul | Self::AsciiOnly => true,

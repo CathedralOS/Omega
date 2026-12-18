@@ -1,4 +1,22 @@
-//! Direct package permissions for choosing declarations during compilation.
+// Direct package permissions for choosing declarations during compilation.
+//
+// `PackageDeclarationScope` stores each package's allowed declaration owners
+// (itself plus its direct dependencies) in a flat CSR layout: `requesters` is
+// sorted and deduplicated, `owner_offsets` holds prefix offsets into `owner_pool`,
+// and each requester's slice in `owner_pool` is sorted and deduplicated. Lookups
+// binary-search `requesters` and the slice; `require_current` checks monotonic
+// grant preservation with a linear sorted-subset merge (`is_sorted_subset`).
+// Edges mentioning packages outside `requesters` are ignored.
+
+// This crate decides only whether an already-resolved declaration selection is
+// permitted. It does not resolve names, grant execution effects, or change what
+// a name resolves to — which is why a retained check that passed with fewer
+// grants remains valid after new grants are added.
+
+// Custody-level enforcement lives in `custody.rs`; unit tests at the bottom of
+// both files cover direct vs. transitive edges, monotonic reuse, diagnostic
+// labeling, and closed-contract custody.
+
 #![forbid(unsafe_code)]
 
 mod custody;
@@ -18,11 +36,10 @@ pub trait DeclarationSelectionAuthority: Send + Sync {
 /// Each requester can name its own declarations and those of its direct dependencies.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PackageDeclarationScope {
-    requesters: Vec<PackageKeyIdentity>,
-    owner_offsets: Vec<u32>,
-    owner_pool: Vec<PackageKeyIdentity>,
-    // Names belong to the current package graph and only affect diagnostics.
-    names: Option<Vec<(PackageKeyIdentity, String)>>,
+    requesters: Vec<PackageKeyIdentity>, // Sorted, unique requesting packages.
+    owner_offsets: Vec<u32>, // CSR prefix offsets into `owner_pool` (`len == requesters.len() + 1`).
+    owner_pool: Vec<PackageKeyIdentity>, // Concatenated sorted, unique allowed owners per requester.
+    names: Option<Vec<(PackageKeyIdentity, String)>>, // Sorted diagnostic labels only; never affects selection authority.
 }
 
 pub use PackageDeclarationScope as ProductDeclarationScope;
@@ -33,6 +50,7 @@ impl PackageDeclarationScope {
         edges: impl IntoIterator<Item = (PackageKeyIdentity, PackageKeyIdentity)>,
     ) -> Self {
         let mut requesters = packages.into_iter().copied().collect::<Vec<_>>();
+        // Pre-scan order so already-sorted caller lists skip `sort_unstable` and `dedup`.
         let (mut requesters_need_sort, mut requesters_need_dedup) = (false, false);
         for pair in requesters.windows(2) {
             match pair[0].cmp(&pair[1]) {
@@ -236,6 +254,8 @@ impl DeclarationSelectionAuthority for PackageDeclarationScope {
     }
 }
 
+// Check the endpoints first so out-of-range misses and single/two-element slices
+// avoid binary-search overhead on small package graphs.
 fn find_sorted_package(
     entries: &[PackageKeyIdentity],
     target: PackageKeyIdentity,

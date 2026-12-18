@@ -1,4 +1,6 @@
 //! A constant result retained by source program representations.
+// Support module for `numeric-literals`: represents evaluated compile-time
+// constants, separating concrete declaration encodings from payload-free NaNs.
 
 use crate::FloatFormat;
 

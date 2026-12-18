@@ -1,7 +1,11 @@
-//! Shared segment tags; enclosing formats choose IDs and list framing.
+// Shared structural-path segment tags and canonical little-endian segment
+// encoder; enclosing formats choose their own IDs and list framing.
 
 use crate::CanonicalStructuralPathSegment;
 
+// @Volatile: numeric tag values are wire-encoded into persisted path streams;
+// tag 5 is retired and gaps must never be reassigned without coordinating every
+// enclosing path codec.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
 pub enum SegmentTag {
@@ -9,6 +13,7 @@ pub enum SegmentTag {
     FixedIndex = 2,
     Referent = 3,
     FixedRange = 4,
+    // Tag 5 is retired; `from_byte` explicitly rejects it.
     RuntimeIndex = 6,
     Case = 7,
     RepresentationView = 8,

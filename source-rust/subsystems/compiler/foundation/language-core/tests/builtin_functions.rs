@@ -1,3 +1,7 @@
+// Integration tests pinning `BuiltinFunction` spelling round-trips,
+// value-position inline-assembly intrinsics, and the closed unnameable `asm#`
+// roster.
+
 use language_core::BuiltinFunction;
 
 #[test]

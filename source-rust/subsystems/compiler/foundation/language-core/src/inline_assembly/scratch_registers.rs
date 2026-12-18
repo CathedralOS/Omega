@@ -1,3 +1,12 @@
+// Maps x86-64 and AArch64 inline-assembly scratch register names to dense slot
+// indices, target applicability, and clobber spellings, and classifies
+// unmodeled hardware register views for refusal.
+
+// @Volatile: slot layout across `ASM_SCRATCH_NAMES`, `ASM_SCRATCH_CLOBBERS`,
+// `ASM_ARM_CLOBBERS`, and `scratch_register` must stay in lockstep:
+//   0..14  -> 32-bit x86 GPR views (`eax`..`r15d`), indexed identically to `ASM_SCRATCH_CLOBBERS`
+//   14..22 -> `zf` (`ASM_ZERO_FLAG_SLOT`) and synthetic `asm#*` flags/comparison slots
+//   22..51 -> AArch64 `w0`..`w28` (`ASM_ARM_REGISTER_START..`), indexed identically to `ASM_ARM_CLOBBERS`
 pub const ASM_SCRATCH_SLOT_COUNT: usize = 51;
 pub const ASM_ZERO_FLAG_SLOT: usize = 14;
 pub const ASM_SCRATCH_NAMES: [&str; ASM_SCRATCH_SLOT_COUNT] = [
@@ -57,6 +66,9 @@ pub const ASM_SCRATCH_CLOBBERS: [&str; ASM_ZERO_FLAG_SLOT] = [
     "rax", "rbx", "rcx", "rdx", "rsi", "rdi", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15",
 ];
 
+// Hardware x86 register views that exist on the CPU (64/16/8-bit aliases,
+// stack/frame pointers, non-ZF flags) but are intentionally refused by the
+// 32-bit scratch model so diagnostics can distinguish them from typos.
 pub fn is_unmodeled_x86_scratch_view(name: &str) -> bool {
     matches!(
         name,
@@ -162,6 +174,9 @@ pub fn scratch_register(
             if bytes.first() != Some(&b'w') {
                 return None;
             }
+            // Match raw ASCII bytes rather than `str::parse` so leading zeros
+            // (`w00`), signs, and reserved registers (`w29` fp, `w30` lr, `w31`/`wzr`)
+            // are rejected directly.
             let reg = match bytes {
                 [b'w', d0 @ b'0'..=b'9'] => (d0 - b'0') as usize,
                 [b'w', d0 @ b'1'..=b'2', d1 @ b'0'..=b'9'] => {
@@ -183,6 +198,8 @@ pub fn scratch_register(
     }
 }
 
+// Hardware AArch64 views intentionally excluded from the `w0..w28` scratch
+// model (64-bit `x0..x28`, frame/link registers `29`/`30`, and `wsp`/`xzr`/`wzr`).
 pub fn is_unmodeled_aarch64_scratch_view(name: &str) -> bool {
     matches!(
         name,

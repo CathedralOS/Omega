@@ -1,3 +1,5 @@
+// Defines program entry schemas, root storage roles, source contracts, and the two-component `owner::name` entry-slot parser.
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProgramEntrySchema {
     HostedApplication,
@@ -19,7 +21,7 @@ pub enum ProgramStorageEntryRootRole {
 /// ordinal identifies its formal on the semantic arrival requirement.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ProgramEntryArgument {
-    pub requirement_parameter: usize,
+    pub requirement_parameter: usize, // Zero-based formal ordinal on `semantic_arrival_requirement`.
     pub role: ProgramStorageEntryRootRole,
 }
 
@@ -43,6 +45,8 @@ pub struct ProgramEntrySlotName<'source> {
 impl<'source> ProgramEntrySlotName<'source> {
     pub fn parse(source: &'source str) -> Option<Self> {
         let (owner, name) = source.split_once("::")?;
+        // Reject any stray `:` in either side so nested paths (`a::b::c`) and
+        // triple colons (`a:::b`) cannot bypass the two-component Build grammar.
         if owner.is_empty() || name.is_empty() || owner.contains(':') || name.contains(':') {
             return None;
         }

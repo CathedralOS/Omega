@@ -1,3 +1,6 @@
+// Unit tests for `ValueId` traversal order, node-budget accounting, opaque
+// completeness tracking, and in-place remapping across shallow and deep trees.
+
 use super::{IntegerMathTerm, Proposition, ScalarTerm, ValueId};
 use crate::{IntegerSign, IntegerType, IntegerValue, ScalarType};
 

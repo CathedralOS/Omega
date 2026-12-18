@@ -1,7 +1,4 @@
-//! Package and toolchain custody rules for selecting a declaration.
-//!
-//! These checks grant no execution effects. Callers retain the source-issued
-//! occurrence and apply the authority for that occurrence's actual purpose.
+// Package and toolchain custody checks for declaration selection, granting no execution effects.
 
 use crate::DeclarationSelectionAuthority;
 use semantic_vocabulary::compiler_evaluation::{DeclarationCustody, declaration_authority_request};
@@ -11,6 +8,7 @@ pub fn require_declaration_selection(
     owner: DeclarationCustody,
     authority: Option<&dyn DeclarationSelectionAuthority>,
 ) -> Result<(), String> {
+    // `None` means the pair is same-custody or toolchain-owned and needs no package edge.
     let Some(selection_request) = declaration_authority_request(requester, owner)? else {
         return Ok(());
     };

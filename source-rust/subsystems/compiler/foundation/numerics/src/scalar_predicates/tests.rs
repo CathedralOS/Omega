@@ -1,3 +1,6 @@
+// Support test module for `numerics::scalar_predicates`: verifies comparison
+// admission, short-circuiting, cycle/mismatch refusal, and eager child mapping.
+
 use super::*;
 use bignum::BigInt;
 

@@ -1,10 +1,14 @@
-//! Leaf definitions shared by source forms, canonical Psi and independent
-//! checking: typed coordinates, scalar and proposition records, proof schemas,
-//! storage places and boundary contracts. Record codecs bind their exact tags.
-//!
-//! This owner has no executable program graph, source lookup, target producer,
-//! or runtime authority. Generic ID tables and sets belong to arena; hashing and
-//! byte encoding belong to wire. Consumers carry established values forward.
+// We define the leaf semantic vocabulary shared by source forms, canonical Psi,
+// and independent verification: typed coordinates, authority policies and
+// dispositions, boundary contracts, declaration contracts, scalar and
+// proposition records, storage places, and opt-in stage-boundary fact-transport
+// ledgers. Record codecs bind their exact tags here so downstream crates share
+// one wire and in-memory representation.
+
+// This crate intentionally has no executable program graph, source lookup,
+// target code producer, or runtime authority. Generic dense ID tables and sets
+// belong to `arena`; hashing and raw byte encoding belong to `wire`. Consumers
+// carry established values forward instead of re-deriving them here.
 
 #![forbid(unsafe_code)]
 

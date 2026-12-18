@@ -1,9 +1,15 @@
-/*
-We define source-semantics vocabulary that resolution and typing consult:
-binding roles, multiplicities, relevance, carry policies, reference access
-modes, domain classifications, and the canonical `self` receiver keyword,
-rendered place roots, and reserved `result` binder spelling.
-*/
+// We define the target-neutral source-semantics vocabulary shared by name
+// resolution, typing, lowering, and package verification: pattern decomposition
+// selectors, local binding roles, multiplicity and erasure lattices, carry
+// policies across execution boundaries, the 3-state operational effect modality
+// lattice (`Never` / `May` / `Must`), call-site waiting acknowledgements,
+// reference access attenuation, and domain metadata tags. Each algebraic law
+// lives directly on its value type (`CarryPolicy::permits` and `intersect`,
+// `OperationalModality::satisfies`, `ReferenceAccess::forms`) so every compiler
+// pass checks the same lattice rules without re-encoding them.
+
+// We intentionally keep this module free of AST arenas, type inference state,
+// and borrow-checking diagnostics; those belong in `source-to-psi`.
 
 pub mod callable_contract;
 
@@ -147,10 +153,10 @@ pub enum CarryAddress {
     Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default, record_storage::Record,
 )]
 pub struct CarryPolicy {
-    pub suspension: CarrySuspension,
-    pub cpu: CarryCpu,
-    pub host_thread: CarryHostThread,
-    pub address: CarryAddress,
+    pub suspension: CarrySuspension, // Default `Forbidden`: value may not live across a suspension point.
+    pub cpu: CarryCpu,               // Default `Origin`: value must stay on the originating CPU.
+    pub host_thread: CarryHostThread, // Default `Origin`: value must stay on the originating OS thread.
+    pub address: CarryAddress, // Default `Stable`: storage address must not relocate while held.
 }
 
 impl CarryPolicy {
@@ -271,9 +277,9 @@ impl OperationalModality {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, record_storage::Record)]
 pub struct CallOperationalAcknowledgement {
-    pub origin: CallOperationalAcknowledgementOrigin,
-    pub suspend_modality: OperationalModality,
-    pub block_modality: OperationalModality,
+    pub origin: CallOperationalAcknowledgementOrigin, // Whether authored in source or synthesized by the compiler.
+    pub suspend_modality: OperationalModality, // Ceiling acknowledged for the callee's `suspends` axis.
+    pub block_modality: OperationalModality, // Ceiling acknowledged for the callee's `blocks` axis.
 }
 
 impl CallOperationalAcknowledgement {

@@ -1,3 +1,6 @@
+// Support test module for `numerics::integer_carrier`: verifies decimal carrier
+// spelling parsing, bit-length membership across arbitrary widths, and native scalar sizes.
+
 use super::{FixedInteger, IntegerSign};
 use bignum::BigInt;
 

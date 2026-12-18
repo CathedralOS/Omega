@@ -2,63 +2,61 @@
 
 #![forbid(unsafe_code)]
 
-/*
-Mechanism (Notes Last Updated: 2026-12-11)
+// Mechanism (Notes Last Updated: 2026-12-17)
+//
+// We act as the public facade spanning Omega's two compiler pipelines:
+//   - `source-to-psi` (`source_compiler`): target-neutral source ingestion,
+//     resolution, typing, lowering, lowered-form checking, and Psi publication.
+//   - `psi-to-code` (`native_compiler`): target-specific provider realization,
+//     admission, ABI planning, instruction selection, and ELF/Mach-O/PE/Wasm emission.
+//
+// Every compilation enters through `compile` / `compile_with_timings` with one of
+// three `CompileRequest` stopping points:
+//   1. `CompileRequest::Psi(StageSource)` — stops at portable `PublishedPsi`.
+//   2. `CompileRequest::Runtime { program, entry_memory }` — admits providers and
+//      builds runtime provisions for the Psi interpreter without emitting native code.
+//   3. `CompileRequest::Native { program, entry_memory }` — runs full native
+//      emission and any requested independent stage validators before releasing
+//      a `CompletedProduct`.
+//
+// Eligible standalone and Build-opened sources also route through the additive
+// side-table fast path (`compile_source_to_checked_program`, `publish_modular_psi`,
+// `Program::SideTableCheckedSource`, and `review_package_*_via_side_tables`) so
+// we avoid constructing legacy `SymbolResolvedTrees` / `TypedTrees` when no
+// unsupported target policy or pending layout work requires fallback.
+//
+// Separate package review enters through `review_package_source` (or its
+// side-table twin) followed by `review_package_providers` /
+// `review_checked_package`, verifying transitive `IndependentComponentDescription`
+// schemas for consent before handing only direct suppliers to `native_compiler`.
 
-This file is the public facade spanning Omega's two compiler pipelines:
-  - `source-to-psi` (`source_compiler`): target-neutral source ingestion,
-    resolution, typing, lowering, lowered-form checking, and Psi publication.
-  - `psi-to-code` (`native_compiler`): target-specific provider realization,
-    admission, ABI planning, instruction selection, and ELF/Mach-O/PE/Wasm emission.
+// Scope Boundary
+//
+// We own cross-pipeline orchestration, host producer authorization of in-process
+// `PublishedPsi` (`authorize_current_compilation`), runtime-consent handoff, and
+// package-review coordination between the two pipelines. We own no parsing, proof
+// checking, wire encoding, or machine-code generation; callers needing Build-script
+// execution start at `project-build` (`build/project_build.rs`), and CLI dispatch
+// lives in `application/src/main.rs`.
 
-Every compilation enters through `compile` / `compile_with_timings` with one of
-three `CompileRequest` stopping points:
-  1. `CompileRequest::Psi(StageSource)` — stops at portable `PublishedPsi`.
-  2. `CompileRequest::Runtime { program, entry_memory }` — admits providers and
-     builds runtime provisions for the Psi interpreter without emitting native code.
-  3. `CompileRequest::Native { program, entry_memory }` — runs full native
-     emission and any requested independent stage validators before releasing
-     a `CompletedProduct`.
+// Why `Program` separates `Psi` from `ContainedPsi` and `review_package` splits
+// source review from provider review:
+//
+// `Program::Psi` carries a host-authorized `AuthorizedTerminalArtifact` that may
+// cross into native optimization and emission, whereas `Program::ContainedPsi`
+// carries an artifact admitted only for contained interpretation and is rejected
+// outside `CompileRequest::Runtime` (and cohort builders). Splitting
+// `review_package_source` from `review_package_providers` lets callers check a
+// package's source declarations once and re-run native provider review under
+// different accepted binding sets without re-running stages 00-07.
 
-Separate package review enters through `review_package_source` (source-checked
-declarations + target publication) followed by `review_package_providers` /
-`review_checked_package` (verifying transitive `IndependentComponentDescription`
-schemas before handing only direct suppliers to `native_compiler::review_source_providers`).
-*/
-
-/*
-Scope Boundary
-
-This crate owns cross-pipeline orchestration, host producer authorization of
-in-process `PublishedPsi` (`authorize_current_compilation`), and package-review
-handoff between the two pipelines. It owns no parsing, proof checking, wire
-encoding, or machine-code generation; callers needing Build-script execution
-start at `project-build` (`build/project_build.rs`), and CLI dispatch lives in
-`application/src/main.rs`.
-*/
-
-/*
-Why `Program` separates `Psi` from `ContainedPsi` and `review_package` splits
-source review from provider review:
-
-`Program::Psi` carries a host-authorized `AuthorizedTerminalArtifact` that may
-cross into native optimization and emission, whereas `Program::ContainedPsi`
-carries an artifact admitted only for contained interpretation and is rejected
-outside `CompileRequest::Runtime`. Splitting `review_package_source` from
-`review_package_providers` lets callers check a package's source declarations
-once and re-run native provider review under different accepted binding sets
-without re-running stages 00–07.
-*/
-
-/*
-Lifecycle (compile one settled Build stage to native output):
-
-  // 1. Construct `StageSource` + `SourceNativeTarget` from Build planning.
-  // 2. Call `compile(CompileRequest::Native { program: Program::Source { .. }, entry_memory }, opts)`.
-  // 3. Inspect `CompileOutput { artifact: Artifact::Native(product), validations }`.
-  //    Passing `Program::ContainedPsi` to `CompileRequest::Native` is refused;
-  //    contained artifacts only run under `CompileRequest::Runtime`.
-*/
+// Lifecycle (compile one settled Build stage to native output):
+//
+//   1. Construct `StageSource` + `SourceNativeTarget` from Build planning.
+//   2. Call `compile(CompileRequest::Native { program: Program::Source { .. }, entry_memory }, opts)`.
+//   3. Inspect `CompileOutput { artifact: Artifact::Native(product), validations }`.
+//      Passing `Program::ContainedPsi` to `CompileRequest::Native` is refused;
+//      contained artifacts only run under `CompileRequest::Runtime`.
 
 mod request_outcome;
 mod runtime_consent;
@@ -192,8 +190,8 @@ pub fn publish_modular_psi(
 /// Source-checked package declarations and target publication, before semantic
 /// bindings and independent component descriptions enter native provider review.
 pub struct CheckedPackageSource {
-    declarations: source_compiler::CheckedPackageDeclarations,
-    publication: source_compiler::PublishedTargetProgram,
+    declarations: source_compiler::CheckedPackageDeclarations, // Checked declarations from source review before target provider binding.
+    publication: source_compiler::PublishedTargetProgram, // Target-scoped Psi publication bound to the same subject package.
 }
 
 impl CheckedPackageSource {
@@ -207,9 +205,9 @@ impl CheckedPackageSource {
 /// [`source_compiler::publication::AcceptedTerminalSummary`] consumed by
 /// `project_build::package_review::review_package_from_accepted_summary`.
 pub struct SideTableCheckedPackageSource {
-    subject: semantic_vocabulary::PackageKeyIdentity,
-    compiled: source_compiler::compile_product::ReviewedProduct,
-    pub declarations: source_compiler::compile_product::PackageDeclarations,
+    subject: semantic_vocabulary::PackageKeyIdentity, // Root package key verified to match `PackageCompilationInputs::root()`.
+    compiled: source_compiler::compile_product::ReviewedProduct, // Checked Psi, accepted summary, and target deployments from side tables.
+    pub declarations: source_compiler::compile_product::PackageDeclarations, // Extracted boundary/service declarations for policy review.
 }
 
 impl SideTableCheckedPackageSource {
@@ -313,6 +311,12 @@ pub fn review_package_providers_via_side_tables(
     direct.sort_unstable();
     direct.dedup();
 
+    // :SupplierClosureFilter
+    // Runtime consent must cover every transitive independent supplier in the
+    // selected closure, so we walk and verify the full graph first, extract
+    // `component_assumptions`, and then retain only immediate `direct` suppliers
+    // as candidates for this Product's provider slots.
+    // @Cleanup: this worklist traversal duplicates `review_publication_providers`.
     let mut pending = direct.clone();
     pending.reverse();
     let mut imported: Vec<(
@@ -515,6 +519,7 @@ fn review_publication_providers(
                 .with_refusal_kind(diagnostics::DriverRefusalKind::CompilerOrchestrationFailed),
         ]
     })?;
+    // :SupplierClosureFilter
     // Reverse-sorted worklist so `pop` visits packages in ascending PackageKeyIdentity order.
     let mut pending = direct.clone();
     pending.reverse();
@@ -594,6 +599,8 @@ fn review_publication_providers(
     })
 }
 
+// Fast-path endpoint checks before binary search so ascending worklist insertions
+// (the common case when `pending` is popped in sorted order) hit O(1) append.
 fn search_imported_package<T>(
     imported: &[(semantic_vocabulary::PackageKeyIdentity, T)],
     package: semantic_vocabulary::PackageKeyIdentity,
@@ -704,9 +711,9 @@ pub enum Artifact {
 
 #[derive(Default)]
 pub struct CompileOptions<'a> {
-    pub validators: Option<&'a stage_validators::StageValidatorRequest>,
-    pub advisories: Option<&'a mut Vec<Diagnostic>>,
-    pub declaration_usage: Option<&'a mut source_compiler::DeclarationUsageAdvisories>,
+    pub validators: Option<&'a stage_validators::StageValidatorRequest>, // None skips all independent stage validators (zero default overhead).
+    pub advisories: Option<&'a mut Vec<Diagnostic>>, // Non-fatal source advisories collected when the caller requests them.
+    pub declaration_usage: Option<&'a mut source_compiler::DeclarationUsageAdvisories>, // Optional declaration-usage tracking for lint/reporting callers.
 }
 
 pub struct CompileOutput {
@@ -801,8 +808,8 @@ pub fn compile_with_timings(
 /// supplies are complete, and any providers it would still need for deployment.
 pub struct CheckedTargetRow {
     pub advisories: Vec<Diagnostic>,
-    program: Option<native_compiler::NativeProgram>,
-    missing_supplies: Option<native_compiler::MissingTargetSupplies>,
+    program: Option<native_compiler::NativeProgram>, // Populated iff `missing_supplies` is `None`.
+    missing_supplies: Option<native_compiler::MissingTargetSupplies>, // Populated iff target preparation stopped on incomplete provider supplies.
 }
 
 impl CheckedTargetRow {
@@ -1018,6 +1025,11 @@ impl Program<'_> {
                                     target_copy,
                                     extra_roots,
                                     &mut side_table_timings,
+                                    // :RuntimeConsentClosure
+                                    // We verify independent-component assumptions even when the caller
+                                    // supplied no lock (`runtime_consent == None`): an empty assumption
+                                    // set is allowed without a lock, but any unaccepted assumption fails closed.
+                                    // @Cleanup: this consent closure is repeated in `SideTableCheckedSource` and `CheckedSource`.
                                     |policy| {
                                         let assumptions = runtime_consent::component_assumptions(
                                             policy.component_descriptions(),
@@ -1103,6 +1115,7 @@ impl Program<'_> {
                     target,
                     extra_roots,
                     timings,
+                    // :RuntimeConsentClosure
                     |policy| {
                         let assumptions = runtime_consent::component_assumptions(
                             policy.component_descriptions(),
@@ -1159,6 +1172,7 @@ impl Program<'_> {
                     target,
                     extra_roots,
                     timings,
+                    // :RuntimeConsentClosure
                     |policy| {
                         let assumptions = runtime_consent::component_assumptions(
                             policy.component_descriptions(),

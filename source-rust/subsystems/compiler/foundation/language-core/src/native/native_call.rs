@@ -1,5 +1,16 @@
-//! Physical register identities and the integer result banks of ordinary native calling conventions.
-//! Both the native plan evaluator and embedded target admission use the same bank.
+// We define target architectures, object formats, physical register identities,
+// and the integer result register banks of ordinary native calling conventions
+// so that both the native plan evaluator and embedded target admission agree on
+// one register numbering and ABI table. `MachineRegister` maps each physical
+// register to a `(class, index)` wire pair and packs the non-Alpha classes into
+// disjoint byte ranges in `codec_index` via `BANK_BASE` and `BANK_LANES`.
+// `NativeCallingConvention::for_target` pairs `(Architecture, ObjectFormat)`
+// into the calling convention that governs direct register returns.
+
+// We intentionally stop at target identity, register numbering, and integer
+// result banks here; full ABI parameter assignment, stack-frame layout, and
+// relocation emission belong to `psi-to-code`.
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Architecture {
     Aarch64,
@@ -44,6 +55,13 @@ pub enum MachineRegister {
 }
 
 impl MachineRegister {
+    // @Volatile: flat byte encoding must stay in sync with Psi wire codecs.
+    // Non-Alpha banks occupy disjoint ranges indexed by wire class (1..=4):
+    //   class 1 (x86 GPR):   0..16   (base 0,   16 lanes)
+    //   class 2 (x86 XMM):   32..48  (base 32,  16 lanes)
+    //   class 3 (AArch64 X): 64..96  (base 64,  32 lanes)
+    //   class 4 (AArch64 V): 128..160 (base 128, 32 lanes)
+    // Alpha registers bypass the table and emit their raw tape register index.
     pub const fn codec_index(self) -> u8 {
         if let Self::Alpha(index) = self {
             return index;
@@ -133,6 +151,10 @@ impl NativeCallingConvention {
             (Architecture::Wasm32 | Architecture::Wasm64, ObjectFormat::WasmComponent) => {
                 Self::WasmCanonicalAbi
             }
+            // Mismatched non-Alpha pairings (such as x86 with WasmModule) fall
+            // back to `WasmCore` rather than panicking because `for_target` is
+            // `const fn` and only Alpha/non-Alpha pairings are structurally
+            // rejected here.
             (
                 Architecture::Wasm32 | Architecture::Wasm64,
                 ObjectFormat::Elf | ObjectFormat::MachO | ObjectFormat::Coff,

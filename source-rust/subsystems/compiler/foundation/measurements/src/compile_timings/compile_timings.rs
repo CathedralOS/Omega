@@ -1,9 +1,4 @@
-// Phase-timing ladder (`StageMeta`, `PhaseTiming`, `CompileTimings`).
-//
-// `CompileTimings::is_enabled` is propagated into child collectors so disabled
-// compilations skip inner clock reads instead of measuring and discarding rows
-// at merge time. Repeated measurements for the same stage label accumulate in
-// place without reordering first-seen phases.
+// Phase-timing ladder (`StageMeta`, `BoundaryCounts`, `PhaseTiming`, `CompileTimings`) that accumulates repeated stage measurements in first-seen order without clock reads when disabled.
 
 pub mod counters;
 pub mod source;
@@ -12,9 +7,9 @@ use std::time::Instant;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StageMeta {
-    pub name: &'static str,
-    pub input: &'static str,
-    pub output: &'static str,
+    pub name: &'static str,   // Stage display name (e.g. `"Psi 01"`).
+    pub input: &'static str,  // Input representation name for `"name: input -> output"`.
+    pub output: &'static str, // Output representation name for `"name: input -> output"`.
 }
 
 impl StageMeta {
@@ -37,6 +32,7 @@ impl StageMeta {
         out
     }
 
+    // Match `"name: input -> output"` directly against `label` to avoid allocating a `String` on repeated phase lookups.
     #[inline]
     fn matches_label(self, label: &str) -> bool {
         let expected_len = self.name.len() + self.input.len() + self.output.len() + 6;
@@ -132,19 +128,19 @@ impl BoundaryCounts {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PhaseTiming {
-    pub phase: String,
-    pub microseconds: u128,
-    pub measurements: u64,
-    pub input_units: Option<u64>,
-    pub input_kind: Option<&'static str>,
-    pub output_units: Option<u64>,
-    pub output_kind: Option<&'static str>,
+    pub phase: String, // Formatted `"name: input -> output"` label; unique within a `CompileTimings`.
+    pub microseconds: u128, // Saturating sum of wall time across all `measurements`.
+    pub measurements: u64, // Number of completed recordings merged into this row.
+    pub input_units: Option<u64>, // Summed input count, or `None` if uncounted or unit kinds disagreed.
+    pub input_kind: Option<&'static str>, // Unit label for `input_units` (e.g. `"files"`, `"bytes"`).
+    pub output_units: Option<u64>, // Summed output count, or `None` if uncounted or unit kinds disagreed.
+    pub output_kind: Option<&'static str>, // Unit label for `output_units`.
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct CompileTimings {
-    enabled: bool,
-    phases: Vec<PhaseTiming>,
+    enabled: bool, // Propagated into child scopes; `false` skips `Instant::now()` and count closures.
+    phases: Vec<PhaseTiming>, // First-seen order; each `phase` label appears at most once.
 }
 
 impl CompileTimings {
@@ -345,6 +341,7 @@ fn merge_unit(
         (Some(prev), Some(prev_kind)) if prev_kind == kind => {
             *existing_units = Some(prev.saturating_add(units));
         }
+        // Mismatched unit kinds clear this side to `None` rather than summing incompatible units.
         _ => {
             *existing_units = None;
             *existing_kind = None;

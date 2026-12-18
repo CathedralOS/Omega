@@ -1,3 +1,6 @@
+// Support module for `numerics`: evaluates postfix exact-integer interval recipes
+// (`IntegerBoundStep`) over `BigInt` bounds and caller-supplied observations.
+
 use bignum::BigInt;
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, record_storage::Record)]
@@ -23,9 +26,9 @@ pub enum IntegerBoundStep<Observation> {
 const INLINE_BOUND_STACK: usize = 8;
 
 struct InlineBoundStack {
-    inline: [Option<(BigInt, BigInt)>; INLINE_BOUND_STACK],
-    inline_len: usize,
-    overflow: Vec<(BigInt, BigInt)>,
+    inline: [Option<(BigInt, BigInt)>; INLINE_BOUND_STACK], // Stack-allocated fast path avoiding heap allocation for recipes of depth <= 8.
+    inline_len: usize, // Active count in `inline`; always <= `INLINE_BOUND_STACK`.
+    overflow: Vec<(BigInt, BigInt)>, // Spilled elements above depth 8; popped before `inline`.
 }
 
 impl InlineBoundStack {
@@ -142,6 +145,8 @@ pub fn evaluate<Observation>(
                         (low, high)
                     }
                     IntegerBoundStep::Multiply => {
+                        // Point-operand fast paths avoid computing all 4 interval corners
+                        // (4 BigInt multiplies) when at least one operand is a known constant.
                         let left_is_point = left_low == left_high;
                         let right_is_point = right_low == right_high;
                         if left_is_point && right_is_point {

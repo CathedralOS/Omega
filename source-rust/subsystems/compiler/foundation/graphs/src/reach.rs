@@ -1,16 +1,14 @@
-//! Resolve finite set unions after callers have named exact dependency rows.
-//! Selection and authority stay with the caller; an unresolved row or cycle
-//! never supplies an empty service set.
+// Topological finite-set union solver over caller-indexed dependency rows, surfacing missing edges and cycles as `ReachResolutionError::Unresolved`.
 
 pub struct ReachRow<Item> {
-    pub fixed: Vec<Item>,
-    pub dependencies: Vec<Option<usize>>,
+    pub fixed: Vec<Item>, // Items directly contributed by this row (canonicalized during resolution).
+    pub dependencies: Vec<Option<usize>>, // Child row indices; `None` marks a missing dependency that keeps this row unresolved.
 }
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum ReachResolutionError {
-    InvalidDependency { row: usize, dependency: usize },
-    Unresolved(Vec<(usize, usize)>),
+    InvalidDependency { row: usize, dependency: usize }, // Out-of-bounds child index referenced by `row`.
+    Unresolved(Vec<(usize, usize)>), // `(row_index, remaining_dependency_count)` for every row blocked by a cycle or `None` edge.
 }
 
 fn canonicalize<Item: Ord>(items: &mut Vec<Item>) {
@@ -81,6 +79,7 @@ pub fn resolve<Item: Ord + Clone>(
             row.dependencies.sort_unstable();
         }
         if deps_need_dedup {
+            // Keep distinct `None` entries intact so each missing dependency stays counted in `remaining`.
             row.dependencies
                 .dedup_by(|left, right| left.is_some() && left == right);
         }

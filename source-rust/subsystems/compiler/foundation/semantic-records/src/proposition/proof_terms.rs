@@ -1,3 +1,7 @@
+// Defines erased proof-only terms (`ProofTerm`, `ProofTermField`,
+// `MathematicalArgument`, `ProofFormalScope`) and their stack-safe `Drop`,
+// `Clone`, `Eq`, `Ord`, `Hash`, `validate`, and `visit_value_ids` methods.
+
 use crate::proposition::{PropositionError, ScalarTerm};
 
 const INLINE_DEPTH: u8 = 32;
@@ -253,7 +257,7 @@ impl ProofTerm {
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
 pub struct ProofTermField {
-    pub field_identity: String,
+    pub field_identity: String, // Must be non-empty; checked by `validate`.
     pub term: ProofTerm,
 }
 
@@ -1012,6 +1016,8 @@ fn hash_proof_term_iterative<H: std::hash::Hasher>(root: &ProofTerm, state: &mut
                 type_identity.hash(state);
                 case_identity.hash(state);
                 fields.len().hash(state);
+                // :ProofTermHashParity — both iterative and bounded `Hash` feed
+                // all `field_identity` names before any nested `field.term`.
                 for field in fields {
                     field.field_identity.hash(state);
                 }
@@ -1082,6 +1088,7 @@ fn hash_proof_term_bounded<H: std::hash::Hasher>(term: &ProofTerm, state: &mut H
             type_identity.hash(state);
             case_identity.hash(state);
             fields.len().hash(state);
+            // :ProofTermHashParity
             for field in fields {
                 field.field_identity.hash(state);
             }

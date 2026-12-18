@@ -1,3 +1,5 @@
+// Defines target-neutral callable target identities, signature shape mismatches, and published termination/crash policies.
+
 use crate::{BoundaryMachineId, MachineId};
 
 // Call obligations and runtime lowering use the same two declaration

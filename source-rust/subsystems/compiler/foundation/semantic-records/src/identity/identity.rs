@@ -1,9 +1,18 @@
-/*
-We define the dense `semantic_id!` family of typed identifiers (machines,
-blocks, edges, operations, values, places, claims, obligations, contracts,
-services, structural types, domains, and calling signatures) used across Psi and
-Omega.
-*/
+// We define the dense `NonZeroU64`-backed `semantic_id!` family of typed
+// identifiers (machines, blocks, edges, operations, values, places, claims,
+// obligations, contracts, services, structural types, domains, calling
+// signatures, and verifier coordinates) shared across Psi and Omega, along with
+// `InvocationSite`, `CallingAbiIdentity`, and `WorkScheduleIdentity`. Wrapping
+// `NonZeroU64` reserves `0` as invalid and gives `Option<Id>` an 8-byte niche;
+// `ScalarQualificationSetId` is the deliberate exception where `0` denotes the
+// empty set.
+
+// These types are opaque numeric coordinates and nominal hashes only. Dense
+// indexed storage tables live in `arena` (via `arena::NumericId`), and package
+// key digests are owned by `source_provenance`.
+
+// Non-zero sentinel tests for `WorkScheduleIdentity` and `PackageKeyIdentity`
+// live in `tests.rs`.
 
 use std::fmt;
 use std::num::NonZeroU32;
@@ -30,6 +39,9 @@ pub enum InvocationSite {
 }
 
 impl InvocationSite {
+    // @Volatile: tag bytes 0..=3 are part of the canonical invocation-site identity
+    // encoding; `Cleanup` carries both an edge and an action ordinal, so
+    // `from_tagged_identity` only decodes the single-`u64` variants (0..=2).
     pub fn encode_identity(self, bytes: &mut Vec<u8>) {
         if let Self::Cleanup {
             edge,
@@ -314,6 +326,8 @@ impl CallingSignatureId {
         operands: impl IntoIterator<Item = (u32, CallingOperandKind, impl AsRef<str>)>,
     ) -> Self {
         let mut hash = wire::fnv1a::Fnv1a::new();
+        // @Volatile: changing this domain tag or operand kind tag numbering alters
+        // nominal ABI fingerprints across compiled artifacts.
         hash.bytes_framed(b"omega.declaration-abi-application.v1");
         hash.bytes_framed(requirement.as_bytes());
         hash.bytes_framed(declaring_application.as_bytes());
@@ -331,6 +345,8 @@ impl CallingSignatureId {
             hash.bytes_framed(&[tag]);
             hash.bytes_framed(identity.as_ref().as_bytes());
         }
+        // Map a zero FNV-1a hash to `1` (`NonZeroU64::MIN`) so every hashed
+        // application produces a valid non-zero `CallingSignatureId`.
         Self(match NonZeroU64::new(hash.finish()) {
             Some(value) => value,
             None => NonZeroU64::MIN,

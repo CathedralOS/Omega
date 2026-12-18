@@ -1,3 +1,6 @@
+// x86-64 CPU target feature enum, wire-compatible tags, bitset, and ISA
+// implication closure for `cpu_features`.
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
 pub enum X86TargetFeature {
     Sse2,
@@ -92,7 +95,8 @@ impl X86TargetFeature {
         }
     }
 
-    // Preserves legacy scalar-FMA digest tags (`Avx = 1`, `Fma3 = 2`).
+    // @Volatile: preserves legacy scalar-FMA digest tags (`Avx = 1`, `Fma3 = 2`);
+    // 1-based so `tag() - 1` indexes the bit in `X86FeatureSet(u32)`.
     pub const fn tag(self) -> u8 {
         match self {
             Self::Avx => 1,
@@ -167,6 +171,8 @@ impl X86FeatureSet {
 
     /// Expands this set with all features architecturally implied by its members.
     pub const fn with_implied(self) -> Self {
+        // Ordered strictly top-down from AVX-512 extensions to SSE2 so a single
+        // pass computes the full transitive closure without a fixed-point loop.
         let mut bits = self.0;
         if (bits
             & (X86TargetFeature::Avx512bw.bit()

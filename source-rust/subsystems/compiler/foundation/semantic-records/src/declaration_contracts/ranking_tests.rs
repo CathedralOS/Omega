@@ -1,3 +1,5 @@
+// Verifies `RankingViewId` built-in canonical path round-trips and rejection of unknown or null IDs.
+
 use crate::RankingViewId;
 
 #[test]

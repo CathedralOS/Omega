@@ -1,11 +1,19 @@
-//! Decode a qualified source declaration at the text input boundary.
-//! Lookup joins the alias to the importer's selected source. It must retain
-//! the complete declaration unless the requested operation has a member.
+// We decode qualified source declarations at the text input boundary into a
+// validated, zero-copy `SourceLocator` (`|alias|::Owner::member` or
+// `Owner::member`) or an unaliased `RequirementName` (`owner::method`).
+// Parsing splits off an optional `|alias|::` file qualifier first, then checks
+// that every `::`-separated component is non-empty and free of `:` and `|`.
+// Lookup joins the alias to the importer's selected source while retaining the
+// complete declaration path unless a caller explicitly peels a trailing member.
+
+// We only validate lexical path structure and slice components here; resolving
+// aliases against an importer's module table or checking declaration existence
+// belongs to symbol resolution.
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SourceLocator<'source> {
-    pub alias: Option<&'source str>,
-    pub declaration: &'source str,
+    pub alias: Option<&'source str>, // File qualifier stripped of enclosing `|...|`; non-empty and free of `:`/`|`.
+    pub declaration: &'source str, // One or more `::`-separated valid components, never starting or ending with `::`.
 }
 
 impl<'source> SourceLocator<'source> {
@@ -78,8 +86,8 @@ impl<'source> SourceLocator<'source> {
 /// owner participates in the identity even if another service has the same name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RequirementName<'source> {
-    pub owner: &'source str,
-    pub method: &'source str,
+    pub owner: &'source str, // Full namespace-qualified owner before the final `::` (no file alias).
+    pub method: &'source str, // Terminal member component after the final `::`.
 }
 
 impl<'source> RequirementName<'source> {

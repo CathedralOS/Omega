@@ -1,5 +1,7 @@
 //! Opaque-box compilation, wire tampering, execution parity, denominator
 //! reporting, and M8 telemetry helpers for the `fact_transport` E2E suite.
+// Support module for `fact_transport`: drives public compiler/runtime APIs,
+// raw `PSIART\0\0` v4 / `PSIOEVD\0` mutators, and structured report/telemetry output.
 
 use artifacts::compile_timings::CompileTimings;
 use artifacts::compile_timings::counters::{CompileWorkCounters, compile_work_counters};
@@ -503,8 +505,8 @@ pub fn compile_project_to_psi_and_native(
 /// the full Stage 02 -> Stage 04 -> Stage 05 -> Stage 06 -> Stage 07 -> Stage 08-12
 /// native pipeline with `retain_original = true` for independent `published-objects` auditing.
 pub struct RetainedNativeAuditBody {
-    pub published: native_artifact::PublishedFragmentObject,
-    pub archive: published_object_verification::RetainedStageInputs,
+    pub published: native_artifact::PublishedFragmentObject, // Final emitted fragment object audited by `published_object_verification`.
+    pub archive: published_object_verification::RetainedStageInputs, // Real per-stage retained originals captured with `retain_original = true`.
 }
 
 /// Compile an authorized pure `CanonicalTerminalArtifact` through the real native
@@ -809,16 +811,19 @@ pub fn run_psi_artifact(
 /// Structural byte ranges of a serialized `PSIART\0\0` v4 published artifact.
 #[derive(Debug, Clone)]
 pub struct ParsedPsiArtV4 {
-    pub semantic_range: Range<usize>,
-    pub optimization_range: Range<usize>,
-    pub publication_len_offset: usize,
-    pub publication_range: Range<usize>,
-    pub metadata_range: Range<usize>,
-    pub evidence_range: Option<Range<usize>>,
+    pub semantic_range: Range<usize>, // Byte span of the sealed semantic Psi payload.
+    pub optimization_range: Range<usize>, // Byte span of the `PSIOEXE\0` optimization record.
+    pub publication_len_offset: usize, // Offset of the little-endian u64 `publication_len` header field to patch on mutation.
+    pub publication_range: Range<usize>, // Byte span of the publication tail (metadata + optional `PSIOEVD\0`).
+    pub metadata_range: Range<usize>,    // Byte span of publication metadata before `PSIOEVD\0`.
+    pub evidence_range: Option<Range<usize>>, // Byte span of the optional `PSIOEVD\0` companion section.
 }
 
 /// Parse a `PSIART\0\0` v4 artifact header and publication section offsets directly
 /// from canonical bytes (independent of `CanonicalTerminalArtifact`).
+// @Volatile: hardcodes the `PSIART\0\0` v4 envelope layout (magic, u16 version=4,
+// section lengths, debug tag, and `PSIOEVD\0` tail) so tamper tests do not rely on
+// the production decoder; keep in sync with `terminal-codec` envelope changes.
 pub fn parse_psiart_v4(bytes: &[u8]) -> ParsedPsiArtV4 {
     assert!(bytes.len() >= 35, "PSIART v4 buffer too short");
     assert_eq!(&bytes[0..8], b"PSIART\0\0", "missing PSIART magic");

@@ -1,3 +1,6 @@
+// Closed table of overloadable operator spellings mapping between source
+// tokens and `OperatorSpelling` variants.
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, record_storage::Record)]
 pub enum OperatorSpelling {
     Add,

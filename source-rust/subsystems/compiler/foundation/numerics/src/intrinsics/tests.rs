@@ -1,3 +1,6 @@
+// Support test module for `numerics::intrinsics`: verifies canonical wire
+// round-trips and non-canonical byte rejection for `NumericType` and `FloatBuiltin`.
+
 use super::*;
 
 #[test]

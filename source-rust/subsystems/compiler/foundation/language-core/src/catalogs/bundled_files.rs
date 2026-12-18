@@ -1,5 +1,15 @@
-//! Package-relative identities used by the declaration catalogs. Only the source
-//! producer embeds the files and compares their complete bytes.
+// We define package-relative identities for bundled `core` library files
+// (`BundledFile`), Build-host companion library files (`BuildCompanionFile`),
+// and the build-time source revision digests (`core_revision`). The exported
+// `bundled_library_files!` macro lets downstream crates expand the same closed
+// list (for example, to embed file bytes) without duplicating paths. Both
+// `from_core_relative_path` and `from_package_path` first match normalized
+// UTF-8 strings directly and only fall back to `Path` comparison when the input
+// contains non-normalized separators (`\`, `//`, `./`, `/.`, or trailing `/`).
+
+// Scope boundary: this module owns only file identities, path matching, and
+// compile-time revision digests from `build.rs`. Only the source producer
+// embeds the actual `.omg` bytes and compares them.
 
 #[macro_export]
 macro_rules! bundled_library_files {
@@ -118,6 +128,8 @@ macro_rules! define_files {
                     .find(|file| path == std::path::Path::new(file.core_relative_path()))
             }
 
+            // @Volatile: keep the `Some(...)` arms in sync with the file table
+            // in `build.rs`, which generates `core_revision::*`.
             /// Exact toolchain-source identity digest for files pinned by `build.rs`.
             pub const fn core_revision_digest(self) -> Option<&'static [u8; 32]> {
                 match self {

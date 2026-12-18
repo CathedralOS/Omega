@@ -1,3 +1,6 @@
+// Unit tests confirming `is_self_receiver` matches only the exact `self`
+// keyword.
+
 use super::is_self_receiver;
 
 #[test]

@@ -1,6 +1,4 @@
-//! Fingerprint active Rust inputs, embedded Omega sources, and Cargo's toolchain
-//! and target settings. Package acceptance separately identifies the loaded
-//! Omega library, which may come from outside the checkout.
+// Build script that hashes active Rust sources, embedded Omega sources, and Cargo toolchain settings into `$OUT_DIR/compiler-identity.bin`.
 
 mod cargo_outputs;
 
@@ -60,6 +58,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             .strip_prefix(root)?
             .to_str()
             .ok_or_else(|| io::Error::other("non-UTF-8 compiler source path"))?;
+        // Normalize Windows backslashes so the same source tree hashes identically across hosts.
         let relative = if raw_relative.contains('\\') {
             Cow::Owned(raw_relative.replace('\\', "/"))
         } else {
@@ -99,6 +98,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
     let path = output.join("compiler-identity.bin");
     let digest = digest.finish();
+    // Skip rewriting when the digest is unchanged so `include_bytes!` does not bump mtime and trigger downstream rebuilds.
     if !fs::read(&path).is_ok_and(|previous| previous == digest) {
         fs::write(path, digest)?;
     }

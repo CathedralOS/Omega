@@ -1,5 +1,13 @@
-//! Language spellings, operation catalogs, atomic ordering laws and access contracts
-//! shared by the source compiler, portable Psi and native code.
+// We hold the shared language vocabulary for the compiler: surface spellings,
+// builtin and inline-assembly catalogs, atomic ordering laws, physical register
+// and calling-convention tables, and source-semantics lattices. Every major
+// stage—`source-to-psi`, portable Psi, and `psi-to-code`—imports these types so
+// that names, wire tags, and contract rules have a single definition.
+
+// Everything in this crate is pure data and pure predicates under
+// `#![forbid(unsafe_code)]`; there are no arenas, AST nodes, or stage IR types.
+// Anything that needs symbol tables, type environments, or target code
+// emission belongs in the owning compiler stage rather than here.
 
 #![forbid(unsafe_code)]
 

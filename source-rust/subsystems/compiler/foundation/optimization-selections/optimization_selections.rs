@@ -1,20 +1,29 @@
-//! Build expresses optimization selections as a set of exact rule names.
-//! Each row supplies its execution phase and the discriminant used by native
-//! machine-effect catalog identities. Declaration order is the canonical order.
+// Authoritative optimization vocabulary, canonical selection sets, and phase projections.
+//
+// Build expresses optimization selections as exact rule names (`Optimization`,
+// `#[repr(u8)]` tags `1..=76` in declaration order). `OptimizationSelections`
+// stores a canonical set as both a `u128` bitmask (`1 << tag`) for O(1)
+// membership, equality, subtraction, and phase filtering, and a compact sorted
+// inline prefix array (`selected[..len]`) for zero-allocation iteration in
+// declaration order. `identity()` hashes the canonical `build_case_name`s under
+// `SELECTION_IDENTITY_DOMAIN` (caching the empty-set digest in a `OnceLock`).
+//
+// Phase projections (`project_phase`, `project_psi`, `project_post_terminal`)
+// narrow the active subset for a stage while retaining `complete_selection`,
+// the digest of the full authored policy:
+// - `Psi` executes before sealed Terminal Psi publication and projects 1-to-1
+//   into `optimization::PsiOptimization` via `psi_projection_value!`, with
+//   `From<optimization::PsiOptimization>` checked exhaustively in reverse.
+// - `PostTerminalOptimizationSelections` admits only `is_post_terminal()` phases
+//   (`TargetOperations` through `FunctionRelativeLayout`), making pre-Terminal
+//   selections unrepresentable in post-Terminal native lowering.
 
-/*
-Phase projection (`project_phase`, `project_psi`, `project_post_terminal`)
-routes a stage's local subset of optimizations while retaining the full
-`OptimizationSelectionIdentity` of the complete authored policy:
-- `Psi` executes before sealed Terminal Psi publication; its rows project
-  1-to-1 into `optimization::PsiOptimization` via `psi_projection_value!`,
-  while `From<optimization::PsiOptimization>` is checked exhaustively by the
-  compiler in the reverse direction.
-- `PostTerminalOptimizationSelections` (`post_terminal.rs`) admits only phases
-  where `is_post_terminal()` holds (`TargetOperations` through
-  `FunctionRelativeLayout`), making pre-Terminal selections unrepresentable in
-  post-Terminal native lowering.
-*/
+// This crate owns only the selection vocabulary, phase routing, and policy
+// digest. Optimization pass implementations and target applicability predicates
+// live in their owning stages and attach via `OptimizationCatalogDescriptor<Payload>`.
+
+// Post-Terminal selection wrappers live in `post_terminal.rs` and unit tests in
+// `tests.rs`.
 
 #![forbid(unsafe_code)]
 
@@ -28,6 +37,7 @@ pub use post_terminal::{
 
 const SELECTION_IDENTITY_DOMAIN: &[u8] = b"omega.optimization-selections\0";
 
+// @Volatile: wire-tagged discriminants (note `1` is retired/skipped; `PHASE_MASKS` indexes by discriminant up to 7).
 ::wire::tagged_vocabulary! {
     7;
     #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]

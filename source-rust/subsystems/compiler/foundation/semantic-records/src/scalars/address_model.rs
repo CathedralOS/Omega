@@ -1,3 +1,6 @@
+// Defines `ScalarAddressModel`, which binds a target's mathematical address
+// carrier, semantics version, and cryptographic commitment for proof reasoning.
+
 use crate::ClosedIntegerType;
 
 /// The exact target's mathematical interpretation of address inputs. This
@@ -5,9 +8,9 @@ use crate::ClosedIntegerType;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ScalarAddressModel {
     pub target: String,
-    pub carrier: ClosedIntegerType,
-    pub semantics_version: u32,
-    pub commitment: [u8; 32],
+    pub carrier: ClosedIntegerType, // Must have `IntegerCarrier::Address` for `is_mathematical()`.
+    pub semantics_version: u32,     // Must be non-zero for `is_mathematical()`.
+    pub commitment: [u8; 32],       // Must be non-zero for `is_mathematical()`.
 }
 
 impl ScalarAddressModel {

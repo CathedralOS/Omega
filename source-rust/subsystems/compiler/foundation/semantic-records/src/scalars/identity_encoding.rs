@@ -1,9 +1,11 @@
-// Canonical identity encodings of scalar and integer types. A unit's identity
-// and an execution plan's identity both bind these bytes, so both forms must
-// encode a type the same way; the encoders live with the types' vocabulary.
+// Canonical byte encoders for `ScalarType` and `IntegerType` shared by
+// unit-identity and execution-plan hashing so both bind identical tag bytes.
 
 use crate::{IntegerCarrier, IntegerSign, IntegerType, ScalarType};
 
+// @Volatile: numeric tag bytes (`1..=4`, `1..=2`, `1..=3` below) feed directly
+// into unit and execution-plan identity hashes; changing any tag invalidates
+// persisted commitments.
 pub fn encode_scalar_type<B>(
     bytes: &mut B,
     scalar_type: ScalarType,

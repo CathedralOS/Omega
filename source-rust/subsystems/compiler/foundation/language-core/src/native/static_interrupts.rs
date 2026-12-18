@@ -1,3 +1,6 @@
+// Operation codes and control-service authority requirements for static
+// interrupt installation and handler-frame lifecycle primitives.
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
 pub enum StaticInterruptOperation {
     Install,
@@ -45,6 +48,9 @@ impl StaticInterruptOperation {
         }
     }
 
+    // Only `Install` mutates the machine's interrupt vector table and therefore
+    // requires `MachineControl`; the remaining operations execute within an
+    // already-dispatched interrupt handler context.
     pub const fn required_service(self) -> Option<ControlService> {
         match self {
             Self::Install => Some(ControlService::Machine),
@@ -54,6 +60,8 @@ impl StaticInterruptOperation {
         }
     }
 
+    // @Volatile: numeric codes are persisted in serialized Psi records and must
+    // stay in sync with the Psi wire codec.
     pub const fn code(self) -> u8 {
         match self {
             Self::Install => 0,

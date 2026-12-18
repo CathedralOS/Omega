@@ -1,3 +1,6 @@
+// Support test module for `numerics::float_semantics`: verifies host-independent
+// IEEE-754 rounding, directed modes, square root, policies, and catalog contract identities.
+
 use std::collections::HashSet;
 
 use bignum::{BigInt, ExactFloat};

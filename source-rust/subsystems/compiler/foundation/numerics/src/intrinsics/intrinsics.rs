@@ -1,4 +1,26 @@
 //! Numeric operations retained by Psi, their checked signatures and canonical wire identities.
+
+// Mechanism (Notes Last Updated: 2026-12-17)
+//
+// We define the closed vocabulary of numeric intrinsics (`NumericIntrinsic`)
+// retained in Psi boundary declarations: primitive float binary ops, float
+// builtins (`FloatBuiltin::ALL`), authored integer comparisons, float negation,
+// and float/integer conversions. Each intrinsic carries a checked signature
+// (`NumericSignature`) and a fixed-width canonical byte encoding
+// (`NumericType::ENCODED_SIZE == 10`, `NumericIntrinsic::ENCODED_SIZE == 24`)
+// so Psi wire codecs and provider plans can identify operations without
+// constructing arbitrary-width integer bounds or depending on host layouts.
+//
+// `core_integer_operators` complements this with policy-qualified Core integer
+// binary operator signatures (`CoreIntegerOperatorSignature`).
+
+// Scope Boundary
+//
+// We own intrinsic identities, signature matching, and fixed-size canonical
+// wire encoding/decoding. Executable IEEE-754 evaluation lives in
+// `numerics::float_semantics`, and native instruction lowering or provider
+// selection lives in `psi-to-code`.
+
 use crate::arithmetic::ArithmeticDomain;
 use crate::integer_carrier::{FixedInteger, IntegerSign};
 use language_core::BuiltinFunction;
@@ -51,6 +73,8 @@ impl NumericType {
     }
 
     /// Fixed-size metadata preserves all widths without constructing their values or bounds.
+    // @Volatile: 10-byte wire layout `[tag, sign, width_le_u64]` must stay in sync
+    // with `NumericType::from_canonical_encoding` and Psi wire codecs.
     pub fn canonical_encoding(self) -> [u8; Self::ENCODED_SIZE] {
         let mut bytes = [0; Self::ENCODED_SIZE];
         match self {
@@ -193,12 +217,12 @@ impl FloatFormat {
 /// Each row retains its published wire tag.
 #[derive(Clone, Copy)]
 pub struct FloatBuiltin {
-    pub name: &'static str,
-    tag: u8,
-    arity: usize,
+    pub name: &'static str, // Core `Float` member name.
+    tag: u8,                // Stable wire tag; must equal this row's index in `FloatBuiltin::ALL`.
+    arity: usize,           // Number of same-format float operands (1, 2, or 3).
     result: FloatResult,
-    binary32: BuiltinFunction,
-    binary64: BuiltinFunction,
+    binary32: BuiltinFunction, // Execution builtin identity when instantiated at `f32`.
+    binary64: BuiltinFunction, // Execution builtin identity when instantiated at `f64`.
 }
 
 impl FloatBuiltin {
@@ -281,10 +305,10 @@ float_builtins! {
 }
 
 pub struct NumericSignature {
-    pub operand: NumericType,
-    pub operand_count: usize,
-    pub result: NumericResult,
-    pub execution: NumericIntrinsic,
+    pub operand: NumericType, // Common operand type required for all `operand_count` parameters.
+    pub operand_count: usize, // Exact arity expected by `accepts`.
+    pub result: NumericResult, // Expected return kind (`Primitive`, `Boolean`, or `FloatClass`).
+    pub execution: NumericIntrinsic, // Intrinsic identity bound to this checked signature.
 }
 
 impl NumericSignature {
@@ -368,6 +392,10 @@ impl NumericIntrinsic {
                 target,
                 domain,
             } => {
+                // :ConversionEligibility
+                // Conversions here strictly bridge distinct float/integer or float/float
+                // types (never integer-to-integer or identity), never wrap, and allow
+                // non-Exact policies only when converting into an integer carrier.
                 if source == target
                     || (!source.is_float() && !target.is_float())
                     || (target.is_float() && domain != ArithmeticDomain::Exact)
@@ -389,6 +417,9 @@ impl NumericIntrinsic {
     pub const ENCODED_SIZE: usize = 4 + 2 * NumericType::ENCODED_SIZE;
     const SECOND_TYPE_OFFSET: usize = 4 + NumericType::ENCODED_SIZE;
 
+    // @Volatile: 24-byte wire layout `[kind, first, second, 0, type0(10B), type1(10B)]`
+    // must stay in sync with `from_canonical_encoding` and Psi wire codecs; unused
+    // trailing bytes must remain zero so decoding is canonical.
     pub fn canonical_encoding(self) -> Option<[u8; Self::ENCODED_SIZE]> {
         let format_tag = |format| match format {
             FloatFormat::F32 => 0,
@@ -428,6 +459,7 @@ impl NumericIntrinsic {
                 target,
                 domain,
             } => {
+                // :ConversionEligibility
                 if source == target
                     || (!source.is_float() && !target.is_float())
                     || (target.is_float() && domain != ArithmeticDomain::Exact)
@@ -525,6 +557,7 @@ impl NumericIntrinsic {
                 };
                 let source = numeric(4)?;
                 let target = numeric(Self::SECOND_TYPE_OFFSET)?;
+                // :ConversionEligibility
                 if source == target
                     || (!source.is_float() && !target.is_float())
                     || (target.is_float() && domain != ArithmeticDomain::Exact)

@@ -1,3 +1,6 @@
+// Unit tests verifying unbounded integer endpoints, word-operation rejection,
+// and `ScalarType::from_numeric_type` width bounds.
+
 use super::ScalarType;
 use numerics::{integer_carrier::FixedInteger, intrinsics::NumericType};
 

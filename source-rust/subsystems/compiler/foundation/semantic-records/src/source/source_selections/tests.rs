@@ -1,3 +1,5 @@
+// Unit tests pinning `ProductTarget` persisted wire codes and canonical names.
+
 use super::ProductTarget;
 
 #[test]

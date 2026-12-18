@@ -1,3 +1,7 @@
+// Unit tests for `ClosedIntegerType` and `ClosedScalarType` covering
+// record-storage compatibility, hash parity with `IntegerType`, rigid
+// width-parameter rejection, and address, 1-bit, and wide boundaries.
+
 use super::*;
 use crate::{MachineId, ValueId};
 use std::hash::{Hash, Hasher};

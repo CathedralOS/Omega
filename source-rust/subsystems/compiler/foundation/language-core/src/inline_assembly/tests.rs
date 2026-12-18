@@ -1,3 +1,7 @@
+// Unit tests locking inline-assembly catalog contracts, refusal classes,
+// architectural predicates, scratch register slots, and intrinsic-to-mnemonic
+// mappings.
+
 use super::{
     AsmAuthorityRequirement, AsmCacheOperationKind, AsmCatalogEntry, AsmControlRegister,
     AsmFenceKind, AsmFlagsDataFlow, AsmFxStateOperation, AsmGlobalDescriptorTableOperation,

@@ -1,3 +1,6 @@
+// In-place `ValueId` remapping for `ScalarTerm` and `Proposition`, using the
+// same 32-frame stack-bounded fast path and iterative fallback as `value_ids.rs`.
+
 use super::{IntegerMathTerm, Proposition, ScalarTerm, ValueId};
 
 const INLINE_REMAP_DEPTH: u8 = 32;
@@ -161,6 +164,10 @@ fn remap_proposition_iterative(start: Pending<'_>, map: &mut impl FnMut(ValueId)
                 } => {
                     remap_scalar_bounded(left, INLINE_REMAP_DEPTH, map);
                     remap_scalar_bounded(right, INLINE_REMAP_DEPTH, map);
+                    // :SymmetricFloatComparisonOrder
+                    // Symmetric float comparisons (`Equal`, `NotEqual`) are
+                    // stored in canonical `left <= right` order; remapping a
+                    // `ValueId` can invert that order, so we re-sort here.
                     if kind.is_symmetric() && *left > *right {
                         std::mem::swap(left, right);
                     }
@@ -269,6 +276,7 @@ fn remap_proposition_bounded(
         } => {
             remap_scalar_bounded(left, next_depth, map);
             remap_scalar_bounded(right, next_depth, map);
+            // :SymmetricFloatComparisonOrder
             if kind.is_symmetric() && *left > *right {
                 std::mem::swap(left, right);
             }

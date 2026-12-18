@@ -1,3 +1,6 @@
+// Unit tests verifying that `CallOperationalAcknowledgement` checks `suspends`
+// and `blocks` independently under the 3-state modality lattice.
+
 use super::{CallOperationalAcknowledgement, OperationalModality};
 
 #[test]

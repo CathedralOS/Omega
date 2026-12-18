@@ -1,3 +1,7 @@
+// Defines raw-byte foreign import locators, native binding locators, and foreign export candidates across PE, ELF, Mach-O, and Wasm targets.
+
+// Linker symbols, library paths, and section names are stored as raw `Vec<u8>`
+// rather than `String` because object formats permit non-UTF-8 byte sequences.
 #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
 pub enum ForeignLocatorCandidate {
     PeByName {

@@ -1,3 +1,6 @@
+// Classifies scalar types permitted inside atomic cells and distinguishes
+// full-operation widths from compare-exchange-only `u128`.
+
 use crate::{BoundedIntegerType, IntegerType, ScalarType};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
@@ -33,11 +36,15 @@ impl AtomicCellType {
         }
     }
 
+    // Unsigned 128-bit cells only support compare-exchange; bounded 128-bit
+    // integers are excluded because they would need range-checked arithmetic.
     pub fn is_compare_exchange_only(self) -> bool {
         matches!(self, Self::Integer(integer)
             if integer.bits() == Some(128) && integer.sign() == crate::IntegerSign::Unsigned)
     }
 
+    // Address-sized integers are excluded so atomic cell support stays
+    // target-independent across fixed 8/16/32/64-bit widths (plus `u128` CAS).
     pub fn is_supported(self) -> bool {
         match self.scalar_type() {
             ScalarType::Boolean => true,

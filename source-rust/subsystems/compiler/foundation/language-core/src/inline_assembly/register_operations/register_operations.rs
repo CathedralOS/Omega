@@ -1,3 +1,21 @@
+// We define `AsmRegisterCarrier` and `AsmRegisterOperation` -- the closed
+// catalog of register, port I/O, MSR, fence, descriptor-table, segment, FX
+// state, software-interrupt, and privilege-exit operations carried through Psi
+// and native lowering. Each operation has a stable 16-bit `catalog_tag`
+// partitioned by high byte (`0x00xx` system read, `0x01xx` system write,
+// `0x02xx` port I/O, `0x03xx` MSR/TSC, `0x04xx` processor/interrupt control,
+// `0x05xx` fences and hints, `0x06xx` GDT/TR/segment/privilege/FX state,
+// `0x07xx` software interrupt vector, `0x08xx`/`0x09xx` native-only CPU feature
+// probes), along with its exact operand/result carriers, authority requirement,
+// target applicability, and Psi admission predicate.
+
+// Scope boundary: this submodule owns only the lowered operation identities,
+// carrier signatures, and wire tags; source-level mnemonic contracts live in
+// `inline_assembly.rs`, and instruction emission lives in `psi-to-code`.
+
+// Provenance: round-trip and signature tests live in `tests.rs` beside this
+// file.
+
 use crate::descriptor_tables::{SegmentRegister, SegmentReload};
 
 use super::{
@@ -115,6 +133,9 @@ impl AsmRegisterOperation {
         }
     }
 
+    // @Note: `0x8xx`/`0x9xx` (`CpuFeatureProbe`) are intentionally omitted here
+    // because `CpuFeatureProbe` is native-expansion-only (`is_admitted` returns
+    // `false`); Psi carries the dedicated `CpuSupports` operation instead.
     pub const fn from_catalog_tag(tag: u16) -> Option<Self> {
         match tag {
             0x700..=0x7ff => return Some(Self::SoftwareInterrupt((tag & 0xff) as u8)),

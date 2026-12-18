@@ -1,3 +1,5 @@
+// Tests `TerminalAuthorityDisposition` canonical wire-order validation, deduplication, subset checks, and missing-class reporting.
+
 use super::*;
 use record_storage::{RecordLimits, decode, encode};
 

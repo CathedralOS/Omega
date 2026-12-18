@@ -1,3 +1,6 @@
+// Stable wire-code enums for x86 segment reloads and segment registers used by
+// descriptor-table operations.
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
 pub enum SegmentReload {
     Code,
@@ -14,6 +17,8 @@ pub enum SegmentRegister {
     Gs,
 }
 
+// @Volatile: numeric codes below are persisted in serialized Psi records and
+// must stay in sync with the Psi wire codec.
 impl SegmentReload {
     pub const fn code(self) -> u8 {
         match self {

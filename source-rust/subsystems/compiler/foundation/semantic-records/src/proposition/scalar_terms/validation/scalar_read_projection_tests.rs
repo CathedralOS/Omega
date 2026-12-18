@@ -1,3 +1,6 @@
+// Unit tests verifying that `ScalarReadProjection` canonicalizes reference
+// steps to `Referent` and rejects the duplicate `Static(Referent)` spelling.
+
 use super::*;
 use crate::{CanonicalStructuralPathSegment, PlaceId, ScalarReadProjection};
 

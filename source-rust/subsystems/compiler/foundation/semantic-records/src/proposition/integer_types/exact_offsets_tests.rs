@@ -1,3 +1,6 @@
+// Unit tests verifying exact address+`u64` offset arithmetic and signed/unsigned
+// fixed-width addition bounds.
+
 use super::{IntegerSign, IntegerType, IntegerValue};
 
 #[test]

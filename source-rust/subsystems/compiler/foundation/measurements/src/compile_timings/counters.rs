@@ -1,7 +1,4 @@
-// Process-wide Build activation counters for regression tests.
-//
-// These relaxed atomics count Build activations across the process. They are
-// not semantic authority or per-invocation snapshots when compilations overlap.
+// Process-wide relaxed atomic counters tracking Build activations and deterministic compiler work budgets for `--timings` and regression tests, never semantic authority.
 
 static SOURCE_BUILD_EXECUTIONS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static PROVIDER_DEFAULT_EXECUTIONS: std::sync::atomic::AtomicU64 =

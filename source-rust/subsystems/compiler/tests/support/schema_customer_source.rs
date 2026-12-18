@@ -2,6 +2,8 @@
 //! The compiler catalog and the loader read the same candidate library files.
 //! This supplies no package-lock admission or private policy-selection authority,
 //! and inserts no closed application, checked tree or catalogue row.
+// Support helper for compiler integration tests: builds a typed `TypedTrees` fixture
+// from the real bundled `core` and `allocation` library sources on disk.
 
 use crate::source_state::TypedTrees;
 use std::{

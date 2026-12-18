@@ -1,7 +1,6 @@
-//! Declaration descriptions preserve the selected owner, application and
-//! source revision across Build execution and retained package boundaries.
-//! Their contents describe declarations and grant no permission to call or
-//! read the storage those declarations describe.
+// Descriptive records for parameters, fields, cases, and function-field
+// bindings preserved across Build execution and retained package boundaries;
+// they grant no permission to call or read the storage they describe.
 
 #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
 pub struct ParameterDescription {
@@ -24,7 +23,7 @@ pub struct FieldInfoDescription {
     pub declaration_position: u64,
     pub has_stable_number: bool,
     pub is_erased: bool,
-    pub stable_number: u64,
+    pub stable_number: u64, // Meaningful only when `has_stable_number` is true.
     pub source_revision: Vec<u8>,
 }
 
@@ -36,7 +35,7 @@ pub struct CaseInfoDescription {
     pub name: Vec<u8>,
     pub declaration_position: u64,
     pub has_stable_number: bool,
-    pub stable_number: u64,
+    pub stable_number: u64, // Meaningful only when `has_stable_number` is true.
 }
 
 /// One Build's selection of a function pointer field and the requirement
@@ -48,6 +47,8 @@ pub struct FunctionFieldBinding {
 }
 
 impl FunctionFieldBinding {
+    // @Volatile: domain tag and field encoding order define the binding's
+    // persistent identity digest across Build and retained package boundaries.
     pub fn identity_digest(&self) -> [u8; 32] {
         let mut digest =
             wire::digest_encoder::DomainDigestEncoder::new(b"omega-function-field-binding-v1\0");

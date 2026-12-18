@@ -1,3 +1,6 @@
+// Support test module for `numerics::integer_bounds`: verifies exact interval
+// arithmetic, comparison indicators, observation propagation, and malformed-stack refusals.
+
 use super::{IntegerBoundStep, evaluate};
 use bignum::BigInt;
 

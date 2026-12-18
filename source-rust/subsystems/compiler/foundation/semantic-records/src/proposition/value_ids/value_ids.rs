@@ -1,3 +1,30 @@
+// Occurrence-order traversal of `ValueId`s, `ScalarTerm`s, and
+// `IntegerMathTerm`s across propositions and scalar expressions.
+//
+// Every public query (`visit_value_ids`, `visit_value_ids_bounded`,
+// `any_value_id`, `visit_scalar_terms`, `visit_integer_math_terms`, and
+// `ScalarTerm::visit_terms`) routes through `walk`. `walk` returns
+// `(stopped_early, complete)`, where `complete` drops to `false` whenever the
+// walk encounters an opaque predicate (`Atom`, `CpuSupports`,
+// `IeeeFloatComparison`, `StructuralCaseMembership`, `ContentConservation`) or
+// a structural-place read whose dependencies are not captured by `ValueId`s
+// alone.
+//
+// To avoid heap allocation on ordinary expressions without risking stack
+// overflow on deep trees, we recurse on the call stack up to
+// `INLINE_WALK_DEPTH` (32 frames) and spill to `walk_iterative` once `depth`
+// hits zero. The iterative pass reuses two operand scratch buffers
+// (`scalar_operands`, `math_operands`) and streams `Conjunction`/`Disjunction`
+// slices via `Pending::Propositions(slice::Iter)` so wide lists never push all
+// N children onto the stack at once.
+
+// Scope boundary: this module traverses and remaps `ValueId` occurrences in
+// authored order; it does not resolve bindings, check types, or rewrite
+// structural `PlaceId`s.
+
+// Provenance: in-place `ValueId` remapping lives in sibling `remap.rs`;
+// occurrence-order, budget-accounting, and deep-tree tests live in `tests.rs`.
+
 use super::{IntegerMathTerm, Proposition, ScalarTerm};
 use crate::ValueId;
 
@@ -5,7 +32,7 @@ mod remap;
 
 enum Pending<'a> {
     Proposition(&'a Proposition),
-    Propositions(std::slice::Iter<'a, Proposition>),
+    Propositions(std::slice::Iter<'a, Proposition>), // Streams list children one at a time without charging `step()`.
     Scalar(&'a ScalarTerm),
     IntegerMath(&'a IntegerMathTerm),
 }
@@ -112,13 +139,14 @@ impl ScalarTerm {
     }
 }
 
+// Bounds stack recursion before spilling to `walk_iterative`.
 const INLINE_WALK_DEPTH: u8 = 32;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum WalkOutcome {
-    Continue,
-    Stopped,
-    Exhausted,
+    Continue,  // Finished subtree without early stop or budget exhaustion.
+    Stopped,   // A visitor predicate returned `true` to short-circuit.
+    Exhausted, // The caller's node budget (`step()`) reached zero.
 }
 
 fn walk(
@@ -471,6 +499,8 @@ fn walk_iterative(
     let mut scalar_operands = Vec::new();
     let mut math_operands = Vec::new();
     while let Some(node) = pending.pop() {
+        // `Pending::Propositions` is a slice cursor for an already-charged
+        // `Conjunction`/`Disjunction` node, so we must not charge `step()` on it.
         if !matches!(node, Pending::Propositions(_)) && !step() {
             return WalkOutcome::Exhausted;
         }

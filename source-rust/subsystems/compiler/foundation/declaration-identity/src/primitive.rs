@@ -1,21 +1,20 @@
+// Scalar type projection (`PrimitiveType`) derived from builtin atoms for tree representations and the lowered reader.
+
 use numerics::integer_carrier::{FixedInteger, IntegerSign};
 
-/*
-    Scalar meaning comes from the compiler-installed builtin identity, not
-    diagnostic text carried by a type reference. Both tree representations
-    and the lowered reader use this projection; Atomic wrappers are not their
-    ordinary scalar storage carriers. Selector describes a dynamic-trait value,
-    not another source-free builtin type.
-*/
+// Scalar meaning comes from the compiler-installed builtin identity, not
+// diagnostic text carried by a type reference. Atomic wrappers are not their
+// ordinary scalar storage carriers, and `Selector` describes a dynamic-trait
+// value rather than a source-free builtin type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, record_storage::Record)]
 pub enum PrimitiveType {
     Bool,
     F32,
     F64,
     Integer(FixedInteger),
-    Addr,
-    Selector,
-    UnboundedInteger(IntegerSign),
+    Addr,                          // Pointer-width address, distinct from integer counts.
+    Selector,                      // Dynamic-trait dispatch tag; has no builtin atom counterpart.
+    UnboundedInteger(IntegerSign), // Mathematical `i`/`u` integer; has no native scalar byte size.
 }
 
 impl PrimitiveType {

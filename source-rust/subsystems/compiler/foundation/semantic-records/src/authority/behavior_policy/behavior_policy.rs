@@ -1,3 +1,15 @@
+// We define the closed physical terminal-authority vocabulary (`TerminalAuthorityClass`)
+// and crash-cause tags (`CrashCause`) shared between target policies and Psi records.
+// `TerminalAuthorityClass` serializes as a single `u8` tag equal to its declaration
+// ordinal and decodes by indexing `Self::ALL`, so declaration order is the canonical
+// wire and bit-position order.
+
+// `TerminalAuthorityDisposition` packs these 16 classes into a `u16` bitmask
+// (`1u16 << class.canonical_tag()`), so this enum is capped at 16 variants unless
+// the disposition mask width and target-policy codecs are migrated together.
+
+// Wire-tag round-trip and invalid-tag rejection tests live in `tests.rs`.
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
 pub enum CrashCause {
     Trap,
@@ -26,6 +38,9 @@ macro_rules! tagged_vocabulary {
     };
 }
 
+// @Volatile: tags 0..=15 must stay contiguous and <= 15 because
+// `TerminalAuthorityDisposition` shifts `1u16 << canonical_tag()` and `Record::read`
+// indexes `Self::ALL[tag]`.
 tagged_vocabulary!(
     "D45's closed physical terminal-authority vocabulary. Declaration order is the canonical encoded order; additions require a target-policy migration.",
     TerminalAuthorityClass,

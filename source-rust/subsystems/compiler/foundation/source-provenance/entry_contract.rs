@@ -1,5 +1,5 @@
-//! Exact source occurrence identity used by an entry contract's published row.
-//! Computing this digest grants no package authority or declaration acceptance.
+// Length-prefixed BLAKE3 digest identifying an entry contract's source occurrence without granting package or declaration authority.
+
 pub fn entry_contract_digest(manifest: &str, relative_source: &str, source: &[u8]) -> [u8; 32] {
     let mut digest = wire::crypto::blake3::Hasher::new();
     for bytes in [

@@ -1,3 +1,6 @@
+// Target-supplied byte sizes and alignments for pointer, descriptor, and
+// case-tag carriers.
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, record_storage::Record)]
 pub struct TargetCarrierLayout {
     pub pointer_byte_size: u64,

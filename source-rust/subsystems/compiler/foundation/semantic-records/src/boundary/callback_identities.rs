@@ -1,3 +1,5 @@
+// Defines non-zero nominal callback IDs, native parameter origins, and their domain-separated FNV-1a fingerprinting helpers.
+
 macro_rules! nominal_declaration_id {
     ($name:ident) => {
         #[derive(
@@ -35,12 +37,16 @@ pub fn callback_nominal_report_fingerprint(domain: &[u8], parts: &[&[u8]]) -> u6
     for bytes in std::iter::once(domain).chain(parts.iter().copied()) {
         hasher.bytes_framed(bytes);
     }
+    // Zero is reserved as the invalid ID sentinel (`new(0) == None`), so map a
+    // zero FNV-1a digest to `1` rather than producing an unconstructible ID.
     match hasher.finish() {
         0 => 1,
         fingerprint => fingerprint,
     }
 }
 
+// @Volatile: domain tags below are persisted in nominal callback fingerprints
+// across compiled artifacts; changing a tag invalidates stored IDs.
 pub fn callback_requirement_id(canonical_requirement: &str) -> CallbackRequirementId {
     CallbackRequirementId(callback_nominal_report_fingerprint(
         b"omega.callback-requirement.v1",

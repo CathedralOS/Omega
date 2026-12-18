@@ -1,3 +1,6 @@
+// Unit tests for `FloatMeaning` equation substitution, carrier checking, and
+// value-ID remapping.
+
 use super::*;
 use crate::{Proposition, PropositionContext, ValueId};
 

@@ -1,3 +1,5 @@
+// Verifies `TerminalAuthorityClass` canonical tag ordering, single-byte wire round-trips, and out-of-range tag rejection.
+
 use super::TerminalAuthorityClass;
 use record_storage::{RecordLimits, decode, encode};
 

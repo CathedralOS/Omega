@@ -1,5 +1,7 @@
 //! Tier 3 (`mut_1_*`..`mut_6_*`, `tier3_*`): Full 6-category mutation suite and
 //! pairwise cross-boundary end-to-end pipeline verification.
+// Support test module for `fact_transport`: injects `MUT-1`..`MUT-6` faults
+// (dropped seals, substitutions, stale facts, scope widening, tamper) and audits live bodies.
 
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 use crate::harness::run_native_executable;

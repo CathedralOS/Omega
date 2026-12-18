@@ -1,8 +1,19 @@
-/*
-We define `ScalarType`, `ScalarTerm`, IEEE-754 float and byte-sequence
-structural fields, canonical structural paths, and the validation (`validation`)
-and value-reference query (`value_queries`) passes over scalar terms.
-*/
+// We define `ScalarType`, `ScalarTerm`, IEEE-754 float formats/values/comparisons
+// (`IeeeFloatFormat`, `IeeeFloatValue`, `IeeeFloatComparisonKind`), canonical
+// structural paths (`CanonicalStructuralPathSegment`, `ScalarReadProjection`),
+// and typed constructors that enforce operand carrier rules at construction time
+// (rejecting word operations on unbounded integers and folding `ieee_float_bits`
+// on float literals directly into unsigned integer literals). Pattern macros
+// (`scalar_term_unary_operand!`, `scalar_term_binary_operands!`,
+// `scalar_integer_literal!`, `scalar_term_predicate_quint_pattern!`) keep
+// unary/binary walks in sync across validation, cloning, hashing, and comparison.
+
+// Constructors here check local operand types and literal admission; full tree
+// validation, context-aware typing, and value-ID/place queries live in
+// `validation/validation.rs` and `value_queries.rs`.
+
+// Unbounded-integer and numeric-carrier conversion tests live in
+// `numeric_carrier_tests.rs`.
 
 use crate::proposition::{
     IntegerMathTerm, IntegerType, IntegerValue, Proposition, PropositionError,
@@ -168,7 +179,7 @@ macro_rules! canonical_field_accessors {
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
 pub struct IeeeFloatStructuralField {
     pub(crate) root: PlaceId,
-    pub(crate) path: Vec<CanonicalStructuralPathSegment>,
+    pub(crate) path: Vec<CanonicalStructuralPathSegment>, // Non-empty (`new` / `validate`).
 }
 
 impl IeeeFloatStructuralField {
@@ -188,7 +199,7 @@ impl IeeeFloatStructuralField {
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
 pub struct StructuralCaseSubject {
     pub(crate) root: PlaceId,
-    path: Vec<CanonicalStructuralPathSegment>,
+    path: Vec<CanonicalStructuralPathSegment>, // May be empty when targeting a root sum place.
 }
 
 impl StructuralCaseSubject {

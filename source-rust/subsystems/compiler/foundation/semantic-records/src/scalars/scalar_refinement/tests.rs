@@ -1,3 +1,5 @@
+// Unit tests for `ScalarRefinement` closure checks, carrier validation, and instantiation.
+
 use super::*;
 use crate::{IntegerMathTerm, IntegerSign, IntegerType, IntegerValue, PlaceId, ScalarTerm};
 

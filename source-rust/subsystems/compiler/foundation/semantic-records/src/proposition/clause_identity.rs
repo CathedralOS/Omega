@@ -1,5 +1,6 @@
-//! Typed values on either side of a source Identity. Applications refer to
-//! the selected declaration and, for a requirement, its supplying record.
+// Defines typed clause carriers, operands, and flat topological identities
+// (`ClauseIdentity`) used on either side of a source Identity.
+
 use crate::{
     FloatMeaningClauseValue, IeeeFloatFormat, PlaceId, ScalarReadProjection, ScalarTerm,
     ScalarType, StructuralCaseId, StructuralCaseSubject, StructuralTypeId,
@@ -29,6 +30,7 @@ pub enum ClauseDeclaration {
 
 impl ClauseDeclaration {
     pub fn selected(supplier: &str, requirement: &str, realization: &str) -> Self {
+        // @Volatile: domain separator must match Psi module conformance resolution.
         let mut identity = wire::digest_encoder::DomainDigestEncoder::new(
             b"omega.psi.selected-clause-operation.v1\0",
         );
@@ -146,9 +148,9 @@ pub struct ClauseValue {
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
 pub struct ClauseIdentity {
-    pub values: Vec<ClauseValue>,
-    pub left: u32,
-    pub right: u32,
+    pub values: Vec<ClauseValue>, // Topological: argument/subject indices must be < row position.
+    pub left: u32,                // Index into `values`; must share `carrier` with `right`.
+    pub right: u32,               // Index into `values`; must share `carrier` with `left`.
 }
 
 impl ClauseIdentity {

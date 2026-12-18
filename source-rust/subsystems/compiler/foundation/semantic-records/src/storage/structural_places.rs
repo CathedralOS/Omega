@@ -1,3 +1,6 @@
+// Classifies the roots of structural places in a machine and the affine
+// construction coordinates attached to trivial affine locals.
+
 use crate::{BoundaryMachineId, StructuralFieldId, StructuralTypeId};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
@@ -26,7 +29,7 @@ pub enum StructuralPlaceKind {
     TrivialAffineLocal {
         declaration_ordinal: u32,
         structural_type: StructuralTypeId,
-        construction: Option<AffineConstructionElement>,
+        construction: Option<AffineConstructionElement>, // Present when the local represents one element of an affine construction.
     },
 }
 

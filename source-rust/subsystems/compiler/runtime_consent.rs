@@ -1,3 +1,7 @@
+// Support module for `compiler`: reconciles locked runtime permission acceptance
+// against checked boundary service declarations, realized target permissions, and
+// verified supplier component assumptions.
+
 use build_providers::acceptance::{
     AcceptedSemanticBinding, AcceptedSemanticBindingRole, ServiceTerminalAuthorityPermission,
 };
@@ -12,11 +16,11 @@ use semantic_vocabulary::{TerminalAuthorityDisposition, provider_identity::Servi
 /// so review and locked execution can match `AcceptedSemanticBinding` without `TypedTrees`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReviewedServiceCandidate {
-    pub declaration_path: String,
-    pub is_boundary: bool,
-    pub in_product_scope: bool,
-    pub is_process_exit_service: bool,
-    pub package: Option<semantic_vocabulary::PackageKeyIdentity>,
+    pub declaration_path: String, // Canonical path matched against `AcceptedSemanticBinding::declaration_path()`.
+    pub is_boundary: bool, // Non-boundary traits are never eligible for locked runtime bindings.
+    pub in_product_scope: bool, // Excludes Build-only declarations from Product runtime consent.
+    pub is_process_exit_service: bool, // Matches `ProcessExitExitProcessI32` regardless of owning package.
+    pub package: Option<semantic_vocabulary::PackageKeyIdentity>, // Owning package key for non-process-exit bindings.
 }
 
 /// Source-free matcher for [`AcceptedSemanticBinding`] over checked Product
@@ -39,6 +43,7 @@ pub fn reviewed_service_declaration_from<T>(
                 }
         })
         .map(|(value, _)| value);
+    // Fail closed on both zero matches and ambiguity (2+ matches).
     match (matched.next(), matched.next()) {
         (Some(service), None) => Ok(service),
         _ => Err(vec![
@@ -71,6 +76,8 @@ pub fn reviewed_nominal_identity_from(
 /// physical operations implementing them. Only supplied permissions appear in
 /// a package lock. Each one must have its exact authority on this target.
 pub struct RealizedServicePermissions<'a> {
+    // Sorted and strictly deduplicated by `(ServiceSchemaDigest, requirement_name)`
+    // so `lookup_realized_permission` can binary-search without ambiguity.
     rows: Vec<(
         ServiceSchemaDigest,
         &'a str,
@@ -124,6 +131,8 @@ impl<'a> RealizedServicePermissions<'a> {
     }
 }
 
+// Endpoint checks short-circuit out-of-range lookups and 1-2 element tables
+// before falling back to binary search over `middle`.
 fn lookup_realized_permission<'a>(
     rows: &[(
         ServiceSchemaDigest,

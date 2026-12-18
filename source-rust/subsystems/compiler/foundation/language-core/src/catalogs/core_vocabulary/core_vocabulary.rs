@@ -1,19 +1,21 @@
-/*
-The core vocabulary catalog lists bundled core declarations that checking must
-recognize by identity: the services, tokens, domains and private primitives
-that typed rules are written against. Recognition is all a row grants. A
-vocabulary row never gives compiler custody; that comes only from
-`sealed_intrinsics`, and the two tables share no variant, so neither can be
-read as the other.
+// We list the bundled `core` declarations (`CoreVocabulary`) and whole bundled
+// files (`CoreSource`) that typed checking must recognize by identity -- the
+// services, tokens, domains, proof lemmas, and private primitives that typing
+// rules are written against. `CoreVocabularyCatalog::match_declaration` and
+// `match_source` resolve the package-relative path and classify the declaration
+// before calling the caller's `matches_source` byte check, so ordinary
+// declarations pay zero byte-comparison work. Source consumers establish
+// toolchain origin first; source-free receivers join the retained declaration
+// owner to the catalog's source commitment, so lookalike user declarations or
+// edited toolchain files stay ordinary code.
 
-Rows match exactly like sealed intrinsic rows: the package-relative file, the
-declaration path and the exact bundled source bytes must all agree, and the
-source consumer first establishes toolchain origin through
-`source_symbol_table::source_symbols::core_vocabulary_at` or `SymbolTable::core_vocabulary`. A source-free
-receiver instead joins the retained exact declaration owner to the catalog's
-source commitment. A lookalike user declaration, or an edited toolchain file,
-is therefore ordinary code to every consumer.
-*/
+// Scope boundary: recognition grants identity only, never compiler custody.
+// Compiler-supplied execution belongs exclusively to `sealed_intrinsics`, and
+// the two tables share no variants so neither can be mistaken for the other.
+
+// Provenance: lookup and path-consistency tests live in `tests.rs` beside this
+// file, and `UnsafeAtomSet` wire-compatibility tests live at the bottom of
+// this file.
 
 use crate::bundled_files::BundledFile;
 use crate::sealed_intrinsics::{BundledDeclaration, SealedDeclaration};
@@ -207,8 +209,8 @@ impl std::fmt::Debug for UnsafeAtomSet {
 
 #[derive(Clone, Copy, Debug)]
 pub struct UnsafeAtomSetIter {
-    bits: u8,
-    index: usize,
+    bits: u8,     // Bitmask indexed by `UnsafeAtom::ALL` position (bits 0..4).
+    index: usize, // Next bit index to inspect in `0..=UnsafeAtom::ALL.len()`.
 }
 
 impl Iterator for UnsafeAtomSetIter {
@@ -495,8 +497,8 @@ pub enum TaskRegisterOperation {
 }
 
 struct CoreVocabularyRow {
-    file: &'static str,
-    declaration: &'static str,
+    file: &'static str, // Must match `source.core_relative_path()` (verified in `tests.rs`).
+    declaration: &'static str, // Exact package-relative declaration path inside `file`.
     source: BundledFile,
     vocabulary: CoreVocabulary,
 }
@@ -1211,13 +1213,10 @@ const ROWS: &[CoreVocabularyRow] = &[
     ),
 ];
 
-/*
-    Bundled core files whose declarations checking recognizes by their own
-    hermetic identity rather than by a per-declaration row: the consumer still
-    compares the exact identity, and the catalog supplies only that the symbol
-    was declared in this exact bundled file. Like every row, a source matches
-    only with its exact bytes behind the toolchain-origin gate.
-*/
+// Bundled core files whose declarations checking recognizes by their own
+// hermetic identity rather than a per-declaration row: the consumer still
+// compares the exact identity, and this enum certifies only that the symbol
+// came from this exact bundled file behind the toolchain-origin gate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum CoreSource {
     Activation,

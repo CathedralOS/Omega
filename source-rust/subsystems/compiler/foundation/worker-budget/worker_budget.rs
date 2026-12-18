@@ -1,14 +1,37 @@
-/*
-    One worker budget per compiler invocation.
+// One fixed worker budget per compiler invocation.
+//
+// `ExecutionBudget` spawns a fixed pool of OS worker threads (`omega-worker-N`),
+// each with an 8 MiB stack (`WORKER_STACK_BYTES`), capped by default at
+// `DEFAULT_MAX_WORKERS` (16) unless `RAYON_NUM_THREADS` overrides it. The CLI
+// creates one budget and enters it via `ExecutionBudget::run`; stages use
+// `join`, `scope`, `spawn`, or `worker_budget::prelude::*`, sharing the same
+// workers through thread-local `CURRENT_POOL` and `CURRENT_LINEAGE`.
+//
+// Every parallel barrier (`join`, `scope`, `execute_indexed`) pushes child tasks
+// tagged with a `TaskLineage` node pointing to the caller's lineage. While
+// waiting for a barrier to finish, the waiting thread cooperatively helps by
+// popping LIFO from the shared queue (`try_pop_descendant_of`), checking
+// `push_epoch` against `last_missed_epoch` first to skip redundant mutex locks
+// when no new tasks were pushed. Pool-scoped `Experiment` and `EventReport`
+// guards ride on `PoolState` so diagnostic trials buffer events off the hot path.
 
-    `ExecutionBudget` owns a fixed pool of OS worker threads (`omega-worker-N`),
-    each with an 8 MiB stack (`WORKER_STACK_BYTES`). The CLI creates one budget
-    and runs the invocation inside it with `ExecutionBudget::run`; every stage
-    that wants parallelism uses `worker_budget::{join, scope, spawn}` or
-    `worker_budget::prelude::*`, sharing the same workers via cooperative
-    helping so nested parallel work never deadlocks and never exceeds the
-    invocation's worker cap.
-*/
+// Why we restrict cooperative helping to strict lineage descendants instead of
+// stealing arbitrary queued tasks: a worker waiting inside `join`, `scope`, or
+// `execute_indexed` may hold a non-reentrant `OnceLock` or `Mutex` higher on its
+// call stack (for example, parallel initialization inside `OnceLock::get_or_init`).
+// Stealing an ancestor, sibling, or detached task onto that same thread could
+// re-enter the lock and deadlock. Restricting stealing to `is_descendant_of`
+// keeps nested parallelism deadlock-free while still preventing thread starvation
+// across nested stages.
+
+// This crate is a single-invocation fixed-pool scheduler and narrow Rayon-like
+// iterator layer, not a general async runtime or cross-process scheduler. Work
+// outside an `ExecutionBudget` runs inline (or on a temporary single-worker
+// budget via `within_budget`).
+
+// Indexed parallel iterator combinators live in `parallel.rs`; concurrency,
+// stack-depth, lineage-reentrancy, and experiment-event tests sit at the bottom
+// of this file.
 
 pub mod parallel;
 pub mod prelude {
@@ -58,8 +81,8 @@ fn configured_host_workers() -> usize {
 static NEXT_LINEAGE_ID: AtomicU64 = AtomicU64::new(1);
 
 struct TaskLineage {
-    id: u64,
-    parent: Option<Arc<TaskLineage>>,
+    id: u64,                          // Globally unique monotonic ID from `NEXT_LINEAGE_ID`.
+    parent: Option<Arc<TaskLineage>>, // Enclosing barrier's lineage for `is_descendant_of` walks.
 }
 
 impl TaskLineage {
@@ -128,9 +151,9 @@ impl std::error::Error for WorkerPoolBuildError {
 }
 
 pub(crate) struct Task {
-    run: unsafe fn(*mut ()),
-    data: *mut (),
-    lineage: Option<Arc<TaskLineage>>,
+    run: unsafe fn(*mut ()), // Trampoline consuming `data` exactly once.
+    data: *mut (), // Type-erased heap or stack-barrier payload; freed/synchronized by `run`.
+    lineage: Option<Arc<TaskLineage>>, // Barrier lineage for descendant-only cooperative helping (`None` for root/detached tasks).
 }
 
 // SAFETY: `Task` is only created from `Send` closures or `Sync` scoped descriptors
@@ -154,7 +177,7 @@ struct QueueState {
 /// Counts are scoped to one invocation and sorted independently of worker order.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct EventCounts {
-    rows: Vec<((u64, String), usize)>,
+    rows: Vec<((u64, String), usize)>, // Sorted by `(id, message)` for deterministic merge and binary-search lookup.
 }
 
 impl EventCounts {
@@ -362,16 +385,16 @@ pub fn record_event(id: u64, event: fmt::Arguments<'_>) {
 }
 
 pub(crate) struct PoolState {
-    context: Mutex<Option<ExperimentState>>,
-    probing: AtomicBool,
-    reporting: AtomicBool,
-    events: Mutex<EventCounts>,
-    trial_events: Mutex<Option<EventCounts>>,
-    workers: usize,
-    queued: AtomicUsize,
-    push_epoch: AtomicU64,
-    state: Mutex<QueueState>,
-    cv: Condvar,
+    context: Mutex<Option<ExperimentState>>, // Active pool-scoped `Experiment` primary/companion state.
+    probing: AtomicBool, // `true` while an `Experiment` is active and unpublished; routes events to `trial_events`.
+    reporting: AtomicBool, // `true` while an `EventReport` guard is live; fast-path gate for `record_event`.
+    events: Mutex<EventCounts>, // Published diagnostic event counts for the active `EventReport`.
+    trial_events: Mutex<Option<EventCounts>>, // Buffered events for an active `Experiment::capture_events` trial.
+    workers: usize,                           // Fixed worker thread count (`>= 1`).
+    queued: AtomicUsize, // Approximate queued task count for fast empty-queue check.
+    push_epoch: AtomicU64, // Monotonic counter bumped on every push so waiting helpers skip redundant locks.
+    state: Mutex<QueueState>, // Shared FIFO/LIFO task queue and shutdown flag.
+    cv: Condvar,           // Wakes sleeping worker threads on task push or shutdown.
 }
 
 impl PoolState {
@@ -483,8 +506,8 @@ pub(crate) fn current_pool() -> Option<Arc<PoolState>> {
 
 /// The invocation's fixed set of compiler workers.
 pub struct ExecutionBudget {
-    pool: Arc<PoolState>,
-    handles: Vec<JoinHandle<()>>,
+    pool: Arc<PoolState>, // Shared queue, lineage, and diagnostic state owned by all workers.
+    handles: Vec<JoinHandle<()>>, // OS worker threads joined on `Drop` after setting `shutdown = true`.
 }
 
 impl ExecutionBudget {
@@ -782,13 +805,13 @@ unsafe impl Sync for Scope<'_> {}
 unsafe impl Send for Scope<'_> {}
 
 struct ScopeState {
-    pool: Option<Arc<PoolState>>,
-    lineage: Option<Arc<TaskLineage>>,
-    pending: AtomicUsize,
-    panic: Mutex<Option<Box<dyn Any + Send>>>,
-    done_mu: Mutex<bool>,
-    done_cv: Condvar,
-    local_queue: Mutex<VecDeque<Task>>,
+    pool: Option<Arc<PoolState>>, // `None` when running single-threaded/outside a multi-worker pool (uses `local_queue`).
+    lineage: Option<Arc<TaskLineage>>, // Lineage shared by all tasks spawned into this scope.
+    pending: AtomicUsize,         // Starts at 1 for the root `op` body plus 1 per spawned task.
+    panic: Mutex<Option<Box<dyn Any + Send>>>, // First child panic captured for re-throw on `scope()` exit.
+    done_mu: Mutex<bool>, // Synchronizes final task completion before stack-allocated `ScopeState` drops.
+    done_cv: Condvar,     // Signaled by the single task that decrements `pending` from 1 to 0.
+    local_queue: Mutex<VecDeque<Task>>, // Fallback queue drained inline when `pool` is `None`.
 }
 
 impl ScopeState {
@@ -908,8 +931,8 @@ where
                     }
                 }
             }
-            // Wait until the single final worker has both set `*done = true` and
-            // released `done_mu` so no worker can access `state` after return.
+            // :StackBarrierUnlock — wait until the final worker sets `*done = true` and
+            // releases `done_mu` so no worker can still touch stack-allocated state after return.
             let mut done = state.done_mu.lock().unwrap_or_else(|e| e.into_inner());
             while !*done {
                 done = state.done_cv.wait(done).unwrap_or_else(|e| e.into_inner());
@@ -1037,8 +1060,7 @@ where
             }
         }
     }
-    // Wait until the single final helper has both set `*done = true` and
-    // released `done_mu` so no worker can access `shared` after return.
+    // :StackBarrierUnlock
     let mut done = shared.done_mu.lock().unwrap_or_else(|e| e.into_inner());
     while !*done {
         done = shared.done_cv.wait(done).unwrap_or_else(|e| e.into_inner());

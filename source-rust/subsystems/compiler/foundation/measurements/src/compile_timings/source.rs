@@ -1,4 +1,5 @@
-//! Timing labels for acquiring source and producing Psi.
+// Static `StageMeta` timing labels for source acquisition, Psi production, product checking, and native emission.
+
 use super::StageMeta;
 
 pub const LOAD_FILES: StageMeta =

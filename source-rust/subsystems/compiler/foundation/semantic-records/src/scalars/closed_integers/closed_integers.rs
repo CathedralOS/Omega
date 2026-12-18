@@ -1,6 +1,22 @@
-//! Published integer descriptors contain a concrete carrier, never a width
-//! binder. Closing describes the exact type already judged; it cannot select
-//! a width, substitute an argument, or change the module's meaning.
+// Concrete, width-closed views (`ClosedIntegerType`, `ClosedScalarType`) of
+// `IntegerType` and `ScalarType` for published descriptors and host-backed
+// evaluation.
+//
+// `TryFrom<IntegerType>` rejects unresolved `WidthParameter`s, `Unbounded`
+// carriers, signed addresses, and out-of-range widths (`1..=128` for addresses,
+// `1..=MAXIMUM_FIXED_INTEGER_WIDTH` for fixed integers). `FixedInteger` owns
+// the numerical sign and positive bit width while `carrier` preserves the
+// distinction between `IntegerCarrier::Fixed` and `IntegerCarrier::Address`.
+// `Hash` delegates to `as_checking()` so a `ClosedIntegerType` hashes
+// identically to the `IntegerType` it came from.
+
+// Scope boundary: closing only validates and projects an already-judged type;
+// it never selects a width, substitutes a width parameter, or alters module
+// semantics. The 128-bit host backing limit for compact `IntegerValue`s does
+// not cap the wider fixed-width family carried here.
+
+// Provenance: record-storage compatibility, hash-parity, rigid-parameter, and
+// width-boundary tests live in `tests.rs`.
 
 use crate::{
     CallableContractId, IeeeFloatFormat, IntegerCarrier, IntegerSign, IntegerType, IntegerValue,
@@ -46,8 +62,8 @@ impl std::error::Error for IntegerWidthClosureError {}
 /// the separate address kind retains its exact address-model width.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct ClosedIntegerType {
-    carrier: IntegerCarrier,
-    fixed: FixedInteger,
+    carrier: IntegerCarrier, // Never `IntegerCarrier::Unbounded`.
+    fixed: FixedInteger, // Unsigned and `<= 128` bits when `Address`; `1..=MAXIMUM_FIXED_INTEGER_WIDTH` when `Fixed`.
 }
 
 impl TryFrom<IntegerType> for ClosedIntegerType {

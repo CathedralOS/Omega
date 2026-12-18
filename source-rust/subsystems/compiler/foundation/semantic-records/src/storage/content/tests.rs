@@ -1,3 +1,6 @@
+// Unit tests for `ContentTerm::separate`, structural-place validation,
+// streaming fingerprint byte equivalence, and projection traversal order.
+
 use super::{
     ContentAlgebra, ContentAlgebraKind, ContentConservation, ContentDomainId, ContentPlaceSegment,
     ContentPlaceVersion, ContentProjectionIdentity, ContentStructuralPlace, ContentTerm, PlaceId,

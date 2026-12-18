@@ -1,3 +1,24 @@
+// We define `Proposition`, `PropositionContext`, and `PropositionError`, along
+// with standalone structural validation (`Proposition::validate`) and fused
+// structural+context validation (`PropositionContext::validate`).
+// `PropositionContext` stores sorted, deduplicated `(ValueId, ScalarType)` and
+// `(PlaceId, StructuralPlaceKind)` vectors and probes them through
+// `find_sorted_id`, which checks endpoints and dense contiguous-range direct
+// indexing before falling back to binary search. `PropositionContext::validate`
+// checks structure and bindings in one pass using a `Cow` context (cloned only
+// when entering a `Universal` binder, restoring any shadowed outer place on
+// exit); if the fused pass hits a context error, `resolve_validate_error`
+// re-runs `proposition.validate()` so structural errors always keep precedence.
+
+// Validation checks syntactic well-formedness, canonical operand ordering,
+// arity (>= 2 for `Conjunction`/`Disjunction`), and that every referenced
+// `ValueId` and `PlaceId` exists with a compatible type or place kind. It does
+// not decide logical entailment or discharge proof obligations.
+
+// Stack-safe `Drop`, `Clone`, `Eq`, `Ord`, and `Hash` implementations live in
+// `value_operations.rs`; error-precedence tests live in `fused_validation_tests`
+// at the bottom of this file.
+
 use crate::proposition::{
     IeeeFloatComparisonKind, IeeeFloatFormat, IeeeFloatStructuralField, IntegerMathTerm,
     IntegerType, IntegerValue, ScalarTerm, ScalarType, StructuralCaseSubject,
@@ -397,8 +418,8 @@ impl Proposition {
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct PropositionContext {
-    value_types: Vec<(ValueId, ScalarType)>,
-    structural_places: Vec<(PlaceId, StructuralPlaceKind)>,
+    value_types: Vec<(ValueId, ScalarType)>, // Sorted by `ValueId`, unique keys.
+    structural_places: Vec<(PlaceId, StructuralPlaceKind)>, // Sorted by `PlaceId`, unique keys.
 }
 
 #[inline]
@@ -433,6 +454,7 @@ fn find_sorted_id<K: Copy + Ord, V>(
     let first_raw = raw(first);
     let target_raw = raw(target);
     let offset = (target_raw - first_raw) as usize;
+    // Dense contiguous IDs index in O(1) without binary search.
     if raw(last) - first_raw == last_index as u64 {
         return Ok(offset);
     }

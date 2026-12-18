@@ -1,23 +1,29 @@
 //! The four outcomes of a compiler request and their specified halt values.
+// Support module for `compiler`: maps compilation diagnostics and stage-validator
+// failures onto the four CLI/request outcome categories and their exit codes.
 
 use diagnostics::{CheckingRefusalKind, Diagnostic, ExceededProvision, RefusalKind};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CompilerRequestOutcome {
-    Complete,
-    Reject,
-    Incomplete(ExceededProvision),
+    Complete,                      // Halt value 0: requested product published cleanly.
+    Reject,                        // Halt value 1: source, target, or invocation refusal.
+    Incomplete(ExceededProvision), // Halt value 2: every error is a bounded provision exhaustion (no definitive source error or defect).
     /// The compiler detected a defect in itself, such as its own stage output
     /// failing an independent validator. It says nothing about the source and
     /// grants no artifact authority.
-    InternalFailure,
+    InternalFailure, // Halt value 3: compiler defect; overrides Reject and Incomplete.
 }
 
 impl CompilerRequestOutcome {
     pub fn of_refusal(diagnostics: &[Diagnostic]) -> Self {
+        // Only error-severity diagnostics govern the outcome; warnings and notes
+        // (even notes carrying a defect refusal kind) never escalate a refusal.
         let mut errors = diagnostics
             .iter()
             .filter(|diagnostic| diagnostic.is_error());
+        // Precedence: any compiler defect wins over source errors and provision limits
+        // so internal bugs are never masked as user refusals.
         if errors.clone().any(|error| {
             matches!(
                 error.refusal_kind,

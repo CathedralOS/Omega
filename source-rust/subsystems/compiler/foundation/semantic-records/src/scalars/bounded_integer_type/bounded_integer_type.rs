@@ -1,10 +1,20 @@
+// Fixed-width integer type narrowed to an inclusive `[minimum, maximum]` range.
+//
+// `BoundedIntegerType::new` enforces three invariants at construction so
+// downstream checks can trust every instance: `integer_type` must be a
+// `IntegerCarrier::Fixed` carrier (never `Address` or `Unbounded`), both
+// endpoints must be admitted by `integer_type`, and `minimum <= maximum` so
+// the interval is always non-empty.
+
+// Provenance: boundary and invalid-carrier tests live in `tests.rs`.
+
 use crate::{IntegerCarrier, IntegerType, IntegerValue, PropositionError};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
 pub struct BoundedIntegerType {
-    integer_type: IntegerType,
-    minimum: IntegerValue,
-    maximum: IntegerValue,
+    integer_type: IntegerType, // Always `IntegerCarrier::Fixed`.
+    minimum: IntegerValue,     // Admitted by `integer_type`; `<= maximum`.
+    maximum: IntegerValue,     // Admitted by `integer_type`; `>= minimum`.
 }
 
 impl BoundedIntegerType {

@@ -2,6 +2,8 @@
 //! `codegen_heavy`), `M8` zero-default-overhead & isolated telemetry measurement,
 //! native fact-transport closure gate (live `RetainedStageInputs` + `FactTransportAccounting`),
 //! and Rust vs Omega self-host differential transport parity.
+// Support test module for `fact_transport`: runs corpus seal/tamper checks,
+// isolated M8 overhead telemetry, native range-transport probes, and self-host parity.
 
 use crate::harness::{
     FactTransportReportRow, FactTransportTelemetryRow, ProjectBuildBundle, RetainedNativeAuditBody,

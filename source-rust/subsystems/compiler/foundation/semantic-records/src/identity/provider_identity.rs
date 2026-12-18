@@ -1,4 +1,4 @@
-//! Digests of an exact selected provider plan and normalized service schema.
+// Defines 32-byte digest newtypes for an exact selected provider plan and normalized service schema.
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
 pub struct ProviderPlanDigest([u8; 32]);
