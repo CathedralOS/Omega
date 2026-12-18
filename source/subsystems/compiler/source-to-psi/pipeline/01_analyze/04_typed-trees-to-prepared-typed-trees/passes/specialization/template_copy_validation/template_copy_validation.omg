@@ -96,34 +96,32 @@ machine is_strictly_sorted_symbols_loop(
 machine sift_down_symbols(
     symbols: @mutable [SymbolKey],
     heap_len: u64,
-    root_index: u64,
-    steps_remaining: u64
+    root_index: u64
 )
     requires heap_len <= symbols.length, root_index < heap_len
-    terminates by steps_remaining
+    terminates by heap_len - root_index
 {
-    transition steps_remaining > 0u64 && root_index < 1073741824u64 {
+    let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
+    transition root_index < remaining_after_root {
         true -> {
-            let left_child: u64 = (root_index * 2u64) + 1u64;
-            match left_child < heap_len && left_child < symbols.length {
+            let tail_count: u64 = remaining_after_root - root_index;
+            let left_child: u64 = heap_len - tail_count;
+            let largest_child: u64 = match tail_count > 1u64 {
                 true -> {
-                    let right_child: u64 = left_child + 1u64;
-                    let largest_child: u64 = match right_child < heap_len && right_child < symbols.length && symbol_less(
-                            symbols[left_child],
-                            symbols[right_child]
-                        ) {
+                    let right_child: u64 = heap_len - (tail_count - 1u64);
+                    match symbol_less(symbols[left_child], symbols[right_child]) {
                         true -> right_child,
                         false -> left_child
-                    };
-                    match largest_child < heap_len && largest_child < symbols.length && symbol_less(symbols[root_index], symbols[largest_child]) {
-                        true -> {
-                            let tmp: SymbolKey = symbols[root_index];
-                            symbols[root_index] = symbols[largest_child];
-                            symbols[largest_child] = tmp;
-                            sift_down_symbols(symbols, heap_len, largest_child, steps_remaining - 1u64)
-                        },
-                        false -> {}
                     }
+                },
+                false -> left_child
+            };
+            transition heap_len - largest_child < heap_len - root_index && symbol_less(symbols[root_index], symbols[largest_child]) {
+                true -> {
+                    let saved_root: SymbolKey = symbols[root_index];
+                    symbols[root_index] = symbols[largest_child];
+                    symbols[largest_child] = saved_root;
+                    sift_down_symbols(symbols, heap_len, largest_child)
                 },
                 false -> {}
             }
@@ -143,7 +141,7 @@ machine build_symbols_heap(
     transition remaining > 0u64 {
         true -> {
             let node_index: u64 = remaining - 1u64;
-            sift_down_symbols(symbols, symbol_count, node_index, symbol_count);
+            sift_down_symbols(symbols, symbol_count, node_index);
             build_symbols_heap(symbols, symbol_count, node_index)
         },
         false -> {}
@@ -163,7 +161,7 @@ machine extract_symbols_heap(
             let top_symbol: SymbolKey = symbols[0u64];
             symbols[0u64] = symbols[last_index];
             symbols[last_index] = top_symbol;
-            sift_down_symbols(symbols, last_index, 0u64, last_index);
+            sift_down_symbols(symbols, last_index, 0u64);
             extract_symbols_heap(symbols, last_index)
         },
         false -> {}
