@@ -297,3 +297,64 @@ public machine test_wired_backing_entrypoints()
     assert_true(|ep|::backing_is_plain_byte_element(false, false, true, true, false, 8u64));
     assert_true(!|ep|::backing_is_plain_byte_element(false, false, true, true, false, 16u64));
 }
+
+machine fill_80_element_array_parents(
+    pool: @mutable [|br|::PathSegment],
+    parents: @mutable [|br|::CapturedRegion],
+    i: u64
+)
+    requires pool.length == 161u64 && parents.length == 80u64 && i <= 80u64
+    terminates by 80u64 - i
+{
+    transition i < 80u64 {
+        false -> {},
+        true -> {
+            let base: u64 = 1u64 + (i * 2u64);
+            pool[base] = |br|::PathSegment { kind: |br|::SEG_FIELD, payload: 2u64 };
+            pool[base + 1u64] = |br|::PathSegment { kind: |br|::SEG_FIXED_INDEX, payload: i };
+            parents[i] = |br|::CapturedRegion {
+                root: 10u64,
+                native_storage: false,
+                place_is_exact: true,
+                seg_offset: base,
+                seg_len: 2u64,
+                has_origin: false,
+                origin_id: 0u64,
+                index_can_change_on_reentry: false
+            };
+            fill_80_element_array_parents(pool, parents, i + 1u64)
+        }
+    }
+}
+
+public machine test_covers_fixed_array_elements_beyond_64()
+    satisfies StorageBackingTests::run
+    crashes? Trap
+{
+    // 80-element fixed array (exceeding the old 64-element u64 bitmask limit).
+    mutable pool: [|br|::PathSegment; 161];
+    pool[0u64] = |br|::PathSegment { kind: |br|::SEG_FIELD, payload: 2u64 };
+    mutable parents: [|br|::CapturedRegion; 80];
+    fill_80_element_array_parents(@mutable pool[..], @mutable parents[..], 0u64);
+    let child: |br|::CapturedRegion = |br|::CapturedRegion {
+        root: 10u64,
+        native_storage: false,
+        place_is_exact: true,
+        seg_offset: 0u64,
+        seg_len: 1u64,
+        has_origin: false,
+        origin_id: 0u64,
+        index_can_change_on_reentry: false
+    };
+    mutable seen: [bool; 80];
+    assert_true(|br|::covers_fixed_array_elements_with_scratch(@pool[..], @parents[..], child, 80u64, @mutable seen[..]));
+
+    // Negative twin 1: duplicate index 0 leaving index 79 uncovered fails closed.
+    pool[160u64] = |br|::PathSegment { kind: |br|::SEG_FIXED_INDEX, payload: 0u64 };
+    assert_true(!|br|::covers_fixed_array_elements_with_scratch(@pool[..], @parents[..], child, 80u64, @mutable seen[..]));
+
+    // Negative twin 2: runtime index in child path fails closed even with complete parents.
+    pool[160u64] = |br|::PathSegment { kind: |br|::SEG_FIXED_INDEX, payload: 79u64 };
+    pool[0u64] = |br|::PathSegment { kind: |br|::SEG_RUNTIME_INDEX, payload: 0u64 };
+    assert_true(!|br|::covers_fixed_array_elements_with_scratch(@pool[..], @parents[..], child, 80u64, @mutable seen[..]));
+}
