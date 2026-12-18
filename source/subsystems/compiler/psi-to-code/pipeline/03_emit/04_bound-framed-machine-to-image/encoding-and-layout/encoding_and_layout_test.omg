@@ -12,6 +12,8 @@ use post_alloc_opt/aarch64/arithmetic.omg as aa;
 use post_alloc_opt/aarch64/bounds.omg as abnd;
 use post_alloc_opt/aarch64/control.omg as actl;
 use post_alloc_opt/aarch64/ldpstp.omg as ldp;
+use post_alloc_opt/aarch64/neon.omg as aneon;
+use post_alloc_opt/aarch64/pairwise.omg as apair;
 use post_alloc_opt/post_alloc_decode_and_liveness.omg as pdl;
 use encoding/publication_and_control_encoding.omg as pce;
 use resolve_layout.omg as rl;
@@ -4355,4 +4357,143 @@ public machine test_unbounded_post_alloc_liveness_worklist()
     );
     require_true(live_out[1098u64] == |pdl|::LIVE_ALL_MASK && live_in[501u64] == |pdl|::LIVE_ALL_MASK);
     require_true(live_in[0u64] == (|pdl|::LIVE_ALL_MASK & 0xfffffffdu32));
+}
+
+public machine test_aarch64_neon_and_pairwise_folding()
+    satisfies EncodingAndLayoutTests::run
+    crashes? Trap
+{
+    // 1. `aarch64_neon::accumulate` across all four 128-bit lane widths (16B/8H/4S/2D).
+    let s16b: |ldp|::OptWord = |el_ep|::el_aarch64_neon_accumulate(0x4f0d_0441u32, 0x4e21_8400u32);
+    require_true(s16b.some && s16b.word == 0x4f0d_1440u32);
+    let u8h: |ldp|::OptWord = |el_ep|::el_aarch64_neon_accumulate(0x6f1b_0441u32, 0x4e61_8400u32);
+    require_true(u8h.some && u8h.word == 0x6f1b_1440u32);
+    let s4s: |ldp|::OptWord = |el_ep|::el_aarch64_neon_accumulate(0x4f39_0441u32, 0x4ea1_8400u32);
+    require_true(s4s.some && s4s.word == 0x4f39_1440u32);
+    let u2d: |ldp|::OptWord = |el_ep|::el_aarch64_neon_accumulate(0x6f73_0441u32, 0x4ee1_8400u32);
+    require_true(u2d.some && u2d.word == 0x6f73_1440u32);
+    // Commuted ADD operands fold identically; mismatched lane widths reject.
+    let u2d_comm: |ldp|::OptWord = |el_ep|::el_aarch64_neon_accumulate(0x6f73_0441u32, 0x4ee0_8420u32);
+    require_true(u2d_comm.some && u2d_comm.word == 0x6f73_1440u32);
+    require_true(!|el_ep|::el_aarch64_neon_accumulate(0x4f39_0441u32, 0x4e61_8400u32).some);
+    require_true(!|el_ep|::el_aarch64_neon_accumulate(0x6f73_0441u32, 0x4ea1_8400u32).some);
+
+    // 2. `fold_shift_add_words`: SSHR.4S + ADD.4S + SUB.4S + RET -> elided + hoisted SUB + SSRA + RET.
+    //    sshr v1.4s, v2.4s, #7 (0x4f39_0441)
+    //    add  v0.4s, v0.4s, v1.4s (0x4ea1_8400)
+    //    sub  v0.4s, v0.4s, v3.4s (0x6ea3_8400)
+    //    ret                      (0xd65f_03c0)
+    mutable neon_seq: [u32; 4] = [0x4f39_0441u32, 0x4ea1_8400u32, 0x6ea3_8400u32, 0xd65f_03c0u32];
+    let disp_v: u32 = |aneon|::return_scratch_mask(true, false, false, 0xffff_ffffu32);
+    require_true(disp_v == 0xffff_00ffu32);
+    require_true(|el_ep|::el_aarch64_neon_fold_shift_add(@mutable neon_seq[..], disp_v, true));
+    require_true(neon_seq[0u64] == |ldp|::WORD_ELIDED && neon_seq[1u64] == 0x6ea3_8400u32 && neon_seq[2u64] == 0x4f39_1440u32 && neon_seq[3u64] == 0xd65f_03c0u32);
+
+    // Negative twin: live temporary v1 (observed by fmov x0, d1 = 0x9e66_0020) blocks folding.
+    mutable neon_live: [u32; 4] = [0x4f39_0441u32, 0x4ea1_8400u32, 0x9e66_0020u32, 0xd65f_03c0u32];
+    require_true(!|el_ep|::el_aarch64_neon_fold_shift_add(@mutable neon_live[..], disp_v, true));
+
+    // 3. `vector_unused_in_cfg`: diamond CFG where both arms overwrite v1 (via shl.2d / fmov d1, x0).
+    let cfg_words: [u32; 4] = [0x1400_0001u32, 0x4f4d_5441u32, 0x9e67_0001u32, 0xd65f_03c0u32];
+    let cfg_blocks: [|aneon|::NeonCfgBlock; 3] = [
+        |aneon|::NeonCfgBlock {
+            word_start: 0u64,
+            word_count: 1u64,
+            succ_start: 0u64,
+            succ_count: 2u64,
+            ends_with_return: false,
+            ends_with_branch: true,
+            has_blocking_fixup: false
+        },
+        |aneon|::NeonCfgBlock {
+            word_start: 1u64,
+            word_count: 1u64,
+            succ_start: 2u64,
+            succ_count: 1u64,
+            ends_with_return: false,
+            ends_with_branch: false,
+            has_blocking_fixup: false
+        },
+        |aneon|::NeonCfgBlock {
+            word_start: 2u64,
+            word_count: 2u64,
+            succ_start: 0u64,
+            succ_count: 0u64,
+            ends_with_return: true,
+            ends_with_branch: false,
+            has_blocking_fixup: false
+        }
+    ];
+    let cfg_succs: [u64; 3] = [1u64, 2u64, 2u64];
+    require_true(|el_ep|::el_aarch64_neon_vector_unused_in_cfg(@cfg_blocks[..], @cfg_words[..], @cfg_succs[..], 0u64, 0u64, 1u32, false));
+    // v2 is read by shl v1.2d, v2.2d, #13 in block 1 -> NOT unused.
+    require_true(!|el_ep|::el_aarch64_neon_vector_unused_in_cfg(@cfg_blocks[..], @cfg_words[..], @cfg_succs[..], 0u64, 0u64, 2u32, false));
+
+    // 4. `aarch64_pairwise`: exact index literal, `pair_byte_add`, and backward `fold_pairwise_words`.
+    let good_lit: [u8; 16] = [
+        0u8,
+        2u8,
+        4u8,
+        6u8,
+        8u8,
+        10u8,
+        12u8,
+        14u8,
+        1u8,
+        3u8,
+        5u8,
+        7u8,
+        9u8,
+        11u8,
+        13u8,
+        15u8
+    ];
+    let bad_lit: [u8; 16] = [
+        0u8,
+        1u8,
+        2u8,
+        3u8,
+        4u8,
+        5u8,
+        6u8,
+        7u8,
+        8u8,
+        9u8,
+        10u8,
+        11u8,
+        12u8,
+        13u8,
+        14u8,
+        15u8
+    ];
+    require_true(|apair|::is_pairwise_index_literal(@good_lit[..]));
+    require_true(!|apair|::is_pairwise_index_literal(@bad_lit[..]));
+
+    // Golden Rust test vector: [0x4e00_0231, 0x4e00_0253, 0x4ed3_3a32, 0x4ed3_7a31, 0x4e31_8651] with order=0 -> ADDP 0x4e32_be31.
+    let pw_ok: |ldp|::OptWord = |el_ep|::el_aarch64_pairwise_byte_add(
+        0x4e00_0231u32,
+        0x4e00_0253u32,
+        0x4ed3_3a32u32,
+        0x4ed3_7a31u32,
+        0x4e31_8651u32,
+        0u32,
+        1u32 <<% 17u32
+    );
+    require_true(pw_ok.some && pw_ok.word == 0x4e32_be31u32);
+    // Live ZIP temporary v18 or wrong order=1 must reject.
+    require_true(!|el_ep|::el_aarch64_pairwise_byte_add(0x4e00_0231u32, 0x4e00_0253u32, 0x4ed3_3a32u32, 0x4ed3_7a31u32, 0x4e31_8651u32, 0u32, 1u32 <<% 18u32).some);
+    require_true(!|el_ep|::el_aarch64_pairwise_byte_add(0x4e00_0231u32, 0x4e00_0253u32, 0x4ed3_3a32u32, 0x4ed3_7a31u32, 0x4e31_8651u32, 1u32, 0u32).some);
+
+    // Full backward pass: v17 is result (live-out), v18/v19 are caller-saved dead on exit.
+    mutable pw_seq: [u32; 5] = [
+        0x4e00_0231u32,
+        0x4e00_0253u32,
+        0x4ed3_3a32u32,
+        0x4ed3_7a31u32,
+        0x4e31_8651u32
+    ];
+    let dead_v: u32 = |apair|::disposable_vector_mask(true, false, 0xffff_ffffu32, 1u32 <<% 17u32);
+    require_true(|el_ep|::el_aarch64_pairwise_fold_words(@mutable pw_seq[..], 0u32, dead_v));
+    require_true(pw_seq[0u64] == |ldp|::WORD_ELIDED && pw_seq[1u64] == |ldp|::WORD_ELIDED && pw_seq[2u64] == |ldp|::WORD_ELIDED && pw_seq[3u64] == |ldp|::WORD_ELIDED
+        && pw_seq[4u64] == 0x4e32_be31u32);
 }

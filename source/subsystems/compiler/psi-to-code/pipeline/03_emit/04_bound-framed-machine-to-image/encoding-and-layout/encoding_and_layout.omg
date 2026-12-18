@@ -6,7 +6,7 @@
 // - `functions/`: function emission subpackages
 // - `layout/`: `ordinary_order`, `text_placement` + layout subpackages
 // - `objects/`: object/fragment emission subpackages
-// - `post_alloc_opt/`: `aarch64/{arguments, arithmetic, bounds, control, ldpstp}`,
+// - `post_alloc_opt/`: `aarch64/{arguments, arithmetic, bounds, control, ldpstp, neon, pairwise}`,
 //   `x86_peephole/`, `post_alloc_decode_and_liveness`, `post_alloc_scheduler`, `spill_reload`
 // - `resolve_layout.omg` + `resolve_layout_and_views/`
 
@@ -24,6 +24,8 @@ use post_alloc_opt/aarch64/arithmetic.omg as aa;
 use post_alloc_opt/aarch64/bounds.omg as abnd;
 use post_alloc_opt/aarch64/control.omg as actl;
 use post_alloc_opt/aarch64/ldpstp.omg as ldp;
+use post_alloc_opt/aarch64/neon.omg as aneon;
+use post_alloc_opt/aarch64/pairwise.omg as apair;
 use post_alloc_opt/post_alloc_decode_and_liveness.omg as pdl;
 use post_alloc_opt/post_alloc_scheduler.omg as pas;
 use post_alloc_opt/spill_reload.omg as sr;
@@ -208,6 +210,56 @@ public machine el_aarch64_fold_register_operations(
     words: @mutable [u32]
 ) -> bool {
     |aa|::fold_register_operations(words)
+}
+
+public machine el_aarch64_neon_accumulate(
+    shift: u32,
+    add: u32
+) -> |ldp|::OptWord {
+    |aneon|::accumulate(shift, add)
+}
+
+public machine el_aarch64_neon_fold_shift_add(
+    words: @mutable [u32],
+    disposable_mask: u32,
+    has_return_at_end: bool
+) -> bool {
+    |aneon|::fold_shift_add_words(words, disposable_mask, has_return_at_end)
+}
+
+public machine el_aarch64_neon_vector_unused_in_cfg(
+    blocks: @[|aneon|::NeonCfgBlock],
+    words: @[u32],
+    succs: @[u64],
+    start_block: u64,
+    start_offset: u64,
+    tmp: u32,
+    discard_on_return: bool
+) -> bool
+    requires start_block <
+    blocks.length
+{
+    |aneon|::vector_unused_in_cfg(blocks, words, succs, start_block, start_offset, tmp, discard_on_return)
+}
+
+public machine el_aarch64_pairwise_byte_add(
+    x: u32,
+    y: u32,
+    lo: u32,
+    hi: u32,
+    sum: u32,
+    order: u32,
+    live_v: u32
+) -> |ldp|::OptWord {
+    |apair|::pair_byte_add(x, y, lo, hi, sum, order, live_v)
+}
+
+public machine el_aarch64_pairwise_fold_words(
+    words: @mutable [u32],
+    order: u32,
+    dead_on_exit: u32
+) -> bool {
+    |apair|::fold_pairwise_words(words, order, dead_on_exit)
 }
 
 public machine el_aarch64_may_alias_loc(
