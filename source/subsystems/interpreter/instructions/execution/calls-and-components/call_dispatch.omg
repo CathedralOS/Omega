@@ -27,39 +27,17 @@ public data ProviderPartition [copy] {
     opaque_positions: [u64; 8];
 }
 
+public data ProviderPartitionSliceResult [copy] {
+    ok: bool;
+    owned_array_count: u64;
+    opaque_count: u64;
+}
+
 public data BoundaryWaitResult [copy] {
     status: u64;
     has_park: bool;
     park_id: u64;
     next_park_cursor: u64;
-}
-
-machine pick_u64(
-    cond: bool,
-    a: u64,
-    b: u64
-) -> u64 {
-    transition (cond) {
-        true -> a,
-        false -> b
-    }
-}
-
-machine set_u64_8(
-    arr: [u64; 8],
-    slot: u64,
-    val: u64
-) -> [u64; 8] {
-    [
-        pick_u64(slot == 0u64, val, arr[0u64]),
-        pick_u64(slot == 1u64, val, arr[1u64]),
-        pick_u64(slot == 2u64, val, arr[2u64]),
-        pick_u64(slot == 3u64, val, arr[3u64]),
-        pick_u64(slot == 4u64, val, arr[4u64]),
-        pick_u64(slot == 5u64, val, arr[5u64]),
-        pick_u64(slot == 6u64, val, arr[6u64]),
-        pick_u64(slot == 7u64, val, arr[7u64])
-    ]
 }
 
 // Mirrors `execute_direct_structural_call` role vs operation result validation.
@@ -83,55 +61,66 @@ public machine direct_call_role_matches(
     }
 }
 
-machine partition_params_step(
-    specs: [ProviderParamSpec; 8],
-    len: u64,
+machine partition_params_slice_loop(
+    specs: @[ProviderParamSpec],
     idx: u64,
-    acc: ProviderPartition
-) -> ProviderPartition
-    requires len <= 8u64
-    requires idx <= 8u64
-    requires acc.owned_array_count <= 8u64
-    requires acc.opaque_count <= 8u64
-    terminates by 8u64 - idx
+    out_owned_array_positions: @mutable [u64],
+    owned_count: u64,
+    out_opaque_positions: @mutable [u64],
+    opaque_count: u64
+) -> ProviderPartitionSliceResult
+    requires idx <= specs.length
+    requires owned_count <= out_owned_array_positions.length
+    requires opaque_count <= out_opaque_positions.length
+    terminates by specs.length - idx
 {
-    transition (idx >= len) {
-        true -> acc,
+    transition (idx >= specs.length) {
+        true -> ProviderPartitionSliceResult {
+                ok: true,
+                owned_array_count: owned_count,
+                opaque_count: opaque_count
+            },
         false -> {
             let spec: ProviderParamSpec = specs[idx];
-            let is_owned_arr: bool = spec.is_owned && spec.is_scalar_array;
-            transition (is_owned_arr) {
+            transition (spec.is_owned && spec.is_scalar_array) {
                 true -> {
-                    transition (acc.owned_array_count >= 8u64) {
-                        true -> acc,
+                    transition (owned_count >= out_owned_array_positions.length) {
+                        true -> ProviderPartitionSliceResult {
+                                ok: false,
+                                owned_array_count: owned_count,
+                                opaque_count: opaque_count
+                            },
                         false -> {
-                            let next_acc: ProviderPartition = ProviderPartition {
-                                owned_array_count: acc.owned_array_count + 1u64,
-                                owned_array_positions: set_u64_8(acc.owned_array_positions, acc.owned_array_count, idx),
-                                opaque_count: acc.opaque_count,
-                                opaque_positions: acc.opaque_positions
-                            };
-                            partition_params_step(specs, len, idx + 1u64, next_acc)
+                            out_owned_array_positions[owned_count] = idx;
+                            partition_params_slice_loop(specs, idx + 1u64, out_owned_array_positions, owned_count + 1u64, out_opaque_positions, opaque_count)
                         }
                     }
                 },
                 false -> {
-                    transition (acc.opaque_count >= 8u64) {
-                        true -> acc,
+                    transition (opaque_count >= out_opaque_positions.length) {
+                        true -> ProviderPartitionSliceResult {
+                                ok: false,
+                                owned_array_count: owned_count,
+                                opaque_count: opaque_count
+                            },
                         false -> {
-                            let next_acc: ProviderPartition = ProviderPartition {
-                                owned_array_count: acc.owned_array_count,
-                                owned_array_positions: acc.owned_array_positions,
-                                opaque_count: acc.opaque_count + 1u64,
-                                opaque_positions: set_u64_8(acc.opaque_positions, acc.opaque_count, idx)
-                            };
-                            partition_params_step(specs, len, idx + 1u64, next_acc)
+                            out_opaque_positions[opaque_count] = idx;
+                            partition_params_slice_loop(specs, idx + 1u64, out_owned_array_positions, owned_count, out_opaque_positions, opaque_count + 1u64)
                         }
                     }
                 }
             }
         }
     }
+}
+
+// Unbounded single-pass partition of checked-provider parameters into caller-owned slices.
+public machine partition_provider_parameters_into(
+    specs: @[ProviderParamSpec],
+    out_owned_array_positions: @mutable [u64],
+    out_opaque_positions: @mutable [u64]
+) -> ProviderPartitionSliceResult {
+    partition_params_slice_loop(specs, 0u64, out_owned_array_positions, 0u64, out_opaque_positions, 0u64)
 }
 
 // Single-pass partition of checked-provider parameters into owned scalar arrays vs opaque positions.
@@ -141,13 +130,15 @@ public machine partition_provider_parameters(
 ) -> ProviderPartition
     requires len <= 8u64
 {
-    let empty: ProviderPartition = ProviderPartition {
-        owned_array_count: 0u64,
-        owned_array_positions: [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64],
-        opaque_count: 0u64,
-        opaque_positions: [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
-    };
-    partition_params_step(specs, len, 0u64, empty)
+    mutable owned_pos: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable opaque_pos: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let res: ProviderPartitionSliceResult = partition_provider_parameters_into(@specs[0u64..len], @mutable owned_pos[..], @mutable opaque_pos[..]);
+    ProviderPartition {
+        owned_array_count: res.owned_array_count,
+        owned_array_positions: owned_pos,
+        opaque_count: res.opaque_count,
+        opaque_positions: opaque_pos
+    }
 }
 
 // Mirrors `boundary_effect_wait`: enforces checked suspension crossing on !ready,

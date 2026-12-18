@@ -99,8 +99,9 @@ machine arrival_change_index(
     }
 }
 
-public machine present_arrival_memberships(
-    catalog: @ChangeCatalog,
+// Unbounded slice version of `present_arrival_memberships` with O(log N) lookup and duplicate check.
+public machine present_arrival_memberships_slice(
+    rows: @[QualificationChangeRow],
     machine_id: u64,
     edge_id: u64,
     arg_ordinal: u64,
@@ -109,10 +110,7 @@ public machine present_arrival_memberships(
     param_place: u64,
     value_mask: u64,
     param_mask: u64
-) -> ArrivalMembershipResult
-    requires catalog.len <= 8u64
-{
-    let rows: @[QualificationChangeRow] = @catalog.rows[..catalog.len];
+) -> ArrivalMembershipResult {
     let index: u64 = arrival_change_index(rows, machine_id, edge_id, arg_ordinal);
     transition {
         index >= rows.length || !key_eq(@rows[index], machine_id, edge_id, arg_ordinal) ->
@@ -128,6 +126,32 @@ public machine present_arrival_memberships(
             }
         }
     }
+}
+
+public machine present_arrival_memberships(
+    catalog: @ChangeCatalog,
+    machine_id: u64,
+    edge_id: u64,
+    arg_ordinal: u64,
+    arg_place: u64,
+    arg_path_len: u64,
+    param_place: u64,
+    value_mask: u64,
+    param_mask: u64
+) -> ArrivalMembershipResult
+    requires catalog.len <= 8u64
+{
+    present_arrival_memberships_slice(
+        @catalog.rows[..catalog.len],
+        machine_id,
+        edge_id,
+        arg_ordinal,
+        arg_place,
+        arg_path_len,
+        param_place,
+        value_mask,
+        param_mask
+    )
 }
 
 public machine access_covers(

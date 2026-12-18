@@ -891,3 +891,45 @@ public machine test_component_arguments_unbounded_slices()
     );
     assert_true(cap_summary.status == |carg|::ARG_PREP_CAPACITY_EXCEEDED && cap_summary.failing_argument_index == 10u64);
 }
+
+machine fill_provider_param_specs_24_loop(
+    specs: @mutable [|cd|::ProviderParamSpec],
+    idx: u64
+)
+    requires specs.length == 24u64 && idx <= 24u64
+    terminates by 24u64 - idx
+{
+    transition (idx >= 24u64) {
+        true -> {},
+        false -> {
+            specs[idx] = |cd|::ProviderParamSpec {
+                is_owned: (idx % 2u64) == 0u64,
+                is_scalar_array: (idx % 3u64) == 0u64
+            };
+            fill_provider_param_specs_24_loop(specs, idx + 1u64)
+        }
+    }
+}
+
+public machine test_partition_provider_parameters_unbounded_slice_24()
+    satisfies CallsAndComponentsTests::run
+    crashes? Trap
+{
+    // 24 provider parameter specs (> legacy 8-cap): indices 0, 6, 12, 18 are owned scalar arrays (4), rest opaque (20)
+    mutable specs: [|cd|::ProviderParamSpec; 24];
+    fill_provider_param_specs_24_loop(@mutable specs[..], 0u64);
+    mutable owned_out: [u64; 24];
+    mutable opaque_out: [u64; 24];
+    let res: |cd|::ProviderPartitionSliceResult = |cc_ep|::cc_partition_provider_parameters_into(@specs[..], @mutable owned_out[..], @mutable opaque_out[..]);
+    assert_true(res.ok && res.owned_array_count == 4u64 && res.opaque_count == 20u64);
+    assert_true(owned_out[0u64] == 0u64 && owned_out[3u64] == 18u64);
+    assert_true(opaque_out[0u64] == 1u64 && opaque_out[19u64] == 23u64);
+
+    // Negative twin: undersized opaque output slice fails closed
+    let short_res: |cd|::ProviderPartitionSliceResult = |cc_ep|::cc_partition_provider_parameters_into(
+        @specs[..],
+        @mutable owned_out[..],
+        @mutable opaque_out[0u64..10u64]
+    );
+    assert_true(!short_res.ok);
+}

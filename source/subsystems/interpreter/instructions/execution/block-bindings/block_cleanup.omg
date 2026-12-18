@@ -77,15 +77,21 @@ machine lower_bound_place(
     }
 }
 
+public machine frontier_has_place_slice(
+    entries: @[FrontierEntry],
+    place: u64
+) -> bool {
+    let start: u64 = lower_bound_place(entries, place);
+    start < entries.length && entries[start].place == place
+}
+
 public machine frontier_has_place(
     table: @FrontierTable,
     place: u64
 ) -> bool
     requires table.len <= 8u64
 {
-    let entries: @[FrontierEntry] = @table.entries[..table.len];
-    let start: u64 = lower_bound_place(entries, place);
-    start < entries.length && entries[start].place == place
+    frontier_has_place_slice(@table.entries[..table.len], place)
 }
 
 // Only place order is required here. Check all paths of that place.
@@ -104,24 +110,30 @@ machine scan_projected_from(
     }
 }
 
+public machine frontier_has_projected_place_slice(
+    entries: @[FrontierEntry],
+    place: u64
+) -> bool {
+    let start: u64 = lower_bound_place(entries, place);
+    start < entries.length && scan_projected_from(entries, place, start)
+}
+
 public machine frontier_has_projected_place(
     table: @FrontierTable,
     place: u64
 ) -> bool
     requires table.len <= 8u64
 {
-    let entries: @[FrontierEntry] = @table.entries[..table.len];
-    let start: u64 = lower_bound_place(entries, place);
-    start < entries.length && scan_projected_from(entries, place, start)
+    frontier_has_projected_place_slice(@table.entries[..table.len], place)
 }
 
-// Each set bit names an active declaration that still needs one arrival.
+// Each set bit names an active declaration that still needs one arrival (fast path for <= 64 specs).
 machine active_claim_mask(
     specs: @[EntryClaimSpec],
     index: u64,
     mask: u64
 ) -> u64
-    requires index <= specs.length && specs.length <= 8u64
+    requires index <= specs.length && specs.length <= 64u64
     terminates by specs.length - index
 {
     transition {
@@ -137,7 +149,7 @@ machine find_matching_spec(
     path_tag: u64,
     index: u64
 ) -> u64
-    requires index <= specs.length && specs.length <= 8u64
+    requires index <= specs.length && specs.length <= 64u64
     terminates by specs.length - index
 {
     transition {
@@ -154,7 +166,7 @@ machine match_entry_claims_step(
     param_place: u64,
     index: u64
 ) -> bool
-    requires index <= arrived.length && specs.length <= 8u64
+    requires index <= arrived.length && specs.length <= 64u64
     terminates by arrived.length - index
 {
     transition {
@@ -172,6 +184,114 @@ machine match_entry_claims_step(
     }
 }
 
+machine init_active_scratch_loop(
+    specs: @[EntryClaimSpec],
+    active_scratch: @mutable [bool],
+    index: u64,
+    active_count: u64
+) -> u64
+    requires specs.length <= active_scratch.length
+    requires index <= specs.length
+    requires active_count <= specs.length
+    terminates by specs.length - index
+{
+    transition {
+        index == specs.length -> active_count,
+        active_count >= specs.length -> active_count,
+        specs[index].active -> {
+            active_scratch[index] = true;
+            init_active_scratch_loop(specs, active_scratch, index + 1u64, active_count + 1u64)
+        },
+        _ -> {
+            active_scratch[index] = false;
+            init_active_scratch_loop(specs, active_scratch, index + 1u64, active_count)
+        }
+    }
+}
+
+machine find_matching_spec_scratch(
+    specs: @[EntryClaimSpec],
+    active_scratch: @[bool],
+    path_tag: u64,
+    index: u64
+) -> u64
+    requires specs.length <= active_scratch.length
+    requires index <= specs.length
+    terminates by specs.length - index
+{
+    transition {
+        index == specs.length -> specs.length,
+        active_scratch[index] && specs[index].path_tag == path_tag -> index,
+        _ -> find_matching_spec_scratch(specs, active_scratch, path_tag, index + 1u64)
+    }
+}
+
+machine match_entry_claims_scratch_step(
+    arrived: @[ClaimEntry],
+    specs: @[EntryClaimSpec],
+    active_scratch: @mutable [bool],
+    remaining_count: u64,
+    param_place: u64,
+    index: u64
+) -> bool
+    requires specs.length <= active_scratch.length
+    requires index <= arrived.length
+    terminates by arrived.length - index
+{
+    transition {
+        index == arrived.length -> remaining_count == 0u64,
+        arrived[index].place != param_place -> match_entry_claims_scratch_step(arrived, specs, active_scratch, remaining_count, param_place, index + 1u64),
+        remaining_count == 0u64 -> false,
+        _ -> {
+            let slot: u64 = find_matching_spec_scratch(specs, @active_scratch[..], arrived[index].path_tag, 0u64);
+            transition {
+                slot >= specs.length -> false,
+                specs[slot].expected_multiplicity != arrived[index].multiplicity -> false,
+                _ -> {
+                    active_scratch[slot] = false;
+                    match_entry_claims_scratch_step(arrived, specs, active_scratch, remaining_count - 1u64, param_place, index + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// Fast-path slice claim checker for up to 64 specs (zero scratch required).
+public machine check_block_entry_claims_slice(
+    arrived: @[ClaimEntry],
+    specs: @[EntryClaimSpec],
+    param_place: u64
+) -> bool
+    requires specs.length <= 64u64
+{
+    match specs.length == 0u64 {
+        true -> true,
+        false -> {
+            let remaining: u64 = active_claim_mask(specs, 0u64, 0u64);
+            match_entry_claims_step(arrived, specs, remaining, param_place, 0u64)
+        }
+    }
+}
+
+// Unbounded slice claim checker: uses the u64 bitmask fast path for <= 64 specs and
+// caller-owned boolean scratch for arbitrary spec counts > 64.
+public machine check_block_entry_claims_with_scratch(
+    arrived: @[ClaimEntry],
+    specs: @[EntryClaimSpec],
+    param_place: u64,
+    active_scratch: @mutable [bool]
+) -> bool {
+    transition {
+        specs.length == 0u64 -> true,
+        specs.length <= 64u64 -> check_block_entry_claims_slice(arrived, specs, param_place),
+        specs.length > active_scratch.length -> false,
+        _ -> {
+            let remaining_count: u64 = init_active_scratch_loop(specs, active_scratch, 0u64, 0u64);
+            match_entry_claims_scratch_step(arrived, specs, active_scratch, remaining_count, param_place, 0u64)
+        }
+    }
+}
+
 // No declarations preserve incoming identities. Inactive declarations still
 // constrain the parameter and cannot accept an arriving claim.
 public machine check_block_entry_claims(
@@ -182,14 +302,7 @@ public machine check_block_entry_claims(
     requires arrived.len <= 8u64
     requires specs.len <= 8u64
 {
-    match specs.len == 0u64 {
-        true -> true,
-        false -> {
-            let bindings: @[EntryClaimSpec] = @specs.specs[..specs.len];
-            let remaining: u64 = active_claim_mask(bindings, 0u64, 0u64);
-            match_entry_claims_step(@arrived.entries[..arrived.len], bindings, remaining, param_place, 0u64)
-        }
-    }
+    check_block_entry_claims_slice(@arrived.entries[..arrived.len], @specs.specs[..specs.len], param_place)
 }
 
 machine unsettled_frontier_step(
@@ -223,6 +336,22 @@ machine unsettled_claims_step(
     }
 }
 
+// Unbounded slice version of `check_cleanup_exit_settled`.
+public machine check_cleanup_exit_settled_slice(
+    exit_kind: u64,
+    returned_place: u64,
+    frontier: @[FrontierEntry],
+    claims: @[ClaimEntry]
+) -> bool {
+    let has_returned: bool = exit_kind == EXIT_RETURN_STRUCTURAL;
+    transition {
+        exit_kind == EXIT_SUCCESSOR -> true,
+        !has_returned && frontier.length != 0u64 -> false,
+        unsettled_frontier_step(frontier, returned_place, 0u64) -> false,
+        _ -> !unsettled_claims_step(claims, has_returned, returned_place, 0u64)
+    }
+}
+
 // Only a structural return may carry ownership out of the block.
 public machine check_cleanup_exit_settled(
     exit_kind: u64,
@@ -233,11 +362,5 @@ public machine check_cleanup_exit_settled(
     requires frontier.len <= 8u64
     requires claims.len <= 8u64
 {
-    let has_returned: bool = exit_kind == EXIT_RETURN_STRUCTURAL;
-    transition {
-        exit_kind == EXIT_SUCCESSOR -> true,
-        !has_returned && frontier.len != 0u64 -> false,
-        unsettled_frontier_step(@frontier.entries[..frontier.len], returned_place, 0u64) -> false,
-        _ -> !unsettled_claims_step(@claims.entries[..claims.len], has_returned, returned_place, 0u64)
-    }
+    check_cleanup_exit_settled_slice(exit_kind, returned_place, @frontier.entries[..frontier.len], @claims.entries[..claims.len])
 }
