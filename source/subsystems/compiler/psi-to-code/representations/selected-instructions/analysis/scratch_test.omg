@@ -1,5 +1,6 @@
 // Unit & parity tests for `scratch.omg`.
 
+use analysis_entrypoints.omg as ae;
 use scratch.omg as sc;
 
 public data ScratchTestBufs {
@@ -422,9 +423,11 @@ public machine test_unbounded_scratch_slices_past_caps(
     require_true(!|sc|::stamp_set_insert_into(@mutable set_state, @mutable set_stamps[..], @mutable set_overflow[..], 299u32));
     require_true(|sc|::stamp_set_insert_into(@mutable set_state, @mutable set_stamps[..], @mutable set_overflow[..], 50000u32));
     require_true(|sc|::stamp_set_contains_from(@set_state, @set_stamps[..], @set_overflow[..], 50000u32));
-    |sc|::stamp_set_clear_into(@mutable set_state, @mutable set_stamps[..], @mutable set_overflow[..]);
-    require_true(!|sc|::stamp_set_contains_from(@set_state, @set_stamps[..], @set_overflow[..], 299u32));
-    require_true(!|sc|::stamp_set_contains_from(@set_state, @set_stamps[..], @set_overflow[..], 50000u32));
+    |ae|::sic_stamp_set_clear_into(@mutable set_state, @mutable set_stamps[..], @mutable set_overflow[..]);
+    require_true(!|ae|::sic_stamp_set_contains_from(@set_state, @set_stamps[..], @set_overflow[..], 299u32));
+    require_true(!|ae|::sic_stamp_set_contains_from(@set_state, @set_stamps[..], @set_overflow[..], 50000u32));
+    |ae|::sic_stamp_set_prepare_len_into(@mutable set_state, @mutable set_stamps[..], 250u64);
+    require_true(set_state.dense_len >= 250u64);
 
     // 2. StampMap past legacy SCRATCH_MAX_DENSE = 256 and SCRATCH_MAX_OVERFLOW = 64 (80 overflow entries + backward-shift remove).
     mutable map_stamps: [u32; 300];
@@ -432,7 +435,7 @@ public machine test_unbounded_scratch_slices_past_caps(
     mutable map_ov_keys: [u32; 128];
     mutable map_ov_vals: [u64; 128];
     mutable map_state: |sc|::StampSetState = |sc|::stamp_set_state_init(@mutable map_ov_keys[..]);
-    _ = |sc|::stamp_map_insert_into(
+    _ = |ae|::sic_stamp_map_insert_into(
         @mutable map_state,
         @mutable map_stamps[..],
         @mutable map_values[..],
@@ -441,8 +444,34 @@ public machine test_unbounded_scratch_slices_past_caps(
         280u32,
         2800u64
     );
-    let dense_hit: |sc|::ScratchOptionalU64 = |sc|::stamp_map_get_from(@map_state, @map_stamps[..], @map_values[..], @map_ov_keys[..], @map_ov_vals[..], 280u32);
+    let dense_hit: |sc|::ScratchOptionalU64 = |ae|::sic_stamp_map_get_from(
+        @map_state,
+        @map_stamps[..],
+        @map_values[..],
+        @map_ov_keys[..],
+        @map_ov_vals[..],
+        280u32
+    );
     require_true(dense_hit.present && dense_hit.value == 2800u64);
+    // get_or_insert_into returns existing value on hit and inserts default on miss.
+    require_true(|ae|::sic_stamp_map_get_or_insert_into(
+        @mutable map_state,
+        @mutable map_stamps[..],
+        @mutable map_values[..],
+        @mutable map_ov_keys[..],
+        @mutable map_ov_vals[..],
+        280u32,
+        9999u64
+    ) == 2800u64);
+    require_true(|ae|::sic_stamp_map_get_or_insert_into(
+        @mutable map_state,
+        @mutable map_stamps[..],
+        @mutable map_values[..],
+        @mutable map_ov_keys[..],
+        @mutable map_ov_vals[..],
+        281u32,
+        2810u64
+    ) == 2810u64);
     insert_overflow_map_slice_batch(
         @mutable map_state,
         @mutable map_stamps[..],
@@ -467,14 +496,14 @@ public machine test_unbounded_scratch_slices_past_caps(
 
     // 3. SortedScratchSet past legacy SCRATCH_MAX_SORTED = 128 (160 reversed items + capacity-full refusal).
     mutable sorted_items: [u64; 160];
-    mutable sorted_cursor: |sc|::SortedScratchCursor = |sc|::sorted_scratch_cursor_init();
+    mutable sorted_cursor: |sc|::SortedScratchCursor = |ae|::sic_sorted_scratch_cursor_init();
     push_rev_sorted_slice(@mutable sorted_items[..], @mutable sorted_cursor, 160u64);
     require_true(sorted_cursor.len == 160u64);
-    require_true(!|sc|::sorted_scratch_push_raw_into(@mutable sorted_items[..], @mutable sorted_cursor, 999u64));
-    |sc|::sorted_scratch_finalize_into(@mutable sorted_items[..], sorted_cursor.len);
+    require_true(!|ae|::sic_sorted_scratch_push_raw_into(@mutable sorted_items[..], @mutable sorted_cursor, 999u64));
+    |ae|::sic_sorted_scratch_finalize_into(@mutable sorted_items[..], sorted_cursor.len);
     require_true(check_sorted_slice_range(@sorted_items[..], sorted_cursor.len, 0u64, 160u64));
-    require_true(!|sc|::sorted_scratch_contains_from(@sorted_items[..], sorted_cursor.len, 160u64));
-    |sc|::sorted_scratch_clear_cursor(@mutable sorted_cursor);
+    require_true(!|ae|::sic_sorted_scratch_contains_from(@sorted_items[..], sorted_cursor.len, 160u64));
+    |ae|::sic_sorted_scratch_clear_cursor(@mutable sorted_cursor);
     require_true(sorted_cursor.len == 0u64);
     |sc|::stamp_set_init(@mutable bufs.set);
 }

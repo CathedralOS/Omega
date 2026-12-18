@@ -427,6 +427,19 @@ public machine sic_invariant_scratch_init(
     |inv|::invariant_scratch_init(s);
 }
 
+public machine sic_invariant_scratch_reset(
+    s: @mutable |inv|::SelectedInvariantScratch
+) {
+    |inv|::invariant_scratch_reset(s);
+}
+
+public machine sic_verify_selected_function_invariants_with_scratch(
+    func: @|inv|::InvariantFunctionSpec,
+    scratch: @mutable |inv|::SelectedInvariantScratch
+) -> |inv|::SelectedInvariantError {
+    |inv|::verify_selected_function_invariants_with_scratch(func, scratch)
+}
+
 public machine sic_verify_selected_plan_value_ranges_from(
     entries: @[|inv|::PlanRangeEntry],
     count: u64
@@ -712,4 +725,59 @@ public machine sic_sorted_scratch_contains_from(
     requires len <= items.length
 {
     |scr|::sorted_scratch_contains_from(items, len, needle)
+}
+
+public machine sic_stamp_set_clear_into(
+    state: @mutable |scr|::StampSetState,
+    stamps: @mutable [u32],
+    overflow_keys: @mutable [u32]
+)
+    requires state.dense_len <= stamps.length && state.overflow_occupied <= overflow_keys.length
+    ensures state.dense_len <= stamps.length && state.overflow_occupied == 0u64
+{
+    |scr|::stamp_set_clear_into(state, stamps, overflow_keys);
+}
+
+public machine sic_stamp_set_prepare_len_into(
+    state: @mutable |scr|::StampSetState,
+    stamps: @mutable [u32],
+    len: u64
+)
+    requires state.dense_len <= stamps.length
+    ensures state.dense_len <= stamps.length
+{
+    |scr|::stamp_set_prepare_len_into(state, stamps, len);
+}
+
+public machine sic_stamp_map_get_or_insert_into(
+    state: @mutable |scr|::StampSetState,
+    stamps: @mutable [u32],
+    values: @mutable [u64],
+    overflow_keys: @mutable [u32],
+    overflow_vals: @mutable [u64],
+    id: u32,
+    default_value: u64
+) -> u64
+    requires stamps.length == values.length
+        && overflow_keys.length == overflow_vals.length
+        && state.dense_len <= stamps.length
+        && state.overflow_occupied <= overflow_keys.length
+    ensures state.dense_len <= stamps.length && state.overflow_occupied <= overflow_keys.length
+{
+    |scr|::stamp_map_get_or_insert_into(state, stamps, values, overflow_keys, overflow_vals, id, default_value)
+}
+
+public machine sic_sorted_scratch_cursor_init(
+) -> |scr|::SortedScratchCursor
+    ensures result.len == 0u64
+{
+    |scr|::sorted_scratch_cursor_init()
+}
+
+public machine sic_sorted_scratch_clear_cursor(
+    cursor: @mutable |scr|::SortedScratchCursor
+)
+    ensures cursor.len == 0u64
+{
+    |scr|::sorted_scratch_clear_cursor(cursor);
 }
