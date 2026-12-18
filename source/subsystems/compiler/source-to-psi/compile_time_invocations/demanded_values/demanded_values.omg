@@ -20,6 +20,8 @@ public const MAX_SYMBOLS: u64 = 64u64;
 public const MAX_STACK: u64 = 128u64;
 public const MAX_VALUES: u64 = 32u64;
 public const MAX_KINDS: u64 = 4u64;
+public const MAX_SETTLE_VALUES: u64 = 1048576u64;
+public const MAX_SETTLE_KINDS: u64 = 255u64;
 
 public const SETTLE_OK: u8 = 0u8;
 public const SETTLE_ERR_CYCLE_SELF: u8 = 1u8;
@@ -845,67 +847,68 @@ public machine computation_reach_with_scratch(
 
 machine push_kind_slots_loop(
     kind: u8,
-    val_idx: u64,
-    val_count: u64,
+    value_index: u64,
+    value_count: u64,
     slots: @mutable [ValueSlot],
     slot_len: u64
 ) -> u64
-    requires val_idx <= val_count && val_count <= MAX_VALUES && slot_len <= slots.length
+    requires value_index <= value_count && value_count <= MAX_SETTLE_VALUES && slot_len <= slots.length
     ensures result <= slots.length
     reaches none
-    terminates by val_count - val_idx
+    terminates by value_count - value_index
 {
-    match val_idx == val_count || slot_len >= slots.length {
+    match value_index == value_count || slot_len >= slots.length {
         true -> slot_len,
         false -> {
-            slots[slot_len] = ValueSlot { kind: kind, value: val_idx as u32 };
-            push_kind_slots_loop(kind, val_idx + 1u64, val_count, slots, slot_len + 1u64)
+            slots[slot_len] = ValueSlot { kind: kind, value: value_index as u32 };
+            push_kind_slots_loop(kind, value_index + 1u64, value_count, slots, slot_len + 1u64)
         }
     }
 }
 
 machine flatten_kinds_loop(
     kinds: @[DemandedKindSpec],
-    kind_idx: u64,
+    kind_index: u64,
     slots: @mutable [ValueSlot],
     slot_len: u64
 ) -> u64
-    requires kind_idx <= kinds.length && kinds.length <= MAX_KINDS && slot_len <= slots.length
+    requires kind_index <= kinds.length && kinds.length <= MAX_SETTLE_KINDS && slot_len <= slots.length
     ensures result <= slots.length
     reaches none
-    terminates by kinds.length - kind_idx
+    terminates by kinds.length - kind_index
 {
-    match kind_idx == kinds.length {
+    match kind_index == kinds.length {
         true -> slot_len,
         false -> {
-            let vc: u64 = kinds[kind_idx].value_count;
-            match vc > MAX_VALUES {
+            let value_count: u64 = kinds[kind_index].value_count;
+            match value_count > MAX_SETTLE_VALUES {
                 true -> slot_len,
                 false -> {
-                    let next_len: u64 = push_kind_slots_loop(kind_idx as u8, 0u64, vc, slots, slot_len);
-                    flatten_kinds_loop(kinds, kind_idx + 1u64, slots, next_len)
+                    let next_len: u64 = push_kind_slots_loop(kind_index as u8, 0u64, value_count, slots, slot_len);
+                    flatten_kinds_loop(kinds, kind_index + 1u64, slots, next_len)
                 }
             }
         }
     }
 }
 
-machine total_kind_values_loop(
+machine total_kind_values_bounded(
     kinds: @[DemandedKindSpec],
-    idx: u64,
-    acc: u64
+    kind_index: u64,
+    acc: u64,
+    max_values: u64
 ) -> u64
-    requires idx <= kinds.length && acc <= MAX_VALUES
+    requires kind_index <= kinds.length && max_values <= MAX_SETTLE_VALUES && acc <= max_values
     reaches none
-    terminates by kinds.length - idx
+    terminates by kinds.length - kind_index
 {
-    match idx == kinds.length {
+    match kind_index == kinds.length {
         true -> acc,
         false -> {
-            let c: u64 = kinds[idx].value_count;
-            match c > MAX_VALUES - acc {
-                true -> MAX_VALUES + 1u64,
-                false -> total_kind_values_loop(kinds, idx + 1u64, acc + c)
+            let count: u64 = kinds[kind_index].value_count;
+            match count > max_values - acc {
+                true -> max_values + 1u64,
+                false -> total_kind_values_bounded(kinds, kind_index + 1u64, acc + count, max_values)
             }
         }
     }
@@ -917,7 +920,7 @@ data BuildReachAllResult [copy] {
     total_exec_len: u64;
 }
 
-machine build_reach_all_loop(
+machine build_reach_all_with_scratch(
     rows: @[SymbolDependencyRow],
     edges: @[|order|::SymbolKey],
     only_described: @[|order|::SymbolKey],
@@ -925,8 +928,11 @@ machine build_reach_all_loop(
     slots: @[ValueSlot],
     specs: @[DemandedValueSpec],
     root_syms: @[|order|::SymbolKey],
-    slot_idx: u64,
+    slot_index: u64,
     slot_count: u64,
+    reach_pending: @mutable [|order|::SymbolKey],
+    reach_described: @mutable [|order|::SymbolKey],
+    reach_visited: @mutable [bool],
     holder_spans: @mutable [|order|::SliceSpan],
     source_spans: @mutable [|order|::SliceSpan],
     source_buf: @mutable [|order|::SymbolKey],
@@ -936,7 +942,7 @@ machine build_reach_all_loop(
     exec_off: u64,
     waits_self: @mutable [bool]
 ) -> BuildReachAllResult
-    requires slot_idx <= slot_count
+    requires slot_index <= slot_count
         && slot_count <= slots.length
         && slot_count <= specs.length
         && slot_count <= holder_spans.length
@@ -947,47 +953,50 @@ machine build_reach_all_loop(
         && exec_off <= exec_buf.length
     ensures result.total_exec_len <= exec_buf.length
     reaches none
-    terminates by slot_count - slot_idx
+    terminates by slot_count - slot_index
 {
-    match slot_idx == slot_count {
+    match slot_index == slot_count {
         true -> BuildReachAllResult {
                 ok: true,
                 total_source_len: src_off,
                 total_exec_len: exec_off
             },
         false -> {
-            let slot: ValueSlot = slots[slot_idx];
-            let spec: DemandedValueSpec = specs[slot_idx];
-            let kidx: u64 = slot.kind as u64;
-            let rs: u64 = spec.root_start;
-            let rl: u64 = spec.root_len;
-            match kidx >= kinds.length || rs > root_syms.length || rl > root_syms.length - rs {
+            let slot: ValueSlot = slots[slot_index];
+            let spec: DemandedValueSpec = specs[slot_index];
+            let kind_index: u64 = slot.kind as u64;
+            let root_start: u64 = spec.root_start;
+            let root_len: u64 = spec.root_len;
+            match kind_index >= kinds.length || root_start > root_syms.length || root_len > root_syms.length - root_start {
                 true -> BuildReachAllResult {
                         ok: false,
                         total_source_len: src_off,
                         total_exec_len: exec_off
                     },
                 false -> {
-                    holder_spans[slot_idx] = |order|::SliceSpan { start: spec.holder_start, len: spec.holder_len };
-                    waits_self[slot_idx] = kinds[kidx].waits_for_itself;
-                    let r: ReachSummary = computation_reach(
+                    holder_spans[slot_index] = |order|::SliceSpan { start: spec.holder_start, len: spec.holder_len };
+                    waits_self[slot_index] = kinds[kind_index].waits_for_itself;
+                    let reach_res: ReachSummary = computation_reach_with_scratch(
                         rows,
                         edges,
                         only_described,
-                        @root_syms[rs..rs + rl],
+                        @root_syms[root_start..root_start + root_len],
+                        reach_pending,
+                        reach_described,
+                        reach_visited,
                         @mutable source_buf[src_off..source_buf.length],
                         @mutable exec_buf[exec_off..exec_buf.length]
                     );
-                    match r.overflow || r.source_len > source_buf.length - src_off || r.executed_len > exec_buf.length - exec_off {
+                    match reach_res.overflow || reach_res.source_len > source_buf.length - src_off || reach_res.executed_len > exec_buf.length - exec_off {
                         true -> BuildReachAllResult {
                                 ok: false,
                                 total_source_len: src_off,
                                 total_exec_len: exec_off
                             },
                         false -> {
-                            source_spans[slot_idx] = |order|::SliceSpan { start: src_off, len: r.source_len };
-                            exec_spans[slot_idx] = |order|::SliceSpan { start: exec_off, len: r.executed_len };
-                            build_reach_all_loop(
+                            source_spans[slot_index] = |order|::SliceSpan { start: src_off, len: reach_res.source_len };
+                            exec_spans[slot_index] = |order|::SliceSpan { start: exec_off, len: reach_res.executed_len };
+                            build_reach_all_with_scratch(
                                 rows,
                                 edges,
                                 only_described,
@@ -995,15 +1004,18 @@ machine build_reach_all_loop(
                                 slots,
                                 specs,
                                 root_syms,
-                                slot_idx + 1u64,
+                                slot_index + 1u64,
                                 slot_count,
+                                reach_pending,
+                                reach_described,
+                                reach_visited,
                                 holder_spans,
                                 source_spans,
                                 source_buf,
-                                src_off + r.source_len,
+                                src_off + reach_res.source_len,
                                 exec_spans,
                                 exec_buf,
-                                exec_off + r.executed_len,
+                                exec_off + reach_res.executed_len,
                                 waits_self
                             )
                         }
@@ -1017,33 +1029,33 @@ machine build_reach_all_loop(
 machine count_families_loop(
     slots: @[ValueSlot],
     items: @[u32],
-    idx: u64,
-    len: u64,
+    item_index: u64,
+    item_count: u64,
     prev_kind: u8,
     has_prev: bool,
     acc: u64
 ) -> u64
-    requires idx <= len && len <= items.length
+    requires item_index <= item_count && item_count <= items.length
     reaches none
-    terminates by len - idx
+    terminates by item_count - item_index
 {
-    match idx == len {
+    match item_index == item_count {
         true -> acc,
         false -> {
-            let pos: u64 = items[idx] as u64;
+            let pos: u64 = items[item_index] as u64;
             match pos >= slots.length {
                 true -> acc,
                 false -> {
-                    let k: u8 = slots[pos].kind;
-                    let next_acc: u64 = match !has_prev || k != prev_kind {
+                    let kind_tag: u8 = slots[pos].kind;
+                    let next_acc: u64 = match !has_prev || kind_tag != prev_kind {
                         true ->
-                            match acc < MAX_VALUES {
+                            match acc < MAX_SETTLE_VALUES {
                                 true -> acc + 1u64,
                                 false -> acc
                             },
                         false -> acc
                     };
-                    count_families_loop(slots, items, idx + 1u64, len, k, true, next_acc)
+                    count_families_loop(slots, items, item_index + 1u64, item_count, kind_tag, true, next_acc)
                 }
             }
         }
@@ -1053,23 +1065,23 @@ machine count_families_loop(
 machine count_planned_calls_loop(
     specs: @[DemandedValueSpec],
     items: @[u32],
-    idx: u64,
-    len: u64,
+    item_index: u64,
+    item_count: u64,
     acc: u64
 ) -> u64
-    requires idx <= len && len <= items.length
+    requires item_index <= item_count && item_count <= items.length
     reaches none
-    terminates by len - idx
+    terminates by item_count - item_index
 {
-    match idx == len {
+    match item_index == item_count {
         true -> acc,
         false -> {
-            let pos: u64 = items[idx] as u64;
-            let next_acc: u64 = match pos < specs.length && specs[pos].has_planned_call && acc < MAX_VALUES {
+            let pos: u64 = items[item_index] as u64;
+            let next_acc: u64 = match pos < specs.length && specs[pos].has_planned_call && acc < MAX_SETTLE_VALUES {
                 true -> acc + 1u64,
                 false -> acc
             };
-            count_planned_calls_loop(specs, items, idx + 1u64, len, next_acc)
+            count_planned_calls_loop(specs, items, item_index + 1u64, item_count, next_acc)
         }
     }
 }
@@ -1080,40 +1092,60 @@ data SettleRoundItemsResult [copy] {
     served: bool;
 }
 
-machine settle_round_items_loop(
-    ord: @mutable |order|::DemandOrder,
+machine settle_round_items_with_scratch(
+    header: @mutable |order|::DemandOrderHeader,
+    reader_starts: @[u32],
+    readers: @[u32],
+    waiting_for: @mutable [u32],
+    settled: @mutable [bool],
+    ready: @mutable [u32],
     kinds: @[DemandedKindSpec],
     slots: @[ValueSlot],
     items: @[u32],
-    idx: u64,
-    len: u64,
+    item_index: u64,
+    item_count: u64,
     out_settled: @mutable [u32],
     settled_len: u64,
     served: bool
 ) -> SettleRoundItemsResult
-    requires idx <= len && len <= items.length && settled_len <= out_settled.length
+    requires item_index <= item_count && item_count <= items.length && settled_len <= out_settled.length
     ensures result.settled_len <= out_settled.length
     reaches none
-    terminates by len - idx
+    terminates by item_count - item_index
 {
-    match idx == len {
+    match item_index == item_count {
         true -> SettleRoundItemsResult { ok: true, settled_len: settled_len, served: served },
         false -> {
-            let pos: u32 = items[idx];
+            let pos: u32 = items[item_index];
             let pos_u64: u64 = pos as u64;
             match pos_u64 >= slots.length || settled_len >= out_settled.length {
                 true -> SettleRoundItemsResult { ok: false, settled_len: settled_len, served: served },
                 false -> {
-                    let kidx: u64 = slots[pos_u64].kind as u64;
-                    let kind_serves: bool = match kidx < kinds.length {
-                        true -> kinds[kidx].serves_recorded_requests,
+                    let kind_index: u64 = slots[pos_u64].kind as u64;
+                    let kind_serves: bool = match kind_index < kinds.length {
+                        true -> kinds[kind_index].serves_recorded_requests,
                         false -> false
                     };
-                    match !|order|::demand_order_settle(ord, pos_u64) {
+                    match !|order|::demand_order_settle_with_scratch(header, reader_starts, readers, waiting_for, settled, ready, pos_u64) {
                         true -> SettleRoundItemsResult { ok: false, settled_len: settled_len, served: served },
                         false -> {
                             out_settled[settled_len] = pos;
-                            settle_round_items_loop(ord, kinds, slots, items, idx + 1u64, len, out_settled, settled_len + 1u64, served || kind_serves)
+                            settle_round_items_with_scratch(
+                                header,
+                                reader_starts,
+                                readers,
+                                waiting_for,
+                                settled,
+                                ready,
+                                kinds,
+                                slots,
+                                items,
+                                item_index + 1u64,
+                                item_count,
+                                out_settled,
+                                settled_len + 1u64,
+                                served || kind_serves
+                            )
                         }
                     }
                 }
@@ -1125,18 +1157,18 @@ machine settle_round_items_loop(
 machine copy_u32_slice_loop(
     src: @[u32],
     dst: @mutable [u32],
-    idx: u64,
-    len: u64
+    item_index: u64,
+    item_count: u64
 )
-    requires idx <= len && len <= src.length && len <= dst.length
+    requires item_index <= item_count && item_count <= src.length && item_count <= dst.length
     reaches none
-    terminates by len - idx
+    terminates by item_count - item_index
 {
-    match idx == len {
+    match item_index == item_count {
         true -> {},
         false -> {
-            dst[idx] = src[idx];
-            copy_u32_slice_loop(src, dst, idx + 1u64, len)
+            dst[item_index] = src[item_index];
+            copy_u32_slice_loop(src, dst, item_index + 1u64, item_count)
         }
     }
 }
@@ -1157,27 +1189,38 @@ machine empty_cycle_summary(
     }
 }
 
-// Mirrors `demanded_values.rs::no_first_step`.
-machine build_cycle_summary(
+// Mirrors `demanded_values.rs::no_first_step`, writing full cycle positions into `out_cycle_positions`
+// (up to its capacity) and populating the first 32 entries in `CycleSummary.positions`.
+machine build_cycle_summary_with_scratch(
     slots: @[ValueSlot],
     specs: @[DemandedValueSpec],
     circle_items: @[u32],
-    circle_len: u64
+    circle_len: u64,
+    out_cycle_positions: @mutable [u32]
 ) -> CycleSummary
-    requires circle_len <= circle_items.length && circle_len <= MAX_VALUES
+    requires circle_len <= circle_items.length
     reaches none
 {
+    let copy_to_out: u64 = match circle_len <= out_cycle_positions.length {
+        true -> circle_len,
+        false -> out_cycle_positions.length
+    };
+    copy_u32_slice_loop(circle_items, out_cycle_positions, 0u64, copy_to_out);
+    let summary_len: u64 = match circle_len <= MAX_VALUES {
+        true -> circle_len,
+        false -> MAX_VALUES
+    };
     mutable out_pos: [u32; 32] = zero_value::<[u32; 32]>();
-    copy_u32_slice_loop(circle_items, @mutable out_pos[..], 0u64, circle_len);
+    copy_u32_slice_loop(circle_items, @mutable out_pos[..], 0u64, summary_len);
     match circle_len == 0u64 {
         true -> empty_cycle_summary(),
         false -> {
             let first: u64 = circle_items[0u64] as u64;
-            let pkind: u8 = match first < slots.length {
+            let primary_kind: u8 = match first < slots.length {
                 true -> slots[first].kind,
                 false -> 0u8
             };
-            let pval: u32 = match first < slots.length {
+            let primary_value: u32 = match first < slots.length {
                 true -> slots[first].value,
                 false -> 0u32
             };
@@ -1193,8 +1236,8 @@ machine build_cycle_summary(
                 len: circle_len,
                 is_self_cycle: circle_len == 1u64,
                 positions: out_pos,
-                primary_kind: pkind,
-                primary_value: pval,
+                primary_kind: primary_kind,
+                primary_value: primary_value,
                 has_primary_span: has_span,
                 primary_span_id: span_id,
                 note_count: circle_len - 1u64
@@ -1203,8 +1246,19 @@ machine build_cycle_summary(
     }
 }
 
-machine settle_rounds_loop(
-    ord: @mutable |order|::DemandOrder,
+machine settle_rounds_with_scratch(
+    header: @mutable |order|::DemandOrderHeader,
+    need_starts: @[u32],
+    needs: @[u32],
+    reader_starts: @[u32],
+    readers: @[u32],
+    waiting_for: @mutable [u32],
+    settled: @mutable [bool],
+    ready: @mutable [u32],
+    step_scratch: @mutable [u64],
+    walk_scratch: @mutable [u32],
+    round_items: @mutable [u32],
+    out_cycle_positions: @mutable [u32],
     kinds: @[DemandedKindSpec],
     slots: @[ValueSlot],
     specs: @[DemandedValueSpec],
@@ -1217,16 +1271,25 @@ machine settle_rounds_loop(
     refresh_count: u64,
     shared_round_count: u64
 ) -> SettlementOutcome
-    requires rem_unsettled <= MAX_VALUES
-        && round_num <= MAX_VALUES
+    requires rem_unsettled <= MAX_SETTLE_VALUES
+        && round_num <= MAX_SETTLE_VALUES
         && settled_len <= out_settled.length
-        && refresh_count <= MAX_VALUES
-        && shared_round_count <= MAX_VALUES
+        && refresh_count <= MAX_SETTLE_VALUES
+        && shared_round_count <= MAX_SETTLE_VALUES
     reaches none
     terminates by rem_unsettled
 {
-    let rr: |order|::RoundResult = |order|::demand_order_next_round(ord);
-    match rr.kind {
+    let round_summary: |order|::RoundSummary = |order|::demand_order_next_round_with_scratch(
+        header,
+        need_starts,
+        needs,
+        @settled[..],
+        ready,
+        step_scratch,
+        walk_scratch,
+        round_items
+    );
+    match round_summary.kind {
         1u8 ->
             SettlementOutcome {
                 status: SETTLE_OK,
@@ -1238,17 +1301,17 @@ machine settle_rounds_loop(
                 cycle: empty_cycle_summary()
             },
         2u8 -> {
-            let clen: u64 = match rr.len <= MAX_VALUES {
-                true -> rr.len,
-                false -> MAX_VALUES
+            let cycle_len: u64 = match round_summary.len <= round_items.length {
+                true -> round_summary.len,
+                false -> round_items.length
             };
-            let cyc: CycleSummary = build_cycle_summary(slots, specs, @rr.items[..], clen);
-            let st: u8 = match cyc.is_self_cycle {
+            let cyc: CycleSummary = build_cycle_summary_with_scratch(slots, specs, @round_items[..], cycle_len, out_cycle_positions);
+            let status: u8 = match cyc.is_self_cycle {
                 true -> SETTLE_ERR_CYCLE_SELF,
                 false -> SETTLE_ERR_CYCLE_MULTI
             };
             SettlementOutcome {
-                status: st,
+                status: status,
                 slot_count: slot_count,
                 round_count: round_num,
                 settled_count: settled_len,
@@ -1258,8 +1321,8 @@ machine settle_rounds_loop(
             }
         },
         _ -> {
-            let rlen: u64 = rr.len;
-            match rlen == 0u64 || rlen > rem_unsettled || round_num >= out_rounds.length || round_num >= MAX_VALUES {
+            let round_len: u64 = round_summary.len;
+            match round_len == 0u64 || round_len > rem_unsettled || round_len > round_items.length || round_num >= out_rounds.length || round_num >= MAX_SETTLE_VALUES {
                 true ->
                     SettlementOutcome {
                         status: SETTLE_ERR_CAPACITY,
@@ -1271,10 +1334,25 @@ machine settle_rounds_loop(
                         cycle: empty_cycle_summary()
                     },
                 false -> {
-                    let fams: u64 = count_families_loop(slots, @rr.items[..], 0u64, rlen, 0u8, false, 0u64);
-                    let planned: u64 = count_planned_calls_loop(specs, @rr.items[..], 0u64, rlen, 0u64);
+                    let fams: u64 = count_families_loop(slots, @round_items[..], 0u64, round_len, 0u8, false, 0u64);
+                    let planned: u64 = count_planned_calls_loop(specs, @round_items[..], 0u64, round_len, 0u64);
                     let shared: bool = planned > 1u64;
-                    let step: SettleRoundItemsResult = settle_round_items_loop(ord, kinds, slots, @rr.items[..], 0u64, rlen, out_settled, settled_len, false);
+                    let step: SettleRoundItemsResult = settle_round_items_with_scratch(
+                        header,
+                        reader_starts,
+                        readers,
+                        waiting_for,
+                        settled,
+                        ready,
+                        kinds,
+                        slots,
+                        @round_items[..],
+                        0u64,
+                        round_len,
+                        out_settled,
+                        settled_len,
+                        false
+                    );
                     match !step.ok {
                         true ->
                             SettlementOutcome {
@@ -1290,27 +1368,38 @@ machine settle_rounds_loop(
                             out_rounds[round_num] = RoundSummary {
                                 round_number: round_num,
                                 item_start: settled_len,
-                                item_len: rlen,
+                                item_len: round_len,
                                 family_count: fams,
                                 planned_call_count: planned,
                                 shared_calls: shared,
                                 refreshed_requests: step.served
                             };
-                            let next_refreshes: u64 = match step.served && refresh_count < MAX_VALUES {
+                            let next_refreshes: u64 = match step.served && refresh_count < MAX_SETTLE_VALUES {
                                 true -> refresh_count + 1u64,
                                 false -> refresh_count
                             };
-                            let next_shared: u64 = match shared && shared_round_count < MAX_VALUES {
+                            let next_shared: u64 = match shared && shared_round_count < MAX_SETTLE_VALUES {
                                 true -> shared_round_count + 1u64,
                                 false -> shared_round_count
                             };
-                            settle_rounds_loop(
-                                ord,
+                            settle_rounds_with_scratch(
+                                header,
+                                need_starts,
+                                needs,
+                                reader_starts,
+                                readers,
+                                waiting_for,
+                                settled,
+                                ready,
+                                step_scratch,
+                                walk_scratch,
+                                round_items,
+                                out_cycle_positions,
                                 kinds,
                                 slots,
                                 specs,
                                 slot_count,
-                                rem_unsettled - rlen,
+                                rem_unsettled - round_len,
                                 round_num + 1u64,
                                 out_rounds,
                                 out_settled,
@@ -1326,8 +1415,10 @@ machine settle_rounds_loop(
     }
 }
 
-// 1:1 port of `demanded_values.rs::settle_in_demand_order`.
-public machine settle_in_demand_order(
+// Unbounded slice-backed port of `demanded_values.rs::settle_in_demand_order`.
+// Caller supplies all reach, CSR, round, and output slices; fails closed with
+// `SETTLE_ERR_CAPACITY` if any buffer is undersized.
+public machine settle_in_demand_order_with_scratch(
     rows: @[SymbolDependencyRow],
     edges: @[|order|::SymbolKey],
     only_described: @[|order|::SymbolKey],
@@ -1339,11 +1430,32 @@ public machine settle_in_demand_order(
     out_source_spans: @mutable [|order|::SliceSpan],
     out_source_buf: @mutable [|order|::SymbolKey],
     out_rounds: @mutable [RoundSummary],
-    out_settled: @mutable [u32]
+    out_settled: @mutable [u32],
+    out_cycle_positions: @mutable [u32],
+    reach_pending: @mutable [|order|::SymbolKey],
+    reach_described: @mutable [|order|::SymbolKey],
+    reach_visited: @mutable [bool],
+    holder_spans: @mutable [|order|::SliceSpan],
+    exec_spans: @mutable [|order|::SliceSpan],
+    exec_buf: @mutable [|order|::SymbolKey],
+    waits_self: @mutable [bool],
+    waiting_for: @mutable [u32],
+    need_starts: @mutable [u32],
+    needs: @mutable [u32],
+    reader_starts: @mutable [u32],
+    readers: @mutable [u32],
+    settled: @mutable [bool],
+    ready: @mutable [u32],
+    held_scratch: @mutable [|order|::HolderEntry],
+    reader_counts_scratch: @mutable [u32],
+    next_cursor_scratch: @mutable [u32],
+    step_scratch: @mutable [u64],
+    walk_scratch: @mutable [u32],
+    round_items: @mutable [u32]
 ) -> SettlementOutcome
     reaches none
 {
-    let total: u64 = total_kind_values_loop(kinds, 0u64, 0u64);
+    let total: u64 = total_kind_values_bounded(kinds, 0u64, 0u64, MAX_SETTLE_VALUES);
     match total == 0u64 {
         true ->
             SettlementOutcome {
@@ -1356,8 +1468,8 @@ public machine settle_in_demand_order(
                 cycle: empty_cycle_summary()
             },
         false ->
-            match total > MAX_VALUES || kinds.length > MAX_KINDS || total > specs.length || total > out_slots.length || total > out_source_spans.length
-                    || total > out_settled.length {
+            match total > MAX_SETTLE_VALUES || kinds.length > MAX_SETTLE_KINDS || total > specs.length || total > out_slots.length || total > out_source_spans.length
+                    || total > out_settled.length || total > holder_spans.length || total > exec_spans.length || total > waits_self.length {
                 true ->
                     SettlementOutcome {
                         status: SETTLE_ERR_CAPACITY,
@@ -1382,28 +1494,27 @@ public machine settle_in_demand_order(
                                 cycle: empty_cycle_summary()
                             },
                         false -> {
-                            mutable holder_spans: [|order|::SliceSpan; 32];
-                            mutable exec_spans: [|order|::SliceSpan; 32];
-                            mutable exec_buf: [|order|::SymbolKey; 256];
-                            mutable waits_self: [bool; 32];
-                            let built: BuildReachAllResult = build_reach_all_loop(
+                            let built: BuildReachAllResult = build_reach_all_with_scratch(
                                 rows,
                                 edges,
                                 only_described,
                                 kinds,
-                                out_slots,
+                                @out_slots[..],
                                 specs,
                                 root_syms,
                                 0u64,
                                 total,
-                                @mutable holder_spans[..],
+                                reach_pending,
+                                reach_described,
+                                reach_visited,
+                                holder_spans,
                                 out_source_spans,
                                 out_source_buf,
                                 0u64,
-                                @mutable exec_spans[..],
-                                @mutable exec_buf[..],
+                                exec_spans,
+                                exec_buf,
                                 0u64,
-                                @mutable waits_self[..]
+                                waits_self
                             );
                             match !built.ok {
                                 true ->
@@ -1417,14 +1528,24 @@ public machine settle_in_demand_order(
                                         cycle: empty_cycle_summary()
                                     },
                                 false -> {
-                                    mutable ord: |order|::DemandOrder;
-                                    let ok: bool = |order|::demand_order_build(
+                                    mutable header: |order|::DemandOrderHeader = zero_value::<|order|::DemandOrderHeader>();
+                                    let ok: bool = |order|::demand_order_build_with_scratch(
                                         @holder_spans[0u64..total],
                                         holder_syms,
                                         @exec_spans[0u64..total],
                                         @exec_buf[0u64..built.total_exec_len],
                                         @waits_self[0u64..total],
-                                        @mutable ord
+                                        @mutable header,
+                                        waiting_for,
+                                        need_starts,
+                                        needs,
+                                        reader_starts,
+                                        readers,
+                                        settled,
+                                        ready,
+                                        held_scratch,
+                                        reader_counts_scratch,
+                                        next_cursor_scratch
                                     );
                                     match !ok {
                                         true ->
@@ -1438,10 +1559,21 @@ public machine settle_in_demand_order(
                                                 cycle: empty_cycle_summary()
                                             },
                                         false ->
-                                            settle_rounds_loop(
-                                                @mutable ord,
+                                            settle_rounds_with_scratch(
+                                                @mutable header,
+                                                @need_starts[..],
+                                                @needs[..],
+                                                @reader_starts[..],
+                                                @readers[..],
+                                                waiting_for,
+                                                settled,
+                                                ready,
+                                                step_scratch,
+                                                walk_scratch,
+                                                round_items,
+                                                out_cycle_positions,
                                                 kinds,
-                                                out_slots,
+                                                @out_slots[..],
                                                 specs,
                                                 total,
                                                 total,
@@ -1459,5 +1591,95 @@ public machine settle_in_demand_order(
                     }
                 }
             }
+    }
+}
+
+// 1:1 port of `demanded_values.rs::settle_in_demand_order` (legacy fixed-32 wrapper).
+public machine settle_in_demand_order(
+    rows: @[SymbolDependencyRow],
+    edges: @[|order|::SymbolKey],
+    only_described: @[|order|::SymbolKey],
+    kinds: @[DemandedKindSpec],
+    specs: @[DemandedValueSpec],
+    holder_syms: @[|order|::SymbolKey],
+    root_syms: @[|order|::SymbolKey],
+    out_slots: @mutable [ValueSlot],
+    out_source_spans: @mutable [|order|::SliceSpan],
+    out_source_buf: @mutable [|order|::SymbolKey],
+    out_rounds: @mutable [RoundSummary],
+    out_settled: @mutable [u32]
+) -> SettlementOutcome
+    reaches none
+{
+    let total: u64 = total_kind_values_bounded(kinds, 0u64, 0u64, MAX_VALUES);
+    match total > MAX_VALUES || kinds.length > MAX_KINDS {
+        true ->
+            SettlementOutcome {
+                status: SETTLE_ERR_CAPACITY,
+                slot_count: 0u64,
+                round_count: 0u64,
+                settled_count: 0u64,
+                refresh_count: 0u64,
+                shared_round_count: 0u64,
+                cycle: empty_cycle_summary()
+            },
+        false -> {
+            mutable reach_pending: [|order|::SymbolKey; 128];
+            mutable reach_described: [|order|::SymbolKey; 128];
+            mutable reach_visited: [bool; 64];
+            mutable holder_spans: [|order|::SliceSpan; 32];
+            mutable exec_spans: [|order|::SliceSpan; 32];
+            mutable exec_buf: [|order|::SymbolKey; 256];
+            mutable waits_self: [bool; 32];
+            mutable waiting_for: [u32; 32];
+            mutable need_starts: [u32; 33];
+            mutable needs: [u32; 128];
+            mutable reader_starts: [u32; 33];
+            mutable readers: [u32; 128];
+            mutable settled: [bool; 32];
+            mutable ready: [u32; 32];
+            mutable held_scratch: [|order|::HolderEntry; 128];
+            mutable reader_counts_scratch: [u32; 32];
+            mutable next_cursor_scratch: [u32; 32];
+            mutable step_scratch: [u64; 32];
+            mutable walk_scratch: [u32; 32];
+            mutable round_items: [u32; 32];
+            mutable cycle_positions: [u32; 32];
+            settle_in_demand_order_with_scratch(
+                rows,
+                edges,
+                only_described,
+                kinds,
+                specs,
+                holder_syms,
+                root_syms,
+                out_slots,
+                out_source_spans,
+                out_source_buf,
+                out_rounds,
+                out_settled,
+                @mutable cycle_positions[..],
+                @mutable reach_pending[..],
+                @mutable reach_described[..],
+                @mutable reach_visited[..],
+                @mutable holder_spans[..],
+                @mutable exec_spans[..],
+                @mutable exec_buf[..],
+                @mutable waits_self[..],
+                @mutable waiting_for[..],
+                @mutable need_starts[..],
+                @mutable needs[..],
+                @mutable reader_starts[..],
+                @mutable readers[..],
+                @mutable settled[..],
+                @mutable ready[..],
+                @mutable held_scratch[..],
+                @mutable reader_counts_scratch[..],
+                @mutable next_cursor_scratch[..],
+                @mutable step_scratch[..],
+                @mutable walk_scratch[..],
+                @mutable round_items[..]
+            )
+        }
     }
 }
