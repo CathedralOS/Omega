@@ -494,3 +494,123 @@ public machine test_wired_planning_and_proposal_entrypoints(
     require_true(!|ep|::planning_and_proposal_is_network_source("file:///local/repo"));
     let _bufs_used: u64 = bufs.targets.length;
 }
+
+machine fill_descending_even_targets(
+    out: @mutable [u64],
+    idx: u64,
+    count: u64
+)
+    requires count <= out.length && count <= 200u64 && idx <= count
+    terminates by count - idx
+{
+    transition idx < count {
+        true -> {
+            // Descending: (count - 1 - idx) * 2 -> 94, 92, ..., 0
+            out[idx] = (count - 1u64 - idx) * 2u64;
+            fill_descending_even_targets(out, idx + 1u64, count)
+        },
+        false -> {}
+    }
+}
+
+machine fill_ascending_targets_step(
+    out: @mutable [u64],
+    idx: u64,
+    count: u64
+)
+    requires count <= out.length && count <= 200u64 && idx <= count
+    terminates by count - idx
+{
+    transition idx < count {
+        true -> {
+            // Ascending 0, 1, 2, ..., 47 (overlaps with evens 0..46 = 24 duplicates).
+            out[idx] = idx;
+            fill_ascending_targets_step(out, idx + 1u64, count)
+        },
+        false -> {}
+    }
+}
+
+public machine test_unbounded_command_targets_and_wired_entrypoints(
+    bufs: @mutable Bufs
+)
+    satisfies TransactionPlanningAndProposalTests::run
+    crashes? Trap
+{
+    // 48 requested (descending evens 94..0) union 48 accepted (ascending 0..47)
+    // exceeds MAX_COMMAND_TARGETS = 32 -> 24 overlapping evens (0..46), 24 odds (1..47), 24 high evens (48..94) = 72 unique targets.
+    mutable req: [u64; 48];
+    mutable acc: [u64; 48];
+    fill_descending_even_targets(@mutable req[..], 0u64, 48u64);
+    fill_ascending_targets_step(@mutable acc[..], 0u64, 48u64);
+
+    mutable scratch_req: [u64; 48];
+    mutable merged_out: [u64; 80];
+    let ok: |cl|::TargetResolveOutcome = |ep|::planning_and_proposal_resolve_command_targets_into(
+        @req[..],
+        @acc[..],
+        true,
+        999u64,
+        @mutable scratch_req[..],
+        @mutable merged_out[..]
+    );
+    require_true(ok.status == |cl|::TARGET_RESOLVE_OK && ok.count == 72u64);
+    require_true(merged_out[0u64] == 0u64 && merged_out[47u64] == 47u64 && merged_out[48u64] == 48u64 && merged_out[71u64] == 94u64);
+
+    // Negative twin 1: undersized scratch_req (< 48) fails closed with TARGET_RESOLVE_ERR_CAPACITY.
+    mutable short_scratch: [u64; 32];
+    let err_scratch: |cl|::TargetResolveOutcome = |ep|::planning_and_proposal_resolve_command_targets_into(
+        @req[..],
+        @acc[..],
+        true,
+        999u64,
+        @mutable short_scratch[..],
+        @mutable merged_out[..]
+    );
+    require_true(err_scratch.status == |cl|::TARGET_RESOLVE_ERR_CAPACITY && err_scratch.count == 0u64);
+
+    // Negative twin 2: undersized output (< 72) fails closed with TARGET_RESOLVE_ERR_CAPACITY.
+    mutable short_out: [u64; 40];
+    let err_out: |cl|::TargetResolveOutcome = |ep|::planning_and_proposal_resolve_command_targets_into(
+        @req[..],
+        @acc[..],
+        true,
+        999u64,
+        @mutable scratch_req[..],
+        @mutable short_out[..]
+    );
+    require_true(err_out.status == |cl|::TARGET_RESOLVE_ERR_CAPACITY && err_out.count == 0u64);
+
+    // Negative twin 3: duplicate requested target fails closed with TARGET_RESOLVE_ERR_DUPLICATE.
+    req[10u64] = req[11u64];
+    let err_dup: |cl|::TargetResolveOutcome = |ep|::planning_and_proposal_resolve_command_targets_into(
+        @req[..],
+        @acc[..],
+        true,
+        999u64,
+        @mutable scratch_req[..],
+        @mutable merged_out[..]
+    );
+    require_true(err_dup.status == |cl|::TARGET_RESOLVE_ERR_DUPLICATE && err_dup.count == 0u64);
+
+    // Exercise wired admission, completion review, and footer entrypoints.
+    let admit_in: |cl|::CommandAdmissionInput = |cl|::CommandAdmissionInput {
+        command: |cl|::CMD_UPDATE,
+        has_build_inputs: false,
+        requested_target_count: 48u64,
+        has_recovered_publication: false,
+        recovered_kind: |cl|::KIND_UPDATE,
+        has_pending_proposal: false,
+        pending_proposal_kind: |cl|::KIND_UPDATE,
+        before_build_changed: false,
+        before_lock_changed: false,
+        original_content_changed: false
+    };
+    require_true(|ep|::planning_and_proposal_admit_package_command(@admit_in) == |cl|::ADMIT_REVIEW);
+    let rev: [|cl|::CompletionReviewReceipt; 1] = [|cl|::CompletionReviewReceipt { identity_token: 7u64, target_id: 0u64 }];
+    require_true(|ep|::planning_and_proposal_validate_completion_reviews(@rev[..], @merged_out[0u64..1u64], 7u64) == |cl|::COMPLETE_REVIEWS_OK);
+    mutable footer_buf: [u8; 128];
+    let f_ok: |cl|::FooterWriteOutcome = |ep|::planning_and_proposal_format_published_footer(12u64, 72u64, @mutable footer_buf[..]);
+    require_true(f_ok.ok && f_ok.written > 0u64);
+    let _bufs_used: u64 = bufs.targets.length;
+}

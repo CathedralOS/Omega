@@ -30,6 +30,7 @@ public const ADMIT_ERR_PROJECT_SOURCE_CHANGED: u8 = 10u8;
 public const ADMIT_ERR_INVALID_COMMAND: u8 = 11u8;
 
 public const MAX_COMMAND_TARGETS: u64 = 32u64;
+public const MAX_UNBOUNDED_TARGETS: u64 = 4294967295u64;
 
 public const TARGET_RESOLVE_OK: u8 = 0u8;
 public const TARGET_RESOLVE_ERR_TOO_MANY: u8 = 1u8;
@@ -164,10 +165,10 @@ machine strictly_ascending_targets_loop(
 
 machine copy_u64_loop(
     src: @[u64],
-    dst: @mutable [u64; 32],
+    dst: @mutable [u64],
     index: u64
 )
-    requires src.length <= MAX_COMMAND_TARGETS
+    requires src.length <= dst.length
     requires index <= src.length
     terminates by src.length - index
 {
@@ -181,11 +182,11 @@ machine copy_u64_loop(
 }
 
 machine insert_sorted_step(
-    buf: @mutable [u64; 32],
+    buf: @mutable [u64],
     pos: u64,
     value: u64
 )
-    requires pos < MAX_COMMAND_TARGETS
+    requires pos < buf.length
     terminates by pos
 {
     transition pos > 0u64 {
@@ -208,11 +209,11 @@ machine insert_sorted_step(
 }
 
 machine insertion_sort_u64_loop(
-    buf: @mutable [u64; 32],
+    buf: @mutable [u64],
     count: u64,
     index: u64
 )
-    requires count <= MAX_COMMAND_TARGETS
+    requires count <= buf.length
     requires index <= count
     terminates by count - index
 {
@@ -227,11 +228,11 @@ machine insertion_sort_u64_loop(
 }
 
 machine has_duplicate_sorted_loop(
-    buf: @[u64; 32],
+    buf: @[u64],
     count: u64,
     index: u64
 ) -> bool
-    requires count <= MAX_COMMAND_TARGETS
+    requires count <= buf.length
     requires index <= count
     terminates by count - index
 {
@@ -249,7 +250,7 @@ machine has_duplicate_sorted_loop(
 }
 
 machine merge_sorted_targets_loop(
-    requested: @[u64; 32],
+    requested: @[u64],
     req_count: u64,
     req_index: u64,
     accepted: @[u64],
@@ -257,12 +258,12 @@ machine merge_sorted_targets_loop(
     output: @mutable [u64],
     out_count: u64
 ) -> TargetResolveOutcome
-    requires req_count <= MAX_COMMAND_TARGETS
-    requires accepted.length <= MAX_COMMAND_TARGETS
+    requires req_count <= requested.length && req_count <= MAX_UNBOUNDED_TARGETS
+    requires accepted.length <= MAX_UNBOUNDED_TARGETS
     requires req_index <= req_count
     requires acc_index <= accepted.length
     requires out_count <= output.length
-    terminates by req_count - req_index + (accepted.length - acc_index)
+    terminates by req_count - req_index + accepted.length - acc_index
     ensures result.count <= output.length
 {
     transition req_index < req_count && acc_index < accepted.length {
@@ -319,9 +320,62 @@ machine merge_sorted_targets_loop(
     }
 }
 
-// Mirrors `transaction.rs::targets`: validates requested target limit and uniqueness,
-// performs O(R + A) sorted union with strictly ascending `accepted`, and falls back
-// to `host_target` when empty.
+// Unbounded slice-backed version of `transaction.rs::targets`: validates uniqueness of
+// `requested` using caller-owned `scratch_req`, performs O(R + A) sorted union with
+// strictly ascending `accepted`, and falls back to `host_target` when empty.
+public machine resolve_command_targets_into(
+    requested: @[u64],
+    accepted: @[u64],
+    has_host_target: bool,
+    host_target: u64,
+    scratch_req: @mutable [u64],
+    output: @mutable [u64]
+) -> TargetResolveOutcome
+    ensures result.count <= output.length
+{
+    transition requested.length > MAX_UNBOUNDED_TARGETS || accepted.length > MAX_UNBOUNDED_TARGETS {
+        true -> TargetResolveOutcome { status: TARGET_RESOLVE_ERR_TOO_MANY, count: 0u64 },
+        false -> {
+            transition strictly_ascending_targets_loop(accepted, 0u64) {
+                false -> TargetResolveOutcome { status: TARGET_RESOLVE_ERR_UNSORTED_ACCEPTED, count: 0u64 },
+                true -> {
+                    transition requested.length > scratch_req.length {
+                        true -> TargetResolveOutcome { status: TARGET_RESOLVE_ERR_CAPACITY, count: 0u64 },
+                        false -> {
+                            copy_u64_loop(requested, scratch_req, 0u64);
+                            insertion_sort_u64_loop(scratch_req, requested.length, 0u64);
+                            transition has_duplicate_sorted_loop(@scratch_req[..], requested.length, 0u64) {
+                                true -> TargetResolveOutcome { status: TARGET_RESOLVE_ERR_DUPLICATE, count: 0u64 },
+                                false -> {
+                                    transition requested.length == 0u64 && accepted.length == 0u64 {
+                                        true -> {
+                                            transition has_host_target {
+                                                false -> TargetResolveOutcome { status: TARGET_RESOLVE_ERR_NO_HOST_PROFILE, count: 0u64 },
+                                                true -> {
+                                                    transition output.length > 0u64 {
+                                                        false -> TargetResolveOutcome { status: TARGET_RESOLVE_ERR_CAPACITY, count: 0u64 },
+                                                        true -> {
+                                                            output[0u64] = host_target;
+                                                            TargetResolveOutcome { status: TARGET_RESOLVE_OK, count: 1u64 }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        false -> merge_sorted_targets_loop(@scratch_req[..], requested.length, 0u64, accepted, 0u64, output, 0u64)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Fixed-capacity (`MAX_COMMAND_TARGETS = 32`) compatibility wrapper delegating directly
+// to unbounded `resolve_command_targets_into`.
 public machine resolve_command_targets(
     requested: @[u64],
     accepted: @[u64],
@@ -334,36 +388,8 @@ public machine resolve_command_targets(
     transition requested.length > MAX_COMMAND_TARGETS || accepted.length > MAX_COMMAND_TARGETS {
         true -> TargetResolveOutcome { status: TARGET_RESOLVE_ERR_TOO_MANY, count: 0u64 },
         false -> {
-            transition strictly_ascending_targets_loop(accepted, 0u64) {
-                false -> TargetResolveOutcome { status: TARGET_RESOLVE_ERR_UNSORTED_ACCEPTED, count: 0u64 },
-                true -> {
-                    mutable sorted_req: [u64; 32];
-                    copy_u64_loop(requested, @mutable sorted_req, 0u64);
-                    insertion_sort_u64_loop(@mutable sorted_req, requested.length, 0u64);
-                    transition has_duplicate_sorted_loop(@sorted_req, requested.length, 0u64) {
-                        true -> TargetResolveOutcome { status: TARGET_RESOLVE_ERR_DUPLICATE, count: 0u64 },
-                        false -> {
-                            transition requested.length == 0u64 && accepted.length == 0u64 {
-                                true -> {
-                                    transition has_host_target {
-                                        false -> TargetResolveOutcome { status: TARGET_RESOLVE_ERR_NO_HOST_PROFILE, count: 0u64 },
-                                        true -> {
-                                            transition output.length > 0u64 {
-                                                false -> TargetResolveOutcome { status: TARGET_RESOLVE_ERR_CAPACITY, count: 0u64 },
-                                                true -> {
-                                                    output[0u64] = host_target;
-                                                    TargetResolveOutcome { status: TARGET_RESOLVE_OK, count: 1u64 }
-                                                }
-                                            }
-                                        }
-                                    }
-                                },
-                                false -> merge_sorted_targets_loop(@sorted_req, requested.length, 0u64, accepted, 0u64, output, 0u64)
-                            }
-                        }
-                    }
-                }
-            }
+            mutable sorted_req: [u64; 32];
+            resolve_command_targets_into(requested, accepted, has_host_target, host_target, @mutable sorted_req[..], output)
         }
     }
 }
