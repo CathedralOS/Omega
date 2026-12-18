@@ -468,7 +468,8 @@ impl<'m, 'b> Analyzer<'m, 'b> {
                 }
             }
         }
-        let mut incoming_edges = vec![Vec::new(); block_count];
+        let mut incoming_edges = IncomingEdgeTable::new(block_count);
+        let mut prev_incoming_scratch: Vec<IncomingEdge> = Vec::new();
         // Allocate stable local IDs per (block_idx, op_idx) so revisiting a block
         // in the fixed-point worklist always produces the exact same LockResource ID.
         let mut next_alloc_base = vec![0usize; block_count];
@@ -606,14 +607,16 @@ impl<'m, 'b> Analyzer<'m, 'b> {
                 .as_ref()
                 .is_some_and(|routes| !routes.is_empty());
         let mut callee_prepares_workers = false;
-        let mut block_workers = vec![Vec::new(); block_count];
+        let mut block_worker_ranges: Vec<(u32, u32)> = vec![(0u32, 0u32); block_count];
+        let mut block_worker_pool: Vec<Option<PreparedWorker>> = Vec::new();
+        let mut block_workers_scratch: Vec<PreparedWorker> = Vec::new();
         let mut events: Vec<ProtocolEvent<LockResource>> = Vec::new();
 
         while let Some(b_idx) = worklist.pop() {
             let b_idx = b_idx as usize;
             block_flags[b_idx] &= !BLOCK_IN_QUEUE;
             let block = &machine.blocks[b_idx];
-            let prepared_workers = &mut block_workers[b_idx];
+            let prepared_workers = &mut block_workers_scratch;
             prepared_workers.clear();
             let mut held = block_held[b_idx].clone();
             let mut def_stores = block_stores[b_idx].clone().unwrap_or_default();
@@ -1616,9 +1619,10 @@ impl<'m, 'b> Analyzer<'m, 'b> {
                             continue;
                         };
                         let incoming = (b_idx, arm);
+                        incoming_edges.collect_in_order(successor, &mut prev_incoming_scratch);
                         let join = JoinEdge {
                             block: (machine.id, edge.target),
-                            previous: &incoming_edges[successor],
+                            previous: &prev_incoming_scratch,
                             incoming,
                             loop_header: (block_flags[successor] & BLOCK_LOOP_HEADER) != 0,
                             back_edge: visit_order[successor] <= visit_order[b_idx],
@@ -1776,9 +1780,7 @@ impl<'m, 'b> Analyzer<'m, 'b> {
                             block_flags[successor] |= BLOCK_IN_QUEUE;
                             worklist.push(successor as u32);
                         }
-                        if !incoming_edges[successor].contains(&incoming) {
-                            incoming_edges[successor].push(incoming);
-                        }
+                        incoming_edges.insert(successor, incoming);
                     }
                 }
                 Terminator::InvokeNoNormal {
@@ -2022,6 +2024,16 @@ impl<'m, 'b> Analyzer<'m, 'b> {
                     u32::try_from(block_event_pool.len()).expect("block event count fits in u32");
                 block_event_ranges[b_idx] = (start, end);
             }
+            if prepared_workers.is_empty() {
+                block_worker_ranges[b_idx] = (0u32, 0u32);
+            } else {
+                let start =
+                    u32::try_from(block_worker_pool.len()).expect("block worker count fits in u32");
+                block_worker_pool.extend(prepared_workers.drain(..).map(Some));
+                let end =
+                    u32::try_from(block_worker_pool.len()).expect("block worker count fits in u32");
+                block_worker_ranges[b_idx] = (start, end);
+            }
         }
 
         // Check if this machine constructs an owned guard whose cleanup releases formal locks.
@@ -2258,34 +2270,40 @@ impl<'m, 'b> Analyzer<'m, 'b> {
                 || unknown_call.is_some()
                 || nonformal_wait.is_some());
 
-        let prepared_workers: Vec<PreparedWorker> = if block_workers.iter().any(|w| !w.is_empty()) {
-            let must_execute_before_wait = must_execute_without_crash(
-                machine,
-                entry_idx,
-                &block_flags,
-                BLOCK_MAY_CRASH | BLOCK_MAY_BLOCK,
-                &successor_ranges,
-                &successors,
-                |idx| !block_workers[idx].is_empty(),
-            );
-            block_workers
-                .into_iter()
-                .enumerate()
-                .flat_map(|(idx, workers)| {
+        let prepared_workers: Vec<PreparedWorker> =
+            if block_worker_ranges.iter().any(|&(start, end)| start < end) {
+                let must_execute_before_wait = must_execute_without_crash(
+                    machine,
+                    entry_idx,
+                    &block_flags,
+                    BLOCK_MAY_CRASH | BLOCK_MAY_BLOCK,
+                    &successor_ranges,
+                    &successors,
+                    |idx| {
+                        let (start, end) = block_worker_ranges[idx];
+                        start < end
+                    },
+                );
+                let mut collected = Vec::new();
+                for (idx, &(start, end)) in block_worker_ranges.iter().enumerate() {
+                    if start >= end {
+                        continue;
+                    }
                     let block_guaranteed =
                         (block_flags[idx] & BLOCK_REACHABLE) != 0 && must_execute_before_wait[idx];
-                    workers.into_iter().map(move |mut worker| {
+                    for slot in &mut block_worker_pool[start as usize..end as usize] {
+                        let mut worker = slot.take().expect("each pooled worker is finalized once");
                         worker.guaranteed &= block_guaranteed;
                         if !worker.guaranteed {
                             worker.initial_stores.clear();
                         }
-                        worker
-                    })
-                })
-                .collect()
-        } else {
-            Vec::new()
-        };
+                        collected.push(worker);
+                    }
+                }
+                collected
+            } else {
+                Vec::new()
+            };
         let prepares_workers = !prepared_workers.is_empty() || callee_prepares_workers;
         super::types::sort_dedup_if_needed(&mut cycle_wait_formals);
         let formal_async_spawns: Vec<AsyncBackedField<LockSubject>> = exit_async_backed
@@ -2482,3 +2500,71 @@ mod helpers;
 mod path_write_tests;
 
 use helpers::*;
+
+/// Flat intrusive `u32` list of deduplicated `IncomingEdge`s per successor block,
+/// replacing `vec![Vec::new(); block_count]`.
+struct IncomingEdgeTable {
+    head: Vec<u32>,
+    nodes: Vec<(IncomingEdge, u32)>,
+}
+
+impl IncomingEdgeTable {
+    const NO_NODE: u32 = u32::MAX;
+
+    fn new(block_count: usize) -> Self {
+        Self {
+            head: vec![Self::NO_NODE; block_count],
+            nodes: Vec::new(),
+        }
+    }
+
+    fn insert(&mut self, successor: usize, incoming: IncomingEdge) -> bool {
+        let mut cursor = self.head[successor];
+        while cursor != Self::NO_NODE {
+            let (edge, next) = self.nodes[cursor as usize];
+            if edge == incoming {
+                return false;
+            }
+            cursor = next;
+        }
+        let next = self.head[successor];
+        self.head[successor] =
+            u32::try_from(self.nodes.len()).expect("incoming edge count fits in u32");
+        self.nodes.push((incoming, next));
+        true
+    }
+
+    fn collect_in_order(&self, successor: usize, out: &mut Vec<IncomingEdge>) {
+        out.clear();
+        let mut cursor = self.head[successor];
+        while cursor != Self::NO_NODE {
+            let (edge, next) = self.nodes[cursor as usize];
+            out.push(edge);
+            cursor = next;
+        }
+        out.reverse();
+    }
+}
+
+#[cfg(test)]
+mod incoming_edge_table_tests {
+    use super::IncomingEdgeTable;
+
+    #[test]
+    fn incoming_edge_table_dedups_and_preserves_insertion_order_per_successor() {
+        let mut table = IncomingEdgeTable::new(4);
+        assert!(table.insert(2, (0, 1)));
+        assert!(table.insert(2, (1, 0)));
+        assert!(!table.insert(2, (0, 1)));
+        assert!(table.insert(2, (3, 2)));
+        assert!(table.insert(1, (0, 0)));
+
+        let mut out = Vec::new();
+        table.collect_in_order(0, &mut out);
+        assert!(out.is_empty());
+        table.collect_in_order(1, &mut out);
+        assert_eq!(out, vec![(0, 0)]);
+        table.collect_in_order(2, &mut out);
+        assert_eq!(out, vec![(0, 1), (1, 0), (3, 2)]);
+    }
+}

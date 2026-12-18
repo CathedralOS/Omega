@@ -120,3 +120,236 @@ public machine compute_interrupt_wait_subjects(
         }
     }
 }
+
+public const NO_EDGE_NODE: u32 = 4294967295u32;
+
+public data IncomingEdge [copy] {
+    source_block: u32;
+    arm: u32;
+}
+
+public data IncomingEdgeNode [copy] {
+    edge: IncomingEdge;
+    next_node: u32;
+}
+
+public data WorkerRange [copy] {
+    start: u32;
+    end_pos: u32;
+}
+
+public data PooledWorker [copy] {
+    guaranteed: bool;
+    has_initial_stores: bool;
+}
+
+/// 1:1 Omega port of `IncomingEdgeTable::insert`: deduplicates `(source_block, arm)`
+/// along the per-successor intrusive `u32` list and returns the updated `node_count`
+/// (unchanged if already present or capacity saturated).
+public machine incoming_edge_insert_dedup(
+    heads: @mutable [u32],
+    nodes: @mutable [IncomingEdgeNode],
+    node_count: u64,
+    successor: u64,
+    edge: IncomingEdge
+) -> u64
+    requires successor < heads.length
+    requires node_count <= nodes.length
+    requires nodes.length <= 1000000u64
+    ensures result <= nodes.length
+{
+    let already: bool = contains_edge(nodes, node_count, heads[successor], edge, node_count);
+    transition already || node_count >= nodes.length {
+        true -> node_count,
+        false -> {
+            let prev_head: u32 = heads[successor];
+            nodes[node_count] = IncomingEdgeNode { edge: edge, next_node: prev_head };
+            heads[successor] = node_count as u32;
+            node_count + 1u64
+        }
+    }
+
+    machine contains_edge(
+        nodes: @[IncomingEdgeNode],
+        node_count: u64,
+        cursor: u32,
+        target: IncomingEdge,
+        steps: u64
+    ) -> bool
+        requires node_count <= nodes.length
+        terminates by steps
+    {
+        transition cursor == NO_EDGE_NODE || steps == 0u64 {
+            true -> false,
+            false -> {
+                let idx: u64 = cursor as u64;
+                transition idx < node_count {
+                    false -> false,
+                    true -> {
+                        let node: IncomingEdgeNode = nodes[idx];
+                        match node.edge.source_block == target.source_block && node.edge.arm == target.arm {
+                            true -> true,
+                            false -> contains_edge(nodes, node_count, node.next_node, target, steps - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// 1:1 Omega port of `IncomingEdgeTable::collect_in_order`: gathers all incoming edges
+/// for `successor` in original insertion order (walking head -> tail and reversing).
+public machine incoming_edge_collect_in_order(
+    heads: @[u32],
+    nodes: @[IncomingEdgeNode],
+    node_count: u64,
+    successor: u64,
+    out_edges: @mutable [IncomingEdge]
+) -> u64
+    requires successor < heads.length
+    requires node_count <= nodes.length
+    ensures result <= out_edges.length
+{
+    let count: u64 = gather(nodes, node_count, heads[successor], out_edges, 0u64, node_count);
+    reverse_prefix(out_edges, count, 0u64);
+    count
+
+    machine gather(
+        nodes: @[IncomingEdgeNode],
+        node_count: u64,
+        cursor: u32,
+        out_edges: @mutable [IncomingEdge],
+        len: u64,
+        steps: u64
+    ) -> u64
+        requires node_count <= nodes.length && len <= out_edges.length
+        ensures result <= out_edges.length
+        terminates by steps
+    {
+        transition cursor == NO_EDGE_NODE || steps == 0u64 {
+            true -> len,
+            false -> {
+                let idx: u64 = cursor as u64;
+                transition idx < node_count && len < out_edges.length {
+                    false -> len,
+                    true -> {
+                        let node: IncomingEdgeNode = nodes[idx];
+                        out_edges[len] = node.edge;
+                        gather(nodes, node_count, node.next_node, out_edges, len + 1u64, steps - 1u64)
+                    }
+                }
+            }
+        }
+    }
+
+    machine reverse_prefix(
+        buf: @mutable [IncomingEdge],
+        len: u64,
+        left: u64
+    )
+        requires len <= buf.length && left <= len
+        terminates by len - left
+    {
+        transition left >= len {
+            true -> {},
+            false -> {
+                let right: u64 = len - 1u64 - left;
+                transition left < right {
+                    false -> {},
+                    true -> {
+                        let tmp: IncomingEdge = buf[left];
+                        buf[left] = buf[right];
+                        buf[right] = tmp;
+                        reverse_prefix(buf, len, left + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// 1:1 Omega port of pooled `block_worker_ranges` + `block_worker_pool` finalization
+/// in `lock_order/analyzer.rs`: updates each active block's pooled workers using
+/// `block_reachable[b] && must_execute_before_wait[b]`, clearing `has_initial_stores`
+/// when a worker is no longer guaranteed, and returns the finalized worker count.
+public machine finalize_pooled_workers(
+    block_count: u64,
+    ranges: @[WorkerRange],
+    block_reachable: @[bool],
+    must_execute_before_wait: @[bool],
+    pool: @[PooledWorker],
+    out_workers: @mutable [PooledWorker]
+) -> u64
+    requires block_count <= ranges.length
+    requires block_count <= block_reachable.length
+    requires block_count <= must_execute_before_wait.length
+    ensures result <= out_workers.length
+{
+    walk_blocks(block_count, ranges, block_reachable, must_execute_before_wait, pool, out_workers, 0u64, 0u64)
+
+    machine finalize_span(
+        pool: @[PooledWorker],
+        block_guaranteed: bool,
+        cursor: u64,
+        end_cursor: u64,
+        out_workers: @mutable [PooledWorker],
+        written: u64
+    ) -> u64
+        requires cursor <= end_cursor && end_cursor <= pool.length
+        requires written <= out_workers.length
+        ensures result <= out_workers.length
+        terminates by end_cursor - cursor
+    {
+        transition cursor < end_cursor {
+            false -> written,
+            true -> {
+                transition written < out_workers.length {
+                    false -> written,
+                    true -> {
+                        let w: PooledWorker = pool[cursor];
+                        let next_guaranteed: bool = w.guaranteed && block_guaranteed;
+                        let next_stores: bool = w.has_initial_stores && next_guaranteed;
+                        out_workers[written] = PooledWorker { guaranteed: next_guaranteed, has_initial_stores: next_stores };
+                        finalize_span(pool, block_guaranteed, cursor + 1u64, end_cursor, out_workers, written + 1u64)
+                    }
+                }
+            }
+        }
+    }
+
+    machine walk_blocks(
+        block_count: u64,
+        ranges: @[WorkerRange],
+        block_reachable: @[bool],
+        must_execute_before_wait: @[bool],
+        pool: @[PooledWorker],
+        out_workers: @mutable [PooledWorker],
+        blk: u64,
+        written: u64
+    ) -> u64
+        requires block_count <= ranges.length
+        requires block_count <= block_reachable.length
+        requires block_count <= must_execute_before_wait.length
+        requires blk <= block_count && written <= out_workers.length
+        ensures result <= out_workers.length
+        terminates by block_count - blk
+    {
+        transition blk < block_count {
+            false -> written,
+            true -> {
+                let r: WorkerRange = ranges[blk];
+                let s: u64 = r.start as u64;
+                let e: u64 = r.end_pos as u64;
+                let next_written: u64 = match s < e && e <= pool.length {
+                    true -> {
+                        let bg: bool = block_reachable[blk] && must_execute_before_wait[blk];
+                        finalize_span(pool, bg, s, e, out_workers, written)
+                    },
+                    false -> written
+                };
+                walk_blocks(block_count, ranges, block_reachable, must_execute_before_wait, pool, out_workers, blk + 1u64, next_written)
+            }
+        }
+    }
+}

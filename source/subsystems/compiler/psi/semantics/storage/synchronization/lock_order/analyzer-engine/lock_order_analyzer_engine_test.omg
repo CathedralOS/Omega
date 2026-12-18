@@ -83,3 +83,54 @@ public machine test_interrupt_wait_subject_eligibility()
     let non_int: |loae|::InterruptWaitSummary = |loae|::compute_interrupt_wait_subjects(true, true, true, true, own_ok, false, callee_ok);
     assert_true(!non_int.admitted);
 }
+
+public machine test_intrusive_incoming_edges_and_pooled_worker_finalization()
+    satisfies LockOrderAnalyzerEngineTests::run
+    crashes? Trap
+{
+    // 1. Flat intrusive-u32 incoming-edge deduplication and order preservation.
+    mutable heads: [u32; 4] = [
+        |loae|::NO_EDGE_NODE,
+        |loae|::NO_EDGE_NODE,
+        |loae|::NO_EDGE_NODE,
+        |loae|::NO_EDGE_NODE
+    ];
+    mutable nodes: [|loae|::IncomingEdgeNode; 8];
+    let c1: u64 = |loae|::incoming_edge_insert_dedup(@mutable heads[..], @mutable nodes[..], 0u64, 2u64, |loae|::IncomingEdge { source_block: 0u32, arm: 1u32 });
+    let c2: u64 = |loae|::incoming_edge_insert_dedup(@mutable heads[..], @mutable nodes[..], c1, 2u64, |loae|::IncomingEdge { source_block: 1u32, arm: 0u32 });
+    // Duplicate (0, 1) on successor 2 must not grow node_count.
+    let c3: u64 = |loae|::incoming_edge_insert_dedup(@mutable heads[..], @mutable nodes[..], c2, 2u64, |loae|::IncomingEdge { source_block: 0u32, arm: 1u32 });
+    let c4: u64 = |loae|::incoming_edge_insert_dedup(@mutable heads[..], @mutable nodes[..], c3, 2u64, |loae|::IncomingEdge { source_block: 3u32, arm: 2u32 });
+    let c5: u64 = |loae|::incoming_edge_insert_dedup(@mutable heads[..], @mutable nodes[..], c4, 1u64, |loae|::IncomingEdge { source_block: 0u32, arm: 0u32 });
+    assert_true(c1 == 1u64 && c2 == 2u64 && c3 == 2u64 && c4 == 3u64 && c5 == 4u64);
+
+    mutable out: [|loae|::IncomingEdge; 8];
+    assert_true(|loae|::incoming_edge_collect_in_order(@heads[..], @nodes[..], c5, 0u64, @mutable out[..]) == 0u64);
+    assert_true(|loae|::incoming_edge_collect_in_order(@heads[..], @nodes[..], c5, 1u64, @mutable out[..]) == 1u64);
+    assert_true(out[0u64].source_block == 0u32 && out[0u64].arm == 0u32);
+    assert_true(|loae|::incoming_edge_collect_in_order(@heads[..], @nodes[..], c5, 2u64, @mutable out[..]) == 3u64);
+    assert_true(out[0u64].source_block == 0u32 && out[0u64].arm == 1u32);
+    assert_true(out[1u64].source_block == 1u32 && out[1u64].arm == 0u32);
+    assert_true(out[2u64].source_block == 3u32 && out[2u64].arm == 2u32);
+
+    // 2. Pooled block_worker_ranges finalization:
+    // Block 0: empty (0..0)
+    // Block 1: reachable + must_execute -> worker keeps guaranteed & initial stores.
+    // Block 2: reachable + !must_execute -> worker drops guaranteed & clears initial stores.
+    let ranges: [|loae|::WorkerRange; 3] = [
+        |loae|::WorkerRange { start: 0u32, end_pos: 0u32 },
+        |loae|::WorkerRange { start: 0u32, end_pos: 1u32 },
+        |loae|::WorkerRange { start: 1u32, end_pos: 2u32 }
+    ];
+    let reachable: [bool; 3] = [true, true, true];
+    let must_exec: [bool; 3] = [true, true, false];
+    let pool: [|loae|::PooledWorker; 2] = [
+        |loae|::PooledWorker { guaranteed: true, has_initial_stores: true },
+        |loae|::PooledWorker { guaranteed: true, has_initial_stores: true }
+    ];
+    mutable finalized: [|loae|::PooledWorker; 4];
+    let count: u64 = |loae|::finalize_pooled_workers(3u64, @ranges[..], @reachable[..], @must_exec[..], @pool[..], @mutable finalized[..]);
+    assert_true(count == 2u64);
+    assert_true(finalized[0u64].guaranteed && finalized[0u64].has_initial_stores);
+    assert_true(!finalized[1u64].guaranteed && !finalized[1u64].has_initial_stores);
+}
