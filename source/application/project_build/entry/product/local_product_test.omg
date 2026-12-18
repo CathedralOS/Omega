@@ -138,10 +138,11 @@ public machine test_local_provider_ticket_survives_entry_binding_without_package
         tests_disabled: true
     };
     |fixture|::check(|local|::accepts(result, @storage.session, "demo", @storage.companion, |targets|::PROFILE_LINUX_X64, @mutable policy, @mutable selected));
-    |fixture|::check(selected.count == 1 && policy.selections.count == 1 && policy.target == |catalog|::TARGET_LINUX_X86_64);
-    |fixture|::check(|symbols|::name_equals(@policy.selections.names, policy.selections.rows[0].request.provider.name, "|app|::Actual"));
+    |fixture|::check(selected.count == 1 && policy.requests.count == 1 && policy.target == |catalog|::TARGET_LINUX_X86_64);
+    |fixture|::check(|providers|::applies(policy.requests.rows[0], policy.target));
+    |fixture|::check(|symbols|::name_equals(@policy.requests.names, policy.requests.rows[0].request.provider.name, "|app|::Actual"));
     |fixture|::check(|local|::accepts(result, @storage.session, "demo", @storage.companion, |targets|::PROFILE_MACOS_X64, @mutable policy, @mutable selected));
-    |fixture|::check(selected.count == 1 && policy.selections.count == 0);
+    |fixture|::check(selected.count == 1 && policy.requests.count == 1 && !|providers|::applies(policy.requests.rows[0], policy.target));
     storage.session.providers.rows[0].request.provider.written.end = 72;
     |fixture|::check(!|local|::accepts(result, @storage.session, "demo", @storage.companion, |targets|::PROFILE_MACOS_X64, @mutable policy, @mutable selected));
     |fixture|::check(selected.count == 0 && policy.target == |catalog|::TARGET_NONE);

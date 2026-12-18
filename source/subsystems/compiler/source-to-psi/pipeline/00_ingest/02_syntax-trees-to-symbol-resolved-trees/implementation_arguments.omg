@@ -25,7 +25,7 @@ public machine head(
             let id: u32 = |lookup|::identifier_name(source, @tables.type_references.generated_names, leaf, true, resolved);
             transition {
                 id == 0 -> empty,
-                name.qualifier.kind == |ids|::IDENT_KIND_MISSING -> |symbols|::ImplementationHead { name: id, .. },
+                name.qualifier.kind == |ids|::IDENT_KIND_MISSING -> |symbols|::ImplementationHead { name: id, source_id: leaf.source_span.source_id, .. },
                 name.qualifier.source_span.source_id != leaf.source_span.source_id -> empty,
                 _ -> {
                     let qualifier: u32 = |lookup|::identifier_name(source, @tables.type_references.generated_names, name.qualifier, true, resolved);

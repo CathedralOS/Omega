@@ -357,7 +357,7 @@ public machine accepts(
 ) -> bool {
     policy.target = |catalog|::TARGET_NONE;
     policy.original = |tickets|::Receiver { .. };
-    |providers|::clear(@mutable policy.selections);
+    |providers|::clear(@mutable policy.requests);
     selected.count = 0;
     selected.names.byte_len = 0;
     selected.names.count = 0;

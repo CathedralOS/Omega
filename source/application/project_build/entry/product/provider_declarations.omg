@@ -1,0 +1,186 @@
+// compile_product/providers/provider_declarations/record.rs. Resolve each
+// path inside the Product page selected by the Build import. The two name
+// pools and the two symbol tables have independent numbering.
+use product/product_imports.omg as imports;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+
+use {source_admission}/custody.omg;
+use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
+use {build_inputs_build_execution_inputs}/build_imports.omg as authored;
+use {stage01_data_and_domain_declarations}/imports.omg as syntax;
+use {syntax_trees_text}/names/identifiers.omg as ids;
+use {syntax_trees_text}/storage/relocation.omg as rel;
+
+public data Page [copy] {
+    case Refused;
+    case Selected(index: u64, alias: |rel|::SyntaxSpan);
+}
+
+// The Build import and the Product entry can have different aliases for
+// the same file. Rejoin by package and logical filename, never by alias
+// alone. Only the already captured Product inventory is eligible.
+public machine select(
+    build_pool: @[u8],
+    build: @|custody|::SourceFile,
+    items: @[|syntax|::UseItem],
+    members: @[|ids|::Identifier],
+    request: |types|::ProductOperands,
+    names: @|symbols|::NamePool,
+    product_pool: @[u8],
+    files: @[|custody|::SourceFile]
+) -> Page {
+    let start: u64 = build.source.start;
+    let size: u64 = build.source.len;
+    transition {
+        files.length == 0 || start > build_pool.length || size > build_pool.length - start -> Page::Refused,
+        request.source_span.source_id != build.source_id.index -> Page::Refused,
+        _ -> {
+            let source: @[u8] = @build_pool[start..start + size];
+            let path: @[u8] = |imports|::spelling(source, request.subject, names);
+            mutable selected: |authored|::EntryImports;
+            |authored|::reset(@mutable selected);
+            let result: |imports|::Selection = |imports|::select_operand(source, build.source_id.index, 1, items, members, path, @mutable selected);
+            transition result {
+                |imports|::Selection::Local { ordinal } -> {
+                    transition {
+                        ordinal >= items.length -> Page::Refused,
+                        _ -> {
+                            let index: u64 = locate(build_pool, build, items, result, @selected, product_pool, files, 0, files.length);
+                            transition index < files.length {
+                                true -> Page::Selected { index: index, alias: items[ordinal].alias.source_span.span },
+                                false -> Page::Refused
+                            }
+                        }
+                    }
+                },
+                _ -> Page::Refused
+            }
+        }
+    }
+}
+
+machine locate(
+    build_pool: @[u8],
+    build: @|custody|::SourceFile,
+    items: @[|syntax|::UseItem],
+    result: |imports|::Selection,
+    selected: @|authored|::EntryImports,
+    product_pool: @[u8],
+    files: @[|custody|::SourceFile],
+    index: u64,
+    found: u64
+) -> u64
+    requires index <= files.length
+    terminates by files.length - index
+{
+    transition {
+        index == files.length -> found,
+        _ -> {
+            let page: @|custody|::SourceFile = @files[index];
+            let local: bool = files[0].has_package_identity == page.has_package_identity && (!page.has_package_identity || |provenance|::package_key_eq(
+                files[0].package_identity,
+                page.package_identity
+            ));
+            let matches: bool = local && |imports|::local_alias_pools(build_pool, product_pool, build, page, items, result, selected).length != 0;
+            transition {
+                matches && (found != files.length || page.source_id.index != index) -> files.length,
+                _ ->
+                    locate(
+                        build_pool,
+                        build,
+                        items,
+                        result,
+                        selected,
+                        product_pool,
+                        files,
+                        index + 1,
+                        match matches {
+                            true -> index,
+                            false -> found
+                        }
+                    )
+            }
+        }
+    }
+}
+
+public data Resolution [copy] {
+    case InvalidSubject;
+    case InvalidProvider;
+    case Mismatch;
+    case Selected(subject: u32, provider: u32);
+}
+
+machine operand(
+    build: @[u8],
+    alias: @[u8],
+    name: |types|::ProductOperand,
+    names: @|symbols|::NamePool,
+    product: @|symbols|::ResolvedSyntaxSideTable,
+    scope: u32,
+    roots: @[u32],
+    kind: u8
+) -> u32 {
+    let path: @[u8] = |imports|::spelling(build, name, names);
+    let member: @[u8] = |imports|::member(path, alias);
+    let id: u32 = |symbols|::lookup_name_id(@product.names, member);
+    let symbol: u32 = |symbols|::find_child_by_name_and_kind(product, scope, id, kind);
+    let slot: u64 = (symbol as u64) -| 1;
+    transition {
+        member.length == 0 || id == 0 || symbol <= |symbols|::ROOT_SYMBOL || symbol > product.symbol_count || slot >= |symbols|::MAX_SYMBOLS -> 0,
+        product.symbol_parent[slot] != scope || product.symbol_name[slot] != id || product.symbol_kind[slot] != kind -> 0,
+        product.type_parameters[slot].count != 0 -> 0,
+        _ -> {
+            let index: u64 = product.symbol_decl_index[slot] as u64;
+            match index < roots.length && roots[index] == symbol {
+                true -> symbol,
+                false -> 0
+            }
+        }
+    }
+}
+
+// The local application route admits a closed boundary trait and a named
+// implementation from the same captured file. Applied operands and foreign
+// pages require their own checked application identities.
+public machine resolve(
+    build: @[u8],
+    source_id: u64,
+    alias: @[u8],
+    request: |types|::ProductOperands,
+    names: @|symbols|::NamePool,
+    product: @|symbols|::ResolvedSyntaxSideTable,
+    page: u64,
+    scope: u32,
+    roots: @[u32]
+) -> Resolution {
+    let module_slot: u64 = (scope as u64) -| 1;
+    transition {
+        !|symbols|::is_ok(product) || !product.has_file_selection || scope == 0 || scope > product.symbol_count || module_slot >= |symbols|::MAX_SYMBOLS ->
+            Resolution::InvalidSubject,
+        (scope != |symbols|::ROOT_SYMBOL && product.symbol_kind[module_slot] != |symbols|::KIND_MODULE) || product.module_in_build_scope[module_slot] ->
+            Resolution::InvalidSubject,
+        request.source_span.source_id != source_id || request.source_span.span.start >= request.source_span.span.end || request.source_span.span.end >= request.subject.written.start ->
+            Resolution::InvalidSubject,
+        request.subject.written.end >= request.provider.written.start -> Resolution::InvalidProvider,
+        _ -> {
+            let subject: u32 = operand(build, alias, request.subject, names, product, scope, roots, |symbols|::KIND_TRAIT);
+            let provider: u32 = operand(build, alias, request.provider, names, product, scope, roots, |symbols|::KIND_CONFORMANCE);
+            let outer: u64 = (subject as u64) -| 1;
+            let slot: u64 = (provider as u64) -| 1;
+            transition {
+                subject == 0 || outer >= product.symbol_is_boundary_trait.length || !product.symbol_is_boundary_trait[outer] -> Resolution::InvalidSubject,
+                provider == 0 || slot >= product.implementation_heads.length -> Resolution::InvalidProvider,
+                _ -> {
+                    let head: |symbols|::ImplementationHead = product.implementation_heads[slot];
+                    transition {
+                        head.source_id != page || head.qualifier != 0 || head.name == 0 -> Resolution::InvalidProvider,
+                        |symbols|::lookup_lexical(product, provider, head.name, |symbols|::NS_TYPE) != subject -> Resolution::Mismatch,
+                        _ -> Resolution::Selected { subject: subject, provider: provider }
+                    }
+                }
+            }
+        }
+    }
+}
