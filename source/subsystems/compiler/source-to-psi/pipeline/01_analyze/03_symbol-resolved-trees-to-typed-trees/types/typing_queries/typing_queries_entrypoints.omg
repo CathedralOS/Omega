@@ -23,3 +23,39 @@ public machine typing_queries_classify_expression_result_route(
 ) -> u32 {
     |rt|::classify_expression_result_route(flags)
 }
+
+public machine typing_queries_select_unique_field_in_slice(
+    fields: @[|psf|::ProjectionFieldRow],
+    range_start: u64,
+    remaining_count: u64,
+    target_name_hash: u64,
+    expected_symbol: u32
+) -> u32 {
+    |psf|::select_unique_field_in_slice(fields, range_start, remaining_count, target_name_hash, expected_symbol)
+}
+
+public machine typing_queries_infer_declared_type_arguments_with_scratch(
+    nodes: @[|rt|::InferTypeNode],
+    child_args: @[u32],
+    param_symbols: @[u32],
+    formal_root: u32,
+    concrete_root: u32,
+    substitutions: @mutable [u32],
+    work_stack: @mutable [|rt|::TypePairWork],
+    seen_formal: @mutable [u32],
+    seen_concrete: @mutable [u32]
+) -> bool
+    requires param_symbols.length == substitutions.length
+{
+    |rt|::infer_declared_type_arguments_with_scratch(
+        nodes,
+        child_args,
+        param_symbols,
+        formal_root,
+        concrete_root,
+        substitutions,
+        work_stack,
+        seen_formal,
+        seen_concrete
+    )
+}
