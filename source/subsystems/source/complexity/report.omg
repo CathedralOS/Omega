@@ -282,131 +282,470 @@ machine find_local_block_slot(
     }
 }
 
-machine bit_for_block_slot(
+const TARJAN_FLAG_ON_STACK: u8 = 1u8;
+const TARJAN_FLAG_SELF_LOOP: u8 = 2u8;
+const TARJAN_FLAG_IN_CYCLE: u8 = 4u8;
+const TARJAN_CLEAR_ON_STACK_MASK: u8 = 254u8;
+const TARJAN_MAX_BLOCKS: u64 = 1048576u64;
+const TARJAN_MAX_EDGES: u64 = 4194304u64;
+
+data TarjanPopOutcome [copy] {
+    new_tarjan_top: u64;
+    scc_size: u64;
+    has_self_loop: bool;
+}
+
+machine zero_tarjan_scratch_loop(
+    disc_index_scratch: @mutable [u64],
+    lowlink_scratch: @mutable [u64],
+    flags_scratch: @mutable [u8],
+    blocks_count: u64,
     slot_index: u64
-) -> u16
-    requires slot_index < MAX_CYCLE_BLOCKS
-{
-    (1u64 << slot_index) as u16
-}
-
-machine seed_block_edges_mask(
-    blocks: @[|paths|::PathBlock],
-    blocks_start: u64,
-    blocks_count: u64,
-    edges: @[|paths|::PathEdge],
-    edge_cursor: u64,
-    edge_end: u64,
-    mask: u16
-) -> u16
-    requires blocks_start <=
-    blocks.length
-    requires blocks_count <=
-    blocks.length - blocks_start
-    requires blocks_count <= MAX_CYCLE_BLOCKS
-    requires edge_cursor <= edge_end
-    requires edge_end <= edges.length
-    terminates by edge_end - edge_cursor
-{
-    transition edge_cursor == edge_end {
-        true -> mask,
-        false -> {
-            let target_slot: u64 = find_local_block_slot(blocks, blocks_start, blocks_count, edges[edge_cursor].target_block_id, 0u64);
-            let updated_mask: u16 = match target_slot < blocks_count {
-                true -> mask | bit_for_block_slot(target_slot),
-                false -> mask
-            };
-            seed_block_edges_mask(blocks, blocks_start, blocks_count, edges, edge_cursor + 1u64, edge_end, updated_mask)
-        }
-    }
-}
-
-machine seed_adjacency_loop(
-    blocks: @[|paths|::PathBlock],
-    blocks_start: u64,
-    blocks_count: u64,
-    edges: @[|paths|::PathEdge],
-    slot_index: u64,
-    reach: @mutable [u16; 16]
 )
-    requires blocks_start <=
-    blocks.length
-    requires blocks_count <=
-    blocks.length - blocks_start
-    requires blocks_count <= MAX_CYCLE_BLOCKS
+    requires blocks_count <= disc_index_scratch.length
+    requires blocks_count <= lowlink_scratch.length
+    requires blocks_count <= flags_scratch.length
     requires slot_index <= blocks_count
     terminates by blocks_count - slot_index
 {
     transition slot_index == blocks_count {
         true -> {},
         false -> {
-            let block: |paths|::PathBlock = blocks[blocks_start + slot_index];
-            let edge_end: u64 = block.edges_start +| block.edges_count;
-            let row_mask: u16 = match block.edges_start <= edge_end && edge_end <= edges.length && edge_end - block.edges_start == block.edges_count {
-                true -> seed_block_edges_mask(blocks, blocks_start, blocks_count, edges, block.edges_start, edge_end, 0u16),
-                false -> 0u16
-            };
-            reach[slot_index] = row_mask;
-            seed_adjacency_loop(blocks, blocks_start, blocks_count, edges, slot_index + 1u64, reach)
+            disc_index_scratch[slot_index] = 0u64;
+            lowlink_scratch[slot_index] = 0u64;
+            flags_scratch[slot_index] = 0u8;
+            zero_tarjan_scratch_loop(disc_index_scratch, lowlink_scratch, flags_scratch, blocks_count, slot_index + 1u64)
         }
     }
 }
 
-machine warshall_inner_loop(
-    blocks_count: u64,
-    pivot_index: u64,
-    pivot_bit: u16,
-    pivot_row: u16,
-    row_index: u64,
-    reach: @mutable [u16; 16]
-)
-    requires blocks_count <= MAX_CYCLE_BLOCKS
-    requires pivot_index < blocks_count
-    requires row_index <= blocks_count
-    terminates by blocks_count - row_index
-{
-    transition row_index == blocks_count {
-        true -> {},
-        false -> {
-            match (reach[row_index] & pivot_bit) != 0u16 {
-                true -> {
-                    reach[row_index] = reach[row_index] | pivot_row;
-                },
-                false -> {}
-            };
-            warshall_inner_loop(blocks_count, pivot_index, pivot_bit, pivot_row, row_index + 1u64, reach)
-        }
-    }
-}
-
-machine warshall_outer_loop(
-    blocks_count: u64,
-    pivot_index: u64,
-    reach: @mutable [u16; 16]
-)
-    requires blocks_count <= MAX_CYCLE_BLOCKS
-    requires pivot_index <= blocks_count
-    terminates by blocks_count - pivot_index
-{
-    transition pivot_index == blocks_count {
-        true -> {},
-        false -> {
-            let pivot_bit: u16 = bit_for_block_slot(pivot_index);
-            let pivot_row: u16 = reach[pivot_index];
-            warshall_inner_loop(blocks_count, pivot_index, pivot_bit, pivot_row, 0u64, reach);
-            warshall_outer_loop(blocks_count, pivot_index + 1u64, reach)
-        }
-    }
-}
-
-machine collect_single_cycle_loop(
+machine sum_valid_machine_edges_loop(
     blocks: @[|paths|::PathBlock],
     blocks_start: u64,
     blocks_count: u64,
-    reach: @[u16; 16],
+    edges_length: u64,
     slot_index: u64,
-    has_representative: bool,
-    representative_slot: u64,
+    accumulated_edges: u64
+) -> u64
+    requires blocks_start <=
+    blocks.length
+    requires blocks_count <=
+    blocks.length - blocks_start
+    requires slot_index <= blocks_count
+    terminates by blocks_count - slot_index
+{
+    transition slot_index == blocks_count {
+        true -> accumulated_edges,
+        false -> {
+            let block: |paths|::PathBlock = blocks[blocks_start + slot_index];
+            let valid_edges: u64 = match block.edges_start <= edges_length && block.edges_count <= edges_length - block.edges_start {
+                true -> block.edges_count,
+                false -> 0u64
+            };
+            sum_valid_machine_edges_loop(blocks, blocks_start, blocks_count, edges_length, slot_index + 1u64, accumulated_edges +| valid_edges)
+        }
+    }
+}
+
+machine pop_tarjan_scc_loop(
+    tarjan_stack: @[u64],
+    flags_scratch: @mutable [u8],
+    root_node: u64,
+    tarjan_top: u64,
+    scc_size: u64,
+    has_self_loop: bool
+) -> TarjanPopOutcome
+    requires tarjan_top <= tarjan_stack.length
+    terminates by tarjan_top
+{
+    transition tarjan_top == 0u64 {
+        true -> TarjanPopOutcome {
+                new_tarjan_top: 0u64,
+                scc_size: scc_size,
+                has_self_loop: has_self_loop
+            },
+        false -> {
+            let next_top: u64 = tarjan_top - 1u64;
+            let member: u64 = tarjan_stack[next_top];
+            let member_has_self_loop: bool = match member < flags_scratch.length {
+                true -> {
+                    let old_flags: u8 = flags_scratch[member];
+                    flags_scratch[member] = old_flags & TARJAN_CLEAR_ON_STACK_MASK;
+                    (old_flags & TARJAN_FLAG_SELF_LOOP) != 0u8
+                },
+                false -> false
+            };
+            let next_size: u64 = scc_size +| 1u64;
+            let next_self_loop: bool = has_self_loop || member_has_self_loop;
+            transition member == root_node {
+                true -> TarjanPopOutcome {
+                        new_tarjan_top: next_top,
+                        scc_size: next_size,
+                        has_self_loop: next_self_loop
+                    },
+                false -> pop_tarjan_scc_loop(tarjan_stack, flags_scratch, root_node, next_top, next_size, next_self_loop)
+            }
+        }
+    }
+}
+
+machine mark_tarjan_cycle_members_loop(
+    tarjan_stack: @[u64],
+    flags_scratch: @mutable [u8],
+    stack_cursor: u64,
+    stack_end: u64
+)
+    requires stack_cursor <= stack_end
+    requires stack_end <= tarjan_stack.length
+    terminates by stack_end - stack_cursor
+{
+    transition stack_cursor == stack_end {
+        true -> {},
+        false -> {
+            let member: u64 = tarjan_stack[stack_cursor];
+            match member < flags_scratch.length {
+                true -> {
+                    flags_scratch[member] = flags_scratch[member] | TARJAN_FLAG_IN_CYCLE;
+                },
+                false -> {}
+            };
+            mark_tarjan_cycle_members_loop(tarjan_stack, flags_scratch, stack_cursor + 1u64, stack_end)
+        }
+    }
+}
+
+// Iterative O(V + E) Tarjan SCC traversal detecting whether the machine has 0, 1, or >1 distinct control cycles.
+machine tarjan_cycle_dfs_loop(
+    blocks: @[|paths|::PathBlock],
+    blocks_start: u64,
+    blocks_count: u64,
+    edges: @[|paths|::PathEdge],
+    disc_index_scratch: @mutable [u64],
+    lowlink_scratch: @mutable [u64],
+    flags_scratch: @mutable [u8],
+    tarjan_stack_scratch: @mutable [u64],
+    dfs_node_scratch: @mutable [u64],
+    dfs_edge_cursor_scratch: @mutable [u64],
+    root_slot: u64,
+    dfs_top: u64,
+    tarjan_top: u64,
+    next_disc_id: u64,
+    found_cycle_scc: bool,
+    remaining_steps: u64
+) -> u8
+    requires blocks_start <=
+    blocks.length
+    requires blocks_count <=
+    blocks.length - blocks_start
+    requires blocks_count <= disc_index_scratch.length
+    requires blocks_count <= lowlink_scratch.length
+    requires blocks_count <= flags_scratch.length
+    requires blocks_count <= tarjan_stack_scratch.length
+    requires blocks_count <= dfs_node_scratch.length
+    requires blocks_count <= dfs_edge_cursor_scratch.length
+    requires root_slot <= blocks_count
+    requires dfs_top <= blocks_count
+    requires tarjan_top <= blocks_count
+    terminates by remaining_steps
+{
+    transition dfs_top == 0u64 && root_slot == blocks_count {
+        true -> CYCLE_OK,
+        false -> {
+            transition remaining_steps == 0u64 {
+                true -> CYCLE_CAPACITY,
+                false -> {
+                    transition dfs_top == 0u64 {
+                        true -> {
+                            transition disc_index_scratch[root_slot] != 0u64 {
+                                true ->
+                                    tarjan_cycle_dfs_loop(
+                                        blocks,
+                                        blocks_start,
+                                        blocks_count,
+                                        edges,
+                                        disc_index_scratch,
+                                        lowlink_scratch,
+                                        flags_scratch,
+                                        tarjan_stack_scratch,
+                                        dfs_node_scratch,
+                                        dfs_edge_cursor_scratch,
+                                        root_slot + 1u64,
+                                        0u64,
+                                        tarjan_top,
+                                        next_disc_id,
+                                        found_cycle_scc,
+                                        remaining_steps - 1u64
+                                    ),
+                                false -> {
+                                    transition tarjan_top >= blocks_count {
+                                        true -> CYCLE_CAPACITY,
+                                        false -> {
+                                            let assigned_disc: u64 = next_disc_id +| 1u64;
+                                            disc_index_scratch[root_slot] = assigned_disc;
+                                            lowlink_scratch[root_slot] = assigned_disc;
+                                            flags_scratch[root_slot] = flags_scratch[root_slot] | TARJAN_FLAG_ON_STACK;
+                                            tarjan_stack_scratch[tarjan_top] = root_slot;
+                                            dfs_node_scratch[0u64] = root_slot;
+                                            dfs_edge_cursor_scratch[0u64] = 0u64;
+                                            tarjan_cycle_dfs_loop(
+                                                blocks,
+                                                blocks_start,
+                                                blocks_count,
+                                                edges,
+                                                disc_index_scratch,
+                                                lowlink_scratch,
+                                                flags_scratch,
+                                                tarjan_stack_scratch,
+                                                dfs_node_scratch,
+                                                dfs_edge_cursor_scratch,
+                                                root_slot + 1u64,
+                                                1u64,
+                                                tarjan_top + 1u64,
+                                                assigned_disc,
+                                                found_cycle_scc,
+                                                remaining_steps - 1u64
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        false -> {
+                            let frame_index: u64 = dfs_top - 1u64;
+                            let current_node: u64 = dfs_node_scratch[frame_index];
+                            transition current_node >= blocks_count {
+                                true -> CYCLE_CAPACITY,
+                                false -> {
+                                    let block: |paths|::PathBlock = blocks[blocks_start + current_node];
+                                    let edge_offset: u64 = dfs_edge_cursor_scratch[frame_index];
+                                    transition block.edges_start <= edges.length && block.edges_count <= edges.length - block.edges_start && edge_offset < block.edges_count {
+                                        true -> {
+                                            dfs_edge_cursor_scratch[frame_index] = edge_offset + 1u64;
+                                            let edge_index: u64 = block.edges_start + edge_offset;
+                                            let target_slot: u64 = find_local_block_slot(
+                                                blocks,
+                                                blocks_start,
+                                                blocks_count,
+                                                edges[edge_index].target_block_id,
+                                                0u64
+                                            );
+                                            transition target_slot >= blocks_count {
+                                                true ->
+                                                    tarjan_cycle_dfs_loop(
+                                                        blocks,
+                                                        blocks_start,
+                                                        blocks_count,
+                                                        edges,
+                                                        disc_index_scratch,
+                                                        lowlink_scratch,
+                                                        flags_scratch,
+                                                        tarjan_stack_scratch,
+                                                        dfs_node_scratch,
+                                                        dfs_edge_cursor_scratch,
+                                                        root_slot,
+                                                        dfs_top,
+                                                        tarjan_top,
+                                                        next_disc_id,
+                                                        found_cycle_scc,
+                                                        remaining_steps - 1u64
+                                                    ),
+                                                false -> {
+                                                    match target_slot == current_node {
+                                                        true -> {
+                                                            flags_scratch[current_node] = flags_scratch[current_node] | TARJAN_FLAG_SELF_LOOP;
+                                                        },
+                                                        false -> {}
+                                                    };
+                                                    transition disc_index_scratch[target_slot] == 0u64 {
+                                                        true -> {
+                                                            transition dfs_top >= blocks_count || tarjan_top >= blocks_count {
+                                                                true -> CYCLE_CAPACITY,
+                                                                false -> {
+                                                                    let assigned_disc: u64 = next_disc_id +| 1u64;
+                                                                    disc_index_scratch[target_slot] = assigned_disc;
+                                                                    lowlink_scratch[target_slot] = assigned_disc;
+                                                                    flags_scratch[target_slot] = flags_scratch[target_slot] | TARJAN_FLAG_ON_STACK;
+                                                                    tarjan_stack_scratch[tarjan_top] = target_slot;
+                                                                    dfs_node_scratch[dfs_top] = target_slot;
+                                                                    dfs_edge_cursor_scratch[dfs_top] = 0u64;
+                                                                    tarjan_cycle_dfs_loop(
+                                                                        blocks,
+                                                                        blocks_start,
+                                                                        blocks_count,
+                                                                        edges,
+                                                                        disc_index_scratch,
+                                                                        lowlink_scratch,
+                                                                        flags_scratch,
+                                                                        tarjan_stack_scratch,
+                                                                        dfs_node_scratch,
+                                                                        dfs_edge_cursor_scratch,
+                                                                        root_slot,
+                                                                        dfs_top + 1u64,
+                                                                        tarjan_top + 1u64,
+                                                                        assigned_disc,
+                                                                        found_cycle_scc,
+                                                                        remaining_steps - 1u64
+                                                                    )
+                                                                }
+                                                            }
+                                                        },
+                                                        false -> {
+                                                            match (flags_scratch[target_slot] & TARJAN_FLAG_ON_STACK) != 0u8 && disc_index_scratch[target_slot] < lowlink_scratch[current_node] {
+                                                                true -> {
+                                                                    lowlink_scratch[current_node] = disc_index_scratch[target_slot];
+                                                                },
+                                                                false -> {}
+                                                            };
+                                                            tarjan_cycle_dfs_loop(
+                                                                blocks,
+                                                                blocks_start,
+                                                                blocks_count,
+                                                                edges,
+                                                                disc_index_scratch,
+                                                                lowlink_scratch,
+                                                                flags_scratch,
+                                                                tarjan_stack_scratch,
+                                                                dfs_node_scratch,
+                                                                dfs_edge_cursor_scratch,
+                                                                root_slot,
+                                                                dfs_top,
+                                                                tarjan_top,
+                                                                next_disc_id,
+                                                                found_cycle_scc,
+                                                                remaining_steps - 1u64
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        false -> {
+                                            // All outgoing edges of `current_node` finished: pop DFS frame and propagate lowlink.
+                                            let next_dfs_top: u64 = frame_index;
+                                            match next_dfs_top > 0u64 {
+                                                true -> {
+                                                    let parent_node: u64 = dfs_node_scratch[next_dfs_top - 1u64];
+                                                    match parent_node < blocks_count && lowlink_scratch[current_node] < lowlink_scratch[parent_node] {
+                                                        true -> {
+                                                            lowlink_scratch[parent_node] = lowlink_scratch[current_node];
+                                                        },
+                                                        false -> {}
+                                                    };
+                                                },
+                                                false -> {}
+                                            };
+                                            transition lowlink_scratch[current_node] == disc_index_scratch[current_node] {
+                                                false ->
+                                                    tarjan_cycle_dfs_loop(
+                                                        blocks,
+                                                        blocks_start,
+                                                        blocks_count,
+                                                        edges,
+                                                        disc_index_scratch,
+                                                        lowlink_scratch,
+                                                        flags_scratch,
+                                                        tarjan_stack_scratch,
+                                                        dfs_node_scratch,
+                                                        dfs_edge_cursor_scratch,
+                                                        root_slot,
+                                                        next_dfs_top,
+                                                        tarjan_top,
+                                                        next_disc_id,
+                                                        found_cycle_scc,
+                                                        remaining_steps - 1u64
+                                                    ),
+                                                true -> {
+                                                    let pop_res: TarjanPopOutcome = pop_tarjan_scc_loop(
+                                                        @tarjan_stack_scratch[..],
+                                                        flags_scratch,
+                                                        current_node,
+                                                        tarjan_top,
+                                                        0u64,
+                                                        false
+                                                    );
+                                                    let is_cycle_scc: bool = pop_res.scc_size >= 2u64 || pop_res.has_self_loop;
+                                                    transition is_cycle_scc {
+                                                        true -> {
+                                                            transition found_cycle_scc {
+                                                                true -> CYCLE_MULTIPLE_CYCLES,
+                                                                false -> {
+                                                                    transition pop_res.new_tarjan_top <= tarjan_top {
+                                                                        false -> CYCLE_CAPACITY,
+                                                                        true -> {
+                                                                            mark_tarjan_cycle_members_loop(
+                                                                                @tarjan_stack_scratch[..],
+                                                                                flags_scratch,
+                                                                                pop_res.new_tarjan_top,
+                                                                                tarjan_top
+                                                                            );
+                                                                            tarjan_cycle_dfs_loop(
+                                                                                blocks,
+                                                                                blocks_start,
+                                                                                blocks_count,
+                                                                                edges,
+                                                                                disc_index_scratch,
+                                                                                lowlink_scratch,
+                                                                                flags_scratch,
+                                                                                tarjan_stack_scratch,
+                                                                                dfs_node_scratch,
+                                                                                dfs_edge_cursor_scratch,
+                                                                                root_slot,
+                                                                                next_dfs_top,
+                                                                                pop_res.new_tarjan_top,
+                                                                                next_disc_id,
+                                                                                true,
+                                                                                remaining_steps - 1u64
+                                                                            )
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        },
+                                                        false -> {
+                                                            transition pop_res.new_tarjan_top <= blocks_count {
+                                                                false -> CYCLE_CAPACITY,
+                                                                true ->
+                                                                    tarjan_cycle_dfs_loop(
+                                                                        blocks,
+                                                                        blocks_start,
+                                                                        blocks_count,
+                                                                        edges,
+                                                                        disc_index_scratch,
+                                                                        lowlink_scratch,
+                                                                        flags_scratch,
+                                                                        tarjan_stack_scratch,
+                                                                        dfs_node_scratch,
+                                                                        dfs_edge_cursor_scratch,
+                                                                        root_slot,
+                                                                        next_dfs_top,
+                                                                        pop_res.new_tarjan_top,
+                                                                        next_disc_id,
+                                                                        found_cycle_scc,
+                                                                        remaining_steps - 1u64
+                                                                    )
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine collect_marked_cycle_blocks_loop(
+    blocks: @[|paths|::PathBlock],
+    blocks_start: u64,
+    blocks_count: u64,
+    flags_scratch: @[u8],
+    slot_index: u64,
     out_cycle_blocks: @mutable [u64],
     out_start: u64,
     out_written: u64
@@ -415,9 +754,8 @@ machine collect_single_cycle_loop(
     blocks.length
     requires blocks_count <=
     blocks.length - blocks_start
-    requires blocks_count <= MAX_CYCLE_BLOCKS
+    requires blocks_count <= flags_scratch.length
     requires slot_index <= blocks_count
-    requires representative_slot <= blocks_count
     requires out_start <= out_cycle_blocks.length
     requires out_written <= slot_index
     terminates by blocks_count - slot_index
@@ -425,73 +763,110 @@ machine collect_single_cycle_loop(
     transition slot_index == blocks_count {
         true -> CycleDetectOutcome { status: CYCLE_OK, cycle_count: out_written },
         false -> {
-            let slot_bit: u16 = bit_for_block_slot(slot_index);
-            let in_cycle: bool = (reach[slot_index] & slot_bit) != 0u16;
-            transition !in_cycle {
+            transition (flags_scratch[slot_index] & TARJAN_FLAG_IN_CYCLE) == 0u8 {
                 true ->
-                    collect_single_cycle_loop(
+                    collect_marked_cycle_blocks_loop(
                         blocks,
                         blocks_start,
                         blocks_count,
-                        reach,
+                        flags_scratch,
                         slot_index + 1u64,
-                        has_representative,
-                        representative_slot,
                         out_cycle_blocks,
                         out_start,
                         out_written
                     ),
                 false -> {
-                    let same_scc: bool = match has_representative && representative_slot < blocks_count {
-                        false -> true,
+                    let out_slot: u64 = out_start +| out_written;
+                    transition out_slot < out_cycle_blocks.length && out_slot >= out_start {
+                        false -> CycleDetectOutcome { status: CYCLE_CAPACITY, cycle_count: 0u64 },
                         true -> {
-                            let rep_bit: u16 = bit_for_block_slot(representative_slot);
-                            ((reach[representative_slot] & slot_bit) != 0u16) && ((reach[slot_index] & rep_bit) != 0u16)
+                            out_cycle_blocks[out_slot] = blocks[blocks_start + slot_index].block_id;
+                            collect_marked_cycle_blocks_loop(
+                                blocks,
+                                blocks_start,
+                                blocks_count,
+                                flags_scratch,
+                                slot_index + 1u64,
+                                out_cycle_blocks,
+                                out_start,
+                                out_written + 1u64
+                            )
                         }
-                    };
-                    transition !same_scc {
-                        true -> CycleDetectOutcome { status: CYCLE_MULTIPLE_CYCLES, cycle_count: 0u64 },
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Unbounded caller-slice O(V + E) iterative Tarjan SCC control-cycle detector.
+// Detects the blocks in a machine's unique control cycle without the 16-block
+// `MAX_CYCLE_BLOCKS` ceiling and fails closed (`CYCLE_MULTIPLE_CYCLES`) when
+// more than one distinct control cycle exists.
+public machine detect_machine_control_cycle_slices(
+    blocks: @[|paths|::PathBlock],
+    blocks_start: u64,
+    blocks_count: u64,
+    edges: @[|paths|::PathEdge],
+    disc_index_scratch: @mutable [u64],
+    lowlink_scratch: @mutable [u64],
+    flags_scratch: @mutable [u8],
+    tarjan_stack_scratch: @mutable [u64],
+    dfs_node_scratch: @mutable [u64],
+    dfs_edge_cursor_scratch: @mutable [u64],
+    out_cycle_blocks: @mutable [u64],
+    out_start: u64
+) -> CycleDetectOutcome
+    requires blocks_start <=
+    blocks.length
+    requires blocks_count <=
+    blocks.length - blocks_start
+    requires out_start <= out_cycle_blocks.length
+{
+    transition blocks_count == 0u64 {
+        true -> CycleDetectOutcome { status: CYCLE_OK, cycle_count: 0u64 },
+        false -> {
+            transition blocks_count > TARJAN_MAX_BLOCKS || blocks_count > disc_index_scratch.length || blocks_count > lowlink_scratch.length || blocks_count > flags_scratch.length
+                    || blocks_count > tarjan_stack_scratch.length || blocks_count > dfs_node_scratch.length || blocks_count > dfs_edge_cursor_scratch.length {
+                true -> CycleDetectOutcome { status: CYCLE_CAPACITY, cycle_count: 0u64 },
+                false -> {
+                    let total_edges: u64 = sum_valid_machine_edges_loop(blocks, blocks_start, blocks_count, edges.length, 0u64, 0u64);
+                    transition total_edges > TARJAN_MAX_EDGES {
+                        true -> CycleDetectOutcome { status: CYCLE_CAPACITY, cycle_count: 0u64 },
                         false -> {
-                            let out_slot: u64 = out_start +| out_written;
-                            transition out_slot < out_cycle_blocks.length && out_slot >= out_start {
-                                false -> CycleDetectOutcome { status: CYCLE_CAPACITY, cycle_count: 0u64 },
-                                true -> {
-                                    let block_slot: u64 = blocks_start +| slot_index;
-                                    transition block_slot < blocks.length {
-                                        false -> CycleDetectOutcome { status: CYCLE_CAPACITY, cycle_count: 0u64 },
-                                        true -> {
-                                            out_cycle_blocks[out_slot] = blocks[block_slot].block_id;
-                                            transition has_representative {
-                                                true ->
-                                                    collect_single_cycle_loop(
-                                                        blocks,
-                                                        blocks_start,
-                                                        blocks_count,
-                                                        reach,
-                                                        slot_index + 1u64,
-                                                        true,
-                                                        representative_slot,
-                                                        out_cycle_blocks,
-                                                        out_start,
-                                                        out_written + 1u64
-                                                    ),
-                                                false ->
-                                                    collect_single_cycle_loop(
-                                                        blocks,
-                                                        blocks_start,
-                                                        blocks_count,
-                                                        reach,
-                                                        slot_index + 1u64,
-                                                        true,
-                                                        slot_index,
-                                                        out_cycle_blocks,
-                                                        out_start,
-                                                        out_written + 1u64
-                                                    )
-                                            }
-                                        }
-                                    }
-                                }
+                            zero_tarjan_scratch_loop(disc_index_scratch, lowlink_scratch, flags_scratch, blocks_count, 0u64);
+                            let step_budget: u64 = (blocks_count * 2u64) + total_edges;
+                            let dfs_status: u8 = tarjan_cycle_dfs_loop(
+                                blocks,
+                                blocks_start,
+                                blocks_count,
+                                edges,
+                                disc_index_scratch,
+                                lowlink_scratch,
+                                flags_scratch,
+                                tarjan_stack_scratch,
+                                dfs_node_scratch,
+                                dfs_edge_cursor_scratch,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                false,
+                                step_budget
+                            );
+                            transition dfs_status != CYCLE_OK {
+                                true -> CycleDetectOutcome { status: dfs_status, cycle_count: 0u64 },
+                                false ->
+                                    collect_marked_cycle_blocks_loop(
+                                        blocks,
+                                        blocks_start,
+                                        blocks_count,
+                                        @flags_scratch[..],
+                                        0u64,
+                                        out_cycle_blocks,
+                                        out_start,
+                                        0u64
+                                    )
                             }
                         }
                     }
@@ -518,15 +893,26 @@ public machine detect_machine_control_cycle(
     blocks.length - blocks_start
     requires out_start <= out_cycle_blocks.length
 {
-    transition blocks_count > MAX_CYCLE_BLOCKS {
-        true -> CycleDetectOutcome { status: CYCLE_CAPACITY, cycle_count: 0u64 },
-        false -> {
-            mutable reach: [u16; 16];
-            seed_adjacency_loop(blocks, blocks_start, blocks_count, edges, 0u64, @mutable reach);
-            warshall_outer_loop(blocks_count, 0u64, @mutable reach);
-            collect_single_cycle_loop(blocks, blocks_start, blocks_count, @reach, 0u64, false, 0u64, out_cycle_blocks, out_start, 0u64)
-        }
-    }
+    mutable disc_index_scratch: [u64; 16];
+    mutable lowlink_scratch: [u64; 16];
+    mutable flags_scratch: [u8; 16];
+    mutable tarjan_stack_scratch: [u64; 16];
+    mutable dfs_node_scratch: [u64; 16];
+    mutable dfs_edge_cursor_scratch: [u64; 16];
+    detect_machine_control_cycle_slices(
+        blocks,
+        blocks_start,
+        blocks_count,
+        edges,
+        @mutable disc_index_scratch[..],
+        @mutable lowlink_scratch[..],
+        @mutable flags_scratch[..],
+        @mutable tarjan_stack_scratch[..],
+        @mutable dfs_node_scratch[..],
+        @mutable dfs_edge_cursor_scratch[..],
+        out_cycle_blocks,
+        out_start
+    )
 }
 
 machine clear_summary_table_loop(
@@ -565,6 +951,9 @@ machine run_partial_helpers_loop(
     cycle_blocks: @[u64],
     entry_machine_id: u64,
     summary_table: @mutable [|lengths_and_summaries|::SummaryRecord],
+    call_frames: @mutable [|paths|::CallFrameState],
+    walk_frames: @mutable [|paths|::WalkFrame],
+    active_loops: @mutable [|paths|::LoopEntry],
     config: |paths|::WalkConfig,
     machine_index: u64,
     remaining_helpers: u64,
@@ -601,6 +990,9 @@ machine run_partial_helpers_loop(
                         cycle_blocks,
                         entry_machine_id,
                         summary_table,
+                        call_frames,
+                        walk_frames,
+                        active_loops,
                         config,
                         machine_index + 1u64,
                         remaining_helpers,
@@ -609,7 +1001,7 @@ machine run_partial_helpers_loop(
                         out_count
                     ),
                 false -> {
-                    transition remaining_fuel == 0u64 || out_count >= out_helpers.length || out_count >= MAX_PARTIAL_HELPERS {
+                    transition remaining_fuel == 0u64 || out_count >= out_helpers.length {
                         true -> PartialHelpersResult {
                                 count: out_count,
                                 truncated: true,
@@ -629,7 +1021,7 @@ machine run_partial_helpers_loop(
                             clear_summary_table_loop(summary_table, 0u64);
                             mutable empty_args: [|lengths_and_summaries|::SummaryArg; 1];
                             mutable empty_lengths: [|lengths_and_summaries|::SummaryLength; 1];
-                            let helper_walk: |paths|::WalkOutcome = |paths|::analyze_machine_paths(
+                            let helper_walk: |paths|::WalkOutcome = |paths|::analyze_machine_paths_slice(
                                 machines,
                                 machine_count,
                                 blocks,
@@ -648,7 +1040,10 @@ machine run_partial_helpers_loop(
                                 0u64,
                                 summary_table,
                                 config,
-                                |work_algebra|::FuelState { remaining: share }
+                                |work_algebra|::FuelState { remaining: share },
+                                call_frames,
+                                walk_frames,
+                                active_loops
                             );
                             let spent_by_helper: u64 = match helper_walk.fuel.remaining <= share {
                                 true -> share - helper_walk.fuel.remaining,
@@ -709,6 +1104,9 @@ machine run_partial_helpers_loop(
                                 cycle_blocks,
                                 entry_machine_id,
                                 summary_table,
+                                call_frames,
+                                walk_frames,
+                                active_loops,
                                 config,
                                 machine_index + 1u64,
                                 next_remaining_helpers,
@@ -724,10 +1122,10 @@ machine run_partial_helpers_loop(
     }
 }
 
-// Mirrors `complexity.rs::analyze_entry`: evaluates the selected entry machine
-// under the bounded analysis step limit and, when entry analysis fails,
-// computes independent per-helper partial evidence with fair fuel splitting.
-public machine analyze_complexity_program(
+// Unbounded caller-slice port of `complexity.rs::analyze_entry`: uses caller-owned
+// path-walker stacks (`call_frames`, `walk_frames`, `active_loops`) and supports
+// arbitrary `partial_helpers_out` slice lengths without the 64-helper ceiling.
+public machine analyze_complexity_program_slices(
     machines: @[|paths|::PathMachine],
     machine_count: u64,
     blocks: @[|paths|::PathBlock],
@@ -748,6 +1146,9 @@ public machine analyze_complexity_program(
     analysis_limit: u64,
     config: |paths|::WalkConfig,
     summary_table: @mutable [|lengths_and_summaries|::SummaryRecord],
+    call_frames: @mutable [|paths|::CallFrameState],
+    walk_frames: @mutable [|paths|::WalkFrame],
+    active_loops: @mutable [|paths|::LoopEntry],
     partial_helpers_out: @mutable [PartialHelperEntry]
 ) -> ComplexityReport
     requires machine_count <= machines.length
@@ -776,7 +1177,7 @@ public machine analyze_complexity_program(
             clear_summary_table_loop(summary_table, 0u64);
             mutable empty_args: [|lengths_and_summaries|::SummaryArg; 1];
             mutable empty_lengths: [|lengths_and_summaries|::SummaryLength; 1];
-            let walk: |paths|::WalkOutcome = |paths|::analyze_machine_paths(
+            let walk: |paths|::WalkOutcome = |paths|::analyze_machine_paths_slice(
                 machines,
                 machine_count,
                 blocks,
@@ -795,7 +1196,10 @@ public machine analyze_complexity_program(
                 0u64,
                 summary_table,
                 config,
-                |work_algebra|::FuelState { remaining: step_limit }
+                |work_algebra|::FuelState { remaining: step_limit },
+                call_frames,
+                walk_frames,
+                active_loops
             );
             let total_outcome: |work_algebra|::BoundOutcome = match walk.status == |work_algebra|::STATUS_OK {
                 true -> |work_algebra|::channels_total(walk.channels),
@@ -847,6 +1251,9 @@ public machine analyze_complexity_program(
                         cycle_blocks,
                         entry_machine_id,
                         summary_table,
+                        call_frames,
+                        walk_frames,
+                        active_loops,
                         config,
                         0u64,
                         helper_target_count,
@@ -878,6 +1285,69 @@ public machine analyze_complexity_program(
             }
         }
     }
+}
+
+// Mirrors `complexity.rs::analyze_entry`: evaluates the selected entry machine
+// under the bounded analysis step limit and, when entry analysis fails,
+// computes independent per-helper partial evidence with fair fuel splitting.
+public machine analyze_complexity_program(
+    machines: @[|paths|::PathMachine],
+    machine_count: u64,
+    blocks: @[|paths|::PathBlock],
+    header_params: @[|inputs_and_estimate|::HeaderParam],
+    structural_params: @[|paths|::StructuralParam],
+    operations: @[|paths|::PathOperation],
+    edges: @[|paths|::PathEdge],
+    scalar_args: @[u64],
+    view_args: @[|paths|::StructuralViewArg],
+    cleanup_actions: @[|paths|::CleanupAction],
+    cycle_blocks: @[u64],
+    has_entry: bool,
+    entry_machine_index: u64,
+    entry_machine_id: u64,
+    has_budget: bool,
+    budget: u64,
+    has_analysis_limit: bool,
+    analysis_limit: u64,
+    config: |paths|::WalkConfig,
+    summary_table: @mutable [|lengths_and_summaries|::SummaryRecord],
+    partial_helpers_out: @mutable [PartialHelperEntry]
+) -> ComplexityReport
+    requires machine_count <= machines.length
+{
+    mutable call_frames: [|paths|::CallFrameState; 16];
+    mutable walk_frames: [|paths|::WalkFrame; 24];
+    mutable active_loops: [|paths|::LoopEntry; 16];
+    let legacy_helper_cap: u64 = match partial_helpers_out.length <= MAX_PARTIAL_HELPERS {
+        true -> partial_helpers_out.length,
+        false -> MAX_PARTIAL_HELPERS
+    };
+    analyze_complexity_program_slices(
+        machines,
+        machine_count,
+        blocks,
+        header_params,
+        structural_params,
+        operations,
+        edges,
+        scalar_args,
+        view_args,
+        cleanup_actions,
+        cycle_blocks,
+        has_entry,
+        entry_machine_index,
+        entry_machine_id,
+        has_budget,
+        budget,
+        has_analysis_limit,
+        analysis_limit,
+        config,
+        summary_table,
+        @mutable call_frames[..],
+        @mutable walk_frames[..],
+        @mutable active_loops[..],
+        @mutable partial_helpers_out[0u64..legacy_helper_cap]
+    )
 }
 
 // Mirrors `complexity.rs::Report::review_against` over structured evidence
