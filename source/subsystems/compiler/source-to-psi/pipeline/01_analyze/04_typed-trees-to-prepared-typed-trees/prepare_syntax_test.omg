@@ -1919,6 +1919,55 @@ public machine test_prepare_syntax_fail_closed_spans_and_non_const_initializers(
     require_ok(!|prep|::is_ok(@prepared) && prepared.refusal.kind == |pside|::PREP_REFUSAL_INVALID_HANDLE);
 }
 
+public machine test_wide_array_prepares_all_siblings_before_the_parent()
+    satisfies PrepareSyntaxTests::run
+    crashes? Trap
+{
+    mutable tables: |trees|::SyntaxTreeTables;
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    mutable clauses: |machines|::ClausePage;
+    mutable prepared: |pside|::PreparedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    tables.expressions.nodes[0] = make_uint_node(42);
+    tables.expressions.nodes[1] = make_uint_node(99);
+    tables.expressions.nodes[2] = |exprs|::ExpressionNode::ArrayLiteral { elements: make_span(0, 1024) };
+    tables.expressions.count = 3;
+    typed.expr_types[0] = |tside|::TYPE_U64;
+    typed.expr_types[1] = |tside|::TYPE_U64;
+    tables.expressions.handle_count = 1024;
+    fill(@mutable tables.expressions.expression_handles[..], 0);
+    tables.expressions.expression_handles[1023] = make_handle(1);
+    tables.statements.statements[0] = |flow|::StatementNode::Expression { expression: make_handle(2) };
+    tables.statements.handles[0] = make_handle(0);
+    tables.statements.count = 1;
+    tables.statements.handle_count = 1;
+    let body: |machines|::Machine = |machines|::Machine { statements: make_span(0, 1), .. };
+    |prep|::init_prepared_side_table(@mutable prepared);
+    |prep|::prepare_machine_body(@tables, @resolved, @typed, @clauses, body, 1, @mutable prepared);
+    require_ok(|prep|::is_ok(@prepared) && prepared.expr_const[0].u64_val == 42 && prepared.expr_const[1].u64_val == 99);
+    tables.expressions.expression_handles[1023] = |rel|::PageHandle { .. };
+    |prep|::init_prepared_side_table(@mutable prepared);
+    |prep|::prepare_machine_body(@tables, @resolved, @typed, @clauses, body, 1, @mutable prepared);
+    require_ok(prepared.refusal.kind == |pside|::PREP_REFUSAL_INVALID_HANDLE);
+
+    machine fill(
+        handles: @mutable [|rel|::PageHandle],
+        slot: u64
+    )
+        requires slot <= 1024
+        terminates by 1024 - slot
+    {
+        transition {
+            slot >= 1024 || slot >= handles.length -> {},
+            _ -> {
+                handles[slot] = make_handle(0);
+                fill(handles, slot + 1)
+            }
+        }
+    }
+}
+
 public machine test_measure_selection_preserves_component_order_and_rejects_stale_handles()
     satisfies PrepareSyntaxTests::run
     crashes? Trap

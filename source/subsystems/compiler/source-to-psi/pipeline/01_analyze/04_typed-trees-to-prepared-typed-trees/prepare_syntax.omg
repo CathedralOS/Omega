@@ -65,6 +65,11 @@ const WORK_EXPR_EXPAND: u8 = 2u8;
 const WORK_EXPR_FINISH: u8 = 3u8;
 const WORK_DISPATCH_ARM: u8 = 4u8;
 const WORK_RANK_INPUT: u8 = 5u8;
+const SPAN_EXPRESSIONS: u8 = 6u8;
+const SPAN_SUBJECTS: u8 = 7u8;
+const SPAN_FIELDS: u8 = 8u8;
+const SPAN_STATEMENTS: u8 = 9u8;
+const SPAN_BLOCK: u8 = 10u8;
 
 data ExpressionUse [copy] {
     case Runtime;
@@ -79,7 +84,7 @@ data PrepWorkItem [copy] {
     handle: |rel|::PageHandle;
     // Only the root of an initializer or closed argument has a destination.
     destination_symbol: u32;
-    remaining_arms: u32;
+    remaining: u32;
 }
 
 data PrepWorkStack {
@@ -1128,73 +1133,68 @@ machine push_item(
     }
 }
 
-// Field initializers can contain proof obligations of their own. Visit
-// them in source order before finishing the enclosing record.
-machine push_record_fields(
-    table: @|exprs|::ExpressionTable,
-    fields: |rel|::PageHandleSpan,
-    remaining: u32,
-    require_const: bool,
+// A span occupies one pending slot regardless of its width. Each pop
+// visits one child in source order and leaves the next sibling below
+// that child's work. Only real visits consume worklist fuel.
+machine push_span(
     stack: @mutable PrepWorkStack,
+    kind: u8,
+    span: |rel|::PageHandleSpan,
+    limit: u64,
+    require_const: bool,
     prepared: @mutable |pside|::PreparedSyntaxSideTable
-)
-    terminates by remaining
-{
-    let first: u64 = fields.start.arena_index as u64;
-    let end: u64 = first + (remaining as u64);
+) {
+    let first: u64 = span.start.arena_index as u64;
+    let last: u64 = first + (span.count as u64) -| 1;
     transition {
-        remaining == 0 || !|pside|::is_ok(prepared) -> {},
-        first == 0 || end < 2 || end - 2 >= table.fields.length || end - 2 >= (table.field_count as u64) ->
-            |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0),
-        _ -> {
-            push_work(stack, WORK_EXPR_EXPAND, table.fields[end - 2].value, require_const, prepared);
-            push_record_fields(table, fields, remaining - 1, require_const, stack, prepared)
-        }
+        span.count == 0 -> {},
+        first == 0 || last > limit || last > MAX_U32_U64 -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0),
+        _ -> push_item(stack, PrepWorkItem { kind: kind, handle: span.start, remaining: span.count, require_const: require_const,.. }, prepared)
     }
 }
 
-machine push_expr_handles(
-    handles: @[|rel|::PageHandle],
-    span: |rel|::PageHandleSpan,
-    require_const: bool,
+machine next_work(
+    tables: @|trees|::SyntaxTreeTables,
     stack: @mutable PrepWorkStack,
-    prepared: @mutable |pside|::PreparedSyntaxSideTable
-) {
+    top: u64
+) -> PrepWorkItem
+    requires top < WORKLIST_CAP
+{
+    let cursor: PrepWorkItem = stack.items[top];
+    let index: u64 = cursor.handle.arena_index as u64;
     transition {
-        span.count == 0u32 -> {},
-        span.start.arena_index == 0u32 -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32),
+        cursor.remaining == 0 -> cursor,
+        index == 0 -> PrepWorkItem { .. },
         _ -> {
-            let base_slot: u64 = (span.start.arena_index - 1u32) as u64;
-            let handle_count: u64 = span.count as u64;
-            transition base_slot <= handles.length && handle_count <= handles.length - base_slot {
-                true -> push_loop(handles, base_slot, 0u64, handle_count, require_const, stack, prepared),
-                false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32)
+            let slot: u64 = index - 1;
+            match cursor.remaining > 1 && index < MAX_U32_U64 {
+                true -> {
+                    stack.items[top].handle.arena_index = (index + 1) as u32;
+                    stack.items[top].remaining = cursor.remaining - 1;
+                    stack.length = top + 1;
+                },
+                false -> {}
+            };
+            let handle: |rel|::PageHandle = match {
+                cursor.kind == SPAN_EXPRESSIONS && slot < tables.expressions.expression_handles.length -> tables.expressions.expression_handles[slot],
+                cursor.kind == SPAN_SUBJECTS && slot < tables.statements.dispatches.subjects.length -> tables.statements.dispatches.subjects[slot],
+                cursor.kind == SPAN_FIELDS && slot < tables.expressions.fields.length -> tables.expressions.fields[slot].value,
+                cursor.kind == SPAN_STATEMENTS && slot < tables.statements.handles.length -> tables.statements.handles[slot],
+                cursor.kind == SPAN_BLOCK && slot < tables.statements.block_statements.length -> tables.statements.block_statements[slot],
+                cursor.kind == WORK_DISPATCH_ARM -> cursor.handle,
+                _ -> |rel|::PageHandle { .. }
+            };
+            let kind: u8 = match {
+                cursor.kind == SPAN_STATEMENTS || cursor.kind == SPAN_BLOCK -> WORK_STMT,
+                cursor.kind == WORK_DISPATCH_ARM -> WORK_DISPATCH_ARM,
+                _ -> WORK_EXPR_EXPAND
+            };
+            PrepWorkItem {
+                kind: kind,
+                handle: handle,
+                require_const: cursor.require_const,
+                ..
             }
-        }
-    }
-
-    machine push_loop(
-        handles: @[|rel|::PageHandle],
-        base_slot: u64,
-        offset: u64,
-        handle_count: u64,
-        require_const: bool,
-        stack: @mutable PrepWorkStack,
-        prepared: @mutable |pside|::PreparedSyntaxSideTable
-    )
-        requires offset <= handle_count && base_slot <= handles.length && handle_count <= handles.length - base_slot
-        terminates by handle_count - offset
-    {
-        transition offset < handle_count && |pside|::is_ok(prepared) {
-            true -> {
-                let handle: |rel|::PageHandle = handles[base_slot + offset];
-                match handle.arena_index == 0u32 {
-                    true -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32),
-                    false -> push_work(stack, WORK_EXPR_EXPAND, handle, require_const, prepared)
-                };
-                push_loop(handles, base_slot, offset + 1u64, handle_count, require_const, stack, prepared)
-            },
-            false -> {}
         }
     }
 }
@@ -1421,8 +1421,8 @@ machine push_dispatch(
                 item.arms.count == 0 || first.arena_index == 0 || first.generation != handle.generation || end >(page.used.arms as u64) + 1 || end > page.arms.length + 1 ->
                     |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0),
                 _ -> {
-                    push_item(stack, PrepWorkItem { kind: WORK_DISPATCH_ARM, handle: first, remaining_arms: item.arms.count,.. }, prepared);
-                    push_expr_handles(@page.subjects[..used], item.subjects, false, stack, prepared);
+                    push_span(stack, WORK_DISPATCH_ARM, item.arms, page.used.arms as u64, false, prepared);
+                    push_span(stack, SPAN_SUBJECTS, item.subjects, used, false, prepared);
                 }
             }
         }
@@ -1442,16 +1442,6 @@ machine expand_dispatch_arm(
         false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0),
         true -> {
             let arm: |flow|::DispatchArm = tables.statements.dispatches.arms[id - 1];
-            match work.remaining_arms > 1 {
-                true -> {
-                    let next: |rel|::PageHandle = |rel|::PageHandle {
-                        arena_index: (id + 1) as u32,
-                        generation: work.handle.generation
-                    };
-                    push_item(stack, PrepWorkItem { kind: WORK_DISPATCH_ARM, handle: next, remaining_arms: work.remaining_arms - 1,.. }, prepared);
-                },
-                false -> {}
-            };
             match arm.target.arena_index != 0 && arm.target.generation == work.handle.generation {
                 true -> {
                     push_exit(@tables.statements, arm.guard, arm.target, stack, prepared);
@@ -1459,49 +1449,6 @@ machine expand_dispatch_arm(
                 },
                 false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0)
             };
-        }
-    }
-}
-
-machine push_stmt_handles_rev(
-    handles: @[|rel|::PageHandle],
-    span: |rel|::PageHandleSpan,
-    stack: @mutable PrepWorkStack,
-    prepared: @mutable |pside|::PreparedSyntaxSideTable
-) {
-    transition {
-        span.count == 0u32 -> {},
-        span.start.arena_index == 0u32 -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32),
-        _ -> {
-            let base_slot: u64 = (span.start.arena_index - 1u32) as u64;
-            let stmt_count: u64 = span.count as u64;
-            transition base_slot <= handles.length && stmt_count <= handles.length - base_slot {
-                true -> push_rev_loop(handles, base_slot, stmt_count, stack, prepared),
-                false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32)
-            }
-        }
-    }
-
-    machine push_rev_loop(
-        handles: @[|rel|::PageHandle],
-        base_slot: u64,
-        remaining: u64,
-        stack: @mutable PrepWorkStack,
-        prepared: @mutable |pside|::PreparedSyntaxSideTable
-    )
-        requires base_slot <= handles.length && remaining <= handles.length - base_slot
-        terminates by remaining
-    {
-        transition remaining > 0u64 && |pside|::is_ok(prepared) {
-            true -> {
-                let handle_index: u64 = base_slot + (remaining - 1u64);
-                match handle_index < handles.length {
-                    true -> push_work(stack, WORK_STMT, handles[handle_index], false, prepared),
-                    false -> {}
-                };
-                push_rev_loop(handles, base_slot, remaining - 1u64, stack, prepared)
-            },
-            false -> {}
         }
     }
 }
@@ -4497,7 +4444,7 @@ machine expand_selection(
                     match selection.receiver {
                         |tside|::SelectionReceiver::Description { .. } -> {},
                         _ -> {
-                            push_expr_handles(@tables.expressions.expression_handles[..], selection.values, false, stack, prepared);
+                            push_span(stack, SPAN_EXPRESSIONS, selection.values, tables.expressions.expression_handles.length, false, prepared);
                             push_work(stack, WORK_EXPR_EXPAND, selection.builder, false, prepared);
                         }
                     }
@@ -4532,7 +4479,7 @@ machine drain_with_initializers(
             match top_idx < WORKLIST_CAP {
                 false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CAPACITY, 0u64, 0u64, 0u32),
                 true -> {
-                    let work: PrepWorkItem = stack.items[top_idx];
+                    let work: PrepWorkItem = next_work(tables, stack, top_idx);
                     match {
                         work.kind == WORK_EXPR_EXPAND -> {
                             match work.handle.arena_index > 0u32 {
@@ -4594,11 +4541,12 @@ machine drain_with_initializers(
                                                         },
                                                         false -> {
                                                             push_static_const_expressions(tables, written_arguments(tables, value), stack, prepared);
-                                                            push_expr_handles(
-                                                                @tables.expressions.expression_handles[..],
-                                                                value.arguments,
-                                                                work.require_const,
+                                                            push_span(
                                                                 stack,
+                                                                SPAN_EXPRESSIONS,
+                                                                value.arguments,
+                                                                tables.expressions.expression_handles.length,
+                                                                work.require_const,
                                                                 prepared
                                                             );
                                                             push_work(stack, WORK_EXPR_EXPAND, value.callee, false, prepared);
@@ -4622,19 +4570,26 @@ machine drain_with_initializers(
                                                     push_work(stack, WORK_EXPR_EXPAND, expression.value, false, prepared);
                                                 },
                                                 |exprs|::ExpressionNode::StructLiteral { value } ->
-                                                    push_record_fields(
-                                                        @tables.expressions,
-                                                        value.fields,
-                                                        value.fields.count,
-                                                        work.require_const,
+                                                    push_span(
                                                         stack,
+                                                        SPAN_FIELDS,
+                                                        value.fields,
+                                                        tables.expressions.field_count as u64,
+                                                        work.require_const,
                                                         prepared
                                                     ),
                                                 |exprs|::ExpressionNode::ArrayLiteral { elements } ->
-                                                    push_expr_handles(@tables.expressions.expression_handles[..], elements, work.require_const, stack, prepared),
+                                                    push_span(
+                                                        stack,
+                                                        SPAN_EXPRESSIONS,
+                                                        elements,
+                                                        tables.expressions.expression_handles.length,
+                                                        work.require_const,
+                                                        prepared
+                                                    ),
                                                 |exprs|::ExpressionNode::Block { value } -> {
                                                     push_work(stack, WORK_EXPR_EXPAND, value.tail, false, prepared);
-                                                    push_stmt_handles_rev(@tables.statements.block_statements[..], value.statements, stack, prepared);
+                                                    push_span(stack, SPAN_BLOCK, value.statements, tables.statements.block_statements.length, false, prepared);
                                                 },
                                                 |exprs|::ExpressionNode::Match { value } -> push_match_children(tables, value, stack, prepared),
                                                 _ -> {}
@@ -5412,7 +5367,7 @@ machine prepare_proof_subjects(
                                 owner == first + (|builtin|::CORE_TYPE as u64) && identity.found && target == first +| identity.ordinal ->
                                     subjects(tables, resolved, typed, value.generation, target, call, stack, prepared),
                                 owner == first + (|builtin|::CORE_STRICT as u64) && call.machine_arguments.count == 0 -> {
-                                    push_expr_handles(@tables.expressions.expression_handles[..used], call.arguments, false, stack, prepared);
+                                    push_span(stack, SPAN_EXPRESSIONS, call.arguments, used, false, prepared);
                                     true
                                 },
                                 _ -> false
@@ -5447,7 +5402,7 @@ machine prepare_proof_subjects(
             !call.target_is_static || call.machine_arguments.count != 1 || call.arguments.count != 2 || used > tables.expressions.expression_handles.length ->
                 false,
             _ -> {
-                push_expr_handles(@tables.expressions.expression_handles[..used], call.arguments, false, stack, prepared);
+                push_span(stack, SPAN_EXPRESSIONS, call.arguments, used, false, prepared);
                 true
             }
         }
@@ -5625,7 +5580,7 @@ public machine prepare_machine_body(
             },
             false -> {}
         };
-        push_stmt_handles_rev(@tables.statements.handles[..], declaration.statements, @mutable stack, prepared);
+        push_span(@mutable stack, SPAN_STATEMENTS, declaration.statements, tables.statements.handles.length, false, prepared);
         drain_prep_worklist(caller, tables, resolved, typed, ExpressionUse::Runtime, @mutable stack, prepared, WORKLIST_FUEL);
     }
 
