@@ -2,11 +2,11 @@
 // read/write/retire, single-lookup liveness + prepare_view admission, and
 // carrier layout / little-endian & big-endian scalar value-image codecs.
 
-use memory_providers_entrypoints.omg as mprove;
-use profiles.omg as prof;
-use provider_backing.omg as pb;
-use provider_storage.omg as ps;
-use value_image_codec.omg as vi;
+use memory_providers.omg as mprove;
+use lifecycle/profiles.omg as prof;
+use backing/provider_backing.omg as pb;
+use backing/provider_storage.omg as ps;
+use backing/value_image_codec.omg as vi;
 
 public trait InterpreterMemoryProvidersTests {
     machine run()
