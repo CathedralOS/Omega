@@ -236,7 +236,7 @@ public machine check_entry(
                 !|local_sources|::begin(@work.inputs.pool[path.start..path.start + path.len], @mutable work.inputs.requests) -> false,
                 !(|syntax|::parse_page(@work.inputs.pool[start..start + size], 0, 1, false, @mutable work.product.parsed) in |syntax|::ParseResult::Complete) ->
                     false,
-                !|sources|::page_imports(@work.inputs.pool[start..start + size], @work.product.parsed.roots, 0, 1, true, @mutable work.inputs.requests, 0) ->
+                !|sources|::page_imports(@work.inputs.pool[start..start + size], @work.product.parsed.roots, 0, 1, |sources|::Origin::Product, @work.inputs.packages, @mutable work.inputs.requests, 0) ->
                     false,
                 !discover(@library.bytes[..limit], @library.batch.members[first..first + row.count], key, @mutable work.inputs, 0) -> false,
                 _ -> {
@@ -352,7 +352,7 @@ machine discover(
                                     let end: u64 = inputs.captured.used;
                                     transition {
                                         !(|sources|::parse_range(inputs, index, index + 1, end) in |batch|::BatchResult::Complete) -> false,
-                                        !|sources|::scan_pages(inputs, index, index + 1) -> false,
+                                        !|sources|::scan_pages(|sources|::Origin::Product, inputs, index, index + 1) -> false,
                                         _ -> discover(bytes, files, key, inputs, cursor + 1)
                                     }
                                 }

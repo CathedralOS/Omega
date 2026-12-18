@@ -6,6 +6,7 @@ use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
 use host/staged_children.omg as children;
 use host/checked_paths.omg as checked;
 use host/dependency_scope.omg as scope;
+use host/package_closure.omg as closure;
 use host/dependency_requests.omg as requests;
 use activation/receiver_inputs.omg as receiver;
 use activation/returned_product.omg as product;
@@ -17,6 +18,7 @@ use {wire}/codec_bytes.omg as codec;
 
 public data Buffers {
     stack: |scope|::Stack;
+    packages: |closure|::Closure;
     host: |requests|::Host;
     work: |children|::Workspace;
 }
@@ -607,12 +609,18 @@ public machine test_nested_aliases_are_checked_before_restoring_parent_siblings(
     require_ok(|scope|::enter(@buffers.host, "/app/deps", second, "system", @mutable buffers.work, @mutable buffers.stack) in |scope|::Step::Cycle);
     collect(buffers, "system");
     mutable product: [u8; 16];
-    require_ok(|scope|::leave(@mutable buffers.stack, @mutable buffers.host, @mutable buffers.work, @mutable product[..]) in |scope|::Return::Joined);
+    require_ok(|scope|::leave(@mutable buffers.stack, @mutable buffers.packages, @mutable buffers.host, @mutable buffers.work, @mutable product[..]) in |scope|::Return::Joined);
     require_ok(buffers.stack.depth == 1 && buffers.work.pending == 1);
     require_ok(|scope|::project(@buffers.stack, @mutable buffers.host));
     require_ok(buffers.host.registrations.owner.activation_id == 7);
     require_ok(|children|::retain(1, buffers.host.issued[1].marker, second, 0, @product[..], @mutable buffers.work) in |children|::Result::Retained);
-    let returned: |scope|::Return = |scope|::leave(@mutable buffers.stack, @mutable buffers.host, @mutable buffers.work, @mutable product[..]);
+    let returned: |scope|::Return = |scope|::leave(
+        @mutable buffers.stack,
+        @mutable buffers.packages,
+        @mutable buffers.host,
+        @mutable buffers.work,
+        @mutable product[..]
+    );
     require_ok(buffers.stack.depth == 0 && buffers.work.pending == 1 && !buffers.work.checked);
     transition returned {
         |scope|::Return::Joined { result, length } -> {
@@ -637,9 +645,15 @@ public machine test_nested_return_refuses_an_unmatched_child_without_resuming_th
     require_ok(|scope|::enter(@buffers.host, "/app/deps", second, "system", @mutable buffers.work, @mutable buffers.stack) in |scope|::Step::Entered);
     collect(buffers, "server");
     mutable product: [u8; 16];
-    let returned: |scope|::Return = |scope|::leave(@mutable buffers.stack, @mutable buffers.host, @mutable buffers.work, @mutable product[..]);
+    let returned: |scope|::Return = |scope|::leave(
+        @mutable buffers.stack,
+        @mutable buffers.packages,
+        @mutable buffers.host,
+        @mutable buffers.work,
+        @mutable product[..]
+    );
     require_ok(returned in |scope|::Return::Refused && buffers.stack.depth == 1 && !buffers.work.checked && buffers.work.pending == 0);
-    |scope|::reset(@mutable buffers.stack);
+    |scope|::reset(@mutable buffers.stack, @mutable buffers.packages);
     require_ok(!|scope|::project(@buffers.stack, @mutable buffers.host));
 }
 
@@ -669,6 +683,6 @@ public machine test_repeated_local_declarations_require_the_same_captured_pages(
     files[0].source = |custody|::TextSpan { start: 2, len: 2 };
     let split: |checked|::Key = |checked|::identify("/lib", "abcd", 1, @files[..], @flags[..], 1);
     require_ok(|checked|::lookup(@buffers.stack.completed, split, @mutable output[..]) in |checked|::Lookup::Changed);
-    |scope|::reset(@mutable buffers.stack);
+    |scope|::reset(@mutable buffers.stack, @mutable buffers.packages);
     require_ok(|checked|::lookup(@buffers.stack.completed, key, @mutable output[..]) in |checked|::Lookup::Missing);
 }

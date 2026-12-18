@@ -1,4 +1,9 @@
-// Capture only newly discovered project paths, relative to the same Build root.
+// Capture newly discovered files relative to their selected Build roots.
+use {build_entry}/host/package_closure.omg as packages;
+use {omega}/language/core/collections/byte_observation.omg as bytes;
+use {system}/filesystem.omg as fs;
+use {system}/filesystem_host.omg as host_paths;
+use {wire}/record_views.omg as views;
 use arguments/build_inputs.omg as capture;
 use project_build/build_inputs.omg as inventory;
 use read_file.omg as input;
@@ -25,6 +30,89 @@ public data Stored [copy] {
     case Capacity;
 }
 
+// A dependency root is checked when its Build is acquired and again
+// before opening any newly selected Product member beneath it.
+public machine canonical(
+    root: @[u8]
+) -> bool
+    reaches |auth|::FilesystemMetadataQuery
+    blocks?
+{
+    transition |bytes|::no_nul(root) {
+        false -> false,
+        true -> blocks? checked_canonical(root)
+    }
+}
+
+machine checked_canonical(
+    root: @[u8]
+) -> bool
+    reaches |auth|::FilesystemMetadataQuery
+    blocks?
+    requires |bytes|::no_nul(root)
+{
+    mutable actual: [u8; 4096];
+    transition root.length < actual.length {
+        false -> false,
+        true ->
+            match blocks? |fs|::Filesystem::canonicalize(root as + |host_paths|::Path, @mutable actual[..]) {
+                |fs|::UnitResult::Ok ->
+                    actual[root.length] == 0 && |views|::view_bytes_equal(@actual[..], |views|::FieldSpan { offset: 0, length: root.length }, root),
+                _ -> false
+            }
+    }
+}
+
+public machine read_member(
+    graph: @|packages|::Closure,
+    owner: u64,
+    name: @[u8],
+    pool: @mutable [u8],
+    captured: @mutable Captured,
+    slot: u64
+) -> bool
+    requires slot < captured.files.length && captured.used <= pool.length
+    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    let span: |views|::FieldSpan = |packages|::directory(graph, owner);
+    let start: u64 = span.offset;
+    let length: u64 = span.length;
+    mutable prefix: [u8; 12288];
+    transition {
+        owner == 0 || owner > graph.packages.length -> false,
+        length == 0 || length >= 4096 || length >= prefix.length || start > graph.paths.length || length > graph.paths.length - start -> false,
+        _ -> {
+            let root: @[u8] = @graph.paths[start..start + length];
+            transition {
+                !blocks? canonical(root) -> false,
+                |src|::append_bytes(@mutable prefix[..], 0, root) != length -> false,
+                _ -> {
+                    prefix[length] = 47;
+                    let base: u64 = length + 1;
+                    let end: u64 = |src|::append_bytes(@mutable prefix[..], base, name);
+                    transition {
+                        end <= base || end > prefix.length || end - base != name.length -> false,
+                        !(blocks? |inventory|::implicit_member(@prefix[..end], base) in |inventory|::Member::File) -> false,
+                        _ ->
+                            match blocks? load(@prefix[..end], name, pool, captured, slot) {
+                                Stored::Present -> {
+                                    captured.files[slot].has_package_identity = true;
+                                    captured.files[slot].package_identity = |packages|::identity(graph, owner);
+                                    true
+                                },
+                                _ -> false
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
 public machine read_file(
     inventory: @|capture|::Inventory,
     prefix: @[u8],
@@ -49,25 +137,40 @@ public machine read_file(
             match blocks? |inventory|::import_member(inventory, @path[..end], start) {
                 |inventory|::Member::Unsupported -> Stored::Unavailable,
                 |inventory|::Member::Absent { length } -> Stored::Absent { length: length },
-                |inventory|::Member::File -> {
-                    mutable executable: bool = false;
-                    let loaded: |input|::Result = blocks? |input|::read_source(@path[..end], @mutable executable);
-                    transition loaded {
-                        |input|::Result::Failed { kind as _ } -> Stored::Unavailable,
-                        |input|::Result::OutOfMemory -> Stored::Capacity,
-                        |input|::Result::Loaded { buffer, length } -> {
-                            let storage: @[u8] = |run|::Run::as_slice::<u8 in |input|::Placement, u8>(@buffer.storage);
-                            let result: Stored = match length <= storage.length {
-                                true -> store(name, @storage[..length], pool, captured, slot),
-                                false -> Stored::Unavailable
-                            };
-                            captured.executable[slot] = executable;
-                            |input|::release(move buffer);
-                            result
-                        }
-                    }
-                }
+                |inventory|::Member::File -> blocks? load(@path[..end], name, pool, captured, slot)
             }
+    }
+}
+
+machine load(
+    path: @[u8],
+    name: @[u8],
+    pool: @mutable [u8],
+    captured: @mutable Captured,
+    slot: u64
+) -> Stored
+    requires slot < captured.files.length && captured.used <= pool.length
+    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    mutable executable: bool = false;
+    let loaded: |input|::Result = blocks? |input|::read_source(path, @mutable executable);
+    transition loaded {
+        |input|::Result::Failed { kind as _ } -> Stored::Unavailable,
+        |input|::Result::OutOfMemory -> Stored::Capacity,
+        |input|::Result::Loaded { buffer, length } -> {
+            let storage: @[u8] = |run|::Run::as_slice::<u8 in |input|::Placement, u8>(@buffer.storage);
+            let result: Stored = match length <= storage.length {
+                true -> store(name, @storage[..length], pool, captured, slot),
+                false -> Stored::Unavailable
+            };
+            captured.executable[slot] = executable;
+            |input|::release(move buffer);
+            result
+        }
     }
 }
 

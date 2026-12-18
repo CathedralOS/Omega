@@ -2456,6 +2456,7 @@ machine visit_children(
         slot == count -> {
             let joined: |scope|::Return = |scope|::leave(
                 @mutable child.scopes,
+                @mutable child.query.inputs.packages,
                 @mutable child.nested,
                 @mutable child.candidates,
                 @mutable child.execution.product_text[..]
@@ -2596,10 +2597,10 @@ machine accept_child(
                         BuildInputResult::Activation { result,.. } -> {
                             let name: @[u8] = @issuer.text[pos..pos + size];
                             let pending: u64 = |installed|::pending(@child.execution.dependencies);
-                            |packages|::retain_requests(@mutable child.scopes.packages, @child.execution.dependencies.host, false);
+                            |packages|::retain_requests(@mutable child.query.inputs.packages, @child.execution.dependencies.host, false);
                             match child.execution.dependencies.query_serial != 0 {
                                 true -> {
-                                    child.scopes.packages.requires_admission = true;
+                                    child.query.inputs.packages.requires_admission = true;
                                 },
                                 false -> {}
                             };
@@ -2770,7 +2771,7 @@ machine acquire_children(
             child.inventory.arguments.cursor.count = 0;
             child.inventory.arguments.cursor.used = 0;
             child.inventory.issue = |capture|::Issue::None;
-            |scope|::reset(@mutable child.scopes);
+            |scope|::reset(@mutable child.scopes, @mutable child.query.inputs.packages);
             child.execution.dependencies.last_activation = runtime.dependencies.last_activation;
             let complete: bool = blocks? visit_children(command, path, target, requester, root, base_dir, host, children, child);
             runtime.dependencies.last_activation = child.execution.dependencies.last_activation;
@@ -2778,7 +2779,7 @@ machine acquire_children(
             match complete {
                 true -> |checked|::reset(@mutable child.scopes.completed),
                 false -> {
-                    |scope|::reset(@mutable child.scopes);
+                    |scope|::reset(@mutable child.scopes, @mutable child.query.inputs.packages);
                     discard_children(child);
                 }
             };
@@ -3218,7 +3219,7 @@ public machine prepare_application(
             let closure_status: |packages|::Status = match manifest in |local|::PlanResult::NeedsPackages {
                 true ->
                     |packages|::finish_application(
-                        @mutable child.scopes.packages,
+                        @mutable child.query.inputs.packages,
                         root,
                         @execution.dependencies.host,
                         @child.candidates,
@@ -3226,11 +3227,12 @@ public machine prepare_application(
                     ),
                 false -> |packages|::Status::Unavailable
             };
-            // A complete registration graph can enter ordinary Product
-            // checking. The source reader still has only its original grants.
-            let planned: |local|::PlanResult = match closure_status in |packages|::Status::Closed && !child.scopes.packages.requires_admission
-                    && execution.dependencies.query_serial == 0 && child.library_count == 0 {
-                true -> |local|::after_packages(@child.scopes.packages, @execution.dependencies.host, @product.planning.providers, target),
+            // Only a closed ordinary registration graph may supply
+            // dependency roots during the selected Product's capture.
+            let registered: bool = closure_status in |packages|::Status::Closed && |packages|::readable(@child.query.inputs.packages) && execution.dependencies.query_serial == 0
+                && child.library_count == 0;
+            let planned: |local|::PlanResult = match registered {
+                true -> |local|::after_packages(@child.query.inputs.packages, @execution.dependencies.host, @product.planning.providers, target),
                 false -> manifest
             };
             // Keep the diagnostic borrow tied to a single source. The root
@@ -3242,6 +3244,20 @@ public machine prepare_application(
                 child.library_count != 0 && planned in |local|::PlanResult::Planned && (!stage.is_successor || !supplied_application(root, root_path, logical_path, target, outcome, execution, inputs, children, child, @product.planning.validated)) ->
                     fail_child(command, root_display, "successor Build library does not match checked Application inputs"),
                 _ -> {
+                    let origin: |build_sources|::Origin = match registered {
+                        true ->
+                            |build_sources|::Origin::Bound {
+                                frozen: false,
+                                registered: true,
+                                inputs: inputs,
+                                author: |custody|::SourceFile {
+                                    has_package_identity: true,
+                                    package_identity: |packages|::identity(@child.query.inputs.packages, 0),
+                                    ..
+                                }
+                            },
+                        false -> |build_sources|::bound(inputs, child.library_count != 0)
+                    };
                     let ready: bool = match stage.is_successor {
                         true ->
                             blocks? finish_application(
@@ -3256,6 +3272,7 @@ public machine prepare_application(
                                 target,
                                 @mutable child.query.inputs,
                                 child.library_count != 0,
+                                origin,
                                 product
                             ),
                         false ->
@@ -3271,6 +3288,7 @@ public machine prepare_application(
                                 target,
                                 @mutable child.query.inputs,
                                 child.library_count != 0,
+                                origin,
                                 product
                             )
                     };
@@ -3299,7 +3317,7 @@ public machine prepare_application(
 // One Product capture is shared by the targets of this command. The
 // completed child query has released its page storage. Keep the Build
 // inputs live for the binding and for the successor capture checks.
-machine prepare_bound_member(
+machine prepare_bound_member<'stage>(
     inputs: @|build_sources|::Workspace,
     roots: @|parser|::ParsedRootItems,
     inventory: @|capture|::Inventory,
@@ -3307,6 +3325,7 @@ machine prepare_bound_member(
     target: u8,
     pages: @mutable |build_sources|::Workspace,
     frozen: bool,
+    origin: |build_sources|::Origin<'stage>,
     product: @mutable |bound|::Workspace
 ) -> |bound|::Preparation
     reaches |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory
@@ -3335,15 +3354,7 @@ machine prepare_bound_member(
                             |bound|::Preparation::ParseFailed,
                         _ -> {
                             let logical_path: @[u8] = @product.pool[..path.len];
-                            let loaded: SourceCheck = blocks? lower_product(
-                                |build_sources|::bound(inputs, frozen),
-                                source,
-                                logical_path,
-                                prefix,
-                                inventory,
-                                pages,
-                                @mutable product.checked
-                            );
+                            let loaded: SourceCheck = blocks? lower_product(origin, source, logical_path, prefix, inventory, pages, @mutable product.checked);
                             match loaded in SourceCheck::Pending && !|providers|::bind(
                                     inputs,
                                     roots,
@@ -3377,7 +3388,7 @@ machine prepare_bound_member(
     }
 }
 
-machine finish_application(
+machine finish_application<'stage>(
     command: SourceCommand,
     display_path: @[u8],
     planned: |local|::PlanResult,
@@ -3389,6 +3400,7 @@ machine finish_application(
     target: u8,
     pages: @mutable |build_sources|::Workspace,
     frozen: bool,
+    origin: |build_sources|::Origin<'stage>,
     product: @mutable |bound|::Workspace
 ) -> bool
     reaches |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory
@@ -3402,7 +3414,7 @@ machine finish_application(
         |local|::PlanResult::NeedsProviders -> {
             // Stage 06 must see the provider edges before checking the
             // caller. Target supply is still required before publication.
-            let prepared: |bound|::Preparation = blocks? prepare_bound_member(inputs, @parsed.roots, inventory, prefix, target, pages, frozen, product);
+            let prepared: |bound|::Preparation = blocks? prepare_bound_member(inputs, @parsed.roots, inventory, prefix, target, pages, frozen, origin, product);
             product.machine_id = 0;
             // This verdict depends on target-specific edges. A subsequent
             // target without a selection must check its own program.
@@ -3423,7 +3435,17 @@ machine finish_application(
             let diagnosed: bool = match product.selected.count != 0 {
                 false -> false,
                 true -> {
-                    let prepared: |bound|::Preparation = blocks? prepare_bound_member(inputs, @parsed.roots, inventory, prefix, target, pages, frozen, product);
+                    let prepared: |bound|::Preparation = blocks? prepare_bound_member(
+                        inputs,
+                        @parsed.roots,
+                        inventory,
+                        prefix,
+                        target,
+                        pages,
+                        frozen,
+                        origin,
+                        product
+                    );
                     !(prepared in |bound|::Preparation::Ready) && report_binding_failure(command, display_path, inputs, prefix, product)
                 }
             };
@@ -3446,7 +3468,7 @@ machine finish_application(
             false
         },
         |local|::PlanResult::Planned -> {
-            let prepared: |bound|::Preparation = blocks? prepare_bound_member(inputs, @parsed.roots, inventory, prefix, target, pages, frozen, product);
+            let prepared: |bound|::Preparation = blocks? prepare_bound_member(inputs, @parsed.roots, inventory, prefix, target, pages, frozen, origin, product);
             transition {
                 prepared in |bound|::Preparation::Ready && !check_only && command in SourceCommand::Build && product.slot.schema == |targets|::ENTRY_SCHEMA_LINUX_CLI_APP -> {
                     // A source run owns its arguments. Emitted artifacts
@@ -3561,6 +3583,7 @@ machine prepare_registered_test_product(
                     product.files.product = true;
                     transition blocks? |build_sources|::read(
                             |build_sources|::bound(inputs, frozen),
+                            @inputs.packages,
                             @product.imports,
                             inventory,
                             prefix,

@@ -220,7 +220,7 @@ public machine capture_entry(
                                 workspace.capture_failed -> Member::Failed { reason: Preparation::ReadFailed },
                                 workspace.files.used != 0 && (workspace.frozen != frozen || !same_member(workspace)) ->
                                     Member::Failed { reason: Preparation::PathChanged },
-                                workspace.files.used == 0 && !blocks? |build|::read(|build|::bound(inputs, frozen), @workspace.imports, inventory, prefix, @mutable workspace.pool[..], @mutable workspace.files, 0) -> {
+                                workspace.files.used == 0 && !blocks? |build|::read(|build|::bound(inputs, frozen), @inputs.packages, @workspace.imports, inventory, prefix, @mutable workspace.pool[..], @mutable workspace.files, 0) -> {
                                     workspace.capture_failed = true;
                                     Member::Failed { reason: Preparation::ReadFailed }
                                 },
