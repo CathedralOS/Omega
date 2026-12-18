@@ -1369,3 +1369,78 @@ public machine test_def_accounting_and_settled_block_guard()
     require_true(!|ess|::can_specialize_encoded_scalar_block(has_oob, @settled[..], 0u32, true));
     require_true(!|ess|::can_specialize_encoded_scalar_block(has_oob, @settled[..], 2u32, true));
 }
+
+public machine test_function_lattice_buckets_join_poison_and_fail_closed()
+    satisfies EncodedScalarSpecializationTests::run
+    crashes? Trap
+{
+    mutable heads: [u32; 3] = zero_value::<[u32; 3]>();
+    mutable nodes: [|ess|::LatticeBucketNode; 2] = zero_value::<[|ess|::LatticeBucketNode; 2]>();
+    require_true(|ess|::lattice_buckets_init(@mutable heads[..], 3u64));
+    require_true(!|ess|::lattice_buckets_init(@mutable heads[..], 4u64));
+
+    // Bottom join is a no-op; missing key reads Bottom.
+    let r0: |ess|::LatticeBucketJoinOutcome = |ess|::lattice_buckets_join(@mutable heads[..], @mutable nodes[..], 0u64, 1u64, 7u32, |ess|::const_bottom());
+    require_true(r0.ok && !r0.changed && r0.next_node_count == 0u64);
+    require_true(|ess|::const_lattice_equal(|ess|::lattice_buckets_get(@heads[..], @nodes[..], 0u64, 1u64, 7u32), |ess|::const_bottom()));
+
+    // Insert Const(4) on (fn 1, key 7), idempotent re-join, second key (fn 1, key 9) = Const(2).
+    let r1: |ess|::LatticeBucketJoinOutcome = |ess|::lattice_buckets_join(@mutable heads[..], @mutable nodes[..], 0u64, 1u64, 7u32, |ess|::const_known(4u64));
+    require_true(r1.ok && r1.changed && r1.next_node_count == 1u64);
+    let r2: |ess|::LatticeBucketJoinOutcome = |ess|::lattice_buckets_join(
+        @mutable heads[..],
+        @mutable nodes[..],
+        r1.next_node_count,
+        1u64,
+        7u32,
+        |ess|::const_known(4u64)
+    );
+    require_true(r2.ok && !r2.changed && r2.next_node_count == 1u64);
+    let r3: |ess|::LatticeBucketJoinOutcome = |ess|::lattice_buckets_join(
+        @mutable heads[..],
+        @mutable nodes[..],
+        r2.next_node_count,
+        1u64,
+        9u32,
+        |ess|::const_known(2u64)
+    );
+    require_true(r3.ok && r3.changed && r3.next_node_count == 2u64);
+
+    // Conflicting Const(8) widens (fn 1, key 7) in-place to Top without allocating a new node.
+    let r4: |ess|::LatticeBucketJoinOutcome = |ess|::lattice_buckets_join(
+        @mutable heads[..],
+        @mutable nodes[..],
+        r3.next_node_count,
+        1u64,
+        7u32,
+        |ess|::const_known(8u64)
+    );
+    require_true(r4.ok && r4.changed && r4.next_node_count == 2u64);
+    require_true(|ess|::const_lattice_equal(|ess|::lattice_buckets_get(@heads[..], @nodes[..], r4.next_node_count, 1u64, 7u32), |ess|::const_top()));
+    require_true(|ess|::const_lattice_equal(|ess|::lattice_buckets_get(@heads[..], @nodes[..], r4.next_node_count, 1u64, 9u32), |ess|::const_known(2u64)));
+
+    // Fail-closed twins: full node pool on new key, and OOB function index.
+    let full_err: |ess|::LatticeBucketJoinOutcome = |ess|::lattice_buckets_join(
+        @mutable heads[..],
+        @mutable nodes[..],
+        r4.next_node_count,
+        2u64,
+        1u32,
+        |ess|::const_known(1u64)
+    );
+    require_true(!full_err.ok && full_err.next_node_count == 2u64);
+    let oob_err: |ess|::LatticeBucketJoinOutcome = |ess|::lattice_buckets_join(
+        @mutable heads[..],
+        @mutable nodes[..],
+        r4.next_node_count,
+        5u64,
+        1u32,
+        |ess|::const_known(1u64)
+    );
+    require_true(!oob_err.ok);
+
+    // poison_all widens every populated node in one flat sweep; unpopulated fn stays Bottom.
+    require_true(|ess|::lattice_buckets_poison_all(@mutable nodes[..], r4.next_node_count));
+    require_true(|ess|::const_lattice_equal(|ess|::lattice_buckets_get(@heads[..], @nodes[..], r4.next_node_count, 1u64, 9u32), |ess|::const_top()));
+    require_true(|ess|::const_lattice_equal(|ess|::lattice_buckets_get(@heads[..], @nodes[..], r4.next_node_count, 2u64, 9u32), |ess|::const_bottom()));
+}
