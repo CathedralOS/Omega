@@ -333,29 +333,65 @@ public machine kb_shr(
     }
 }
 
-machine ctz_loop(
-    x: u64,
-    idx: u32
+public machine trailing_zeros_u64(
+    x: u64
 ) -> u32
-    requires idx <= 64u32
-    terminates by 64u32 - idx
+    ensures result <= 64u32
 {
-    match idx >= 64u32 {
+    match x == 0u64 {
         true -> 64u32,
         false -> {
-            let bit: u64 = 1u64 << (idx as u64);
-            match (x & bit) != 0u64 {
-                true -> idx,
-                false -> ctz_loop(x, idx + 1u32)
+            let z32: bool = (x & 0xffffffffu64) == 0u64;
+            let m1: u64 = match z32 {
+                true -> x >> 32u64,
+                false -> x
+            };
+            let b1: u32 = match z32 {
+                true -> 32u32,
+                false -> 0u32
+            };
+            let z16: bool = (m1 & 0xffffu64) == 0u64;
+            let m2: u64 = match z16 {
+                true -> m1 >> 16u64,
+                false -> m1
+            };
+            let b2: u32 = match z16 {
+                true -> b1 + 16u32,
+                false -> b1
+            };
+            let z8: bool = (m2 & 0xffu64) == 0u64;
+            let m3: u64 = match z8 {
+                true -> m2 >> 8u64,
+                false -> m2
+            };
+            let b3: u32 = match z8 {
+                true -> b2 + 8u32,
+                false -> b2
+            };
+            let z4: bool = (m3 & 0xfu64) == 0u64;
+            let m4: u64 = match z4 {
+                true -> m3 >> 4u64,
+                false -> m3
+            };
+            let b4: u32 = match z4 {
+                true -> b3 + 4u32,
+                false -> b3
+            };
+            let z2: bool = (m4 & 0x3u64) == 0u64;
+            let m5: u64 = match z2 {
+                true -> m4 >> 2u64,
+                false -> m4
+            };
+            let b5: u32 = match z2 {
+                true -> b4 + 2u32,
+                false -> b4
+            };
+            match (m5 & 0x1u64) == 0u64 {
+                true -> b5 + 1u32,
+                false -> b5
             }
         }
     }
-}
-
-public machine trailing_zeros_u64(
-    x: u64
-) -> u32 {
-    ctz_loop(x, 0u32)
 }
 
 // Forward topological evaluation of every node `0..node_count` into `node_bits`.

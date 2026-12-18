@@ -1101,3 +1101,30 @@ public machine test_counterexample_300_vars_and_equalities_unbounded()
         }
     }
 }
+
+machine verify_kb_ctz_loop(
+    bit: u64
+)
+    requires bit <= 64u64
+    terminates by 64u64 - bit
+    crashes? Trap
+{
+    match bit < 64u64 {
+        false -> {},
+        true -> {
+            let expected: u32 = bit as u32;
+            expect(|kb|::trailing_zeros_u64(1u64 << bit) == expected);
+            expect(|kb|::trailing_zeros_u64(18446744073709551615u64 <<% bit) == expected);
+            verify_kb_ctz_loop(bit + 1u64)
+        }
+    }
+}
+
+public machine test_known_bits_binary_search_trailing_zeros_all_64_bits()
+    satisfies CounterexampleTests::run
+    crashes? Trap
+{
+    expect(|kb|::trailing_zeros_u64(0u64) == 64u32);
+    expect(|kb|::trailing_zeros_u64(18446744073709551615u64) == 0u32);
+    verify_kb_ctz_loop(0u64);
+}
