@@ -1,0 +1,13 @@
+local score=24
+ACGTCGGGATCGA
+ACGTC---ATCGA
+local score=24
+ACGTC---ATCGA
+ACGTCGGGATCGA
+extension score=22
+AGAAAGAGCAATTGT
+AGAA-----AATTGT
+substitution score=16
+ACGTTAC
+ACGCTAC
+disjoint score=0
