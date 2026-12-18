@@ -129,6 +129,13 @@ public machine ev_rec_clauses_cursor_finish_ok(
     |rec_cl|::cursor_finish(cursor) == |rec_cl|::REC_OK
 }
 
+public machine ev_rec_clauses_slice_cursor_finish_ok(
+    bytes: @[u8],
+    pos: u64
+) -> bool {
+    |rec_cl|::slice_cursor_finish(bytes, pos) == |rec_cl|::REC_OK
+}
+
 public machine ev_rec_terminal_cursor_finish_ok(
     len: u64
 ) -> bool
@@ -137,6 +144,13 @@ public machine ev_rec_terminal_cursor_finish_ok(
     mutable bytes: [u8; 128];
     let cursor: |rec_term|::RecCursor = |rec_term|::cursor_new(bytes, len);
     |rec_term|::cursor_finish(cursor) == |rec_term|::REC_OK
+}
+
+public machine ev_rec_terminal_slice_cursor_finish_ok(
+    bytes: @[u8],
+    pos: u64
+) -> bool {
+    |rec_term|::slice_cursor_finish(bytes, pos) == |rec_term|::REC_OK
 }
 
 public machine ev_rec_text_hex_nibble(
