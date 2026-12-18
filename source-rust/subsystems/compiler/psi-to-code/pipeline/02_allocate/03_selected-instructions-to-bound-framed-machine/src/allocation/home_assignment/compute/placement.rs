@@ -278,6 +278,17 @@ fn assign_with_scratch(
         &scratch.affinities,
         &mut scratch.conflicts_scratch,
     )?;
+    if architecture == target::Architecture::Aarch64
+        && let Some(function) = selected
+    {
+        scratch.affinities.prefer_aarch64_arguments(
+            function,
+            physical,
+            &domains,
+            &scratch.domain_of,
+            &scratch.conflicts,
+        );
+    }
     scratch.two_address.reset_weighted(
         architecture,
         domains.len(),
@@ -529,6 +540,7 @@ fn preferred_view(
         let neighbor_affinities = prepared.affinities.get_domain_affinities(neighbor);
         let rev_pair = pair.reversed();
         let neighbor_views = viable.views(neighbor);
+        let mut incoming = prepared.affinities.entry_view(neighbor);
         for affinity in neighbor_affinities {
             if let Some(partner_view) = state
                 .homes
@@ -536,6 +548,9 @@ fn preferred_view(
                 .copied()
                 .flatten()
             {
+                if incoming == Some(partner_view) {
+                    incoming = None;
+                }
                 let target_view = if neighbor_views.binary_search(&partner_view).is_ok() {
                     Some(partner_view)
                 } else {
@@ -554,9 +569,18 @@ fn preferred_view(
                 }
             }
         }
+        // An unrelated temporary can be placed before the loop parameter.
+        // Count a lost incoming view once, unless its direct copy already voted.
+        if let Some(view) = incoming
+            && neighbor_views.binary_search(&view).is_ok()
+            && let Ok(position) = pool.binary_search(&view)
+            && prepared.conflicts.conflicts_with_pair(rev_pair, view, view)
+        {
+            stolen_by_pool[position] += 1;
+        }
     }
     let mut leading = None::<(
-        usize,
+        (usize, bool),
         usize,
         Reverse<usize>,
         i32,
@@ -566,6 +590,7 @@ fn preferred_view(
         Reverse<u8>,
         RegisterViewId,
     )>;
+    let incoming = prepared.affinities.entry_view(domain_index);
     for (pool_idx, &view) in pool.iter().enumerate() {
         let mut guaranteed = 0usize;
         for affinity in domain_affinities {
@@ -579,6 +604,7 @@ fn preferred_view(
                 guaranteed += usize::from(affinity.weight);
             }
         }
+        let guaranteed = (guaranteed, incoming == Some(view));
         let mut votes = 0usize;
         for entry in &outlooks.entries {
             let partner_views = viable.views(entry.partner_domain);
@@ -1329,6 +1355,11 @@ fn preferred_view_mask(
             }
             search_mask = best_guaranteed_mask;
         }
+        if let Some(view) = prepared.affinities.entry_view(domain_index)
+            && search_mask & (1u128 << view.0) != 0
+        {
+            return Some(view);
+        }
         if has_active_partner {
             search_mask = narrow_by_partner_votes_mask(
                 domain_index,
@@ -1370,6 +1401,16 @@ fn preferred_view_mask(
         }
         let n_mask = viable_masks[neighbor];
         let common_mask = assigned_partner_mask[neighbor] & search_mask & n_mask;
+        if let Some(view) = prepared.affinities.entry_view(neighbor) {
+            let bit = 1u128 << view.0;
+            if common_mask & bit == 0
+                && search_mask & n_mask & bit != 0
+                && conflicts.conflict_mask(pair.reversed(), view) & bit != 0
+            {
+                stolen_mask |= bit;
+                stolen_by_view[usize::from(view.0)] += 1;
+            }
+        }
         if common_mask == 0 {
             continue;
         }
@@ -3495,6 +3536,81 @@ mod tests {
                 early_clobbers: Vec::new(),
             },
         )
+    }
+
+    #[test]
+    fn aarch64_entry_copy_chain_keeps_the_argument_view_unless_it_interferes() {
+        use selected_instructions::{VirtualRegister, VirtualRegisterOrigin};
+        use semantic_vocabulary::{IntegerSign, IntegerType, PlaceId, ScalarType};
+
+        let environment =
+            baseline_target_register_environment(NativeTarget::linux_arm64()).unwrap();
+        let physical = environment.physical();
+        let view = |name| physical.model().view_named(name).unwrap().id;
+        let mut scratch = PlacementScratch::default();
+        for with_vectors in [false, true] {
+            // The index (4) has the most conflicts and gets placed first.
+            // The loop argument (3) follows, before its two transport copies.
+            let (mut legality, mut ranges) = build_synthetic_function(&environment, 1, 8, 8, 1);
+            ranges.interference = [(3, 4), (3, 5), (4, 5), (4, 6)]
+                .map(|(lower, higher)| VirtualInterference {
+                    lower: VirtualRegisterId(lower),
+                    higher: VirtualRegisterId(higher),
+                })
+                .to_vec()
+                .into();
+            ranges.copy_affinities = vec![copy(0, 0, 1), copy(1, 1, 2), copy(2, 2, 3)];
+            if with_vectors {
+                // A high Q view exercises the slice allocator used by NEON kernels.
+                let vector = view("q29");
+                let class = physical.model().view(vector).unwrap().class;
+                legality.virtual_registers[7].class = class;
+                legality.virtual_registers[7].spans[0].candidates = [vector].into();
+                ranges.virtual_registers[7].class = class;
+            }
+            for (name, blocked) in [("x5", false), ("x0", false), ("x0", true)] {
+                let incoming = view(name);
+                legality.virtual_registers[0].spans[0].candidates = [incoming].into();
+                if blocked {
+                    legality.virtual_registers[4].spans[0].candidates = [incoming].into();
+                }
+                let mut function = synthetic_selected_function(Vec::new());
+                function.virtual_registers.push(VirtualRegister {
+                    id: VirtualRegisterId(0),
+                    class: legality.virtual_registers[0].class,
+                    scalar_type: ScalarType::Integer(
+                        IntegerType::new(IntegerSign::Unsigned, 64).unwrap(),
+                    ),
+                    origin: VirtualRegisterOrigin::StructuralParameter {
+                        place: PlaceId::new(1).unwrap(),
+                        parameter_index: 0,
+                    },
+                    definition_site: None,
+                    entry_fixed_view: Some(incoming),
+                });
+                let result = compute_function_with_avoided_views_and_scratch(
+                    PlacementInputs {
+                        function: 0,
+                        legality: &legality,
+                        ranges: &ranges,
+                        selected: Some(&function),
+                        physical,
+                        avoid_mask: 0,
+                        avoid_views: &[],
+                    },
+                    None,
+                    &mut scratch,
+                )
+                .unwrap();
+                let homes = &result.assignments;
+                assert_ne!(homes[3].view, homes[4].view);
+                if blocked {
+                    assert_eq!(homes[4].view, incoming);
+                } else {
+                    assert!(homes[..4].iter().all(|home| home.view == incoming));
+                }
+            }
+        }
     }
 
     #[test]

@@ -5,6 +5,7 @@
 //! fixups automatically track tighter block layouts, and is replayed
 //! deterministically by `frame_application::validate` under `--every-validator`.
 
+mod aarch64_control;
 mod aarch64_decode;
 mod aarch64_ldpstp;
 pub(crate) mod cost;
@@ -44,9 +45,9 @@ fn trace_spans(fragment: &FunctionFragment, stage: &str) {
     }
 }
 
-/// Optimize a framed `FunctionFragment` in place (AArch64 `ldp`/`stp` pairing +
-/// post-index addressing, or x86-64 peepholes, fallthrough jump elision, short
-/// conditional branch relaxation, and local basic-block latency scheduling).
+/// Optimize a framed `FunctionFragment` in place. Both targets elide fallthrough
+/// jumps. AArch64 also folds loop tests and pairs transfers. x86-64 relaxes
+/// conditional branches and schedules instructions within basic blocks.
 /// Update fragment bytes, offsets, fixups, and epilogues when the layout changes.
 pub(crate) fn optimize_function_fragment(
     fragment: &mut FunctionFragment,
@@ -61,9 +62,11 @@ pub(crate) fn optimize_function_fragment(
 
     #[cfg(feature = "recovery-trace")]
     trace_spans(fragment, "framed");
-    let mut changed = false;
-    changed |=
-        spill_reload::eliminate_redundant_spill_reloads(fragment, architecture, frame_layout);
+    let Some(successors) = spill_reload::build_successors(fragment) else {
+        return Ok(());
+    };
+    let mut changed =
+        spill_reload::forward_reloads(fragment, architecture, frame_layout, &successors);
     #[cfg(feature = "recovery-trace")]
     trace_spans(fragment, "forwarded");
     let live_out = if architecture == Architecture::X86_64 {
@@ -88,11 +91,11 @@ pub(crate) fn optimize_function_fragment(
             &mut aarch64_words,
         );
     }
-    if architecture == Architecture::X86_64 {
-        changed |= elide_x86_64_fallthrough_jumps(fragment);
-        if let Some(controls) = controls {
-            changed |= shorten_x86_64_conditional_branches(fragment, controls);
-        }
+    changed |= elide_fallthrough_jumps(fragment);
+    if architecture == Architecture::Aarch64 {
+        changed |= aarch64_control::fold_tests(fragment, &successors);
+    } else if let Some(controls) = controls {
+        changed |= shorten_x86_64_conditional_branches(fragment, controls);
     }
     if changed {
         rebuild_fragment_layout(fragment, epilogues)?;
@@ -450,11 +453,11 @@ fn step_backward_x86_64_liveness(row: &FunctionFragmentInstructionSpan, live: &m
     *live = (*live & keep) | use_mask;
 }
 
-/// Elide trailing unconditional `jmp` instructions whose destination is the
+/// Elide trailing unconditional jumps whose destination is the
 /// immediately following block. `frame_application::patch_branches` and
 /// `frame_application::validate` already preserve and verify zero-byte
 /// fallthrough jumps.
-fn elide_x86_64_fallthrough_jumps(fragment: &mut FunctionFragment) -> bool {
+fn elide_fallthrough_jumps(fragment: &mut FunctionFragment) -> bool {
     let mut changed = false;
     for i in 0..fragment.blocks.len().saturating_sub(1) {
         let next_block = fragment.blocks[i + 1].block;

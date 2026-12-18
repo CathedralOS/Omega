@@ -1,4 +1,6 @@
-use selected_instructions::{CopyAffinity, VirtualRegisterId};
+use super::{domain::AllocationDomain, prepared_conflicts::PreparedConflicts};
+use register_model::{RegisterViewId, ValidatedPhysicalRegisterModel};
+use selected_instructions::{CopyAffinity, SelectedFunction, VirtualRegisterId};
 
 pub(crate) const NO_DOMAIN: u32 = u32::MAX;
 
@@ -10,6 +12,7 @@ pub(crate) struct DomainAffinity {
     /// at deeper nesting levels so inner-loop copy coalescing takes priority over
     /// cold outer-loop copies.
     pub(crate) weight: u16,
+    forward: bool,
 }
 
 impl DomainAffinity {
@@ -23,6 +26,8 @@ impl DomainAffinity {
 pub(crate) struct PreparedAffinities {
     offsets: Vec<u32>,
     entries: Vec<DomainAffinity>,
+    entry_masks: Vec<u128>,
+    pending: Vec<usize>,
 }
 
 impl PreparedAffinities {
@@ -51,6 +56,7 @@ impl PreparedAffinities {
     ) {
         self.offsets.clear();
         self.entries.clear();
+        self.entry_masks.clear();
         if affinities.is_empty() || domain_count == 0 {
             return;
         }
@@ -82,6 +88,7 @@ impl PreparedAffinities {
                 partner: VirtualRegisterId(0),
                 partner_domain: NO_DOMAIN,
                 weight: 1,
+                forward: false,
             },
         );
         for affinity in affinities {
@@ -98,6 +105,7 @@ impl PreparedAffinities {
                     partner: affinity.destination,
                     partner_domain: destination_domain,
                     weight,
+                    forward: true,
                 };
                 self.offsets[source_domain as usize] += 1;
             }
@@ -107,12 +115,77 @@ impl PreparedAffinities {
                     partner: affinity.source,
                     partner_domain: source_domain,
                     weight,
+                    forward: false,
                 };
                 self.offsets[destination_domain as usize] += 1;
             }
         }
         self.offsets.copy_within(0..domain_count, 1);
         self.offsets[0] = 0;
+    }
+
+    // Entry transport can pass through several snapshots before reaching the
+    // loop parameter selected first by degree. Follow only forward copy links
+    // that can share the incoming X register. Each (domain, argument view)
+    // enters the worklist at most once, even across a backedge. These hints
+    // never count as executed copies in post-coloring exchange scores.
+    pub(super) fn prefer_aarch64_arguments(
+        &mut self,
+        function: &SelectedFunction,
+        physical: &ValidatedPhysicalRegisterModel,
+        domains: &[AllocationDomain<'_>],
+        domain_of: &[u32],
+        conflicts: &PreparedConflicts,
+    ) {
+        if self.is_empty() {
+            return;
+        }
+        for register in &function.virtual_registers {
+            let Some(view) = register.entry_fixed_view else {
+                continue;
+            };
+            let Some(&source) = domain_of.get(register.id.0 as usize) else {
+                continue;
+            };
+            let source = source as usize;
+            if source >= domains.len()
+                || target_aarch64::Aarch64RegisterBank::X
+                    .encoding(physical, view)
+                    .is_none()
+            {
+                continue;
+            }
+            let bit = 1u128 << view.0;
+            self.entry_masks.resize(domains.len(), 0);
+            if domains[source].candidates_mask & bit == 0 || self.entry_masks[source] & bit != 0 {
+                continue;
+            }
+            self.entry_masks[source] |= bit;
+            self.pending.push(source);
+            while let Some(current) = self.pending.pop() {
+                let start = self.offsets[current] as usize;
+                let end = self.offsets[current + 1] as usize;
+                for edge in &self.entries[start..end] {
+                    if edge.forward
+                        && let Some(next) = edge.partner_domain_index()
+                        && self.entry_masks[next] & bit == 0
+                        && domains[next].candidates_mask & bit != 0
+                        && !conflicts.constrained(current, next)
+                    {
+                        self.entry_masks[next] |= bit;
+                        self.pending.push(next);
+                    }
+                }
+            }
+        }
+    }
+
+    // At a join with different incoming registers let normal copy weights decide.
+    #[inline]
+    pub(super) fn entry_view(&self, domain: usize) -> Option<RegisterViewId> {
+        let mask = *self.entry_masks.get(domain)?;
+        mask.is_power_of_two()
+            .then(|| RegisterViewId(mask.trailing_zeros() as u16))
     }
 
     #[inline]

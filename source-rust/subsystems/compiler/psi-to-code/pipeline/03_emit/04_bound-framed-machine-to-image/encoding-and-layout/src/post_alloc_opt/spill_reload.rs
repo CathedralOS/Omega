@@ -221,13 +221,25 @@ impl SlotState {
     }
 }
 
-/// Eliminate redundant stack-slot reloads and forward stack-slot stores to
-/// subsequent loads across the fragment CFG. Returns `true` if any instruction
-/// bytes were modified or cleared.
+#[cfg(test)]
 pub(super) fn eliminate_redundant_spill_reloads(
     fragment: &mut FunctionFragment,
     architecture: Architecture,
     frame_layout: Option<&FunctionTargetFrameLayout>,
+) -> bool {
+    build_successors(fragment).is_some_and(|successors| {
+        forward_reloads(fragment, architecture, frame_layout, &successors)
+    })
+}
+
+/// Eliminate redundant stack-slot reloads and forward stack-slot stores to
+/// subsequent loads across the fragment CFG. Returns `true` if any instruction
+/// bytes were modified or cleared.
+pub(super) fn forward_reloads(
+    fragment: &mut FunctionFragment,
+    architecture: Architecture,
+    frame_layout: Option<&FunctionTargetFrameLayout>,
+    succs: &SuccessorGraph,
 ) -> bool {
     if !matches!(architecture, Architecture::X86_64 | Architecture::Aarch64)
         || fragment.blocks.is_empty()
@@ -243,9 +255,6 @@ pub(super) fn eliminate_redundant_spill_reloads(
 
     let escape = StackEscapeInfo::build(fragment, architecture, frame_layout);
     let block_count = fragment.blocks.len();
-    let Some(succs) = build_successors(fragment) else {
-        return false;
-    };
 
     // Forward dataflow fixed point over `SlotState`.
     let mut in_state: Vec<Option<SlotState>> = vec![None; block_count];
@@ -306,7 +315,7 @@ pub(super) struct SuccessorGraph {
 
 impl SuccessorGraph {
     #[inline]
-    fn of(&self, block: usize) -> &[u32] {
+    pub(super) fn of(&self, block: usize) -> &[u32] {
         let start = self.offsets[block] as usize;
         let end = self.offsets[block + 1] as usize;
         &self.targets[start..end]
