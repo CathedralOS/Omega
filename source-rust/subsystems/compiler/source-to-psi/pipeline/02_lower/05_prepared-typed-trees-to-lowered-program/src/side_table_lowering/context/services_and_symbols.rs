@@ -153,6 +153,16 @@ impl<'a> SideTableContext<'a> {
         use_alias_const_params: bool,
         depth: usize,
     ) -> Option<u64> {
+        self.evaluate_extent_expression(expr_handle, use_alias_const_params, depth, None)
+    }
+
+    pub(super) fn evaluate_extent_expression(
+        &self,
+        expr_handle: syntax_trees::expression::ExpressionHandle,
+        use_alias_const_params: bool,
+        depth: usize,
+        specialization: Option<(MachineId, &[u32])>,
+    ) -> Option<u64> {
         if depth >= 16 {
             return None;
         }
@@ -183,24 +193,29 @@ impl<'a> SideTableContext<'a> {
                 {
                     return self.evaluate_const_u64_expression(constant.value(), false, depth + 1);
                 }
-                if use_alias_const_params {
-                    return self
+                if use_alias_const_params
+                    && let Some(&(_, value)) = self
                         .active_alias_const_params
                         .iter()
-                        .find_map(|&(parameter, value)| (parameter == symbol).then_some(value));
+                        .find(|&&(parameter, _)| parameter == symbol)
+                {
+                    return Some(value);
                 }
-                None
+                let (machine, arguments) = specialization?;
+                self.extent_for_symbol(machine, symbol, arguments)
             }
             syntax_trees::expression::ExpressionNode::Binary(binary) => {
-                let lhs = self.evaluate_const_u64_expression(
+                let lhs = self.evaluate_extent_expression(
                     binary.left,
                     use_alias_const_params,
                     depth + 1,
+                    specialization,
                 )?;
-                let rhs = self.evaluate_const_u64_expression(
+                let rhs = self.evaluate_extent_expression(
                     binary.right,
                     use_alias_const_params,
                     depth + 1,
+                    specialization,
                 )?;
                 match binary.operator {
                     syntax_trees::expression::BinaryOperator::Add => lhs.checked_add(rhs),
@@ -376,10 +391,49 @@ impl<'a> SideTableContext<'a> {
         }
     }
 
+    // A product and a dependency can each import the same toolchain marker.
+    // Only identical authenticated declarations share the published service.
+    fn core_marker(
+        &self,
+        key: &ServiceKey,
+    ) -> Option<(&std::path::Path, &str, source_text::SourceSpan)> {
+        let ServiceKey::Declaration(owner) = key else {
+            return None;
+        };
+        let Item::Trait(declaration) = self.syntax.items.item(self.item_for_symbol(owner.raw())?)
+        else {
+            return None;
+        };
+        let span = declaration.name.source_span();
+        let file = self.sources?.get(span.source_id)?;
+        (file.origin == source_admission::SourceOrigin::Toolchain
+            && declaration.is_boundary
+            && declaration.is_public
+            && declaration.machines.is_empty()
+            && declaration.type_parameters.is_empty())
+        .then_some((file.path.as_path(), file.source.as_ref(), span))
+    }
+
     pub(in super::super) fn intern_service_key(
         &mut self,
         key: ServiceKey,
     ) -> semantic_vocabulary::ServiceId {
+        if let ServiceKey::Declaration(owner) = &key
+            && let Some((path, text, span)) = self.core_marker(&key)
+            && let Some(position) = self.service_keys.iter().position(|candidate| {
+                self.core_marker(candidate)
+                    .is_some_and(|(other_path, other_text, other_span)| {
+                        path == other_path && span.span == other_span.span && text == other_text
+                    })
+            })
+        {
+            let id = semantic_vocabulary::ServiceId::new(position as u64 + 1)
+                .expect("nonzero service id");
+            if self.service_keys[position] != key && !self.service_aliases.contains(&(*owner, id)) {
+                self.service_aliases.push((*owner, id));
+            }
+            return id;
+        }
         let position = self
             .service_keys
             .iter()

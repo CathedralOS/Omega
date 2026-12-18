@@ -1481,6 +1481,10 @@ pub fn lower_from_side_tables_with_extra_roots(
 pub struct SideTableLoweredRoots {
     indexed_helpers: Vec<IndexedHelper>,
     specializations: Vec<Option<MachineId>>,
+    service_aliases: Vec<(
+        symbol_resolved_trees::side_table::SymbolId,
+        semantic_vocabulary::ServiceId,
+    )>,
     service_owners: Vec<Option<symbol_resolved_trees::side_table::SymbolId>>,
     machines: Vec<(u32, MachineId)>,
     policy_machines: Vec<(u32, MachineId)>,
@@ -1604,6 +1608,13 @@ impl SideTableLoweredRoots {
         &self,
         owner: symbol_resolved_trees::side_table::SymbolId,
     ) -> Option<semantic_vocabulary::ServiceId> {
+        if let Some((_, id)) = self
+            .service_aliases
+            .iter()
+            .find(|(alias, _)| *alias == owner)
+        {
+            return Some(*id);
+        }
         let index = self
             .service_owners
             .iter()
@@ -3985,6 +3996,7 @@ fn lower_from_side_tables_internal(
     }
 
     let roots = SideTableLoweredRoots {
+        service_aliases: context.service_aliases.clone(),
         service_owners: context
             .service_keys
             .iter()

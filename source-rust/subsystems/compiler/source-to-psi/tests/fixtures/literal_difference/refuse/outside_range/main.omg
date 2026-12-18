@@ -1,0 +1,3 @@
+machine main() {
+    let difference: u64 = 0 - 1;
+}

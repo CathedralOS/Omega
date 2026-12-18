@@ -752,6 +752,7 @@ pub(crate) struct SideTableContext<'a> {
     /// `ConformanceMember` blocks where Stage 02 does not assign a non-zero `item_symbol`).
     item_to_machine: Vec<(ItemHandle, MachineId)>,
     /// Interned service names indexed by 1-based `ServiceId`.
+    pub(super) service_aliases: Vec<(SymbolId, semantic_vocabulary::ServiceId)>,
     pub(super) service_keys: Vec<ServiceKey>,
     /// Nominal trait records materialized from non-boundary, non-generic `Item::Trait`.
     trait_records: Vec<(StructuralTypeId, String)>,
@@ -872,6 +873,7 @@ impl<'a> SideTableContext<'a> {
             machine_plans: Vec::new(),
             qualified_arguments: Vec::new(),
             item_to_machine: Vec::new(),
+            service_aliases: Vec::new(),
             service_keys: Vec::new(),
             trait_records: Vec::new(),
             builtin_atomic_generic_symbols: Vec::new(),

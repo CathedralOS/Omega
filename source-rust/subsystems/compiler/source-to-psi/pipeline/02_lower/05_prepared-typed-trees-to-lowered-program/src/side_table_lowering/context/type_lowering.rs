@@ -2226,7 +2226,12 @@ impl<'a> SideTableContext<'a> {
                             .dense_index
                             .expressions
                             .handle_at(expression_slot as usize)?;
-                        self.evaluate_const_u64_expression(handle, true, 0)
+                        self.evaluate_extent_expression(
+                            handle,
+                            true,
+                            0,
+                            Some((machine_id, spec_type_args)),
+                        )
                     });
                 resolved_expr.ok_or_else(|| {
                     refuse(

@@ -1,0 +1,6 @@
+data Table { values: [f64; 8]; }
+machine read(table: @Table) -> f64 {
+    let index: i32 = -1;
+    table.values[index]
+}
+machine main() {}

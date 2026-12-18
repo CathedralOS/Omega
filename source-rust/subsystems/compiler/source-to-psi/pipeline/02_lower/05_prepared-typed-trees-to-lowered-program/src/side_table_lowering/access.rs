@@ -554,6 +554,24 @@ pub(super) fn publish_conformers(
     Ok(())
 }
 
+// Plain floating-point domains have nominal membership without a predicate.
+// Preserve their declaration identity through the same membership tables as
+// explicit issuance, with unrestricted introduction only for a plain marker.
+fn float_marker(context: &SideTableContext<'_>, definition: &DomainDefinition) -> bool {
+    definition.facts.is_empty()
+        && definition.type_parameters.is_empty()
+        && definition.index_arguments.is_empty()
+        && definition.access_policy.is_none()
+        && definition.classification.is_none()
+        && definition.predicate_presence == language_core::DomainPredicatePresence::Absent
+        && definition.cleanup_selection.is_none()
+        && definition.alias.is_none()
+        && context
+            .type_reference_type(definition.target_type)
+            .and_then(|target| context.typed.type_pool.row(target))
+            .is_some_and(|row| row.kind == typed_trees::side_table::TypeKind::Float)
+}
+
 fn domain_policy_plan(
     context: &SideTableContext<'_>,
     definition: &DomainDefinition,
@@ -561,7 +579,9 @@ fn domain_policy_plan(
     if let Some(policy) = definition.access_policy.as_deref() {
         policy_plan(context, policy)
     } else {
-        super::contracts::content::has_projection(context, definition).then_some(AccessPolicyPlan {
+        (super::contracts::content::has_projection(context, definition)
+            || float_marker(context, definition))
+        .then_some(AccessPolicyPlan {
             issuance: Issuance::Unrestricted,
             readers: Vec::new(),
             writers: Vec::new(),
@@ -575,6 +595,7 @@ pub(super) fn needs_membership(
     definition: &DomainDefinition,
 ) -> bool {
     definition.access_policy.is_some()
+        || float_marker(context, definition)
         || super::contracts::content::has_projection(context, definition)
 }
 

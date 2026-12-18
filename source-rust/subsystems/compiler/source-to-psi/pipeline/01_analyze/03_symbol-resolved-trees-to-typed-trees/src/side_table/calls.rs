@@ -811,6 +811,7 @@ impl<'input> SideTableTyper<'input> {
         call: &TableCallExpression,
         span: SourceSpan,
         expected: Option<TypeId>,
+        destination: Destination,
     ) -> Option<TypeId> {
         let argument_handles = self.ast.expressions.expression_handles(call.arguments);
 
@@ -1209,27 +1210,64 @@ impl<'input> SideTableTyper<'input> {
                         .iter()
                         .map(|&arg| self.type_expression(arg, None))
                         .collect();
-                    if let Some((winning_sym, _)) =
-                        same_arity_candidates.iter().find(|&&(_, sig)| {
-                            let Some(row) = self.typed.type_pool.row(sig) else {
+                    let destination_type = match destination {
+                        Destination::Result => Some(self.state_return_type_ref),
+                        Destination::Local(reference) => Some(reference),
+                        _ => None,
+                    };
+                    let required_domain = match destination {
+                        Destination::RemovedDomain(domain) => Some(domain),
+                        _ => destination_type.and_then(|reference| self.binding_domain(reference)),
+                    };
+                    let mut compatible = same_arity_candidates.iter().filter(|&&(_, sig)| {
+                        let Some(row) = self.typed.type_pool.row(sig) else {
+                            return false;
+                        };
+                        let params = self
+                            .typed
+                            .type_pool
+                            .arguments_slice(row.data_first, row.data_second);
+                        params.iter().zip(arg_types.iter()).all(|(&p_raw, &a_opt)| {
+                            let Some(formal) = TypeId::new(p_raw) else {
                                 return false;
                             };
-                            let params = self
-                                .typed
-                                .type_pool
-                                .arguments_slice(row.data_first, row.data_second);
-                            params.iter().zip(arg_types.iter()).all(|(&p_raw, &a_opt)| {
-                                let Some(formal) = TypeId::new(p_raw) else {
-                                    return false;
-                                };
-                                let Some(actual) = a_opt else {
-                                    return false;
-                                };
-                                self.overload_argument_compatible(formal, actual, 0)
-                            })
+                            let Some(actual) = a_opt else {
+                                return false;
+                            };
+                            self.overload_argument_compatible(formal, actual, 0)
                         })
-                    {
-                        target_symbol = Some(*winning_sym);
+                    });
+                    if let Some((first, _)) = compatible.next() {
+                        target_symbol = Some(*first);
+                        if let Some(domain) = required_domain {
+                            let mut exact = std::iter::once(*first)
+                                .chain(compatible.map(|&(symbol, _)| symbol))
+                                .filter(|&symbol| {
+                                    self.ast.roots.items.iter().any(|&item| {
+                                        let Item::Machine(machine) = self.ast.items.item(item)
+                                        else {
+                                            return false;
+                                        };
+                                        self.resolved.item_symbol(self.dense_index, item)
+                                            == Some(symbol)
+                                            && self
+                                                .ast
+                                                .items
+                                                .state_handles(machine.states)
+                                                .first()
+                                                .is_some_and(|&entry| {
+                                                    self.binding_domain(
+                                                        self.ast.items.state(entry).return_type,
+                                                    ) == Some(domain)
+                                                })
+                                    })
+                                });
+                            if let Some(selected) = exact.next()
+                                && exact.next().is_none()
+                            {
+                                target_symbol = Some(selected);
+                            }
+                        }
                     }
                 }
             }
