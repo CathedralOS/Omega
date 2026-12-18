@@ -3,8 +3,8 @@
 // Mirrors `source-rust/foundation/diagnostics/diagnostic.rs` 1:1.
 
 use {omega_source_text}/source_text.omg as st;
-use provision.omg as prov;
-use refusal_kind.omg as rk;
+use refusals/provision.omg as prov;
+use refusals/refusal_kind.omg as rk;
 
 public const SEVERITY_ERROR: u8 = 0u8;
 public const SEVERITY_WARNING: u8 = 1u8;

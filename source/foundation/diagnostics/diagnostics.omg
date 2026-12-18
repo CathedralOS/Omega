@@ -1,13 +1,17 @@
-// Unified package entrypoint for `foundation/diagnostics`:
-// wires diagnostic records, line cursors, provision coverage forms, refusal
-// identities/kinds, and diagnostic text rendering behind one surface.
+// Entry point for `source/foundation/diagnostics`.
+//
+// Directory map:
+// - `diagnostics.omg` — package entry point across diagnostics, refusal catalogs, and text rendering
+// - `diagnostic.omg` — core diagnostic record and severity/span metadata
+// - `refusals/` — refusal identities, refusal kinds, and provision metadata (`refusal_identities`, `refusal_kind`, `provision`)
+// - `rendering/` — source line cursors and diagnostic text formatting (`line_cursor`, `text`)
 
 use diagnostic.omg as diag;
-use line_cursor.omg as lc;
-use provision.omg as prov;
-use refusal_identities.omg as rids;
-use refusal_kind.omg as rk;
-use text.omg as txt;
+use rendering/line_cursor.omg as lc;
+use refusals/provision.omg as prov;
+use refusals/refusal_identities.omg as rids;
+use refusals/refusal_kind.omg as rk;
+use rendering/text.omg as txt;
 use {omega_source_text}/source_text.omg as st;
 
 public machine diagnostic_error(

@@ -2,13 +2,13 @@
 // Ports unit tests from `provision.rs`, `refusal_kind.rs`, `text.rs`, and `message.rs`.
 
 use {omega_source_text}/source_text.omg as st;
-use provision.omg as prov;
-use refusal_kind.omg as rk;
-use refusal_identities.omg as rids;
+use refusals/provision.omg as prov;
+use refusals/refusal_kind.omg as rk;
+use refusals/refusal_identities.omg as rids;
 use diagnostic.omg as diag;
-use diagnostics_entrypoints.omg as entry;
-use text.omg as txt;
-use line_cursor.omg as lc;
+use diagnostics.omg as entry;
+use rendering/text.omg as txt;
+use rendering/line_cursor.omg as lc;
 
 public data DiagTestBufs {
     out: [u8; 1024];

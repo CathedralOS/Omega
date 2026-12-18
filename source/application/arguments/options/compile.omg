@@ -1,6 +1,6 @@
 use {omega_source_text}/source_text.omg as st;
 use {omega_diagnostics}/diagnostic.omg as diag;
-use {omega_diagnostics}/text.omg;
+use {omega_diagnostics}/rendering/text.omg;
 use {wire}/codec_bytes.omg as wire;
 use {backend_target}/target_profile.omg as profile;
 use {backend_target}/explicit_target_set.omg as sets;
