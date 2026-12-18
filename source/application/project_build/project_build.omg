@@ -3154,6 +3154,7 @@ machine supplied_application(
     root_path: @[u8],
     successor_path: @[u8],
     target: u8,
+    registered: bool,
     outcome: BuildInputResult,
     execution: @|activation|::InterpreterWorkspace,
     inputs: @|build_sources|::Workspace,
@@ -3181,7 +3182,8 @@ machine supplied_application(
     transition {
         child.library_count != 1 || child.issuer == 0 || child.issuer >= execution.dependencies.last_activation || !library.opened -> false,
         plan.status != |planner|::PLAN_OK || plan.selected_target_profile != target || plan.product_kind != |planner|::PRODUCT_KIND_APPLICATION -> false,
-        plan.dependency_count != 0 || length == 0 || length > execution.product_text.length || length != name.length -> false,
+        (!registered && plan.dependency_count != 0) || (registered && plan.dependency_count == 0) || length == 0 || length > execution.product_text.length || length != name.length ->
+            false,
         size > plan.normalized_pool.length || name.offset > size || name.length > size - name.offset -> false,
         prior > child.plan.normalized_pool.length || entry.offset > prior || entry.length > prior - entry.offset -> false,
         !|targets|::bytes_eq(@child.plan.normalized_pool[entry.offset..entry.offset + entry.length], successor_path) -> false,
@@ -3193,7 +3195,7 @@ machine supplied_application(
                     transition {
                         count > library.audit.records.length || used > library.bytes.length -> false,
                         !|targets|::bytes_eq(@plan.normalized_pool[name.offset..name.offset + name.length], returned_name) -> false,
-                        !|incoming|::current(child.libraries[0], child.issuer, @child.candidates, @child.plan, profile, child.entries[0], child.seeds[0], digest, @library.bytes[..used], @library.audit.records[..count]) ->
+                        !registered && !|incoming|::current(child.libraries[0], child.issuer, @child.candidates, @child.plan, profile, child.entries[0], child.seeds[0], digest, @library.bytes[..used], @library.audit.records[..count]) ->
                             false,
                         _ -> |graph|::validate(root, returned_name, target, profile, @child.plan, @child.libraries[0])
                     }
@@ -3317,8 +3319,8 @@ public machine prepare_application(
             };
             // Only a closed ordinary registration graph may supply
             // dependency roots during the selected Product's capture.
-            let registered: bool = closure_status in |packages|::Status::Closed && |packages|::readable(@child.query.inputs.packages) && execution.dependencies.query_serial == 0
-                && child.library_count == 0;
+            let registered: bool = closure_status in |packages|::Status::Closed && |packages|::readable(@child.query.inputs.packages) && execution.dependencies.query_serial == 0;
+            let frozen_successor: bool = child.library_count != 0 && !registered;
             let planned: |local|::PlanResult = match registered {
                 true -> |local|::after_packages(@child.query.inputs.packages, @execution.dependencies.host, @product.planning.providers, target),
                 false -> manifest
@@ -3329,7 +3331,7 @@ public machine prepare_application(
                 closure_status in |packages|::Status::Cycle -> fail_child(command, root_display, "cyclic package dependency"),
                 closure_status in |packages|::Status::Invalid -> fail_child(command, root_display, "invalid package dependency graph"),
                 closure_status in |packages|::Status::Capacity -> fail_child(command, root_display, "package dependencies exceed hosted storage"),
-                child.library_count != 0 && (planned in |local|::PlanResult::Planned || planned in |local|::PlanResult::NeedsProviders) && (!stage.is_successor || !supplied_application(root, root_path, logical_path, target, outcome, execution, inputs, children, child, @product.planning.validated)) ->
+                child.library_count != 0 && (planned in |local|::PlanResult::Planned || planned in |local|::PlanResult::NeedsProviders) && (!stage.is_successor || !supplied_application(root, root_path, logical_path, target, registered, outcome, execution, inputs, children, child, @product.planning.validated)) ->
                     fail_child(command, root_display, "successor Build library does not match checked Application inputs"),
                 _ -> {
                     // Select the identity separately. Both views always borrow
@@ -3344,7 +3346,7 @@ public machine prepare_application(
                     };
                     let origin: |build_sources|::Origin = |build_sources|::Origin::Bound {
                         inputs: inputs,
-                        frozen: child.library_count != 0,
+                        frozen: frozen_successor,
                         author: author,
                         access: |build_sources|::Access::Application {
                             registered: registered,
@@ -3372,7 +3374,7 @@ public machine prepare_application(
                                 target,
                                 @child.selections,
                                 @mutable child.query.inputs,
-                                child.library_count != 0,
+                                frozen_successor,
                                 origin,
                                 product
                             ),
@@ -3389,7 +3391,7 @@ public machine prepare_application(
                                 target,
                                 @child.selections,
                                 @mutable child.query.inputs,
-                                child.library_count != 0,
+                                frozen_successor,
                                 origin,
                                 product
                             )
@@ -3409,7 +3411,7 @@ public machine prepare_application(
                             product.machine_id = 0;
                             false
                         },
-                        child.library_count != 0 && (used == 0 || used > product.pool.length || !|build_sources|::frozen_product(inputs, product.files.files[0], @product.pool[..used])) -> {
+                        frozen_successor && (used == 0 || used > product.pool.length || !|build_sources|::frozen_product(inputs, product.files.files[0], @product.pool[..used])) -> {
                             product.machine_id = 0;
                             fail_child(command, root_display, "successor Product differs from captured package")
                         },
