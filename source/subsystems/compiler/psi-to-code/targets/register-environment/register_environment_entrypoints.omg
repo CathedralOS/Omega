@@ -1,10 +1,11 @@
 // Canonical facade entrypoints for the backend_register_environment package.
-// Wires all 3 sibling modules (alpha, catalog, register_environment).
+// Wires all 4 sibling modules (alpha, catalog, register_environment, riscv64).
 
 use {backend_target}/target_profile.omg as tp;
 use alpha.omg as al;
 use catalog.omg as cat;
 use register_environment.omg as re;
+use riscv64.omg as rv64;
 
 public machine register_environment_alpha_register(
     view_id: u16
@@ -12,6 +13,22 @@ public machine register_environment_alpha_register(
     reaches none
 {
     |al|::alpha_register(view_id)
+}
+
+public machine register_environment_riscv64_register(
+    view_id: u16
+) -> |rv64|::Riscv64RegisterLookup
+    reaches none
+{
+    |rv64|::riscv64_register(view_id)
+}
+
+public machine register_environment_build_riscv64_model(
+    out: @mutable |rv64|::Riscv64PhysicalModel
+)
+    reaches none
+{
+    |rv64|::build_riscv64_physical_register_model(out)
 }
 
 public machine register_environment_aarch64_reserves_platform_register(

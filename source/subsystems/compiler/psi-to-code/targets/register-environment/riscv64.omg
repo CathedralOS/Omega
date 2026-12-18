@@ -1,0 +1,346 @@
+// 1:1 Omega port of `targets/register-environment/src/riscv64.rs`.
+// RV64GC integer (x0–x31) and floating-point (f0–f31) register banks.
+// Keep a0–a7 / fa0–fa7 free for parallel argument delivery and t0–t6 / ft0–ft11
+// for binding and address expansion. The allocator owns s1–s11 and fs0–fs11;
+// the frame chain owns s0.
+
+use {backend_register_model}/register_vocabulary.omg as rv;
+use {backend_register_model}/register_model.omg as rm;
+
+public const RISCV64_GPR_COUNT: u64 = 32u64;
+public const RISCV64_FPR_COUNT: u64 = 32u64;
+public const RISCV64_REGISTER_COUNT: u64 = 64u64;
+public const RISCV64_ARGUMENT_COUNT: u64 = 16u64;
+public const RISCV64_RESULT_COUNT: u64 = 4u64;
+public const RISCV64_FIXED_COUNT: u64 = 4u64;
+public const RISCV64_CALLEE_SAVED_COUNT: u64 = 24u64;
+public const RISCV64_CALLER_SAVED_COUNT: u64 = 36u64;
+public const RISCV64_STACK_ALIGNMENT: u16 = 16u16;
+
+// Register bank tags for `Riscv64RegisterLookup`.
+public const RISCV64_BANK_NONE: u8 = 0u8;
+public const RISCV64_BANK_X: u8 = 1u8;
+public const RISCV64_BANK_F: u8 = 2u8;
+
+public data Riscv64RegisterLookup [copy] {
+    found: bool;
+    bank: u8;
+    register: u8;
+}
+
+public data Riscv64PhysicalModel {
+    units: [|rv|::RegisterUnit; 64];
+    views: [|rv|::RegisterView; 64];
+    classes: [|rv|::RegisterClass; 2];
+    convention: |rm|::PreservationConvention;
+    name_pool: [u8; 256];
+    name_len: u64;
+    // Layout of `view_unit_pool`:
+    //   0..64    : identity-mapped unit IDs for each view
+    //   64..80   : argument_views (a0..a7, fa0..fa7)
+    //   80..84   : result_views (a0, a1, fa0, fa1)
+    //   84..88   : fixed units (x0, x2, x3, x4)
+    //   88..112  : callee_saved units (s0..s11, fs0..fs11)
+    //   112..148 : caller_saved units (complement of fixed + callee_saved)
+    view_unit_pool: [u16; 148];
+    class_view_pool: [u16; 64];
+}
+
+// Mirrors `riscv64.rs::riscv64_register`: valid for view IDs `0..=63`.
+public machine riscv64_register(
+    view_id: u16
+) -> Riscv64RegisterLookup
+    reaches none
+{
+    match view_id < 32u16 {
+        true -> Riscv64RegisterLookup { found: true, bank: RISCV64_BANK_X, register: view_id as u8 },
+        false ->
+            match view_id < 64u16 {
+                true -> Riscv64RegisterLookup {
+                        found: true,
+                        bank: RISCV64_BANK_F,
+                        register: (view_id - 32u16) as u8
+                    },
+                false -> Riscv64RegisterLookup { found: false, bank: RISCV64_BANK_NONE, register: 0u8 }
+            }
+    }
+}
+
+public machine riscv64_is_callee_saved_bank_reg(
+    reg: u8
+) -> bool
+    reaches none
+{
+    reg == 8u8 || reg == 9u8 || (reg >= 18u8 && reg <= 27u8)
+}
+
+public machine riscv64_view_is_allocatable(
+    view_id: u16
+) -> bool
+    reaches none
+{
+    match view_id < 32u16 {
+        true -> {
+            let reg: u8 = view_id as u8;
+            reg != 8u8 && riscv64_is_callee_saved_bank_reg(reg)
+        },
+        false ->
+            match view_id < 64u16 {
+                true -> riscv64_is_callee_saved_bank_reg((view_id - 32u16) as u8),
+                false -> false
+            }
+    }
+}
+
+public machine riscv64_unit_is_fixed(
+    unit_id: u16
+) -> bool
+    reaches none
+{
+    unit_id == 0u16 || unit_id == 2u16 || unit_id == 3u16 || unit_id == 4u16
+}
+
+public machine riscv64_unit_is_callee_saved(
+    unit_id: u16
+) -> bool
+    reaches none
+{
+    match unit_id < 32u16 {
+        true -> riscv64_is_callee_saved_bank_reg(unit_id as u8),
+        false ->
+            match unit_id < 64u16 {
+                true -> riscv64_is_callee_saved_bank_reg((unit_id - 32u16) as u8),
+                false -> false
+            }
+    }
+}
+
+public machine riscv64_unit_is_caller_saved(
+    unit_id: u16
+) -> bool
+    reaches none
+{
+    unit_id < 64u16 && !riscv64_unit_is_fixed(unit_id) && !riscv64_unit_is_callee_saved(unit_id)
+}
+
+machine append_literal(
+    pool: @mutable [u8],
+    cursor: u64,
+    src: @[u8]
+) -> |rv|::SliceRange
+    requires cursor <= pool.length && src.length <= pool.length - cursor
+    reaches none
+{
+    copy_bytes(pool, cursor, src, 0u64);
+    |rv|::SliceRange { start: cursor, end: cursor + src.length }
+
+    machine copy_bytes(
+        dst: @mutable [u8],
+        base: u64,
+        bytes: @[u8],
+        idx: u64
+    )
+        requires base <= dst.length && bytes.length <= dst.length - base && idx <= bytes.length
+        terminates by bytes.length - idx
+        reaches none
+    {
+        match idx >= bytes.length {
+            true -> {},
+            false -> {
+                dst[base + idx] = bytes[idx];
+                copy_bytes(dst, base, bytes, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine append_bank_reg_name(
+    pool: @mutable [u8],
+    cursor: u64,
+    prefix: u8,
+    reg: u64
+) -> |rv|::SliceRange
+    requires reg < 32u64 && cursor <= 253u64 && pool.length == 256u64
+    reaches none
+{
+    pool[cursor] = prefix;
+    match reg < 10u64 {
+        true -> {
+            pool[cursor + 1u64] = (48u64 + reg) as u8;
+            |rv|::SliceRange { start: cursor, end: cursor + 2u64 }
+        },
+        false -> {
+            pool[cursor + 1u64] = (48u64 + (reg / 10u64)) as u8;
+            pool[cursor + 2u64] = (48u64 + (reg % 10u64)) as u8;
+            |rv|::SliceRange { start: cursor, end: cursor + 3u64 }
+        }
+    }
+}
+
+// Mirrors `riscv64.rs::validated_riscv64_physical_register_model`:
+// Populates all 64 RV64GC units/views (`x0..x31`, `f0..f31`), the `gpr64`
+// and `fpr64` classes, and the `"lp64d"` preservation convention into
+// caller-owned storage without heap allocation.
+public machine build_riscv64_physical_register_model(
+    out: @mutable Riscv64PhysicalModel
+)
+    reaches none
+{
+    let gpr_name: |rv|::SliceRange = append_literal(@mutable out.name_pool[..], 0u64, "gpr64");
+    let fpr_name: |rv|::SliceRange = append_literal(@mutable out.name_pool[..], 5u64, "fpr64");
+    let conv_name: |rv|::SliceRange = append_literal(@mutable out.name_pool[..], 10u64, "lp64d");
+    let end_name_len: u64 = fill_regs(out, 0u64, 15u64);
+    out.name_len = end_name_len;
+
+    fill_argument_views(out, 0u64);
+    out.view_unit_pool[80u64] = 10u16;
+    out.view_unit_pool[81u64] = 11u16;
+    out.view_unit_pool[82u64] = 42u16;
+    out.view_unit_pool[83u64] = 43u16;
+
+    out.view_unit_pool[84u64] = 0u16;
+    out.view_unit_pool[85u64] = 2u16;
+    out.view_unit_pool[86u64] = 3u16;
+    out.view_unit_pool[87u64] = 4u16;
+
+    fill_saved_pools(out, 0u64, 0u64, 0u64);
+
+    out.classes[0u64] = |rv|::RegisterClass {
+        id: 0u16,
+        name: gpr_name,
+        views: |rv|::SliceRange { start: 0u64, end: 32u64 }
+    };
+    out.classes[1u64] = |rv|::RegisterClass {
+        id: 1u16,
+        name: fpr_name,
+        views: |rv|::SliceRange { start: 32u64, end: 64u64 }
+    };
+    out.convention = |rm|::PreservationConvention {
+        name: conv_name,
+        argument_views: |rv|::SliceRange { start: 64u64, end: 80u64 },
+        result_views: |rv|::SliceRange { start: 80u64, end: 84u64 },
+        caller_saved: |rv|::SliceRange { start: 112u64, end: 148u64 },
+        callee_saved: |rv|::SliceRange { start: 88u64, end: 112u64 },
+        fixed: |rv|::SliceRange { start: 84u64, end: 88u64 },
+        stack_alignment: RISCV64_STACK_ALIGNMENT,
+        red_zone_bytes: 0u16
+    };
+
+    machine fill_regs(
+        model: @mutable Riscv64PhysicalModel,
+        idx: u64,
+        name_cursor: u64
+    ) -> u64
+        requires idx <= RISCV64_REGISTER_COUNT
+        requires name_cursor <= 15u64 + idx * 3u64
+        terminates by RISCV64_REGISTER_COUNT - idx
+        reaches none
+    {
+        match idx >= RISCV64_REGISTER_COUNT {
+            true -> name_cursor,
+            false -> {
+                let id_u16: u16 = idx as u16;
+                let is_gpr: bool = idx < 32u64;
+                let prefix: u8 = match is_gpr {
+                    true -> 120u8, // 'x'
+                    false -> 102u8 // 'f'
+                };
+                let bank_reg: u64 = match is_gpr {
+                    true -> idx,
+                    false -> idx - 32u64
+                };
+                let name_range: |rv|::SliceRange = append_bank_reg_name(@mutable model.name_pool[..], name_cursor, prefix, bank_reg);
+                let next_idx: u64 = idx + 1u64;
+                let max_next_cursor: u64 = 15u64 + next_idx * 3u64;
+                let next_name_cursor: u64 = match name_range.end <= max_next_cursor {
+                    true -> name_range.end,
+                    false -> max_next_cursor
+                };
+                model.view_unit_pool[idx] = id_u16;
+                model.class_view_pool[idx] = id_u16;
+                let kind: u8 = match is_gpr {
+                    true ->
+                        match idx == 2u64 {
+                            true -> |rv|::UNIT_KIND_STACK_POINTER,
+                            false -> |rv|::UNIT_KIND_INTEGER_LANE
+                        },
+                    false -> |rv|::UNIT_KIND_VECTOR_LANE
+                };
+                let class_id: u16 = match is_gpr {
+                    true -> 0u16,
+                    false -> 1u16
+                };
+                model.units[idx] = |rv|::RegisterUnit { id: id_u16, name: name_range, bits: 64u16, kind: kind };
+                model.views[idx] = |rv|::RegisterView {
+                    id: id_u16,
+                    name: name_range,
+                    class_id: class_id,
+                    units: |rv|::SliceRange { start: idx, end: idx + 1u64 },
+                    write_units: |rv|::SliceRange { start: idx, end: idx + 1u64 },
+                    bits: 64u16,
+                    write_semantics: |rv|::WRITE_SEM_EXACT_VIEW,
+                    allocatable: riscv64_view_is_allocatable(id_u16)
+                };
+                fill_regs(model, next_idx, next_name_cursor)
+            }
+        }
+    }
+
+    machine fill_argument_views(
+        model: @mutable Riscv64PhysicalModel,
+        slot: u64
+    )
+        requires slot <= 8u64
+        terminates by 8u64 - slot
+        reaches none
+    {
+        match slot >= 8u64 {
+            true -> {},
+            false -> {
+                model.view_unit_pool[64u64 + slot] = (10u64 + slot) as u16;
+                model.view_unit_pool[72u64 + slot] = (42u64 + slot) as u16;
+                fill_argument_views(model, slot + 1u64)
+            }
+        }
+    }
+
+    machine fill_saved_pools(
+        model: @mutable Riscv64PhysicalModel,
+        unit_idx: u64,
+        callee_cursor: u64,
+        caller_cursor: u64
+    )
+        requires unit_idx <= RISCV64_REGISTER_COUNT
+        requires callee_cursor <= RISCV64_CALLEE_SAVED_COUNT
+        requires caller_cursor <= RISCV64_CALLER_SAVED_COUNT
+        terminates by RISCV64_REGISTER_COUNT - unit_idx
+        reaches none
+    {
+        match unit_idx >= RISCV64_REGISTER_COUNT {
+            true -> {},
+            false -> {
+                let unit_id: u16 = unit_idx as u16;
+                transition riscv64_unit_is_callee_saved(unit_id) {
+                    true -> {
+                        transition callee_cursor < RISCV64_CALLEE_SAVED_COUNT {
+                            true -> {
+                                model.view_unit_pool[88u64 + callee_cursor] = unit_id;
+                                fill_saved_pools(model, unit_idx + 1u64, callee_cursor + 1u64, caller_cursor)
+                            },
+                            false -> fill_saved_pools(model, unit_idx + 1u64, callee_cursor, caller_cursor)
+                        }
+                    },
+                    false -> {
+                        transition riscv64_unit_is_caller_saved(unit_id) && caller_cursor < RISCV64_CALLER_SAVED_COUNT {
+                            true -> {
+                                model.view_unit_pool[112u64 + caller_cursor] = unit_id;
+                                fill_saved_pools(model, unit_idx + 1u64, callee_cursor, caller_cursor + 1u64)
+                            },
+                            false -> fill_saved_pools(model, unit_idx + 1u64, callee_cursor, caller_cursor)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

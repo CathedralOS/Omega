@@ -16,12 +16,17 @@ use register_model::{
 };
 use target::Architecture;
 
-pub fn riscv64_register(view: RegisterViewId) -> Option<MachineRegister> {
+pub const fn riscv64_register(view: RegisterViewId) -> Option<MachineRegister> {
     match view.0 {
         0..=31 => Some(MachineRegister::RiscvX(view.0 as u8)),
         32..=63 => Some(MachineRegister::RiscvF((view.0 - 32) as u8)),
         _ => None,
     }
+}
+
+#[inline]
+const fn is_riscv_callee_saved_reg(number: u8) -> bool {
+    matches!(number, 8 | 9 | 18..=27)
 }
 
 pub fn validated_riscv64_physical_register_model() -> &'static ValidatedPhysicalRegisterModel {
@@ -42,7 +47,7 @@ pub fn validated_riscv64_physical_register_model() -> &'static ValidatedPhysical
                 vec![unit],
                 64,
                 RegisterWriteSemantics::ExactView,
-                number != 8 && RISCV_CALLEE_SAVED_REGISTERS.contains(&number),
+                number != 8 && is_riscv_callee_saved_reg(number),
             );
         }
         for number in 0..32u8 {
@@ -55,7 +60,7 @@ pub fn validated_riscv64_physical_register_model() -> &'static ValidatedPhysical
                 vec![unit],
                 64,
                 RegisterWriteSemantics::ExactView,
-                RISCV_FLOAT_CALLEE_SAVED_REGISTERS.contains(&number),
+                is_riscv_callee_saved_reg(number),
             );
         }
         // zero is hardwired. sp is reserved, gp and tp are platform state.
@@ -110,6 +115,22 @@ mod tests {
             assert_eq!(
                 crate::admits_scalar_add_offset(Architecture::Riscv64, offset),
                 accepted
+            );
+        }
+        for (immediate, accepted) in [(0, true), (2047, true), (2048, false)] {
+            assert_eq!(
+                crate::admits_scalar_unsigned_immediate(Architecture::Riscv64, immediate),
+                accepted
+            );
+        }
+        for number in 0..32u8 {
+            assert_eq!(
+                is_riscv_callee_saved_reg(number),
+                RISCV_CALLEE_SAVED_REGISTERS.contains(&number)
+            );
+            assert_eq!(
+                is_riscv_callee_saved_reg(number),
+                RISCV_FLOAT_CALLEE_SAVED_REGISTERS.contains(&number)
             );
         }
     }
