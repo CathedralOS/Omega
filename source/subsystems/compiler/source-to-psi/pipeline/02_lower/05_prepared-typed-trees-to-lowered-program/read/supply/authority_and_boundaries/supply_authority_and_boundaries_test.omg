@@ -510,3 +510,93 @@ public machine test_generic_run_boundary_primitives_and_disposal_twins()
     assert_true(|ep|::record_requires_explicit_disposal(@records[..], @child_edges[..], 0u64, @mutable visiting[..]));
     assert_true(!|ep|::record_requires_explicit_disposal(@records[..], @child_edges[..], 2u64, @mutable visiting[..]));
 }
+
+public machine test_authority_unbounded_rep_read_and_zero_established_into()
+    satisfies Stage05SupplyAuthorityAndBoundariesTests::run
+    crashes? Trap
+{
+    // Build a 40-record cyclic graph (> 16 records!) where record i references record i+1
+    // (wrapping 39 -> 0) and has an additional plain leaf field.
+    let domains: [|auth|::DomainInfo; 8] = base_domains();
+    mutable records: [|auth|::RecordShapeDesc; 40];
+    fill_record_chain_40(@mutable records[..], 0u64);
+    let root: |auth|::ValueDesc = |auth|::ValueDesc {
+        is_record: true,
+        is_callable: false,
+        record_id: 0u64,
+        domain_count: 0u64,
+        domains: [0u64, 0u64, 0u64, 0u64]
+    };
+
+    // Legacy 16-slot wrappers now fail closed with err_capacity() instead of silently admitting!
+    assert_true(|auth|::representation_read_authorized(root, @domains[..], @records[..]) == |auth|::err_capacity());
+    assert_true(|auth|::check_zero_established(root, true, @domains[..], @records[..]) == |auth|::err_capacity());
+
+    // Caller-owned 64-slot pending and 40/80-slot visited slices admit the 40-record cycle cleanly.
+    mutable rep_pending: [|auth|::ValueDesc; 64];
+    mutable rep_visited: [bool; 40];
+    assert_true(|ep|::representation_read_authorized_into(root, @domains[..], @records[..], @mutable rep_pending[..], @mutable rep_visited[..]) == |auth|::auth_ok());
+
+    mutable zero_pending: [|auth|::ZeroItem; 64];
+    mutable zero_visited: [bool; 80];
+    assert_true(|ep|::check_zero_established_into(root, true, @domains[..], @records[..], @mutable zero_pending[..], @mutable zero_visited[..]) == |auth|::auth_ok());
+
+    // Negative twin 1: make record 39 opaque -> caught past index 16 by both `_into` entrypoints!
+    records[39u64].shape_kind = |auth|::shape_opaque();
+    assert_true(|ep|::representation_read_authorized_into(root, @domains[..], @records[..], @mutable rep_pending[..], @mutable rep_visited[..]) == |auth|::err_opaque_rep_read());
+    assert_true(|ep|::check_zero_established_into(root, true, @domains[..], @records[..], @mutable zero_pending[..], @mutable zero_visited[..]) == |auth|::err_zero_opaque());
+    records[39u64].shape_kind = |auth|::shape_record();
+
+    // Negative twin 2: undersized visited slices refuse fail-closed with err_capacity().
+    mutable rep_visited_small: [bool; 16];
+    assert_true(|ep|::representation_read_authorized_into(root, @domains[..], @records[..], @mutable rep_pending[..], @mutable rep_visited_small[..]) == |auth|::err_capacity());
+    mutable zero_visited_small: [bool; 40];
+    assert_true(|ep|::check_zero_established_into(root, true, @domains[..], @records[..], @mutable zero_pending[..], @mutable zero_visited_small[..]) == |auth|::err_capacity());
+
+    machine fill_record_chain_40(
+        out: @mutable [|auth|::RecordShapeDesc],
+        idx: u64
+    )
+        requires out.length == 40u64 && idx <= 40u64
+        terminates by 40u64 - idx
+    {
+        transition idx < 40u64 {
+            false -> {},
+            true -> {
+                let next_rec: u64 = match idx < 39u64 {
+                    true -> idx + 1u64,
+                    false -> 0u64
+                };
+                let plain_leaf: |auth|::ValueDesc = |auth|::ValueDesc {
+                    is_record: false,
+                    is_callable: false,
+                    record_id: 0u64,
+                    domain_count: 0u64,
+                    domains: [0u64, 0u64, 0u64, 0u64]
+                };
+                let child_rec: |auth|::ValueDesc = |auth|::ValueDesc {
+                    is_record: true,
+                    is_callable: false,
+                    record_id: next_rec,
+                    domain_count: 0u64,
+                    domains: [0u64, 0u64, 0u64, 0u64]
+                };
+                out[idx] = |auth|::RecordShapeDesc {
+                    shape_kind: |auth|::shape_record(),
+                    has_erased_zero_case: false,
+                    field_count: 2u64,
+                    field_values: [child_rec, plain_leaf, plain_leaf, plain_leaf],
+                    field_byte_pred_holds_empty: [true, true, true, true],
+                    element_value: plain_leaf,
+                    array_zero_length: false,
+                    element_view_access: |auth|::view_access_none(),
+                    byte_seq_borrowed: false,
+                    byte_seq_shared_readable: false,
+                    atomic_domain_count: 0u64,
+                    atomic_domains: [0u64, 0u64, 0u64, 0u64]
+                };
+                fill_record_chain_40(out, idx + 1u64)
+            }
+        }
+    }
+}

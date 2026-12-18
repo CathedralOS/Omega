@@ -722,77 +722,118 @@ public machine validate_specialized_run_boundary(
     }
 }
 
-// Cycle-safe recursive check mirroring `record_requires_explicit_disposal` in
-// `side_table_lowering/declarations.rs`. Returns `true` when the target record
+// Cycle-safe tail-recursive reachability mirroring `record_requires_explicit_disposal`
+// in `side_table_lowering/declarations.rs`. Returns `true` when the target record
 // is linear, carries cleanup, or transitively contains a child record/sum/array
 // element requiring explicit disposal.
-machine scan_disposal_children(
+machine zero_disposal_marks(
+    visiting: @mutable [bool],
+    count: u64,
+    idx: u64
+)
+    requires count <= visiting.length
+    requires idx <= count
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> {},
+        true -> {
+            visiting[idx] = false;
+            zero_disposal_marks(visiting, count, idx + 1u64)
+        }
+    }
+}
+
+machine mark_disposal_children(
     records: @[RecordDisposalNode],
     child_edges: @[u64],
     edge_index: u64,
     edge_end: u64,
     visiting: @mutable [bool],
-    fuel: u64
+    changed: bool
 ) -> bool
     requires records.length <= visiting.length
     requires edge_index <= edge_end && edge_end <= child_edges.length
-    terminates by fuel
+    terminates by edge_end - edge_index
 {
-    transition fuel > 0u64 && edge_index < edge_end {
-        false -> false,
+    transition edge_index < edge_end {
+        false -> changed,
         true -> {
-            let child_record_index: u64 = child_edges[edge_index];
-            let child_needs_disposal: bool = match child_record_index < records.length {
-                true -> record_disposal_dfs(records, child_edges, child_record_index, visiting, fuel - 1u64),
-                false -> false
+            let child_idx: u64 = child_edges[edge_index];
+            let next_changed: bool = match child_idx < records.length {
+                false -> changed,
+                true ->
+                    match visiting[child_idx] {
+                        true -> changed,
+                        false -> {
+                            visiting[child_idx] = true;
+                            true
+                        }
+                    }
             };
-            match child_needs_disposal {
-                true -> true,
-                false -> scan_disposal_children(records, child_edges, edge_index + 1u64, edge_end, visiting, fuel - 1u64)
-            }
+            mark_disposal_children(records, child_edges, edge_index + 1u64, edge_end, visiting, next_changed)
         }
     }
 }
 
-machine record_disposal_dfs(
+// Returns 2 if a reachable record requires explicit disposal, 1 if new nodes were marked, 0 if fixed point reached.
+machine disposal_reach_pass(
     records: @[RecordDisposalNode],
     child_edges: @[u64],
-    record_index: u64,
+    idx: u64,
     visiting: @mutable [bool],
-    fuel: u64
-) -> bool
-    requires record_index < records.length
+    changed: bool
+) -> u8
     requires records.length <= visiting.length
-    terminates by fuel
+    requires idx <= records.length
+    terminates by records.length - idx
 {
-    match fuel == 0u64 || visiting[record_index] {
-        true -> false,
-        false -> {
-            let node: RecordDisposalNode = records[record_index];
-            match node.is_linear || node.has_cleanup {
-                true -> true,
-                false ->
-                    match node.child_edge_count == 0u64 {
-                        true -> false,
+    transition idx < records.length {
+        false ->
+            match changed {
+                true -> 1u8,
+                false -> 0u8
+            },
+        true ->
+            match visiting[idx] {
+                false -> disposal_reach_pass(records, child_edges, idx + 1u64, visiting, changed),
+                true -> {
+                    let node: RecordDisposalNode = records[idx];
+                    match node.is_linear || node.has_cleanup {
+                        true -> 2u8,
                         false -> {
                             let edge_start: u64 = node.first_child_edge;
-                            match edge_start <= child_edges.length && node.child_edge_count <= child_edges.length - edge_start {
-                                false -> false,
-                                true -> {
-                                    visiting[record_index] = true;
-                                    let needs_disposal: bool = scan_disposal_children(
-                                        records,
-                                        child_edges,
-                                        edge_start,
-                                        edge_start + node.child_edge_count,
-                                        visiting,
-                                        fuel - 1u64
-                                    );
-                                    visiting[record_index] = false;
-                                    needs_disposal
-                                }
-                            }
+                            let next_changed: bool = match node.child_edge_count > 0u64 && edge_start <= child_edges.length && node.child_edge_count <= child_edges.length - edge_start {
+                                false -> changed,
+                                true -> mark_disposal_children(records, child_edges, edge_start, edge_start + node.child_edge_count, visiting, changed)
+                            };
+                            disposal_reach_pass(records, child_edges, idx + 1u64, visiting, next_changed)
                         }
+                    }
+                }
+            }
+    }
+}
+
+machine disposal_reach_loop(
+    records: @[RecordDisposalNode],
+    child_edges: @[u64],
+    visiting: @mutable [bool],
+    remaining_passes: u64
+) -> bool
+    requires records.length <= visiting.length
+    terminates by remaining_passes
+{
+    transition remaining_passes == 0u64 {
+        true -> false,
+        false -> {
+            let status: u8 = disposal_reach_pass(records, child_edges, 0u64, visiting, false);
+            match status == 2u8 {
+                true -> true,
+                false ->
+                    match status == 0u8 {
+                        true -> false,
+                        false -> disposal_reach_loop(records, child_edges, visiting, remaining_passes - 1u64)
                     }
             }
         }
@@ -809,6 +850,12 @@ public machine record_requires_explicit_disposal(
 {
     match target_record_index < records.length {
         false -> false,
-        true -> record_disposal_dfs(records, child_edges, target_record_index, visiting, 1048576u64)
+        true -> {
+            zero_disposal_marks(visiting, records.length, 0u64);
+            visiting[target_record_index] = true;
+            let result: bool = disposal_reach_loop(records, child_edges, visiting, records.length);
+            zero_disposal_marks(visiting, records.length, 0u64);
+            result
+        }
     }
 }

@@ -733,3 +733,115 @@ public machine test_unbounded_plan_then_apply_into()
     );
     assert_true(!bad_count.ok);
 }
+
+public machine test_same_rank_and_publish_rankings_into_unbounded()
+    satisfies Stage05LowerMachineOrderAndRankingTests::run
+    crashes? Trap
+{
+    // Build two isomorphic 30-deep left-nested binary rank expression trees
+    // (nodes 0..29 + leaf 30 for left tree; nodes 31..60 + leaf 61 for right tree),
+    // driving stack depth to 31 (> 16 legacy stack cap).
+    mutable nodes: [|rank|::RankOpNode; 62];
+    fill_rank_tree_30(@mutable nodes[..], 0u64, 0u64, 30u64, 7u64);
+    fill_rank_tree_30(@mutable nodes[..], 31u64, 0u64, 61u64, 7u64);
+
+    // Legacy 16-slot `same_rank_computation` fails to match depth-30 expressions.
+    assert_true(!|rank|::same_rank_computation(@nodes[..], 0u64, 31u64, 256u64).equal);
+
+    // Caller-owned 64-slot stacks match cleanly.
+    mutable stack_l: [u64; 64];
+    mutable stack_r: [u64; 64];
+    assert_true(|entry|::same_rank_computation_into(@nodes[..], 0u64, 31u64, 256u64, @mutable stack_l[..], @mutable stack_r[..]).equal);
+
+    // `publish_rankings_into` recognizes the equal transfer rank and marks the edge preserving.
+    let block_ranks: [|rank|::BlockRankEntry; 1] = [|rank|::BlockRankEntry { has_rank: true, rank: |rank|::RankValue { integer_type: 1u64, value_id: 0u64 } }];
+    let heads: [|rank|::HeadBinding; 1] = [|rank|::HeadBinding { block_id: 0u64, member_id: 0u64 }];
+    let transfers: [|rank|::TransferRank; 1] = [|rank|::TransferRank { source_block: 0u64, target_key: 0u64, rank: |rank|::RankValue { integer_type: 1u64, value_id: 31u64 } }];
+    let no_asm: [|rank|::TransferRank; 0] = [];
+    let edges: [|rank|::CycleEdge; 1] = [|rank|::CycleEdge { edge_id: 0u64, source_block: 0u64, target_block: 0u64 }];
+    let pub_ok: |rank|::PublishRankingSummary = |entry|::publish_rankings_into(
+        @nodes[..],
+        256u64,
+        @block_ranks[..],
+        1u64,
+        1u64,
+        @heads[..],
+        1u64,
+        @transfers[..],
+        1u64,
+        @no_asm[..],
+        0u64,
+        @edges[..],
+        1u64,
+        @mutable stack_l[..],
+        @mutable stack_r[..]
+    );
+    assert_true(pub_ok.ok && pub_ok.preserving_edges == 1u64 && pub_ok.strict_edges == 0u64 && pub_ok.same_comp_calls == 1u64);
+
+    // Negative twin 1: undersized 8-slot stacks fail to prove equality.
+    mutable stack_small_l: [u64; 8];
+    mutable stack_small_r: [u64; 8];
+    assert_true(!|entry|::same_rank_computation_into(@nodes[..], 0u64, 31u64, 256u64, @mutable stack_small_l[..], @mutable stack_small_r[..]).equal);
+
+    // Negative twin 2: changing the deep leaf constant at node 61 breaks equality and marks edge strict.
+    nodes[61u64].const_val = 9u64;
+    assert_true(!|entry|::same_rank_computation_into(@nodes[..], 0u64, 31u64, 256u64, @mutable stack_l[..], @mutable stack_r[..]).equal);
+    let pub_diff: |rank|::PublishRankingSummary = |entry|::publish_rankings_into(
+        @nodes[..],
+        256u64,
+        @block_ranks[..],
+        1u64,
+        1u64,
+        @heads[..],
+        1u64,
+        @transfers[..],
+        1u64,
+        @no_asm[..],
+        0u64,
+        @edges[..],
+        1u64,
+        @mutable stack_l[..],
+        @mutable stack_r[..]
+    );
+    assert_true(pub_diff.ok && pub_diff.strict_edges == 1u64 && pub_diff.preserving_edges == 0u64);
+
+    machine fill_rank_tree_30(
+        out: @mutable [|rank|::RankOpNode],
+        base: u64,
+        idx: u64,
+        leaf_slot: u64,
+        leaf_val: u64
+    )
+        requires out.length == 62u64 && base <= 31u64 && idx <= 31u64 && leaf_slot == base + 30u64
+        terminates by 31u64 - idx
+    {
+        transition idx < 31u64 {
+            false -> {},
+            true -> {
+                out[base + idx] = match idx < 30u64 {
+                    true ->
+                        |rank|::RankOpNode {
+                            valid: true,
+                            scalar_type: 1u64,
+                            is_op_origin: true,
+                            op_kind: |rank|::op_exact_add(),
+                            const_val: 0u64,
+                            left_val: base + idx + 1u64,
+                            right_val: leaf_slot
+                        },
+                    false ->
+                        |rank|::RankOpNode {
+                            valid: true,
+                            scalar_type: 1u64,
+                            is_op_origin: true,
+                            op_kind: |rank|::op_integer_constant(),
+                            const_val: leaf_val,
+                            left_val: 0u64,
+                            right_val: 0u64
+                        }
+                };
+                fill_rank_tree_30(out, base, idx + 1u64, leaf_slot, leaf_val)
+            }
+        }
+    }
+}

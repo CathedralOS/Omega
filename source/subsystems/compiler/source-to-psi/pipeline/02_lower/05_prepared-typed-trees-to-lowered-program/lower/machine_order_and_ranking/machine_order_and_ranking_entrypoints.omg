@@ -58,6 +58,53 @@ public machine same_rank_computation(
     |rank|::same_rank_computation(nodes, left, right, budget)
 }
 
+public machine same_rank_computation_into(
+    nodes: @[|rank|::RankOpNode],
+    left: u64,
+    right: u64,
+    budget: u64,
+    stack_left: @mutable [u64],
+    stack_right: @mutable [u64]
+) -> |rank|::SameRankResult {
+    |rank|::same_rank_computation_into(nodes, left, right, budget, stack_left, stack_right)
+}
+
+public machine publish_rankings_into(
+    nodes: @[|rank|::RankOpNode],
+    value_budget: u64,
+    block_ranks: @[|rank|::BlockRankEntry],
+    block_count: u64,
+    component_count: u64,
+    heads: @[|rank|::HeadBinding],
+    head_count: u64,
+    successor_transfers: @[|rank|::TransferRank],
+    successor_transfer_count: u64,
+    assembly_transfers: @[|rank|::TransferRank],
+    assembly_transfer_count: u64,
+    edges: @[|rank|::CycleEdge],
+    edge_count: u64,
+    stack_left: @mutable [u64],
+    stack_right: @mutable [u64]
+) -> |rank|::PublishRankingSummary {
+    |rank|::publish_rankings_into(
+        nodes,
+        value_budget,
+        block_ranks,
+        block_count,
+        component_count,
+        heads,
+        head_count,
+        successor_transfers,
+        successor_transfer_count,
+        assembly_transfers,
+        assembly_transfer_count,
+        edges,
+        edge_count,
+        stack_left,
+        stack_right
+    )
+}
+
 public machine check_fixed_rank_bound(
     before: |rank|::RankValue,
     after: |rank|::RankValue
