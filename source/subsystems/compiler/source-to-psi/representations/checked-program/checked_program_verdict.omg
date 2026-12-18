@@ -109,6 +109,21 @@ public data BoundedSum [copy] {
     right: u32;
 }
 
+// The same edge can have many call sites. Keep the endpoints checked
+// for termination and service propagation once per machine pair. Slots
+// index LoweredProgram.machines directly. Only an admitted verdict owns
+// a complete graph, including selected providers and resolved callbacks.
+public const MAX_CALL_EDGES: u64 = 1024u64;
+public data CheckedCall [copy] {
+    caller_slot: u16;
+    callee_slot: u16;
+}
+
+public data CheckedCalls {
+    count: u64;
+    edges: [CheckedCall; MAX_CALL_EDGES];
+}
+
 public data CheckedProgramVerdict {
     admitted: bool;
     checked_machine_count: u32;
@@ -137,6 +152,7 @@ public data CheckedProgramVerdict {
     payload_case: [u32; MAX_CHECKED_VALUES];
     // The exact domain proved at this literal qualification, zero otherwise.
     literal_domain: [u32; MAX_CHECKED_VALUES];
+    calls: CheckedCalls;
     progress_calls: [ProgressCall; MAX_CHECKED_VALUES];
     refusal: CheckRefusal;
 }
@@ -199,6 +215,7 @@ public machine init_checked_verdict(
     verdict.moved_into_local = zero_value::<[u32; MAX_CHECKED_VALUES]>();
     verdict.payload_case = zero_value::<[u32; MAX_CHECKED_VALUES]>();
     verdict.literal_domain = zero_value::<[u32; MAX_CHECKED_VALUES]>();
+    verdict.calls.count = 0;
     verdict.progress_calls = zero_value::<[ProgressCall; MAX_CHECKED_VALUES]>();
     verdict.refusal = CheckRefusal {
         kind: CHECK_REFUSAL_NONE,
