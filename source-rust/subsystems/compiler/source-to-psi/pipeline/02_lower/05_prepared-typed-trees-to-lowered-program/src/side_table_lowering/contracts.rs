@@ -1279,8 +1279,12 @@ pub(crate) fn lower_machine_contracts(
                 .map(|(index, clause)| {
                     authored_requires
                         .iter()
-                        .position(|candidate| candidate == clause)
-                        .and_then(|pos| requires_texts.get(pos).and_then(Option::clone))
+                        .enumerate()
+                        .find_map(|(pos, candidate)| {
+                            (candidate == clause)
+                                .then(|| requires_texts.get(pos).and_then(Option::clone))
+                                .flatten()
+                        })
                         .unwrap_or_else(|| crate::ClauseText {
                             pieces: vec![crate::Piece::Text(format!("clause {}", index + 1))],
                             source: None,
@@ -1305,8 +1309,12 @@ pub(crate) fn lower_machine_contracts(
                 .map(|(index, clause)| {
                     authored_ensures
                         .iter()
-                        .position(|candidate| candidate == clause)
-                        .and_then(|pos| ensures_texts.get(pos).and_then(Option::clone))
+                        .enumerate()
+                        .find_map(|(pos, candidate)| {
+                            (candidate == clause)
+                                .then(|| ensures_texts.get(pos).and_then(Option::clone))
+                                .flatten()
+                        })
                         .unwrap_or_else(|| crate::ClauseText {
                             pieces: vec![crate::Piece::Text(format!("clause {}", index + 1))],
                             source: None,
@@ -4918,14 +4926,11 @@ fn lower_scalar_term(
                         return Ok((term, u64_scalar));
                     }
                     StorageShape::ElementView { .. } | StorageShape::ByteSequence(_) => {
-                        let mut read_path: Vec<ScalarReadProjection> =
-                            path.into_iter().map(ScalarReadProjection::from).collect();
-                        read_path.push(ScalarReadProjection::Extent);
                         return Ok((
-                            ScalarTerm::StructuralRead {
+                            ScalarTerm::ViewExtent {
                                 root: root_place,
-                                path: read_path,
-                                scalar_type: u64_scalar,
+                                path,
+                                scalar_type: u64_int,
                             },
                             u64_scalar,
                         ));
@@ -8438,6 +8443,14 @@ fn try_lower_identity_call(
             }
             return crate::canonical::equal(left, right, scope.machine_id).map(Some);
         }
+        if static_args.len() == 1
+            && let Some(expected_owner) =
+                resolve_record_identity_owner(context, scope, first_type_arg)
+            && let Some(proposition) =
+                try_lower_record_identity(context, scope, expected_owner, args[0], args[1])?
+        {
+            return Ok(Some(proposition));
+        }
     }
     if is_integer_math_expr(context, scope, args[0])
         || is_integer_math_expr(context, scope, args[1])
@@ -8453,6 +8466,178 @@ fn try_lower_identity_call(
         .map(Some);
     }
     Ok(None)
+}
+
+fn resolve_structural_place_with_version(
+    context: &SideTableContext<'_>,
+    scope: &ClauseScope<'_>,
+    expr_handle: ExpressionHandle,
+) -> Option<(
+    ContentPlaceVersion,
+    PlaceId,
+    Vec<CanonicalStructuralPathSegment>,
+    StructuralTypeId,
+)> {
+    if let ExpressionNode::Call(call) = context.syntax.expressions.expression(expr_handle)
+        && intrinsic_expression(context, expr_handle) == Some(IntrinsicDeclaration::Old)
+    {
+        let args = context
+            .syntax
+            .expressions
+            .expression_handles(call.arguments);
+        if args.len() == 1 {
+            let old_scope = scope.with_place_version(ContentPlaceVersion::Entry);
+            return resolve_structural_place_with_version(context, &old_scope, args[0]);
+        }
+        return None;
+    }
+    let (root, path, record_id) = resolve_structural_place(context, scope, expr_handle)?;
+    Some((scope.place_version, root, path, record_id))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn collect_record_identity_propositions(
+    context: &SideTableContext<'_>,
+    machine_id: MachineId,
+    left_version: ContentPlaceVersion,
+    left_root: PlaceId,
+    left_path: &[CanonicalStructuralPathSegment],
+    right_version: ContentPlaceVersion,
+    right_root: PlaceId,
+    right_path: &[CanonicalStructuralPathSegment],
+    record_id: StructuralTypeId,
+    depth: usize,
+    propositions: &mut Vec<Proposition>,
+) -> Checked<bool> {
+    if depth >= 32 {
+        return Ok(false);
+    }
+    let Some(record) = context.records.get(record_id) else {
+        return Ok(false);
+    };
+    if !record.erased.is_empty() {
+        return Ok(false);
+    }
+    let StorageShape::Record(fields) = &record.shape else {
+        return Ok(false);
+    };
+    for field in fields {
+        let mut next_left_path = left_path.to_vec();
+        next_left_path.push(CanonicalStructuralPathSegment::Field(field.id));
+        let mut next_right_path = right_path.to_vec();
+        next_right_path.push(CanonicalStructuralPathSegment::Field(field.id));
+        match field.value_type {
+            ValueType::Scalar(
+                scalar_type @ (ScalarType::Integer(_)
+                | ScalarType::Boolean
+                | ScalarType::IeeeFloat(_)),
+                _,
+            ) => {
+                let left_term =
+                    scalar_field_term(left_version, left_root, next_left_path, scalar_type);
+                let right_term =
+                    scalar_field_term(right_version, right_root, next_right_path, scalar_type);
+                propositions.push(crate::canonical::equal(left_term, right_term, machine_id)?);
+            }
+            ValueType::Record(nested_record_id, _, _) => {
+                if !collect_record_identity_propositions(
+                    context,
+                    machine_id,
+                    left_version,
+                    left_root,
+                    &next_left_path,
+                    right_version,
+                    right_root,
+                    &next_right_path,
+                    nested_record_id,
+                    depth + 1,
+                    propositions,
+                )? {
+                    return Ok(false);
+                }
+            }
+            _ => return Ok(false),
+        }
+    }
+    Ok(true)
+}
+
+fn resolve_record_identity_owner(
+    context: &SideTableContext<'_>,
+    scope: &ClauseScope<'_>,
+    type_arg: &syntax_trees::expression::StaticMachineArgument,
+) -> Option<u32> {
+    if type_arg.type_reference.is_valid()
+        && let Some(raw_type) = context.type_reference_type(type_arg.type_reference)
+    {
+        let concrete = substitute_generic_param_type(context, raw_type, scope.spec_type_args);
+        let type_row = context.typed.type_pool.row(concrete)?;
+        return matches!(type_row.kind, TypeKind::Data | TypeKind::GenericInstance)
+            .then_some(type_row.data_first);
+    }
+    let symbol = context
+        .resolved
+        .static_argument_symbol(context.dense_index, type_arg)?;
+    if let Some(&(_, bound_type)) = scope
+        .type_param_bindings
+        .iter()
+        .find(|(parameter, _)| *parameter == symbol)
+    {
+        let concrete = substitute_generic_param_type(context, bound_type, scope.spec_type_args);
+        let type_row = context.typed.type_pool.row(concrete)?;
+        return matches!(type_row.kind, TypeKind::Data | TypeKind::GenericInstance)
+            .then_some(type_row.data_first);
+    }
+    Some(symbol.raw())
+}
+
+fn try_lower_record_identity(
+    context: &SideTableContext<'_>,
+    scope: &ClauseScope<'_>,
+    expected_owner: u32,
+    left_expr: ExpressionHandle,
+    right_expr: ExpressionHandle,
+) -> Checked<Option<Proposition>> {
+    let Some((left_version, left_root, left_path, left_record_id)) =
+        resolve_structural_place_with_version(context, scope, left_expr)
+    else {
+        return Ok(None);
+    };
+    let Some((right_version, right_root, right_path, right_record_id)) =
+        resolve_structural_place_with_version(context, scope, right_expr)
+    else {
+        return Ok(None);
+    };
+    if left_record_id != right_record_id {
+        return Ok(None);
+    }
+    let actual_owner = context
+        .record_metadata_for(left_record_id)
+        .and_then(|metadata| metadata.owner)
+        .map(symbol_resolved_trees::side_table::SymbolId::raw);
+    if actual_owner != Some(expected_owner) {
+        return Ok(None);
+    }
+    let mut propositions = Vec::new();
+    if !collect_record_identity_propositions(
+        context,
+        scope.machine_id,
+        left_version,
+        left_root,
+        &left_path,
+        right_version,
+        right_root,
+        &right_path,
+        left_record_id,
+        0,
+        &mut propositions,
+    )? {
+        return Ok(None);
+    }
+    if propositions.is_empty() {
+        return Ok(Some(Proposition::Truth));
+    }
+    crate::canonical::conjunction(propositions, scope.machine_id).map(Some)
 }
 
 fn try_lower_byte_predicate_call(

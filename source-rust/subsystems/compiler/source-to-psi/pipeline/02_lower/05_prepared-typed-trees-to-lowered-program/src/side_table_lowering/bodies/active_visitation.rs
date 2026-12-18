@@ -184,9 +184,11 @@ impl<'syntax> BodyLowerer<'_, 'syntax> {
         };
         let case_info = self.reflection_info_type(
             symbol_resolved_trees::side_table::IntrinsicDeclaration::CaseInfo,
+            expression,
         )?;
         let field_info = self.reflection_info_type(
             symbol_resolved_trees::side_table::IntrinsicDeclaration::FieldInfo,
+            expression,
         )?;
         let bytes = self
             .context
