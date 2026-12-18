@@ -5,8 +5,8 @@
 use encoding.omg as enc;
 use binding.omg as bnd;
 use program.omg as prog;
-use float_selection.omg as fsel;
-use call_selection.omg as csel;
+use selection/float.omg as fsel;
+use selection/call.omg as csel;
 
 // Additional selected operand kind for successor block parameters (`Register::Parameter`).
 public const REG_PARAMETER: u8 = 3u8;

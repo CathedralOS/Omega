@@ -1,16 +1,21 @@
-// Unified public facade for the `backend_isa_riscv64` package wiring
-// `encoding.omg`, `binding.omg`, `program.omg`, `float_selection.omg`,
-// `call_selection.omg`, `integer_selection.omg`, `structural_selection.omg`,
-// and `block_selection.omg`.
+// Entry point and directory map for `backend_isa_riscv64` (RISC-V 64 ISA backend):
+//
+// Root core:
+//   - `encoding.omg` : RISC-V 64 instruction word encoding
+//   - `binding.omg`  : register and frame binding
+//   - `program.omg`  : RISC-V 64 program layout and emission
+//
+// Sub-rooms:
+//   - `selection/` : instruction selection by family (`block`, `call`, `float`, `integer`, `structural`)
 
 use encoding.omg as enc;
 use binding.omg as bnd;
 use program.omg as prog;
-use float_selection.omg as fsel;
-use call_selection.omg as csel;
-use integer_selection.omg as isel;
-use structural_selection.omg as ssel;
-use block_selection.omg as bsel;
+use selection/float.omg as fsel;
+use selection/call.omg as csel;
+use selection/integer.omg as isel;
+use selection/structural.omg as ssel;
+use selection/block.omg as bsel;
 
 public machine riscv64_binary_word(
     operator: u8,

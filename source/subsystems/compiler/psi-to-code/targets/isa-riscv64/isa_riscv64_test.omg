@@ -1,12 +1,12 @@
 use encoding.omg as enc;
 use binding.omg as bnd;
 use program.omg as prog;
-use float_selection.omg as fsel;
-use call_selection.omg as csel;
-use integer_selection.omg as isel;
-use structural_selection.omg as ssel;
-use block_selection.omg as bsel;
-use isa_riscv64_entrypoints.omg as entry;
+use selection/float.omg as fsel;
+use selection/call.omg as csel;
+use selection/integer.omg as isel;
+use selection/structural.omg as ssel;
+use selection/block.omg as bsel;
+use isa_riscv64.omg as entry;
 
 public trait IsaRiscv64Tests {
     machine run()

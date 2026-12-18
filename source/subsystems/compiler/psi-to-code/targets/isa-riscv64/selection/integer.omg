@@ -6,8 +6,8 @@
 use encoding.omg as enc;
 use binding.omg as bnd;
 use program.omg as prog;
-use float_selection.omg as fsel;
-use call_selection.omg as csel;
+use selection/float.omg as fsel;
+use selection/call.omg as csel;
 
 // Additional integer selection operation tag extending `call_selection.omg`.
 public const OP_BINARY: u8 = 34u8;
