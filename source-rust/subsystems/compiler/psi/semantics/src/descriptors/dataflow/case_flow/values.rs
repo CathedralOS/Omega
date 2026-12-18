@@ -62,19 +62,32 @@ impl Copies {
     }
 
     fn normalize(&mut self) {
-        let mut sizes = vec![0usize; self.groups];
-        for (_, group) in &self.members {
-            sizes[*group] += 1;
+        if self.members.is_empty() || self.groups == 0 {
+            self.members.clear();
+            self.groups = 0;
+            return;
         }
-        self.members.retain(|(_, group)| sizes[*group] > 1);
-        let mut new_labels = vec![None; self.groups];
+        let mut inline = [0usize; 32];
+        let mut larger;
+        let scratch = if self.groups <= inline.len() {
+            &mut inline[..self.groups]
+        } else {
+            larger = vec![0usize; self.groups];
+            &mut larger[..]
+        };
+        for (_, group) in &self.members {
+            scratch[*group] += 1;
+        }
+        self.members.retain(|(_, group)| scratch[*group] > 1);
+        scratch.fill(usize::MAX);
         let mut next = 0;
         for (_, group) in &mut self.members {
-            *group = *new_labels[*group].get_or_insert_with(|| {
-                let label = next;
+            let slot = &mut scratch[*group];
+            if *slot == usize::MAX {
+                *slot = next;
                 next += 1;
-                label
-            });
+            }
+            *group = *slot;
         }
         self.groups = next;
     }
@@ -1242,5 +1255,35 @@ mod tests {
         assert!(seen.insert_unique(MachineId::new(1).unwrap()));
         assert!(seen.insert_unique(MachineId::new(24).unwrap()));
         assert!(!seen.insert_unique(MachineId::new(24).unwrap()));
+    }
+
+    #[test]
+    fn copy_normalize_inline_and_spilled_groups_relabel_densely() {
+        // Exercise both inline (<= 32 groups) and spilled (> 32 groups) paths in Copies::normalize.
+        let mut copies = Copies::default();
+        for g in 0u64..40u64 {
+            let a = g * 2 + 1;
+            let b = g * 2 + 2;
+            copies.insert_class(locations(&[a, b]), 100).unwrap();
+        }
+        assert_eq!(copies.groups, 40);
+        // Drop one member from every even-indexed group (making 20 singletons) and keep 20 pairs.
+        copies.retain(|loc| {
+            let id = loc.root.get();
+            !(id % 4 == 1)
+        });
+        assert_eq!(copies.groups, 20);
+        assert_eq!(copies.members.len(), 40);
+        for (idx, (_, label)) in copies.members.iter().enumerate() {
+            assert_eq!(*label, idx / 2);
+        }
+        // Now shrink further inside the inline (<= 32 groups) path to 2 pairs.
+        copies.retain(|loc| loc.root.get() <= 8);
+        assert_eq!(copies.groups, 2);
+        assert_groups(&copies, &[&[3, 4], &[7, 8]]);
+        // Dropping everything resets groups to 0 cleanly.
+        copies.retain(|_| false);
+        assert!(copies.is_empty());
+        assert_eq!(copies.groups, 0);
     }
 }

@@ -397,6 +397,476 @@ public machine copies_meet(
     }
 }
 
+// Summary returned by unbounded slice-based copy partition operations.
+public data CopyPartitionSummary [copy] {
+    valid: bool;
+    len: u64;
+    groups: u64;
+}
+
+const COPY_UNSET_LABEL: u64 = 18446744073709551615u64;
+
+machine fill_u64_len(
+    buf: @mutable [u64],
+    len: u64,
+    val: u64,
+    idx: u64
+)
+    requires len <= buf.length && idx <= len
+    reaches none
+    terminates by len - idx
+{
+    transition idx < len {
+        false -> {},
+        true -> {
+            buf[idx] = val;
+            fill_u64_len(buf, len, val, idx + 1u64)
+        }
+    }
+}
+
+/// Unbounded 1:1 port of `Copies::eq` using a caller-owned `paired` slice
+/// of at least `left_groups` entries (no 8-member or 8-group cap).
+public machine copies_equal_into(
+    left_locs: @[u64],
+    left_labels: @[u64],
+    left_groups: u64,
+    right_locs: @[u64],
+    right_labels: @[u64],
+    right_groups: u64,
+    paired: @mutable [u64]
+) -> bool {
+    transition left_locs.length == left_labels.length && right_locs.length == right_labels.length && left_locs.length == right_locs.length && left_groups == right_groups
+            && left_groups <= paired.length && right_groups < COPY_UNSET_LABEL {
+        false -> false,
+        true -> {
+            fill_u64_len(paired, left_groups, 0u64, 0u64);
+            check_loop(left_locs, left_labels, left_groups, right_locs, right_labels, right_groups, paired, 0u64)
+        }
+    }
+
+    machine check_loop(
+        left_locs: @[u64],
+        left_labels: @[u64],
+        left_groups: u64,
+        right_locs: @[u64],
+        right_labels: @[u64],
+        right_groups: u64,
+        paired: @mutable [u64],
+        index: u64
+    ) -> bool
+        requires left_locs.length == left_labels.length && left_locs.length == right_locs.length && left_locs.length == right_labels.length
+        requires left_groups <= paired.length && right_groups < COPY_UNSET_LABEL && index <= left_locs.length
+        reaches none
+        terminates by left_locs.length - index
+    {
+        transition index < left_locs.length {
+            false -> true,
+            true -> {
+                let lg: u64 = left_labels[index];
+                let rg: u64 = right_labels[index];
+                transition left_locs[index] == right_locs[index] && lg < left_groups && rg < right_groups {
+                    false -> false,
+                    true -> {
+                        let existing: u64 = paired[lg];
+                        let label: u64 = rg + 1u64;
+                        transition existing == 0u64 || existing == label {
+                            false -> false,
+                            true -> {
+                                paired[lg] = label;
+                                check_loop(left_locs, left_labels, left_groups, right_locs, right_labels, right_groups, paired, index + 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Unbounded single-buffer 1:1 port of `Copies::normalize`: drops singleton
+/// groups in-place and densely relabels surviving groups `0..groups` using a
+/// single caller-owned `scratch` buffer of at least `groups` entries.
+public machine copies_normalize_into(
+    locs: @mutable [u64],
+    labels: @mutable [u64],
+    len: u64,
+    groups: u64,
+    scratch: @mutable [u64]
+) -> CopyPartitionSummary {
+    transition len <= locs.length && len <= labels.length && groups <= scratch.length {
+        false -> CopyPartitionSummary { valid: false, len: 0u64, groups: 0u64 },
+        true -> {
+            transition len == 0u64 || groups == 0u64 {
+                true -> CopyPartitionSummary { valid: true, len: 0u64, groups: 0u64 },
+                false -> {
+                    fill_u64_len(scratch, groups, 0u64, 0u64);
+                    let counted: bool = count_sizes(labels, len, groups, scratch, 0u64);
+                    transition counted {
+                        false -> CopyPartitionSummary { valid: false, len: 0u64, groups: 0u64 },
+                        true -> {
+                            let kept: u64 = compact_multi(locs, labels, len, groups, scratch, 0u64, 0u64);
+                            fill_u64_len(scratch, groups, COPY_UNSET_LABEL, 0u64);
+                            let next_groups: u64 = relabel_dense(labels, kept, groups, scratch, 0u64, 0u64);
+                            CopyPartitionSummary { valid: true, len: kept, groups: next_groups }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine count_sizes(
+        labels: @[u64],
+        len: u64,
+        groups: u64,
+        scratch: @mutable [u64],
+        idx: u64
+    ) -> bool
+        requires len <= labels.length && groups <= scratch.length && idx <= len
+        reaches none
+        terminates by len - idx
+    {
+        transition idx < len {
+            false -> true,
+            true -> {
+                let g: u64 = labels[idx];
+                transition g < groups {
+                    false -> false,
+                    true -> {
+                        let cur: u64 = scratch[g];
+                        transition cur < len {
+                            false -> false,
+                            true -> {
+                                scratch[g] = cur + 1u64;
+                                count_sizes(labels, len, groups, scratch, idx + 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine compact_multi(
+        locs: @mutable [u64],
+        labels: @mutable [u64],
+        len: u64,
+        groups: u64,
+        scratch: @[u64],
+        read_idx: u64,
+        write_idx: u64
+    ) -> u64
+        requires len <= locs.length && len <= labels.length && groups <= scratch.length
+        requires write_idx <= read_idx && read_idx <= len
+        ensures result <= len
+        reaches none
+        terminates by len - read_idx
+    {
+        transition read_idx < len {
+            false -> write_idx,
+            true -> {
+                let g: u64 = labels[read_idx];
+                transition g < groups && scratch[g] > 1u64 {
+                    false -> compact_multi(locs, labels, len, groups, scratch, read_idx + 1u64, write_idx),
+                    true -> {
+                        locs[write_idx] = locs[read_idx];
+                        labels[write_idx] = g;
+                        compact_multi(locs, labels, len, groups, scratch, read_idx + 1u64, write_idx + 1u64)
+                    }
+                }
+            }
+        }
+    }
+
+    machine relabel_dense(
+        labels: @mutable [u64],
+        kept: u64,
+        groups: u64,
+        scratch: @mutable [u64],
+        idx: u64,
+        next_group: u64
+    ) -> u64
+        requires kept <= labels.length && groups <= scratch.length && idx <= kept && next_group <= idx
+        reaches none
+        terminates by kept - idx
+    {
+        transition idx < kept {
+            false -> next_group,
+            true -> {
+                let g: u64 = labels[idx];
+                transition g < groups {
+                    false -> relabel_dense(labels, kept, groups, scratch, idx + 1u64, next_group),
+                    true -> {
+                        let mapped: u64 = scratch[g];
+                        transition mapped == COPY_UNSET_LABEL {
+                            true -> {
+                                scratch[g] = next_group;
+                                labels[idx] = next_group;
+                                relabel_dense(labels, kept, groups, scratch, idx + 1u64, next_group + 1u64)
+                            },
+                            false -> {
+                                labels[idx] = mapped;
+                                relabel_dense(labels, kept, groups, scratch, idx + 1u64, next_group)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Unbounded 1:1 port of `Copies::meet` using caller-owned scratch and output
+/// slices (no 8-member cap and no `< 16` group-label packing cap).
+public machine copies_meet_into(
+    left_locs: @[u64],
+    left_labels: @[u64],
+    left_groups: u64,
+    right_locs: @[u64],
+    right_labels: @[u64],
+    right_groups: u64,
+    match_key_l: @mutable [u64],
+    match_key_r: @mutable [u64],
+    match_present: @mutable [bool],
+    match_out_lbl: @mutable [u64],
+    out_locs: @mutable [u64],
+    out_labels: @mutable [u64]
+) -> CopyPartitionSummary {
+    transition left_locs.length == left_labels.length && right_locs.length == right_labels.length && left_locs.length <= match_key_l.length && left_locs.length <= match_key_r.length
+            && left_locs.length <= match_present.length && left_locs.length <= match_out_lbl.length && left_locs.length <= out_locs.length && left_locs.length <= out_labels.length
+            && left_locs.length <= 4294967295u64 && right_locs.length <= 4294967295u64 {
+        false -> CopyPartitionSummary { valid: false, len: 0u64, groups: 0u64 },
+        true -> {
+            transition left_locs.length == 0u64 || right_locs.length == 0u64 || left_groups == 0u64 || right_groups == 0u64 {
+                true -> CopyPartitionSummary { valid: true, len: 0u64, groups: 0u64 },
+                false -> {
+                    init_match_slots(match_present, match_out_lbl, left_locs.length, 0u64);
+                    let groups: u64 = merge_match(
+                        left_locs,
+                        left_labels,
+                        left_groups,
+                        right_locs,
+                        right_labels,
+                        right_groups,
+                        match_key_l,
+                        match_key_r,
+                        match_present,
+                        match_out_lbl,
+                        0u64,
+                        0u64,
+                        0u64,
+                        left_locs.length + right_locs.length
+                    );
+                    transition groups == 0u64 {
+                        true -> CopyPartitionSummary { valid: true, len: 0u64, groups: 0u64 },
+                        false -> {
+                            let written: u64 = emit_classes(left_locs, match_out_lbl, out_locs, out_labels, 0u64, 0u64);
+                            CopyPartitionSummary { valid: true, len: written, groups: groups }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine init_match_slots(
+        present: @mutable [bool],
+        out_lbl: @mutable [u64],
+        len: u64,
+        idx: u64
+    )
+        requires len <= present.length && len <= out_lbl.length && idx <= len
+        reaches none
+        terminates by len - idx
+    {
+        transition idx < len {
+            false -> {},
+            true -> {
+                present[idx] = false;
+                out_lbl[idx] = 0u64;
+                init_match_slots(present, out_lbl, len, idx + 1u64)
+            }
+        }
+    }
+
+    machine find_matching_pair(
+        key_l: @[u64],
+        key_r: @[u64],
+        present: @[bool],
+        limit: u64,
+        kl: u64,
+        kr: u64,
+        idx: u64
+    ) -> u64
+        requires limit <= key_l.length && limit <= key_r.length && limit <= present.length && idx <= limit
+        ensures result <= limit
+        reaches none
+        terminates by limit - idx
+    {
+        transition idx < limit {
+            false -> limit,
+            true -> {
+                transition present[idx] && key_l[idx] == kl && key_r[idx] == kr {
+                    true -> idx,
+                    false -> find_matching_pair(key_l, key_r, present, limit, kl, kr, idx + 1u64)
+                }
+            }
+        }
+    }
+
+    machine merge_match(
+        left_locs: @[u64],
+        left_labels: @[u64],
+        left_groups: u64,
+        right_locs: @[u64],
+        right_labels: @[u64],
+        right_groups: u64,
+        key_l: @mutable [u64],
+        key_r: @mutable [u64],
+        present: @mutable [bool],
+        out_lbl: @mutable [u64],
+        li: u64,
+        ri: u64,
+        groups: u64,
+        rem: u64
+    ) -> u64
+        requires left_locs.length == left_labels.length && right_locs.length == right_labels.length
+        requires left_locs.length <= key_l.length && left_locs.length <= key_r.length
+        requires left_locs.length <= present.length && left_locs.length <= out_lbl.length
+        requires left_locs.length <= 4294967295u64 && right_locs.length <= 4294967295u64
+        requires li <= left_locs.length && ri <= right_locs.length && groups <= li
+        reaches none
+        terminates by rem
+    {
+        transition li < left_locs.length && ri < right_locs.length && rem > 0u64 {
+            false -> groups,
+            true -> {
+                let ll: u64 = left_locs[li];
+                let rl: u64 = right_locs[ri];
+                transition ll < rl {
+                    true ->
+                        merge_match(
+                            left_locs,
+                            left_labels,
+                            left_groups,
+                            right_locs,
+                            right_labels,
+                            right_groups,
+                            key_l,
+                            key_r,
+                            present,
+                            out_lbl,
+                            li + 1u64,
+                            ri,
+                            groups,
+                            rem - 1u64
+                        ),
+                    false -> {
+                        transition ll > rl {
+                            true ->
+                                merge_match(
+                                    left_locs,
+                                    left_labels,
+                                    left_groups,
+                                    right_locs,
+                                    right_labels,
+                                    right_groups,
+                                    key_l,
+                                    key_r,
+                                    present,
+                                    out_lbl,
+                                    li,
+                                    ri + 1u64,
+                                    groups,
+                                    rem - 1u64
+                                ),
+                            false -> {
+                                let kl: u64 = left_labels[li];
+                                let kr: u64 = right_labels[ri];
+                                transition kl < left_groups && kr < right_groups {
+                                    false -> 0u64,
+                                    true -> {
+                                        let first: u64 = find_matching_pair(key_l, key_r, present, li, kl, kr, 0u64);
+                                        let next_groups: u64 = match first < li {
+                                            false -> {
+                                                key_l[li] = kl;
+                                                key_r[li] = kr;
+                                                present[li] = true;
+                                                groups
+                                            },
+                                            true -> {
+                                                let lbl: u64 = out_lbl[first];
+                                                match lbl == 0u64 {
+                                                    true -> {
+                                                        out_lbl[first] = groups + 1u64;
+                                                        out_lbl[li] = groups + 1u64;
+                                                        groups + 1u64
+                                                    },
+                                                    false -> {
+                                                        out_lbl[li] = lbl;
+                                                        groups
+                                                    }
+                                                }
+                                            }
+                                        };
+                                        merge_match(
+                                            left_locs,
+                                            left_labels,
+                                            left_groups,
+                                            right_locs,
+                                            right_labels,
+                                            right_groups,
+                                            key_l,
+                                            key_r,
+                                            present,
+                                            out_lbl,
+                                            li + 1u64,
+                                            ri + 1u64,
+                                            next_groups,
+                                            rem - 1u64
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine emit_classes(
+        left_locs: @[u64],
+        out_lbl: @[u64],
+        out_locs: @mutable [u64],
+        out_labels: @mutable [u64],
+        idx: u64,
+        written: u64
+    ) -> u64
+        requires left_locs.length <= out_lbl.length && left_locs.length <= out_locs.length && left_locs.length <= out_labels.length
+        requires written <= idx && idx <= left_locs.length
+        ensures result <= left_locs.length
+        reaches none
+        terminates by left_locs.length - idx
+    {
+        transition idx < left_locs.length {
+            false -> written,
+            true -> {
+                let lbl: u64 = out_lbl[idx];
+                transition lbl == 0u64 {
+                    true -> emit_classes(left_locs, out_lbl, out_locs, out_labels, idx + 1u64, written),
+                    false -> {
+                        out_locs[written] = left_locs[idx];
+                        out_labels[written] = lbl - 1u64;
+                        emit_classes(left_locs, out_lbl, out_locs, out_labels, idx + 1u64, written + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
 // Mirrors `ResultCases` root-type check and case-bitmask join / payload exclusion.
 public data ResultCasesSummary [copy] {
     root_type: u64;

@@ -12,6 +12,58 @@ public machine case_flow_path_empty(
     |cr|::path_empty()
 }
 
+public machine case_flow_copies_equal_into(
+    left_locs: @[u64],
+    left_labels: @[u64],
+    left_groups: u64,
+    right_locs: @[u64],
+    right_labels: @[u64],
+    right_groups: u64,
+    paired: @mutable [u64]
+) -> bool {
+    |cr|::copies_equal_into(left_locs, left_labels, left_groups, right_locs, right_labels, right_groups, paired)
+}
+
+public machine case_flow_copies_normalize_into(
+    locs: @mutable [u64],
+    labels: @mutable [u64],
+    len: u64,
+    groups: u64,
+    scratch: @mutable [u64]
+) -> |cr|::CopyPartitionSummary {
+    |cr|::copies_normalize_into(locs, labels, len, groups, scratch)
+}
+
+public machine case_flow_copies_meet_into(
+    left_locs: @[u64],
+    left_labels: @[u64],
+    left_groups: u64,
+    right_locs: @[u64],
+    right_labels: @[u64],
+    right_groups: u64,
+    match_key_l: @mutable [u64],
+    match_key_r: @mutable [u64],
+    match_present: @mutable [bool],
+    match_out_lbl: @mutable [u64],
+    out_locs: @mutable [u64],
+    out_labels: @mutable [u64]
+) -> |cr|::CopyPartitionSummary {
+    |cr|::copies_meet_into(
+        left_locs,
+        left_labels,
+        left_groups,
+        right_locs,
+        right_labels,
+        right_groups,
+        match_key_l,
+        match_key_r,
+        match_present,
+        match_out_lbl,
+        out_locs,
+        out_labels
+    )
+}
+
 public machine case_flow_flat_result_cases_init(
     cases: @mutable |frc|::FlatResultCases,
     root_type: u64
