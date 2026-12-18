@@ -498,3 +498,156 @@ public machine test_full_case_count_and_exclusion_queue()
         }
     }
 }
+
+public machine test_unbounded_inhabitation_slices()
+    satisfies InhabitationTests::run
+    crashes? Trap
+{
+    // 80 types (> MAX_TYPES 64), 300 sum cases (> MAX_CASES 128 and > u8::MAX 255),
+    // and 377 owned field edges (> MAX_EDGES 256).
+    // - Type 0 (id=1): false-seeded.
+    // - Type 1 (id=2): live record.
+    // - Types 2..78 (ids 3..79): record chain owning type `index + 1` (reaching type 79).
+    // - Type 79 (id=80): sum with 300 cases, all initially owning type 0 (id=1).
+    mutable types: [|inh|::TypeContractDesc; 80];
+    fill_80_types(@mutable types[..], 0u64);
+    types[0u64].requires_false = true;
+    types[79u64].is_sum = true;
+    types[79u64].case_count = 300u64;
+
+    require_true(|inh|::find_type_index_slice(@types[..], 80u64) == 79u64);
+    require_true(|inh|::find_type_index_slice(@types[..], 999u64) == 80u64);
+
+    mutable edges: [|inh|::OwnedFieldEdge; 377];
+    fill_377_edges(@mutable edges[..], 0u64);
+
+    mutable out_type_empty: [bool; 80];
+    mutable out_case_empty: [bool; 300];
+    mutable first_case: [u64; 81];
+    mutable cases_left: [u64; 80];
+    mutable queue: [u64; 80];
+    mutable first_link: [u64; 80];
+    mutable previous_link: [u64; 377];
+
+    // 1. Positive propagation across >64 types, >255 cases, and >256 edges.
+    let res: |inh|::SolveResult = |inh|::solve_inhabitation_slice(
+        @types[..],
+        @edges[..],
+        @mutable out_type_empty[..],
+        @mutable out_case_empty[..],
+        @mutable first_case[..],
+        @mutable cases_left[..],
+        @mutable queue[..],
+        @mutable first_link[..],
+        @mutable previous_link[..]
+    );
+    require_true(res.status == |inh|::INHAB_OK);
+    require_true(out_type_empty[0u64] && !out_type_empty[1u64]);
+    require_true(out_type_empty[2u64] && out_type_empty[64u64] && out_type_empty[79u64]);
+    require_true(out_case_empty[0u64] && out_case_empty[255u64] && out_case_empty[299u64]);
+    // Low 64-bit mask has every bit set except bit 1 (live type 1).
+    require_true(res.empty_type_mask == (18446744073709551615u64 ^ |inh|::bit_u64(1u64)));
+
+    // 2. Dirty scratch reuse: point case 299 at live type 1 (id=2); chain and sum 79 become live.
+    edges[376u64].child_id = 2u64;
+    let res2: |inh|::SolveResult = |inh|::solve_inhabitation_slice(
+        @types[..],
+        @edges[..],
+        @mutable out_type_empty[..],
+        @mutable out_case_empty[..],
+        @mutable first_case[..],
+        @mutable cases_left[..],
+        @mutable queue[..],
+        @mutable first_link[..],
+        @mutable previous_link[..]
+    );
+    require_true(res2.status == |inh|::INHAB_OK && res2.empty_type_mask == 1u64);
+    require_true(out_type_empty[0u64] && !out_type_empty[1u64] && !out_type_empty[2u64] && !out_type_empty[64u64] && !out_type_empty[79u64]);
+    require_true(out_case_empty[0u64] && out_case_empty[298u64] && !out_case_empty[299u64]);
+
+    // 3. Fail-closed negative twins: undersized outputs/scratch return INHAB_ERR_CAPACITY without clobbering outputs.
+    let err_cases: |inh|::SolveResult = |inh|::solve_inhabitation_slice(
+        @types[..],
+        @edges[..],
+        @mutable out_type_empty[..],
+        @mutable out_case_empty[0u64..299u64],
+        @mutable first_case[..],
+        @mutable cases_left[..],
+        @mutable queue[..],
+        @mutable first_link[..],
+        @mutable previous_link[..]
+    );
+    require_true(err_cases.status == |inh|::INHAB_ERR_CAPACITY && err_cases.offending_id == 80u64);
+    require_true(out_type_empty[0u64] && !out_type_empty[79u64] && out_case_empty[0u64] && !out_case_empty[299u64]);
+
+    let err_first: |inh|::SolveResult = |inh|::solve_inhabitation_slice(
+        @types[..],
+        @edges[..],
+        @mutable out_type_empty[..],
+        @mutable out_case_empty[..],
+        @mutable first_case[0u64..80u64],
+        @mutable cases_left[..],
+        @mutable queue[..],
+        @mutable first_link[..],
+        @mutable previous_link[..]
+    );
+    require_true(err_first.status == |inh|::INHAB_ERR_CAPACITY);
+
+    let err_prev: |inh|::SolveResult = |inh|::solve_inhabitation_slice(
+        @types[..],
+        @edges[..],
+        @mutable out_type_empty[..],
+        @mutable out_case_empty[..],
+        @mutable first_case[..],
+        @mutable cases_left[..],
+        @mutable queue[..],
+        @mutable first_link[..],
+        @mutable previous_link[0u64..376u64]
+    );
+    require_true(err_prev.status == |inh|::INHAB_ERR_CAPACITY);
+
+    machine fill_80_types(
+        types: @mutable [|inh|::TypeContractDesc],
+        index: u64
+    )
+        requires index <= types.length
+        terminates by types.length - index
+    {
+        transition index < types.length {
+            true -> {
+                types[index].id = index + 1u64;
+                fill_80_types(types, index + 1u64)
+            },
+            false -> {}
+        }
+    }
+
+    machine fill_377_edges(
+        edges: @mutable [|inh|::OwnedFieldEdge],
+        index: u64
+    )
+        requires edges.length == 377u64 && index <= edges.length
+        terminates by edges.length - index
+    {
+        transition index < edges.length {
+            true -> {
+                match index < 77u64 {
+                    true -> {
+                        edges[index].owner_idx = index + 2u64;
+                        edges[index].is_case = false;
+                        edges[index].case_idx = 0u64;
+                        edges[index].child_id = index + 4u64;
+                    },
+                    false -> {
+                        edges[index].owner_idx = 79u64;
+                        edges[index].is_case = true;
+                        edges[index].case_idx = index - 77u64;
+                        edges[index].child_id = 1u64;
+                    }
+                };
+                fill_377_edges(edges, index + 1u64)
+            },
+            false -> {}
+        }
+    }
+}
