@@ -390,42 +390,35 @@ machine requested_keys_nondecreasing(
 
 machine requested_keys_sift_down(
     entries: @mutable [RequestedCallbackOp],
-    heap_len: u64,
-    root: u64,
-    steps_remaining: u64
+    heap_size: u64,
+    root_index: u64
 )
-    requires heap_len <= entries.length && root < heap_len
-    terminates by steps_remaining
+    requires heap_size <= entries.length && root_index < heap_size
+    terminates by heap_size - root_index
 {
-    match steps_remaining > 0u64 && root < 4611686018427387903u64 {
+    let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+    transition root_index < remaining_after_root {
         false -> {},
         true -> {
-            let left: u64 = root * 2u64 + 1u64;
-            match left < heap_len && left < entries.length {
+            let tail_count: u64 = remaining_after_root - root_index;
+            let left_child: u64 = heap_size - tail_count;
+            let largest_child: u64 = match tail_count > 1u64 {
+                false -> left_child,
+                true -> {
+                    let right_child: u64 = heap_size - (tail_count - 1u64);
+                    match key_less(entries[left_child].key, entries[right_child].key) {
+                        true -> right_child,
+                        false -> left_child
+                    }
+                }
+            };
+            transition heap_size - largest_child < heap_size - root_index && key_less(entries[root_index].key, entries[largest_child].key) {
                 false -> {},
                 true -> {
-                    let right: u64 = left + 1u64;
-                    let best_left: u64 = match key_less(entries[root].key, entries[left].key) {
-                        true -> left,
-                        false -> root
-                    };
-                    let best: u64 = match right < heap_len && right < entries.length {
-                        true ->
-                            match key_less(entries[best_left].key, entries[right].key) {
-                                true -> right,
-                                false -> best_left
-                            },
-                        false -> best_left
-                    };
-                    match best == root {
-                        true -> {},
-                        false -> {
-                            let saved: RequestedCallbackOp = entries[root];
-                            entries[root] = entries[best];
-                            entries[best] = saved;
-                            requested_keys_sift_down(entries, heap_len, best, steps_remaining - 1u64)
-                        }
-                    }
+                    let saved_entry: RequestedCallbackOp = entries[root_index];
+                    entries[root_index] = entries[largest_child];
+                    entries[largest_child] = saved_entry;
+                    requested_keys_sift_down(entries, heap_size, largest_child)
                 }
             }
         }
@@ -434,38 +427,38 @@ machine requested_keys_sift_down(
 
 machine requested_keys_heapify_loop(
     entries: @mutable [RequestedCallbackOp],
-    heap_len: u64,
+    heap_size: u64,
     next_root: u64
 )
-    requires heap_len <= entries.length && next_root <= heap_len
+    requires heap_size <= entries.length && next_root <= heap_size
     terminates by next_root
 {
     match next_root == 0u64 {
         true -> {},
         false -> {
-            let root: u64 = next_root - 1u64;
-            requested_keys_sift_down(entries, heap_len, root, 64u64);
-            requested_keys_heapify_loop(entries, heap_len, root)
+            let root_index: u64 = next_root - 1u64;
+            requested_keys_sift_down(entries, heap_size, root_index);
+            requested_keys_heapify_loop(entries, heap_size, root_index)
         }
     }
 }
 
 machine requested_keys_extract_loop(
     entries: @mutable [RequestedCallbackOp],
-    heap_len: u64
+    heap_size: u64
 )
-    requires heap_len <= entries.length
-    terminates by heap_len
+    requires heap_size <= entries.length
+    terminates by heap_size
 {
-    match heap_len <= 1u64 {
+    match heap_size <= 1u64 {
         true -> {},
         false -> {
-            let last: u64 = heap_len - 1u64;
-            let top: RequestedCallbackOp = entries[0u64];
-            entries[0u64] = entries[last];
-            entries[last] = top;
-            requested_keys_sift_down(entries, last, 0u64, 64u64);
-            requested_keys_extract_loop(entries, last)
+            let last_index: u64 = heap_size - 1u64;
+            let top_entry: RequestedCallbackOp = entries[0u64];
+            entries[0u64] = entries[last_index];
+            entries[last_index] = top_entry;
+            requested_keys_sift_down(entries, last_index, 0u64);
+            requested_keys_extract_loop(entries, last_index)
         }
     }
 }
