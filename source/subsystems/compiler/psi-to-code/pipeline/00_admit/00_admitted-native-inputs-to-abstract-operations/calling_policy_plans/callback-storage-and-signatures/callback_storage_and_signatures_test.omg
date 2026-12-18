@@ -5,6 +5,14 @@ public trait AdmitCallbackStorageAndSignaturesTests {
         crashes? Trap;
 }
 
+public data AdmitCallbackStorageAndSignaturesTestFn = machine() crashes? Trap;
+
+public machine run_admit_callback_storage_and_signatures_test<const Test: AdmitCallbackStorageAndSignaturesTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine assert_true(
     condition: bool
 )

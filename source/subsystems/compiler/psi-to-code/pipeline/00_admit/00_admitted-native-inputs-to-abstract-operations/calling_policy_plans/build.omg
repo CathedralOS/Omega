@@ -7,5 +7,5 @@ machine build(
     builder.product = BuildProduct::Package { name: "admit_calling_policy_plans" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "callback-storage-and-signatures" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "calling-policy-selection" }));
-    _ = builder.tests.group::<|test|::AdmitCallingPolicyPlansTests::run>();
+    _ = builder.tests.group::<|test|::AdmitCallingPolicyPlansTests::run, |test|::run_admit_calling_policy_plans_test>();
 }

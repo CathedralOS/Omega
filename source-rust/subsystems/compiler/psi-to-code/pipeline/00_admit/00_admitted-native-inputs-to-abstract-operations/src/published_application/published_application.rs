@@ -162,8 +162,12 @@ fn prepare_published_application<Publisher>(
                 "shared library declares no foreign exports for target `{target_name}`"
             ))
         })?;
-        roots.sort_unstable();
-        roots.dedup();
+        if roots.len() > 1 {
+            if !roots.is_sorted() {
+                roots.sort_unstable();
+            }
+            roots.dedup();
+        }
         return project_root(
             execution,
             artifact,
@@ -236,7 +240,9 @@ fn prepare_published_application<Publisher>(
             .and_then(|graph| graph.from_root(root))
             .map_err(refuse)?;
         let mut reached_machines = closure.machines;
-        reached_machines.sort_unstable_by_key(|machine| machine.id);
+        if !reached_machines.is_sorted_by_key(|machine| machine.id) {
+            reached_machines.sort_unstable_by_key(|machine| machine.id);
+        }
         let active_operation = |owner, identity| {
             let first = reached_machines.partition_point(|machine| machine.id < owner);
             reached_machines[first..]
@@ -254,8 +260,12 @@ fn prepare_published_application<Publisher>(
             .iter()
             .map(|registration| (registration.machine, registration.operation))
             .collect::<Vec<_>>();
-        installed_interrupts.sort_unstable();
-        installed_interrupts.dedup();
+        if installed_interrupts.len() > 1 {
+            if !installed_interrupts.is_sorted() {
+                installed_interrupts.sort_unstable();
+            }
+            installed_interrupts.dedup();
+        }
         let is_installed_interrupt = |machine, operation| {
             installed_interrupts
                 .binary_search(&(machine, operation))
@@ -363,8 +373,12 @@ fn prepare_published_application<Publisher>(
                 })?,
         );
     }
-    roots.sort_unstable();
-    roots.dedup();
+    if roots.len() > 1 {
+        if !roots.is_sorted() {
+            roots.sort_unstable();
+        }
+        roots.dedup();
+    }
     let plans = entry
         .calling_plans()
         .ok_or_else(|| refuse("executable entry lost its paired arrival plans".into()))?;

@@ -5,6 +5,14 @@ public trait AdmitProviderRowsAndReviewTests {
         crashes? Trap;
 }
 
+public data AdmitProviderRowsAndReviewTestFn = machine() crashes? Trap;
+
+public machine run_admit_provider_rows_and_review_test<const Test: AdmitProviderRowsAndReviewTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine assert_true(
     condition: bool
 )

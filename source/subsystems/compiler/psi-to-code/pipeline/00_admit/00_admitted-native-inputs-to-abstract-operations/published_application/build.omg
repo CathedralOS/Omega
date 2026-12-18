@@ -4,5 +4,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "admit_published_application" };
-    _ = builder.tests.group::<|test|::PublishedApplicationTests::run>();
+    _ = builder.tests.group::<|test|::PublishedApplicationTests::run, |test|::run_published_application_test>();
 }

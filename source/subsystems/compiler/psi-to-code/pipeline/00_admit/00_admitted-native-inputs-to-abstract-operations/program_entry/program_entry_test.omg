@@ -5,6 +5,14 @@ public trait ProgramEntryTests {
         crashes? Trap;
 }
 
+public data ProgramEntryTestFn = machine() crashes? Trap;
+
+public machine run_program_entry_test<const Test: ProgramEntryTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine require_ok(
     cond: bool
 )

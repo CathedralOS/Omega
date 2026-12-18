@@ -50,7 +50,9 @@ pub(crate) fn plan_inputs_and_review(
                 .enumerate()
                 .map(|(position, row)| (row.boundary, position))
                 .collect::<Vec<_>>();
-            order.sort_unstable();
+            if !order.is_sorted() {
+                order.sort_unstable();
+            }
             order
         } else {
             Vec::new()
@@ -75,7 +77,9 @@ pub(crate) fn plan_inputs_and_review(
                 })
                 .flatten()
                 .collect::<Vec<_>>();
-            foreign.sort_unstable();
+            if !foreign.is_sorted() {
+                foreign.sort_unstable();
+            }
             foreign
         } else {
             Vec::new()
@@ -123,11 +127,15 @@ pub(crate) fn plan_inputs_and_review(
         }
     }
     if requirements.len() > 1 {
-        requirements.sort_unstable();
+        if !requirements.is_sorted() {
+            requirements.sort_unstable();
+        }
         requirements.dedup();
     }
     if binding_requirements.len() > 1 {
-        binding_requirements.sort_unstable();
+        if !binding_requirements.is_sorted() {
+            binding_requirements.sort_unstable();
+        }
         binding_requirements.dedup();
     }
     let mut binding_identities = terminal_psi::TerminalIdentityTableBuilder::default();
@@ -240,7 +248,9 @@ pub(crate) fn plan_inputs_and_review(
             .iter()
             .map(|schema| (schema.application, schema.declaration))
             .collect::<Vec<_>>();
-        schemas_by_application.sort_unstable();
+        if !schemas_by_application.is_sorted() {
+            schemas_by_application.sort_unstable();
+        }
         let mut schemas_by_name = module
             .interfaces
             .service_schemas
@@ -252,7 +262,9 @@ pub(crate) fn plan_inputs_and_review(
                     .map(|name| (name, schema.declaration, schema.application))
             })
             .collect::<Vec<_>>();
-        schemas_by_name.sort_unstable();
+        if !schemas_by_name.is_sorted() {
+            schemas_by_name.sort_unstable();
+        }
         for callback in module.interfaces.callback_applications.iter().chain(
             module
                 .interfaces
@@ -297,7 +309,9 @@ pub(crate) fn plan_inputs_and_review(
         }
     }
     if requirements_extended && requirements.len() > 1 {
-        requirements.sort_unstable();
+        if !requirements.is_sorted() {
+            requirements.sort_unstable();
+        }
         requirements.dedup();
     }
     let (calling_applications, settled) =
@@ -319,7 +333,9 @@ pub(crate) fn plan_inputs_and_review(
             .enumerate()
             .map(|(position, application)| (application.requirement_identity.as_str(), position))
             .collect::<Vec<_>>();
-        by_req.sort_unstable_by_key(|(requirement, _)| *requirement);
+        if !by_req.is_sorted_by_key(|(requirement, _)| *requirement) {
+            by_req.sort_unstable_by_key(|(requirement, _)| *requirement);
+        }
         by_req
     };
     for supply in native_bindings {

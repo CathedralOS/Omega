@@ -5,6 +5,14 @@ public trait PublishedApplicationTests {
         crashes? Trap;
 }
 
+public data PublishedApplicationTestFn = machine() crashes? Trap;
+
+public machine run_published_application_test<const Test: PublishedApplicationTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine require_ok(
     cond: bool
 )

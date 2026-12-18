@@ -10,6 +10,14 @@ public trait AdmitCallingPolicyPlansTests {
         crashes? Trap;
 }
 
+public data AdmitCallingPolicyPlansTestFn = machine() crashes? Trap;
+
+public machine run_admit_calling_policy_plans_test<const Test: AdmitCallingPolicyPlansTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine require_ok(
     cond: bool
 )

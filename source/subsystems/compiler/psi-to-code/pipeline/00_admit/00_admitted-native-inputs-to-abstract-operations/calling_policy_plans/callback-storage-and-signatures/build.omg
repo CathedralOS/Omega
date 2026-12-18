@@ -4,5 +4,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "admit_callback_storage_and_signatures" };
-    _ = builder.tests.group::<|callback_storage_and_signatures_test|::AdmitCallbackStorageAndSignaturesTests::run>();
+    _ = builder.tests.group::<|callback_storage_and_signatures_test|::AdmitCallbackStorageAndSignaturesTests::run, |callback_storage_and_signatures_test|::run_admit_callback_storage_and_signatures_test>();
 }
