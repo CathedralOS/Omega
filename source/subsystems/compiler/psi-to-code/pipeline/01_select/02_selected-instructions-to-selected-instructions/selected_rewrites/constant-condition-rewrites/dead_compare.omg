@@ -325,69 +325,215 @@ machine vreg_slice_contains_loop(
     }
 }
 
-machine insert_sorted_unique_u16_shift(
-    out: @mutable [u16],
-    pos: u64,
-    cur: u64
-)
-    requires pos <= cur && cur < out.length
-    terminates by cur - pos
-{
-    transition cur > pos {
-        false -> {},
-        true -> {
-            out[cur] = out[cur - 1u64];
-            insert_sorted_unique_u16_shift(out, pos, cur - 1u64)
-        }
-    }
-}
-
-machine insert_sorted_unique_u16_find(
-    out: @mutable [u16],
-    len: u64,
-    value: u16,
-    idx: u64
-) -> u64
-    requires idx <= len && len <= out.length
-    terminates by len - idx
-{
-    transition idx < len {
-        false -> len,
-        true -> {
-            transition out[idx] >= value {
-                true -> idx,
-                false -> insert_sorted_unique_u16_find(out, len, value, idx + 1u64)
-            }
-        }
-    }
-}
+const HEAPSORT_MAX_ROOT: u64 = 4611686018427387903u64;
 
 public data CollectUnitsResult [copy] {
     ok: bool;
     len: u64;
 }
 
-machine insert_sorted_unique_u16(
+machine is_strictly_sorted_u16(
+    buf: @[u16],
+    len: u64,
+    idx: u64
+) -> bool
+    requires len <= buf.length && idx <= len
+    terminates by len - idx
+{
+    transition idx < len {
+        false -> true,
+        true -> {
+            transition idx > 0u64 {
+                true -> {
+                    transition buf[idx - 1u64] < buf[idx] {
+                        true -> is_strictly_sorted_u16(buf, len, idx + 1u64),
+                        false -> false
+                    }
+                },
+                false -> is_strictly_sorted_u16(buf, len, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine sift_down_u16(
+    buf: @mutable [u16],
+    root: u64,
+    heap_len: u64,
+    fuel: u64
+)
+    requires heap_len <= buf.length && root < heap_len
+    terminates by fuel
+{
+    transition fuel > 0u64 && root <= HEAPSORT_MAX_ROOT {
+        true -> {
+            let doubled: u64 = root + root;
+            let left: u64 = doubled + 1u64;
+            transition left < heap_len {
+                true -> {
+                    let right: u64 = left + 1u64;
+                    let largest: u64 = match right < heap_len {
+                        true ->
+                            match buf[right] > buf[left] {
+                                true -> right,
+                                false -> left
+                            },
+                        false -> left
+                    };
+                    transition buf[largest] > buf[root] {
+                        true -> {
+                            let tmp: u16 = buf[root];
+                            buf[root] = buf[largest];
+                            buf[largest] = tmp;
+                            sift_down_u16(buf, largest, heap_len, fuel - 1u64)
+                        },
+                        false -> {}
+                    }
+                },
+                false -> {}
+            }
+        },
+        false -> {}
+    }
+}
+
+machine heapify_u16(
+    buf: @mutable [u16],
+    len: u64,
+    remaining: u64
+)
+    requires len <= buf.length && remaining <= len
+    terminates by remaining
+{
+    transition remaining > 0u64 {
+        true -> {
+            let idx: u64 = remaining - 1u64;
+            sift_down_u16(buf, idx, len, 64u64);
+            heapify_u16(buf, len, idx)
+        },
+        false -> {}
+    }
+}
+
+machine extract_u16(
+    buf: @mutable [u16],
+    end: u64
+)
+    requires end <= buf.length
+    terminates by end
+{
+    transition end > 1u64 {
+        true -> {
+            let last: u64 = end - 1u64;
+            let max_val: u16 = buf[0u64];
+            buf[0u64] = buf[last];
+            buf[last] = max_val;
+            sift_down_u16(buf, 0u64, last, 64u64);
+            extract_u16(buf, last)
+        },
+        false -> {}
+    }
+}
+
+machine dedup_sorted_u16(
+    buf: @mutable [u16],
+    len: u64,
+    read_idx: u64,
+    write_idx: u64
+) -> u64
+    requires len <= buf.length && read_idx <= len && write_idx <= read_idx
+    ensures result <= len
+    terminates by len - read_idx
+{
+    transition read_idx < len {
+        false -> write_idx,
+        true -> {
+            let val: u16 = buf[read_idx];
+            transition write_idx > 0u64 && buf[write_idx - 1u64] == val {
+                true -> dedup_sorted_u16(buf, len, read_idx + 1u64, write_idx),
+                false -> {
+                    buf[write_idx] = val;
+                    dedup_sorted_u16(buf, len, read_idx + 1u64, write_idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine sort_and_dedup_u16(
+    buf: @mutable [u16],
+    len: u64
+) -> u64
+    requires len <= buf.length
+    ensures result <= len
+{
+    transition len <= 1u64 {
+        true -> len,
+        false -> {
+            transition is_strictly_sorted_u16(buf, len, 1u64) {
+                true -> len,
+                false -> {
+                    heapify_u16(buf, len, len / 2u64);
+                    extract_u16(buf, len);
+                    dedup_sorted_u16(buf, len, 0u64, 0u64)
+                }
+            }
+        }
+    }
+}
+
+machine contains_sorted_u16(
+    buf: @[u16],
+    lo: u64,
+    hi: u64,
+    target: u16,
+    fuel: u64
+) -> bool
+    requires lo <= hi && hi <= buf.length
+    terminates by fuel
+{
+    transition fuel > 0u64 && lo < hi {
+        false -> false,
+        true -> {
+            let half: u64 = (hi - lo) / 2u64;
+            let mid: u64 = lo + half;
+            let v: u16 = buf[mid];
+            transition v == target {
+                true -> true,
+                false -> {
+                    transition v < target {
+                        true -> contains_sorted_u16(buf, mid + 1u64, hi, target, fuel - 1u64),
+                        false -> contains_sorted_u16(buf, lo, mid, target, fuel - 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine append_unit_with_compaction(
     out: @mutable [u16],
     cur_len: u64,
     value: u16
 ) -> CollectUnitsResult
     requires cur_len <= out.length
 {
-    let pos: u64 = insert_sorted_unique_u16_find(out, cur_len, value, 0u64);
-    transition pos > cur_len {
-        true -> CollectUnitsResult { ok: false, len: cur_len },
+    transition cur_len < out.length {
+        true -> {
+            out[cur_len] = value;
+            CollectUnitsResult { ok: true, len: cur_len + 1u64 }
+        },
         false -> {
-            transition pos < cur_len && out[pos] == value {
-                true -> CollectUnitsResult { ok: true, len: cur_len },
+            let compacted: u64 = sort_and_dedup_u16(out, cur_len);
+            transition compacted < out.length {
+                true -> {
+                    out[compacted] = value;
+                    CollectUnitsResult { ok: true, len: compacted + 1u64 }
+                },
                 false -> {
-                    transition cur_len >= out.length {
-                        true -> CollectUnitsResult { ok: false, len: cur_len },
-                        false -> {
-                            insert_sorted_unique_u16_shift(out, pos, cur_len);
-                            out[pos] = value;
-                            CollectUnitsResult { ok: true, len: cur_len + 1u64 }
-                        }
+                    transition contains_sorted_u16(out, 0u64, compacted, value, 64u64) {
+                        true -> CollectUnitsResult { ok: true, len: compacted },
+                        false -> CollectUnitsResult { ok: false, len: compacted }
                     }
                 }
             }
@@ -408,7 +554,7 @@ machine collect_unit_range_loop(
     transition idx < end {
         false -> CollectUnitsResult { ok: true, len: cur_len },
         true -> {
-            let r: CollectUnitsResult = insert_sorted_unique_u16(out, cur_len, units[idx]);
+            let r: CollectUnitsResult = append_unit_with_compaction(out, cur_len, units[idx]);
             transition !r.ok || r.len > out.length {
                 true -> CollectUnitsResult { ok: false, len: cur_len },
                 false -> collect_unit_range_loop(units, end, idx + 1u64, out, r.len)
@@ -437,7 +583,16 @@ public machine collect_sorted_compare_units(
             let r1: CollectUnitsResult = collect_unit_range_loop(units, ds + dl, ds, out, 0u64);
             transition !r1.ok || r1.len > out.length {
                 true -> CollectUnitsResult { ok: false, len: 0u64 },
-                false -> collect_unit_range_loop(units, cs + cl, cs, out, r1.len)
+                false -> {
+                    let r2: CollectUnitsResult = collect_unit_range_loop(units, cs + cl, cs, out, r1.len);
+                    transition !r2.ok || r2.len > out.length {
+                        true -> CollectUnitsResult { ok: false, len: 0u64 },
+                        false -> {
+                            let final_len: u64 = sort_and_dedup_u16(out, r2.len);
+                            CollectUnitsResult { ok: true, len: final_len }
+                        }
+                    }
+                }
             }
         }
     }
@@ -740,6 +895,35 @@ public machine valid_sorted_unit_sites(
     }
 }
 
+machine sites_contains_sorted_loop(
+    sites: @[EventSite],
+    lo: u64,
+    hi: u64,
+    target: EventSite,
+    fuel: u64
+) -> bool
+    requires lo <= hi && hi <= sites.length
+    terminates by fuel
+{
+    transition fuel > 0u64 && lo < hi {
+        false -> false,
+        true -> {
+            let half: u64 = (hi - lo) / 2u64;
+            let mid: u64 = lo + half;
+            let s: EventSite = sites[mid];
+            transition site_eq(s, target) {
+                true -> true,
+                false -> {
+                    transition site_lt(s, target) {
+                        true -> sites_contains_sorted_loop(sites, mid + 1u64, hi, target, fuel - 1u64),
+                        false -> sites_contains_sorted_loop(sites, lo, mid, target, fuel - 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine sites_contains_sorted(
     sites: @[EventSite],
     lo: u64,
@@ -747,23 +931,8 @@ machine sites_contains_sorted(
     target: EventSite
 ) -> bool
     requires lo <= hi && hi <= sites.length
-    terminates by hi - lo
 {
-    transition lo < hi {
-        false -> false,
-        true -> {
-            let s: EventSite = sites[lo];
-            transition site_eq(s, target) {
-                true -> true,
-                false -> {
-                    transition site_lt(target, s) {
-                        true -> false,
-                        false -> sites_contains_sorted(sites, lo + 1u64, hi, target)
-                    }
-                }
-            }
-        }
-    }
+    sites_contains_sorted_loop(sites, lo, hi, target, 64u64)
 }
 
 machine inst_writes_any_vreg_loop(
@@ -1620,38 +1789,181 @@ machine find_reaching_record(
     }
 }
 
-machine insert_sorted_unique_site_shift(
-    out: @mutable [EventSite],
-    pos: u64,
-    cur: u64
-)
-    requires pos <= cur && cur < out.length
-    terminates by cur - pos
+machine is_strictly_sorted_sites(
+    buf: @[EventSite],
+    len: u64,
+    idx: u64
+) -> bool
+    requires len <= buf.length && idx <= len
+    terminates by len - idx
 {
-    transition cur > pos {
-        false -> {},
+    transition idx < len {
+        false -> true,
         true -> {
-            out[cur] = out[cur - 1u64];
-            insert_sorted_unique_site_shift(out, pos, cur - 1u64)
+            transition idx > 0u64 {
+                true -> {
+                    transition site_lt(buf[idx - 1u64], buf[idx]) {
+                        true -> is_strictly_sorted_sites(buf, len, idx + 1u64),
+                        false -> false
+                    }
+                },
+                false -> is_strictly_sorted_sites(buf, len, idx + 1u64)
+            }
         }
     }
 }
 
-machine insert_sorted_unique_site_find(
-    out: @mutable [EventSite],
-    len: u64,
-    value: EventSite,
-    idx: u64
-) -> u64
-    requires idx <= len && len <= out.length
-    terminates by len - idx
+machine sift_down_sites(
+    buf: @mutable [EventSite],
+    root: u64,
+    heap_len: u64,
+    fuel: u64
+)
+    requires heap_len <= buf.length && root < heap_len
+    terminates by fuel
 {
-    transition idx < len {
-        false -> len,
+    transition fuel > 0u64 && root <= HEAPSORT_MAX_ROOT {
         true -> {
-            transition !site_lt(out[idx], value) {
-                true -> idx,
-                false -> insert_sorted_unique_site_find(out, len, value, idx + 1u64)
+            let doubled: u64 = root + root;
+            let left: u64 = doubled + 1u64;
+            transition left < heap_len {
+                true -> {
+                    let right: u64 = left + 1u64;
+                    let largest: u64 = match right < heap_len {
+                        true ->
+                            match site_lt(buf[left], buf[right]) {
+                                true -> right,
+                                false -> left
+                            },
+                        false -> left
+                    };
+                    transition site_lt(buf[root], buf[largest]) {
+                        true -> {
+                            let tmp: EventSite = buf[root];
+                            buf[root] = buf[largest];
+                            buf[largest] = tmp;
+                            sift_down_sites(buf, largest, heap_len, fuel - 1u64)
+                        },
+                        false -> {}
+                    }
+                },
+                false -> {}
+            }
+        },
+        false -> {}
+    }
+}
+
+machine heapify_sites(
+    buf: @mutable [EventSite],
+    len: u64,
+    remaining: u64
+)
+    requires len <= buf.length && remaining <= len
+    terminates by remaining
+{
+    transition remaining > 0u64 {
+        true -> {
+            let idx: u64 = remaining - 1u64;
+            sift_down_sites(buf, idx, len, 64u64);
+            heapify_sites(buf, len, idx)
+        },
+        false -> {}
+    }
+}
+
+machine extract_sites(
+    buf: @mutable [EventSite],
+    end: u64
+)
+    requires end <= buf.length
+    terminates by end
+{
+    transition end > 1u64 {
+        true -> {
+            let last: u64 = end - 1u64;
+            let max_site: EventSite = buf[0u64];
+            buf[0u64] = buf[last];
+            buf[last] = max_site;
+            sift_down_sites(buf, 0u64, last, 64u64);
+            extract_sites(buf, last)
+        },
+        false -> {}
+    }
+}
+
+machine dedup_sorted_sites(
+    buf: @mutable [EventSite],
+    len: u64,
+    read_idx: u64,
+    write_idx: u64
+) -> u64
+    requires len <= buf.length && read_idx <= len && write_idx <= read_idx
+    ensures result <= len
+    terminates by len - read_idx
+{
+    transition read_idx < len {
+        false -> write_idx,
+        true -> {
+            let val: EventSite = buf[read_idx];
+            transition write_idx > 0u64 && site_eq(buf[write_idx - 1u64], val) {
+                true -> dedup_sorted_sites(buf, len, read_idx + 1u64, write_idx),
+                false -> {
+                    buf[write_idx] = val;
+                    dedup_sorted_sites(buf, len, read_idx + 1u64, write_idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine sort_and_dedup_sites(
+    buf: @mutable [EventSite],
+    len: u64
+) -> u64
+    requires len <= buf.length
+    ensures result <= len
+{
+    transition len <= 1u64 {
+        true -> len,
+        false -> {
+            transition is_strictly_sorted_sites(buf, len, 1u64) {
+                true -> len,
+                false -> {
+                    heapify_sites(buf, len, len / 2u64);
+                    extract_sites(buf, len);
+                    dedup_sorted_sites(buf, len, 0u64, 0u64)
+                }
+            }
+        }
+    }
+}
+
+machine append_site_with_compaction(
+    out: @mutable [EventSite],
+    cur_len: u64,
+    site: EventSite
+) -> CollectUnitsResult
+    requires cur_len <= out.length
+{
+    transition cur_len < out.length {
+        true -> {
+            out[cur_len] = site;
+            CollectUnitsResult { ok: true, len: cur_len + 1u64 }
+        },
+        false -> {
+            let compacted: u64 = sort_and_dedup_sites(out, cur_len);
+            transition compacted < out.length {
+                true -> {
+                    out[compacted] = site;
+                    CollectUnitsResult { ok: true, len: compacted + 1u64 }
+                },
+                false -> {
+                    transition sites_contains_sorted(out, 0u64, compacted, site) {
+                        true -> CollectUnitsResult { ok: true, len: compacted },
+                        false -> CollectUnitsResult { ok: false, len: compacted }
+                    }
+                }
             }
         }
     }
@@ -1686,11 +1998,14 @@ machine check_shadow_unit_sites_loop(
 {
     let fail: ShadowSitesCheck = ShadowSitesCheck { ok: false, unit_sites_len: 0u64, audited_len: 0u64 };
     transition idx < site_end {
-        false -> ShadowSitesCheck {
+        false -> {
+            let final_sites_len: u64 = sort_and_dedup_sites(unit_sites_out, unit_sites_len);
+            ShadowSitesCheck {
                 ok: true,
-                unit_sites_len: unit_sites_len,
+                unit_sites_len: final_sites_len,
                 audited_len: audited_len
-            },
+            }
+        },
         true -> {
             let site: EventSite = all_sites[idx];
             let b: u64 = site.block_index as u64;
@@ -1724,48 +2039,28 @@ machine check_shadow_unit_sites_loop(
                                             transition !agr.agrees || agr.audited_len > audited_out.length {
                                                 true -> fail,
                                                 false -> {
-                                                    let ins_pos: u64 = insert_sorted_unique_site_find(unit_sites_out, unit_sites_len, site, 0u64);
-                                                    transition ins_pos > unit_sites_len {
+                                                    let ins_res: CollectUnitsResult = append_site_with_compaction(unit_sites_out, unit_sites_len, site);
+                                                    transition !ins_res.ok || ins_res.len > unit_sites_out.length {
                                                         true -> fail,
-                                                        false -> {
-                                                            let ins_res: CollectUnitsResult = match ins_pos < unit_sites_len && site_eq(
-                                                                    unit_sites_out[ins_pos],
-                                                                    site
-                                                                ) {
-                                                                true -> CollectUnitsResult { ok: true, len: unit_sites_len },
-                                                                false ->
-                                                                    match unit_sites_len >= unit_sites_out.length {
-                                                                        true -> CollectUnitsResult { ok: false, len: unit_sites_len },
-                                                                        false -> {
-                                                                            insert_sorted_unique_site_shift(unit_sites_out, ins_pos, unit_sites_len);
-                                                                            unit_sites_out[ins_pos] = site;
-                                                                            CollectUnitsResult { ok: true, len: unit_sites_len + 1u64 }
-                                                                        }
-                                                                    }
-                                                            };
-                                                            transition !ins_res.ok || ins_res.len > unit_sites_out.length {
-                                                                true -> fail,
-                                                                false ->
-                                                                    check_shadow_unit_sites_loop(
-                                                                        mode,
-                                                                        victim,
-                                                                        blocks,
-                                                                        insts,
-                                                                        units,
-                                                                        vreg_has_lit,
-                                                                        vreg_lit_bits,
-                                                                        unit,
-                                                                        defined,
-                                                                        all_sites,
-                                                                        site_end,
-                                                                        idx + 1u64,
-                                                                        unit_sites_out,
-                                                                        ins_res.len,
-                                                                        audited_out,
-                                                                        agr.audited_len
-                                                                    )
-                                                            }
-                                                        }
+                                                        false ->
+                                                            check_shadow_unit_sites_loop(
+                                                                mode,
+                                                                victim,
+                                                                blocks,
+                                                                insts,
+                                                                units,
+                                                                vreg_has_lit,
+                                                                vreg_lit_bits,
+                                                                unit,
+                                                                defined,
+                                                                all_sites,
+                                                                site_end,
+                                                                idx + 1u64,
+                                                                unit_sites_out,
+                                                                ins_res.len,
+                                                                audited_out,
+                                                                agr.audited_len
+                                                            )
                                                     }
                                                 }
                                             }
