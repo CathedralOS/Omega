@@ -2978,11 +2978,22 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         let (guard, taken_unconditionally) = match arm.guard {
                             TransitionGuardNode::Always => (ArmGuard::Always, true),
                             TransitionGuardNode::When(condition) => {
+                                let is_type_guard = self.is_compile_time_type_guard(condition);
                                 let cond_expr = self.lower_expression(condition)?;
-                                if matches!(cond_expr.kind, ExpressionKind::Boolean(false)) {
+                                // Only compile-time type-equality guards (`T == u64` in generic
+                                // specializations) prune unreachable arms during Stage 05.
+                                // Runtime boolean guard arms (`false -> ...` or arms after
+                                // `true -> ...`) remain in unoptimized Psi so Stage 06 checks
+                                // the unoptimized program and optional CFG cleanup belongs to
+                                // `ControlFlowCleanup`.
+                                if is_type_guard
+                                    && matches!(cond_expr.kind, ExpressionKind::Boolean(false))
+                                {
                                     continue;
                                 }
-                                if matches!(cond_expr.kind, ExpressionKind::Boolean(true)) {
+                                if is_type_guard
+                                    && matches!(cond_expr.kind, ExpressionKind::Boolean(true))
+                                {
                                     (ArmGuard::Always, true)
                                 } else if is_last {
                                     (ArmGuard::Final(cond_expr), false)
@@ -3677,16 +3688,18 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             self.expression_value_type(handle)?
         };
 
-        // Stage 04 folded constants take priority: zero re-evaluation on the lowering cliff.
-        // Skip short-circuiting on `ExpressionNode::Cast` so arithmetic-policy and domain
-        // casts (`0i32 as +Wrapping`, `4u64 as +BelowIndex<4>`) always emit their `Requalify`
-        // or `Establish` obligation instead of losing qualification to a bare folded literal.
+        // Stage 04 folded constants only short-circuit semantically required
+        // constant sites (`const` item / generic parameter references and
+        // compile-time data layout queries). Arbitrary runtime expressions
+        // (`2u64 + 3u64`, constant blocks, constant array indexing, etc.) lower
+        // to their real Psi operations so Stage 06 checks the unoptimized
+        // program and optional folding belongs to `SparseConditionalConstantPropagation`.
         let suppress_const_fold = self.skip_top_level_const_fold;
         if suppress_const_fold {
             self.skip_top_level_const_fold = false;
         }
         if !suppress_const_fold
-            && !matches!(node, ExpressionNode::Cast(_))
+            && self.is_required_stage_05_const_site(handle, &node)
             && let Some(const_value) = self
                 .context
                 .effective_expression_const(self.active_spec, handle)
@@ -3702,7 +3715,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 source,
             }),
             ExpressionNode::Integer(literal) => {
-                let effective_type = match result_type {
+                let target_type = result_type
+                    .or_else(|| literal.landing().is_none().then_some(expected).flatten());
+                let effective_type = match target_type {
                     Some(ty)
                         if !(literal.is_negative()
                             && ty
@@ -4505,8 +4520,64 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 ) {
                     return Ok(folded);
                 }
-                let mut left = self.lower_expression(binary.left)?;
-                let mut right = self.lower_expression(binary.right)?;
+                let is_value_binary = !matches!(
+                    binary.operator,
+                    BinaryOperator::And
+                        | BinaryOperator::Or
+                        | BinaryOperator::Equal
+                        | BinaryOperator::NotEqual
+                        | BinaryOperator::Less
+                        | BinaryOperator::LessOrEqual
+                        | BinaryOperator::Greater
+                        | BinaryOperator::GreaterOrEqual
+                );
+                let expected_scalar = if is_value_binary {
+                    result_type.or(expected).and_then(|ty| match ty {
+                        ValueType::Scalar(scalar, _) => Some(ValueType::plain(scalar)),
+                        _ => None,
+                    })
+                } else {
+                    None
+                };
+                let is_shift = matches!(
+                    binary.operator,
+                    BinaryOperator::ShiftLeft | BinaryOperator::ShiftRight
+                );
+                let mut left = self.lower_expression_into(
+                    binary.left,
+                    Default::default(),
+                    expected_scalar,
+                    false,
+                )?;
+                let mut right = self.lower_expression_into(
+                    binary.right,
+                    Default::default(),
+                    if is_shift { None } else { expected_scalar },
+                    false,
+                )?;
+                if let Some(target_ty) = expected_scalar {
+                    let is_untyped_literal = |expr_handle: ExpressionHandle| match self
+                        .context
+                        .syntax
+                        .expressions
+                        .expression(expr_handle)
+                    {
+                        ExpressionNode::Integer(lit) => lit.landing().is_none(),
+                        ExpressionNode::Float(spelling) => spelling
+                            .literal(self.context.syntax)
+                            .is_some_and(|lit| lit.landing().is_none()),
+                        _ => false,
+                    };
+                    if is_untyped_literal(binary.left) && left.result != Some(target_ty) {
+                        self.coerce_literal_expression(binary.left, &mut left, target_ty);
+                    }
+                    if !is_shift
+                        && is_untyped_literal(binary.right)
+                        && right.result != Some(target_ty)
+                    {
+                        self.coerce_literal_expression(binary.right, &mut right, target_ty);
+                    }
+                }
                 // Short-circuit folding is only sound when the left operand is a
                 // compile-time boolean constant (for example from `T == u64` type
                 // equality). Folding `lhs || true` or `lhs && false` would discard
@@ -4783,9 +4854,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         } else {
                             let base =
                                 if matches!(strict_op, Strict::ShiftLeft | Strict::ShiftRight) {
-                                    left.result.or(result_type)
+                                    left.result.or(result_type).or(expected_scalar)
                                 } else {
-                                    result_type.or(left.result)
+                                    result_type.or(expected_scalar).or(left.result)
                                 };
                             if let (Some(base_ty), Some(pol)) = (base, operand_policy) {
                                 base_ty.qualified(crate::body::Qualification::of_policy(pol))
@@ -8562,6 +8633,61 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             result: Some(ValueType::plain(ScalarType::Boolean)),
             source,
         })
+    }
+
+    fn is_required_stage_05_const_site(
+        &self,
+        handle: ExpressionHandle,
+        node: &ExpressionNode,
+    ) -> bool {
+        match node {
+            ExpressionNode::Name { .. } => true,
+            ExpressionNode::Call(_) => matches!(
+                self.context
+                    .resolved
+                    .call_route_for_expression(self.context.dense_index, handle)
+                    .map(|route| route.kind),
+                Some(symbol_resolved_trees::side_table::CallRouteKind::DataLayout(_))
+            ),
+            _ => false,
+        }
+    }
+
+    fn is_compile_time_type_guard(&self, handle: ExpressionHandle) -> bool {
+        if self.spec_type_args.is_empty() {
+            return false;
+        }
+        match self.context.syntax.expressions.expression(handle) {
+            ExpressionNode::Binary(binary)
+                if matches!(
+                    binary.operator,
+                    BinaryOperator::Equal | BinaryOperator::NotEqual
+                ) =>
+            {
+                self.try_lower_type_equality_binary(
+                    binary.operator,
+                    binary.left,
+                    binary.right,
+                    self.origin_for_expression(handle),
+                )
+                .is_some()
+            }
+            ExpressionNode::Binary(binary)
+                if matches!(binary.operator, BinaryOperator::And | BinaryOperator::Or) =>
+            {
+                self.is_compile_time_type_guard(binary.left)
+                    && self.is_compile_time_type_guard(binary.right)
+            }
+            ExpressionNode::Unary(unary) if unary.operator == UnaryOperator::LogicalNot => {
+                self.is_compile_time_type_guard(unary.operand)
+            }
+            ExpressionNode::Block(block)
+                if block.statements.is_empty() && block.tail.is_valid() =>
+            {
+                self.is_compile_time_type_guard(block.tail)
+            }
+            _ => false,
+        }
     }
 
     fn reflection_info_type(

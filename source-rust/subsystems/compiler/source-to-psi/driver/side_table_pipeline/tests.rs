@@ -4937,3 +4937,151 @@ public machine main() -> bool {
         });
     }
 }
+
+#[test]
+fn stage_05_preserves_unoptimized_runtime_constants_and_boolean_comparisons() {
+    use optimization::PsiOptimization;
+    use terminal_psi::OperationKind;
+
+    let publish_with_optimizations = |source_text: &str,
+                                      optimizations: PsiOptimizationSelections|
+     -> CanonicalTerminalArtifact {
+        let (syntax, sources) = parse_fixture_raw(source_text);
+        let mut request = SideTablePipelineRequest::from_syntax_trees(syntax);
+        request.resolution.sources = Some(Arc::new(sources));
+        request.optimization = optimizations;
+        let produced = publish_syntax_via_side_tables(request)
+            .unwrap_or_else(|errors| panic!("publication failed: {errors:?}"));
+        produced
+            .into_portable_publication()
+            .expect("portable publication seal must succeed")
+    };
+
+    let count_ops = |artifact: &CanonicalTerminalArtifact,
+                     predicate: &dyn Fn(&OperationKind) -> bool|
+     -> usize {
+        artifact
+            .view()
+            .module()
+            .machines
+            .iter()
+            .flat_map(|machine| machine.operations())
+            .filter(|operation| predicate(&operation.kind))
+            .count()
+    };
+
+    // 1. Runtime `2u64 + 3u64` and `2u64 +% 3u64` must lower to integer adds in
+    //    unoptimized Psi, and `2u64 +% 3u64` folds when SCCP is selected.
+    let runtime_add_source = r#"
+public machine main() -> u64 {
+    2u64 + 3u64
+}
+"#;
+    let unopt_add =
+        publish_with_optimizations(runtime_add_source, PsiOptimizationSelections::default());
+    assert_eq!(
+        count_ops(&unopt_add, &|kind| {
+            matches!(kind, OperationKind::ExactIntegerAdd { .. })
+        }),
+        1,
+        "unoptimized Psi must preserve runtime `2u64 + 3u64` as ExactIntegerAdd"
+    );
+
+    let runtime_wrapping_add_source = r#"
+public machine main() -> u64 {
+    2u64 +% 3u64
+}
+"#;
+    let unopt_wrapping_add = publish_with_optimizations(
+        runtime_wrapping_add_source,
+        PsiOptimizationSelections::default(),
+    );
+    assert_eq!(
+        count_ops(&unopt_wrapping_add, &|kind| {
+            matches!(kind, OperationKind::WrappingIntegerAdd { .. })
+        }),
+        1,
+        "unoptimized Psi must preserve runtime `2u64 +% 3u64` as WrappingIntegerAdd"
+    );
+    let sccp_wrapping_add = publish_with_optimizations(
+        runtime_wrapping_add_source,
+        PsiOptimizationSelections::new([PsiOptimization::SparseConditionalConstantPropagation])
+            .expect("valid SCCP selection"),
+    );
+    assert_eq!(
+        count_ops(&sccp_wrapping_add, &|kind| {
+            matches!(kind, OperationKind::WrappingIntegerAdd { .. })
+        }),
+        0,
+        "SCCP must fold runtime `2u64 +% 3u64`"
+    );
+
+    // 2. `const` item references still fold in Stage 05 even when optimizations are empty.
+    let const_ref_source = r#"
+const X: u64 = 2u64 + 3u64;
+
+public machine main() -> u64 {
+    X
+}
+"#;
+    let unopt_const =
+        publish_with_optimizations(const_ref_source, PsiOptimizationSelections::default());
+    assert_eq!(
+        count_ops(&unopt_const, &|kind| {
+            matches!(kind, OperationKind::ExactIntegerAdd { .. })
+        }),
+        0,
+        "const item reference `X` must fold in Stage 05"
+    );
+    assert_eq!(
+        count_ops(&unopt_const, &|kind| {
+            matches!(
+                kind,
+                OperationKind::IntegerConstant {
+                    value: semantic_vocabulary::IntegerValue::Unsigned(5),
+                }
+            )
+        }),
+        1,
+        "const item reference `X` must emit IntegerConstant(5)"
+    );
+
+    // 3. User-written `flag == true` must preserve BooleanEqual in unoptimized Psi.
+    let bool_eq_source = r#"
+public machine main(flag: bool) -> bool {
+    flag == true
+}
+"#;
+    let unopt_bool_eq =
+        publish_with_optimizations(bool_eq_source, PsiOptimizationSelections::default());
+    assert_eq!(
+        count_ops(&unopt_bool_eq, &|kind| {
+            matches!(kind, OperationKind::BooleanEqual { .. })
+        }),
+        1,
+        "unoptimized Psi must preserve `flag == true` as BooleanEqual"
+    );
+
+    // 4. Negative integer literals `-1i64` still lower cleanly.
+    let negative_literal_source = r#"
+public machine main() -> i64 {
+    -1i64
+}
+"#;
+    let unopt_neg = publish_with_optimizations(
+        negative_literal_source,
+        PsiOptimizationSelections::default(),
+    );
+    assert_eq!(
+        count_ops(&unopt_neg, &|kind| {
+            matches!(
+                kind,
+                OperationKind::IntegerConstant {
+                    value: semantic_vocabulary::IntegerValue::Signed(-1),
+                }
+            )
+        }),
+        1,
+        "negative integer literal `-1i64` must lower to IntegerConstant(-1)"
+    );
+}
