@@ -9,6 +9,70 @@ public machine target_and_acceptance_lookup_lock_target(
     |ltv|::lookup_lock_target(targets, target_count, needle_identity)
 }
 
+public machine target_and_acceptance_lookup_lock_target_in_slice(
+    targets: @[|ltv|::LockTargetSummary],
+    target_count: u64,
+    needle_identity: u64
+) -> u64 {
+    |ltv|::lookup_lock_target_in_slice(targets, target_count, needle_identity)
+}
+
+public machine target_and_acceptance_validate_package_lock_in_slice(
+    targets: @[|ltv|::LockTargetSummary],
+    target_count: u64,
+    limits: |ltv|::PackageLockLimits
+) -> |ltv|::PackageLockValidationResult {
+    |ltv|::validate_package_lock_in_slice(targets, target_count, limits)
+}
+
+public machine target_and_acceptance_project_acceptance_rows_in_slice(
+    rows: @mutable [|oa|::AcceptanceRow],
+    count: u64
+) -> |oa|::AcceptanceProjectSummary {
+    |oa|::project_acceptance_rows_in_slice(rows, count)
+}
+
+public machine target_and_acceptance_validate_policy_occurrence_in_slice(
+    occ: |oa|::PolicyOccurrenceInfo,
+    native_bindings: @[|oa|::NativeBindingRow]
+) -> u64 {
+    |oa|::validate_policy_occurrence_in_slice(occ, native_bindings)
+}
+
+public machine target_and_acceptance_validate_lock_target_with_scratch(
+    catalog_inputs: @[|ltv|::CatalogInputRow],
+    catalog_count: u64,
+    roster: @[|ltv|::RosterSlot],
+    roster_count: u64,
+    occurrences: @[|oa|::PolicyOccurrenceInfo],
+    occ_count: u64,
+    native_bindings: @[|oa|::NativeBindingRow],
+    semantic_bindings: @[u64],
+    source_pkg_ids: @[u64],
+    pkg_count: u64,
+    target_profile_id: u64,
+    source_fingerprint: u64,
+    decision_source_subject: u64,
+    sorted_pkg_ids_scratch: @mutable [u64]
+) -> |ltv|::LockTargetValidationResult {
+    |ltv|::validate_lock_target_with_scratch(
+        catalog_inputs,
+        catalog_count,
+        roster,
+        roster_count,
+        occurrences,
+        occ_count,
+        native_bindings,
+        semantic_bindings,
+        source_pkg_ids,
+        pkg_count,
+        target_profile_id,
+        source_fingerprint,
+        decision_source_subject,
+        sorted_pkg_ids_scratch
+    )
+}
+
 public machine target_and_acceptance_row_initial_requires_decision(
     kind: u64
 ) -> u64 {
