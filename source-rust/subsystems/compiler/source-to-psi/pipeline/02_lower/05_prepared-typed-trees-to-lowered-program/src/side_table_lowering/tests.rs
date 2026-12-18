@@ -7936,3 +7936,270 @@ fn qualify_resolves_module_qualified_domain_constraint_twins() {
         "unknown module-qualified domain constraint must not resolve"
     );
 }
+
+#[test]
+fn target_layout_application_sorts_and_deduplicates_realizations_by_target() {
+    let mut syntax = SyntaxTrees::new(SourceId(1));
+
+    // data LayoutStorage<V, P> {}
+    let tparam_v = syntax
+        .items
+        .append_type_parameter(syntax_trees::item::TypeParameter {
+            name: make_ident("V", 1),
+            kind: syntax_trees::item::TypeParameterKind::Type,
+            ..Default::default()
+        });
+    let _tparam_p = syntax
+        .items
+        .append_type_parameter(syntax_trees::item::TypeParameter {
+            name: make_ident("P", 2),
+            kind: syntax_trees::item::TypeParameterKind::Type,
+            ..Default::default()
+        });
+    let layout_storage_item = syntax.push_root_item(Item::Data(DataDefinition {
+        name: make_ident("LayoutStorage", 0),
+        is_public: true,
+        supply_mode: Default::default(),
+        lifetime_parameters: Vec::new(),
+        type_parameters: HandleSpan::from_parts(tparam_v, 2),
+        generic_instance: None,
+        conformance_bounds: Vec::new(),
+        properties: DataProperties {
+            multiplicity: language_core::Multiplicity::Unrestricted,
+        },
+        quotient: None,
+        cleanup_selection: None,
+        requires_facts: Default::default(),
+        members: Default::default(),
+    }));
+
+    // data PortableByte [copy] { value: i8; }
+    let value_field_ty = make_named_type(&mut syntax, "i8");
+    let field_start = syntax
+        .items
+        .append_data_member(DataMember::Field(DataField {
+            name: make_ident("value", 20),
+            type_reference: value_field_ty,
+            relevance: language_core::BindingRelevance::Relevant,
+            identity: None,
+            mathematical_type: None,
+        }));
+    let value_item = syntax.push_root_item(Item::Data(DataDefinition {
+        name: make_ident("PortableByte", 10),
+        is_public: true,
+        supply_mode: Default::default(),
+        lifetime_parameters: Vec::new(),
+        type_parameters: Default::default(),
+        generic_instance: None,
+        conformance_bounds: Vec::new(),
+        properties: DataProperties {
+            multiplicity: language_core::Multiplicity::Unrestricted,
+        },
+        quotient: None,
+        cleanup_selection: None,
+        requires_facts: Default::default(),
+        members: HandleSpan::from_parts(field_start, 1),
+    }));
+
+    // data SignedByte {}
+    let policy_item = syntax.push_root_item(Item::Data(DataDefinition {
+        name: make_ident("SignedByte", 30),
+        is_public: true,
+        supply_mode: Default::default(),
+        lifetime_parameters: Vec::new(),
+        type_parameters: Default::default(),
+        generic_instance: None,
+        conformance_bounds: Vec::new(),
+        properties: DataProperties {
+            multiplicity: language_core::Multiplicity::Unrestricted,
+        },
+        quotient: None,
+        cleanup_selection: None,
+        requires_facts: Default::default(),
+        members: Default::default(),
+    }));
+
+    // machine entry(storage: LayoutStorage<PortableByte, SignedByte>) -> u64 { 0 }
+    let param_ty = make_named_type(&mut syntax, "LayoutStorage");
+    let u64_ret = make_named_type(&mut syntax, "u64");
+    let param_storage = syntax
+        .items
+        .insert_state_parameter_node(StateParameterNode {
+            name: make_ident("storage", 45),
+            type_reference: param_ty,
+            ..Default::default()
+        });
+    let params = push_params(&mut syntax, &[param_storage]);
+    let zero_expr = syntax
+        .expressions
+        .insert(ExpressionNode::Integer(IntegerLiteral::from_value(0)));
+    let val_target = syntax
+        .statements
+        .insert_transition_target(TransitionTargetNode::Value(zero_expr));
+    let ret_arm = syntax
+        .statements
+        .insert(StatementNode::Transition(TableTransition {
+            target: val_target,
+            guard: TransitionGuardNode::Always,
+            exit: TransitionExit::Ordinary,
+            ends_dispatch: true,
+            source_span: dummy_span(50, 55),
+            ..Default::default()
+        }));
+    let stmts = push_statements(&mut syntax, &[ret_arm]);
+    let state_handle = syntax.items.insert_state(&State {
+        name: make_ident("entry", 40),
+        parameters: params,
+        return_type: u64_ret,
+        statements: stmts,
+        ..Default::default()
+    });
+    let states = push_states(&mut syntax, &[state_handle]);
+    let machine_item = syntax.push_root_item(Item::Machine(Machine {
+        name: make_ident("entry", 40),
+        is_public: true,
+        terminates_guarantee: true,
+        declares_no_crash_route: false,
+        states,
+        ..Default::default()
+    }));
+
+    let (dense_index, mut resolved, mut typed, mut prepared) = build_side_tables(&syntax, 32);
+    let layout_storage_sym = SymbolId::new(2).unwrap();
+    let value_sym = SymbolId::new(3).unwrap();
+    let policy_sym = SymbolId::new(4).unwrap();
+    let machine_sym = SymbolId::new(5).unwrap();
+    resolved.bind_item_symbol(&dense_index, layout_storage_item, layout_storage_sym);
+    resolved.bind_item_symbol(&dense_index, value_item, value_sym);
+    resolved.bind_item_symbol(&dense_index, policy_item, policy_sym);
+    resolved.bind_item_symbol(&dense_index, machine_item, machine_sym);
+    resolved.layout_storage_symbols.push(layout_storage_sym);
+
+    let value_ty = typed
+        .type_pool
+        .intern(TypeKind::Data, value_sym.raw(), 0, 0);
+    let policy_ty = typed
+        .type_pool
+        .intern(TypeKind::Data, policy_sym.raw(), 0, 0);
+    let layout_storage_ty = typed
+        .type_pool
+        .intern_generic_instance(layout_storage_sym.raw(), &[value_ty.raw(), policy_ty.raw()]);
+
+    typed.bind_type_reference_type(
+        dense_index.type_reference_slot(value_field_ty).unwrap(),
+        TypeId::I8,
+    );
+    typed.bind_type_reference_type(
+        dense_index.type_reference_slot(param_ty).unwrap(),
+        layout_storage_ty,
+    );
+    typed.bind_type_reference_type(
+        dense_index.type_reference_slot(u64_ret).unwrap(),
+        TypeId::U64,
+    );
+    typed.bind_expression_type(dense_index.expression_slot(zero_expr).unwrap(), TypeId::U64);
+
+    // Populate realizations in unsorted order with a duplicate target.
+    for target_name in [
+        "windows_x86_64",
+        "macos_arm64",
+        "linux_x86_64",
+        "windows_x86_64",
+    ] {
+        prepared
+            .fixed_layouts
+            .push(prepared_source::side_table::PreparedFixedLayoutEntry {
+                layout_storage_type: layout_storage_ty.raw(),
+                value_symbol_id: value_sym.raw(),
+                policy_symbol_id: policy_sym.raw(),
+                policy_const_args: Vec::new(),
+                target_name: target_name.to_owned(),
+                pointer_size: 8,
+                pointer_alignment: 8,
+                case_tag_size: 4,
+                case_tag_alignment: 4,
+                little_endian: true,
+                policy_identity: "SignedByte".to_owned(),
+                plan_identity: "SignedByte::plan".to_owned(),
+                schema_fields: vec![typed_trees::PlanLaidSchemaField {
+                    schema_field: Default::default(),
+                    declaration_position: 0,
+                    key: 1,
+                    identity: None,
+                    byte_size: 1,
+                    byte_alignment: 1,
+                    kind: typed_trees::PlanLaidSchemaFieldKind::Scalar,
+                    layout_source: typed_trees::PlanLaidFieldLayoutSource::Scalar,
+                }],
+                retired_field_identities: Vec::new(),
+                byte_size: 1,
+                byte_alignment: 1,
+                field_storages: vec![prepared_source::side_table::PreparedFieldStorage {
+                    declaration_position: 0,
+                    storage: semantic_vocabulary::AuthoredFieldStorage::Direct { byte_offset: 0 },
+                }],
+                is_overlay: false,
+                overlay_members: Vec::new(),
+            });
+    }
+
+    prepared.register_monomorphic_specialization(
+        machine_sym.raw(),
+        3,
+        false,
+        0,
+        dense_index.expressions.len() as u32,
+    );
+
+    let elaboration = lower_from_side_tables(SideTableLoweringInput {
+        syntax: &syntax,
+        dense_index: &dense_index,
+        resolved: &resolved,
+        typed: &typed,
+        prepared: &prepared,
+        entry_specialization: None,
+    })
+    .expect("lowering unsorted target layout realizations should succeed");
+
+    assert_eq!(
+        elaboration.module.layouts.target_layout_applications.len(),
+        1
+    );
+    let application = &elaboration.module.layouts.target_layout_applications[0];
+    let input_targets: Vec<&str> = application
+        .target_inputs
+        .iter()
+        .map(|input| input.target.as_str())
+        .collect();
+    let realization_targets: Vec<&str> = application
+        .realizations
+        .iter()
+        .map(|realization| realization.target.as_str())
+        .collect();
+    assert_eq!(
+        input_targets,
+        vec!["linux_x86_64", "macos_arm64", "windows_x86_64"],
+        "target_inputs must be strictly sorted and deduplicated by target profile"
+    );
+    assert_eq!(
+        realization_targets,
+        vec!["linux_x86_64", "macos_arm64", "windows_x86_64"],
+        "realizations must be strictly sorted and deduplicated by target profile"
+    );
+    for expected in ["linux_x86_64", "macos_arm64", "windows_x86_64"] {
+        assert!(
+            application
+                .realizations
+                .binary_search_by(|row| row.target.as_str().cmp(expected))
+                .is_ok(),
+            "binary search must find sorted target {expected}"
+        );
+    }
+    assert!(
+        application
+            .realizations
+            .binary_search_by(|row| row.target.as_str().cmp("linux_arm64"))
+            .is_err(),
+        "unsettled target profile must remain absent"
+    );
+}

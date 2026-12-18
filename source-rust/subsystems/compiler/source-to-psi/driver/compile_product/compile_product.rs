@@ -1016,6 +1016,8 @@ fn compile_product_for_extent_target(
         .iter()
         .filter_map(|scope| scope.facts.clone())
         .collect();
+    layout_targets.sort_by(|left, right| left.profile.cmp(&right.profile));
+    layout_targets.dedup_by(|left, right| left.profile == right.profile);
     if layout_targets.is_empty() {
         layout_targets.push(layout_plans::LayoutTargetFacts {
             profile: "linux_x86_64".into(),
