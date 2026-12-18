@@ -1750,39 +1750,40 @@ data TarjanDfsStepResult [copy] {
     next_disc: u64;
 }
 
+public const MAX_UNBOUNDED_SCC_NODES: u64 = 1048576u64;
+public const MAX_UNBOUNDED_SCC_EDGES: u64 = 16777216u64;
+
 // 1:1 port of `progress.rs::has_unranked_call_cycle_scc`:
-// Single-pass O(M + E) iterative Tarjan SCC over a CSR call graph (up to 64 machines).
-public machine has_unranked_call_cycle_scc(
+// Single-pass O(M + E) iterative Tarjan SCC over a CSR call graph with caller-owned scratch slices.
+// Clears `disc`, `low`, and `on_stack` over `0..unranked.length` on entry for dirty buffer reuse;
+// fails closed (`true`) if any scratch slice is smaller than `unranked.length` or caps are exceeded.
+public machine has_unranked_call_cycle_scc_with_scratch(
     unranked: @[bool],
     edge_offsets: @[u64],
-    edge_targets: @[u64]
+    edge_targets: @[u64],
+    disc: @mutable [u64],
+    low: @mutable [u64],
+    on_stack: @mutable [bool],
+    tarjan_stack: @mutable [u64],
+    dfs_node: @mutable [u64],
+    dfs_edge_cursor: @mutable [u64]
 ) -> bool
-    requires unranked.length <= 64u64 && edge_offsets.length == unranked.length + 1u64
+    requires edge_offsets.length > 0u64 && edge_offsets.length - 1u64 == unranked.length
 {
     let node_count: u64 = unranked.length;
     transition node_count == 0u64 {
         true -> false,
         false -> {
-            mutable disc: [u64; 64];
-            mutable low: [u64; 64];
-            mutable on_stack: [bool; 64];
-            mutable tarjan_stack: [u64; 64];
-            mutable dfs_node: [u64; 64];
-            mutable dfs_edge_cursor: [u64; 64];
-            outer_scc_loop(
-                node_count,
-                unranked,
-                edge_offsets,
-                edge_targets,
-                @mutable disc[..],
-                @mutable low[..],
-                @mutable on_stack[..],
-                @mutable tarjan_stack[..],
-                @mutable dfs_node[..],
-                @mutable dfs_edge_cursor[..],
-                0u64,
-                1u64
-            )
+            transition node_count <= MAX_UNBOUNDED_SCC_NODES && edge_targets.length <= MAX_UNBOUNDED_SCC_EDGES && node_count <= disc.length && node_count <= low.length
+                    && node_count <= on_stack.length && node_count <= tarjan_stack.length && node_count <= dfs_node.length && node_count <= dfs_edge_cursor.length {
+                false -> true,
+                true -> {
+                    clear_u64s_loop(disc, node_count, 0u64);
+                    clear_u64s_loop(low, node_count, 0u64);
+                    clear_bools_loop(on_stack, node_count, 0u64);
+                    outer_scc_loop(node_count, unranked, edge_offsets, edge_targets, disc, low, on_stack, tarjan_stack, dfs_node, dfs_edge_cursor, 0u64, 1u64)
+                }
+            }
         }
     }
 
@@ -1814,7 +1815,7 @@ public machine has_unranked_call_cycle_scc(
         scc_size: u64,
         scc_has_unranked: bool
     ) -> TarjanPopSccResult
-        requires tarjan_depth <= tarjan_stack.length && scc_size <= 64u64
+        requires tarjan_depth <= tarjan_stack.length && scc_size <= 2u64
         ensures result.tarjan_depth <= tarjan_stack.length
         terminates by tarjan_depth
     {
@@ -1834,9 +1835,9 @@ public machine has_unranked_call_cycle_scc(
                     },
                     false -> false
                 };
-                let next_size: u64 = match scc_size < 64u64 {
+                let next_size: u64 = match scc_size < 2u64 {
                     true -> scc_size + 1u64,
-                    false -> 64u64
+                    false -> 2u64
                 };
                 let next_unranked: bool = scc_has_unranked || member_unranked;
                 match member == root_node {
@@ -1867,14 +1868,17 @@ public machine has_unranked_call_cycle_scc(
         next_disc: u64,
         remaining_steps: u64
     ) -> TarjanDfsStepResult
-        requires node_count <= 64u64
+        requires node_count <= MAX_UNBOUNDED_SCC_NODES
             && node_count <= disc.length
             && node_count <= low.length
             && node_count <= on_stack.length
             && node_count == unranked.length
             && edge_offsets.length == node_count + 1u64
-        requires dfs_depth <= dfs_node.length && dfs_depth <= dfs_edge_cursor.length && tarjan_depth <= tarjan_stack.length && next_disc <= 65u64
-        ensures result.next_disc <= 65u64
+        requires dfs_depth <= dfs_node.length
+            && dfs_depth <= dfs_edge_cursor.length
+            && tarjan_depth <= tarjan_stack.length
+            && next_disc <= MAX_UNBOUNDED_SCC_NODES + 1u64
+        ensures result.next_disc <= MAX_UNBOUNDED_SCC_NODES + 1u64
         terminates by remaining_steps
     {
         transition dfs_depth == 0u64 {
@@ -1883,9 +1887,9 @@ public machine has_unranked_call_cycle_scc(
                 transition remaining_steps == 0u64 {
                     true -> TarjanDfsStepResult { found_cycle: true, next_disc: next_disc },
                     false -> {
-                        let top_idx: u64 = dfs_depth - 1u64;
-                        let current: u64 = dfs_node[top_idx];
-                        let cursor: u64 = dfs_edge_cursor[top_idx];
+                        let top_slot: u64 = dfs_depth - 1u64;
+                        let current: u64 = dfs_node[top_slot];
+                        let cursor: u64 = dfs_edge_cursor[top_slot];
                         match current < node_count && current < disc.length && current < low.length {
                             false ->
                                 run_tarjan_dfs(
@@ -1899,7 +1903,7 @@ public machine has_unranked_call_cycle_scc(
                                     tarjan_stack,
                                     dfs_node,
                                     dfs_edge_cursor,
-                                    top_idx,
+                                    top_slot,
                                     tarjan_depth,
                                     next_disc,
                                     remaining_steps - 1u64
@@ -1913,7 +1917,7 @@ public machine has_unranked_call_cycle_scc(
                                         match cursor < edge_end && cursor < edge_targets.length {
                                             true -> {
                                                 let target: u64 = edge_targets[cursor];
-                                                dfs_edge_cursor[top_idx] = cursor + 1u64;
+                                                dfs_edge_cursor[top_slot] = cursor + 1u64;
                                                 match target < node_count && target < edge_offsets.length && target < disc.length && target < low.length
                                                         && target < on_stack.length {
                                                     false ->
@@ -1935,7 +1939,7 @@ public machine has_unranked_call_cycle_scc(
                                                         ),
                                                     true ->
                                                         match disc[target] == 0u64 && dfs_depth < dfs_node.length && dfs_depth < dfs_edge_cursor.length
-                                                                && tarjan_depth < tarjan_stack.length && next_disc < 65u64 {
+                                                                && tarjan_depth < tarjan_stack.length && next_disc < MAX_UNBOUNDED_SCC_NODES + 1u64 {
                                                             true -> {
                                                                 disc[target] = next_disc;
                                                                 low[target] = next_disc;
@@ -1988,9 +1992,9 @@ public machine has_unranked_call_cycle_scc(
                                                 }
                                             },
                                             false -> {
-                                                match top_idx > 0u64 {
+                                                match top_slot > 0u64 {
                                                     true -> {
-                                                        let parent: u64 = dfs_node[top_idx - 1u64];
+                                                        let parent: u64 = dfs_node[top_slot - 1u64];
                                                         match parent < low.length && low[current] < low[parent] {
                                                             true -> {
                                                                 low[parent] = low[current];
@@ -2013,7 +2017,7 @@ public machine has_unranked_call_cycle_scc(
                                                             tarjan_stack,
                                                             dfs_node,
                                                             dfs_edge_cursor,
-                                                            top_idx,
+                                                            top_slot,
                                                             tarjan_depth,
                                                             next_disc,
                                                             remaining_steps - 1u64
@@ -2050,7 +2054,7 @@ public machine has_unranked_call_cycle_scc(
                                                                     tarjan_stack,
                                                                     dfs_node,
                                                                     dfs_edge_cursor,
-                                                                    top_idx,
+                                                                    top_slot,
                                                                     popped.tarjan_depth,
                                                                     next_disc,
                                                                     remaining_steps - 1u64
@@ -2083,23 +2087,62 @@ public machine has_unranked_call_cycle_scc(
         start_node: u64,
         next_disc: u64
     ) -> bool
-        requires node_count <= 64u64
+        requires node_count <= MAX_UNBOUNDED_SCC_NODES
             && node_count <= disc.length
             && node_count <= low.length
             && node_count <= on_stack.length
             && node_count == unranked.length
             && edge_offsets.length == node_count + 1u64
+            && edge_targets.length <= MAX_UNBOUNDED_SCC_EDGES
         requires tarjan_stack.length >= 1u64 && dfs_node.length >= 1u64 && dfs_edge_cursor.length >= 1u64
-        requires start_node <= node_count && next_disc <= 65u64
+        requires start_node <= node_count && next_disc <= MAX_UNBOUNDED_SCC_NODES + 1u64
         terminates by node_count - start_node
     {
         transition start_node < node_count {
             false -> false,
             true ->
-                match edge_targets.length > 4096u64 {
-                    true -> true,
+                match disc[start_node] == 0u64 && next_disc < MAX_UNBOUNDED_SCC_NODES + 1u64 {
                     false ->
-                        match disc[start_node] == 0u64 && next_disc < 65u64 {
+                        outer_scc_loop(
+                            node_count,
+                            unranked,
+                            edge_offsets,
+                            edge_targets,
+                            disc,
+                            low,
+                            on_stack,
+                            tarjan_stack,
+                            dfs_node,
+                            dfs_edge_cursor,
+                            start_node + 1u64,
+                            next_disc
+                        ),
+                    true -> {
+                        disc[start_node] = next_disc;
+                        low[start_node] = next_disc;
+                        on_stack[start_node] = true;
+                        tarjan_stack[0u64] = start_node;
+                        dfs_node[0u64] = start_node;
+                        dfs_edge_cursor[0u64] = edge_offsets[start_node];
+                        let step_budget: u64 = node_count * 2u64 + edge_targets.length + 1u64;
+                        let step: TarjanDfsStepResult = run_tarjan_dfs(
+                            node_count,
+                            unranked,
+                            edge_offsets,
+                            edge_targets,
+                            disc,
+                            low,
+                            on_stack,
+                            tarjan_stack,
+                            dfs_node,
+                            dfs_edge_cursor,
+                            1u64,
+                            1u64,
+                            next_disc + 1u64,
+                            step_budget
+                        );
+                        match step.found_cycle {
+                            true -> true,
                             false ->
                                 outer_scc_loop(
                                     node_count,
@@ -2113,53 +2156,38 @@ public machine has_unranked_call_cycle_scc(
                                     dfs_node,
                                     dfs_edge_cursor,
                                     start_node + 1u64,
-                                    next_disc
-                                ),
-                            true -> {
-                                disc[start_node] = next_disc;
-                                low[start_node] = next_disc;
-                                on_stack[start_node] = true;
-                                tarjan_stack[0u64] = start_node;
-                                dfs_node[0u64] = start_node;
-                                dfs_edge_cursor[0u64] = edge_offsets[start_node];
-                                let step_budget: u64 = node_count * 2u64 + edge_targets.length + 1u64;
-                                let step: TarjanDfsStepResult = run_tarjan_dfs(
-                                    node_count,
-                                    unranked,
-                                    edge_offsets,
-                                    edge_targets,
-                                    disc,
-                                    low,
-                                    on_stack,
-                                    tarjan_stack,
-                                    dfs_node,
-                                    dfs_edge_cursor,
-                                    1u64,
-                                    1u64,
-                                    next_disc + 1u64,
-                                    step_budget
-                                );
-                                match step.found_cycle {
-                                    true -> true,
-                                    false ->
-                                        outer_scc_loop(
-                                            node_count,
-                                            unranked,
-                                            edge_offsets,
-                                            edge_targets,
-                                            disc,
-                                            low,
-                                            on_stack,
-                                            tarjan_stack,
-                                            dfs_node,
-                                            dfs_edge_cursor,
-                                            start_node + 1u64,
-                                            step.next_disc
-                                        )
-                                }
-                            }
+                                    step.next_disc
+                                )
                         }
+                    }
                 }
         }
     }
+}
+
+// 1:1 port of `progress.rs::has_unranked_call_cycle_scc` (legacy 64-node stack wrapper).
+public machine has_unranked_call_cycle_scc(
+    unranked: @[bool],
+    edge_offsets: @[u64],
+    edge_targets: @[u64]
+) -> bool
+    requires unranked.length <= 64u64 && edge_offsets.length == unranked.length + 1u64
+{
+    mutable disc: [u64; 64];
+    mutable low: [u64; 64];
+    mutable on_stack: [bool; 64];
+    mutable tarjan_stack: [u64; 64];
+    mutable dfs_node: [u64; 64];
+    mutable dfs_edge_cursor: [u64; 64];
+    has_unranked_call_cycle_scc_with_scratch(
+        unranked,
+        edge_offsets,
+        edge_targets,
+        @mutable disc[..],
+        @mutable low[..],
+        @mutable on_stack[..],
+        @mutable tarjan_stack[..],
+        @mutable dfs_node[..],
+        @mutable dfs_edge_cursor[..]
+    )
 }

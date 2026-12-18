@@ -724,3 +724,121 @@ public machine test_scc_unranked_call_cycle_semantics()
     let bad_unranked: [bool; 1] = [true];
     require_true(|ap|::has_unranked_call_cycle_scc(@bad_unranked[..], @bad_offsets[..], @bad_targets[..]));
 }
+
+data DeepTarjanScratch {
+    unranked: [bool; 80];
+    edge_offsets: [u64; 81];
+    edge_targets: [u64; 80];
+    disc: [u64; 80];
+    low: [u64; 80];
+    on_stack: [bool; 80];
+    tarjan_stack: [u64; 80];
+    dfs_node: [u64; 80];
+    dfs_edge_cursor: [u64; 80];
+}
+
+machine fill_deep_tarjan_chain(
+    offsets: @mutable [u64],
+    targets: @mutable [u64],
+    disc: @mutable [u64],
+    low: @mutable [u64],
+    on_stack: @mutable [bool],
+    node_cursor: u64,
+    node_count: u64
+)
+    requires node_cursor <= node_count
+    requires node_count + 1u64 <= offsets.length
+    requires node_count <= targets.length
+    requires node_count <= disc.length
+    requires node_count <= low.length
+    requires node_count <= on_stack.length
+    requires node_count <= 1000u64
+    terminates by node_count - node_cursor
+{
+    transition node_cursor == node_count {
+        true -> {
+            offsets[node_count] = node_count;
+        },
+        false -> {
+            offsets[node_cursor] = node_cursor;
+            targets[node_cursor] = match node_cursor + 1u64 < node_count {
+                true -> node_cursor + 1u64,
+                false -> 0u64
+            };
+            disc[node_cursor] = 99u64;
+            low[node_cursor] = 77u64;
+            on_stack[node_cursor] = true;
+            fill_deep_tarjan_chain(offsets, targets, disc, low, on_stack, node_cursor + 1u64, node_count)
+        }
+    }
+}
+
+public machine test_tarjan_unranked_call_cycle_scc_unbounded_scratch_past_64_cap()
+    satisfies ActivationProgressTests::run
+    crashes? Trap
+{
+    mutable scratch: DeepTarjanScratch = DeepTarjanScratch { .. };
+    fill_deep_tarjan_chain(
+        @mutable scratch.edge_offsets[..],
+        @mutable scratch.edge_targets[..],
+        @mutable scratch.disc[..],
+        @mutable scratch.low[..],
+        @mutable scratch.on_stack[..],
+        0u64,
+        80u64
+    );
+
+    // 1. 80-node cycle (past 64-node cap) where every node is ranked, with dirty scratch -> false.
+    require_true(!|ap|::has_unranked_call_cycle_scc_with_scratch(
+        @scratch.unranked[..],
+        @scratch.edge_offsets[..],
+        @scratch.edge_targets[..],
+        @mutable scratch.disc[..],
+        @mutable scratch.low[..],
+        @mutable scratch.on_stack[..],
+        @mutable scratch.tarjan_stack[..],
+        @mutable scratch.dfs_node[..],
+        @mutable scratch.dfs_edge_cursor[..]
+    ));
+
+    // 2. Marking node 79 (past index 63!) unranked turns the 80-node SCC into an unranked call cycle -> true.
+    scratch.unranked[79u64] = true;
+    require_true(|ap|::has_unranked_call_cycle_scc_with_scratch(
+        @scratch.unranked[..],
+        @scratch.edge_offsets[..],
+        @scratch.edge_targets[..],
+        @mutable scratch.disc[..],
+        @mutable scratch.low[..],
+        @mutable scratch.on_stack[..],
+        @mutable scratch.tarjan_stack[..],
+        @mutable scratch.dfs_node[..],
+        @mutable scratch.dfs_edge_cursor[..]
+    ));
+
+    // 3. Removing the back-edge 79 -> 0 yields an 80-node acyclic DAG containing unranked node 79 -> false.
+    scratch.edge_offsets[80u64] = 79u64;
+    require_true(!|ap|::has_unranked_call_cycle_scc_with_scratch(
+        @scratch.unranked[..],
+        @scratch.edge_offsets[..],
+        @scratch.edge_targets[..79u64],
+        @mutable scratch.disc[..],
+        @mutable scratch.low[..],
+        @mutable scratch.on_stack[..],
+        @mutable scratch.tarjan_stack[..],
+        @mutable scratch.dfs_node[..],
+        @mutable scratch.dfs_edge_cursor[..]
+    ));
+
+    // 4. Undersized scratch slice fails closed (`true`) even on an acyclic DAG.
+    require_true(|ap|::has_unranked_call_cycle_scc_with_scratch(
+        @scratch.unranked[..],
+        @scratch.edge_offsets[..],
+        @scratch.edge_targets[..79u64],
+        @mutable scratch.disc[..64u64],
+        @mutable scratch.low[..],
+        @mutable scratch.on_stack[..],
+        @mutable scratch.tarjan_stack[..],
+        @mutable scratch.dfs_node[..],
+        @mutable scratch.dfs_edge_cursor[..]
+    ));
+}
