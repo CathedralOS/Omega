@@ -1,0 +1,435 @@
+// Exact copy/materialize rewrite validator (`CopyKernel.lean` register model).
+// 1:1 Omega port of `source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/
+// 02_selected-instructions-to-selected-instructions/src/aegraph/bytes/copy_validation.rs`.
+
+public const COPY_ROW_OTHER: u32 = 0u32;
+public const COPY_ROW_COPY_I64: u32 = 1u32;
+public const COPY_ROW_MATERIALIZE_I64: u32 = 2u32;
+
+public const COPY_SRC_NONE: u32 = 0u32;
+public const COPY_SRC_INPUT: u32 = 1u32;
+public const COPY_SRC_LITERAL: u32 = 2u32;
+
+public const COPY_VAL_OK: u32 = 0u32;
+public const COPY_VAL_SKIPPED_MIXED: u32 = 1u32;
+public const COPY_VAL_ERR_INVALID: u32 = 2u32;
+public const COPY_VAL_ERR_CAPACITY: u32 = 3u32;
+
+public const COPY_U32_MAX: u32 = 4294967295u32;
+
+// 24 bytes, 0 padding.
+public data CopyValidationRow [copy] {
+    literal_value: u64;
+    kind: u32;
+    dst_reg: u32;
+    src_reg: u32;
+    valid_form: u32;
+}
+
+// 32 bytes, 0 padding — mirrors Rust's compact 32-byte `Destination`.
+public data CopyValidationDest [copy] {
+    orig_value: u64;
+    repl_value: u64;
+    register: u32;
+    external_uses: u32;
+    orig_kind: u32;
+    repl_kind: u32;
+}
+
+data CopyIngestResult [copy] {
+    ok: u64;
+    sorted: u64;
+}
+
+data CopyLookupResult [copy] {
+    pos: u64;
+    found: u64;
+}
+
+data CopySourceVal [copy] {
+    value: u64;
+    kind: u32;
+    ok: u32;
+}
+
+machine all_copy_or_materialize_step(
+    rows: @[CopyValidationRow],
+    idx: u64
+) -> bool
+    requires idx <= rows.length
+    reaches none
+    terminates by rows.length - idx
+{
+    transition idx == rows.length {
+        true -> true,
+        false -> {
+            let k: u32 = rows[idx].kind;
+            match k == COPY_ROW_COPY_I64 || k == COPY_ROW_MATERIALIZE_I64 {
+                false -> false,
+                true -> all_copy_or_materialize_step(rows, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine ingest_destinations_step(
+    before: @[CopyValidationRow],
+    total_uses: @[u32],
+    dests: @mutable [CopyValidationDest],
+    idx: u64,
+    prev_reg: u32,
+    sorted: u64
+) -> CopyIngestResult
+    requires before.length <= dests.length && idx <= before.length
+    reaches none
+    terminates by before.length - idx
+{
+    transition idx == before.length {
+        true -> CopyIngestResult { ok: 1u64, sorted: sorted },
+        false -> {
+            let reg: u32 = before[idx].dst_reg;
+            let reg_u: u64 = reg as u64;
+            match reg_u < total_uses.length {
+                false -> CopyIngestResult { ok: 0u64, sorted: 0u64 },
+                true -> {
+                    let ext: u32 = total_uses[reg_u];
+                    match ext == COPY_U32_MAX {
+                        true -> CopyIngestResult { ok: 0u64, sorted: 0u64 },
+                        false -> {
+                            dests[idx] = CopyValidationDest {
+                                orig_value: 0u64,
+                                repl_value: 0u64,
+                                register: reg,
+                                external_uses: ext,
+                                orig_kind: COPY_SRC_NONE,
+                                repl_kind: COPY_SRC_NONE
+                            };
+                            let next_sorted: u64 = match idx > 0u64 && reg <= prev_reg {
+                                true -> 0u64,
+                                false -> sorted
+                            };
+                            ingest_destinations_step(before, total_uses, dests, idx + 1u64, reg, next_sorted)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine sort_dest_shift_step(
+    dests: @mutable [CopyValidationDest],
+    key: CopyValidationDest,
+    j: u64
+)
+    requires j < dests.length
+    reaches none
+    terminates by j
+{
+    transition j == 0u64 {
+        true -> {
+            dests[0u64] = key;
+        },
+        false -> {
+            let prev: CopyValidationDest = dests[j - 1u64];
+            match key.register < prev.register {
+                true -> {
+                    dests[j] = prev;
+                    sort_dest_shift_step(dests, key, j - 1u64)
+                },
+                false -> {
+                    dests[j] = key;
+                }
+            }
+        }
+    }
+}
+
+machine sort_destinations_step(
+    dests: @mutable [CopyValidationDest],
+    count: u64,
+    idx: u64
+)
+    requires count <= dests.length && idx <= count
+    reaches none
+    terminates by count - idx
+{
+    transition idx == count {
+        true -> {},
+        false -> {
+            let key: CopyValidationDest = dests[idx];
+            sort_dest_shift_step(dests, key, idx);
+            sort_destinations_step(dests, count, idx + 1u64)
+        }
+    }
+}
+
+machine strictly_ascending_regs_step(
+    dests: @[CopyValidationDest],
+    count: u64,
+    idx: u64
+) -> bool
+    requires count <= dests.length && 1u64 <= idx && idx <= count
+    reaches none
+    terminates by count - idx
+{
+    transition idx == count {
+        true -> true,
+        false ->
+            match dests[idx - 1u64].register < dests[idx].register {
+                false -> false,
+                true -> strictly_ascending_regs_step(dests, count, idx + 1u64)
+            }
+    }
+}
+
+machine lookup_destination_step(
+    dests: @[CopyValidationDest],
+    count: u64,
+    target: u32,
+    lo: u64,
+    span: u64
+) -> CopyLookupResult
+    requires count <= dests.length && lo <= count && span <= count - lo
+    ensures result.pos <= count
+    reaches none
+    terminates by span
+{
+    transition span == 0u64 {
+        true -> CopyLookupResult { pos: 0u64, found: 0u64 },
+        false -> {
+            let half: u64 = span / 2u64;
+            let rem: u64 = span - half;
+            match half < span && half < count - lo && rem >= 1u64 {
+                false -> CopyLookupResult { pos: 0u64, found: 0u64 },
+                true -> {
+                    let mid: u64 = lo + half;
+                    let cur: u32 = dests[mid].register;
+                    match cur == target {
+                        true -> CopyLookupResult { pos: mid, found: 1u64 },
+                        false ->
+                            match cur < target {
+                                true -> lookup_destination_step(dests, count, target, mid + 1u64, rem - 1u64),
+                                false -> lookup_destination_step(dests, count, target, lo, half)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine resolve_row_source(
+    row: CopyValidationRow,
+    is_original: bool,
+    total_uses: @[u32],
+    dests: @mutable [CopyValidationDest],
+    count: u64
+) -> CopySourceVal
+    requires count <= dests.length
+    reaches none
+{
+    match row.valid_form == 0u32 {
+        true -> CopySourceVal { value: 0u64, kind: COPY_SRC_NONE, ok: 0u32 },
+        false ->
+            match row.kind == COPY_ROW_MATERIALIZE_I64 {
+                true -> CopySourceVal { value: row.literal_value, kind: COPY_SRC_LITERAL, ok: 1u32 },
+                false ->
+                    match row.kind == COPY_ROW_COPY_I64 {
+                        false -> CopySourceVal { value: 0u64, kind: COPY_SRC_NONE, ok: 0u32 },
+                        true -> {
+                            let src_u: u64 = row.src_reg as u64;
+                            match src_u < total_uses.length {
+                                false -> CopySourceVal { value: 0u64, kind: COPY_SRC_NONE, ok: 0u32 },
+                                true -> {
+                                    let found: CopyLookupResult = lookup_destination_step(@dests[0u64..count], count, row.src_reg, 0u64, count);
+                                    match found.found == 1u64 && found.pos < count {
+                                        false -> CopySourceVal { value: src_u, kind: COPY_SRC_INPUT, ok: 1u32 },
+                                        true -> {
+                                            let pos: u64 = found.pos;
+                                            match is_original {
+                                                true ->
+                                                    match dests[pos].external_uses == 0u32 || dests[pos].orig_kind == COPY_SRC_NONE {
+                                                        true -> CopySourceVal { value: 0u64, kind: COPY_SRC_NONE, ok: 0u32 },
+                                                        false -> {
+                                                            dests[pos].external_uses = dests[pos].external_uses - 1u32;
+                                                            CopySourceVal {
+                                                                value: dests[pos].orig_value,
+                                                                kind: dests[pos].orig_kind,
+                                                                ok: 1u32
+                                                            }
+                                                        }
+                                                    },
+                                                false ->
+                                                    match dests[pos].repl_kind == COPY_SRC_NONE {
+                                                        true -> CopySourceVal { value: 0u64, kind: COPY_SRC_NONE, ok: 0u32 },
+                                                        false -> CopySourceVal {
+                                                                value: dests[pos].repl_value,
+                                                                kind: dests[pos].repl_kind,
+                                                                ok: 1u32
+                                                            }
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+machine eval_program_step(
+    program: @[CopyValidationRow],
+    is_original: bool,
+    total_uses: @[u32],
+    dests: @mutable [CopyValidationDest],
+    count: u64,
+    idx: u64
+) -> bool
+    requires count <= dests.length && idx <= program.length
+    reaches none
+    terminates by program.length - idx
+{
+    transition idx == program.length {
+        true -> true,
+        false -> {
+            let row: CopyValidationRow = program[idx];
+            let src: CopySourceVal = resolve_row_source(row, is_original, total_uses, dests, count);
+            match src.ok == 1u32 {
+                false -> false,
+                true -> {
+                    let dst_hit: CopyLookupResult = lookup_destination_step(@dests[0u64..count], count, row.dst_reg, 0u64, count);
+                    match dst_hit.found == 1u64 && dst_hit.pos < count {
+                        false -> false,
+                        true -> {
+                            let dpos: u64 = dst_hit.pos;
+                            let recorded: bool = match is_original {
+                                true ->
+                                    match dests[dpos].orig_kind != COPY_SRC_NONE {
+                                        true -> false,
+                                        false -> {
+                                            dests[dpos].orig_kind = src.kind;
+                                            dests[dpos].orig_value = src.value;
+                                            true
+                                        }
+                                    },
+                                false ->
+                                    match dests[dpos].repl_kind != COPY_SRC_NONE {
+                                        true -> false,
+                                        false -> {
+                                            dests[dpos].repl_kind = src.kind;
+                                            dests[dpos].repl_value = src.value;
+                                            true
+                                        }
+                                    }
+                            };
+                            match recorded {
+                                false -> false,
+                                true -> eval_program_step(program, is_original, total_uses, dests, count, idx + 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine verify_minimal_step(
+    dests: @[CopyValidationDest],
+    count: u64,
+    known_const_present: @[u8],
+    known_const_values: @[u64],
+    idx: u64
+) -> bool
+    requires count <= dests.length && idx <= count
+    reaches none
+    terminates by count - idx
+{
+    transition idx == count {
+        true -> true,
+        false -> {
+            let e: CopyValidationDest = dests[idx];
+            match e.orig_kind == COPY_SRC_NONE {
+                true -> false,
+                false -> {
+                    let entry_ok: bool = match e.external_uses == 0u32 {
+                        true -> e.repl_kind == COPY_SRC_NONE,
+                        false ->
+                            match e.orig_kind == COPY_SRC_INPUT && e.repl_kind == COPY_SRC_LITERAL {
+                                true ->
+                                    e.orig_value < known_const_present.length && e.orig_value < known_const_values.length && known_const_present[e.orig_value] != 0u8
+                                        && known_const_values[e.orig_value] == e.repl_value,
+                                false -> e.orig_kind == e.repl_kind && e.orig_value == e.repl_value
+                            }
+                    };
+                    match entry_ok {
+                        false -> false,
+                        true -> verify_minimal_step(dests, count, known_const_present, known_const_values, idx + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `copy_validation.rs::check` 1:1 over caller-supplied flat scratch `dest_scratch`.
+// Returns:
+// - `COPY_VAL_SKIPPED_MIXED` if `before` contains any non-copy/non-materialize row.
+// - `COPY_VAL_ERR_CAPACITY` if `dest_scratch.length < before.length`.
+// - `COPY_VAL_OK` iff `after` preserves every externally visible destination minimally.
+// - `COPY_VAL_ERR_INVALID` on any malformed row, census underflow/overflow, forward reference,
+//   repeated write, fresh destination, missing visible write, or dead private write.
+public machine copy_validate_region(
+    before: @[CopyValidationRow],
+    after: @[CopyValidationRow],
+    total_uses: @[u32],
+    known_const_present: @[u8],
+    known_const_values: @[u64],
+    dest_scratch: @mutable [CopyValidationDest]
+) -> u32
+    reaches none
+{
+    match all_copy_or_materialize_step(before, 0u64) {
+        false -> COPY_VAL_SKIPPED_MIXED,
+        true -> {
+            let count: u64 = before.length;
+            match count > dest_scratch.length {
+                true -> COPY_VAL_ERR_CAPACITY,
+                false -> {
+                    let ingested: CopyIngestResult = ingest_destinations_step(before, total_uses, dest_scratch, 0u64, 0u32, 1u64);
+                    match ingested.ok == 1u64 {
+                        false -> COPY_VAL_ERR_INVALID,
+                        true -> {
+                            let unique_ok: bool = match ingested.sorted == 1u64 || count <= 1u64 {
+                                true -> true,
+                                false -> {
+                                    sort_destinations_step(dest_scratch, count, 1u64);
+                                    strictly_ascending_regs_step(@dest_scratch[0u64..count], count, 1u64)
+                                }
+                            };
+                            match unique_ok {
+                                false -> COPY_VAL_ERR_INVALID,
+                                true ->
+                                    match eval_program_step(before, true, total_uses, dest_scratch, count, 0u64) {
+                                        false -> COPY_VAL_ERR_INVALID,
+                                        true ->
+                                            match eval_program_step(after, false, total_uses, dest_scratch, count, 0u64) {
+                                                false -> COPY_VAL_ERR_INVALID,
+                                                true ->
+                                                    match verify_minimal_step(@dest_scratch[0u64..count], count, known_const_present, known_const_values, 0u64) {
+                                                        true -> COPY_VAL_OK,
+                                                        false -> COPY_VAL_ERR_INVALID
+                                                    }
+                                            }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

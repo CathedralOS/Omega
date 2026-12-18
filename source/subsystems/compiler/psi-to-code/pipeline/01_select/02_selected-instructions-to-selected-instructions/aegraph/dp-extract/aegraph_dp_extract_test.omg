@@ -10,6 +10,7 @@ use byte_cost.omg as bc;
 use dag_oracle_and_calibrator.omg as doc;
 use schedule_oracle.omg as so;
 use width_elimination.omg as we;
+use copy_validation.omg as cv;
 use dp_extract_entrypoints.omg as dpe;
 
 public data TestBufs {
@@ -5060,4 +5061,255 @@ public machine test_width_elimination_certificate_and_fail_closed(
         @mutable plan_out[..]
     );
     require_true(tiny_cert.valid == 0u64);
+}
+
+machine cv_make_copy(
+    src: u32,
+    dst: u32
+) -> |cv|::CopyValidationRow {
+    |cv|::CopyValidationRow {
+        literal_value: 0u64,
+        kind: |cv|::COPY_ROW_COPY_I64,
+        dst_reg: dst,
+        src_reg: src,
+        valid_form: 1u32
+    }
+}
+
+machine cv_make_lit(
+    word: u64,
+    dst: u32
+) -> |cv|::CopyValidationRow {
+    |cv|::CopyValidationRow {
+        literal_value: word,
+        kind: |cv|::COPY_ROW_MATERIALIZE_I64,
+        dst_reg: dst,
+        src_reg: 0u32,
+        valid_form: 1u32
+    }
+}
+
+machine cv_init_80_chain_step(
+    idx: u64,
+    before: @mutable [|cv|::CopyValidationRow],
+    census: @mutable [u32]
+)
+    requires 80u64 <= before.length && 82u64 <= census.length && idx <= 80u64
+    terminates by 80u64 - idx
+{
+    transition idx == 80u64 {
+        true -> {},
+        false -> {
+            // Descending destination registers 81, 80, ..., 2 to exercise sort + binary search.
+            let dst_u: u64 = 81u64 - idx;
+            let src_u: u64 = match idx == 0u64 {
+                true -> 0u64,
+                false -> dst_u + 1u64
+            };
+            before[idx] = cv_make_copy(src_u as u32, dst_u as u32);
+            census[dst_u] = 1u32;
+            cv_init_80_chain_step(idx + 1u64, before, census)
+        }
+    }
+}
+
+public machine test_copy_validation_kernel_and_fail_closed(
+    _bufs: @mutable TestBufs
+)
+    satisfies AegraphDpExtractTests::run
+    crashes? Trap
+{
+    let empty_u8: [u8; 1] = [0u8];
+    let empty_u64: [u64; 1] = [0u64];
+    mutable dests: [|cv|::CopyValidationDest; 80];
+
+    // 1. CopyKernel 2-row chain: r0 -> r2 -> r3, only r3 externally visible.
+    let before2: [|cv|::CopyValidationRow; 2] = [cv_make_copy(0u32, 2u32), cv_make_copy(2u32, 3u32)];
+    let census_live: [u32; 5] = [1u32, 0u32, 1u32, 1u32, 0u32];
+    let good_after: [|cv|::CopyValidationRow; 1] = [cv_make_copy(0u32, 3u32)];
+    let ok_live: u32 = |dpe|::dpe_copy_validate_region(
+        @before2[..],
+        @good_after[..],
+        @census_live[..],
+        @empty_u8[0u64..0u64],
+        @empty_u64[0u64..0u64],
+        @mutable dests[..]
+    );
+    require_true(ok_live == |cv|::COPY_VAL_OK);
+
+    // Dead region deletion (`r3` has 0 external uses) accepts empty `after`.
+    let census_dead: [u32; 5] = [1u32, 0u32, 1u32, 0u32, 0u32];
+    let ok_dead: u32 = |dpe|::dpe_copy_validate_region(
+        @before2[..],
+        @good_after[0u64..0u64],
+        @census_dead[..],
+        @empty_u8[0u64..0u64],
+        @empty_u64[0u64..0u64],
+        @mutable dests[..]
+    );
+    require_true(ok_dead == |cv|::COPY_VAL_OK);
+
+    // Both r2 and r3 externally visible: keeping both copies is accepted.
+    let census_both: [u32; 4] = [1u32, 0u32, 2u32, 1u32];
+    let ok_both: u32 = |dpe|::dpe_copy_validate_region(
+        @before2[..],
+        @before2[..],
+        @census_both[..],
+        @empty_u8[0u64..0u64],
+        @empty_u64[0u64..0u64],
+        @mutable dests[..]
+    );
+    require_true(ok_both == |cv|::COPY_VAL_OK);
+
+    // 2. Known-constant substitution: r0 = 7 allows replacing `copy r0 -> r3` with `lit 7 -> r3`,
+    // while unknown or mismatched constant (6) fails closed.
+    let lit7: [|cv|::CopyValidationRow; 1] = [cv_make_lit(7u64, 3u32)];
+    let kc_none_p: [u8; 1] = [0u8];
+    let kc_six_p: [u8; 1] = [1u8];
+    let kc_six_v: [u64; 1] = [6u64];
+    let kc_seven_v: [u64; 1] = [7u64];
+    require_true(|dpe|::dpe_copy_validate_region(@before2[..], @lit7[..], @census_live[..], @kc_none_p[..], @kc_seven_v[..], @mutable dests[..]) == |cv|::COPY_VAL_ERR_INVALID);
+    require_true(|dpe|::dpe_copy_validate_region(@before2[..], @lit7[..], @census_live[..], @kc_six_p[..], @kc_six_v[..], @mutable dests[..]) == |cv|::COPY_VAL_ERR_INVALID);
+    require_true(|dpe|::dpe_copy_validate_region(@before2[..], @lit7[..], @census_live[..], @kc_six_p[..], @kc_seven_v[..], @mutable dests[..]) == |cv|::COPY_VAL_OK);
+
+    // 3. Mixed-kind `before` returns COPY_VAL_SKIPPED_MIXED.
+    let mixed_before: [|cv|::CopyValidationRow; 2] = [
+        cv_make_copy(0u32, 2u32),
+        |cv|::CopyValidationRow {
+            literal_value: 0u64,
+            kind: |cv|::COPY_ROW_OTHER,
+            dst_reg: 3u32,
+            src_reg: 2u32,
+            valid_form: 1u32
+        }
+    ];
+    require_true(|dpe|::dpe_copy_validate_region(
+        @mixed_before[..],
+        @good_after[..],
+        @census_live[..],
+        @empty_u8[0u64..0u64],
+        @empty_u64[0u64..0u64],
+        @mutable dests[..]
+    ) == |cv|::COPY_VAL_SKIPPED_MIXED);
+
+    // 4. Negative twins: unjustified deletion, wrong source, forward ref, fresh destination,
+    // dead private write, repeated write, malformed row, bad census/u32::MAX, non-copy in `after`,
+    // and undersized scratch all fail closed.
+    require_true(|dpe|::dpe_copy_validate_region(
+        @before2[..],
+        @good_after[0u64..0u64],
+        @census_live[..],
+        @empty_u8[0u64..0u64],
+        @empty_u64[0u64..0u64],
+        @mutable dests[..]
+    ) == |cv|::COPY_VAL_ERR_INVALID);
+    let wrong_src: [|cv|::CopyValidationRow; 1] = [cv_make_copy(1u32, 3u32)];
+    require_true(|dpe|::dpe_copy_validate_region(
+        @before2[..],
+        @wrong_src[..],
+        @census_live[..],
+        @empty_u8[0u64..0u64],
+        @empty_u64[0u64..0u64],
+        @mutable dests[..]
+    ) == |cv|::COPY_VAL_ERR_INVALID);
+    let fwd_ref: [|cv|::CopyValidationRow; 1] = [cv_make_copy(2u32, 3u32)];
+    require_true(|dpe|::dpe_copy_validate_region(
+        @before2[..],
+        @fwd_ref[..],
+        @census_live[..],
+        @empty_u8[0u64..0u64],
+        @empty_u64[0u64..0u64],
+        @mutable dests[..]
+    ) == |cv|::COPY_VAL_ERR_INVALID);
+    let fresh_dst: [|cv|::CopyValidationRow; 2] = [cv_make_copy(0u32, 3u32), cv_make_copy(1u32, 4u32)];
+    require_true(|dpe|::dpe_copy_validate_region(
+        @before2[..],
+        @fresh_dst[..],
+        @census_live[..],
+        @empty_u8[0u64..0u64],
+        @empty_u64[0u64..0u64],
+        @mutable dests[..]
+    ) == |cv|::COPY_VAL_ERR_INVALID);
+    require_true(|dpe|::dpe_copy_validate_region(
+        @before2[..],
+        @before2[..],
+        @census_live[..],
+        @empty_u8[0u64..0u64],
+        @empty_u64[0u64..0u64],
+        @mutable dests[..]
+    ) == |cv|::COPY_VAL_ERR_INVALID);
+    let dup_write: [|cv|::CopyValidationRow; 2] = [cv_make_copy(0u32, 3u32), cv_make_copy(0u32, 3u32)];
+    require_true(|dpe|::dpe_copy_validate_region(
+        @before2[..],
+        @dup_write[..],
+        @census_live[..],
+        @empty_u8[0u64..0u64],
+        @empty_u64[0u64..0u64],
+        @mutable dests[..]
+    ) == |cv|::COPY_VAL_ERR_INVALID);
+    let bad_census_under: [u32; 4] = [1u32, 0u32, 0u32, 1u32];
+    let bad_census_max: [u32; 4] = [1u32, 0u32, |cv|::COPY_U32_MAX, 1u32];
+    require_true(|dpe|::dpe_copy_validate_region(
+        @before2[..],
+        @good_after[..],
+        @bad_census_under[..],
+        @empty_u8[0u64..0u64],
+        @empty_u64[0u64..0u64],
+        @mutable dests[..]
+    ) == |cv|::COPY_VAL_ERR_INVALID);
+    require_true(|dpe|::dpe_copy_validate_region(
+        @before2[..],
+        @good_after[..],
+        @bad_census_max[..],
+        @empty_u8[0u64..0u64],
+        @empty_u64[0u64..0u64],
+        @mutable dests[..]
+    ) == |cv|::COPY_VAL_ERR_INVALID);
+    let bad_form_after: [|cv|::CopyValidationRow; 1] = [|cv|::CopyValidationRow { literal_value: 0u64, kind: |cv|::COPY_ROW_COPY_I64, dst_reg: 3u32, src_reg: 0u32, valid_form: 0u32 }];
+    require_true(|dpe|::dpe_copy_validate_region(
+        @before2[..],
+        @bad_form_after[..],
+        @census_live[..],
+        @empty_u8[0u64..0u64],
+        @empty_u64[0u64..0u64],
+        @mutable dests[..]
+    ) == |cv|::COPY_VAL_ERR_INVALID);
+    require_true(|dpe|::dpe_copy_validate_region(
+        @before2[..],
+        @good_after[..],
+        @census_live[..],
+        @empty_u8[0u64..0u64],
+        @empty_u64[0u64..0u64],
+        @mutable dests[0u64..1u64]
+    ) == |cv|::COPY_VAL_ERR_CAPACITY);
+
+    // 5. 80-register descending copy chain (r0 -> r81 -> r80 -> ... -> r2) collapses to `r0 -> r2`.
+    mutable before80: [|cv|::CopyValidationRow; 80];
+    mutable census80: [u32; 82];
+    census80[0u64] = 1u32;
+    cv_init_80_chain_step(0u64, @mutable before80[..], @mutable census80[..]);
+    let collapsed80: [|cv|::CopyValidationRow; 1] = [cv_make_copy(0u32, 2u32)];
+    require_true(|dpe|::dpe_copy_validate_region(
+        @before80[..],
+        @collapsed80[..],
+        @census80[..],
+        @empty_u8[0u64..0u64],
+        @empty_u64[0u64..0u64],
+        @mutable dests[..]
+    ) == |cv|::COPY_VAL_OK);
+
+    // Extra dead private write on r81 fails closed.
+    let dead80: [|cv|::CopyValidationRow; 2] = [cv_make_copy(0u32, 81u32), cv_make_copy(81u32, 2u32)];
+    require_true(|dpe|::dpe_copy_validate_region(@before80[..], @dead80[..], @census80[..], @empty_u8[0u64..0u64], @empty_u64[0u64..0u64], @mutable dests[..]) == |cv|::COPY_VAL_ERR_INVALID);
+
+    // Duplicate destination register in `before80` fails closed.
+    before80[79u64] = cv_make_copy(0u32, 81u32);
+    require_true(|dpe|::dpe_copy_validate_region(
+        @before80[..],
+        @collapsed80[..],
+        @census80[..],
+        @empty_u8[0u64..0u64],
+        @empty_u64[0u64..0u64],
+        @mutable dests[..]
+    ) == |cv|::COPY_VAL_ERR_INVALID);
 }

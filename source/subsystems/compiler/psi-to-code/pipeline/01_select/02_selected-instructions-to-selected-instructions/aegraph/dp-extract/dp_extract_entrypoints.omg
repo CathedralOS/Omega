@@ -1,12 +1,13 @@
-// Package facade wiring all 10 Stage 02 `selected_aegraph_dp_extract` modules
-// (`bounded`, `byte_cost`, `byte_oracle`, `byte_placement`, `cost_model`,
-// `dag_oracle_and_calibrator`, `dp_extract`, `noltis_cover`, `schedule_oracle`,
-// `width_elimination`) behind a single package entrypoint.
+// Package facade wiring all 11 Stage 02 `selected_aegraph_dp_extract` modules
+// (`bounded`, `byte_cost`, `byte_oracle`, `byte_placement`, `copy_validation`,
+// `cost_model`, `dag_oracle_and_calibrator`, `dp_extract`, `noltis_cover`,
+// `schedule_oracle`, `width_elimination`) behind a single package entrypoint.
 
 use bounded.omg as bd;
 use byte_cost.omg as bc;
 use byte_oracle.omg as bo;
 use byte_placement.omg as bp;
+use copy_validation.omg as cv;
 use cost_model.omg as cm;
 use dag_oracle_and_calibrator.omg as doc;
 use dp_extract.omg as dp;
@@ -200,4 +201,15 @@ public machine dpe_width_certify(
         step_choices,
         plan_out
     )
+}
+
+public machine dpe_copy_validate_region(
+    before: @[|cv|::CopyValidationRow],
+    after: @[|cv|::CopyValidationRow],
+    total_uses: @[u32],
+    known_const_present: @[u8],
+    known_const_values: @[u64],
+    dest_scratch: @mutable [|cv|::CopyValidationDest]
+) -> u32 {
+    |cv|::copy_validate_region(before, after, total_uses, known_const_present, known_const_values, dest_scratch)
 }
