@@ -724,3 +724,134 @@ public machine test_instruction_selection_entrypoints(
     // instruction_selection
     require_ok(|isep|::stage01_instruction_selection_ready());
 }
+
+machine fill_reverse_chain_graph(
+    edge_start: @mutable [u64],
+    edge_count: @mutable [u64],
+    edge_targets: @mutable [u64],
+    fallback: @mutable [u64],
+    i: u64
+)
+    requires edge_start.length == 72u64 && edge_count.length == 72u64
+    requires edge_targets.length == 71u64 && fallback.length == 72u64
+    requires i <= 72u64
+    terminates by 72u64 - i
+{
+    transition i < 72u64 {
+        false -> {},
+        true -> {
+            fallback[i] = 71u64 - i;
+            match i == 0u64 {
+                true -> {
+                    edge_start[0u64] = 0u64;
+                    edge_count[0u64] = 0u64;
+                },
+                false -> {
+                    let prev: u64 = i - 1u64;
+                    edge_start[i] = prev;
+                    edge_count[i] = 1u64;
+                    edge_targets[prev] = prev;
+                }
+            };
+            fill_reverse_chain_graph(edge_start, edge_count, edge_targets, fallback, i + 1u64)
+        }
+    }
+}
+
+machine fill_slot_chain(
+    edge_start: @mutable [u64],
+    edge_count: @mutable [u64],
+    edge_kind: @mutable [u8],
+    edge_val: @mutable [u64],
+    is_anchor: @mutable [bool],
+    i: u64
+)
+    requires edge_start.length == 72u64 && edge_count.length == 72u64
+    requires edge_kind.length == 72u64 && edge_val.length == 72u64 && is_anchor.length == 72u64
+    requires i <= 72u64
+    terminates by 72u64 - i
+{
+    transition i < 72u64 {
+        false -> {},
+        true -> {
+            edge_start[i] = i;
+            edge_count[i] = 1u64;
+            is_anchor[i] = false;
+            match i == 0u64 {
+                true -> {
+                    edge_kind[0u64] = |bosp|::EDGE_INVARIANT;
+                    edge_val[0u64] = 777u64;
+                },
+                false -> {
+                    edge_kind[i] = |bosp|::EDGE_BLOCK_SLOT;
+                    edge_val[i] = i - 1u64;
+                }
+            };
+            fill_slot_chain(edge_start, edge_count, edge_kind, edge_val, is_anchor, i + 1u64)
+        }
+    }
+}
+
+public machine test_unbounded_block_order_and_slot_roots_beyond_64(
+    _bufs: @mutable IsTestBufs
+)
+    satisfies InstructionSelectionTests::run
+    crashes? Trap
+{
+    // 72-block reverse chain (71 -> 70 -> ... -> 0) exceeds the old 64-block cap.
+    mutable edge_start: [u64; 72];
+    mutable edge_count: [u64; 72];
+    mutable edge_targets: [u64; 71];
+    mutable fallback: [u64; 72];
+    fill_reverse_chain_graph(@mutable edge_start[..], @mutable edge_count[..], @mutable edge_targets[..], @mutable fallback[..], 0u64);
+    mutable in_deg: [u64; 72];
+    mutable selected: [u8; 72];
+    mutable ready_heap: [u64; 72];
+    mutable out_order: [u64; 72];
+    let ok_res: |bosp|::BlockOrderResult = |bosp|::derive_block_order_with_scratch(
+        72u64,
+        71u64,
+        @edge_start[..],
+        @edge_count[..],
+        @edge_targets[..],
+        @fallback[..],
+        @mutable in_deg[..],
+        @mutable selected[..],
+        @mutable ready_heap[..],
+        @mutable out_order[..]
+    );
+    require_ok(ok_res.ok && ok_res.count == 72u64);
+    require_ok(out_order[0u64] == 71u64 && out_order[35u64] == 36u64 && out_order[71u64] == 0u64);
+
+    // Negative twin: out-of-bounds entry block fails closed.
+    let bad_entry: |bosp|::BlockOrderResult = |bosp|::derive_block_order_with_scratch(
+        72u64,
+        72u64,
+        @edge_start[..],
+        @edge_count[..],
+        @edge_targets[..],
+        @fallback[..],
+        @mutable in_deg[..],
+        @mutable selected[..],
+        @mutable ready_heap[..],
+        @mutable out_order[..]
+    );
+    require_ok(!bad_entry.ok && bad_entry.count == 0u64);
+
+    // 72-slot root lattice chain exceeds the old 64-slot cap.
+    mutable slot_start: [u64; 72];
+    mutable slot_count: [u64; 72];
+    mutable slot_kind: [u8; 72];
+    mutable slot_val: [u64; 72];
+    mutable slot_anchor: [bool; 72];
+    mutable slot_roots: [|bosp|::RootLattice; 72];
+    fill_slot_chain(@mutable slot_start[..], @mutable slot_count[..], @mutable slot_kind[..], @mutable slot_val[..], @mutable slot_anchor[..], 0u64);
+    |bosp|::solve_slot_roots(72u64, @slot_start[..], @slot_count[..], @slot_kind[..], @slot_val[..], @slot_anchor[..], @mutable slot_roots[..]);
+    require_ok(slot_roots[71u64].tag == |bosp|::LATTICE_INVARIANT && slot_roots[71u64].id == 777u64);
+
+    // Negative twin: opaque edge mid-chain drives downstream slots to Bottom.
+    slot_kind[36u64] = |bosp|::EDGE_OPAQUE;
+    |bosp|::solve_slot_roots(72u64, @slot_start[..], @slot_count[..], @slot_kind[..], @slot_val[..], @slot_anchor[..], @mutable slot_roots[..]);
+    require_ok(slot_roots[35u64].tag == |bosp|::LATTICE_INVARIANT && slot_roots[35u64].id == 777u64);
+    require_ok(slot_roots[36u64].tag == |bosp|::LATTICE_BOTTOM && slot_roots[71u64].tag == |bosp|::LATTICE_BOTTOM);
+}
