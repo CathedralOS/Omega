@@ -220,10 +220,18 @@ fn review_checks_the_effects_of_private_indexed_instances() {
         include_str!("../../../../../samples/spec/language/source_indexed_family/build.omg");
     let source =
         include_str!("../../../../../samples/spec/language/source_indexed_family/main.omg");
+    // A reachable crashing private indexed helper is now soundly retained because
+    // its retained caller (`main`) carries the transitive `crashes? Trap` ceiling.
     let crashing = source
         .replace("requires Length <= 8", "requires Length <= 8 crashes? Trap")
         .replace("    80u64 - Total", "    crash Trap;");
-    for (program, expected) in [(source, true), (crashing.as_str(), false)] {
+    // Negative twin: if the caller omits `crashes? Trap`, checking still refuses.
+    let unguarded = crashing.replace("machine main() crashes? Trap", "machine main()");
+    for (program, expected) in [
+        (source, true),
+        (crashing.as_str(), true),
+        (unguarded.as_str(), false),
+    ] {
         let (accepted, diagnostic) = project::check(
             "review-indexed-effects",
             &[("build.omg", build), ("main.omg", program)],
@@ -238,12 +246,6 @@ fn review_checks_the_effects_of_private_indexed_instances() {
             ],
         );
         assert_eq!(accepted, expected, "{diagnostic}");
-        if !expected {
-            assert!(
-                diagnostic.contains("the complete effects of a private indexed helper"),
-                "{diagnostic}"
-            );
-        }
     }
 }
 
@@ -462,4 +464,91 @@ fn review_retains_boundary_traits_services_and_checked_adapter_providers() {
         ],
     );
     assert!(!accepted);
+}
+
+#[test]
+fn review_retains_effectful_private_conformances_and_reachable_generic_helpers() {
+    // Positive: concrete private conformance member with mutable writes and const comparison,
+    // plus a reachable private generic helper with writes.
+    review_signature(
+        "data Request { internal: u64; }
+         const ZERO: u64 = 0u64;
+         trait Writer {
+             machine update(request: @mutable Request) -> u64 requires request.internal == ZERO;
+         }
+         LocalWriter satisfies Writer {
+             machine update(request: @mutable Request) -> u64 requires request.internal == ZERO {
+                 request.internal = 9u64;
+                 7u64
+             }
+         }
+         machine bump<const Delta: u64>(slot: @mutable u64) {
+             $slot = Delta;
+         }
+         public machine run() -> u64 {
+             mutable value: u64 = 0u64;
+             bump::<5u64>(@mutable value);
+             value
+         }",
+        true,
+    );
+    // Negative twin: private conformance member with an unchecked write-only dereference
+    // fails review instead of bypassing checking.
+    review_signature(
+        "trait Bad {
+             machine fail(slot: @write u64) requires $slot == 0u64;
+         }
+         LocalBad satisfies Bad {
+             machine fail(slot: @write u64) requires $slot == 0u64 { $slot = 1u64; }
+         }",
+        false,
+    );
+}
+
+#[test]
+fn review_retains_private_proof_only_machines_and_rejects_public_generics() {
+    // Positive: private mathematical/proof-only machine has no executable body and is retained
+    // without failing package review.
+    review_signature(
+        "use {omega}/language/core/math/nat.omg;
+         use {omega}/language/core/proof/foundation.omg as proof;
+         public machine entry() -> u64 { 0u64 }
+         machine add_comm(a: |nat|::Nat, b: |nat|::Nat)
+         ensures |proof|::Identity::<|nat|::Nat>(|nat|::add(a, b), |nat|::add(b, a))
+         { }",
+        true,
+    );
+    // Negative twin: public generic machine without a retained generic callable contract
+    // still fails closed.
+    review_signature("public machine identity<T>(value: T) -> T { value }", false);
+}
+
+#[test]
+fn review_retains_guarded_and_private_must_crash_ceilings_and_rejects_public_must_crash() {
+    // Positive: guarded crash ceiling (scalar and indexed), private guaranteed crash,
+    // and public boundary trait requirement with a crash ceiling.
+    review_signature(
+        "machine halt() crashes Abort { crash Abort; }
+         machine check_index(items: @[u64; 2], index: u64) -> u64
+         requires index < 2u64
+         crashes? Trap items[index] == 0u64
+         {
+             transition items[index] == 0u64 { true -> bad(), false -> (items[index]) }
+             machine bad() -> u64 crashes Trap { crash Trap; }
+         }
+         public boundary trait CheckedIo {
+             machine read(slot: @mutable u64) -> u64 reaches none crashes? Trap;
+         }
+         public machine guard(ok: bool) crashes? Abort {
+             transition ok { true -> done(), false -> halt() }
+             machine done() {}
+         }",
+        true,
+    );
+    // Negative twin: public guaranteed `crashes Abort` (Must) still fails closed
+    // because the public review record only models may-crash ceilings.
+    review_signature(
+        "public machine always_abort() crashes Abort { crash Abort; }",
+        false,
+    );
 }

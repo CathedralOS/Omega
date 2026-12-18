@@ -315,7 +315,9 @@ impl Inventory<'_> {
                     }
                 }
             },
-            checked_crash: crashes(header, || Err(unavailable("conditional crash guards")))?,
+            checked_crash: crashes(header, || {
+                super::contracts::crash_routes(self.declarations, self.files, machine, state)
+            })?,
             mutation: mutation(module, header)?,
         })
     }
