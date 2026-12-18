@@ -55,7 +55,7 @@ use selected_instructions::{
     terminator_instruction_mut, terminator_successors, terminator_successors_mut,
 };
 use semantic_vocabulary::{
-    BlockId, IntegerType, OperationId, PlaceId, ScalarType, StructuralTypeId,
+    BlockId, IntegerType, IntegerValue, OperationId, PlaceId, ScalarType, StructuralTypeId,
 };
 use terminal_psi::{StructuralAccess, StructuralParameterDeclaration};
 
@@ -92,9 +92,47 @@ pub(crate) fn share(
     constraints: &SelectedSelectionConstraints,
     catalog: &PreparedRegisterConstraintCatalog,
 ) -> Result<Dissolved, SelectedInstructionError> {
-    let mut dissolved = dissolve(function, owned_copies);
+    let mut has_structural_block_param_slot = false;
+    let mut has_8byte_block_param_slot = false;
+    for slot in &function.local_storage_slots {
+        if matches!(slot.id, LocalStorageSlotId::StructuralBlockParameter { .. }) {
+            has_structural_block_param_slot = true;
+            if slot.byte_size == 8 {
+                has_8byte_block_param_slot = true;
+            }
+        }
+    }
+    const NONE_INDEX: u32 = u32::MAX;
+    if !has_structural_block_param_slot
+        || function.blocks.len() >= NONE_INDEX as usize
+        || function.local_storage_slots.len() >= NONE_INDEX as usize
+    {
+        return Ok(Dissolved::default());
+    }
+
+    let entry_idx = function
+        .blocks
+        .iter()
+        .position(|b| b.id == function.entry_block)
+        .unwrap_or(0);
+    // Dissolution renames slots but leaves the register operands in place
+    // until drop_copies, so both checks can use the same counts.
+    let mut reg_stats = RegisterUsageStats::new(function, entry_idx);
+    for row in pending_edge_instructions(edge_work) {
+        for operand in &row.operands {
+            reg_stats.record_op(operand, false);
+        }
+    }
+    let mut dissolved = dissolve(function, owned_copies, &reg_stats, edge_work);
     let edges_with_work = collect_edges_with_work(edge_work);
-    let analysis = analyze_slots(function, &edges_with_work, &dissolved.operations);
+    let analysis = analyze_slots(
+        function,
+        &edges_with_work,
+        &dissolved.operations,
+        entry_idx,
+        has_8byte_block_param_slot,
+        &reg_stats,
+    );
     if analysis.slots.is_empty() {
         return Ok(dissolved);
     }
@@ -579,30 +617,11 @@ fn analyze_slots(
     function: &SelectedFunction,
     edges_with_work: &[semantic_vocabulary::EdgeId],
     dissolved: &[OperationId],
+    entry_idx: usize,
+    has_8byte_block_param_slot: bool,
+    reg_stats: &RegisterUsageStats,
 ) -> SlotAnalysis {
-    let mut has_structural_block_param_slot = false;
-    let mut has_8byte_block_param_slot = false;
-    for slot in &function.local_storage_slots {
-        if matches!(slot.id, LocalStorageSlotId::StructuralBlockParameter { .. }) {
-            has_structural_block_param_slot = true;
-            if slot.byte_size == 8 {
-                has_8byte_block_param_slot = true;
-            }
-        }
-    }
     const NONE_INDEX: u32 = u32::MAX;
-    if !has_structural_block_param_slot
-        || function.blocks.len() >= NONE_INDEX as usize
-        || function.local_storage_slots.len() >= NONE_INDEX as usize
-    {
-        return SlotAnalysis::empty();
-    }
-
-    let entry_idx = function
-        .blocks
-        .iter()
-        .position(|b| b.id == function.entry_block)
-        .unwrap_or(0);
     let entry_has_preds = function.blocks.iter().any(|block| {
         terminator_successors(&block.terminator)
             .iter()
@@ -610,7 +629,6 @@ fn analyze_slots(
     });
 
     let addresses = WholeSlotAddresses::new(function);
-    let reg_stats = RegisterUsageStats::new(function, entry_idx);
     let entry_local_written_outside = if entry_has_preds {
         Vec::new()
     } else {
@@ -1007,7 +1025,7 @@ fn analyze_slots(
                                 argument,
                                 slots[dst_idx].access,
                                 &addresses,
-                                &reg_stats,
+                                reg_stats,
                                 &entry_local_written_outside,
                             )
                         {
@@ -2205,10 +2223,23 @@ fn compute_dominators(function: &SelectedFunction) -> Dominators {
     )
 }
 
+fn pending_edge_instructions(
+    edge_work: &[EdgeWork],
+) -> impl Iterator<Item = &selected_instructions::SelectedInstruction> {
+    edge_work
+        .iter()
+        .flat_map(|work| work.preparation.iter().chain(&work.cleanup))
+}
+
 /// Dissolves each owned copy whose source parameter and result are never
 /// written: the result moves into the parameter's slot, and its loads and
 /// stores are left for `drop_copies`.
-fn dissolve(function: &mut SelectedFunction, copies: &[OwnedCopy]) -> Dissolved {
+fn dissolve(
+    function: &mut SelectedFunction,
+    copies: &[OwnedCopy],
+    reg_stats: &RegisterUsageStats,
+    edge_work: &[EdgeWork],
+) -> Dissolved {
     if copies.is_empty() {
         return Dissolved::default();
     }
@@ -2218,6 +2249,28 @@ fn dissolve(function: &mut SelectedFunction, copies: &[OwnedCopy]) -> Dissolved 
     let addresses = WholeSlotAddresses::new(function);
     let block_parameter_lookup = BlockParameterDeclarationIndex::new(function);
     let local_slot_sizes = LocalSlotByteSizeLookup::new(&function.local_storage_slots);
+    // Edge preparation and cleanup are still detached at this point. Slot
+    // renaming cannot reach their frame references or derived addresses.
+    let mut pending_slots = Vec::new();
+    for row in pending_edge_instructions(edge_work) {
+        if let SelectedInstructionKind::FrameAddress {
+            slot: FrameStorageSlotId::Local(slot),
+            ..
+        }
+        | SelectedInstructionKind::Store64 {
+            slot: FrameStorageSlotId::Local(slot),
+            ..
+        } = row.kind
+        {
+            pending_slots.push(slot);
+        }
+        pending_slots.extend(
+            row.vreg_uses()
+                .filter_map(|register| addresses.of(function, register)),
+        );
+    }
+    pending_slots.sort_unstable();
+    pending_slots.dedup();
     for copy in copies {
         let Some(
             from @ LocalStorageSlotId::StructuralBlockParameter {
@@ -2231,12 +2284,15 @@ fn dissolve(function: &mut SelectedFunction, copies: &[OwnedCopy]) -> Dissolved 
         let owned = block_parameter_lookup
             .find(block, from_place)
             .is_some_and(|row| row.access == StructuralAccess::Owned);
-        let from_size = local_slot_sizes.byte_size(from);
+        let Some(byte_size) = local_slot_sizes.byte_size(from) else {
+            continue;
+        };
         if !owned
-            || from_size.is_none()
-            || from_size != local_slot_sizes.byte_size(copy.slot)
-            || !copying_only(function, copy)
-            || !copy_unwritten(function, copy)
+            || Some(byte_size) != local_slot_sizes.byte_size(copy.slot)
+            || pending_slots.binary_search(&copy.slot).is_ok()
+            || pending_slots.binary_search(&from).is_ok()
+            || !copying_only(function, copy, byte_size, &addresses, reg_stats)
+            || !copy_unwritten(function, copy, &addresses)
             || !unwritten(
                 function,
                 from,
@@ -2255,91 +2311,121 @@ fn dissolve(function: &mut SelectedFunction, copies: &[OwnedCopy]) -> Dissolved 
     dissolved
 }
 
-/// The copy's instructions are the loads and stores of its bytes, and every
-/// id in its range is still in the function. One scan marks the ids it meets.
-fn copying_only(function: &SelectedFunction, copy: &OwnedCopy) -> bool {
+/// `leaf_copy::copy` records only the fresh instructions emitted by one
+/// whole-parameter transfer. They must still form one complete sequence in
+/// the block. A missing instruction may have moved into separate edge work.
+fn copying_only(
+    function: &SelectedFunction,
+    copy: &OwnedCopy,
+    byte_size: u32,
+    addresses: &WholeSlotAddresses,
+    reg_stats: &RegisterUsageStats,
+) -> bool {
     let range = &copy.instructions;
     if range.is_empty() {
         return false;
     }
-    let len = (range.end - range.start) as usize;
-    if len <= 64 {
-        let target_mask = if len == 64 {
-            u64::MAX
-        } else {
-            (1u64 << len) - 1
-        };
-        let mut seen_mask = 0u64;
-        for row in function
-            .blocks
+    let Some(rows) = function.blocks.iter().find_map(|block| {
+        let start = block
+            .instructions
             .iter()
-            .flat_map(|block| block.instructions.iter())
-        {
-            if !range.contains(&row.id.0) {
-                continue;
-            }
-            if !matches!(
-                row.kind,
-                SelectedInstructionKind::Load64 { .. }
-                    | SelectedInstructionKind::Load32 { .. }
-                    | SelectedInstructionKind::Load16 { .. }
-                    | SelectedInstructionKind::Load8 { .. }
-                    | SelectedInstructionKind::Store { .. }
-                    | SelectedInstructionKind::AddressOffset { .. }
-            ) {
-                return false;
-            }
-            seen_mask |= 1u64 << (row.id.0 - range.start);
-        }
-        return seen_mask == target_mask;
+            .position(|row| row.id.0 == range.start)?;
+        block.instructions[start..].get(..range.len())
+    }) else {
+        return false;
+    };
+    if !rows.iter().map(|row| row.id.0).eq(range.clone()) {
+        return false;
     }
-    let mut present = vec![false; len];
-    for row in function
-        .blocks
-        .iter()
-        .flat_map(|block| block.instructions.iter())
+    // byte_copy::bulk emits a fresh count register followed immediately by
+    // its only use. The count, source and destination must describe this
+    // exact copy before either instruction can disappear.
+    if let [count, transfer] = rows
+        && let SelectedInstructionKind::MaterializeI64 {
+            value: IntegerValue::Unsigned(extent),
+        } = count.kind
+        && let [definition] = count.operands.as_slice()
+        && let [source, destination, length, _, _] = transfer.operands.as_slice()
     {
-        if !range.contains(&row.id.0) {
-            continue;
-        }
-        if !matches!(
+        return matches!(transfer.kind, SelectedInstructionKind::CopyBytes)
+            && extent == u128::from(byte_size)
+            && definition.access == RegisterOperandAccess::Def
+            && length.access == RegisterOperandAccess::Use
+            && definition.virtual_register == length.virtual_register
+            && reg_stats.def_count(length.virtual_register) == 1
+            && reg_stats.total_uses(length.virtual_register) == 1
+            && source.virtual_register == copy.source
+            && addresses.of(function, destination.virtual_register) == Some(copy.slot);
+    }
+    rows.iter().all(|row| {
+        matches!(
             row.kind,
             SelectedInstructionKind::Load64 { .. }
                 | SelectedInstructionKind::Load32 { .. }
                 | SelectedInstructionKind::Load16 { .. }
                 | SelectedInstructionKind::Load8 { .. }
                 | SelectedInstructionKind::Store { .. }
+                | SelectedInstructionKind::PackedLoad128 { .. }
+                | SelectedInstructionKind::PackedStore128 { .. }
+                | SelectedInstructionKind::PackedLoad256 { .. }
+                | SelectedInstructionKind::PackedStore256 { .. }
+                | SelectedInstructionKind::PackedLoad512 { .. }
+                | SelectedInstructionKind::PackedStore512 { .. }
                 | SelectedInstructionKind::AddressOffset { .. }
-        ) {
-            return false;
-        }
-        present[(row.id.0 - range.start) as usize] = true;
-    }
-    present.into_iter().all(|seen| seen)
+        )
+    })
 }
 
 /// Only the copy writes its slot or place, and only the copy and edges take
 /// the slot's address.
-fn copy_unwritten(function: &SelectedFunction, copy: &OwnedCopy) -> bool {
+fn copy_unwritten(
+    function: &SelectedFunction,
+    copy: &OwnedCopy,
+    addresses: &WholeSlotAddresses,
+) -> bool {
     let slot = copy.slot;
     let own = SelectedMemoryAccessOrigin::Operation(copy.operation);
-    let stored = function.instructions_and_terminators().any(|row| {
+    // A cached frame address can escape to a call without a second
+    // AddressLocal. Only the transfer itself may use that address directly.
+    // Whole-value edge bindings are separate from instruction operands.
+    let exposed = function.instructions_and_terminators().any(|row| {
         matches!(row.kind,
             SelectedInstructionKind::Store64 { slot: FrameStorageSlotId::Local(local), .. }
                 if local == slot)
+            || (!copy.instructions.contains(&row.id.0)
+                && row
+                    .vreg_uses()
+                    .any(|register| addresses.of(function, register) == Some(slot)))
     });
     let dispatched = function.blocks.iter().any(|row| {
         terminator_successors(&row.terminator)
             .iter()
             .any(|successor| {
-                successor.structural_case.as_ref().is_some_and(|case| {
-                    matches!(case.source,
-                    selected_instructions::SelectedCaseDispatchSource::Local { slot: local }
-                        if local == slot)
-                })
+                successor
+                    .structural_case
+                    .as_ref()
+                    .is_some_and(|case| match case.source {
+                        SelectedCaseDispatchSource::Local { slot: local } => local == slot,
+                        SelectedCaseDispatchSource::Borrowed { pointer, .. } => {
+                            addresses.of(function, pointer) == Some(slot)
+                        }
+                    })
+                    || successor.structural_bindings.iter().any(|binding| {
+                        let base = match binding.transport {
+                            SelectedStructuralTransport::Address { base, .. }
+                            | SelectedStructuralTransport::ScalarReference { base, .. } => base,
+                            _ => return false,
+                        };
+                        match base {
+                            SelectedAddressBase::Local(local) => local == slot,
+                            SelectedAddressBase::Register(register) => {
+                                addresses.of(function, register) == Some(slot)
+                            }
+                        }
+                    })
             })
     });
-    !stored
+    !exposed
         && !dispatched
         && function
             .memory_accesses
@@ -2928,20 +3014,19 @@ mod tests {
         arg_place: PlaceId,
         argument: VirtualRegisterId,
         destination: LocalStorageSlotId,
+        access: StructuralAccess,
+        byte_size: u32,
     ) -> SelectedStructuralBinding {
         SelectedStructuralBinding {
             semantic: operation_operands::values::AbstractStructuralBinding {
                 parameter,
-                argument: terminal_psi::StructuralArgument::whole(
-                    arg_place,
-                    StructuralAccess::SharedBorrow,
-                ),
+                argument: terminal_psi::StructuralArgument::whole(arg_place, access),
             },
             transport: SelectedStructuralTransport::WholeValue {
                 argument,
                 source_byte_offset: 0,
                 destination,
-                byte_size: 16,
+                byte_size,
                 alignment: 8,
             },
             source_indices: Vec::new(),
@@ -3395,6 +3480,15 @@ mod tests {
 
     #[test]
     fn shares_cyclic_whole_value_views_into_one_slot_and_clears_self_copies() {
+        check_whole_value_cycle(StructuralAccess::SharedBorrow, 16);
+    }
+
+    #[test]
+    fn dissolves_a_bulk_copy_before_sharing_the_owned_backedge() {
+        check_whole_value_cycle(StructuralAccess::Owned, 96);
+    }
+
+    fn check_whole_value_cycle(access: StructuralAccess, byte_size: u32) {
         let (env, constraints, gp_class, _entry_view) = test_env();
         let catalog = env.constraints();
         let frame_key = constraints.keys.frame_address.expect("frame_address");
@@ -3494,24 +3588,18 @@ mod tests {
                 },
                 structural: None,
                 structural_block_parameters: vec![
-                    (
-                        b1,
-                        Arc::from(vec![param_decl(p1, st, StructuralAccess::SharedBorrow)]),
-                    ),
-                    (
-                        b2,
-                        Arc::from(vec![param_decl(p2, st, StructuralAccess::SharedBorrow)]),
-                    ),
+                    (b1, Arc::from(vec![param_decl(p1, st, access)])),
+                    (b2, Arc::from(vec![param_decl(p2, st, access)])),
                 ],
                 local_storage_slots: vec![
                     SelectedLocalStorageSlot {
                         id: s1,
-                        byte_size: 16,
+                        byte_size,
                         alignment: 8,
                     },
                     SelectedLocalStorageSlot {
                         id: s2,
-                        byte_size: 16,
+                        byte_size,
                         alignment: 8,
                     },
                 ],
@@ -3524,7 +3612,7 @@ mod tests {
                         origin: SelectedMemoryAccessOrigin::Block(b1),
                         place: p1,
                         byte_offset: 0,
-                        byte_count: 16,
+                        byte_count: byte_size,
                         role: SelectedMemoryAccessRole::AddressLocal { slot: s1 },
                     },
                     SelectedMemoryAccess {
@@ -3532,7 +3620,7 @@ mod tests {
                         origin: SelectedMemoryAccessOrigin::Block(b2),
                         place: p2,
                         byte_offset: 0,
-                        byte_count: 16,
+                        byte_count: byte_size,
                         role: SelectedMemoryAccessRole::AddressLocal { slot: s2 },
                     },
                 ],
@@ -3550,7 +3638,14 @@ mod tests {
                         SelectedBlockId(1),
                         b1,
                         e01,
-                        vec![whole_binding(p1, p_in, VirtualRegisterId(0), s1)],
+                        vec![whole_binding(
+                            p1,
+                            p_in,
+                            VirtualRegisterId(0),
+                            s1,
+                            access,
+                            byte_size,
+                        )],
                         &constraints,
                         catalog,
                     ),
@@ -3572,7 +3667,14 @@ mod tests {
                         SelectedBlockId(2),
                         b2,
                         e12,
-                        vec![whole_binding(p2, p1, VirtualRegisterId(1), s2)],
+                        vec![whole_binding(
+                            p2,
+                            p1,
+                            VirtualRegisterId(1),
+                            s2,
+                            access,
+                            byte_size,
+                        )],
                         &constraints,
                         catalog,
                     ),
@@ -3610,6 +3712,8 @@ mod tests {
                                 p2,
                                 VirtualRegisterId(2),
                                 s1,
+                                access,
+                                byte_size,
                             )],
                             structural_case: None,
                             work: Vec::new(),
@@ -3638,9 +3742,166 @@ mod tests {
             .into(),
         };
 
-        let dissolved = share(0, &mut function, &[], &[], &constraints, env.constraints())
-            .expect("share succeeds");
+        let mut copies = Vec::new();
+        if access == StructuralAccess::Owned {
+            // Forward the backedge through a fresh owned slot as leaf_copy does.
+            let operation = OperationId::new(1).unwrap();
+            let place = PlaceId::new(13).unwrap();
+            let slot = LocalStorageSlotId::Structural { operation, place };
+            let source = VirtualRegisterId(2);
+            let destination = VirtualRegisterId(4);
+            let length = VirtualRegisterId(5);
+            let contracts = Arc::make_mut(&mut function.contracts);
+            contracts
+                .local_storage_slots
+                .push(SelectedLocalStorageSlot {
+                    id: slot,
+                    byte_size,
+                    alignment: 8,
+                });
+            for (id, instruction) in [(destination, 7), (length, 8)] {
+                contracts.virtual_registers.push(VirtualRegister {
+                    id,
+                    scalar_type: ptr_scalar(),
+                    class: gp_class,
+                    origin: VirtualRegisterOrigin::AbiTransport {
+                        instruction: SelectedInstructionId(instruction),
+                        place,
+                        byte_offset: 0,
+                    },
+                    definition_site: None,
+                    entry_fixed_view: None,
+                });
+            }
+            let copy_key = constraints.keys.copy_bytes.expect("bulk copy");
+            let operands = crate::instruction_selection::selection::extent_copy::bulk_operands(
+                SelectedInstructionId(9),
+                [source, destination, length],
+                copy_key,
+                catalog,
+                &mut contracts.virtual_registers,
+            )
+            .unwrap();
+            let block = &mut function.blocks[2];
+            block.instructions.extend([
+                make_inst(
+                    7,
+                    SelectedInstructionKind::FrameAddress {
+                        slot: FrameStorageSlotId::Local(slot),
+                        byte_offset: 0,
+                    },
+                    frame_key,
+                    &[destination],
+                ),
+                make_inst(
+                    8,
+                    SelectedInstructionKind::MaterializeI64 {
+                        value: IntegerValue::Unsigned(byte_size.into()),
+                    },
+                    constraints.keys.materialize_i64,
+                    &[length],
+                ),
+                make_inst(9, SelectedInstructionKind::CopyBytes, copy_key, &operands),
+            ]);
+            terminator_successors_mut(&mut block.terminator)[0].structural_bindings[0] =
+                whole_binding(p1, place, destination, s1, access, byte_size);
+            for (instruction, role) in [
+                (7, SelectedMemoryAccessRole::AddressLocal { slot }),
+                (9, SelectedMemoryAccessRole::WritePlace),
+            ] {
+                contracts.memory_accesses.push(SelectedMemoryAccess {
+                    instruction: SelectedInstructionId(instruction),
+                    origin: SelectedMemoryAccessOrigin::Operation(operation),
+                    place,
+                    byte_offset: 0,
+                    byte_count: byte_size,
+                    role,
+                });
+            }
+            copies.push(OwnedCopy {
+                operation,
+                slot,
+                place,
+                source,
+                instructions: 8..10,
+            });
+
+            // A partial extent, an independently live count or a later write
+            // must keep the private storage and the actual transfer.
+            let rejects = |mut changed: SelectedFunction, work: &[EdgeWork]| {
+                let dissolved =
+                    share(0, &mut changed, work, &copies, &constraints, catalog).unwrap();
+                assert!(dissolved.operations.is_empty());
+                assert!(
+                    changed
+                        .local_storage_slots
+                        .iter()
+                        .any(|local| local.id == slot)
+                );
+            };
+            let mut partial = function.clone();
+            partial.blocks[2].instructions[3].kind = SelectedInstructionKind::MaterializeI64 {
+                value: IntegerValue::Unsigned(u128::from(byte_size - 1)),
+            };
+            rejects(partial, &[]);
+            let mut wrong_destination = function.clone();
+            wrong_destination.blocks[2].instructions[4].operands[1].virtual_register = source;
+            rejects(wrong_destination, &[]);
+            let mut live = function.clone();
+            live.blocks[2].instructions.push(make_inst(
+                10,
+                SelectedInstructionKind::CopyI64,
+                constraints.keys.copy_i64,
+                &[length, VirtualRegisterId(3)],
+            ));
+            rejects(live, &[]);
+            let mut escaped = function.clone();
+            escaped.blocks[2].instructions.push(make_inst(
+                10,
+                SelectedInstructionKind::CopyI64,
+                constraints.keys.copy_i64,
+                &[destination, VirtualRegisterId(3)],
+            ));
+            let mut work = EdgeWork {
+                edge: e21,
+                wide_case_payload: false,
+                preparation: vec![escaped.blocks[2].instructions.last().unwrap().clone()],
+                cleanup: Vec::new(),
+            };
+            rejects(escaped, &[]);
+            rejects(function.clone(), std::slice::from_ref(&work));
+            std::mem::swap(&mut work.preparation, &mut work.cleanup);
+            rejects(function.clone(), &[work]);
+            for written in [place, p2] {
+                let mut changed = function.clone();
+                Arc::make_mut(&mut changed.contracts)
+                    .memory_accesses
+                    .push(SelectedMemoryAccess {
+                        instruction: SelectedInstructionId(10),
+                        origin: SelectedMemoryAccessOrigin::Operation(OperationId::new(2).unwrap()),
+                        place: written,
+                        byte_offset: 0,
+                        byte_count: 8,
+                        role: SelectedMemoryAccessRole::WritePlace,
+                    });
+                rejects(changed, &[]);
+            }
+        }
+        let dissolved = share(
+            0,
+            &mut function,
+            &[],
+            &copies,
+            &constraints,
+            env.constraints(),
+        )
+        .expect("share succeeds");
+        assert_eq!(dissolved.operations.len(), copies.len());
         drop_copies(&mut function, dissolved);
+        assert!(function.instructions_and_terminators().all(|row| !matches!(
+            row.kind,
+            SelectedInstructionKind::CopyBytes | SelectedInstructionKind::MaterializeI64 { .. }
+        )));
 
         // S2 must be merged into S1, leaving 1 canonical StructuralBlockParameter slot.
         assert_eq!(function.local_storage_slots.len(), 1);

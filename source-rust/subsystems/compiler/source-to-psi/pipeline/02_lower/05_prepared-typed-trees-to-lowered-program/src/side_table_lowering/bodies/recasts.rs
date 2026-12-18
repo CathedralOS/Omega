@@ -152,14 +152,12 @@ impl BodyLowerer<'_, '_> {
         }
         let requested = borrowed_access(access);
         let shape = |record| self.context.records.get(record).map(|record| &record.shape);
-        let target_is_slice = match target {
-            Some(ValueType::Record(destination, ..)) => {
-                shape(destination).is_some_and(|view| view.descriptor_length_operation().is_some())
-            }
-            _ => false,
+        let target_shape = match target {
+            Some(ValueType::Record(destination, ..)) => shape(destination),
+            _ => None,
         };
         if window.is_none()
-            && !target_is_slice
+            && !target_shape.is_some_and(|view| view.descriptor_length_operation().is_some())
             && let ExpressionKind::CollectionSubslice {
                 base: subslice_base,
                 ..
@@ -175,6 +173,12 @@ impl BodyLowerer<'_, '_> {
                 qualification,
                 length,
             }) = shape(array_record)
+            // A same-element subslice is already a collection view. Keep
+            // its measured length, qualification and access for the fixed
+            // extent check below, including when the endpoints are dynamic.
+            && !matches!(target_shape, Some(StorageShape::FixedArray {
+                element: destination_element, ..
+            }) if destination_element == element)
         {
             let (element, qualification, length) = (*element, *qualification, *length);
             let supplied_access = explicit.unwrap_or(*view_access);

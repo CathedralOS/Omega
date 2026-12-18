@@ -28,6 +28,9 @@ public const ACCESS_ROLE_WRITE_LOCAL: u8 = 3u8;
 public const ACCESS_ROLE_WRITE_PLACE_LIKE: u8 = 4u8;
 
 public const COPY_INST_LOAD_OR_STORE_OR_OFFSET: u8 = 1u8;
+public const COPY_INST_PACKED_LOAD_OR_STORE: u8 = 2u8;
+public const COPY_INST_BYTE_COUNT: u8 = 3u8;
+public const COPY_INST_COPY_BYTES: u8 = 4u8;
 public const COPY_INST_OTHER: u8 = 0u8;
 
 public data SlotLayoutInfo [copy] {
@@ -62,7 +65,28 @@ public data MemoryAccessRow [copy] {
 
 public data CopyInstRow [copy] {
     instruction_id: u32;
+    block_id: u32;
     opcode_class: u8;
+    // A byte count is an unsigned constant with one defining operand.
+    // A private register has one definition and one use, including any
+    // instructions awaiting insertion on an edge.
+    count_register: u32;
+    private_count: bool;
+    byte_count: u32;
+    // CopyBytes has five operands. Its third operand reads count_register.
+    // Only a whole frame address identifies a destination slot.
+    source_register: u32;
+    destination_resolved: bool;
+    destination_slot_id: u32;
+}
+
+// Address uses outside the transfer include cached addresses passed to
+// calls. Pending edge preparation and cleanup still lie outside the blocks
+// being renamed. Neither endpoint may occur in those instructions.
+public data CopyExposure [copy] {
+    store_or_address_use: bool;
+    case_or_reference_edge: bool;
+    pending_edge_uses_either_slot: bool;
 }
 
 public data CanonicalInvariantEntry [copy] {
@@ -618,32 +642,6 @@ public machine classify_slot_unwritten(
     }
 }
 
-machine bit_mask_u64(
-    bit_index: u64
-) -> u64 {
-    transition bit_index < 64u64 {
-        false -> 0u64,
-        true -> 1u64 << bit_index
-    }
-}
-
-machine low_bits_mask_u64(
-    bit_count: u64
-) -> u64 {
-    transition bit_count < 64u64 {
-        false -> 18446744073709551615u64,
-        true -> {
-            let shifted: u64 = 1u64 << bit_count;
-            transition shifted >= 1u64 {
-                true -> {
-                    shifted - 1u64
-                },
-                false -> 0u64
-            }
-        }
-    }
-}
-
 machine check_copy_accesses_rows(
     copy_slot_id: u32,
     copy_operation_id: u32,
@@ -680,179 +678,94 @@ machine check_copy_accesses_rows(
     }
 }
 
-// Unbounded 1:1 port of `dissolve` + `copying_only` + `copy_unwritten` lifting
-// the 64-instruction bitmask range limit via caller-supplied `seen_in_range`.
-public machine check_owned_copy_dissolvable_with_scratch(
-    from_is_owned: bool,
-    from_byte_size: u32,
-    copy_byte_size: u32,
-    copy_slot_id: u32,
-    copy_operation_id: u32,
-    copy_place_id: u32,
+// Match the entire range in one block. Checking consecutive instruction
+// IDs in emission order also rejects holes left by separate edge work.
+// Whole bulk copies require the original endpoints and a private count.
+machine check_copy_sequence(
+    instructions: @[CopyInstRow],
+    index: u64,
     range_start: u32,
     range_end: u32,
-    copy_has_store64: bool,
-    copy_has_case_dispatch: bool,
-    from_is_unwritten: bool,
-    instructions: @[CopyInstRow],
-    memory_accesses: @[MemoryAccessRow],
-    seen_in_range: @mutable [bool]
-) -> bool {
-    let header_ok: bool = from_is_owned && from_byte_size > 0u32 && from_byte_size == copy_byte_size && range_start < range_end && !copy_has_store64
-        && !copy_has_case_dispatch && from_is_unwritten;
-    match header_ok {
+    copy_byte_size: u32,
+    copy_source_register: u32,
+    copy_slot_id: u32
+) -> bool
+    requires index <= instructions.length && range_start < range_end
+    terminates by instructions.length - index
+{
+    transition index < instructions.length {
         false -> false,
         true -> {
-            let range_len: u64 = (range_end - range_start) as u64;
-            match range_len <= seen_in_range.length {
-                false -> false,
-                true -> {
-                    clear_seen(seen_in_range, range_len, 0u64);
-                    let covered: u64 = scan_copy_insts_unbounded(instructions, range_start, range_end, range_len, seen_in_range, 0u64, 0u64);
-                    match covered == range_len {
-                        false -> false,
-                        true -> check_copy_accesses_rows(copy_slot_id, copy_operation_id, copy_place_id, range_start, range_end, memory_accesses, 0u64)
-                    }
+            let first: CopyInstRow = instructions[index];
+            transition {
+                first.instruction_id != range_start ->
+                    check_copy_sequence(instructions, index + 1u64, range_start, range_end, copy_byte_size, copy_source_register, copy_slot_id),
+                first.opcode_class != COPY_INST_BYTE_COUNT -> check_inline(instructions, index, first.block_id, range_start, range_end),
+                range_end - range_start != 2u32 || index + 1u64 >= instructions.length -> false,
+                _ -> {
+                    let transfer: CopyInstRow = instructions[index + 1u64];
+                    transfer.block_id == first.block_id && transfer.instruction_id == range_end - 1u32 && transfer.opcode_class == COPY_INST_COPY_BYTES
+                        && first.private_count && first.byte_count == copy_byte_size && first.count_register == transfer.count_register && transfer.source_register == copy_source_register
+                        && transfer.destination_resolved && transfer.destination_slot_id == copy_slot_id
                 }
             }
         }
     }
 
-    machine clear_seen(
-        seen: @mutable [bool],
-        count: u64,
-        index: u64
-    )
-        requires count <= seen.length && index <= count
-        terminates by count - index
-    {
-        transition (index < count) {
-            false -> {},
-            true -> {
-                seen[index] = false;
-                clear_seen(seen, count, index + 1u64)
-            }
-        }
-    }
-
-    machine scan_copy_insts_unbounded(
+    machine check_inline(
         instructions: @[CopyInstRow],
-        range_start: u32,
-        range_end: u32,
-        range_len: u64,
-        seen: @mutable [bool],
-        inst_index: u64,
-        covered_count: u64
-    ) -> u64
-        requires range_start < range_end
-        requires range_len == (range_end - range_start) as u64 && range_len <= seen.length
-        requires inst_index <= instructions.length && covered_count <= range_len
-        terminates by instructions.length - inst_index
+        index: u64,
+        block_id: u32,
+        expected_id: u32,
+        range_end: u32
+    ) -> bool
+        requires index <= instructions.length && expected_id <= range_end
+        terminates by instructions.length - index
     {
-        transition (inst_index < instructions.length) {
-            false -> covered_count,
-            true -> {
-                let row: CopyInstRow = instructions[inst_index];
-                match row.instruction_id >= range_start && row.instruction_id < range_end {
-                    false -> scan_copy_insts_unbounded(instructions, range_start, range_end, range_len, seen, inst_index + 1u64, covered_count),
-                    true ->
-                        match row.opcode_class != COPY_INST_LOAD_OR_STORE_OR_OFFSET {
-                            true -> 0u64,
-                            false -> {
-                                let offset: u64 = (row.instruction_id - range_start) as u64;
-                                match offset < range_len {
-                                    false -> 0u64,
-                                    true -> {
-                                        let already: bool = seen[offset];
-                                        let next_covered: u64 = match !already && covered_count < range_len {
-                                            true -> {
-                                                seen[offset] = true;
-                                                covered_count + 1u64
-                                            },
-                                            false -> covered_count
-                                        };
-                                        scan_copy_insts_unbounded(instructions, range_start, range_end, range_len, seen, inst_index + 1u64, next_covered)
-                                    }
-                                }
-                            }
-                        }
+        transition {
+            expected_id == range_end -> true,
+            index >= instructions.length -> false,
+            _ -> {
+                let row: CopyInstRow = instructions[index];
+                transition row.instruction_id == expected_id && row.block_id == block_id && (row.opcode_class == COPY_INST_LOAD_OR_STORE_OR_OFFSET
+                        || row.opcode_class == COPY_INST_PACKED_LOAD_OR_STORE) {
+                    false -> false,
+                    true -> check_inline(instructions, index + 1u64, block_id, expected_id + 1u32, range_end)
                 }
             }
         }
     }
 }
 
-// 1:1 port of `dissolve` + `copying_only` + `copy_unwritten` for an owned copy
-// from a `StructuralBlockParameter` slot.
+// Whole-value edge arguments can reuse the original slot. Case dispatch
+// and edges carrying an address or scalar reference can expose its storage.
 public machine check_owned_copy_dissolvable(
     from_is_owned: bool,
     from_byte_size: u32,
     copy_byte_size: u32,
+    copy_source_register: u32,
     copy_slot_id: u32,
     copy_operation_id: u32,
     copy_place_id: u32,
     range_start: u32,
     range_end: u32,
-    copy_has_store64: bool,
-    copy_has_case_dispatch: bool,
+    exposure: CopyExposure,
     from_is_unwritten: bool,
     instructions: @[CopyInstRow],
     memory_accesses: @[MemoryAccessRow]
 ) -> bool {
-    let header_ok: bool = from_is_owned && from_byte_size > 0u32 && from_byte_size == copy_byte_size && range_start < range_end && !copy_has_store64
-        && !copy_has_case_dispatch && from_is_unwritten;
-    match header_ok {
+    transition from_is_owned && from_byte_size > 0u32 && from_byte_size == copy_byte_size && range_start < range_end && !exposure.store_or_address_use
+            && !exposure.case_or_reference_edge && !exposure.pending_edge_uses_either_slot && from_is_unwritten {
         false -> false,
-        true -> {
-            let range_len: u64 = (range_end - range_start) as u64;
-            match range_len <= 64u64 {
-                false -> false,
-                true -> {
-                    let target_mask: u64 = low_bits_mask_u64(range_len);
-                    let seen_mask: u64 = scan_copy_insts(instructions, range_start, range_end, 0u64, 0u64, false);
-                    match seen_mask == target_mask {
-                        false -> false,
-                        true -> check_copy_accesses_rows(copy_slot_id, copy_operation_id, copy_place_id, range_start, range_end, memory_accesses, 0u64)
-                    }
-                }
-            }
-        }
-    }
-
-    machine scan_copy_insts(
-        instructions: @[CopyInstRow],
-        range_start: u32,
-        range_end: u32,
-        inst_index: u64,
-        seen_mask: u64,
-        saw_invalid: bool
-    ) -> u64
-        requires range_start < range_end
-        requires (range_end - range_start) as u64 <= 64u64
-        requires inst_index <= instructions.length
-        terminates by instructions.length - inst_index
-    {
-        transition (saw_invalid || inst_index >= instructions.length) {
-            true ->
-                match saw_invalid {
-                    true -> 0u64,
-                    false -> seen_mask
-                },
-            false -> {
-                let row: CopyInstRow = instructions[inst_index];
-                match row.instruction_id >= range_start && row.instruction_id < range_end {
-                    false -> scan_copy_insts(instructions, range_start, range_end, inst_index + 1u64, seen_mask, false),
-                    true ->
-                        match row.opcode_class != COPY_INST_LOAD_OR_STORE_OR_OFFSET {
-                            true -> 0u64,
-                            false -> {
-                                let bit_offset: u64 = (row.instruction_id - range_start) as u64;
-                                let next_mask: u64 = seen_mask | bit_mask_u64(bit_offset);
-                                scan_copy_insts(instructions, range_start, range_end, inst_index + 1u64, next_mask, false)
-                            }
-                        }
-                }
-            }
-        }
+        true ->
+            check_copy_sequence(instructions, 0u64, range_start, range_end, copy_byte_size, copy_source_register, copy_slot_id) && check_copy_accesses_rows(
+                copy_slot_id,
+                copy_operation_id,
+                copy_place_id,
+                range_start,
+                range_end,
+                memory_accesses,
+                0u64
+            )
     }
 }
