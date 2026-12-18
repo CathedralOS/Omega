@@ -1,5 +1,6 @@
 // Positive and negative twin tests for `alpha_entry.omg` standalone-request
-// OCREQ V1 -> Alpha bootstrap tape / OCOUT V1 dispatch.
+// OCREQ V1 -> Alpha bootstrap tape / OCOUT V1 dispatch, covering single-file,
+// multi-file same-package, and cross-package demand-driven compilation.
 
 use alpha_entry.omg as entry;
 use {compiler_facade}/standalone_request.omg as standalone;
@@ -58,6 +59,34 @@ machine put_zeroes(
     }
 }
 
+machine put_u32_checked(
+    buffer: @mutable [u8],
+    cursor: u64,
+    field_value: u32
+) -> u64
+    requires cursor <= buffer.length
+    ensures result <= buffer.length
+    reaches none
+    crashes? Trap
+{
+    require_ok(buffer.length >= 4u64 && cursor <= buffer.length - 4u64);
+    put_u32(buffer, cursor, field_value)
+}
+
+machine put_zeroes_checked(
+    buffer: @mutable [u8],
+    cursor: u64,
+    byte_count: u64
+) -> u64
+    requires cursor <= buffer.length
+    ensures result <= buffer.length
+    reaches none
+    crashes? Trap
+{
+    require_ok(byte_count <= buffer.length && cursor <= buffer.length - byte_count);
+    put_zeroes(buffer, cursor, byte_count)
+}
+
 machine copy_bytes_at(
     buffer: @mutable [u8],
     cursor: u64,
@@ -78,18 +107,83 @@ machine copy_bytes_at(
     }
 }
 
-machine build_single_file_ocreq(
+machine put_len_bytes(
     buffer: @mutable [u8],
-    include_source_file: bool,
-    source_bytes: @[u8],
-    target_name: @[u8]
+    cursor: u64,
+    payload: @[u8]
 ) -> u64
-    requires buffer.length >= 1024u64 && source_bytes.length <= 512u64 && target_name.length <= 64u64
+    requires cursor <= buffer.length
     ensures result <= buffer.length
     reaches none
     crashes? Trap
 {
-    // OCREQ V1 16-byte header (lengths patched at end).
+    require_ok(buffer.length >= 4u64 && cursor <= buffer.length - 4u64 && payload.length <= 4096u64);
+    let after_len: u64 = put_u32(buffer, cursor, payload.length as u32);
+    require_ok(payload.length <= buffer.length - after_len);
+    copy_bytes_at(buffer, after_len, payload, 0u64)
+}
+
+machine put_regular_file_snapshot(
+    buffer: @mutable [u8],
+    cursor: u64,
+    file_path: @[u8],
+    exec_flag: u32,
+    source_bytes: @[u8]
+) -> u64
+    requires cursor <= buffer.length
+    ensures result <= buffer.length
+    reaches none
+    crashes? Trap
+{
+    let after_kind: u64 = put_u32_checked(buffer, cursor, |standalone|::SNAPSHOT_REGULAR_FILE);
+    let after_path: u64 = put_len_bytes(buffer, after_kind, file_path);
+    let after_exec: u64 = put_u32_checked(buffer, after_path, exec_flag);
+    put_len_bytes(buffer, after_exec, source_bytes)
+}
+
+machine put_named_workspace_identity(
+    buffer: @mutable [u8],
+    cursor: u64,
+    package_name: @[u8]
+) -> u64
+    requires cursor <= buffer.length
+    ensures result <= buffer.length
+    reaches none
+    crashes? Trap
+{
+    let after_name: u64 = put_len_bytes(buffer, cursor, package_name);
+    // Lineage payload: family=LINEAGE_WORKSPACE(3), 32-byte digest, length-prefixed path.
+    let name_len: u64 = package_name.length;
+    transition name_len <= 1024u64 {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            let lineage_payload_len: u64 = 37u64 + name_len;
+            let after_lin_len: u64 = put_u32_checked(buffer, after_name, lineage_payload_len as u32);
+            require_ok(after_lin_len < buffer.length && after_lin_len < 18446744073709551615u64);
+            buffer[after_lin_len] = |standalone|::LINEAGE_WORKSPACE;
+            let digest_start: u64 = after_lin_len + 1u64;
+            let after_lin_digest: u64 = put_zeroes_checked(buffer, digest_start, 32u64);
+            let after_lineage: u64 = put_len_bytes(buffer, after_lin_digest, package_name);
+            let after_rev: u64 = put_len_bytes(buffer, after_lineage, "rev1");
+            let after_tree: u64 = put_len_bytes(buffer, after_rev, "tree1");
+            let after_content: u64 = put_len_bytes(buffer, after_tree, "content1");
+            put_len_bytes(buffer, after_content, "extra1")
+        }
+    }
+}
+
+machine put_ocreq_header_and_invocation(
+    buffer: @mutable [u8],
+    subject_end: u64,
+    target_name: @[u8]
+) -> u64
+    requires buffer.length >= 2048u64 && subject_end >= 16u64 && subject_end <= 1800u64 && target_name.length <= 64u64
+    ensures result <= buffer.length
+    reaches none
+    crashes? Trap
+{
     buffer[0u64] = 79u8;
     buffer[1u64] = 67u8;
     buffer[2u64] = 82u8;
@@ -98,47 +192,148 @@ machine build_single_file_ocreq(
     buffer[5u64] = 1u8;
     buffer[6u64] = 0u8;
     buffer[7u64] = 0u8;
-    let subject_start: u64 = 16u64;
-    // packages count = 1, owner = anonymous (2), build = default (2), core = 32 zeroes, default_revision = 32 zeroes
-    let after_pkg_count: u64 = put_u32(buffer, subject_start, 1u32);
-    let after_owner: u64 = put_u32(buffer, after_pkg_count, |standalone|::OWNER_ANONYMOUS);
-    let after_build: u64 = put_u32(buffer, after_owner, |standalone|::BUILD_DEFAULT);
-    let after_core: u64 = put_zeroes(buffer, after_build, 32u64);
-    let after_default_rev: u64 = put_zeroes(buffer, after_core, 32u64);
-    // role = application (2)
-    let after_role: u64 = put_u32(buffer, after_default_rev, |standalone|::ROLE_APPLICATION);
+    let after_product: u64 = put_u32_checked(buffer, subject_end, |standalone|::PRODUCT_ALPHA_BOOTSTRAP_TAPE);
+    let after_target: u64 = put_len_bytes(buffer, after_product, target_name);
+    let after_admissions: u64 = put_u32_checked(buffer, after_target, 0u32);
+    let total_end: u64 = put_zeroes_checked(buffer, after_admissions, 32u64);
+    require_ok(total_end >= subject_end && total_end <= buffer.length && total_end - subject_end <= 4294967295u64);
+    _ = put_u32_checked(buffer, 8u64, (subject_end - 16u64) as u32);
+    _ = put_u32_checked(buffer, 12u64, (total_end - subject_end) as u32);
+    total_end
+}
+
+machine build_single_file_ocreq(
+    buffer: @mutable [u8],
+    include_source_file: bool,
+    source_bytes: @[u8],
+    target_name: @[u8]
+) -> u64
+    requires buffer.length >= 2048u64 && source_bytes.length <= 512u64 && target_name.length <= 64u64
+    ensures result <= buffer.length
+    reaches none
+    crashes? Trap
+{
+    let after_pkg_count: u64 = put_u32_checked(buffer, 16u64, 1u32);
+    let after_owner: u64 = put_u32_checked(buffer, after_pkg_count, |standalone|::OWNER_ANONYMOUS);
+    let after_build: u64 = put_u32_checked(buffer, after_owner, |standalone|::BUILD_DEFAULT);
+    let after_core: u64 = put_zeroes_checked(buffer, after_build, 32u64);
+    let after_default_rev: u64 = put_zeroes_checked(buffer, after_core, 32u64);
+    let after_role: u64 = put_u32_checked(buffer, after_default_rev, |standalone|::ROLE_APPLICATION);
     let after_snapshots: u64 = match include_source_file {
-        false -> put_u32(buffer, after_role, 0u32),
+        false -> put_u32_checked(buffer, after_role, 0u32),
         true -> {
-            let after_snap_count: u64 = put_u32(buffer, after_role, 1u32);
-            let after_kind: u64 = put_u32(buffer, after_snap_count, |standalone|::SNAPSHOT_REGULAR_FILE);
-            let file_path: @[u8] = "main.omg";
-            let after_path_len: u64 = put_u32(buffer, after_kind, file_path.length as u32);
-            let after_path: u64 = copy_bytes_at(buffer, after_path_len, file_path, 0u64);
-            require_ok(buffer.length >= 4u64 && after_path <= buffer.length - 4u64);
-            let after_exec: u64 = put_u32(buffer, after_path, 0u32);
-            require_ok(buffer.length >= 4u64 && after_exec <= buffer.length - 4u64);
-            let after_content_len: u64 = put_u32(buffer, after_exec, source_bytes.length as u32);
-            copy_bytes_at(buffer, after_content_len, source_bytes, 0u64)
+            let after_snap_count: u64 = put_u32_checked(buffer, after_role, 1u32);
+            put_regular_file_snapshot(buffer, after_snap_count, "main.omg", 0u32, source_bytes)
         }
     };
-    require_ok(after_snapshots >= subject_start && after_snapshots <= 800u64);
-    // edges = 0, root_package = 0, root_role = application (2)
-    let after_edges: u64 = put_u32(buffer, after_snapshots, 0u32);
-    let after_root_pkg: u64 = put_u32(buffer, after_edges, 0u32);
-    let subject_end: u64 = put_u32(buffer, after_root_pkg, |standalone|::ROLE_APPLICATION);
-    require_ok(subject_end >= subject_start && subject_end <= 832u64);
-    // invocation: product = alpha_bootstrap_tape (4), target_profile, admissions = 0, commitment = 32 zeroes
-    let after_product: u64 = put_u32(buffer, subject_end, |standalone|::PRODUCT_ALPHA_BOOTSTRAP_TAPE);
-    let after_target_len: u64 = put_u32(buffer, after_product, target_name.length as u32);
-    let after_target: u64 = copy_bytes_at(buffer, after_target_len, target_name, 0u64);
-    require_ok(after_target >= subject_end && after_target <= 960u64);
-    let after_admissions: u64 = put_u32(buffer, after_target, 0u32);
-    let total_end: u64 = put_zeroes(buffer, after_admissions, 32u64);
-    require_ok(total_end >= subject_end && total_end <= 1024u64);
-    _ = put_u32(buffer, 8u64, (subject_end - subject_start) as u32);
-    _ = put_u32(buffer, 12u64, (total_end - subject_end) as u32);
-    total_end
+    let after_edges: u64 = put_u32_checked(buffer, after_snapshots, 0u32);
+    let after_root_pkg: u64 = put_u32_checked(buffer, after_edges, 0u32);
+    let subject_end: u64 = put_u32_checked(buffer, after_root_pkg, |standalone|::ROLE_APPLICATION);
+    require_ok(subject_end >= 16u64 && subject_end <= 1800u64);
+    put_ocreq_header_and_invocation(buffer, subject_end, target_name)
+}
+
+machine build_two_file_single_pkg_ocreq(
+    buffer: @mutable [u8],
+    path_one: @[u8],
+    source_one: @[u8],
+    path_two: @[u8],
+    source_two: @[u8]
+) -> u64
+    requires buffer.length >= 2048u64
+    ensures result <= buffer.length
+    reaches none
+    crashes? Trap
+{
+    let after_pkg_count: u64 = put_u32_checked(buffer, 16u64, 1u32);
+    let after_owner: u64 = put_u32_checked(buffer, after_pkg_count, |standalone|::OWNER_ANONYMOUS);
+    let after_build: u64 = put_u32_checked(buffer, after_owner, |standalone|::BUILD_DEFAULT);
+    let after_core: u64 = put_zeroes_checked(buffer, after_build, 32u64);
+    let after_default_rev: u64 = put_zeroes_checked(buffer, after_core, 32u64);
+    let after_role: u64 = put_u32_checked(buffer, after_default_rev, |standalone|::ROLE_APPLICATION);
+    let after_snap_count: u64 = put_u32_checked(buffer, after_role, 2u32);
+    let after_file_one: u64 = put_regular_file_snapshot(buffer, after_snap_count, path_one, 0u32, source_one);
+    let after_file_two: u64 = put_regular_file_snapshot(buffer, after_file_one, path_two, 0u32, source_two);
+    let after_edges: u64 = put_u32_checked(buffer, after_file_two, 0u32);
+    let after_root_pkg: u64 = put_u32_checked(buffer, after_edges, 0u32);
+    let subject_end: u64 = put_u32_checked(buffer, after_root_pkg, |standalone|::ROLE_APPLICATION);
+    require_ok(subject_end >= 16u64 && subject_end <= 1800u64);
+    put_ocreq_header_and_invocation(buffer, subject_end, "alpha_bootstrap")
+}
+
+machine build_two_package_ocreq(
+    buffer: @mutable [u8],
+    dep_build_kind: u32,
+    dep_mod_exec: u32,
+    dep_mod_source: @[u8],
+    include_invalid_unused_dep_file: bool,
+    root_helper_source: @[u8],
+    root_main_source: @[u8],
+    edge_scope: u32,
+    edge_alias: @[u8],
+    include_extra_build_edge: bool
+) -> u64
+    requires buffer.length >= 2048u64
+    ensures result <= buffer.length
+    reaches none
+    crashes? Trap
+{
+    let after_pkg_count: u64 = put_u32_checked(buffer, 16u64, 2u32);
+    // Package 0: named dependency `my-lib` (ROLE_PACKAGE).
+    let p0_owner: u64 = put_u32_checked(buffer, after_pkg_count, |standalone|::OWNER_NAMED);
+    let p0_build: u64 = put_u32_checked(buffer, p0_owner, dep_build_kind);
+    let p0_core: u64 = put_zeroes_checked(buffer, p0_build, 32u64);
+    let p0_revs: u64 = match dep_build_kind == |standalone|::BUILD_DEFAULT {
+        true -> put_zeroes_checked(buffer, p0_core, 32u64),
+        false -> p0_core
+    };
+    let p0_ident: u64 = put_named_workspace_identity(buffer, p0_revs, "my-lib");
+    let p0_role: u64 = put_u32_checked(buffer, p0_ident, |standalone|::ROLE_PACKAGE);
+    let p0_snaps: u64 = match include_invalid_unused_dep_file {
+        false -> {
+            let p0_sc: u64 = put_u32_checked(buffer, p0_role, 1u32);
+            put_regular_file_snapshot(buffer, p0_sc, "sub/mod.omg", dep_mod_exec, dep_mod_source)
+        },
+        true -> {
+            let p0_sc: u64 = put_u32_checked(buffer, p0_role, 2u32);
+            let p0_s1: u64 = put_regular_file_snapshot(buffer, p0_sc, "sub/mod.omg", dep_mod_exec, dep_mod_source);
+            put_regular_file_snapshot(buffer, p0_s1, "unused.omg", 0u32, "not valid omega syntax @@@")
+        }
+    };
+
+    // Package 1: anonymous root application (ROLE_APPLICATION).
+    let p1_owner: u64 = put_u32_checked(buffer, p0_snaps, |standalone|::OWNER_ANONYMOUS);
+    let p1_build: u64 = put_u32_checked(buffer, p1_owner, |standalone|::BUILD_DEFAULT);
+    let p1_core: u64 = put_zeroes_checked(buffer, p1_build, 32u64);
+    let p1_revs: u64 = put_zeroes_checked(buffer, p1_core, 32u64);
+    let p1_role: u64 = put_u32_checked(buffer, p1_revs, |standalone|::ROLE_APPLICATION);
+    let p1_sc: u64 = put_u32_checked(buffer, p1_role, 2u32);
+    let p1_s1: u64 = put_regular_file_snapshot(buffer, p1_sc, "helper.omg", 0u32, root_helper_source);
+    let p1_s2: u64 = put_regular_file_snapshot(buffer, p1_s1, "main.omg", 0u32, root_main_source);
+
+    // Edges: requester 1 -> target 0 (plus optional ignored Build edge).
+    let total_edges: u32 = match include_extra_build_edge {
+        true -> 2u32,
+        false -> 1u32
+    };
+    let e_count: u64 = put_u32_checked(buffer, p1_s2, total_edges);
+    let e0_req: u64 = put_u32_checked(buffer, e_count, 1u32);
+    let e0_scope: u64 = put_u32_checked(buffer, e0_req, edge_scope);
+    let e0_alias: u64 = put_len_bytes(buffer, e0_scope, edge_alias);
+    let e0_target: u64 = put_u32_checked(buffer, e0_alias, 0u32);
+    let after_edges: u64 = match include_extra_build_edge {
+        false -> e0_target,
+        true -> {
+            let e1_req: u64 = put_u32_checked(buffer, e0_target, 1u32);
+            let e1_scope: u64 = put_u32_checked(buffer, e1_req, |standalone|::EDGE_SCOPE_BUILD);
+            let e1_alias: u64 = put_len_bytes(buffer, e1_scope, edge_alias);
+            put_u32_checked(buffer, e1_alias, 0u32)
+        }
+    };
+    let after_root_pkg: u64 = put_u32_checked(buffer, after_edges, 1u32);
+    let subject_end: u64 = put_u32_checked(buffer, after_root_pkg, |standalone|::ROLE_APPLICATION);
+    require_ok(subject_end >= 16u64 && subject_end <= 1800u64);
+    put_ocreq_header_and_invocation(buffer, subject_end, "alpha_bootstrap")
 }
 
 machine contains_byte(
@@ -161,36 +356,24 @@ machine contains_byte(
     }
 }
 
-public machine test_alpha_entry_e2e_compile_and_fail_closed()
-    satisfies AlphaEntryTests::run
+machine check_framing_and_single_file(
+    workspace: @mutable |entry|::AlphaCompileWorkspace,
+    response: @mutable [u8],
+    request_buffer: @mutable [u8]
+)
+    requires response.length >= |entry|::ALPHA_RESPONSE_CAPACITY && request_buffer.length >= 2048u64
     crashes? Trap
 {
-    mutable workspace: |entry|::AlphaCompileWorkspace;
-    mutable response: [u8; |entry|::ALPHA_RESPONSE_CAPACITY];
-    mutable request_buffer: [u8; 1024];
-
     // 1. Malformed prefix ("OCRX"): rejects at offset 3 with OCOUT V1 Reject frame (exit 1).
     let bad_magic: [u8; 4] = [79u8, 67u8, 82u8, 88u8];
-    let bad_outcome: |entry|::StandaloneDispatchOutcome = |entry|::handle_standalone_request_with_workspace(
-        @bad_magic[..],
-        false,
-        @mutable workspace,
-        @mutable response[..]
-    );
-    require_ok(bad_outcome.encoded && bad_outcome.response_length == |standalone|::OCOUT_BASE_FRAME_BYTES);
-    require_ok(bad_outcome.exit_code == |entry|::ALPHA_EXIT_REJECT);
+    let bad_outcome: |entry|::StandaloneDispatchOutcome = |entry|::handle_standalone_request_with_workspace(@bad_magic[..], false, workspace, response);
+    require_ok(bad_outcome.encoded && bad_outcome.response_length == |standalone|::OCOUT_BASE_FRAME_BYTES && bad_outcome.exit_code == |entry|::ALPHA_EXIT_REJECT);
     require_ok(response[0u64] == 255u8 && response[1u64] == 79u8 && response[2u64] == 67u8 && response[8u64] == |standalone|::HALT_REJECT);
     require_ok(response[9u64] == |standalone|::SPACE_REQUEST && response[12u64] == 1u8 && response[16u64] == 3u8);
 
     // 2. Staging overflow (`truncated == true`): emits OCOUT V1 Incomplete code 26 (exit 2).
-    let overflow_outcome: |entry|::StandaloneDispatchOutcome = |entry|::handle_standalone_request_with_workspace(
-        @bad_magic[..],
-        true,
-        @mutable workspace,
-        @mutable response[..]
-    );
-    require_ok(overflow_outcome.encoded && overflow_outcome.response_length == |standalone|::OCOUT_BASE_FRAME_BYTES);
-    require_ok(overflow_outcome.exit_code == |entry|::ALPHA_EXIT_INCOMPLETE);
+    let overflow_outcome: |entry|::StandaloneDispatchOutcome = |entry|::handle_standalone_request_with_workspace(@bad_magic[..], true, workspace, response);
+    require_ok(overflow_outcome.encoded && overflow_outcome.response_length == |standalone|::OCOUT_BASE_FRAME_BYTES && overflow_outcome.exit_code == |entry|::ALPHA_EXIT_INCOMPLETE);
     require_ok(response[8u64] == |standalone|::HALT_INCOMPLETE && response[9u64] == |standalone|::SPACE_REQUEST && response[12u64] == 26u8);
 
     // 3. Valid 16-byte OCREQ header with empty subject/invocation fails Phase 2 at offset 16 (exit 1).
@@ -212,80 +395,65 @@ public machine test_alpha_entry_e2e_compile_and_fail_closed()
         0u8,
         0u8
     ];
-    let empty_outcome: |entry|::StandaloneDispatchOutcome = |entry|::handle_standalone_request_with_workspace(
-        @empty_sections[..],
-        false,
-        @mutable workspace,
-        @mutable response[..]
-    );
-    require_ok(empty_outcome.encoded && empty_outcome.response_length == |standalone|::OCOUT_BASE_FRAME_BYTES);
-    require_ok(empty_outcome.exit_code == |entry|::ALPHA_EXIT_REJECT);
+    let empty_outcome: |entry|::StandaloneDispatchOutcome = |entry|::handle_standalone_request_with_workspace(@empty_sections[..], false, workspace, response);
+    require_ok(empty_outcome.encoded && empty_outcome.response_length == |standalone|::OCOUT_BASE_FRAME_BYTES && empty_outcome.exit_code == |entry|::ALPHA_EXIT_REJECT);
     require_ok(response[8u64] == |standalone|::HALT_REJECT && response[9u64] == |standalone|::SPACE_REQUEST && response[12u64] == 1u8 && response[16u64] == 16u8);
 
-    // 4. Positive end-to-end twin: compile `machine main() -> u8 { 42 }` through
-    //    `source-to-psi` + `psi-to-code` (`isa-alpha`) into a real Alpha bootstrap tape (exit 0).
+    // 4. Positive end-to-end single-file twin: compile `machine main() -> u8 { 42 }`.
     let valid_source: @[u8] = "machine main() -> u8 { 42 }";
-    let valid_length: u64 = build_single_file_ocreq(@mutable request_buffer[..], true, valid_source, "alpha_bootstrap");
+    let valid_length: u64 = build_single_file_ocreq(request_buffer, true, valid_source, "alpha_bootstrap");
     let compiled: |entry|::StandaloneDispatchOutcome = |entry|::handle_standalone_request_with_workspace(
         @request_buffer[..valid_length],
         false,
-        @mutable workspace,
-        @mutable response[..]
+        workspace,
+        response
     );
-    require_ok(compiled.encoded && compiled.exit_code == |entry|::ALPHA_EXIT_COMPLETE);
-    require_ok(compiled.response_length > 31u64 && compiled.response_length <= |entry|::ALPHA_RESPONSE_CAPACITY);
-    // Alpha 31-byte entry stub: IMM R1, FRAME_STACK_ORIGIN; IMM R2, 8; CALL 31; HALT R0; followed by main ending in RET (20).
+    require_ok(compiled.encoded && compiled.exit_code == |entry|::ALPHA_EXIT_COMPLETE && compiled.response_length > 31u64 && compiled.response_length <= |entry|::ALPHA_RESPONSE_CAPACITY);
     require_ok(response[0u64] == 1u8 && response[20u64] == 19u8 && response[21u64] == 31u8 && response[29u64] == 0u8 && response[30u64] == 0u8);
-    require_ok(response[compiled.response_length - 1u64] == 20u8);
-    require_ok(contains_byte(@response[31u64..compiled.response_length], 42u8, 0u64));
+    require_ok(response[compiled.response_length - 1u64] == 20u8 && contains_byte(@response[31u64..compiled.response_length], 42u8, 0u64));
 
-    // 5. Negative twin: invalid Omega source fails closed with OCOUT V1 Reject (exit 1), never partial tape.
-    let invalid_source: @[u8] = "machine main( {";
-    let invalid_length: u64 = build_single_file_ocreq(@mutable request_buffer[..], true, invalid_source, "alpha_bootstrap");
+    // 5. Negative twin: invalid Omega source fails closed with OCOUT V1 Reject (exit 1).
+    let invalid_length: u64 = build_single_file_ocreq(request_buffer, true, "machine main( {", "alpha_bootstrap");
     let rejected: |entry|::StandaloneDispatchOutcome = |entry|::handle_standalone_request_with_workspace(
         @request_buffer[..invalid_length],
         false,
-        @mutable workspace,
-        @mutable response[..]
+        workspace,
+        response
     );
-    require_ok(rejected.encoded && rejected.exit_code == |entry|::ALPHA_EXIT_REJECT);
-    require_ok(rejected.response_length == |standalone|::OCOUT_SOURCE_FRAME_BYTES);
-    require_ok(response[0u64] == 255u8 && response[1u64] == 79u8 && response[2u64] == 67u8 && response[8u64] == |standalone|::HALT_REJECT);
-    require_ok(response[9u64] == |standalone|::SPACE_CANONICAL_SOURCE);
+    require_ok(rejected.encoded && rejected.exit_code == |entry|::ALPHA_EXIT_REJECT && rejected.response_length == |standalone|::OCOUT_SOURCE_FRAME_BYTES);
+    require_ok(response[0u64] == 255u8 && response[8u64] == |standalone|::HALT_REJECT && response[9u64] == |standalone|::SPACE_CANONICAL_SOURCE);
 
     // 6. Negative twin: empty root snapshot fails closed with OCOUT V1 Incomplete code 24 (exit 2).
-    let empty_snap_length: u64 = build_single_file_ocreq(@mutable request_buffer[..], false, valid_source, "alpha_bootstrap");
+    let empty_snap_length: u64 = build_single_file_ocreq(request_buffer, false, valid_source, "alpha_bootstrap");
     let empty_snap: |entry|::StandaloneDispatchOutcome = |entry|::handle_standalone_request_with_workspace(
         @request_buffer[..empty_snap_length],
         false,
-        @mutable workspace,
-        @mutable response[..]
+        workspace,
+        response
     );
-    require_ok(empty_snap.encoded && empty_snap.exit_code == |entry|::ALPHA_EXIT_INCOMPLETE);
-    require_ok(empty_snap.response_length == |standalone|::OCOUT_BASE_FRAME_BYTES);
+    require_ok(empty_snap.encoded && empty_snap.exit_code == |entry|::ALPHA_EXIT_INCOMPLETE && empty_snap.response_length == |standalone|::OCOUT_BASE_FRAME_BYTES);
     require_ok(response[8u64] == |standalone|::HALT_INCOMPLETE && response[9u64] == |standalone|::SPACE_NONE && response[12u64] == 24u8);
 
     // 7. Negative twin: unsupported target profile fails closed with OCOUT V1 Incomplete code 25 (exit 2).
-    let bad_target_length: u64 = build_single_file_ocreq(@mutable request_buffer[..], true, valid_source, "linux_x86_64");
+    let bad_target_length: u64 = build_single_file_ocreq(request_buffer, true, valid_source, "linux_x86_64");
     let bad_target: |entry|::StandaloneDispatchOutcome = |entry|::handle_standalone_request_with_workspace(
         @request_buffer[..bad_target_length],
         false,
-        @mutable workspace,
-        @mutable response[..]
+        workspace,
+        response
     );
-    require_ok(bad_target.encoded && bad_target.exit_code == |entry|::ALPHA_EXIT_INCOMPLETE);
-    require_ok(bad_target.response_length == |standalone|::OCOUT_BASE_FRAME_BYTES);
+    require_ok(bad_target.encoded && bad_target.exit_code == |entry|::ALPHA_EXIT_INCOMPLETE && bad_target.response_length == |standalone|::OCOUT_BASE_FRAME_BYTES);
     require_ok(response[8u64] == |standalone|::HALT_INCOMPLETE && response[9u64] == |standalone|::SPACE_NONE && response[12u64] == 25u8);
 
     // 8. Positive end-to-end multi-machine twin: compile helper calls + tail call
     //    (`double` + `add_three` + `main` -> 42 on Alpha VM) through `alpha_entry` (exit 0).
     let multi_source: @[u8] = "machine double(value: u8) -> u8 { value +% value }\nmachine add_three(a: u8, b: u8, c: u8) -> u8 { a +% b +% c }\nmachine main() -> u8 { add_three(double(15u8), 10u8, 2u8) }";
-    let multi_length: u64 = build_single_file_ocreq(@mutable request_buffer[..], true, multi_source, "alpha_bootstrap");
+    let multi_length: u64 = build_single_file_ocreq(request_buffer, true, multi_source, "alpha_bootstrap");
     let multi_compiled: |entry|::StandaloneDispatchOutcome = |entry|::handle_standalone_request_with_workspace(
         @request_buffer[..multi_length],
         false,
-        @mutable workspace,
-        @mutable response[..]
+        workspace,
+        response
     );
     require_ok(multi_compiled.encoded && multi_compiled.exit_code == |entry|::ALPHA_EXIT_COMPLETE);
     require_ok(multi_compiled.response_length > 31u64 && multi_compiled.response_length <= |entry|::ALPHA_RESPONSE_CAPACITY);
@@ -297,12 +465,12 @@ public machine test_alpha_entry_e2e_compile_and_fail_closed()
     // 9. Positive end-to-end tail-recursive branching twin: compile ranked `fib_iter(10u8, 0u8, 1u8)`
     //    (halts with exit 55 on Alpha VM) through `alpha_entry` (exit 0).
     let fib_source: @[u8] = "machine fib_iter(remaining: u8, current: u8, next: u8) -> u8 terminates by remaining { transition remaining == 0u8 { true -> current, false -> fib_iter(remaining - 1u8, next, current +% next) } }\nmachine main() -> u8 { fib_iter(10u8, 0u8, 1u8) }";
-    let fib_length: u64 = build_single_file_ocreq(@mutable request_buffer[..], true, fib_source, "alpha_bootstrap");
+    let fib_length: u64 = build_single_file_ocreq(request_buffer, true, fib_source, "alpha_bootstrap");
     let fib_compiled: |entry|::StandaloneDispatchOutcome = |entry|::handle_standalone_request_with_workspace(
         @request_buffer[..fib_length],
         false,
-        @mutable workspace,
-        @mutable response[..]
+        workspace,
+        response
     );
     require_ok(fib_compiled.encoded && fib_compiled.exit_code == |entry|::ALPHA_EXIT_COMPLETE);
     require_ok(fib_compiled.response_length > 31u64 && fib_compiled.response_length <= |entry|::ALPHA_RESPONSE_CAPACITY);
@@ -312,15 +480,189 @@ public machine test_alpha_entry_e2e_compile_and_fail_closed()
     // 10. Negative twin: syntactically valid program failing Stage 06 checking (non-tail runtime recursion)
     //     fails closed with OCOUT V1 Reject code 90 (exit 1), never emitting a partial tape.
     let bad_check_source: @[u8] = "machine fib(count: u8) -> u8 terminates by count { transition count <= 1u8 { true -> count, false -> fib(count - 1u8) +% fib(count - 2u8) } }\nmachine main() -> u8 { fib(10u8) }";
-    let bad_check_length: u64 = build_single_file_ocreq(@mutable request_buffer[..], true, bad_check_source, "alpha_bootstrap");
+    let bad_check_length: u64 = build_single_file_ocreq(request_buffer, true, bad_check_source, "alpha_bootstrap");
     let bad_check: |entry|::StandaloneDispatchOutcome = |entry|::handle_standalone_request_with_workspace(
         @request_buffer[..bad_check_length],
         false,
-        @mutable workspace,
-        @mutable response[..]
+        workspace,
+        response
     );
     require_ok(bad_check.encoded && bad_check.exit_code == |entry|::ALPHA_EXIT_REJECT);
     require_ok(bad_check.response_length == |standalone|::OCOUT_SOURCE_FRAME_BYTES);
     require_ok(response[0u64] == 255u8 && response[1u64] == 79u8 && response[2u64] == 67u8 && response[8u64] == |standalone|::HALT_REJECT);
     require_ok(response[9u64] == |standalone|::SPACE_CANONICAL_SOURCE && response[12u64] == 90u8);
+}
+
+machine check_multi_file_same_package(
+    workspace: @mutable |entry|::AlphaCompileWorkspace,
+    response: @mutable [u8],
+    request_buffer: @mutable [u8]
+)
+    requires response.length >= |entry|::ALPHA_RESPONSE_CAPACITY && request_buffer.length >= 2048u64
+    crashes? Trap
+{
+    // 8. Positive multi-file same-package twin: `main.omg` imports `helper.omg` and emits an Alpha tape.
+    let mf_len: u64 = build_two_file_single_pkg_ocreq(
+        request_buffer,
+        "helper.omg",
+        "machine answer() -> u8 { 40u8 }",
+        "main.omg",
+        "use helper.omg; machine main() -> u8 { |helper|::answer() +% 2u8 }"
+    );
+    let mf_out: |entry|::StandaloneDispatchOutcome = |entry|::handle_standalone_request_with_workspace(@request_buffer[..mf_len], false, workspace, response);
+    require_ok(mf_out.encoded && mf_out.exit_code == |entry|::ALPHA_EXIT_COMPLETE && mf_out.response_length > 31u64);
+    require_ok(response[0u64] == 1u8 && response[20u64] == 19u8 && response[mf_out.response_length - 1u64] == 20u8);
+
+    // 9. Negative twin: multi-file root package without `main.omg` fails closed (Reject, exit 1).
+    let no_main_len: u64 = build_two_file_single_pkg_ocreq(request_buffer, "a.omg", "machine a() -> u8 { 42u8 }", "b.omg", "machine main() -> u8 { 42u8 }");
+    let no_main_out: |entry|::StandaloneDispatchOutcome = |entry|::handle_standalone_request_with_workspace(
+        @request_buffer[..no_main_len],
+        false,
+        workspace,
+        response
+    );
+    require_ok(no_main_out.encoded && no_main_out.exit_code == |entry|::ALPHA_EXIT_REJECT);
+}
+
+machine check_cross_package_and_refusals(
+    workspace: @mutable |entry|::AlphaCompileWorkspace,
+    response: @mutable [u8],
+    request_buffer: @mutable [u8]
+)
+    requires response.length >= |entry|::ALPHA_RESPONSE_CAPACITY && request_buffer.length >= 2048u64
+    crashes? Trap
+{
+    // 10. Positive cross-package + demand-driven deferral + ignored Build edge twin.
+    let xp_len: u64 = build_two_package_ocreq(
+        request_buffer,
+        |standalone|::BUILD_DEFAULT,
+        0u32,
+        "public machine base() -> u8 { 30u8 }",
+        true,
+        "use {pkg}/sub/mod.omg; machine add_ten() -> u8 { |mod|::base() +% 10u8 }",
+        "use helper.omg; machine main() -> u8 { |helper|::add_ten() +% 2u8 }",
+        |standalone|::EDGE_SCOPE_PRODUCT,
+        "pkg",
+        true
+    );
+    let xp_out: |entry|::StandaloneDispatchOutcome = |entry|::handle_standalone_request_with_workspace(@request_buffer[..xp_len], false, workspace, response);
+    require_ok(xp_out.encoded && xp_out.exit_code == |entry|::ALPHA_EXIT_COMPLETE && xp_out.response_length > 31u64);
+    require_ok(response[0u64] == 1u8 && response[20u64] == 19u8 && response[xp_out.response_length - 1u64] == 20u8);
+
+    // 11. Negative twin: private machine across package boundary fails closed (Reject, exit 1).
+    let priv_len: u64 = build_two_package_ocreq(
+        request_buffer,
+        |standalone|::BUILD_DEFAULT,
+        0u32,
+        "machine secret() -> u8 { 30u8 }",
+        false,
+        "use {pkg}/sub/mod.omg; machine add_ten() -> u8 { |mod|::secret() +% 10u8 }",
+        "use helper.omg; machine main() -> u8 { |helper|::add_ten() +% 2u8 }",
+        |standalone|::EDGE_SCOPE_PRODUCT,
+        "pkg",
+        false
+    );
+    let priv_out: |entry|::StandaloneDispatchOutcome = |entry|::handle_standalone_request_with_workspace(
+        @request_buffer[..priv_len],
+        false,
+        workspace,
+        response
+    );
+    require_ok(priv_out.encoded && priv_out.exit_code == |entry|::ALPHA_EXIT_REJECT);
+
+    // 12. Negative twin: Build-scoped edge only is not visible to Product imports (Reject, exit 1).
+    let bscope_len: u64 = build_two_package_ocreq(
+        request_buffer,
+        |standalone|::BUILD_DEFAULT,
+        0u32,
+        "public machine base() -> u8 { 30u8 }",
+        false,
+        "use {pkg}/sub/mod.omg; machine add_ten() -> u8 { |mod|::base() +% 10u8 }",
+        "use helper.omg; machine main() -> u8 { |helper|::add_ten() +% 2u8 }",
+        |standalone|::EDGE_SCOPE_BUILD,
+        "pkg",
+        false
+    );
+    let bscope_out: |entry|::StandaloneDispatchOutcome = |entry|::handle_standalone_request_with_workspace(
+        @request_buffer[..bscope_len],
+        false,
+        workspace,
+        response
+    );
+    require_ok(bscope_out.encoded && bscope_out.exit_code == |entry|::ALPHA_EXIT_REJECT);
+
+    // 13. Negative twin: non-identifier Product edge alias (`my-lib`) fails closed (Reject, exit 1).
+    let bad_alias_len: u64 = build_two_package_ocreq(
+        request_buffer,
+        |standalone|::BUILD_DEFAULT,
+        0u32,
+        "public machine base() -> u8 { 30u8 }",
+        false,
+        "machine add_ten() -> u8 { 40u8 }",
+        "use helper.omg; machine main() -> u8 { |helper|::add_ten() +% 2u8 }",
+        |standalone|::EDGE_SCOPE_PRODUCT,
+        "my-lib",
+        false
+    );
+    let bad_alias_out: |entry|::StandaloneDispatchOutcome = |entry|::handle_standalone_request_with_workspace(
+        @request_buffer[..bad_alias_len],
+        false,
+        workspace,
+        response
+    );
+    require_ok(bad_alias_out.encoded && bad_alias_out.exit_code == |entry|::ALPHA_EXIT_REJECT);
+
+    // 14. Negative twin: executable `.omg` file in dependency fails closed (Reject, exit 1).
+    let exec_len: u64 = build_two_package_ocreq(
+        request_buffer,
+        |standalone|::BUILD_DEFAULT,
+        1u32,
+        "public machine base() -> u8 { 30u8 }",
+        false,
+        "use {pkg}/sub/mod.omg; machine add_ten() -> u8 { |mod|::base() +% 10u8 }",
+        "use helper.omg; machine main() -> u8 { |helper|::add_ten() +% 2u8 }",
+        |standalone|::EDGE_SCOPE_PRODUCT,
+        "pkg",
+        false
+    );
+    let exec_out: |entry|::StandaloneDispatchOutcome = |entry|::handle_standalone_request_with_workspace(
+        @request_buffer[..exec_len],
+        false,
+        workspace,
+        response
+    );
+    require_ok(exec_out.encoded && exec_out.exit_code == |entry|::ALPHA_EXIT_REJECT);
+
+    // 15. Negative twin: local `build.omg` in dependency fails closed (Incomplete, exit 2), never bypassed.
+    let local_build_len: u64 = build_two_package_ocreq(
+        request_buffer,
+        |standalone|::BUILD_LOCAL,
+        0u32,
+        "public machine base() -> u8 { 30u8 }",
+        false,
+        "use {pkg}/sub/mod.omg; machine add_ten() -> u8 { |mod|::base() +% 10u8 }",
+        "use helper.omg; machine main() -> u8 { |helper|::add_ten() +% 2u8 }",
+        |standalone|::EDGE_SCOPE_PRODUCT,
+        "pkg",
+        false
+    );
+    let local_build_out: |entry|::StandaloneDispatchOutcome = |entry|::handle_standalone_request_with_workspace(
+        @request_buffer[..local_build_len],
+        false,
+        workspace,
+        response
+    );
+    require_ok(local_build_out.encoded && local_build_out.exit_code == |entry|::ALPHA_EXIT_INCOMPLETE);
+}
+
+public machine test_alpha_entry_e2e_compile_and_fail_closed()
+    satisfies AlphaEntryTests::run
+    crashes? Trap
+{
+    mutable workspace: |entry|::AlphaCompileWorkspace;
+    mutable response: [u8; |entry|::ALPHA_RESPONSE_CAPACITY];
+    mutable request_buffer: [u8; 2048];
+    check_framing_and_single_file(@mutable workspace, @mutable response[..], @mutable request_buffer[..]);
+    check_multi_file_same_package(@mutable workspace, @mutable response[..], @mutable request_buffer[..]);
+    check_cross_package_and_refusals(@mutable workspace, @mutable response[..], @mutable request_buffer[..]);
 }
