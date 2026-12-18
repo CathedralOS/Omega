@@ -24,6 +24,16 @@ public machine resolve_formation_authors(
     |reqs_mod|::resolve_formation_authors(declared, sorted_occurrences, output)
 }
 
+public machine resolve_formation_authors_into(
+    declared: @[|reqs_mod|::DeclaredRequestSummary],
+    sorted_occurrences: @[|reqs_mod|::SelectionOccurrenceRow],
+    rows: @mutable [|reqs_mod|::FormationAuthorRow]
+) -> |reqs_mod|::FormationAuthorsOutcome
+    reaches none
+{
+    |reqs_mod|::resolve_formation_authors_into(declared, sorted_occurrences, rows)
+}
+
 // --- stage_and_preparation.omg ---
 
 public machine validate_stage_roots(
@@ -46,4 +56,24 @@ public machine collect_settled_selections(
     reaches none
 {
     |prep_mod|::collect_settled_selections(scope_providers, override_providers, default_providers, entry_application_ids, output)
+}
+
+public machine collect_settled_selections_into(
+    scope_providers: @[|prep_mod|::SelectedDeclarationRow],
+    override_providers: @[|prep_mod|::SelectedDeclarationRow],
+    default_providers: @[|prep_mod|::SelectedDeclarationRow],
+    entry_application_ids: @[u64],
+    out_selected: @mutable [|prep_mod|::SelectedDeclarationRow],
+    out_demanded_providers: @mutable [u64]
+) -> |prep_mod|::SettledSelectionOutcome
+    reaches none
+{
+    |prep_mod|::collect_settled_selections_into(
+        scope_providers,
+        override_providers,
+        default_providers,
+        entry_application_ids,
+        out_selected,
+        out_demanded_providers
+    )
 }

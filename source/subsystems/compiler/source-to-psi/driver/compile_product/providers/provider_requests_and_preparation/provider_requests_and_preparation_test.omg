@@ -148,20 +148,20 @@ public machine test_provider_requests_and_preparation_into_exceed_legacy_caps()
     mutable occurrences: [|reqs_mod|::SelectionOccurrenceRow; 16];
     fill_formation_inputs(@mutable declared[..], @mutable occurrences[..], 0u64);
     mutable author_rows: [|reqs_mod|::FormationAuthorRow; 16];
-    let authors_ok: |reqs_mod|::FormationAuthorsOutcome = |reqs_mod|::resolve_formation_authors_into(@declared[..], @occurrences[..], @mutable author_rows[..]);
+    let authors_ok: |reqs_mod|::FormationAuthorsOutcome = |ep|::resolve_formation_authors_into(@declared[..], @occurrences[..], @mutable author_rows[..]);
     require_true(authors_ok.status == |reqs_mod|::FORMATION_OK && authors_ok.count == 16u64);
     require_true(author_rows[0u64].request_fingerprint == 500u64 && author_rows[0u64].owner_symbol_id == 900u64);
     require_true(author_rows[15u64].request_fingerprint == 515u64 && author_rows[15u64].owner_symbol_id == 915u64);
 
     // Undersized 15-row slice and legacy fixed-8 wrapper fail closed.
-    let authors_short: |reqs_mod|::FormationAuthorsOutcome = |reqs_mod|::resolve_formation_authors_into(
+    let authors_short: |reqs_mod|::FormationAuthorsOutcome = |ep|::resolve_formation_authors_into(
         @declared[..],
         @occurrences[..],
         @mutable author_rows[0u64..15u64]
     );
     require_true(authors_short.status == |reqs_mod|::FORMATION_CAPACITY_EXCEEDED && authors_short.count == 15u64);
     mutable legacy_authors: |reqs_mod|::FormationAuthorTable;
-    require_true(|reqs_mod|::resolve_formation_authors(@declared[..], @occurrences[..], @mutable legacy_authors) == |reqs_mod|::FORMATION_CAPACITY_EXCEEDED);
+    require_true(|ep|::resolve_formation_authors(@declared[..], @occurrences[..], @mutable legacy_authors) == |reqs_mod|::FORMATION_CAPACITY_EXCEEDED);
     require_true(legacy_authors.count == 8u64);
 
     // 2. collect_settled_selections_into with 8 scope + 8 override (2 dup IDs) + 4 default + 4 apps
@@ -180,7 +180,7 @@ public machine test_provider_requests_and_preparation_into_exceed_legacy_caps()
 
     mutable out_selected: [|prep_mod|::SelectedDeclarationRow; 24];
     mutable out_demanded: [u64; 18];
-    let settled_ok: |prep_mod|::SettledSelectionOutcome = |prep_mod|::collect_settled_selections_into(
+    let settled_ok: |prep_mod|::SettledSelectionOutcome = |ep|::collect_settled_selections_into(
         @scope_provs[..],
         @override_provs[..],
         @default_provs[..],
@@ -194,7 +194,7 @@ public machine test_provider_requests_and_preparation_into_exceed_legacy_caps()
     require_true(out_selected[23u64].kind == |prep_mod|::SELECTED_KIND_MACHINE_APP && out_selected[23u64].application_id == 803u64);
 
     // Fail-closed twins on undersized out_selected (23) and undersized out_demanded (17).
-    let selected_short: |prep_mod|::SettledSelectionOutcome = |prep_mod|::collect_settled_selections_into(
+    let selected_short: |prep_mod|::SettledSelectionOutcome = |ep|::collect_settled_selections_into(
         @scope_provs[..],
         @override_provs[..],
         @default_provs[..],
@@ -204,7 +204,7 @@ public machine test_provider_requests_and_preparation_into_exceed_legacy_caps()
     );
     require_true(selected_short.status == |prep_mod|::SETTLED_SELECTION_CAPACITY_EXCEEDED && selected_short.selected_count == 23u64);
 
-    let demanded_short: |prep_mod|::SettledSelectionOutcome = |prep_mod|::collect_settled_selections_into(
+    let demanded_short: |prep_mod|::SettledSelectionOutcome = |ep|::collect_settled_selections_into(
         @scope_provs[..],
         @override_provs[..],
         @default_provs[..],
