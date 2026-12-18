@@ -27,3 +27,63 @@ public machine pgo_layout_is_exiting_control(
 ) -> bool {
     |pgo_layout|::is_exiting_control(control_kind)
 }
+
+public machine pgo_layout_invert_control_alternatives(
+    architecture: u8,
+    original: |branch_flip|::EncodedControlAlternatives,
+    flipped_predicate: u8
+) -> |branch_flip|::OptControlAlternatives {
+    |branch_flip|::invert_control_alternatives(architecture, original, flipped_predicate)
+}
+
+public machine pgo_layout_sort_control_overrides(
+    overrides: @mutable [|branch_flip|::ControlOverrideEntry],
+    override_count: u64
+)
+    requires override_count <= overrides.length
+{
+    |branch_flip|::sort_control_overrides(overrides, override_count)
+}
+
+public machine pgo_layout_resolved_controls_get_sorted(
+    sorted_base_entries: @[|branch_flip|::ControlOverrideEntry],
+    base_count: u64,
+    sorted_overrides: @[|branch_flip|::ControlOverrideEntry],
+    override_count: u64,
+    instruction_id: u32
+) -> |branch_flip|::OptControlAlternatives
+    requires base_count <= sorted_base_entries.length && override_count <= sorted_overrides.length
+{
+    |branch_flip|::resolved_controls_get_sorted(sorted_base_entries, base_count, sorted_overrides, override_count, instruction_id)
+}
+
+public machine pgo_layout_extend_backedge_overrides(
+    overrides: @mutable [|branch_flip|::ControlOverrideEntry],
+    override_count: u64,
+    backedges: @[|branch_flip|::ControlOverrideEntry],
+    backedge_count: u64
+) -> |branch_flip|::OptOverrideCount
+    requires override_count <= overrides.length && backedge_count <= backedges.length
+{
+    |branch_flip|::extend_backedge_overrides(overrides, override_count, backedges, backedge_count)
+}
+
+public machine pgo_layout_record_fallthrough_guard_sorted(
+    guards: @mutable [u32],
+    guard_count: u64,
+    instruction_id: u32
+) -> |branch_flip|::OptOverrideCount
+    requires guard_count <= guards.length
+{
+    |branch_flip|::record_fallthrough_guard_sorted(guards, guard_count, instruction_id)
+}
+
+public machine pgo_layout_is_fallthrough_guard_sorted(
+    guards: @[u32],
+    guard_count: u64,
+    instruction_id: u32
+) -> bool
+    requires guard_count <= guards.length
+{
+    |branch_flip|::is_fallthrough_guard_sorted(guards, guard_count, instruction_id)
+}
