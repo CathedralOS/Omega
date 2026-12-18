@@ -59,6 +59,32 @@ public machine tte_handle_key_cmp(
     |po|::handle_key_cmp(a, b)
 }
 
+public machine tte_find_package_projection_slice(
+    rows: @[|po|::OpenedPackageField],
+    count: u64,
+    expression: |po|::HandleKey
+) -> |po|::ProjectionLookup
+    requires count <= rows.length
+    ensures result.position <= count
+{
+    |po|::find_package_projection_slice(rows, count, expression)
+}
+
+public machine tte_retain_package_projection_slice(
+    rows: @mutable [|po|::OpenedPackageField],
+    count: @mutable u64,
+    row: |po|::OpenedPackageField
+) -> u8 {
+    |po|::retain_package_projection_slice(rows, count, row)
+}
+
+public machine tte_compact_package_projections_slice(
+    rows: @mutable [|po|::OpenedPackageField],
+    count: @mutable u64
+) -> u8 {
+    |po|::compact_package_projections_slice(rows, count)
+}
+
 // 6. proofs/refinement_ceilings.omg
 public machine tte_rc_set_insert(
     set: @mutable |rc|::SortedIdentitySet,
