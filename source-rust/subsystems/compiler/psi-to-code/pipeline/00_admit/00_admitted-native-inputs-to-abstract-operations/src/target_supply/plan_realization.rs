@@ -1,6 +1,6 @@
-//! Build target provider plans from checked Psi contracts and provider choices.
-//!
-//! Never reopens source files or treats retained candidates as live calls.
+// Support module for `target_supply` that builds target `ProviderPlan`s and
+// direct boundary leaves from `ClosedLogicalProviders` and frozen execution
+// inputs without reopening source files or treating retained code as roots.
 
 use std::sync::Arc;
 
@@ -17,23 +17,23 @@ use crate::provider_rows::DirectBoundaryInput;
 /// Deliberately has no `Default` so incomplete inputs cannot appear empty.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TargetSupplyExecutionInputs {
-    pub components: Option<PublishedComponentSuppliers>,
-    pub calling_applications: Vec<calling_conventions::BoundaryCallingApplication>,
-    pub external_bindings: Vec<calling_conventions::ExternalBindingRow>,
-    pub evaluated_native_bindings: Vec<build_providers::plans::EvaluatedNativeBinding>,
-    pub evaluated_binding_identities: terminal_psi::TerminalIdentityTable,
+    pub components: Option<PublishedComponentSuppliers>, // Verified supplier components for `CompositionMode::Independent` providers.
+    pub calling_applications: Vec<calling_conventions::BoundaryCallingApplication>, // Evaluated calling-convention applications to attach to schemas.
+    pub external_bindings: Vec<calling_conventions::ExternalBindingRow>, // Resolved foreign bindings keyed by requirement identity.
+    pub evaluated_native_bindings: Vec<build_providers::plans::EvaluatedNativeBinding>, // Normalized Build locator receipts for this target.
+    pub evaluated_binding_identities: terminal_psi::TerminalIdentityTable, // Identity table owning coordinates in `evaluated_native_bindings`.
     pub terminal_authority_permissions:
-        Vec<build_providers::acceptance::ServiceTerminalAuthorityPermission>,
-    pub terminal_authority_permission_identities: terminal_psi::TerminalIdentityTable,
+        Vec<build_providers::acceptance::ServiceTerminalAuthorityPermission>, // Admitted terminal-authority permissions for packages and primitives.
+    pub terminal_authority_permission_identities: terminal_psi::TerminalIdentityTable, // Identity table owning coordinates in `terminal_authority_permissions`.
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PublishedComponentSuppliers {
-    pub receiver: Arc<terminal_codec::CanonicalTerminalArtifact>,
+    pub receiver: Arc<terminal_codec::CanonicalTerminalArtifact>, // Receiving publication whose independent imports are admitted.
     pub suppliers: Vec<(
         semantic_vocabulary::PackageKeyIdentity,
         Arc<component_description::VerifiedComponent>,
-    )>,
+    )>, // Sorted by `PackageKeyIdentity` for binary search in `supplier()`.
 }
 
 impl PublishedComponentSuppliers {
@@ -96,9 +96,9 @@ fn text(
 }
 
 struct CallingApplicationIndex<'a> {
-    applications: &'a [calling_conventions::BoundaryCallingApplication],
-    by_requirement: Vec<(&'a str, usize)>,
-    verified: Vec<std::cell::Cell<bool>>,
+    applications: &'a [calling_conventions::BoundaryCallingApplication], // Caller-supplied applications indexed by `by_requirement`.
+    by_requirement: Vec<(&'a str, usize)>, // Sorted `(requirement_identity, index)` pairs for partition-point lookup.
+    verified: Vec<std::cell::Cell<bool>>, // Memoizes commitment recomputation so shared applications hash once.
 }
 
 impl<'a> CallingApplicationIndex<'a> {
@@ -596,6 +596,8 @@ fn direct_leaves(
         let signature =
             direct_boundary_bindings::DirectBoundaryLeaf::declared_calling_abi(module, id)?;
         let signature_requirement = text(module, signature.requirement_identity)?;
+        // Strip lowering's `#<digits>` disambiguator so we can match back to
+        // the unique declared method in the service surface.
         let declared_requirement = signature_requirement
             .rsplit_once('#')
             .filter(|(_, suffix)| {

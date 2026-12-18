@@ -1,3 +1,6 @@
+// Checks that a numeric boundary's completion, termination, membership, and
+// scalar or classification signature match its selected schema and catalog entry.
+
 use target_vocabulary::NearestIeeeFloatArithmeticRealization;
 pub fn boundary_contract_matches_selected_schema(
     module: &terminal_psi::TerminalModule,
@@ -97,6 +100,9 @@ pub fn float_arithmetic_signature(
     {
         return Err("does not match its Terminal boundary signature".to_owned());
     }
+    // Qualified scalar results carry extra domain facts, so we re-verify that
+    // the boundary lives in `module` and its own compiler-owned numeric meaning
+    // agrees with the selected realization.
     let result_matches = if result.qualifications.is_empty() {
         true
     } else {

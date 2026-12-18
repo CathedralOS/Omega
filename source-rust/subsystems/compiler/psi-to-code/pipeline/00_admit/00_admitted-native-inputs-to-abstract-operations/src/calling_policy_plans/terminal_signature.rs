@@ -1,10 +1,4 @@
-// We project canonical declaration storage (`CanonicalCallingSignature`) into a
-// target's policy input (`CallingPolicySignature`) without creating
-// source-shaped placeholders or requiring a checked program. Native-only
-// callback arguments and private storage demands join the same exact published
-// declaration as ordinary semantic formals, and compact requirement report
-// coordinates are checked for collision against exact nominal identities before
-// publishing the materialization context.
+// Support module for `calling_policy_plans`: materializes `CanonicalCallingSignature` from a `ClosedTerminalModule` declaration and target profile, assembling boundary shapes, inline/direct callback obligations, and opaque representation uses.
 
 use super::CallingPolicySignature;
 use super::callback_layouts::{CallbackStorageRoot, TerminalCallbackLayouts};
@@ -30,7 +24,7 @@ pub struct CanonicalCallingSignature {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CanonicalOpaqueUse {
-    pub shape_root: u16,
+    pub shape_root: u16, // Index into `policy.geometry.shapes` locating this opaque occurrence.
     pub application: application_identity::opaque_representations::SelectedOpaqueApplication,
 }
 

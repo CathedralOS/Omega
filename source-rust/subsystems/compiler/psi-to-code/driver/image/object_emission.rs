@@ -1,6 +1,8 @@
-// Close physical callback/handler plans and installation requirements before
-// encoding the root or any private body. Optimized physical references decide
-// membership; merely available callbacks do not become emission roots.
+// Support module for `driver::image`: closes physical callback/handler plans
+// and installation requirements before encoding the root and private bodies,
+// then publishes the composed single-entry or cohort fragment object. Optimized
+// physical references decide membership; merely available callbacks never become
+// emission roots.
 
 use super::callback_thunks::{PreparedCallbackBodies, prepare_installed_callbacks};
 use super::selected_physical_pipeline_failed;
@@ -33,7 +35,7 @@ pub(crate) struct EmittedCohortRealizationObject {
 /// receives its input only after every body in the current stage succeeds.
 struct BodyRoster<Root, Private> {
     root: Root,
-    private: Vec<Private>,
+    private: Vec<Private>, // Declaration-ordered; parallel workers preserve this order on collect.
 }
 
 impl<Root, Private: Send> BodyRoster<Root, Private> {
@@ -295,6 +297,9 @@ pub(crate) fn emit_realization_object(
     let physical_originals = native_artifact::NativePhysicalOriginals::new(private_originals)
         .map_err(|reason| realization_error("private physical originals", reason))?;
     let body_object_count = (1 + private_functions.len()) as u64;
+    // Keep composition inputs when an audit requested originals, replay is
+    // attached, or any body carries a native code layout pool that final image
+    // assembly still needs to resolve.
     let retain_composition_source = objects.root.originals.is_some()
         || objects
             .root

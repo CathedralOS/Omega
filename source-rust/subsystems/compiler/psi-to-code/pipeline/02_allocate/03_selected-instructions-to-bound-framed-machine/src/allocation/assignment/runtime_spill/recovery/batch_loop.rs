@@ -1,4 +1,6 @@
-//! Multi-function batch recovery driver coordinating parallel single-function recovery and sequential fallback.
+// Support submodule for `runtime_spill::recovery`: coordinates multi-function
+// parallel single-function recovery, pre-legality `NoCandidateViews` recovery,
+// and the sequential single-function fallback loop.
 
 use super::*;
 
@@ -369,6 +371,8 @@ fn recover_over_unsealed(
             Result<SingleFunctionRecovered, RuntimeSpillAllocationError>,
         )> = if worker_budget::current_workers() > 1 && failing.len() >= 2 {
             use worker_budget::prelude::*;
+            // Schedule largest virtual-register counts first (LPT) so heavy functions
+            // start immediately and do not form a long tail on the worker pool.
             failing.sort_unstable_by(|a, b| {
                 let a_len = range_functions[a.0].virtual_registers.len();
                 let b_len = range_functions[b.0].virtual_registers.len();
@@ -503,6 +507,8 @@ fn recover_over_unsealed(
         Err(error) => return Err(RuntimeSpillAllocationError::Homes(error)),
     };
     let initial_rewrite = rewrite;
+    // `take_pressure` yields failures in discovery order with the primary failure
+    // first; reversing and popping puts the remaining backlog in LIFO discovery order.
     let mut initial_pending_pressure = home_reuse.take_pressure();
     initial_pending_pressure.reverse();
     initial_pending_pressure.pop();
@@ -689,6 +695,9 @@ fn recover_over_unsealed(
                         }
                     }
                 }
+                // If shared-slot spilling exhausts candidates without relieving
+                // `NoCompatibleHome`, restart from the initial rewrite with `PerUse`
+                // spilling so each reload gets its own short live range.
                 if allow_shared
                     && performed_spill
                     && matches!(

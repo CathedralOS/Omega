@@ -1,4 +1,8 @@
 //! Verify the terminal closure of each separately produced package under the receiving target.
+// Support module for `driver::inputs`: iteratively verifies independent
+// component supplier packages in post-order, sharing diamonds and rejecting
+// cyclic supplier graphs before native lowering starts.
+
 use component_description::{
     AcceptedComponentAssumptions, ComponentVerificationRequest, VerifiedComponent,
 };
@@ -19,6 +23,8 @@ pub struct ComponentSourcePublication {
     pub semantic_bindings: Arc<[build_providers::acceptance::AcceptedSemanticBinding]>,
 }
 
+// Kept sorted by `PackageKeyIdentity` so `supplier` can resolve packages via
+// binary search without a hash map.
 pub(crate) type VerifiedSuppliers = Vec<(PackageKeyIdentity, Supplier)>;
 
 pub(crate) fn supplier(

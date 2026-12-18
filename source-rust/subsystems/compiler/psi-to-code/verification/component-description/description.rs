@@ -1,5 +1,20 @@
-//! Read the component's published description and independently reconstruct its
-//! entries, exports, authority and obligations from the embedded Psi artifact.
+// We decode a component's published `OMGCMPD\0` carrier (`wire_format.rs`),
+// independently reconstruct its entries, exports, outgoing authority, custody
+// constraints, and service bounds directly from the embedded canonical Psi
+// artifact (`inventory.rs`), authenticate any retained v8 provider-plan
+// preimages (`retained_plan.rs`), and cross-check every published roster
+// against those derived facts (`verification.rs`). On success we return a
+// `VerifiedComponent` whose closure digest commits to both the exact
+// description bytes and the caller's verification profile.
+//
+// We intentionally stop at structural and cryptographic fidelity against the
+// embedded Psi artifact: decoding a retained provider plan authenticates its
+// commitment and schema without minting a `ProviderPlan` or granting
+// execution authority, and consumer assumption acceptance is owned by the
+// caller (`Exact` for standalone verification, or `PendingConsumerAcceptance`
+// when root Product admission compares the component's assumption rows
+// against its lock).
+
 #![forbid(unsafe_code)]
 
 pub mod inventory;

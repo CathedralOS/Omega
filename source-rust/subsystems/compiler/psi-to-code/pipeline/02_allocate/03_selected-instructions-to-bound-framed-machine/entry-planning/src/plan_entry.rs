@@ -1,3 +1,21 @@
+// Crate anchor for Stage 09 (`entry-planning`): drives function-body preparation,
+// entry/adapter recipe planning, installed-handler measurement, and final
+// installation binding before Stage 11 encoding.
+//
+// Callers interact exclusively through the sealed `plan(request)` function so
+// every Stage 09 artifact carries the private `PhysicalRecipeOrigin` marker (and,
+// once bound, `bound_framed_machine::issuer::BINDER`). A typical lifecycle runs:
+// `FunctionBodyPlanning` on each Stage 07 `FramedNativeBody`, then entry/adapter
+// planning (`HostedProgramEntryPlanning`, `PhysicalEntryPlanning`,
+// `CallableEntryTransportPlanning`, `PrivateFunctionEntryPlanning`,
+// `ForeignAdapterPlanning`), then `InstalledHandlerMeasurement` for retained
+// interrupt handlers, and finally `FunctionBodyBinding` and `*EntryBinding` to
+// hand sealed artifacts to Stage 11.
+//
+// Internal planning submodules and Stage 07 frame types stay private behind this
+// facade; the `compile_fail` doc-tests below enforce that callers cannot bypass
+// `FramedNativeBody`, forge `PhysicalRecipeOrigin`, or submit unsealed requests.
+//
 //! Stage 09 entry planning and installation binding: plan function frames,
 //! imports, hosted/physical/callable/foreign entries, measure retained
 //! installed interrupt handlers, and close installation bindings for Stage 11.

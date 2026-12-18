@@ -1,4 +1,5 @@
-//! Encode and read the canonical OMGCMPD component carrier.
+// Support module for component-description: encodes and decodes the canonical
+// `OMGCMPD\0` binary carrier while enforcing size, roster, and ordering bounds.
 use crate::records::*;
 use semantic_vocabulary::ServiceId;
 const DESCRIPTION_MAGIC: &[u8; 8] = b"OMGCMPD\0";
@@ -107,6 +108,9 @@ pub fn encode_component_description_checked(
     Ok(encoded)
 }
 
+// @Volatile: the field order, tag bytes, and canonical ascending checks in
+// `encode_component_description` and `decode_component_description_with_artifact`
+// define the `OMGCMPD\0` schema v4 wire format and must stay symmetric.
 pub fn encode_component_description(description: &ComponentDescription) -> Vec<u8> {
     let mut out = Vec::with_capacity(description.artifact_bytes.len().saturating_add(256));
     out.extend_from_slice(DESCRIPTION_MAGIC);

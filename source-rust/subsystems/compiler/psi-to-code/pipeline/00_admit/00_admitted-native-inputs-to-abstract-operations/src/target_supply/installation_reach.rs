@@ -1,3 +1,6 @@
+// Support module for `target_supply` that resolves authored installation-reach
+// service bounds against the selected provider bodies' call-graph closures.
+
 use diagnostics::Diagnostic;
 use semantic_vocabulary::BoundaryMachineId;
 use terminal_psi::TerminalModule;
@@ -5,8 +8,8 @@ use terminal_psi::TerminalModule;
 /// One completed Build binding for the reached boundary it supplies.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NormalizedNativeSupply {
-    pub boundary: BoundaryMachineId,
-    pub binding: build_providers::plans::EvaluatedNativeBinding,
+    pub boundary: BoundaryMachineId, // Reached boundary machine supplied by this Build binding.
+    pub binding: build_providers::plans::EvaluatedNativeBinding, // Normalized locator and retained evaluation receipt.
 }
 
 /// Use the selected body's own closure to resolve each authored installation bound.
@@ -43,6 +46,8 @@ pub(super) fn resolve_installation_reach(
             .boundary_machine(id)
             .ok_or_else(|| fail(format!("installation reach lost exact boundary {id:?}")))
     };
+    // Try direct 1-based indexing first since service IDs are normally dense
+    // ordinals; fall back to binary search when the table is sparse.
     let service_name = |id: semantic_vocabulary::ServiceId| {
         let services = &module.interfaces.services;
         let service_index = (id.get() as usize)

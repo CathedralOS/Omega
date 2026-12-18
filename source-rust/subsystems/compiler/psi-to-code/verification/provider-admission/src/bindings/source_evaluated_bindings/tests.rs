@@ -1,3 +1,6 @@
+// Unit tests verifying that authored same-stack reserves override the 256 KiB
+// default and that duplicate selected import plans reject.
+
 use super::{SAME_STACK_BYTES, SourceEvaluatedImportSettlement, prepare_source_evaluated_bindings};
 use crate::NativeBoundaryRealization;
 use build_providers::plans::{

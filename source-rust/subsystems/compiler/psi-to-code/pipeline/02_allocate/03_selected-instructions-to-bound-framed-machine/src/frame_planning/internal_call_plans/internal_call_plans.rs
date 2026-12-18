@@ -1,4 +1,27 @@
-//! Prepare internal-call publication facts while physical source is still owned.
+// We capture internal-call publication facts (`PhysicalInternalCallPlans`) while
+// physical instructions, frame geometry, and emission semantics are still owned.
+//
+// `capture` walks every function in the post-allocation program and:
+//   1. Records incoming structural parameter descriptors and indirect homes (for
+//      non-hardware-entry functions, skipping inline-owned register/stack values).
+//   2. Splits each function's call contracts into `unpublished_calls` and the
+//      published calls admitted by `published_call`.
+//   3. For each published call, resolves every structural argument's concrete
+//      `StructuralSourceLocation` (incoming placement, established primitive local,
+//      established byte/element view, or structural block parameter), gathers copy
+//      extent/transfer instructions for owned value copies (building a lazy sorted
+//      access index when a function has multiple calls and >16 memory accesses),
+//      and attaches the verified scalar call result when present.
+
+// Scope boundary: we publish direct-machine internal call records only. Inlined
+// calls, indirect callable targets, borrowed-scalar-reference arguments, cleanup
+// call sites, and calls with structural results stay in `unpublished_calls` rather
+// than entering the published call list.
+
+// Provenance: machine-keyed lookups live in `source.rs`, view/local/result checks
+// live in `established_views.rs`, `primitive_locals/`, and `scalar_result.rs`,
+// and incoming-location unit tests live in `incoming_tests.rs`.
+
 use InternalCallPlanError as Error;
 use calling_conventions::{IndirectPointerLocation, ValueLocation, ValuePlacement};
 use machine_code::internal_call_plans::*;
@@ -16,8 +39,8 @@ struct PlanningSource<'a> {
     program: &'a post_allocation_machine::PostAllocationMachineProgram,
     frames: &'a machine_code::TargetFrameLayoutPlan,
     semantic: &'a target_vocabulary::publication::EmissionProgramFacts,
-    frames_strictly_sorted: bool,
-    semantic_strictly_sorted: bool,
+    frames_strictly_sorted: bool, // Enables direct-index + binary-search lookup in `source::frame`.
+    semantic_strictly_sorted: bool, // Enables direct-index + binary-search lookup in `source::function_facts`.
 }
 
 pub fn capture(

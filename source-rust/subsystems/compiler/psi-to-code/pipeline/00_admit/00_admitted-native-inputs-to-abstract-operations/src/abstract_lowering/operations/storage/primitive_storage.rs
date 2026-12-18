@@ -1,3 +1,5 @@
+// Support module for `abstract_lowering::operations::storage`: resolves primitive structural places and lowers `EstablishPrimitiveLocal` and `PrimitiveScalarRead`.
+
 use abstract_operations::{AbstractOperation, AbstractResult};
 use semantic_vocabulary::{PlaceId, ScalarType, StructuralPlaceKind, StructuralTypeId};
 use terminal_psi::{
@@ -9,6 +11,7 @@ use crate::abstract_lowering::operations::LoweringError;
 
 use super::unique_row;
 
+// Fast-path indexed lookup via the place table, falling back to a scan of machine parameters when no matching place entry exists.
 pub(crate) fn parameter(
     machine: &TerminalMachine,
     place: PlaceId,
@@ -146,6 +149,7 @@ pub(crate) fn lower(
                     values.get(&index).copied()
                 })
                 .ok_or_else(invalid)?;
+            // A checked package projection can expose a different scalar view than the raw backing storage; validate the result against the projected type while preserving `storage_scalar` for downstream loads.
             let expected = match packages.projected_field(machine.id, operation.id) {
                 Some(field) => packages
                     .field_type(machine.id, operation.id, field)

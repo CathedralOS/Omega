@@ -1,3 +1,6 @@
+// Unit tests verifying that parameterized integer-width comparison and float
+// conversion intrinsics classify only valid numeric signatures.
+
 use super::*;
 use native_intrinsics::{
     CompilerNumericType as Numeric, CompilerPrimitiveIntegerComparisonOperation as Comparison,

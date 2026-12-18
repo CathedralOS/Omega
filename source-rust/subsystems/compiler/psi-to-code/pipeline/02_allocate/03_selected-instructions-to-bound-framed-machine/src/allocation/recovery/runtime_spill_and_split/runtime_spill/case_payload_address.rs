@@ -1,3 +1,5 @@
+// Verifies that a case-dispatch payload load addresses the exact variant field offset of a local slot or borrowed pointer.
+
 use register_environment::ValidatedTargetRegisterEnvironment;
 use selected_instructions::{SelectedFunction, SelectedInstructionKind};
 use semantic_vocabulary::EdgeId;
@@ -81,6 +83,9 @@ pub(crate) fn case_payload_address_corresponds(
     };
     let mut pointer = pointer_operand.virtual_register;
     let mut offset = displacement;
+    // Walk backwards through `AddressOffset` chains to the root `FrameAddress`
+    // or `Borrowed` pointer, summing displacements to confirm the load hits
+    // `field_byte_offset` with no unrelated redefinitions in between.
     loop {
         let definition = last_definition_before(instructions, position, pointer);
         if let SelectedCaseDispatchSource::Borrowed { pointer: root, .. } = source

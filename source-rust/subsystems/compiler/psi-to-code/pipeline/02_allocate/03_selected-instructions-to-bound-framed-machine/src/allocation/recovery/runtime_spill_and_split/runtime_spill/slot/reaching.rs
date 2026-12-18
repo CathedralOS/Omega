@@ -1,10 +1,12 @@
+// Computes reaching spill-definition bitsets at every block entry for `slot::assign` window partitioning.
+
 use std::collections::VecDeque;
 
 pub(crate) const NO_LAST_DEFINITION: u32 = u32::MAX;
 
 pub(crate) struct DefinitionEntries {
-    words: usize,
-    entries: Vec<u64>,
+    words: usize,      // `u64` words per block (`count.div_ceil(64)`).
+    entries: Vec<u64>, // Flat `[block * words .. (block + 1) * words]` reaching-definition bitsets.
 }
 impl DefinitionEntries {
     #[cfg(test)]
@@ -51,6 +53,8 @@ impl DefinitionEntries {
                 pending.push_back(block as u32);
             }
         }
+        // Fast path for <= 64 definitions: keep each block's bitset in a single
+        // scalar `u64` with no scratch slice or inner word loop.
         if words == 1 {
             while let Some(block_u32) = pending.pop_front() {
                 let block = block_u32 as usize;

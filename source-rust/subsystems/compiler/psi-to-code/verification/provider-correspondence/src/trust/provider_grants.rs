@@ -1,4 +1,4 @@
-//! Match authored provider applications to the exact plan selected for the target.
+// Matches authored root grants against the target's selected provider plans and native bindings.
 use build_providers::plans::ProviderPlan;
 use build_providers::selections::SelectedProviderPlanFacts;
 use diagnostics::Diagnostic;
@@ -59,6 +59,7 @@ fn check_requirement(
     {
         return Err("the selected binding has another target or package owner");
     }
+    // All-zero contract means no checked contract was bound at Build time.
     if checked.source.contract == [0; 32]
         || !receipt.build_origin().is_some_and(|origin| {
             input.identities.text(origin.requirement_identity) == Some(callable)
@@ -100,6 +101,8 @@ pub fn selected_provider_grants<'grant, 'native>(
     } else {
         Vec::new()
     };
+    // Only build sorted lookup indices when we have multiple grants and >8 candidates;
+    // for a single grant or tiny slice, a direct linear scan avoids allocating and sorting.
     let binding_index = (boundary_requirement_count > 1 && bindings.len() > 8).then(|| {
         let mut index = bindings
             .iter()
@@ -167,6 +170,8 @@ pub fn selected_provider_grants<'grant, 'native>(
                 ));
             }
         };
+        // Try `(declaration, application)` first; fall back to `(application, application)`
+        // only when no primary match exists so self-named applications still resolve.
         let primary_key = (declaration.as_str(), application.as_deref().unwrap_or(""));
         let fallback_key = application.as_deref().map(|app| (app, app));
         let (match_count, matched_plan) = if let Some(rows) = selected_rows.as_deref() {
@@ -215,6 +220,7 @@ pub fn selected_provider_grants<'grant, 'native>(
                 (0, None)
             }
         };
+        // A Build row that explicitly selects other targets names no plan on this host.
         if match_count == 0
             && !authored.selected_targets.is_empty()
             && !authored

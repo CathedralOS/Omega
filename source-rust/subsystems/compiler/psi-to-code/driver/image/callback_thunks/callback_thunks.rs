@@ -1,13 +1,30 @@
-// Close the retained target references before allocating any callback. Installed
-// handlers supply their physical stack and fault summaries before allocation of
-// the installer. Binding checks these measurements across the full program.
+// Mechanism (Notes Last Updated: 2026-12-18)
+//
+// We close the retained target callback roster and plan private bodies in two
+// phases split around the root's own physical frame planning:
+//   1. `PreparedCallbackBodies::from_roster` walks every surviving installation
+//      in the root and in each reachable private body, records its admitted
+//      entry recipe (timer acknowledgement frame or fatal-context gate offsets)
+//      in `PreparedEntryPlans`, and builds a CSR handler-dependency graph
+//      (`handler_order`). It then plans every handler in `before_root` (the
+//      transitive dependencies of the root's numeric stack guards) so the root
+//      can read their physical stack and fault summaries before allocation.
+//   2. Once the root has planned its frame, `finish_physical` plans the
+//      remaining `after_root` private bodies and returns the full roster in
+//      producer occurrence order.
+//   3. `retained_handler_measurements` measures only placements referenced by a
+//      surviving stack guard (cached once per `PlannedPrivateBody` via
+//      `OnceLock`) so binding can check them across the whole program.
+//
+// `PreparedEntryPlans` also verifies that reentry never changes the parent
+// installation, artifact, or callback association for a placement.
 
-/*
-`PreparedEntryPlans` carries the executing installation's admitted entry recipe
-(timer acknowledgement frame or fatal-context gate offsets) into each private
-handler body and verifies that reentry never changes the parent installation,
-artifact, or callback association.
-*/
+// Scope Boundary
+//
+// We own physical planning, installed-handler measurement, and entry-transport
+// binding for private callbacks within one program image. Transitive discovery
+// of reachable callbacks lives in `plan_callables`, and final object assembly
+// lives in `object_emission`.
 
 mod handler_order;
 
@@ -22,11 +39,11 @@ use runtime_abi::static_interrupts::{InstalledInterruptEntryPlan, InstalledInter
 use std::sync::Arc;
 
 pub(crate) struct PreparedCallbackBodies<'a> {
-    selected: Vec<Option<PrivateEntryContract<'a>>>,
-    target_bodies: Vec<Option<CallableTargetProduct>>,
-    order: Vec<usize>,
-    bodies: Vec<Option<PlannedPrivateBody>>,
-    after_root: Vec<usize>,
+    selected: Vec<Option<PrivateEntryContract<'a>>>, // Indexed by `placement_index`.
+    target_bodies: Vec<Option<CallableTargetProduct>>, // Taken once when each placement is planned.
+    order: Vec<usize>, // Producer occurrence order of placement indices for final output.
+    bodies: Vec<Option<PlannedPrivateBody>>, // Filled in `before_root` then `after_root` order.
+    after_root: Vec<usize>, // Placements deferred until after the root's frame is planned.
     installed_plans: PreparedEntryPlans,
 }
 
@@ -35,7 +52,7 @@ pub(crate) struct PlannedPrivateBody {
     pub callable: super::callable_objects::CallablePhysicalProduct,
     pub entry: entry_planning::PlannedPrivateEntry,
     measurement:
-        std::sync::OnceLock<Result<entry_planning::MeasuredInstalledHandler, Vec<Diagnostic>>>,
+        std::sync::OnceLock<Result<entry_planning::MeasuredInstalledHandler, Vec<Diagnostic>>>, // Computed lazily on first guard/arrival query and reused during binding.
 }
 
 pub(super) type EncodedPrivateBody = PrivateBody<
@@ -654,6 +671,9 @@ fn find_unique_by_key<T, K: Copy + Ord>(
     }
 }
 
+// Adaptive lookup over small or pre-sorted slices: avoids allocating a sort
+// buffer for single-query or <=4-element rosters while guaranteeing O(log n)
+// lookups when many entries are queried against an unsorted slice.
 enum IndexedKeySlice<'a, K, T> {
     Linear(&'a [T]),
     DirectSorted(&'a [T]),

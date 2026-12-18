@@ -1,3 +1,5 @@
+// Work-budget arithmetic and in-place CFG mutation (`apply_fixed_view_copy`) for `fixed_view_copy`.
+
 use optimization_core::OptimizationWorkUsage;
 
 use crate::allocation::FixedViewCopyError;
@@ -20,6 +22,11 @@ pub(crate) fn add(left: u64, right: u64) -> Result<u64, FixedViewCopyError> {
         .ok_or(FixedViewCopyError::WorkOverflow)
 }
 
+// Rewrite every destination operand to `copy.result_virtual_register`, insert
+// the new `CopyI64` instruction before `copy.before_instruction` (or at the
+// end of `block.instructions` when targeting the terminator), register the
+// fresh virtual register, and shift boundary settlement indices at or after
+// `insertion_index` by `+1`.
 pub(crate) fn apply_fixed_view_copy(
     function_index: usize,
     function: &mut selected_instructions::SelectedFunction,
@@ -139,6 +146,8 @@ pub(crate) fn apply_fixed_view_copy(
         });
     let insertion_index =
         u32::try_from(insertion_index).map_err(|_| FixedViewCopyError::WorkOverflow)?;
+    // Inserting one instruction at `insertion_index` shifts all subsequent
+    // instructions in this block right by one, so keep settlement indices aligned.
     for settlement in &mut contracts.boundary_settlements {
         if settlement.block == block.id && settlement.instruction_index >= insertion_index {
             settlement.instruction_index = settlement

@@ -1,4 +1,5 @@
-//! Select a callable entry's transport from its final physical ABI and CPU effects.
+// Support module for `entry-planning` that combines a framed body's physical
+// ABI and measured CPU footprint to select identity transport or a planned entry bridge.
 use calling_conventions::BoundaryEntryPlan;
 use function_identity::MachineFunctionIdentity;
 use physical_recipes::callable_entry::{
@@ -151,6 +152,9 @@ fn plan_entry_transport(
                     "a privileged installed body cannot become an ordinary callable entry",
                 ));
             }
+            // Skip emitting a bridge stub when inbound and internal ABIs already
+            // match, but still verify the body's complete effects against an
+            // empty bridge footprint.
             if identity_transport(&request) {
                 let effects = request
                     .checked_complete_effects(&calling_conventions::StateEffectsEvidence::empty())

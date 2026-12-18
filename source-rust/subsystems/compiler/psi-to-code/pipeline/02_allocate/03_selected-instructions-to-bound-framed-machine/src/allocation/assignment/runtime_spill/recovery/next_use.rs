@@ -1,4 +1,5 @@
-//! Loop-local MIN distance for values competing at a failed definition.
+// Support submodule for `runtime_spill::recovery`: computes loop-local Belady/MIN
+// next-use distances `(exits, steps)` from a failed register's deepest loop definition.
 use std::cell::RefCell;
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
@@ -12,12 +13,12 @@ const BINARY_SEARCH_THRESHOLD: usize = 16;
 
 #[derive(Default)]
 struct DistanceScratch {
-    generation: u32,
-    entries: Vec<(u32, (u32, u64))>,
-    queue: BinaryHeap<Reverse<(u32, u64, usize, SelectedBlockId, LiveRangePoint)>>,
-    transfers_indexed: bool,
-    transfers_by_argument: Vec<(VirtualRegisterId, SelectedBlockId, SelectedBlockId)>,
-    sorted_connectors: Vec<(SelectedBlockId, SelectedBlockId)>,
+    generation: u32, // Monotonic stamp so `reset()` avoids O(block_count) clears between queries on the same `PressureSite`.
+    entries: Vec<(u32, (u32, u64))>, // Per-block `(generation, (exits, steps))` best known Dijkstra distance.
+    queue: BinaryHeap<Reverse<(u32, u64, usize, SelectedBlockId, LiveRangePoint)>>, // Min-heap ordered by `(exits, steps)`.
+    transfers_indexed: bool, // Lazily builds `transfers_by_argument` on the first query that reaches a block end.
+    transfers_by_argument: Vec<(VirtualRegisterId, SelectedBlockId, SelectedBlockId)>, // Sorted by `(argument, source)` for `partition_point` lookup.
+    sorted_connectors: Vec<(SelectedBlockId, SelectedBlockId)>, // Scratch buffer used when a range's `edge_connectors` exceed `BINARY_SEARCH_THRESHOLD` and are unsorted.
 }
 
 impl DistanceScratch {
@@ -161,11 +162,11 @@ impl<'a> ConnectorLookup<'a> {
 }
 
 pub(super) struct PressureSite<'a> {
-    ranges: &'a FunctionLiveRanges,
-    topology: &'a super::candidates::LoopTopology,
-    block: BlockPointDomain,
-    point: LiveRangePoint,
-    scratch: RefCell<DistanceScratch>,
+    ranges: &'a FunctionLiveRanges, // Function live ranges being queried.
+    topology: &'a super::candidates::LoopTopology, // Loop depths and sorted exit edges for lexicographic exit weighting.
+    block: BlockPointDomain, // Block containing the failed register's deepest loop definition.
+    point: LiveRangePoint,   // Live-range point of that deepest loop definition.
+    scratch: RefCell<DistanceScratch>, // Reusable generation-stamped Dijkstra state across candidate queries.
 }
 
 fn find_block_domain(

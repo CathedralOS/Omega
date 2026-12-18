@@ -1,6 +1,16 @@
-//! Assign scalar homes using the target's physical register bank. Values that
-//! survive calls need a preserved register for their entire range or a spill
-//! slot. The frame planner assigns byte offsets to those slots.
+// We assign scalar register or spill-slot homes using the target's physical
+// register model (`assign_scalar_homes` / `assign_scalar_homes_for_class`).
+// Values whose live range crosses a call are restricted to callee-saved views;
+// all other values may use any allocatable view in the class. We run the home
+// solver in a loop, spilling every register reported under pressure (or with an
+// empty candidate set) and re-solving on the remaining dense IDs. Afterwards,
+// `assign_spill_slots` greedily colors spilled values into reusable word slots
+// by walking the sorted interference edges backwards.
+
+// We require a single calling convention in the physical register model and
+// leave byte-offset assignment for spill slots to the frame planner.
+
+// Unit tests covering Alpha and RISC-V scalar allocation live in `scalar/tests.rs`.
 
 use std::sync::Arc;
 

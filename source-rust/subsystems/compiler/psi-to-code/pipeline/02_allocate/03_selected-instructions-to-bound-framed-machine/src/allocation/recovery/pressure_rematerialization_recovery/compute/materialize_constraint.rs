@@ -1,3 +1,5 @@
+// Selects and validates the target's `MaterializeI64` constraint row for pressure rematerialization.
+
 use register_model::{
     PreparedRegisterConstraintCatalog, RegisterInstructionConstraint, RegisterOperandAccess,
     TargetRegisterEnvironmentConstraintKeys,
@@ -17,6 +19,9 @@ pub(crate) fn select<'a>(
     let [result] = row.operands.as_slice() else {
         return Err(PressureRematerializationError::MaterializeConstraintMismatch);
     };
+    // A rematerialized immediate must be a pure single-`Def` instruction with no
+    // fixed view, tie, early clobber, or implicit unit effects so inserting it
+    // before a future use cannot clobber live physical units.
     if result.operand != 0
         || result.access != RegisterOperandAccess::Def
         || result.fixed_view.is_some()

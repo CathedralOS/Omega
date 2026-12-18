@@ -1,4 +1,4 @@
-//! Shared-reload eligibility, unit-write crossing extension, and span-close computation.
+// Computes per-block shared-reload eligibility, unit-write crossing extensions, and span-close instruction indices.
 
 use super::super::{RuntimeSpillSpanPolicy, surviving_home_exists};
 use super::SparseBlockLists;
@@ -9,9 +9,9 @@ use register_model::RegisterUnitId;
 use selected_instructions::SelectedFunction;
 
 pub(super) struct ReloadSpanPlan {
-    pub shared_reload: Vec<bool>,
-    pub span_closes: SparseBlockLists<usize>,
-    pub crossed_unit_write: bool,
+    pub shared_reload: Vec<bool>, // Indexed by block; true when unpinned uses can share a reload until a span close.
+    pub span_closes: SparseBlockLists<usize>, // Instruction indices that terminate an open shared reload span.
+    pub crossed_unit_write: bool, // True when `UnitWriteCrossing` extended at least one span across a class-unit write.
 }
 
 pub(super) fn plan_reload_spans(
@@ -45,6 +45,9 @@ pub(super) fn plan_reload_spans(
     let mut base_excluded_mask = 0u128;
     let mut can_use_unit_mask = false;
     if any_flexible {
+        // When every physical register unit ID fits in 0..128 (all x86-64 and
+        // AArch64 targets), track excluded and class units in a single `u128`
+        // bitmask instead of sorting and binary-searching unit `Vec`s.
         let model = environment.physical().model();
         can_use_unit_mask = model.views.iter().all(|v| {
             v.units

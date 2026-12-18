@@ -1,3 +1,6 @@
+// Locates the floating-point control save/restore instructions and 8-byte
+// `Boundary` stack slot around a foreign call, emitting span obligations.
+
 use machine_code::FunctionTargetFrameLayout;
 use machine_code::foreign_call_plans::{
     ForeignFloatingControlPlan, InstructionSpanObligation, InstructionSpanSequence,

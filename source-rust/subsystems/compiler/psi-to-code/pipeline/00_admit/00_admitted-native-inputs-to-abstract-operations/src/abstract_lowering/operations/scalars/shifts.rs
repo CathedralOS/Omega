@@ -1,3 +1,5 @@
+// Support module in `operations::scalars` that lowers wrapping and exact left/right integer shifts into `AbstractOperation::IntegerShift`.
+
 use crate::abstract_lowering::operations::ValueTypeTable;
 
 use abstract_operations::{AbstractOperation, IntegerShiftDirection, IntegerShiftPolicy};

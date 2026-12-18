@@ -1,3 +1,5 @@
+// Support module in `operations::scalars` that lowers integer widening, exact integer casts, and scalar representation views into `AbstractOperation`.
+
 use crate::abstract_lowering::operations::ValueTypeTable;
 
 use abstract_operations::AbstractOperation;

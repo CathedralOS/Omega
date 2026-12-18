@@ -1,5 +1,6 @@
-//! The driver finishes selection and folding, then hands the resulting plans,
-//! entry nomination and review evidence to a checked compilation.
+// Support module holding `SelectedExecution` and `SelectedProviderResult`,
+// which carry settled target providers, optional package review, entry
+// nomination, and deferred folded-entry closure.
 
 use crate::target_supply::{RealizedTargetSupply, SelectedProviderRealization};
 use diagnostics::Diagnostic;
@@ -8,19 +9,19 @@ use std::sync::Arc;
 /// The driver owns the remaining target-dependent fold while building a program.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SelectedExecution {
-    result: SelectedProviderResult,
-    folded_reach: Option<Result<crate::folded_entry::FoldedEntryReach, String>>,
+    result: SelectedProviderResult, // Settled provider realization, review, and entry nomination.
+    folded_reach: Option<Result<crate::folded_entry::FoldedEntryReach, String>>, // Pending scalar-evaluation reach; cleared once `bind_folded_entry` folds it.
 }
 
 /// Selected plans, realized rows, and entry nomination for this publication.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SelectedProviderResult {
-    original: terminal_psi::TerminalPsiIdentity,
-    target_profile: Option<target::TargetProfile>,
-    folded: Option<Arc<crate::folded_entry::FoldedTargetProgram>>,
-    realization: Arc<SelectedProviderRealization>,
-    package_review: Option<Arc<crate::package_review::PackageTargetReview>>,
-    entry: Result<crate::program_entry::PublishedEntryNomination, Vec<Diagnostic>>,
+    original: terminal_psi::TerminalPsiIdentity, // Portable artifact identity before any target folding.
+    target_profile: Option<target::TargetProfile>, // Selected deployment profile (`None` for unscoped planning).
+    folded: Option<Arc<crate::folded_entry::FoldedTargetProgram>>, // Target-folded artifact once `bind_folded_entry` closes scalar dependencies.
+    realization: Arc<SelectedProviderRealization>, // Realized provider plans, bindings, and permissions for this target.
+    package_review: Option<Arc<crate::package_review::PackageTargetReview>>, // Independent package review inventory, if requested.
+    entry: Result<crate::program_entry::PublishedEntryNomination, Vec<Diagnostic>>, // Nominated program entry or its refusal diagnostics.
 }
 
 impl std::ops::Deref for SelectedExecution {
@@ -115,6 +116,7 @@ impl SelectedExecution {
         )? {
             self.result.realization = Arc::new(realization);
             self.result.folded = Some(Arc::new(folded));
+            // Clear the pending reach so the folded artifact cannot be folded a second time.
             self.folded_reach = None;
         }
         Ok(())

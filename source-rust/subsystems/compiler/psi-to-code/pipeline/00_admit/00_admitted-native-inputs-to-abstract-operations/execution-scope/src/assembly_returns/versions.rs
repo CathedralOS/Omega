@@ -1,6 +1,10 @@
 //! Bind register observations on a linear assembly CFG to the SSA operations
 //! that establish them. Physical selection must preserve each observed version
 //! at its own edge, even when it is overwritten before the final return.
+// Support module for `assembly_returns`: walks a contiguous linear block chain
+// from entry to `ScalarReturn`, binding each edge's register view to its
+// originating integer-immediate SSA definition or forwarded block parameter.
+
 use operation_operands::values::{AssemblyRegisterMaterialization, AssemblyRegisterVersion};
 use semantic_vocabulary::{EdgeId, ValueId};
 use terminal_psi::{

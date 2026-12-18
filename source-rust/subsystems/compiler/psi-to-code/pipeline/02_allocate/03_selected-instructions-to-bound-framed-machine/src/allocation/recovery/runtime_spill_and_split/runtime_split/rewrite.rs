@@ -1,3 +1,6 @@
+// Applies an admitted post-definition split by inserting the copy right after
+// the definition, rebinding all dominated uses, and shifting settlements.
+
 use optimization_core::OptimizationWorkBudget;
 use register_environment::ValidatedTargetRegisterEnvironment;
 use selected_instructions::{SelectedValueTransport, VirtualRegisterId};
@@ -41,6 +44,9 @@ pub fn split_selected_runtime_value(
                 let span = blocks.block_register_instruction_span(block_index, register);
                 let block = &mut blocks[block_index];
                 if let Some((start_idx, end_idx)) = span {
+                    // In the defining block, start strictly after the definition
+                    // so the defining instruction keeps writing the original
+                    // fixed-view register while every later read sees `fresh`.
                     let first_idx = if block_index == admitted.block_index {
                         start_idx.max(admitted.definition_index + 1)
                     } else {

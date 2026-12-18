@@ -1,12 +1,29 @@
-//! Admit the providers reached by the selected entry against the authorized
-//! terminal artifact and the receiving authority policy.
+// Admit every provider, compiler builtin, native binding, callback, static
+// interrupt, and task activation reached by the selected entry against the
+// canonical Terminal Psi artifact and the receiving authority policy.
+//
+// The crate is split into five module groups:
+// - `admission`, `admission_source`, and `model`: top-level admission entry
+//   point (`admit_native_providers`) and shared request/result carriers.
+// - `authority`: terminal authority policy, package permission policies,
+//   reachability review, and isolated execution grants.
+// - `bindings`: compiler builtins, native binding settlements, source-evaluated
+//   bindings, and external import settlements.
+// - `entries`: callback entries, fixed activations, installed interrupt
+//   helpers, static interrupts, and task activations.
+// - `installation`: access lifecycles, synchronous adapter call graphs, and
+//   provider installation admission and validation.
+//
+// Each admission pass produces sealed evidence carriers (such as
+// `AdmittedNativeProviders`, `AdmittedBoundarySettlement`, and
+// `AdmittedInstalledInterruptCohort`) that downstream `psi-to-code` lowering
+// consumes without re-checking source or policy rules.
 
-//! Module layout:
-//! - `admission`, `admission_source`, and `model`: top-level provider admission entry and shared request/result records.
-//! - `authority`: terminal authority policy, package permission policies, reachability review, and isolated execution grants.
-//! - `bindings`: compiler builtins, native binding settlements, source-evaluated bindings, and external import settlements.
-//! - `entries`: callback entries, fixed activations, installed interrupt helpers, static interrupts, and task activations.
-//! - `installation`: access lifecycles, synchronous adapter call graphs, and provider installation admission/replay.
+// Scope boundary: this crate only verifies and admits providers, entries, and
+// boundary settlements against the canonical Terminal Psi artifact and
+// authority policy. It never lowers machine code, fabricates native
+// implementations for unproved declarations, or weakens a refusal to make an
+// entry compile.
 
 #![forbid(unsafe_code)]
 

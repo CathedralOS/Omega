@@ -1,3 +1,6 @@
+// Unit tests for `TerminalAuthorityPermissionPolicy` construction,
+// identity-table resolution, and fast-path vs. fallback custody checks.
+
 use super::*;
 
 #[test]

@@ -1,4 +1,6 @@
-//! Role-tagged identities of physical operations and their canonical encoding.
+// Defines role-tagged `TerminalMechanismIdentity` variants for physical
+// operations and their canonical byte and digest encodings.
+
 use native_intrinsics::{
     CompilerIntrinsicExecutionIdentity, compiler_intrinsic_execution_identity_bytes,
 };
@@ -14,7 +16,7 @@ pub struct NormalizedForeignTerminalMechanismIdentity {
     target: target::TargetProfile,
     locator_identity: target::ForeignLocatorIdentityDigest,
     implementation_contract: build_providers::plans::BoundaryCallingPlanCommitment,
-    argument_contract: NormalizedForeignArgumentContract,
+    argument_contract: NormalizedForeignArgumentContract, // `Checked` when a syscall/POSIX argument proof narrows the foreign call.
 }
 
 impl NormalizedForeignTerminalMechanismIdentity {
@@ -192,6 +194,8 @@ impl From<SyscallTerminalMechanismIdentity> for TerminalMechanismIdentity {
     }
 }
 
+// Stack buffer of 160 bytes fits every normal mechanism encoding without a heap
+// allocation; only unusually long target-profile names spill to `Heap`.
 enum EncodedMechanismBytes {
     Inline { buf: [u8; 160], len: usize },
     Heap(Vec<u8>),

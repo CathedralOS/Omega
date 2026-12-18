@@ -1,8 +1,5 @@
-//! Keep the selected provider plans and their exact native execution inputs.
-//!
-//! Plan construction and native admission remain separate: this owner checks
-//! complete roster correspondence before publication, and receiving admission
-//! rejoins each row to the canonical artifact before execution.
+// Support module for `target_supply` that validates and retains realized
+// provider plans, direct boundary leaves, calling applications, and permissions.
 
 use std::sync::Arc;
 
@@ -36,18 +33,18 @@ pub struct RealizedTargetSupply(SelectedProviderRealization);
 /// rows retain native execution information that is not an effect-plan field.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SelectedProviderRealization {
-    program: terminal_psi::TerminalPsiIdentity,
-    target: Option<String>,
-    plans: Arc<build_providers::selections::SelectedProviderPlanFacts>,
-    realizations: Vec<PlanRealization>,
-    direct_boundary_leaves: Vec<DirectBoundaryLeaf>,
-    calling_applications: Vec<calling_conventions::BoundaryCallingApplication>,
-    external_bindings: Vec<calling_conventions::ExternalBindingRow>,
-    evaluated_native_bindings: Vec<build_providers::plans::EvaluatedNativeBinding>,
-    evaluated_binding_identities: terminal_psi::TerminalIdentityTable,
+    program: terminal_psi::TerminalPsiIdentity, // Identity of the accepted artifact these plans belong to.
+    target: Option<String>, // Canonical target name (`None` for unscoped no-demand realizations).
+    plans: Arc<build_providers::selections::SelectedProviderPlanFacts>, // Sole retained plan roster in canonical `selection_order`.
+    realizations: Vec<PlanRealization>, // Parallel to `plans.plans()`; holds component imports, modes, and intrinsic IDs.
+    direct_boundary_leaves: Vec<DirectBoundaryLeaf>, // Direct compiler-primitive, external, and Build-bound leaves.
+    calling_applications: Vec<calling_conventions::BoundaryCallingApplication>, // Verified calling-convention applications for this target.
+    external_bindings: Vec<calling_conventions::ExternalBindingRow>, // Resolved foreign binding rows keyed by requirement identity.
+    evaluated_native_bindings: Vec<build_providers::plans::EvaluatedNativeBinding>, // Normalized Build locator receipts for this target.
+    evaluated_binding_identities: terminal_psi::TerminalIdentityTable, // Identity table owning producer/requirement coordinates in `evaluated_native_bindings`.
     terminal_authority_permissions:
-        Vec<build_providers::acceptance::ServiceTerminalAuthorityPermission>,
-    terminal_authority_permission_identities: terminal_psi::TerminalIdentityTable,
+        Vec<build_providers::acceptance::ServiceTerminalAuthorityPermission>, // Admitted terminal-authority permissions for primitives and packages.
+    terminal_authority_permission_identities: terminal_psi::TerminalIdentityTable, // Identity table owning requirement coordinates in `terminal_authority_permissions`.
 }
 
 impl std::ops::Deref for RealizedTargetSupply {
@@ -423,6 +420,8 @@ impl SelectedProviderRealization {
                 .filter(|identity| !identity.is_empty())
                 .ok_or("terminal authority permission lost its requirement identity")?;
         }
+        // Sort before splitting into `plans` and `realizations` so the parallel
+        // `realizations` vector stays index-aligned with `SelectedProviderPlanFacts`.
         if !selected_plans.is_sorted_by(|left, right| {
             left.declaration.selection_order(&right.declaration).is_le()
         }) {
@@ -553,6 +552,9 @@ impl RealizedTargetSupply {
 }
 
 impl SelectedProviderRealization {
+    // Folding a constant closure produces a new artifact identity, so any
+    // independent `ComponentImport` admissions must be re-admitted against the
+    // folded artifact view.
     fn rebind_components(
         &self,
         artifact: terminal_codec::TerminalArtifactView<'_>,

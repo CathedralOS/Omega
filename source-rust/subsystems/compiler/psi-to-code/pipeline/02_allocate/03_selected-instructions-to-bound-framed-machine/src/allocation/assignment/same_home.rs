@@ -1,10 +1,14 @@
+// Builds a flat union-find and CSR member table over tied operand pairs and
+// block-edge transfers so registers forced to share a physical home are
+// queried as a single equivalence component.
+
 use selected_instructions::{FunctionLiveRanges, VirtualRegisterId};
 
 pub(crate) struct SameHomeComponents {
-    registers: Vec<VirtualRegisterId>,
-    root_by_id: Vec<u32>,
-    member_offsets: Vec<u32>,
-    member_targets: Vec<VirtualRegisterId>,
+    registers: Vec<VirtualRegisterId>, // Sorted unique registers participating in at least one tie or edge transfer.
+    root_by_id: Vec<u32>, // Indexed by VirtualRegisterId; stores root index into `registers`, or `u32::MAX` for uninvolved singletons.
+    member_offsets: Vec<u32>, // CSR prefix sums indexed by root position in `registers` (`len == registers.len() + 1`).
+    member_targets: Vec<VirtualRegisterId>, // Flat member lists partitioned by `member_offsets`.
 }
 
 impl SameHomeComponents {
@@ -70,6 +74,9 @@ impl SameHomeComponents {
             member_targets[write_pos] = reg;
             member_offsets[root_index] += 1;
         }
+        // The scatter loop advanced each root's offset to the end of its
+        // bucket; shift right by one so `member_offsets[r]..member_offsets[r+1]`
+        // again spans root `r`'s members.
         member_offsets.copy_within(0..register_count, 1);
         member_offsets[0] = 0;
         Self {

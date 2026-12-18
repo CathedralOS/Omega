@@ -1,3 +1,5 @@
+// Constructs the concrete `Reload` and `Store` instruction sequences and fresh virtual registers for a runtime spill.
+
 #![deny(clippy::wildcard_enum_match_arm)]
 
 use selected_instructions::{
@@ -46,10 +48,10 @@ pub(crate) fn fresh(next: &mut u32) -> Result<u32, RuntimeSpillError> {
 }
 
 pub(crate) struct Reload {
-    pub address_register: Option<VirtualRegister>,
-    pub address_scratch: Option<VirtualRegister>,
-    pub carrier_register: Option<VirtualRegister>,
-    pub reload_register: VirtualRegister,
+    pub address_register: Option<VirtualRegister>, // Present for indirect loads (`FrameAddress` + `Load*`).
+    pub address_scratch: Option<VirtualRegister>, // Optional 2nd operand scratch for direct frame loads (e.g. AArch64 large-frame offset).
+    pub carrier_register: Option<VirtualRegister>, // GPR carrier when `bits_conversion` is active.
+    pub reload_register: VirtualRegister,         // Final reloaded register in the victim's class.
     pub address: Option<SelectedInstruction>,
     pub load: SelectedInstruction,
     pub convert: Option<SelectedInstruction>,
@@ -265,8 +267,8 @@ pub(crate) fn reload(
 }
 
 pub(crate) struct Store {
-    pub carrier_register: Option<VirtualRegister>,
-    address_scratch: Option<VirtualRegister>,
+    pub carrier_register: Option<VirtualRegister>, // GPR carrier when `bits_conversion` is active.
+    address_scratch: Option<VirtualRegister>, // Optional 2nd operand scratch for direct frame stores.
     /// A packed store writes through a pointer, so it first takes the
     /// slot's address; a word store names the slot itself.
     address_register: Option<VirtualRegister>,

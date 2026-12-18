@@ -1,3 +1,5 @@
+// Binds a `PressureRematerializationReceipt` from a computed plan and its action counts.
+
 use crate::allocation::{PressureRematerializationPlan, PressureRematerializationReceipt};
 
 pub(crate) fn bind(

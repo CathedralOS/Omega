@@ -1,3 +1,5 @@
+// Integration tests for target-provider candidate rosters, specialization closures, realization-inventory cycles, and `invokes` entry ceilings.
+
 use super::*;
 use build_providers::plans::{
     ProviderBinding, ProviderIdentityTable, ProviderPlan, ProviderPlanRow, ServiceMethod,

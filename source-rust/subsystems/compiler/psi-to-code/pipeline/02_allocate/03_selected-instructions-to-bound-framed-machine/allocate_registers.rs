@@ -1,19 +1,25 @@
-/*
-`stage_register_allocation` finds the catalog entry named by the build's
-allocation-recovery selection. It gets legality under the allocator availability
-that entry requires, or all allocatable environment views without a recovery
-selection. The preceding analysis is reused only when its availability matches;
-otherwise allocation derives legality from the unchanged live ranges. It then
-runs the procedure the entry's rule names (plain assignment when nothing is
-selected), each falling back to runtime spilling under remaining register
-pressure, admits the result, lowers post-allocation machine instructions, and
-plans callee-save storage, stack layout, and entry/exit frame protocols.
-
-The allocation manifest carries the program's `SelectedOptimizationRecord`
-as evidence of the preceding rewrites. Allocation uses the resulting
-instructions, analyses, constraints, recovery selection and work budgets.
-See wiki/spec/build/optimizations.md#phase-and-product-boundaries.
-*/
+// Orchestrates register allocation, post-allocation lowering, and physical
+// frame planning for `selected-instructions-to-bound-framed-machine`.
+//
+// `stage_register_allocation` unpacks a `SelectedBody` (which carries its
+// `SelectedOptimizationRecord` as evidence of preceding rewrites), projects the
+// `AllocationRecovery` phase to look up the selected recovery catalog entry,
+// and prepares allocation legality under the register availability that entry
+// requires (reusing the preceding analysis only when its availability matches,
+// and otherwise re-deriving legality from unchanged live ranges). It then runs
+// the procedure named by the recovery rule — plain runtime-recovery assignment
+// when nothing is selected, fixed-view copies, pressure rematerialization, or
+// no-candidate-views recovery — each falling back to runtime spilling under
+// remaining register pressure. Finally, `RetainedAllocation::admit` and
+// `publish` verify the allocation, lower post-allocation machine instructions,
+// and call `plan_function_frame` -> `frame_instructions` to plan callee-save
+// storage, target frame layout, and entry/exit frame protocols.
+//
+// Scope boundary: this stage consumes already-selected instructions (including
+// identity rewrites) and stops at `FramedNativeBody` / `PhysicalFrameProgram`,
+// physical emission facts (`PhysicalEmissionFactsCapture`), and entry stack
+// projections (`EntryStackProgramPlanning`). It does not select instructions or
+// encode final object bytes; see `wiki/spec/build/optimizations.md#phase-and-product-boundaries`.
 
 //! Internal frame planning and physical projection modules are private:
 //! ```compile_fail,E0603
@@ -158,8 +164,8 @@ pub type PhysicalFrameProgram =
 
 #[derive(Debug)]
 pub struct FramedNativeBody {
-    frame: PhysicalFrameProgram,
-    facts: std::sync::Arc<physical_program::NativeBodyFacts>,
+    frame: PhysicalFrameProgram, // Admitted post-allocation instructions, callee-save storage, layout, and frame protocols.
+    facts: std::sync::Arc<physical_program::NativeBodyFacts>, // Shared semantic/native body facts retained for emission and audit.
 }
 
 impl FramedNativeBody {

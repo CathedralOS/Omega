@@ -1,3 +1,7 @@
+// Verifies that inserted spill stores and reloads do not clobber live physical
+// register units (such as condition flags), optionally deferring spill stores
+// past a live-flag span.
+
 use register_model::RegisterUnitId;
 use selected_instructions::SelectedFunction;
 
@@ -78,6 +82,8 @@ fn preserve_live_units_inner(
     if all_clobbers.is_empty() {
         return Ok(());
     }
+    // Fast path: when all clobber units fit in a 128-bit mask and no block in
+    // the function implicitly touches any of them, skip full unit liveness.
     let clobber_mask = all_clobbers.iter().all(|u| (u.0 as usize) < 128).then(|| {
         all_clobbers
             .iter()
@@ -186,6 +192,10 @@ fn preserve_live_units_inner(
                     .instruction_index_in_block(definition.block_index, def_inst)
             {
                 let func_insts = &function.blocks[definition.block_index].instructions;
+                // Stop scanning as soon as any intervening instruction reads or
+                // redefines the spilled register: deferring past a use would
+                // leave the slot stale, and deferring past a redef would store
+                // the wrong value.
                 for (k, inst) in func_insts.iter().enumerate().skip(def_idx + 1) {
                     if inst
                         .operands

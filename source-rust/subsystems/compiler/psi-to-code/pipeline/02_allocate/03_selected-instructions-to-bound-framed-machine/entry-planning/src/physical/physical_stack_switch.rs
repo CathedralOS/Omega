@@ -1,4 +1,5 @@
-//! Select the stack transfers and state effects for the physical entry.
+// Support submodule for `physical_entry`: plans x86-64 stack-argument copies,
+// outgoing frame size, and conservative register/flag effects for switching onto a private stack.
 use crate::native_entry_bridge::NativeEntryBridgePlan;
 use calling_conventions::{CallPlan, EntryControl, IndirectPointerLocation, ValueLocation};
 use diagnostics::Diagnostic;
@@ -73,6 +74,8 @@ pub fn plan(bridge: NativeEntryBridgePlan) -> Result<StackSwitchPlan, Diagnostic
                 _ => 1,
             };
             let destination = offset + copied;
+            // Source offsets sit 8 bytes above destination offsets to skip the
+            // return address pushed by the caller's x86-64 `call` instruction.
             transfers.push(StackTransfer {
                 source: destination + 8,
                 destination,
@@ -81,6 +84,8 @@ pub fn plan(bridge: NativeEntryBridgePlan) -> Result<StackSwitchPlan, Diagnostic
             copied += width;
         }
     }
+    // Round up to `alignment` and ensure the frame plus 8-byte return bias stays
+    // within signed 32-bit x86-64 stack-displacement range.
     let outgoing_frame_bytes = frame_end
         .checked_add(alignment - 1)
         .map(|bytes| bytes & !(alignment - 1))

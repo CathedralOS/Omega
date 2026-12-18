@@ -1,5 +1,25 @@
-//! Admit the selected compiler builtins reached by this native body.
-//! The receiver supplies target features and authority for each exact boundary.
+// Selected compiler-builtin admission for native bodies.
+//
+// `reached_builtins` filters a request's `SelectedCompilerBuiltin` proposals to
+// the boundaries actually present in the lowered plan, checking that every
+// proposal belongs to the same Psi artifact and selected provider plan set.
+// `settle_compiler_builtins` then resolves each proposal through the sealed
+// `catalog::SettledCompilerBuiltin` mapping, verifies target compatibility
+// (Wasm vs non-Wasm, x86 AVX+FMA3 feature admission), rejoins the boundary's
+// schema contract and completion kind, classifies the mechanism under the
+// receiver's `TerminalAuthorityPolicy`, and emits `AdmittedBoundarySettlement`
+// plus `AdmittedTerminalMechanism` rows.
+//
+// For placed scalar/aggregate accesses (`AccessorScalarAccess`), we also verify
+// that the selected schema matches the Terminal signature and that every
+// entry-relative call site originates from captured RAM or a checked resident
+// formation (`require_access_backing_origins`) with a complete container
+// (`validate_accessor_container_completeness`).
+
+// Scope boundary: private access lifecycles, fixed activations, and static
+// interrupt operations cannot be settled through ordinary provider proposals —
+// `ResolvedBuiltin::for_provider` and `settle_compiler_builtins` both refuse
+// them so they can only enter through their dedicated sealed admission owners.
 
 mod catalog;
 
@@ -473,8 +493,8 @@ pub(crate) fn settle_compiler_builtins<'request>(
 
 struct ResolvedBuiltin<'a> {
     provider: &'a SelectedCompilerBuiltin,
-    mechanism: native_intrinsics::CompilerIntrinsicExecutionIdentity,
-    settled: SettledCompilerBuiltin,
+    mechanism: native_intrinsics::CompilerIntrinsicExecutionIdentity, // Canonical authority-policy key for this builtin.
+    settled: SettledCompilerBuiltin, // Sealed catalog entry; guarantees no private lifecycle or non-catalog intrinsic slipped in.
 }
 
 impl<'a> ResolvedBuiltin<'a> {

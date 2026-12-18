@@ -1,5 +1,5 @@
-// A service permission binds the package's checked schema and requirement.
-// The receiver classifies the selected native operation separately.
+// Support module mapping reviewed filesystem, time, and Darwin clock service
+// cohorts to permission rows and libSystem mechanism classifications.
 
 #[cfg(test)]
 mod tests;
@@ -186,6 +186,9 @@ pub(super) fn darwin_libsystem_locator(
     Some(locator.identity_digest())
 }
 
+// Cache the four (macOS arch x Darwin clock symbol) normalized locators once
+// so per-boundary classification avoids re-allocating and re-hashing the same
+// libSystem dylib descriptors.
 fn cached_darwin_clock_locator(
     target: target::TargetProfile,
     symbol: ReviewedDarwinClockSymbol,

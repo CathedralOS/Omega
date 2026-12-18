@@ -1,17 +1,5 @@
-// Guarded interrupt installation scope preparation and CPU configuration lease
-// enforcement.
-//
-// A scope owns one activation: its native implementation must finish every
-// refusal check before publishing CPU state, then retain the six exclusive and
-// shared loans (`table`, `GDT`, `TSS`, and `context`) through the selected
-// nonreturning `work` call.
-//
-// Borrowed table and TSS storage cannot by itself prevent a separate
-// instruction from replacing a CPU register, so `ConfigurationLease` inspects
-// the complete selected execution closure of `work` and every handler entry to
-// reject instructions that replace GDTR, TR, segment descriptors, or system/MSR
-// registers, and to require interrupt-gate handlers to keep maskable arrivals
-// disabled.
+// Support module admitting guarded x86 static-interrupt installation scopes,
+// hardware gate anchors, pre-publication masking, and CPU configuration leases.
 
 use crate::{AdmissionSource, ProviderAdmissionRequest};
 use crate::{
@@ -751,8 +739,12 @@ fn context_anchor(
     })
 }
 
+// Tracks which bodies and boundaries have already been verified against the
+// scope's CPU configuration lease (GDTR, TR, segment descriptors, and MSR/system
+// writes) and masked-interrupt requirement across `work`, `validator`, and all
+// installed handlers.
 struct ConfigurationLease {
-    machine_control: ServiceId,
+    machine_control: ServiceId, // Scope's owning machine-control service; opaque boundaries reaching it reject.
     bodies: IdSet<MachineId>,
     boundaries: IdSet<BoundaryMachineId>,
     masked_bodies: IdSet<MachineId>,
@@ -1297,6 +1289,9 @@ fn interrupt_authority_requires_a_complete_core_identity() {
     }
 }
 
+// Writing CR3 is permitted within a configuration lease (address-space switches
+// do not replace GDTR/TR/segment descriptors); all other system-register writes
+// and GDT/TR/segment/MSR writes can invalidate the pinned interrupt tables.
 fn changes_configuration(operation: RegisterOperation) -> bool {
     matches!(
         operation,

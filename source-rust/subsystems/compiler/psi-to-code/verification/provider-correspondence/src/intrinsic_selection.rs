@@ -1,4 +1,6 @@
-//! Match demanded published boundaries to the selected plan rows and the exact declaring provider.
+// Matches demanded published boundaries to unique selected compiler-intrinsic
+// plan rows and their checked Terminal declarations.
+
 use crate::CompilerIntrinsicPlanProvenance;
 use build_providers::plans::ServiceSchema;
 use diagnostics::Diagnostic;
@@ -81,6 +83,8 @@ pub fn visit_selected_intrinsics<'a>(
         });
     }
 
+    // Collapse duplicate boundary names to `None` so ambiguity fails closed
+    // identically to the linear scan fallback.
     let boundary_index = (demanded_boundaries.len() > 1 && boundaries.len() > 8).then(|| {
         let mut raw: Vec<(&str, &terminal_psi::BoundaryMachineDeclaration)> = boundaries
             .iter()

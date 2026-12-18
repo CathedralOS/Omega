@@ -1,6 +1,8 @@
 //! Screen the immutable input before native lowering. A lowered call still
 //! needs provider admission. This check cannot authorize a binding or attest
 //! to the generated instructions.
+// Support module for `driver`: rejects unreviewed Psi rows across every body
+// before component binding or target lowering begins.
 
 use diagnostics::{Diagnostic, NativeRefusalKind};
 use provider_admission::ExecutionEngine;

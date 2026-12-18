@@ -1,4 +1,34 @@
-//! Assign callee-save slots and stack coordinates before encoding.
+// We assign concrete stack-frame geometry, callee-save coordinates, return-address
+// custody, and stack-probe plans for every function after register allocation and
+// before frame-protocol or body encoding.
+//
+// `stage_target_frame_layout` drives three steps:
+//   1. `prepare_frame_demands` collects per-function call presence, link-register
+//      writes, local overlay groups, and stable-address loans from the
+//      post-allocation machine plan.
+//   2. `derive_frame_layout` verifies root and function-roster identity across
+//      the machine plan, callee-saved requirements, and abstract callee-save
+//      storage, then runs `function_layout` per function (in parallel when the
+//      worker budget allows).
+//   3. Inside `function_layout`, we validate outgoing ABI slots (plus the 32-byte
+//      Microsoft x64 shadow area on calling functions), place locals/spills with
+//      padding reuse and overlay sharing via `place_storage`, align the total
+//      frame to the ABI stack residue (or keep leaf spill-only System V frames
+//      inside the 128-byte red zone), top-align x86-64 callee-save slots above
+//      locals, verify non-overlay local disjointness, and compute the OS stack-
+//      commit probe cadence.
+//   4. On default builds we seal the derived layout directly; only `audit` builds
+//      replay the derivation through `frame_admission::frame_layout`.
+
+// Scope boundary: this module owns stack coordinates and unwind metadata only.
+// Choosing prologue/epilogue machine instructions and recording their state
+// effects belongs to `frame_protocol`; emitting bytes belongs to `native-encoding`.
+
+// Provenance: word-sized scalar and RISC-V LP64D frame planners live alongside
+// this module in `scalar.rs`, shared low-to-high area packing lives in
+// `storage.rs`, callee-save slot derivation lives in `callee_save_storage.rs`,
+// and contract tests live in `tests.rs`.
+
 use frame_admission::frame_layout::*;
 use optimization_core::OptimizationWorkBudget;
 use post_allocation_machine::PostAllocationMachinePlan;
@@ -313,6 +343,9 @@ fn function_layout(
                     .convention
                     .red_zone_bytes,
             );
+            // System V AMD64 lets a leaf function with no callee-saves and only
+            // compiler spill slots reside in the 128-byte red zone below `rsp`,
+            // avoiding any prologue stack adjustment or stack probes.
             let red_zone_resident = if unwind.abi == FrameAbiPreservationConvention::SystemVAMD64
                 && !contains_call
                 && callee_save_slots.is_empty()
@@ -452,6 +485,9 @@ fn place_local_slots(
     let mut padding = LocalFramePadding::default();
     let mut local_storage_slots: Vec<machine_code::LocalStorageFrameSlot> =
         Vec::with_capacity(local_storage.len());
+    // Two-pass local placement: first assign offsets to non-overlay owners
+    // (reusing alignment gaps recorded in `padding`), then copy each owner's
+    // offset to its overlaid members since an owner may appear later in the roster.
     for (index, slot) in local_storage.iter().enumerate() {
         if slot.byte_size == 0
             || !slot.alignment.is_power_of_two()
@@ -547,6 +583,10 @@ fn align_up_frame(value: u64, alignment: u64) -> Result<u64, TargetFrameLayoutEr
         .ok_or(TargetFrameLayoutError::GeometryOverflow)
 }
 
+// Round `value` up to the smallest extent congruent to `residue (mod alignment)`.
+// On x86-64, `call` pushes an 8-byte return address so entry `rsp` is 8 (mod 16);
+// subtracting a frame size congruent to 8 (mod 16) restores 16-byte alignment
+// before outgoing calls.
 fn align_to_residue(
     value: u64,
     alignment: u64,

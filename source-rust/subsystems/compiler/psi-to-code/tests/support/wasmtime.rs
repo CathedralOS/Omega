@@ -1,4 +1,5 @@
-//! Cross-platform `wasmtime` discovery for `native-compiler` Wasm integration tests.
+// We provide cross-platform `wasmtime` binary discovery for `native-compiler`
+// WebAssembly integration tests.
 
 use std::path::PathBuf;
 

@@ -1,4 +1,5 @@
-//! Plan both compiler-owned Windows exports and their register effects.
+// Support submodule under `hosted`: plans the two compiler-owned x86-64 Windows
+// internet helper exports (`make_address` and `local_address`) and computes their register effects.
 use calling_conventions::{MachineRegister as R, StateEffectsEvidence};
 use post_allocation_machine::adapters::{AdapterOperation, Scalar32Operation};
 use target::Architecture;
@@ -45,6 +46,9 @@ impl AuxiliaryProgram {
 
 pub fn plan_windows_internet_provider() -> WindowsInternetProgram {
     use Scalar32Operation as S;
+    // `make_address` (inet_makeaddr): pack host-order net (rcx) and lna (rdx) according
+    // to classful IPv4 network bounds (< 0x80 => Class A, < 0x1_0000 => Class B,
+    // < 0x100_0000 => Class C), then byte-swap into network order.
     let mut make = AuxiliaryProgram(Vec::new());
     for (label, limit, mask, shift) in [
         (0, 0x80, 0x00ff_ffff, 24),
@@ -89,6 +93,8 @@ pub fn plan_windows_internet_provider() -> WindowsInternetProgram {
     });
     make.returns();
 
+    // `local_address` (inet_lnaof): byte-swap network-order address (rcx) to host order
+    // and mask out the Class A (0xxx), Class B (10xx), or Class C (11xx) network prefix.
     let mut host = AuxiliaryProgram(Vec::new());
     host.scalar(S::Move {
         destination: R::X86Rax,

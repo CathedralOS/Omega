@@ -1,5 +1,6 @@
-//! Compose the checked call frames for this activation and retain unresolved
-//! sites in the projection that checks the proposed fixed stack.
+// Composes checked task call frames into a worst-case stack usage (WCSU) demand
+// and projects it for validation against the proposed fixed or split stack plan.
+
 use super::{TaskPlanDiagnostic, validate_alignment};
 use terminal_psi::TerminalTaskUnresolvedCallKind;
 use wire::fnv1a::Fnv1a;
@@ -15,13 +16,13 @@ pub(super) struct UnresolvedCallSite {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct TaskStackFrameSummary {
-    pub(super) frame: u64,
+    pub(super) frame: u64, // Nonzero frame identity.
     pub(super) may_suspend: bool,
-    pub(super) local_bytes: u64,
-    pub(super) alignment: u64,
-    pub(super) validation: u64,
-    pub(super) calls: Vec<u64>,
-    pub(super) unresolved_calls: Vec<UnresolvedCallSite>,
+    pub(super) local_bytes: u64, // Must be nonzero; includes at least the control header.
+    pub(super) alignment: u64,   // Nonzero power of two.
+    pub(super) validation: u64,  // FNV-1a fingerprint over frame geometry and call edges.
+    pub(super) calls: Vec<u64>, // Sorted and deduplicated once wrapped in `ValidatedTaskStackFrameSummary`.
+    pub(super) unresolved_calls: Vec<UnresolvedCallSite>, // Sorted and deduplicated once validated; every site must belong to `frame`.
 }
 
 /// Retained and execution backing demand derived for one activation under its
@@ -352,6 +353,8 @@ fn compose_retained_frame(
     Ok(result)
 }
 
+// DFS reachability and cycle check: both non-lowered recursion and unreachable
+// frames fail closed because WCSU composition requires a rooted DAG.
 fn collect_reachable(
     frame_idx: usize,
     frames: &[(u64, ValidatedTaskStackFrameSummary)],
@@ -406,6 +409,7 @@ fn compose_frame(
     Ok(result)
 }
 
+// Bitmask rounding relies on `alignment` already being validated as a nonzero power of two.
 fn align_up(value: u64, alignment: u64) -> Result<u64, TaskPlanDiagnostic> {
     value
         .checked_add(alignment - 1)

@@ -1,4 +1,16 @@
-//! Read an installed handler's selected control graph and symbolic operands.
+// We provide read-only analysis over a selected or post-allocation function
+// for installed-handler verification: O(1) Euler-tour dominance queries
+// (`control.rs`), memoized SSA symbolic word expressions (`expressions.rs`),
+// per-slot spill reaching-definition flow (`spill_values.rs`), and 1:1
+// physical-to-selected instruction correlation for CPU origins
+// (`cpu_origins.rs`), fault origins (`fault_origins.rs`), and privileged trap
+// verification (`verify_privileged_termination`).
+//
+// We intentionally fail closed on any non-canonical block arena, duplicate
+// instruction ID, multi-definition virtual register, or unaligned physical
+// instruction roster rather than trying to recover; every pass here verifies
+// already-selected IR.
+
 pub mod control;
 #[cfg(test)]
 mod control_tests;

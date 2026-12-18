@@ -1,3 +1,5 @@
+// Support submodule for `baseline`: constructs `StagedOptimizedRegisterHomeCustodyReceipt`
+// from upstream legality custody and home-assignment counts.
 use crate::allocation::RegisterHomeReceipt;
 
 use selected_instruction_analyses::StagedOptimizedAllocationLegalityCustodyReceipt;

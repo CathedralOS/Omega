@@ -1,3 +1,5 @@
+// Support module in `machine::operation` that lowers hardware/system effect operations (ports, descriptor tables, registers, FX state) and write-only primitive stores into `AbstractOperation`.
+
 use crate::abstract_lowering::operations::ValueTypeTable;
 
 use abstract_operations::{AbstractOperation, AbstractResult};
@@ -129,6 +131,9 @@ pub(super) fn lower(
                 .map_or(terminal_psi::StructuralAccess::Owned, |parameter| {
                     parameter.access
                 });
+            // Write-only primitive stores must pass three fail-closed checks:
+            // write-only projection accessibility, custody preservation against
+            // any active entry/content claims, and exact leaf scalar type match.
             if !terminal_semantics::reference_source_projection_accessible(
                 structural_types.iter(),
                 destination.structural_type(),

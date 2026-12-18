@@ -1,5 +1,6 @@
-//! Certify a shortage from the incoming ranges independently
-//! of placement. Never reuse the certificate to admit a rewritten program.
+// Support submodule for `runtime_spill::recovery`: certifies interference-clique
+// register shortages independently of placement and scores alternative recovery
+// routes (never reusing a certificate to admit a rewritten program).
 use super::*;
 use crate::allocation::RegisterHomeError;
 use crate::allocation::home_assignment::compute::ipra;
@@ -9,7 +10,7 @@ use selected_instructions::{FunctionLiveRanges, SelectedFunction};
 use std::cmp::Reverse;
 
 pub(super) const MAX_STEPS: usize = 8;
-const MAX_PEERS: usize = 64;
+const MAX_PEERS: usize = 64; // Matches the 64-bit `u64` adjacency bitmask width used by `clique` and `cover_shortages`.
 const MAX_REGISTERS: usize = 2048;
 const MAX_EDGES: usize = 32768;
 
@@ -55,12 +56,12 @@ type Trial = (
 
 struct Certificate {
     #[cfg(feature = "allocation-research")]
-    members: Vec<Register>,
+    members: Vec<Register>, // Clique members witnessing a shortage strictly larger than `capacity`.
     #[cfg(feature = "allocation-research")]
-    capacity: usize,
-    obstruction: Vec<Register>,
-    rematerialize: Vec<Register>,
-    simultaneous: Vec<Register>,
+    capacity: usize, // Palette size (number of distinct candidate views shared by `members`).
+    obstruction: Vec<Register>, // `deficit` eligible clique members ordered by seed/degree priority.
+    rematerialize: Vec<Register>, // Same deficit budget, prioritizing cheap-to-rematerialize frame values first.
+    simultaneous: Vec<Register>, // Joint hitting set covering multiple overlapping short cliques, if enabled.
 }
 
 fn failed(error: &RegisterHomeError) -> Option<Register> {

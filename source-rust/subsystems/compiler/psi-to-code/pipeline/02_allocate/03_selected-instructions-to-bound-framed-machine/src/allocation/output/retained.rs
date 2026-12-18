@@ -1,3 +1,5 @@
+// Owns the admitted allocation (`RetainedAllocation`), driving invariant admission, callee-saved preservation capture, and direct publication to `FramedNativeBody`.
+
 use std::sync::Arc;
 
 use super::{AllocationAdmissionError, AllocationOutput, AllocationResult, StagedAllocation};
@@ -7,8 +9,8 @@ use optimization_core::Optimization;
 pub struct RetainedAllocation {
     body: std::sync::Arc<physical_program::NativeBodyFacts>,
     current: Arc<super::current::CurrentAllocation>,
-    requirements: crate::allocation::ValidatedAllocatedCalleeSavedRequirements,
-    recovery: Box<[Optimization]>,
+    requirements: crate::allocation::ValidatedAllocatedCalleeSavedRequirements, // Derived once at admission after all recovery rewrites have settled.
+    recovery: Box<[Optimization]>, // The catalog recovery rule(s) executed; empty for plain baseline assignment.
 }
 
 impl RetainedAllocation {
@@ -83,6 +85,8 @@ impl RetainedAllocation {
         body: std::sync::Arc<physical_program::NativeBodyFacts>,
     ) -> Result<Self, AllocationAdmissionError> {
         let current = staged.project();
+        // Verify invariants before computing preservation or capturing effects
+        // so invalid register homes are rejected before any downstream work.
         crate::allocation::verify_post_allocation_invariants(
             current.selected_plan(),
             current.ranges().plan(),

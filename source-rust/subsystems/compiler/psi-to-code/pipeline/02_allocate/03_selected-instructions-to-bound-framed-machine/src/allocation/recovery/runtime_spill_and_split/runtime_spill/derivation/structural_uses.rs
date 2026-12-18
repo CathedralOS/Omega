@@ -1,4 +1,4 @@
-//! Structural edge-transfer chunk-load matching for spilled address carriers.
+// Resolves structural edge-transfer chunk loads and snapshot copies reading a spilled address carrier.
 
 use super::super::{RuntimeSpillError, StructuralArgumentUse, next_chunk, slot, snapshot_copy};
 use super::SparseBlockLists;
@@ -169,6 +169,10 @@ pub(super) fn resolve_structural_uses(
             if offset != pending.byte_size {
                 return Err(RuntimeSpillError::UnsupportedUse);
             }
+            // A structural edge binding needs one address register at the
+            // terminator; if a span close occurs at or after the first chunk
+            // load (or multiple loads cannot share one unpinned reload), force
+            // a dedicated end-of-block reload for the edge binding.
             let first = *positions.iter().min().unwrap();
             pending.dedicated_reload = span_closes
                 .block_slice(pending.block)

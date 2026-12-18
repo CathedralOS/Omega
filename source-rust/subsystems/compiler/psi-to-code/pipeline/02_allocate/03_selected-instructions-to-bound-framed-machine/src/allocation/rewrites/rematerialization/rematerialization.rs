@@ -1,3 +1,19 @@
+// We stage active-resident pressure rematerialization in two phases:
+// 1. `stage_optimized_active_resident_rematerialization_pressure` selects
+//    victims, classifies recovery eligibility, rematerializes immediate u64
+//    definitions before their future flexible uses, and re-runs liveness, live
+//    ranges, and allocation legality to verify zero remaining entry transitions.
+// 2. `complete_optimized_active_resident_rematerialization` attaches the
+//    subsequent `AssignedRegisterHomes` and projects the post-allocation
+//    optimization manifest with a sealed custody receipt.
+
+// This stage is intentionally limited to the single-block immediate-u64 policy
+// triple (`SingleBlockFarthestEndThenHighestVregV1`,
+// `SelectedVictimImmediateU64EligibilityV1`,
+// `SelectedActiveResidentImmediateU64BeforeFirstOfMultipleFutureFlexibleUsesV1`).
+// Programs outside that pressure shape return `NothingToApply` rather than an
+// error so the caller can continue with ordinary allocation.
+
 pub(crate) mod compute;
 pub(crate) mod custody;
 
@@ -27,14 +43,14 @@ pub(crate) use compute::{
 
 #[derive(Debug)]
 pub(crate) struct StagedOptimizedActiveResidentRematerialization {
-    source: StagedOptimizedAllocationLegality,
-    rematerialization: ValidatedPressureRematerialization,
-    liveness: ValidatedLiveness,
-    ranges: ValidatedLiveRanges,
-    legality: ValidatedAllocationLegality,
-    homes: AssignedRegisterHomes,
-    manifest: ValidatedPostAllocationOptimizationManifest,
-    custody: StagedOptimizedActiveResidentRematerializationCustodyReceipt,
+    source: StagedOptimizedAllocationLegality, // Original pre-rematerialization legality stage.
+    rematerialization: ValidatedPressureRematerialization, // Rewritten selected plan with rematerialized immediates.
+    liveness: ValidatedLiveness, // Recomputed liveness over `rematerialization`.
+    ranges: ValidatedLiveRanges, // Recomputed live ranges over `rematerialization`.
+    legality: ValidatedAllocationLegality, // Recomputed legality (guaranteed zero entry transitions).
+    homes: AssignedRegisterHomes, // Register homes assigned over the rematerialized ranges.
+    manifest: ValidatedPostAllocationOptimizationManifest, // Post-allocation manifest recording `PressureRematerialization`.
+    custody: StagedOptimizedActiveResidentRematerializationCustodyReceipt, // Sealed custody receipt covering both phases.
 }
 
 impl StagedOptimizedActiveResidentRematerialization {

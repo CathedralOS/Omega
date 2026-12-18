@@ -1,4 +1,6 @@
-//! Admit compiler-owned float declarations at the same target table used for native lowering.
+// Admits compiler-owned `NumericPrimitive` float boundaries directly against
+// the target's canonical float realization table, including x86 AVX/FMA3 checks.
+
 use crate::AdmittedTerminalIntrinsics;
 use diagnostics::Diagnostic;
 use semantic_vocabulary::{BoundaryMachineId, IeeeFloatFormat};

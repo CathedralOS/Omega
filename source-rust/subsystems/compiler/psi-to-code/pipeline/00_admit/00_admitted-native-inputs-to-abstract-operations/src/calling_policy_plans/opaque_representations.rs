@@ -1,5 +1,7 @@
 //! Carried physical movement paths for canonical opaque applications.
 
+// Support module for `calling_policy_plans`: data types recording where an opaque representation occurrence travels across a boundary (parameter vs result, nested path, and validated physical placement).
+
 pub use calling_conventions::BoundaryOpaqueRepresentationMovementRole;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -1,16 +1,21 @@
-// Native access lifecycle and empty-run release settlement.
+// Native access lifecycle, run-custody, and placed scalar accessor settlement.
 //
-// A profile's shape and bytes are not its provenance. The unchanged payload
-// query identifies its producer; installation then supplies the exact selected
-// call, and the profile call and lifecycle must observe the same unchanged
-// extent occurrence. `require_image_contract` verifies the native whole-value
-// codec contract (non-erased runtime fields, acyclic inline storage, and full
-// integer storage widths on initialization).
+// `settle_native_lifecycles` validates every reached compiler-primitive
+// `TerminalAccessLifecyclePlan`: `require_image_contract` checks the whole-value
+// native codec contract (no erased or zero-sized non-runtime fields, acyclic
+// inline storage), and `bind_profile` traces each profile borrow back to its
+// unique selected provider call and verifies that the profile call and
+// lifecycle observe the same unchanged storage extent.
 //
-// `settle_empty_releases` settles the source-authenticated `EmptyRunRelease`
-// operation, whose checked precondition proves zero cells so the native
-// operation transports the original storage descriptor unchanged without
-// calling a provider.
+// `settle_empty_releases` settles source-authenticated run-custody operations
+// (`EmptyRunRelease`, `RunPartition`, `RunSlice`, `ByteRun`, `ZeroedRun`), and
+// `settle_native_accessors` settles reached placed scalar accessors after
+// checking container completeness and backing-origin custody.
+
+// Scope boundary: a profile's shape and bytes never establish its provenance on
+// their own. Every settled operation must trace back to an admitted checked
+// provider installation (or proved run-custody contract) and receive a valid
+// classification from `TerminalAuthorityPolicy`.
 
 use crate::AdmittedProviderInstallation;
 use crate::{
@@ -429,9 +434,9 @@ pub(crate) fn generated_accessor_intrinsic(
 const ALREADY_SETTLED_SET_THRESHOLD: usize = 8;
 
 struct SeenSlotSet {
-    inline_mask: u64,
-    overflow: Vec<bool>,
-    count: usize,
+    inline_mask: u64,    // Bitset used when slot count <= 64 to stay off the heap.
+    overflow: Vec<bool>, // Non-empty only when slot count > 64; takes over from `inline_mask`.
+    count: usize,        // Total distinct slots inserted so far.
 }
 
 impl SeenSlotSet {
@@ -740,6 +745,8 @@ fn require_fields(
     Ok(())
 }
 
+// Probes direct block-ID indexing first, then binary search, then linear scan
+// so canonical dense block tables resolve in O(1) while unsorted fixtures still work.
 fn find_block_operation(
     machine: &terminal_psi::TerminalMachine,
     position: DescriptorPosition,

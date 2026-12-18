@@ -1,8 +1,4 @@
-// We define `CallingProgram`: the shared calling declarations, executable
-// policies, and original review coordinates published by the compiler's ordinary
-// Psi production request. Canonical admission precedes each activation, and
-// pure compiler-run policies execute under a finite 100,000-unit semantic work
-// allowance with independent logical storage metering and no host imports.
+// Support module for `calling_policy_plans`: defines `CallingProgram`, which materializes canonical calling storage and runs compiler-owned calling policies under a finite 100,000-unit semantic work budget.
 
 use super::{CanonicalCallingSignature, TerminalCallingPolicyInvocation};
 use build_model::accounting::BuildEvaluationSponsor;
@@ -27,10 +23,12 @@ enum CallingStorageScope<'account> {
 #[derive(Debug)]
 pub struct CallingProgram {
     pub artifact: std::sync::Arc<CanonicalTerminalArtifact>,
+    // Lazily computed once per `CallingProgram` and shared across every `materialize_storage` call.
     inhabitation:
         std::sync::OnceLock<Result<terminal_semantics::inhabitation::Inhabitation, String>>,
 }
 
+// Identity is pointer equality on the shared artifact `Arc`, not deep structural comparison.
 impl PartialEq for CallingProgram {
     fn eq(&self, other: &Self) -> bool {
         std::sync::Arc::ptr_eq(&self.artifact, &other.artifact)

@@ -1,15 +1,19 @@
-//! Expand straight-line checked wrappers in source order. Scalar calls
-//! are the terminal consumers. Unit calls expand their wrapper.
-//!
-//! The saved Psi is an independent input from the Linux debug CLI at
-//! 4822ad21edabe6264a70808b7ef639af0ae011da. Reproduce from the worktree root
-//! with OMEGA_LIBRARY_ROOT set to source/library and the following command.
-//! omega --emit-psi build/calls.psi source-rust/subsystems/compiler/psi-to-code/tests/fixtures/physical_publication/positive/call_paths/main.omg
-//! Set OMEGA_CHECKED_CALL_PSI to the new file for an additional replay.
-//! Saved SHA-256 e3807a59ba5d3b2c5e844ca98557d8ace20fd34caf182ce02b3f63b0fea6fa2c
-//! The large match keeps the shared leaf out of line. The scalar results
-//! are unused. This checks incoming arguments and local call requirements,
-//! not the computation inside the leaf or machine code decoding.
+// We expand straight-line checked call wrappers in source order and verify that
+// nested acyclic inlining preserves every call site's incoming arguments, ABI
+// placement, effect chain, and local call origin across all six hosted targets
+// (with register-unit replay in `placement.rs` and negative mutations in
+// `mutations.rs`).
+
+// We check incoming arguments and local call requirements only; the large match
+// keeps the shared leaf out of line and its scalar results are unused, so we do
+// not test leaf computation or machine-code decoding here.
+
+// The checked-in Psi fixture (`checked.psi`, SHA-256
+// `e3807a59ba5d3b2c5e844ca98557d8ace20fd34caf182ce02b3f63b0fea6fa2c`) was captured
+// from the Linux debug CLI at `4822ad21edabe6264a70808b7ef639af0ae011da`. To
+// reproduce from the worktree root with `OMEGA_LIBRARY_ROOT=source/library`, run
+// `omega --emit-psi build/calls.psi source-rust/subsystems/compiler/psi-to-code/tests/fixtures/physical_publication/positive/call_paths/main.omg`
+// and set `OMEGA_CHECKED_CALL_PSI` to the output path for an additional replay.
 
 mod mutations;
 mod placement;
@@ -34,12 +38,12 @@ use terminal_semantics::callable_values::{
 
 #[derive(Debug)]
 struct ExpectedCall {
-    path: Vec<(MachineId, OperationId)>,
-    target: MachineId,
-    local: Vec<ValueId>,
-    inputs: Vec<ValueId>,
-    effect_input: u64,
-    obligations: Vec<ObligationId>,
+    path: Vec<(MachineId, OperationId)>, // Inline chain from root wrapper to innermost call site.
+    target: MachineId,                   // Out-of-line leaf machine invoked at this site.
+    local: Vec<ValueId>,                 // Formal argument value IDs in the innermost wrapper.
+    inputs: Vec<ValueId>,                // Root-level literal value IDs flowing into `local`.
+    effect_input: u64, // Expected sequential effect index in the one-block wrapper.
+    obligations: Vec<ObligationId>, // Requirement obligation IDs owned by the innermost call.
 }
 
 fn call_abi(profile: TargetProfile) -> [(&'static str, MachineRegister); 3] {
@@ -58,10 +62,10 @@ fn call_abi(profile: TargetProfile) -> [(&'static str, MachineRegister); 3] {
 }
 
 struct Expected {
-    placements: [ValuePlacement; 3],
-    calls: Vec<ExpectedCall>,
-    arguments: Vec<(ValueId, ValueId)>,
-    literals: Vec<(OperationId, ValueId, IntegerValue)>,
+    placements: [ValuePlacement; 3], // `[arg0, arg1, result]` ABI placements for the target profile.
+    calls: Vec<ExpectedCall>,        // Flattened leaf calls in source execution order.
+    arguments: Vec<(ValueId, ValueId)>, // `(consumer_value_id, shared_literal_id)` per root call argument.
+    literals: Vec<(OperationId, ValueId, IntegerValue)>, // Root block integer constants.
 }
 
 impl Expected {

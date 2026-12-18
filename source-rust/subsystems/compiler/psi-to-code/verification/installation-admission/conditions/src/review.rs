@@ -1,4 +1,5 @@
-//! The OMGINST2 review envelope and the installation rows embedded in retained native inputs.
+// Support module for installation-conditions: encodes and decodes the
+// `OMGINST2` review envelope and embedded installation-assumption rows.
 use super::{
     BootstrapAssumptionInterval, BootstrapEnvironmentAssumption, InstallationEnvironmentAssumption,
     InterruptDeliveryInterval, X86InterruptDeliveryAssumption, X86InterruptDeliveryProfile,
@@ -8,6 +9,9 @@ use record_storage::{Record, RecordError, RecordLimits, RecordReader, RecordWrit
 use semantic_vocabulary::{MachineId, OperationId};
 use target::TargetProfile;
 
+// @Volatile: the `OMGINST2` magic, condition tags (0=Bootstrap, 1=InterruptDelivery),
+// target profile tags, and field order must stay in sync with callers that produce
+// or embed installation-assumption review records.
 const SCHEMA: &[u8; 8] = b"OMGINST2";
 impl Record for InstallationEnvironmentAssumption {
     fn write(&self, output: &mut RecordWriter) -> Result<(), RecordError> {

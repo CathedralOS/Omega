@@ -1,4 +1,7 @@
 //! Settle physical supply for the logical choices closed by source settlement.
+
+// Support module for `bind_target_program`: settles physical target supply for unscoped and published executions, verifies chosen bodies match closed logical bindings, resolves installation reach, and lazily shares `ModuleAnalyses`.
+
 use crate::SelectedExecution;
 use crate::target_supply::{
     RealizedTargetSupply, TargetSupplyExecutionInputs, TargetSupplyRealizationError,

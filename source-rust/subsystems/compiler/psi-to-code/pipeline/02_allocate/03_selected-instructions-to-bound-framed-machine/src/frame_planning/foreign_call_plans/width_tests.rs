@@ -1,3 +1,5 @@
+// Unit tests verifying that foreign scalar result normalization requires a concrete supported width and rejects parameterized widths.
+
 use super::*;
 use semantic_vocabulary::{IntegerSign, IntegerType, MachineId, ValueId, WidthParameter};
 

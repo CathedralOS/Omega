@@ -1,4 +1,8 @@
+// Machine-keyed lookup helpers over frame layouts, emission function facts, and calling contracts for internal-call planning.
+
 use super::{Error, MachineId, PlanningSource};
+// Probe `machine.get() - 1` first for 1-based dense machine tables before
+// falling back to binary search (when sorted) or a uniqueness scan (when unsorted).
 fn find_unique_by_machine<T>(
     rows: &[T],
     strictly_sorted: bool,

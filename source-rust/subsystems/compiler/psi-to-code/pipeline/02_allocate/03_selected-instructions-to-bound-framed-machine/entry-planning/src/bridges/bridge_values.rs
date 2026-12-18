@@ -1,6 +1,5 @@
-// Plan the shared register and stack transfers used by entry and foreign-call
-// adapters. Snapshot homes preserve parallel-move semantics; the result contains
-// physical operations and operands for the common adapter encoder.
+// Support module for `bridges` that partitions ABI values into physical pieces
+// and emits parallel-move snapshot/distribution operations for entry and foreign adapters.
 #![deny(clippy::wildcard_enum_match_arm)]
 
 use calling_conventions::{
@@ -220,6 +219,9 @@ pub(crate) struct AlignedHome {
     pub(crate) alignment: u16, // Required power-of-two byte alignment (>16).
 }
 
+// Reserves `alignment - 16` extra slack bytes whenever `alignment > 16` because
+// the adapter frame base is only guaranteed 16-byte aligned; `AlignedFrameAddress`
+// dynamically masks up inside that slack at runtime.
 pub(crate) fn allocate_home(
     cursor: &mut u32,
     byte_size: u32,
@@ -544,6 +546,9 @@ impl Encoding {
         }
     }
 
+    // Load non-`address_scratch` registers first and `address_scratch` last so
+    // over-aligned frame address calculations never clobber an already-loaded
+    // argument register.
     pub(crate) fn distribute_argument(
         &self,
         bytes: &mut AdapterInstructions,

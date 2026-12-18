@@ -1,4 +1,7 @@
 //! Lower the selected root or callable to abstract operations.
+
+// Support module for `abstract_lowering`: thin orchestration wrappers that build a checked `NativeExecutionSelection` from a `TerminalNativeRealizationProposal`, prepare and lower the scope, and bind selected provider coordinates.
+
 use diagnostics::Diagnostic;
 use target_bound_program::{BoundNativeCallable, PreparedNativeExecution};
 use target_bound_proposal::TerminalNativeRealizationProposal;

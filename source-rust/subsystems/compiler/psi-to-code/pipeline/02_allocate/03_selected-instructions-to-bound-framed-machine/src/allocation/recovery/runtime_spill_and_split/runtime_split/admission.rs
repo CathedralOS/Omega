@@ -1,3 +1,6 @@
+// Validates and plans a post-definition live-range split for a fixed-defined
+// scalar register, building the fresh register and copy instruction.
+
 use operation_evidence::provenance::ValueDefinitionSite;
 use optimization_core::OptimizationWorkBudget;
 use register_environment::ValidatedTargetRegisterEnvironment;
@@ -18,11 +21,11 @@ use crate::allocation::rewrites::runtime_spill::{
 use crate::allocation::rewrites::selected_operands::copy_shaped;
 
 pub(crate) struct Admission {
-    pub block_index: usize,
-    pub definition_index: usize,
-    pub use_blocks: Vec<usize>,
-    pub register: VirtualRegister,
-    pub copy: SelectedInstruction,
+    pub block_index: usize,        // Block holding the fixed-view definition.
+    pub definition_index: usize,   // Instruction index where the copy is inserted right after.
+    pub use_blocks: Vec<usize>, // Blocks with at least one rebindable use, all dominated by `block_index`.
+    pub register: VirtualRegister, // Fresh unconstrained register that takes over every post-def use.
+    pub copy: SelectedInstruction, // `CopyI64` or `CopyFloat64` moving the victim into `register`.
 }
 
 pub(crate) fn admit(
@@ -92,6 +95,9 @@ pub(crate) fn admit(
     let Some(written) = naming.next() else {
         return Err(RuntimeSplitError::UnsupportedValue);
     };
+    // Require a single un-tied, non-early-clobber fixed-view Def on the
+    // defining instruction; otherwise copying right after the definition would
+    // either fail to free a fixed register or break a tie/clobber contract.
     if naming.next().is_some()
         || written.access != RegisterOperandAccess::Def
         || written.fixed_view.is_none()

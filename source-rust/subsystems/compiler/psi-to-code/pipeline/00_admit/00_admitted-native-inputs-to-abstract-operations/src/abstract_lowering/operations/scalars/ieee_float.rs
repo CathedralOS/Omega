@@ -1,3 +1,5 @@
+// Support module in `operations::scalars` that lowers IEEE 754 floating-point constants, comparisons, result policies, and fused multiply-add operations into `AbstractOperation`.
+
 use abstract_operations::AbstractOperation;
 use semantic_vocabulary::ScalarType;
 use terminal_psi::{Operation, OperationKind};

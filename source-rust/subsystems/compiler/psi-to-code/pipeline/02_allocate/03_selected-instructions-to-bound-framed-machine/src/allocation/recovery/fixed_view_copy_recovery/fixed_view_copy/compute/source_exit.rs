@@ -1,3 +1,5 @@
+// Materializes shared predecessor-exit copies (with per-site fallback when policy allows) for `SharedEntryAfterCompareBeforeBranchV1` and `SharedSourceExitBeforeFixedUseV1`.
+
 use super::apply::apply_copy;
 use super::site::{admitted_source, destination_block};
 use super::{
@@ -18,6 +20,9 @@ pub(crate) fn build_source_exit_copies(
     mut next_instruction: u32,
     mut next_register: u32,
 ) -> Result<Vec<FixedViewCopy>, FixedViewCopyError> {
+    // `SharedEntryAfterCompareBeforeBranchV1` requires every emission group to
+    // have a shared predecessor exit connector; `SharedSourceExitBeforeFixedUseV1`
+    // falls back to inserting immediately before the use when none exists.
     let declared = policy == FixedViewCopyPolicy::SharedEntryAfterCompareBeforeBranchV1;
     let mut copies = Vec::new();
     let mut destinations = Vec::with_capacity(boundaries.len());

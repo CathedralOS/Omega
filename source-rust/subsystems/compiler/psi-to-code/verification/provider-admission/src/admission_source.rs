@@ -1,15 +1,5 @@
-// Program facts read by provider admission, and installed private-entry
-// execution verification.
-//
-// Terminal-to-abstract lowering (Omega 00) hands admission these facts from its
-// verified artifact input and its admitted component calls. Admission reads
-// them as data; the sealed evidence it mints stays private to this package.
-//
-// An installed private entry runs at CPL0 only after the parent's CPU check and
-// publication. That condition belongs to the private object rather than every
-// occurrence of the same source machine, so final composition retains and
-// checks the same installing Scope and entry through
-// `AdmittedInstalledEntryExecution` before exposing the body.
+// Carries read-only program, entry, and component-call facts from Omega 00
+// lowering into provider admission without exposing sealed admission tokens.
 
 use abstract_operations::AbstractOperationPlan;
 use calling_conventions::BoundaryCallingApplication;
@@ -22,7 +12,7 @@ use terminal_psi::TerminalModule;
 
 #[derive(Debug, Clone, Copy)]
 pub struct AdmissionSource<'a> {
-    pub plan: &'a AbstractOperationPlan,
+    pub plan: &'a AbstractOperationPlan, // Lowered abstract operation plan whose `psi` matches `closed_module`.
     pub closed_module: &'a terminal_codec::ClosedTerminalModule,
     pub target_context: Option<&'a TerminalTargetContext>,
     pub program_entry: Option<AdmittedProgramEntryCall>,

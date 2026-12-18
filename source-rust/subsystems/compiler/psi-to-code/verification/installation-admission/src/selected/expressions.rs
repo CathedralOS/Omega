@@ -1,3 +1,6 @@
+// Support module for installation-admission::selected: reconstructs normalized
+// symbolic word expressions over SSA virtual registers and private spill slots.
+
 use super::Error;
 use register_model::RegisterOperandAccess;
 use selected_instructions::{
@@ -54,6 +57,9 @@ pub enum Binary {
     Less,
     AtMost,
 }
+// Structural equality ignores the `instruction` provenance tag on `RootBoundary`
+// and `Load` so two expressions computing the same boundary or memory address
+// compare equal regardless of which instruction observed them.
 impl PartialEq for Expr {
     fn eq(&self, other: &Self) -> bool {
         match (self.word(), other.word()) {
@@ -203,10 +209,10 @@ pub fn operand(row: &SelectedInstruction, index: u16) -> Result<VirtualRegisterI
 pub struct Expressions<'a> {
     function: &'a SelectedFunction,
     graph: &'a super::Graph,
-    definitions: Vec<Option<&'a SelectedInstruction>>,
-    preceding: Vec<(SelectedInstructionId, Option<&'a SelectedInstruction>)>,
-    memo: Vec<Option<Expr>>,
-    active: Vec<bool>,
+    definitions: Vec<Option<&'a SelectedInstruction>>, // Indexed by `VirtualRegisterId`; enforces at most one defining instruction per register.
+    preceding: Vec<(SelectedInstructionId, Option<&'a SelectedInstruction>)>, // Sorted by ID; lets flag-reading Boolean materializations find their preceding compare.
+    memo: Vec<Option<Expr>>, // Cached normalized `Expr` per `VirtualRegisterId`.
+    active: Vec<bool>,       // Recursion guard detecting cyclic register definitions.
     spills: super::spill_values::SpillValues<'a>,
 }
 impl<'a> Expressions<'a> {

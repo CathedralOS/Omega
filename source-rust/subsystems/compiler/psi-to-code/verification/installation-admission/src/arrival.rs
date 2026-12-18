@@ -1,4 +1,6 @@
-//! Compose admitted arrival domains over the measured handler and bridge resources.
+// Support module for installation-admission: composes peak stack demands and
+// simultaneous-liveness sets across x86-64 architectural exception and NMI/MCE
+// arrival histories.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ArrivalCompositionError {
     Mismatch(&'static str),
@@ -25,10 +27,10 @@ const INLINE_DEDICATED_DOMAINS: usize = 16;
 const EMPTY_DOMAIN_BUCKET: u32 = u32::MAX;
 
 struct DomainPeakTable {
-    root_peak: u64,
-    inline_peaks: [u64; INLINE_DEDICATED_DOMAINS],
-    overflow_entries: Vec<(u16, u64)>,
-    overflow_buckets: Vec<u32>,
+    root_peak: u64, // Peak bytes on the interrupted (non-dedicated) stack.
+    inline_peaks: [u64; INLINE_DEDICATED_DOMAINS], // Direct-indexed peaks for dedicated domain classes 0..16.
+    overflow_entries: Vec<(u16, u64)>,             // (domain_class, peak_bytes) for classes >= 16.
+    overflow_buckets: Vec<u32>, // Power-of-two open-addressed indices into `overflow_entries` (EMPTY_DOMAIN_BUCKET = empty).
 }
 
 impl DomainPeakTable {
@@ -396,11 +398,11 @@ pub fn compose(
 }
 
 struct SimultaneousPlacementPlan {
-    nmi_index: Option<usize>,
-    mc_index: Option<usize>,
-    dedicated_placements: Vec<usize>,
-    nested_dedicated: [usize; 2],
-    nested_dedicated_len: usize,
+    nmi_index: Option<usize>,         // Index into `inputs` for vector 2 (NMI).
+    mc_index: Option<usize>,          // Index into `inputs` for vector 18 (MCE).
+    dedicated_placements: Vec<usize>, // Sorted placement indices of all entries using a dedicated stack domain.
+    nested_dedicated: [usize; 2], // Sorted placement indices of whichever of NMI/MCE use a dedicated stack.
+    nested_dedicated_len: usize,  // Active prefix length of `nested_dedicated` (0..=2).
 }
 
 impl SimultaneousPlacementPlan {
@@ -449,6 +451,11 @@ impl SimultaneousPlacementPlan {
     }
 }
 
+// Enumerates feasible arrival nesting histories up to depth 3 (one initial
+// arrival plus at most NMI and MCE, since architectural blocking prevents
+// re-entering the same NMI/MCE vector). Rejects any history where two
+// simultaneously live arrivals share a dedicated stack class, because the
+// second arrival would reload the same IST stack top over the first.
 fn histories(
     entries: &[Entry],
     nested_targets: [Option<usize>; 2],

@@ -1,4 +1,5 @@
-//! Select the native providers for one published program and target.
+// Support module for `providers` that admits issued provider demand against
+// host authorization and selects target providers into a `PublishedSelection`.
 use crate::SelectedExecution;
 use crate::target_supply::MissingTargetSupplies;
 use diagnostics::Diagnostic;
@@ -8,8 +9,8 @@ use provider_demand::ProviderDemandInputs;
 /// requirements lack a provider can be retained as an incomplete deployment.
 #[derive(Debug)]
 pub enum TargetPreparationError {
-    IncompleteSupply(MissingTargetSupplies),
-    Invalid(Vec<Diagnostic>),
+    IncompleteSupply(MissingTargetSupplies), // Checked row whose remaining requirements lack a provider on this target.
+    Invalid(Vec<Diagnostic>),                // Structural, admission, or contract refusal.
 }
 
 impl From<Vec<Diagnostic>> for TargetPreparationError {
@@ -31,9 +32,9 @@ impl From<TargetPreparationError> for Vec<Diagnostic> {
 /// can be inspected without acquiring the portable compiler's issuance.
 #[derive(Debug, PartialEq, Eq)]
 pub struct PublishedSelection<Publisher, Plans> {
-    plans: Plans,
-    authorization: psi_authorization::AdmittedTerminalArtifact,
-    publisher: std::sync::Arc<provider_demand::ProviderDemandAuthority<Publisher>>,
+    plans: Plans, // Selected provider plans or execution state.
+    authorization: psi_authorization::AdmittedTerminalArtifact, // Host-admitted artifact that `plans` were derived from.
+    publisher: std::sync::Arc<provider_demand::ProviderDemandAuthority<Publisher>>, // Retains publisher provenance across planning and folding.
 }
 
 impl<Publisher, Plans: Clone> Clone for PublishedSelection<Publisher, Plans> {
@@ -64,6 +65,8 @@ impl<Publisher, Plans> std::ops::Deref for PublishedSelection<Publisher, Plans> 
     }
 }
 
+// Verifies that the demand's artifact matches the host-authorized artifact so a
+// demand computed for one publication cannot borrow another's authorization.
 pub(crate) fn admit_provider_demand<Publisher>(
     authorization: &psi_authorization::AdmittedTerminalArtifact,
     demand: &provider_demand::IssuedProviderDemand<Publisher>,

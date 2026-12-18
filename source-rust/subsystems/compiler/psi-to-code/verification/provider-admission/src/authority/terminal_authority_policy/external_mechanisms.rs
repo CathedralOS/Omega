@@ -1,16 +1,5 @@
-/*
-Canonical mechanism identities for normalized-foreign imports and direct syscalls.
-
-`normalized_foreign_terminal_mechanism` verifies the retained entry plan with
-its callback context when supplied. The receipt binds the locator and the
-canonical plan commitment only after validation reproduces the plan.
-
-`conservative_syscall_terminal_mechanism` derives the conservative checked
-syscall argument contract from one verified target-neutral boundary signature on
-Linux, committing the complete parameter carrier and access
-contract while rejecting boundary structural-domain requirements or
-qualifications.
-*/
+// Derives canonical `TerminalMechanismIdentity` values for normalized foreign
+// imports (after re-validating their calling plan) and conservative Linux syscalls.
 
 use calling_conventions::{BoundaryEntryPlan, CallSignature};
 use semantic_vocabulary::{ClosedScalarType, IeeeFloatFormat, IntegerCarrier, IntegerSign};
@@ -100,6 +89,8 @@ pub(crate) fn conservative_syscall_terminal_mechanism(
     if declaration.identity == terminal_psi::TerminalIdentityIndex::ABSENT {
         return Err("direct syscall boundary has an empty checked identity".to_owned());
     }
+    // The conservative v2 syscall contract commits only unqualified carrier and
+    // access geometry, so any boundary `requires` or parameter qualification fails closed.
     if !declaration.requires.is_empty() {
         return Err(
             "direct syscall argument-contract checking does not yet support boundary structural-domain requirements"

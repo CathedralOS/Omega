@@ -1,3 +1,5 @@
+// Support module in `operations::scalars` that lowers Boolean constants, Boolean structural field reads, logical negation, and Boolean equality into `AbstractOperation`.
+
 use abstract_operations::{AbstractOperation, AbstractResult};
 use semantic_vocabulary::ScalarType;
 use terminal_psi::{Operation, OperationKind};

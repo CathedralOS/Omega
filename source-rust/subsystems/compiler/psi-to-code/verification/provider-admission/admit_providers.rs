@@ -1,23 +1,7 @@
-/*
-Provider admission for native realization.
-
-`source_evaluated_bindings` prepares selected import and syscall executions for
-direct compilation and retained Terminal re-entry; only imported user-space
-callees carry a foreign same-stack reserve. `admit_native_providers` first
-requires a selected provider for every boundary requirement the entry reaches,
-then independently checks those inputs, settles external and builtin executions,
-and admits the exact checked-provider installation and authority closure
-retained by the plan.
-*/
-
-/*
-We keep the public closure receipt (`TerminalAuthorityClosureReviewReceipt`)
-behind `AdmittedNativeCallableAuthority`, which is minted only by actual
-provider admission after complete closure review beside the original canonical
-artifact and selected entry. Likewise, `project_native_callback_arguments` and
-retained builtin proposals carry plan-index custody as proposals, never
-replacing independent native admission.
-*/
+// Orchestrates native provider admission: verifies reached boundary coverage,
+// settles external/builtin/interrupt/lifecycle executions, runs terminal
+// authority closure review, and mints `AdmittedNativeProviders` with sealed
+// callback, interrupt, and callable-authority receipts.
 
 use crate::terminal_authority_policy::{file_handle_release, posix_imports};
 use crate::terminal_authority_review::reachability::{AuthorityGraph, ReachableAuthorityEdges};
@@ -47,10 +31,13 @@ pub trait ProviderExecutionEvidence: std::fmt::Debug {
     fn boundary_contract_report_fingerprint(&self) -> u64;
 }
 
+// Wraps `TerminalAuthorityClosureReviewReceipt` so it can only be minted by
+// `admit_native_providers` after full closure review against the canonical
+// artifact and selected entry.
 #[derive(Debug, Clone)]
 pub struct AdmittedNativeCallableAuthority {
-    subject: terminal_psi::TerminalPsiIdentity,
-    entry: semantic_vocabulary::MachineId,
+    subject: terminal_psi::TerminalPsiIdentity, // Admitted artifact identity.
+    entry: semantic_vocabulary::MachineId,      // Selected entry machine whose reach was reviewed.
     review: terminal_authority_receipts::TerminalAuthorityClosureReviewReceipt,
 }
 

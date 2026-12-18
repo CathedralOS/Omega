@@ -1,4 +1,6 @@
-//! Single-function spill/split/rematerialization recovery loop.
+// Drives per-function recovery for pre-legality `NoCandidateViews` and
+// post-legality register-home pressure via rematerialization, splitting,
+// cold-call splitting, and batched runtime spills.
 
 use super::*;
 
@@ -23,6 +25,9 @@ pub(crate) fn recover_single_function_no_candidate_views(
     availability: &ValidatedAllocatorAvailability,
     budget: OptimizationWorkBudget,
 ) -> Result<SingleFunctionNoCandidateRecovered, RuntimeSpillAllocationError> {
+    // Per-register attempt bitmask: first try rematerialization, crossing
+    // spill, or split; if the same register still fails legality after
+    // reanalysis, fall back to a per-use spill before giving up.
     const ATTEMPTED_STANDARD: u8 = 1;
     const ATTEMPTED_PER_USE: u8 = 2;
     let mut current = RuntimeSpillStepRewrite::Merged(initial_program);
@@ -185,8 +190,8 @@ pub(crate) struct SingleFunctionRecoveryInput<'a> {
 struct RecoveryPassOptions<'a> {
     scope: RewriteScope,
     callees: Callees<'a>,
-    allow_shared: bool,
-    priorities: &'a [VirtualRegisterId],
+    allow_shared: bool, // False on the final fallback retry so every spilled value gets a private slot.
+    priorities: &'a [VirtualRegisterId], // Non-empty only during frontier-search trials, which also activates `trial_limit`.
     search: selected_instruction_analyses::RecoverySearch,
 }
 
@@ -841,6 +846,8 @@ fn recover_single_function_pass(
                             current_facts = unsealed;
                             analysis_source = current.clone();
                             pending_pressure = home_reuse.take_pressure();
+                            // Reverse so `pop()` drains remaining failures in original order,
+                            // and drop the first element already captured in `failure`.
                             pending_pressure.reverse();
                             pending_pressure.pop();
                             round_had_single_failure = pending_pressure.is_empty();

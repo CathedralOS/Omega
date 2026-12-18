@@ -1,5 +1,6 @@
-//! Resolve the selected closure before treating checked reach bounds as concrete.
-//! Every plan participates in publisher selection, including pending plans.
+// Resolves transitive installation-bound service reach across the entire
+// selected provider closure (including pending plans) before treating checked
+// reach bounds as concrete.
 
 use build_providers::selections::InstallationReachResolution;
 use diagnostics::Diagnostic;
@@ -10,9 +11,9 @@ pub struct InstallationReachRow {
     pub provider_plan_report_identity: u64,
     pub provider_name: String,
     pub realization_name: String,
-    pub upper_bound: Vec<String>,
-    pub concrete_reach: Vec<String>,
-    pub dependencies: Vec<String>,
+    pub upper_bound: Vec<String>, // Conservative checked ceiling retained for comparison.
+    pub concrete_reach: Vec<String>, // Starts as fixed local reach; replaced with the resolved closure.
+    pub dependencies: Vec<String>,   // Unresolved installation-bound requirement identities.
 }
 
 fn publisher_index(rows: &[InstallationReachRow]) -> Vec<usize> {

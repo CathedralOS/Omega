@@ -1,5 +1,22 @@
-//! Close foreign-call transport while physical planning owns instruction and
-//! register origins. Later publication resolves the carried span obligations.
+// We close foreign-call transport into `PhysicalForeignCallPlans` (`capture`)
+// while physical frame planning still owns selected instructions, virtual
+// register origins, and target frame layouts. For each `NormalizedForeignCall`
+// in every function, we validate:
+// - target and entry mechanism, invocation provenance, and roster ordinal,
+// - descriptor-input bounds guards (`descriptor_input`),
+// - scalar argument transport (`arguments`) and scalar/structural result
+//   capture (`results`),
+// - durable scalar-home byte offsets (`durable_home_offsets`), structural
+//   result stack placement, and caller live stack bytes,
+// - floating-point control save/restore envelopes (`floating_control`).
+// All ordering constraints are recorded as `InstructionSpanObligation`s.
+
+// We only validate and record physical call plans and span obligations here;
+// we do not rewrite instructions or resolve final machine-code addresses
+// (publication resolves the carried spans later).
+
+// Unit tests live in `scalar_normalization_tests.rs` and `width_tests.rs`.
+
 use ForeignCallPlanError as ObjectError;
 use calling_conventions::ValueLocation;
 use machine_code::foreign_call_plans::*;
@@ -52,6 +69,8 @@ pub fn durable_home_offsets(
         }
         producers.dedup_by_key(|(_, operation, _)| *operation);
     }
+    // Pack durable scalar homes on 8-byte boundaries in instruction order;
+    // return an empty vector if offset arithmetic overflows.
     let mut cursor = 0u32;
     let mut offsets = Vec::with_capacity(producers.len());
     for (_, operation, byte_size) in producers {
@@ -165,6 +184,8 @@ fn scalar_result_normalization_kind(
 ) -> Option<selected_instructions::SelectedInstructionKind> {
     use selected_instructions::SelectedInstructionKind as Kind;
     use semantic_vocabulary::IntegerSign;
+    // Indirect float results arrive in memory via pointer rather than in a
+    // floating-point register, so normalizing the transport uses `CopyI64`.
     if indirect && matches!(scalar_type, ScalarType::IeeeFloat(_)) {
         return Some(Kind::CopyI64);
     }
@@ -495,6 +516,8 @@ pub fn capture(
                     ));
                 }
             }
+            // On x86-64, a native `call` pushes an 8-byte return address onto
+            // the committed stack; system calls do not.
             let committed = frame
                 .frame_size_bytes
                 .checked_sub(frame.red_zone_resident_bytes)

@@ -1,4 +1,27 @@
 //! Check the source register containing each scalar assembly result against its calling plan.
+
+// Mechanism (Notes Last Updated: 2026-12-18)
+//
+// We validate and bind two forms of checked inline-assembly machine exits
+// discovered during `execution_scope` reachability:
+//   - `bind` (`AssemblyExitConstraint::ScalarReturn`): verifies every exit path
+//     agrees on one scalar result register view, evaluates the target's native
+//     `CallPlan`, checks that the authored register view matches the exact bit
+//     width and write-unit footprint of the plan's direct result register
+//     (accounting for sub-register zero-extension on writes like `eax`/`w0`),
+//     and delegates edge-by-edge register version binding to `versions::derive`.
+//   - `bind_hardware_entry` (`AssemblyExitConstraint::HardwareEntryExit`):
+//     enforces x86-64-only applicability, Unit result, no ordinary returns or
+//     provider-candidate selection, and exact hardware arrival parameter shapes
+//     for 5-qword/6-qword IDT frames (with optional linear opaque ack) and
+//     SYSCALL entries (`()` or `(user_rip, user_rflags, user_rsp)`).
+
+// Scope Boundary
+//
+// We check ABI and hardware-arrival contracts on Psi machines carrying
+// `assembly_exit` annotations and emit target-bound plans. Instruction
+// selection and register encoding of those plans happen downstream.
+
 mod versions;
 
 use calling_conventions::{

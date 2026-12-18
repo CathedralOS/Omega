@@ -1,4 +1,4 @@
-//! Block dominance tree and dominated-use verification for runtime spill rewrites.
+// Computes per-function dominator trees with O(1) preorder interval queries for runtime spill, split, and rematerialization rewrites.
 
 use super::{RuntimeSpillError, control};
 use selected_instructions::SelectedFunction;
@@ -9,11 +9,11 @@ use selected_instructions::SelectedFunction;
 /// question by lookup instead of walking the whole graph twice. Those
 /// rewrites change instructions inside blocks, never blocks or edges.
 pub(crate) struct BlockDominance {
-    function: usize,
+    function: usize, // Function index this dominator tree was built for; checked on every query.
     // Preorder entry and exit counters of each block in the dominator tree.
     // `UNREACHED` marks a block the entry cannot reach.
     enter: Vec<u32>,
-    exit: Vec<u32>,
+    exit: Vec<u32>, // `anchor` dominates `block` iff `enter[anchor] <= enter[block]` and `exit[block] <= exit[anchor]`.
 }
 
 impl BlockDominance {

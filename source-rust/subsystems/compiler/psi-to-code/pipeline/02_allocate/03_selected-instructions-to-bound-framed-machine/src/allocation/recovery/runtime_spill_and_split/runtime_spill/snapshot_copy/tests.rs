@@ -1,3 +1,5 @@
+// Unit tests for `snapshot_copy::source_use` offset matching, count validation, and work-budget charging.
+
 use super::*;
 use register_environment::ValidatedTargetRegisterEnvironment;
 use selected_instructions::{

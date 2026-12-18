@@ -1,5 +1,7 @@
-//! Retain the incoming virtual graph and all equality operations in producer order.
-//! An empty live range has no allocation domain and does not participate.
+// Records the incoming virtual interference graph and equality operations in
+// producer order to `graphs.csv`; empty live ranges have no allocation domain
+// and are omitted.
+
 use super::{FunctionAllocationLegality, FunctionLiveRanges};
 
 pub(super) fn record(

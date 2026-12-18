@@ -1,3 +1,5 @@
+// Derives abstract callee-save storage slots from allocated preservation requirements and the target storage catalog.
+
 use super::*;
 
 /// Derive callee-save storage. Only a body that retains its stage inputs
@@ -48,6 +50,9 @@ fn derive_storage_function(
             slots: Vec::new(),
         });
     }
+    // Fast-path bitmask over unit ids < 128 so we skip untouched catalog groups
+    // without scanning `modified_units` per group; wider unit ids fall back to
+    // the linear containment check below.
     let mut modified_mask = 0u128;
     let mut all_below_128 = true;
     for requirement in &source.modified_units {

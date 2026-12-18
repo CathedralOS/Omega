@@ -1,14 +1,5 @@
-// Arrival helper acknowledgement and completion-permit association validation.
-//
-// Equal token layouts are insufficient to associate an arrival helper with an
-// interrupt handler. Calls must forward the unchanged arrival value, context
-// views (`Context`) must name the installation's actual context, and the
-// selected `InterruptAcknowledgementCompletion` controller must return normally
-// between `BeginCompletion` and `FinishCompletion`.
-//
-// We validate each registered handler independently through `Calls`: sharing a
-// helper body does not merge installations, and every incoming invocation to a
-// helper-bearing body must carry a registered token association.
+// Support module validating installed interrupt arrival helpers, unchanged
+// acknowledgement/permit token forwarding, and controller completion ordering.
 
 use std::collections::VecDeque;
 
@@ -677,10 +668,10 @@ fn is_shared_arrival_frame_reference(module: &TerminalModule, ty: StructuralType
 }
 
 struct ExecutionOrder<'a> {
-    positions: Vec<(InvocationSite, (semantic_vocabulary::BlockId, usize))>,
+    positions: Vec<(InvocationSite, (semantic_vocabulary::BlockId, usize))>, // Sorted by `InvocationSite` for binary search; unique per machine body.
     dominance: terminal_semantics::control_graph::DominatorTree,
-    call_ranges: IdTable<MachineId, Option<(usize, usize)>>,
-    calls: Vec<(InvocationSite, &'a [StructuralArgument])>,
+    call_ranges: IdTable<MachineId, Option<(usize, usize)>>, // Slice bounds into `calls` per callee `MachineId` for normal-returning calls.
+    calls: Vec<(InvocationSite, &'a [StructuralArgument])>, // Grouped by callee `MachineId` and sorted by `InvocationSite`.
 }
 
 impl<'a> ExecutionOrder<'a> {
@@ -994,7 +985,7 @@ struct Call<'a> {
 }
 
 struct Calls<'a> {
-    bodies: IdTable<MachineId, Option<BodyCalls<'a>>>,
+    bodies: IdTable<MachineId, Option<BodyCalls<'a>>>, // Direct, boundary, and affine-cleanup calls per reachable machine.
 }
 
 struct BodyCalls<'a> {

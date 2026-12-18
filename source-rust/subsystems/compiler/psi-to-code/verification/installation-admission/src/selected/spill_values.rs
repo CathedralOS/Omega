@@ -1,3 +1,7 @@
+// Support module for installation-admission::selected: resolves private 8-byte
+// spill-slot reloads back to their unique dominating store instruction via a
+// per-slot reaching-definition dataflow pass.
+
 use selected_instructions::{
     BlockSlotEvent, LocalStorageSlotId, SelectedFunction, SelectedInstruction,
     SelectedInstructionId, SelectedInstructionKind as Kind,
@@ -6,6 +10,9 @@ use selected_instructions::{
 mod flow {
     use selected_instructions::SelectedInstructionId;
 
+    // Flat 3-level lattice: `Unreachable` (bottom) < `Missing` / `Store(id)`
+    // (incomparable) < `Different` (top), so any join of two distinct writers
+    // or an uninitialized path collapses to `Different` and fails closed.
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     pub enum Writer {
         Unreachable,
@@ -121,18 +128,18 @@ mod flow {
 
 use flow::Writer;
 struct Slot {
-    valid: bool,
+    valid: bool, // Cleared if the slot is not 8-byte aligned/sized, its address escapes or is redefined, or any access has incompatible operands.
     // Sparse `(block_index, instruction_position, instruction_id)` rows sorted
     // by `(block_index, instruction_position)`.
     stores: Vec<(usize, usize, SelectedInstructionId)>,
-    entries: Option<Vec<Writer>>,
+    entries: Option<Vec<Writer>>, // Lazily computed block-entry reaching-writer lattice on first `writer()` query.
 }
 pub struct SpillValues<'a> {
     function: &'a SelectedFunction,
-    slots: Vec<Option<Slot>>,
-    instructions: Vec<(SelectedInstructionId, usize, usize, &'a SelectedInstruction)>,
-    successor_offsets: Vec<usize>,
-    successor_targets: Vec<usize>,
+    slots: Vec<Option<Slot>>, // Indexed by `VirtualRegisterId`; empty when the function has no spill slots (skipping CSR/instruction indexing).
+    instructions: Vec<(SelectedInstructionId, usize, usize, &'a SelectedInstruction)>, // Sorted by ID for binary search in `writer()`.
+    successor_offsets: Vec<usize>, // CSR block-successor offsets.
+    successor_targets: Vec<usize>, // CSR block-successor targets.
 }
 impl<'a> SpillValues<'a> {
     pub fn new(function: &'a SelectedFunction) -> Result<Self, &'static str> {

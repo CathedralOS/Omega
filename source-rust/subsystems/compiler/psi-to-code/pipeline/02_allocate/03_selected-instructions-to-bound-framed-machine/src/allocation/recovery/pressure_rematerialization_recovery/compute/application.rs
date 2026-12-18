@@ -1,3 +1,5 @@
+// Applies a derived `PressureRematerializationAction` to one `SelectedFunction` in place.
+
 use register_model::{RegisterInstructionConstraint, RegisterOperandAccess};
 use selected_instructions::{
     SelectedFunction, SelectedInstruction, SelectedInstructionKind, SelectedInstructionProvenance,
@@ -99,6 +101,8 @@ pub(crate) fn apply(
     };
     let insertion_index =
         u32::try_from(insert_at).map_err(|_| PressureRematerializationError::WorkOverflow)?;
+    // Inserting `new_instruction` shifts every instruction at or after
+    // `insertion_index` down by one, so settlements in this block must shift too.
     for settlement in &mut contracts.boundary_settlements {
         if settlement.block == block.id && settlement.instruction_index >= insertion_index {
             settlement.instruction_index = settlement

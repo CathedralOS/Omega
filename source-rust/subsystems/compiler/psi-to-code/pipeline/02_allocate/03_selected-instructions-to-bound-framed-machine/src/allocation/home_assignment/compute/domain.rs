@@ -1,3 +1,7 @@
+// Validates physical-register requirements and collapses tied operand pairs
+// and block-edge transfers into `AllocationDomain` equivalence classes with
+// intersected candidate view sets.
+
 use register_model::RegisterViewId;
 use selected_instructions::VirtualRegisterId;
 
@@ -8,11 +12,11 @@ use selected_instructions::{FunctionLiveRanges, LiveRangePoint};
 
 #[derive(Debug)]
 pub(crate) struct AllocationDomain<'a> {
-    pub(crate) leader_member: &'a VirtualRegisterAllocationLegality,
-    pub(crate) extra_members: Vec<&'a VirtualRegisterAllocationLegality>,
-    pub(crate) first_point: LiveRangePoint,
-    pub(crate) candidates_mask: u128,
-    pub(crate) candidates: Vec<RegisterViewId>,
+    pub(crate) leader_member: &'a VirtualRegisterAllocationLegality, // Always the lowest VirtualRegisterId in the component.
+    pub(crate) extra_members: Vec<&'a VirtualRegisterAllocationLegality>, // Remaining members sorted by VirtualRegisterId.
+    pub(crate) first_point: LiveRangePoint, // Earliest live-range start point across all members.
+    pub(crate) candidates_mask: u128, // Bitset of common candidate views when every view ID is < 128; 0 when `candidates` is used.
+    pub(crate) candidates: Vec<RegisterViewId>, // Sorted overflow list used only when at least one candidate view ID is >= 128.
 }
 
 impl<'a> AllocationDomain<'a> {
@@ -296,6 +300,8 @@ fn build_domain<'a>(
     leader: &mut &'a VirtualRegisterAllocationLegality,
     extra: &mut Vec<&'a VirtualRegisterAllocationLegality>,
 ) -> Result<(LiveRangePoint, DomainCandidates), RegisterHomeError> {
+    // Canonicalize the minimum VirtualRegisterId as `leader` and keep `extra`
+    // sorted so domain identity and tie-breaking do not depend on union-find order.
     if extra.len() == 1 {
         if extra[0].virtual_register < leader.virtual_register {
             std::mem::swap(leader, &mut extra[0]);

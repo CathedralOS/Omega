@@ -1,3 +1,5 @@
+// Structural lookup and dense-ID validation helpers for pressure rematerialization.
+
 use selected_instructions::{
     SelectedFunction, SelectedInstruction, SelectedInstructionId, SelectedTerminator,
 };
@@ -33,6 +35,8 @@ pub(crate) fn validate_dense(
             function: function_index,
         });
     }
+    // Verify that every instruction ID across all blocks forms a bijection with
+    // `0..count` so fresh instruction IDs can be assigned directly at `count`.
     let count = instruction_count(function_index, function)?;
     let expected = count as usize;
     let mut seen = vec![0u64; expected.div_ceil(64)];

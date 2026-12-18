@@ -1,10 +1,6 @@
-/*
-We represent caller-supplied platform environment assumptions for one exact
-installed execution scope (`BootstrapEnvironmentAssumption` and
-`X86InterruptDeliveryAssumption`). These records carry reviewed environment
-description digests and provenance strings; they are explicit caller premises
-rather than hardware observations, software-fault proofs, or resource grants.
-*/
+// Support module for installation-conditions: defines caller-supplied bootstrap
+// and x86-64 interrupt-delivery environment assumptions and their structural
+// provenance checks.
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum InstallationEnvironmentAssumption {
@@ -19,9 +15,9 @@ pub struct BootstrapEnvironmentAssumption {
     pub entry: semantic_vocabulary::MachineId,
     pub installation: semantic_vocabulary::OperationId,
     pub interval: BootstrapAssumptionInterval,
-    pub environment_description_sha256: [u8; 32], // Digest of the reviewed launch/environment description retained with the artifact.
-    pub source_provenance: String,
-    pub caller_provenance: String,
+    pub environment_description_sha256: [u8; 32], // Must be non-zero; digest of the reviewed launch/environment description retained with the artifact.
+    pub source_provenance: String, // 1..=4096 bytes, non-whitespace, no control characters.
+    pub caller_provenance: String, // 1..=4096 bytes, non-whitespace, no control characters.
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -47,9 +43,9 @@ pub struct X86InterruptDeliveryAssumption {
     pub installation: semantic_vocabulary::OperationId,
     pub interval: InterruptDeliveryInterval,
     pub delivery: X86InterruptDeliveryProfile,
-    pub environment_description_sha256: [u8; 32],
-    pub source_provenance: String,
-    pub caller_provenance: String,
+    pub environment_description_sha256: [u8; 32], // Must be non-zero; digest of the reviewed environment description.
+    pub source_provenance: String, // 1..=4096 bytes, non-whitespace, no control characters.
+    pub caller_provenance: String, // 1..=4096 bytes, non-whitespace, no control characters.
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

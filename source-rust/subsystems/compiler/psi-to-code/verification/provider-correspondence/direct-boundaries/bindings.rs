@@ -1,6 +1,19 @@
-//! Check a selected native binding against its published callable, service
-//! contract and target ABI. An authored grant is bound to the exact selected
-//! plan and package when its native requirement is verified.
+// Verify a selected direct native boundary leaf against its published Terminal
+// Psi callable, service contract, calling ABI, and target realization.
+//
+// `DirectBoundaryLeaf::bind_to_terminal` binds a projected callable to its
+// exact receiving `BoundaryMachineDeclaration`; `validate_calling_custody` and
+// `bound_calling_declaration` verify that the single-row plan, calling ABI
+// operand coverage, numeric/hosted primitive schema, and foreign calling
+// commitments all agree with the accepted module. For plain foreign
+// requirements, `validate_plain_execution` ties the leaf to its unique
+// completed Build locator receipt.
+
+// Scope boundary: `DirectBindingSource::from_execution` refuses any
+// compiler-owned operation that lacks a direct catalog entry; a supplier can
+// never take over a compiler-lowered operation by reproducing its calling
+// signature, and sharing a template or physical signature never substitutes
+// for exact declaration and ABI custody.
 #![forbid(unsafe_code)]
 
 mod schemas;
@@ -654,6 +667,8 @@ impl DirectBoundaryLeaf {
     }
 }
 
+// Uses a `u64` bitmask for <= 64 arguments to stay off the heap, falling back
+// to a heap bitmap only for unusually wide signatures.
 fn all_static_operands_covered(
     method_arg_count: usize,
     operand_ordinals: impl IntoIterator<Item = usize>,
@@ -695,6 +710,8 @@ fn all_static_operands_covered(
     covered.into_iter().all(|seen| seen)
 }
 
+// Strips a trailing `#<digits>` overload disambiguator so ABI and schema checks
+// compare against the base declared requirement identity.
 fn base_requirement_identity(name: &str) -> &str {
     name.rsplit_once('#')
         .filter(|(_, suffix)| {

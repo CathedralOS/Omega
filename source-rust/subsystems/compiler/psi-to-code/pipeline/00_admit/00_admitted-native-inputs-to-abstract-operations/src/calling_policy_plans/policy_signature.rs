@@ -1,8 +1,4 @@
-// We encode source-free calling-policy input (`CallingPolicySignature`) into
-// fixed-capacity `BuildTimeValue` arrays and validate returned `BoundaryPlanResult`
-// placements against that same geometry. The same canonical geometry enters
-// policy execution and native application publication without retaining or
-// consulting source declaration correspondence.
+// Support module for `calling_policy_plans`: encodes `CallingPolicySignature` into fixed-capacity `BuildTimeValue` arrays for policy execution and validates returned `BoundaryPlanResult` placements and callback materializations.
 
 use super::build_time_decoding::{
     CALLBACK_FIELD_PATH_CAPACITY, CALLBACK_MATERIALIZATION_CAPACITY, PARAMETER_CAPACITY,
@@ -104,6 +100,7 @@ pub fn encode_calling_policy_signature(
             ));
         }
     }
+    // Build-time policy inputs use fixed-capacity arrays paired with explicit `*_count` fields; pad unused tail slots with zeroed records.
     let mut shapes = Vec::with_capacity(VALUE_SHAPE_CAPACITY);
     for index in 0..VALUE_SHAPE_CAPACITY {
         shapes.push(build_boundary_value_shape(
@@ -462,6 +459,7 @@ pub fn validate_calling_policy_result(
             })?;
     }
     let classified = CallSignature::of_placements(&plan.call.parameters, plan.call.result.as_ref());
+    // Route through callback validation whenever either demands or nominal binders are present so a binder cannot be silently dropped when `demands` is empty.
     if signature.callbacks.demands.is_empty() && signature.callbacks.binders.is_empty() {
         return validate_boundary_plan_result(BoundaryPlanResult::Accepted(plan), &classified)
             .map(|plan| (plan, dispatch_only))

@@ -1,9 +1,20 @@
-//! Retained interrupt tables, handler entries, helper operations, and stack
-//! requirements for a program. Instruction selection, frame binding, and image
-//! publication all read these records.
-//!
-//! Provider checks issue the entries; installation checks join them to a
-//! program and verify its measured stacks.
+// We carry the verified interrupt tables, handler entries, arrival-token
+// helper verdicts, and measured stack requirements for one program (`psi`).
+// Provider cohort checks issue the admitted entries; installation admission
+// joins them to a program, verifies surviving handler placements and measured
+// stacks, and projects them into `BoundInstallations` so instruction
+// selection, frame binding, and image publication can read them without
+// retaining earlier IR or repeating admission proofs.
+//
+// Lookup helpers (`installation`, `require`, `stack_requirement`) enforce
+// uniqueness and fail closed whenever an operation has zero or multiple
+// matching rows. `installation_entries` avoids allocating a `Vec` for the
+// common 0- or 1-entry case and skips sorting when entries are already in
+// ascending `application` order.
+//
+// We intentionally keep this crate as a plain record-and-lookup boundary with
+// no proof-checking logic of its own; all authorization and stack-geometry
+// validation belongs to `installation-admission`.
 
 use calling_conventions::{BoundaryEntryPlan, NativePlace, PrivateCallbackPlacements};
 use function_identity::MachineFunctionIdentity;
@@ -128,6 +139,8 @@ impl BoundInterruptInstallation {
 }
 
 /// Returns whether x86-64 architectural delivery pushes an error code for `vector`.
+// Bitmask of x86-64 exception vectors that push a hardware error code:
+// #DF(8), #TS(10), #NP(11), #SS(12), #GP(13), #PF(14), #AC(17), #CP(21), #VC(29), #SX(30).
 #[inline]
 pub const fn x86_vector_has_error_code(vector: u32) -> bool {
     const ERROR_CODE_MASK: u32 = (1 << 8)

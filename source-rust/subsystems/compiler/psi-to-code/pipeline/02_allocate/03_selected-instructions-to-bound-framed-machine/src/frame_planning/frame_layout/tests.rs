@@ -1,3 +1,5 @@
+// Unit tests for target frame layout geometry, unwind custody, red-zone residency, local padding/overlays, probes, and scalar/RISC-V frame planners.
+
 use super::{
     CalleeSaveFrameSlot, FrameAbiPreservationConvention, FrameContinuationCustody,
     FramePreservationPlacement, FrameUnwindPolicy, MAX_FRAME_BYTES, ReturnAddressFrameCustody,

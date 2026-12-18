@@ -1,6 +1,6 @@
-//! Native primitive planning reads the public contract retained in the accepted
-//! module. A direct primitive does not require an unrelated selected provider
-//! just to recover that contract's nominal result and progress information.
+// Projects canonical `ServiceSchema` contracts for hosted and numeric compiler
+// primitives directly from the accepted `TerminalModule` without requiring an
+// unrelated selected provider.
 
 use build_providers::plans::{ServiceMethod, ServiceSchema, ServiceSurface};
 use language_core::sealed_intrinsics::HostedOperation;
@@ -214,8 +214,8 @@ fn requirement_schema(
 const SEEN_SLOT_EMPTY: u32 = u32::MAX;
 
 struct SeenBoundaryIds {
-    entries: Vec<BoundaryMachineId>,
-    slots: Option<Box<[u32]>>,
+    entries: Vec<BoundaryMachineId>, // Distinct boundary IDs in insertion order.
+    slots: Option<Box<[u32]>>, // Open-addressed table promoted once `entries.len() > INLINE_LIMIT`; `SEEN_SLOT_EMPTY` marks vacant slots.
 }
 
 impl SeenBoundaryIds {
@@ -262,6 +262,7 @@ impl SeenBoundaryIds {
             }
             return;
         }
+        // Integer 70% load-factor threshold without floating-point or division.
         if let Some(slots) = &self.slots
             && (self.entries.len() + 1) * 10 > slots.len() * 7
         {

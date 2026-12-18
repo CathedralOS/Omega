@@ -1,4 +1,4 @@
-//! Explicit checks of the objects from one completed native compilation.
+// Dispatches explicit post-compilation stage validators (`TargetOperationCorrespondence`, `FixedFrameCorrespondence`, `FactTransportAccounting`) over finished native images and retained stage inputs.
 
 use diagnostics::Diagnostic;
 use native_artifact::{FinishedNativeImage, RequestedNativeArtifact};
@@ -59,6 +59,8 @@ impl StageValidator {
             RequestedNativeArtifact::Direct(native) => native.object(),
             RequestedNativeArtifact::DynamicElf(native) => native.object(),
             RequestedNativeArtifact::Riscv64(executable) => {
+                // The RISC-V scalar pipeline emits an executable without published
+                // object correspondence records, so only target-operation checks apply.
                 if self != Self::TargetOperationCorrespondence {
                     return Ok(false);
                 }
@@ -130,8 +132,8 @@ impl StageValidator {
 /// The validators one compilation was asked to run.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct StageValidatorRequest {
-    named: Vec<StageValidator>,
-    every: bool,
+    named: Vec<StageValidator>, // Sorted, deduplicated explicitly requested validators (must apply or fail Unavailable).
+    every: bool, // `--every-validator`: runs the full roster and reports inapplicable stages instead of failing.
 }
 
 impl StageValidatorRequest {
@@ -240,6 +242,8 @@ impl StageValidatorRequest {
             });
         }
 
+        // Report compiler defects (`Failed`) before invocation errors (`Inapplicable`)
+        // so an inapplicable named validator never masks a real correspondence failure.
         if rows
             .iter()
             .any(|row| matches!(row.result, StageValidationResult::Failed(_)))

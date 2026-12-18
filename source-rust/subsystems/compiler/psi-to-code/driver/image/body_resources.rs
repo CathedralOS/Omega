@@ -1,6 +1,7 @@
-// Compose the closed physical call graph before any body is encoded. Only
-// callbacks actually invoked by a retained foreign call contribute their entry
-// cost, matching the independent object readback route.
+// Support module for `driver::image`: composes the closed physical call graph
+// before any body is encoded so we derive finite stack demand across the root
+// and only the callbacks actually invoked by retained foreign calls (matching
+// the independent object readback route).
 
 use super::callback_thunks::PlannedPrivateBody;
 use crate::driver::register::compile_body::PreparedPhysicalBody;
@@ -61,6 +62,8 @@ fn plan_internal(
 }
 
 fn describe_private(private: &PlannedPrivateBody) -> CallbackStackBody<'_> {
+    // Include both the entry bridge's own frame and its call-stack alignment
+    // bias so the caller's worst-case stack budget covers the full trampoline.
     let cost = private.entry.bridge().map_or(0, |bridge| {
         u64::from(bridge.frame_bytes()) + u64::from(bridge.call_stack_bias())
     });

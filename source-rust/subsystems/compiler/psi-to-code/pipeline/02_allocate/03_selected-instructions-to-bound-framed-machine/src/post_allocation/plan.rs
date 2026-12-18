@@ -1,24 +1,6 @@
-/*
-We construct the baseline `PostAllocationMachinePlan` from validated register
-homes and pre-allocation machine effects; the stage seals the optimized plan
-as a `ValidatedPostAllocationMachinePlan` (`:PostAllocationCustody`,
-`:UniqueApplicableChoice`).
-
-Before inspecting functions or instructions, `validate_roots` checks that the
-selected program, machine effects, live ranges, legality evidence, register
-homes, post-allocation manifest, and target register environment all agree on
-their upstream digests and target architecture. For each function, we index
-virtual-register home assignments with a stable sort (`PreparedHomes`) so
-first-match lookup is logarithmic without altering duplicate-home behavior.
-
-Each instruction's virtual operands are resolved to their assigned physical
-register views, checked against register-class and fixed-view constraints, and
-expanded into concrete storage, read, and write register units. We then select
-the unique baseline machine alternative (`choose_alternative`) whose operand
-aliasing predicate holds (`:UniqueApplicableChoice`). Alternatives tagged
-`OptimizationSelected` are never chosen here; they are reserved for the
-post-allocation optimization phase in `optimization.rs`.
-*/
+// We construct the baseline `PostAllocationMachinePlan` from validated register
+// homes and pre-allocation machine effects, resolving each instruction's
+// physical operands and selecting its unique baseline machine alternative.
 
 use std::sync::Arc;
 
@@ -229,9 +211,12 @@ fn validate_roots(sources: &PlanSources<'_>) -> Result<(), PostAllocationMachine
     Ok(())
 }
 
+// Stable-sorted view over a function's home assignments so lookups find the
+// first matching entry in O(1) for dense virtual-register IDs (or O(log n)
+// via `partition_point`) without altering duplicate-home precedence.
 enum PreparedHomes<'homes> {
-    Borrowed(&'homes [VirtualRegisterHome]),
-    Sorted(Vec<&'homes VirtualRegisterHome>),
+    Borrowed(&'homes [VirtualRegisterHome]), // Already sorted by `virtual_register`.
+    Sorted(Vec<&'homes VirtualRegisterHome>), // Stable-sorted index when upstream order wasn't monotonic.
 }
 
 impl<'homes> PreparedHomes<'homes> {
@@ -773,6 +758,7 @@ fn is_applicable(
             right,
             excluded_view,
         } => !aliases(view(left)?, excluded_view) || !aliases(view(right)?, excluded_view),
+        // Reserved for `post_allocation::optimization`; never chosen as a baseline form.
         MachineAlternativeApplicability::OptimizationSelected { .. } => false,
     })
 }

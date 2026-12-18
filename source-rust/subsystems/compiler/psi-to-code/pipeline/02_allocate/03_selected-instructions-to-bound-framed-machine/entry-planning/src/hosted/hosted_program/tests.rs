@@ -1,3 +1,4 @@
+// Unit tests for `plan_storage` stack alignment, overhead rounding, and malformed `PrivateRamExtent` rejection.
 use super::*;
 
 #[test]

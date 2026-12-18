@@ -1,3 +1,6 @@
+// CSR table of loop-depth-weighted copy affinities per allocation domain, plus
+// AArch64 entry-argument forward-chain propagation hints.
+
 use super::{domain::AllocationDomain, prepared_conflicts::PreparedConflicts};
 use register_model::{RegisterViewId, ValidatedPhysicalRegisterModel};
 use selected_instructions::{CopyAffinity, SelectedFunction, VirtualRegisterId};
@@ -24,10 +27,10 @@ impl DomainAffinity {
 
 #[derive(Default)]
 pub(crate) struct PreparedAffinities {
-    offsets: Vec<u32>,
-    entries: Vec<DomainAffinity>,
-    entry_masks: Vec<u128>,
-    pending: Vec<usize>,
+    offsets: Vec<u32>, // CSR prefix sums indexed by domain (`len == domain_count + 1` when non-empty).
+    entries: Vec<DomainAffinity>, // Flat directed affinity rows partitioned by `offsets`.
+    entry_masks: Vec<u128>, // Per-domain bitmask of reachable AArch64 entry X views; `entry_view()` fires only on single-bit masks.
+    pending: Vec<usize>,    // Reusable DFS worklist for `prefer_aarch64_arguments`.
 }
 
 impl PreparedAffinities {

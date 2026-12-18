@@ -1,4 +1,6 @@
-//! Check the final instruction alternatives and physical homes against the assembly body.
+// Validates that allocated physical instructions and frame recipes satisfy
+// checked assembly scalar-return and exact-control hardware-entry contracts.
+
 use operation_operands::values::{AssemblyRegisterMaterialization, AssemblyRegisterVersion};
 use selected_instructions::{
     MachineEncodedControlEffect, MachineEncodedEffects, SelectedInstruction,
@@ -6,6 +8,8 @@ use selected_instructions::{
 };
 use semantic_vocabulary::IntegerValue;
 
+// Probe the 1-based `MachineId` slot directly first, then binary-search if the
+// slice is sorted by machine ID, falling back to a linear scan.
 fn find_by_machine<T>(
     rows: &[T],
     machine: semantic_vocabulary::MachineId,

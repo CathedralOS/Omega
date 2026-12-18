@@ -1,3 +1,5 @@
+// Support module in `operations` defining `LoweringError` for fail-closed refusals during Terminal Psi to `AbstractOperation` lowering.
+
 use semantic_vocabulary::{BlockId, MachineId};
 use terminal_codec::CodecError;
 #[derive(Debug, Clone, PartialEq, Eq)]

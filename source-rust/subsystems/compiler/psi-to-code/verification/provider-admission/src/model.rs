@@ -1,12 +1,5 @@
-// Request inputs and admitted provider, interrupt, and callback carriers
-// consumed by target lowering.
-//
-// Native realization supplies the request, selected settlements and boundary realizations.
-// The admitted records (`AdmittedInstalledInterruptEntry`,
-// `AdmittedInstalledInterruptScope`, `AdmittedNativeCallbackArgument`,
-// `AdmittedCallbackEntry`, and `AdmittedBoundarySettlement`) carry sealed
-// execution evidence rather than another program representation; their fields
-// are constructed only after admission checks succeed.
+// Request inputs and sealed admitted provider, boundary, and entry carriers
+// shared across `provider-admission` and consumed by target lowering.
 
 use crate::ProviderExecutionEvidence;
 use semantic_vocabulary::BoundaryMachineId;
@@ -75,7 +68,7 @@ impl ProviderAdmissionRequest<'_, '_> {
 #[derive(Debug, Clone)]
 pub struct AdmittedBoundarySettlement<'execution> {
     pub boundary: BoundaryMachineId,
-    pub execution: AdmittedBoundaryExecution<'execution>,
+    pub execution: AdmittedBoundaryExecution<'execution>, // Constructed only after boundary admission checks succeed.
     pub realization: BoundarySettlementRealization,
 }
 

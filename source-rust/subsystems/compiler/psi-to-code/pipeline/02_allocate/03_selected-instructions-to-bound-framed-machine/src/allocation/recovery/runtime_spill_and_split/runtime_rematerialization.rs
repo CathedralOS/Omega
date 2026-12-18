@@ -1,3 +1,20 @@
+// Runtime-value rematerialization for cheap, recomputable virtual registers.
+//
+// Instead of allocating a stack spill slot, `admission` checks whether a victim
+// virtual register's definition can be safely re-emitted before each use: pure
+// integer/float/packed-zero constants, local or incoming `FrameAddress`,
+// `ByteLiteral` image addresses, incoming frame loads, or 1-input packed loads
+// off a provably read-only `SharedBorrow` base. `rewrite` then inserts fresh
+// definitions immediately before each use (deduplicating identical fixed-view
+// uses within one instruction and sharing one unpinned copy across terminator
+// operands and outgoing successor edges) and seals the result with a
+// `RuntimeRematerializationReceipt`.
+
+// Scope boundary: we refuse any value whose memory stability cannot be proved,
+// whose uses are not dominated by its definition, or whose re-emission would
+// clobber live physical units (such as x86-64 condition flags for over-aligned
+// `FrameAddress`). Values refused here fall through to `runtime_spill`.
+
 pub(crate) mod admission;
 pub(crate) mod rewrite;
 

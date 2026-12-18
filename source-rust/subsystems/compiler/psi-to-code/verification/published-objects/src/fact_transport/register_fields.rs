@@ -1,7 +1,4 @@
-//! Independent verification of immutable register-backed by-value parameter
-//! field reads (`CopyI64(StructuralParameter -> AbiTransport)` in the entry
-//! block) so exact arithmetic operands can be audited fail-closed without
-//! weakening field-offset or storage-version checks.
+// Verifies immutable 8-byte GPR ABI parameter fragment copies (`CopyI64` -> `AbiTransport`) so exact arithmetic operands resolve fail-closed.
 
 use calling_conventions::{MachineRegister, ValueLocation};
 use legalized_operations::native_geometry::NativeGeometry;
@@ -93,6 +90,8 @@ pub(super) fn verified_parameter_fragment_copy(
     {
         return None;
     }
+    // Restrict to unique 8-byte GPR register fragments; vector/XMM registers and
+    // sub-word packed fragments require extraction and never map 1:1 to a 64-bit field.
     let mut matching_locations = parameter
         .target
         .placement

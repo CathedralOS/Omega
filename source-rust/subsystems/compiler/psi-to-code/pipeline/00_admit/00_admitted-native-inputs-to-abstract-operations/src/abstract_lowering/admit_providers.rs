@@ -1,3 +1,5 @@
+// Support module in `abstract_lowering` that prepares retained provider bindings and admits native providers, behavior exclusions, and interrupt/callback custody against the authorized Terminal artifact.
+
 //! Check provider admission against the selected abstract program and its authorized Psi.
 use crate::abstract_lowering::{ArtifactLoweringError, VerifiedNativeArtifactInput};
 use boundary_applications::TerminalBoundaryApplicationCoverage;
@@ -13,17 +15,17 @@ use target_bound_proposal::TerminalNativeRealizationProposal;
 use terminal_codec::CanonicalTerminalArtifact;
 
 pub struct RetainedNativeProviderInputs<'input> {
-    pub execution: &'input PreparedNativeExecution,
+    pub execution: &'input PreparedNativeExecution, // Selected execution scope whose demands and provider plans we bind.
     pub optimization_selections:
-        &'input optimization_selections::PostTerminalOptimizationSelections,
-    pub accepted_package_permissions: &'input TerminalAuthorityPermissionPolicy,
+        &'input optimization_selections::PostTerminalOptimizationSelections, // Must match the proposal's exact post-Terminal selections.
+    pub accepted_package_permissions: &'input TerminalAuthorityPermissionPolicy, // Caller-accepted package authority policy checked against the proposal.
 }
 
 pub struct PreparedRetainedNativeProviders<'input> {
-    execution: &'input PreparedNativeExecution,
-    proposal: &'input TerminalNativeRealizationProposal,
-    bindings: PreparedSourceEvaluatedBindings<'input>,
-    callbacks: &'input [crate::abstract_lowering::NativeCallbackArgumentProposal],
+    execution: &'input PreparedNativeExecution, // Selected execution retained to supply demands and provider selections.
+    proposal: &'input TerminalNativeRealizationProposal, // Validated native proposal owning target profile, exclusions, and occurrences.
+    bindings: PreparedSourceEvaluatedBindings<'input>, // Source-evaluated provider settlements prepared for `execution`'s demands.
+    callbacks: &'input [crate::abstract_lowering::NativeCallbackArgumentProposal], // Private registrar materializations required for callback placement.
 }
 
 impl PreparedRetainedNativeProviders<'_> {
@@ -152,21 +154,21 @@ pub fn prepare_native_providers<'input>(
 
 #[derive(Clone, Copy)]
 pub struct NativeAdmissionRequest<'request, 'execution> {
-    pub entry: terminal_psi::TargetMachineCallable,
-    pub private_entry_ram: &'request [psi_entry_memory::CheckedPrivateEntryRamRecipe],
-    pub providers: ProviderAdmissionRequest<'request, 'execution>,
-    pub boundary_application_coverage: Option<&'request TerminalBoundaryApplicationCoverage>,
-    pub behavior_exclusions: &'request native_behavior_exclusions::BehaviorExclusions,
+    pub entry: terminal_psi::TargetMachineCallable, // Target entry callable being admitted.
+    pub private_entry_ram: &'request [psi_entry_memory::CheckedPrivateEntryRamRecipe], // Entry RAM recipes carried alongside the lowered root.
+    pub providers: ProviderAdmissionRequest<'request, 'execution>, // Unscoped provider inputs narrowed to executed boundaries and call sites before admission.
+    pub boundary_application_coverage: Option<&'request TerminalBoundaryApplicationCoverage>, // Optional coverage record preserved verbatim on the admitted realization.
+    pub behavior_exclusions: &'request native_behavior_exclusions::BehaviorExclusions, // Exclusions verified against the artifact and provider closure review.
     pub verified_component_exclusions:
-        &'request [native_behavior_exclusions::VerifiedComponentBoundaryExclusion<'request>],
-    pub isolated_execution_grant: Option<&'request provider_admission::IsolatedExecutionGrant>,
+        &'request [native_behavior_exclusions::VerifiedComponentBoundaryExclusion<'request>], // Component-level exclusions already verified upstream.
+    pub isolated_execution_grant: Option<&'request provider_admission::IsolatedExecutionGrant>, // Optional isolation grant checked after provider admission succeeds.
 }
 
 pub struct AdmittedNativeRealization<'execution> {
-    pub input: VerifiedNativeArtifactInput,
-    pub providers: AdmittedNativeProviders<'execution>,
-    pub boundary_application_coverage: Option<TerminalBoundaryApplicationCoverage>,
-    pub behavior_exclusion_receipt: native_behavior_exclusions::BehaviorExclusionReceipt,
+    pub input: VerifiedNativeArtifactInput, // Lowered input now retaining its admitted native callbacks and installed interrupts.
+    pub providers: AdmittedNativeProviders<'execution>, // Admitted provider table for downstream native lowering.
+    pub boundary_application_coverage: Option<TerminalBoundaryApplicationCoverage>, // Cloned coverage record from the admission request, if supplied.
+    pub behavior_exclusion_receipt: native_behavior_exclusions::BehaviorExclusionReceipt, // Proof receipt that requested behavior exclusions hold.
 }
 
 pub fn admit_prepared_native_realization<'execution>(
@@ -226,6 +228,10 @@ pub fn admit_prepared_native_realization<'execution>(
                             )
                     })
                     .peekable();
+                // Keep a settlement when no module boundary matches its
+                // requirement (so provider admission can still diagnose a
+                // dangling settlement) or when at least one matching boundary
+                // is actually executed in the lowered plan.
                 matching.peek().is_none()
                     || matching
                         .any(|boundary| executed_boundaries.binary_search(&boundary.id).is_ok())
@@ -257,6 +263,11 @@ pub fn admit_prepared_native_realization<'execution>(
             plan_boundary_call_ops.sort_unstable();
         }
         let module_boundary_call_ops = std::cell::OnceCell::new();
+        // A (machine, operation) pair is in scope if the lowered plan executes
+        // it as a `BoundaryCall`, OR if it is not a `BoundaryCall` anywhere in
+        // the module at all (passing unknown/malformed sites through lets
+        // `admit_native_providers` refuse them explicitly instead of silently
+        // dropping them).
         let in_scope = |machine, operation| {
             if plan_boundary_call_ops
                 .binary_search(&(machine, operation))
@@ -309,6 +320,9 @@ pub fn admit_prepared_native_realization<'execution>(
                 ));
             }
         }
+        // Also retain interrupts whose callback thunk occurrence targets this
+        // plan's entry directly, since the thunk itself may be lowered as an
+        // independent entry without its registrar's `BoundaryCall` in the plan.
         let installed_interrupts = request
             .providers
             .installed_interrupts

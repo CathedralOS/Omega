@@ -1,6 +1,18 @@
-//! Capture real attempts separately from final admitted functions. Reconstruct
-//! equality components independently from the selected ties and edge transfers.
-//! Only legality and the frozen call-clobber summary are trusted inputs.
+// Research-only allocation capture and optimality-comparison harness
+// (`feature = "allocation-research"`).
+//
+// Wraps `placement::compute_function_with_avoided_views_and_scratch` so every
+// live allocation attempt is logged to `attempts.csv`, failed pressure
+// attempts are recorded to `failures.csv`, and final admitted allocations are
+// re-projected via `capture` into `homes.csv`, `problems.csv`, and
+// `witnesses.csv`. Equality components are reconstructed independently from
+// `tied_pairs` and `edge_transfers` using a flat CSR DFS so the independent
+// solver in `solver/` never trusts allocator-internal domain grouping.
+
+// Scope boundary: this module only observes and serializes numeric allocation
+// problems and solver reports; it never modifies the production placement
+// result or feeds solver outputs back into code generation.
+
 mod graph;
 mod solver;
 

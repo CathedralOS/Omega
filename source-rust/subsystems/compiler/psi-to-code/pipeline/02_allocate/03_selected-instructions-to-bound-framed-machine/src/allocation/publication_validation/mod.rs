@@ -1,7 +1,15 @@
-//! Explicit allocation replay compares retained decisions with their producer evidence.
-//!
-//! The default handoff only retains these facts. An explicitly requested audit
-//! owns these consistency checks, after allocation has finished producing output.
+// We audit an admitted `AllocationOutput` against its retained producer
+// evidence (`AllocationEvidence`) and the build's `OptimizationSelections`.
+// Specifically, we verify two things: (1) the recovery rule(s) that executed
+// match the `AllocationRecovery` phase selection exactly, and (2) the
+// post-allocation manifest preserves the incoming `SelectedOptimizationRecord`
+// prefix and phase outputs, followed by only the recovery transformation(s)
+// recorded by the evidence.
+
+// Scope boundary: default compilation never runs these checks — `RetainedAllocation`
+// simply retains the facts and hands off directly to post-allocation lowering.
+// This module runs only when an explicit publication-validation replay is
+// requested after allocation finishes.
 
 use super::output::{AllocationEvidence, AllocationOutput};
 use optimization_core::{Optimization, OptimizationSelections};
@@ -50,6 +58,9 @@ fn validate_history(
         AllocationEvidence::ActiveResidentRematerialization(_) => {
             history.followed_by(&[PostAllocationSelectedTransformation::PressureRematerialization])
         }
+        // Runtime spilling can append multiple recovery steps, so we verify
+        // pointer or value identity against the published manifest and require
+        // that the incoming optimization history remains an intact prefix.
         AllocationEvidence::RuntimeSpill(manifest)
             if std::ptr::eq(manifest.as_ref(), post) || **manifest == *post =>
         {

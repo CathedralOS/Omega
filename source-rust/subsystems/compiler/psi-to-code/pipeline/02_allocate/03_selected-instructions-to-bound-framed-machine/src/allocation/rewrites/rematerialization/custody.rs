@@ -1,3 +1,6 @@
+// Builds the pressure-phase and completed custody receipts for staged
+// active-resident rematerialization.
+
 use crate::allocation::AssignedRegisterHomes;
 use crate::allocation::ValidatedPressureRematerialization;
 use selected_instruction_analyses::{

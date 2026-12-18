@@ -1,4 +1,24 @@
-//! Runtime spill/split/rematerialization recovery entry points, reanalysis helpers, and publication.
+// Orchestrate iterative runtime spill, split, and rematerialization recovery
+// when register-home assignment hits register pressure or pre-legality
+// `NoCandidateViews` sites, then reanalyze and publish the final allocation.
+//
+// Callers enter through the source-specific entry points (`recover_with_reuse`,
+// `recover_after_fixed_view_copies`, `recover_after_declined_fixed_view_probe`,
+// `recover_after_active_resident_rematerialization`, and
+// `recover_before_legality`). Each entry materializes fixed occurrences,
+// delegates multi-function parallel recovery or sequential fallback to
+// `batch_loop` (which in turn runs `single_function` per failing function),
+// incrementally reanalyzes only changed functions through
+// `UnsealedRecoveryFacts`, and seals the final liveness/ranges/legality,
+// register homes, and `PostAllocationOptimizationManifest` in
+// `publish_recovery`.
+//
+// This anchor owns the recovery entry points, incremental reanalysis glue, and
+// publication. Candidate enumeration and loop topology live in `candidates.rs`,
+// victim selection in `selection.rs`, loop-local MIN distances in `next_use.rs`,
+// and clique-shortage frontier trials in `frontier.rs`.
+//
+// Candidate ranking and loop-depth unit tests live in `candidate_tests.rs`.
 
 mod batch_loop;
 mod candidates;
@@ -149,9 +169,9 @@ fn seal_recovery_facts(
 }
 
 struct SpillPressureProbe {
-    rewrite: ValidatedRuntimeSpill,
-    facts: UnsealedRecoveryFacts,
-    failure: crate::allocation::RegisterHomeError,
+    rewrite: ValidatedRuntimeSpill, // Crossing-span spill already reanalyzed during a single-failure probe.
+    facts: UnsealedRecoveryFacts, // Unsealed facts from that probe, reused if the fallback spill produces the identical rewrite.
+    failure: crate::allocation::RegisterHomeError, // First remaining home-assignment failure observed by the probe.
 }
 
 impl SpillPressureProbe {

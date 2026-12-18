@@ -1,3 +1,5 @@
+// Support module in `machine::operation` that lowers machine-selection, direct/indirect/structural calls, and boundary calls into `AbstractOperation`.
+
 use abstract_operations::{
     AbstractCallTarget, AbstractOperation, AbstractStructuralCallResult, CompletionClaimSource,
 };
@@ -193,6 +195,8 @@ pub(super) fn lower(
             completion_receipts,
             ..
         } => {
+            // Merge `entry_claims` and `content_entry_claims` by `ClaimId` and
+            // sort so downstream boundary lowering sees a canonical claim table.
             let completion_claim_sources =
                 if machine.entry_claims.is_empty() && machine.content_entry_claims.is_empty() {
                     Vec::new()

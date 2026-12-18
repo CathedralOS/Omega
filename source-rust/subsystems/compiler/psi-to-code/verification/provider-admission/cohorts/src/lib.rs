@@ -1,3 +1,18 @@
+// Sealed callback and installed-interrupt cohort data types issued by
+// `provider-admission` and consumed by downstream installation and codegen
+// stages without linking `provider-admission` or `TerminalModule`.
+//
+// `placements` defines the pure callback placement records carried out of
+// provider correspondence; `cohorts` wraps admitted entries, interrupt scopes,
+// and helpers behind `issuer::ProviderCohortIssuer` so callers outside
+// `provider-admission` can only construct empty cohorts; `helpers` provides
+// flat CSR-indexed lookups (`Rows`, `Associations`, `PreparedHelperCohort`)
+// shared between provider admission and installation admission.
+//
+// Scope boundary: this crate holds immutable data and pure cohort-level
+// consistency checks only; it never inspects `TerminalModule` or performs
+// target lowering.
+
 //! Sealed callback and installed-interrupt cohorts issued by `provider-admission`.
 //!
 //! Downstream installation admission and post-selection compilation stages read

@@ -1,4 +1,5 @@
-//! Failed-domain pressure analysis, candidate roster ranking, and split admissibility.
+// Failed-domain interference pressure analysis, per-function candidate roster
+// bookkeeping, and spill/split/rematerialization ranking for recovery.
 
 #[cfg(feature = "allocation-research")]
 use super::retention::Retention;
@@ -7,13 +8,13 @@ use super::*;
 pub(crate) struct FailedDomain<'ranges> {
     function: usize,
     ranges: &'ranges FunctionLiveRanges,
-    index: Option<&'ranges BatchFunctionIndex>,
-    pub(super) members: Vec<VirtualRegisterId>,
-    components: Option<crate::allocation::assignment::same_home::SameHomeComponents>,
-    loop_uses: Option<Vec<u64>>,
-    pressure: Vec<(VirtualRegisterId, usize)>,
-    pub(super) direct_pressure: Vec<(VirtualRegisterId, usize)>,
-    pub(super) intrinsic: bool,
+    index: Option<&'ranges BatchFunctionIndex>, // When present, supplies prebuilt adjacency and loop-use tables; otherwise we fall back to owned components and linear range scans.
+    pub(super) members: Vec<VirtualRegisterId>, // Sorted members of the failed same-home component (or just the single failing register when `intrinsic` is true).
+    components: Option<crate::allocation::assignment::same_home::SameHomeComponents>, // Owned fallback when `index` is None.
+    loop_uses: Option<Vec<u64>>, // Owned fallback loop-use counts indexed by VirtualRegisterId when `index` is None.
+    pressure: Vec<(VirtualRegisterId, usize)>, // Sorted `(component_leader, overlapping_member_count)` pairs for component-level relief queries.
+    pub(super) direct_pressure: Vec<(VirtualRegisterId, usize)>, // Sorted `(register, overlapping_member_count)` pairs including the failed members themselves.
+    pub(super) intrinsic: bool, // True for NoCommonCandidate / UnresolvedEntryTransitions, where only the failing register itself can relieve the failure.
 }
 
 impl<'ranges> FailedDomain<'ranges> {
@@ -88,6 +89,9 @@ impl<'ranges> FailedDomain<'ranges> {
                 neighbors.iter().map(|&r| (r, 1)).collect()
             } else {
                 let reg_count = index.live_points.len();
+                // Use a flat bitset to deduplicate component leaders in O(deg)
+                // when neighbor fanout is high and IDs fit in a small table;
+                // otherwise sort+dedup avoids allocating a sparse bitset.
                 if neighbors.len() > 256 && reg_count <= 65_536 {
                     let mut bits = vec![0u64; reg_count.div_ceil(64)];
                     let mut overflow = false;
@@ -146,6 +150,9 @@ impl<'ranges> FailedDomain<'ranges> {
             .iter()
             .map(|&member| index.register_degree(member))
             .sum();
+        // Stamp arrays count distinct failed members per neighbor without
+        // sorting `(neighbor, member)` pairs; fall back to sort+dedup when the
+        // register space or member count exceeds the compact u16 bounds.
         let (pressure, direct_pressure) = if total_neighbors > 256
             && reg_count <= 16_384
             && members.len() < u16::MAX as usize
@@ -718,13 +725,13 @@ const REMAT_FRAME_ADDRESS: u8 = 5;
 pub(super) struct FunctionRoster {
     #[cfg(feature = "allocation-research")]
     retention: Retention,
-    pub(super) priorities: Vec<VirtualRegisterId>,
+    pub(super) priorities: Vec<VirtualRegisterId>, // Optional frontier-search override ordering.
     function: usize,
     architecture: target::Architecture,
     entries: Vec<(usize, VirtualRegisterId)>,
-    pos_by_reg: Vec<u32>,
-    split_inadmissible_bits: Vec<u64>,
-    remat_inadmissible_bits: Vec<u64>,
+    pos_by_reg: Vec<u32>, // Maps VirtualRegisterId -> index in `entries`; `u32::MAX` marks removed or non-candidate registers.
+    split_inadmissible_bits: Vec<u64>, // Dense bitset indexed by VirtualRegisterId; avoids retrying known-inadmissible splits.
+    remat_inadmissible_bits: Vec<u64>, // Dense bitset indexed by VirtualRegisterId; avoids retrying known-inadmissible rematerializations.
     /// Cached per-register `RematerializableKind` (`REMAT_*`) populated once
     /// while `BlockLookup` is warm so spill iterations never rebuild block
     /// lookups just to check defining instruction kinds.
@@ -1022,9 +1029,9 @@ impl FunctionRoster {
 struct SpillCandidateRank {
     #[cfg(feature = "allocation-research")]
     retain: bool,
-    extra_occurrences: u32,
-    indirect: bool,
-    zero_relief: bool,
+    extra_occurrences: u32, // `occurrences.saturating_sub(2)`: proxy for reload sites beyond a single def+use.
+    indirect: bool, // True when the candidate only shares a component with a neighbor, not direct interference.
+    zero_relief: bool, // True for single-step def->use temps whose spill cannot reduce register pressure.
     next_use: Option<(u32, u64)>,
     loop_uses: u64,
     live_points: u64,

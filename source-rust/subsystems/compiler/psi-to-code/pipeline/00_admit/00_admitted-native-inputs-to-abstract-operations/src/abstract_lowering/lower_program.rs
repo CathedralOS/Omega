@@ -1,3 +1,19 @@
+// Mechanism:
+// This is the Stage 02 entry module (`abstract_lowering`) that turns selected,
+// authorized Terminal Psi bodies into `AbstractOperationPlan`s and admits their
+// providers and executable entry boundary. Every production caller enters
+// through the single sealed `lower` function by passing one of four request
+// structs (`NativeRootLowering`, `NativeCallableLowering`,
+// `NativeRealizationAdmission`, `ExecutableEntryAdmission`) that dispatch to
+// the private submodules (`admit_providers`, `entry_receiver`, `operations`,
+// `selected_execution`, `selected_input`).
+//
+// Scope boundary:
+// We keep all internal lowering and admission submodules private and expose
+// only the sealed `LoweringRequest` trait so callers cannot bypass root/entry
+// validation or invoke retired direct entry points (enforced by the
+// `compile_fail` doc-tests below).
+
 //! Stage 02 of the native pipeline: lower selected, authorized Psi bodies to
 //! abstract operations and admit their providers and executable entry.
 //!

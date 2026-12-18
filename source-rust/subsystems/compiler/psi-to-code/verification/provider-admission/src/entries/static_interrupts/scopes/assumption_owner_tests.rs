@@ -1,3 +1,8 @@
+// Unit tests for `static_interrupts::scopes` covering installation owner
+// disambiguation, helper signature checks, post-publication interrupt
+// enablement, privilege-exit gating, CR3/software-interrupt scope rules, and
+// `run_with_state` borrow requirements.
+
 use super::assumed_installation_sites;
 use semantic_vocabulary::{
     BlockId, BoundaryMachineId, ContractId, EdgeId, MachineId, OperationId, ServiceId,

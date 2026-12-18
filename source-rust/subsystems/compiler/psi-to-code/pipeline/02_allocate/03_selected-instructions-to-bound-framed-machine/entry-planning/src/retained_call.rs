@@ -1,16 +1,15 @@
-//! An ordinary call can consume an inline job and write back its result.
-//! Its native call frames still require provisioned execution storage: this
-//! transport alone is not a Fixed activation or permission to use a host stack.
+// Test-support helper for `entry-planning`: packs inline returning-job record
+// homes and plans their ABI bridge (not a Fixed activation or host-stack permit).
 use crate::native_foreign_bridge::{NativeForeignBridgeError as Error, NativeForeignBridgeRequest};
 use calling_conventions::{ValueClass, ValueShape};
 use post_allocation_machine::adapters::AdapterInstructions;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ReturningJobHomes {
-    argument: u32,
-    result: u32,
-    bytes: u32,
-    alignment: u16,
+    argument: u32, // Byte offset of the scalar job argument home (>= 8; word 0 holds BACKING_LENGTH).
+    result: u32,   // Byte offset of the scalar result home following `argument`.
+    bytes: u32,    // Total packed record size in bytes.
+    alignment: u16, // Power-of-two base alignment required for the record (at least 8).
 }
 
 impl ReturningJobHomes {
@@ -74,9 +73,9 @@ impl ReturningJobHomes {
 /// the job and this recipe alone grants no right to step an owner.
 #[derive(Debug, Clone)]
 pub struct ReturningJobBridge {
-    homes: ReturningJobHomes,
-    instructions: AdapterInstructions,
-    frame_bytes: u32,
+    homes: ReturningJobHomes, // Packed argument/result offsets inside the caller-supplied job record.
+    instructions: AdapterInstructions, // Lowered ABI marshal sequence containing one direct-call relocation.
+    frame_bytes: u32,                  // Stack frame size required by the marshal sequence itself.
 }
 
 impl ReturningJobBridge {

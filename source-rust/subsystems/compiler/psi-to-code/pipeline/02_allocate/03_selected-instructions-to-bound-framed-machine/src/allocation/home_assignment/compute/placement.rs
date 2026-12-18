@@ -1,3 +1,7 @@
+// Minimum-remaining-values (MRV) graph-coloring register placement with
+// copy-affinity lookahead, two-address and consecutive-tuple scoring,
+// bitmask/slice dual paths, and post-coloring recoloring/coalescing.
+
 mod recolor;
 #[cfg(all(test, feature = "allocation-research"))]
 pub(super) use recolor::exchange::{improve, refine};
@@ -142,7 +146,7 @@ struct PlacementReadState<'a> {
 /// unit's high-water mark and is cleared without reallocating).
 #[derive(Default)]
 pub(crate) struct PlacementScratch {
-    domain_of: Vec<u32>,
+    domain_of: Vec<u32>, // Maps VirtualRegisterId -> domain index, or `u32::MAX` for inactive/unmapped registers.
     loop_topology: LoopTopologyScratch,
     affinities: PreparedAffinities,
     consecutive: PreparedConsecutiveTuples,
@@ -950,6 +954,10 @@ impl SelectionOrder for u64 {
     }
 }
 
+// Bit-packed MRV key layout: `viable` count in the high bits (fewest viable
+// views wins), bitwise-inverted `degree` next (highest degree wins in the
+// min-tree), and deterministic `static_key` (`first_point`, `leader`,
+// `domain_index`) in the low bits.
 impl PackedSelectionKey for u64 {
     #[inline]
     fn pack(viable: u32, degree: usize, static_key: Self) -> Self {
@@ -1019,8 +1027,8 @@ fn allocation_plan_switches_sizes_without_stale_keys() {
 }
 
 struct PackedSelectionTree<K: SelectionOrder> {
-    base: usize,
-    tree: Vec<K>,
+    base: usize, // Power-of-two leaf offset (`>= domain_count`); leaves live at `base..base + domain_count`.
+    tree: Vec<K>, // 1-indexed min-segment tree of length `2 * base`; `K::EMPTY` marks removed/unused slots.
 }
 
 impl<K: SelectionOrder> Default for PackedSelectionTree<K> {

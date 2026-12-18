@@ -1,12 +1,18 @@
-/*
-We hold the register-home staging `stage_register_allocation` runs: baseline
-home custody (`baseline`), the three allocation procedures a selected recovery
-catalog entry chooses among (`recovery`), iterative physical victim spilling
-and splitting (`runtime_spill`), and the `PostAllocationOptimizationManifest`
-every procedure publishes (`post_allocation_manifest`). The program's Omega 04
-history arrives in its legality stage's `SelectedOptimizationRecord` and enters
-the manifest as evidence; no procedure branches on it.
-*/
+// Register-home staging coordinated by `stage_register_allocation`: baseline
+// home custody (`baseline`), the three allocation recovery procedures
+// (`recovery`), iterative physical victim spilling and splitting
+// (`runtime_spill`), tied-register union-find (`same_home`), and the
+// `PostAllocationOptimizationManifest` every path publishes
+// (`post_allocation_manifest`).
+//
+// The program's Omega 04 optimization history arrives in its legality stage's
+// `SelectedOptimizationRecord` and flows into the manifest strictly as evidence;
+// no allocation procedure branches on it. Shared accessor macros
+// (`assignment_context_accessors!`, `admitted_stage_accessors!`) and
+// `PostHomeCustodyReceipt<Source>` keep custody wrappers uniform across paths.
+//
+// Low-level home placement itself lives in `crate::allocation::home_assignment`
+// (re-exported here as `pub(super)` for sibling assignment submodules).
 
 macro_rules! assignment_context_accessors {
     () => {
@@ -55,9 +61,9 @@ macro_rules! admitted_stage_accessors {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PostHomeCustodyReceipt<Source> {
-    source: Source,
-    function_count: usize,
-    assignment_count: usize,
+    source: Source, // Upstream stage custody receipt (e.g. reanalysis or rematerialization).
+    function_count: usize, // Number of functions in the assigned home plan.
+    assignment_count: usize, // Total virtual-register home assignments across all functions.
 }
 
 impl<Source> PostHomeCustodyReceipt<Source> {

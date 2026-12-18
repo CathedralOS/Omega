@@ -1,3 +1,5 @@
+// Packages a `FixedViewCopyPlan` together with its `FixedViewCopyReceipt` capturing input identities, policy, work usage, and counts.
+
 use selected_instructions::SelectedProgram;
 
 use crate::allocation::{FixedViewCopyPlan, FixedViewCopyReceipt, MaterializedFixedViewCopies};

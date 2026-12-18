@@ -1,5 +1,6 @@
-//! Compare spill priorities on identical selected inputs. These hints carry
-//! no legality information and do not remove candidates from recovery.
+// Opt-in research retention hints (`OMEGA_RESEARCH_RETENTION`) that compare
+// spill priorities for associative chains and short live ranges without
+// affecting allocation legality or candidate eligibility.
 use selected_instructions::{
     SelectedBlockId, SelectedFunction, SelectedInstruction, SelectedInstructionKind as Kind,
     VirtualRegisterId,
@@ -9,8 +10,8 @@ use selected_instructions::{
 pub(super) enum Retention {
     #[default]
     Off,
-    Chain(Vec<bool>),
-    Short(u64),
+    Chain(Vec<bool>), // Indexed by VirtualRegisterId; true marks an intermediate associative chain link.
+    Short(u64),       // Protects live ranges whose span is at most this many live points.
 }
 
 impl Retention {
@@ -38,8 +39,10 @@ impl Retention {
             "16" => Self::Short(16),
             _ => return Self::Off,
         };
-        // Both policies use the same function population. Once any path
-        // reaches four rows, price every local link or every short range.
+        // Gate both policies on the exact same function population: only
+        // activate once some intra-block associative chain reaches depth 4,
+        // so chain-link protection and short-range protection are compared on
+        // identical functions.
         let mut definitions = vec![None; registers];
         let mut eligible = false;
         for (block, row) in rows {

@@ -1,3 +1,5 @@
+// Counts applied rematerialization actions and checks their work usage against the optimization budget.
+
 use optimization_core::{OptimizationWorkBudget, OptimizationWorkUsage};
 use selected_instructions::SelectedInstructionPlan;
 
@@ -10,6 +12,8 @@ pub(crate) fn action_counts(
         .iter()
         .filter(|function| function.action.is_some())
         .count();
+    // Refuse no-op passes so callers know rematerialization made no progress
+    // and should fall through to another recovery strategy.
     if applied == 0 {
         return Err(PressureRematerializationError::NoAction);
     }

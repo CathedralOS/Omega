@@ -1,11 +1,14 @@
 //! Physical stack guards need the frame and arrival bridge of each handler.
 //! These edges are a subset of the closed callback roster. Ordinary callback
 //! references alone impose no ordering on physical planning.
+// Support module for `callback_thunks`: builds a flat CSR graph of surviving
+// installed-handler dependencies and topologically orders them iteratively so
+// deep handler chains never overflow the host call stack.
 
 /// Flat compressed-sparse-row `u32` dependency graph for installed handlers.
 pub struct HandlerDependencyCsr {
-    offsets: Vec<u32>,
-    targets: Vec<u32>,
+    offsets: Vec<u32>, // Length `node_count + 1`; node `u`'s outgoing edges live in `targets[offsets[u]..offsets[u + 1]]`.
+    targets: Vec<u32>, // Flat destination placement indices.
 }
 
 impl HandlerDependencyCsr {

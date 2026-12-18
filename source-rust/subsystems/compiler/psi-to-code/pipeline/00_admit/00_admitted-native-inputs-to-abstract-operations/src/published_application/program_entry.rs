@@ -1,4 +1,5 @@
-//! Rejoin the nominal entry selected by native planning with this exact executable publication.
+// Support module for `published_application` that rejoins a nominated program
+// entry with its published artifact and settled provider plans.
 use crate::program_entry::{
     PublishedEntryNomination, SelectedCompilerProgramEntry,
     plan_published_entry_calling_conventions_with_analyses,
@@ -11,9 +12,9 @@ use std::sync::Arc;
 use terminal_codec::CanonicalTerminalArtifact;
 
 pub(super) struct PublishedNativeEntry<'a> {
-    artifact: &'a Arc<CanonicalTerminalArtifact>,
-    nomination: &'a PublishedEntryNomination,
-    providers: &'a build_providers::selections::SelectedProviderPlanFacts,
+    artifact: &'a Arc<CanonicalTerminalArtifact>, // Effective artifact whose program identity was verified against `providers`.
+    nomination: &'a PublishedEntryNomination, // Entry nomination checked against original program and target profile.
+    providers: &'a build_providers::selections::SelectedProviderPlanFacts, // Settled provider plans for calling-convention evaluation.
 }
 
 impl<'a> PublishedNativeEntry<'a> {

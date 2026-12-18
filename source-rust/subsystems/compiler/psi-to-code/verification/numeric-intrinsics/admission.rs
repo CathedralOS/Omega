@@ -1,4 +1,27 @@
-//! Bind a reference executor's numeric imports to checked provider rows and exact published Psi.
+// Binds a reference executor's demanded numeric imports to checked provider
+// rows and exact published Psi, producing an `AdmittedTerminalIntrinsics`
+// table sealed to the admitting `TerminalExecutionIdentity`.
+//
+// `admit_terminal_intrinsics` first checks that every retained external
+// provider row belongs to its selected declaring owner
+// (`selection::validate_external_provider_owners`). It then walks each demanded
+// boundary via `visit_selected_intrinsics`, reconciles the selected external
+// execution identity against `boundary.numeric_intrinsic`, maps it into the
+// closed IEEE catalog (`catalog::catalog_realization`), verifies completion,
+// termination, membership, and scalar/classification signature parity
+// (`signature::boundary_contract_matches_selected_schema` and
+// `signature::float_arithmetic_signature`), and rejects competing selections
+// for the same `BoundaryMachineId`. Constant evaluation can further close
+// compiler-owned `NumericPrimitive` calls via `direct::with_direct_numeric`.
+//
+// Scope boundary: this crate admits IEEE float numeric intrinsics only.
+// Non-numeric compiler intrinsics are refused here and require separate host
+// or physical admission.
+//
+// Unit tests live in `tests.rs` (custody sealing, numeric meaning
+// reconciliation, demand-scoped owner checks, catalog conversions, and slot
+// lookup) and in `direct.rs` (x86 AVX/FMA3 deployment feature checks).
+
 #![forbid(unsafe_code)]
 mod catalog;
 mod direct;
@@ -12,12 +35,12 @@ use selection::validate_external_provider_owners;
 use target_vocabulary::NearestIeeeFloatArithmeticRealization;
 #[derive(Debug, Clone)]
 pub struct AdmittedTerminalIntrinsics {
-    terminal: terminal_codec::TerminalExecutionIdentity,
+    terminal: terminal_codec::TerminalExecutionIdentity, // Custody token; `operations_for` refuses any other artifact.
     operations: Vec<(
         semantic_vocabulary::BoundaryMachineId,
         NearestIeeeFloatArithmeticRealization,
-    )>,
-    operations_sorted: bool,
+    )>, // Unique per `BoundaryMachineId`.
+    operations_sorted: bool, // True while `operations` stays strictly ascending by `BoundaryMachineId`, enabling binary search in `find_operation_index`.
 }
 
 impl AdmittedTerminalIntrinsics {
@@ -138,6 +161,9 @@ pub fn admit_terminal_intrinsics<'selection>(
             }
             let realization = signature::float_arithmetic_signature(realization, boundary, module)
                 .map_err(|reason| refuse(&reason))?;
+            // Track whether boundary IDs arrive in strictly ascending order so
+            // duplicate detection and later lookups stay O(log n) in the common
+            // sorted case without paying for a sort upfront.
             if operations_sorted {
                 if let Some(&(last_slot, _)) = operations.last() {
                     if boundary.id == last_slot {

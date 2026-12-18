@@ -1,4 +1,8 @@
 //! Alpha uses the register pipeline and emits a raw tape after physical binding.
+// Support module for `driver::register`: lowers a standalone Alpha program
+// through `compile_body::prepare_register_body`, allocates scalar homes and
+// callee-saved frames, and appends instructions to a raw `AlphaTape`.
+
 use super::compile_body::prepare_register_body;
 use crate::driver::image::plan_callables::{NativeProgramPlanningRequest, plan_program};
 use crate::driver::observations::{NativePipelineObservation, NativePipelineStage};
@@ -108,6 +112,8 @@ fn lower(
                 uses_indirect_dispatch |= function.uses_indirect_dispatch;
                 indirect_targets.extend_from_slice(&function.indirect_targets);
             }
+            // Indirect calls dispatch through a single emitted jump table, so
+            // every referenced target machine must be defined in this program.
             if !indirect_targets.is_empty() {
                 if indirect_targets.len() > 1 {
                     if !indirect_targets.is_sorted() {

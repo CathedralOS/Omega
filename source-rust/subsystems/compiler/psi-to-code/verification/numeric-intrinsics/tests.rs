@@ -1,3 +1,6 @@
+// Unit tests for `AdmittedTerminalIntrinsics` custody sealing, numeric meaning
+// reconciliation, demand-scoped owner validation, and catalog conversions.
+
 use super::*;
 use build_providers::plans::ProviderPlan;
 use native_intrinsics::CompilerIntrinsicExecutionIdentity;

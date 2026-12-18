@@ -1,4 +1,4 @@
-//! Verifies host runtime provisions against an approved program and keeps its runtime metadata.
+// Admits and indexes host runtime provisions, foreign calling applications, and native runtime plans against an approved program.
 
 use crate::AdmittedRuntimeInput;
 use calling_conventions::BoundaryCallingApplication;
@@ -141,12 +141,12 @@ pub struct NativeBindingRuntimeInputs<'a> {
 
 #[derive(Debug, Clone)]
 pub struct TerminalRuntimeHostProvisions<A> {
-    selection_identities: terminal_psi::TerminalIdentityTable,
-    installation: Option<psi_provider_selections::AdmittedProviderSelections>,
-    host: Vec<TerminalRuntimeHostProvision>,
-    host_requirements: Vec<RuntimeHostRequirement<A>>,
-    requirements_sorted_by_boundary: bool,
-    borrowed_storage_layouts: runtime_abi::NativeBorrowedStorageLayouts,
+    selection_identities: terminal_psi::TerminalIdentityTable, // Interned identities from the selected provider plans.
+    installation: Option<psi_provider_selections::AdmittedProviderSelections>, // Admitted provider installation if any.
+    host: Vec<TerminalRuntimeHostProvision>, // Normalized host realizations (with OS exit rewritten for Psi).
+    host_requirements: Vec<RuntimeHostRequirement<A>>, // Per-boundary verified foreign/native requirement records.
+    requirements_sorted_by_boundary: bool, // True when `host_requirements` is non-decreasing by `boundary` for O(log N) lookup.
+    borrowed_storage_layouts: runtime_abi::NativeBorrowedStorageLayouts, // Admitted borrowed-storage geometry.
 }
 
 /// Sorted index mapping each external binding's resolved `(requirement, optional_plan_id)`
@@ -181,6 +181,9 @@ impl<'a> ExternalBindingIndex<'a> {
         Self { rows }
     }
 
+    // Probe both wildcard `(requirement, None)` and plan-pinned
+    // `(requirement, Some(plan_id))` ranges; more than one hit across either
+    // range makes the foreign calling application ambiguous.
     fn unique_match(
         &self,
         requirement: &str,
@@ -733,19 +736,19 @@ impl<A> TerminalCallableRuntimeProvisions<A> {
 
 #[derive(Debug, Clone)]
 pub struct NativeRuntimePlan<A> {
-    identity: TerminalPsiIdentity,
-    manifest: [u8; 32],
-    entry: MachineId,
-    native_entry: MachineId,
-    selected_providers: [u8; 32],
-    source_providers: [u8; 32],
-    source_native_bindings: [u8; 32],
-    source_signature_identity: [u8; 32],
-    target_slot: target::ProgramEntrySlotDeclaration,
-    target_provider_proposals: Vec<TerminalTargetProviderProposal>,
-    host_provisions: TerminalRuntimeHostProvisions<A>,
-    private_entry_ram: Vec<CheckedPrivateEntryRamRecipe>,
-    scalar_applications: Option<AdmittedScalarApplications>,
+    identity: TerminalPsiIdentity, // Semantic identity of the admitted Terminal artifact.
+    manifest: [u8; 32],            // Artifact manifest digest bound at admission.
+    entry: MachineId,              // Semantic Terminal entry machine.
+    native_entry: MachineId,       // Physical adapter machine if present, otherwise `entry`.
+    selected_providers: [u8; 32],  // Digest of the closed selected-provider set.
+    source_providers: [u8; 32],    // Digest of the source provider selection before closure.
+    source_native_bindings: [u8; 32], // Digest of retained native bindings from `scope`.
+    source_signature_identity: [u8; 32], // Checked entry signature digest.
+    target_slot: target::ProgramEntrySlotDeclaration, // Target profile and entry slot declaration.
+    target_provider_proposals: Vec<TerminalTargetProviderProposal>, // Retained target provider proposals.
+    host_provisions: TerminalRuntimeHostProvisions<A>, // Verified host requirements and adapters.
+    private_entry_ram: Vec<CheckedPrivateEntryRamRecipe>, // Checked private-RAM recipes for entry setup.
+    scalar_applications: Option<AdmittedScalarApplications>, // Admitted scalar applications matching `installation`.
 }
 
 impl<A> NativeRuntimePlan<A> {

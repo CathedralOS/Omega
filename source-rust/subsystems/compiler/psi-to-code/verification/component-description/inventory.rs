@@ -1,4 +1,6 @@
-//! Reconstruct the entries, requirements and physical effects of the embedded Psi module.
+// Support module for component-description: independently derives entries,
+// exports, outgoing authority, custody constraints, and service bounds from
+// the embedded Psi module.
 use crate::records::*;
 use ::wire::digest_encoder::hex;
 use semantic_vocabulary::{BoundaryMachineId, ServiceId};
@@ -90,14 +92,14 @@ pub fn register_mechanism_assumption(
 }
 
 pub struct DerivedInventory {
-    pub called_requirement_identities: Vec<String>,
-    pub entries: Vec<ComponentEntry>,
-    pub export_contracts: Vec<ExportContract>,
-    pub custody: Vec<CustodyConstraint>,
-    pub port_writes: Vec<(ServiceId, u16, u8)>,
-    pub register_accesses: Vec<(ServiceId, terminal_psi::RegisterOperation)>,
-    pub concrete_service_reach: Vec<ServiceId>,
-    pub service_bounds: Vec<InstallationServiceBound>,
+    pub called_requirement_identities: Vec<String>, // Strictly sorted and deduplicated.
+    pub entries: Vec<ComponentEntry>,               // Strictly sorted and deduplicated.
+    pub export_contracts: Vec<ExportContract>,      // Strictly sorted and deduplicated.
+    pub custody: Vec<CustodyConstraint>,            // Strictly sorted and deduplicated.
+    pub port_writes: Vec<(ServiceId, u16, u8)>,     // Strictly sorted and deduplicated.
+    pub register_accesses: Vec<(ServiceId, terminal_psi::RegisterOperation)>, // Strictly sorted and deduplicated.
+    pub concrete_service_reach: Vec<ServiceId>, // Strictly sorted and deduplicated.
+    pub service_bounds: Vec<InstallationServiceBound>, // Strictly sorted and deduplicated.
 }
 
 pub fn derive_component_inventory(
@@ -331,6 +333,8 @@ pub fn derive_component_inventory(
             if declarations.len() > 1 && !declarations.is_sorted_by_key(|(id, _)| *id) {
                 declarations.sort_by_key(|(id, _)| *id);
             }
+            // On duplicate BoundaryMachineIds, keep the last declaration to match
+            // map-overwrite semantics while avoiding allocation when already sorted.
             let mut write_index = 0;
             for read_index in 0..declarations.len() {
                 if write_index > 0 && declarations[write_index - 1].0 == declarations[read_index].0

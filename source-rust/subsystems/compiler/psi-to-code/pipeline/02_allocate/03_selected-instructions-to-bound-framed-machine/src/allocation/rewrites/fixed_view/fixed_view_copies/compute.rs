@@ -1,3 +1,6 @@
+// Invokes fixed-view copy materialization against staged precolored segment
+// homes and the register environment's allocation constraint keys.
+
 use crate::allocation::rewrites::materialize_fixed_view_copies;
 use crate::allocation::{FixedViewCopyPolicy, MaterializedFixedViewCopies};
 use optimization_core::OptimizationWorkBudget;

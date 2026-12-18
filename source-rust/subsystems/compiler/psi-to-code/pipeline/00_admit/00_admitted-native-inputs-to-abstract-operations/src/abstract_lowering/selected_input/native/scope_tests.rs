@@ -1,3 +1,5 @@
+// Unit tests for `selected_input::native`: covers suspension-site retention, work-unit identity sensitivity to scalar values and targets, raw full-module lowering, byte-record bit-pattern validity, and optimizer-only facts.
+
 use super::*;
 use semantic_vocabulary::{
     BlockId, ContractId, EdgeId, IntegerSign, IntegerType, IntegerValue, MachineId, OperationId,

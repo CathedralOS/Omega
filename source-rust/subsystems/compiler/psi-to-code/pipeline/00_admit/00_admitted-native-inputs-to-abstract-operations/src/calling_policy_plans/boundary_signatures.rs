@@ -1,5 +1,7 @@
 //! Match opaque occurrences to their exact physical placements.
 
+// Support module for `calling_policy_plans`: locates an opaque shape node's unique parameter or result path in the postorder boundary shape graph and resolves its validated wire placement.
+
 use crate::calling_policy_plans::opaque_representations::{
     BoundaryOpaqueRepresentationMovement, BoundaryOpaqueRepresentationMovementRole,
     BoundaryOpaqueRepresentationPathElement,
@@ -10,10 +12,10 @@ pub use calling_conventions::{
 };
 
 pub(super) struct BoundaryOpaqueMovementGeometry<'geometry> {
-    pub shapes: &'geometry [BoundaryValueShape],
+    pub shapes: &'geometry [BoundaryValueShape], // Acyclic postorder graph; child indices must be strictly less than their parent's index.
     pub fields: &'geometry [BoundaryValueField],
-    pub parameters: &'geometry [u16],
-    pub result: Option<u16>,
+    pub parameters: &'geometry [u16], // Root indices into `shapes`, one per semantic formal parameter.
+    pub result: Option<u16>,          // Optional root index into `shapes` for the return value.
     pub native_parameters: &'geometry [calling_conventions::BoundaryNativeParameterGeometry],
 }
 
@@ -121,6 +123,7 @@ pub(crate) fn boundary_shape_path(
     Ok(Some(reversed))
 }
 
+// Builds the path bottom-up so each recursive call pushes its own segment in O(1); the caller reverses once at the top.
 fn boundary_shape_path_reversed(
     shapes: &[BoundaryValueShape],
     fields: &[BoundaryValueField],

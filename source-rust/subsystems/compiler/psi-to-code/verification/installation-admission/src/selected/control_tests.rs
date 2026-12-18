@@ -1,3 +1,6 @@
+// Support test module for installation-admission::selected: exercises CFG
+// reachability and dominator-based instruction precedence on branching graphs.
+
 use super::control::Graph;
 use register_model::{RegisterConstraintFamily, RegisterConstraintKey};
 use selected_instructions::{

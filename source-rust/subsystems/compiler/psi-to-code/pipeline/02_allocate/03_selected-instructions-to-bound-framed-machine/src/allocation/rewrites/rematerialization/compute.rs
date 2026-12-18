@@ -1,3 +1,7 @@
+// Executes the two phases of staged active-resident pressure rematerialization:
+// victim selection, classification, rewrite, and legality re-analysis, followed
+// by post-allocation manifest projection once homes are assigned.
+
 use crate::allocation::assignment::post_allocation_manifest::project_post_allocation_optimization_manifest;
 use crate::allocation::{
     PressureRematerializationError, PressureRematerializationPolicy,
@@ -93,6 +97,8 @@ pub(crate) fn stage_optimized_active_resident_rematerialization_pressure(
         return Err(OptimizedActiveResidentRematerializationError::NoAppliedAction);
     }
 
+    // Re-analyze liveness, live ranges, and legality on the rewritten program
+    // and verify that no entry transitions remain before accepting the stage.
     let liveness = analyze_liveness(&rematerialization)
         .map_err(OptimizedActiveResidentRematerializationError::Liveness)?;
     let ranges = analyze_live_ranges(&rematerialization, &liveness)

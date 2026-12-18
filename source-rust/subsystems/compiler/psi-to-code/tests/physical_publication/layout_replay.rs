@@ -1,4 +1,5 @@
-//! A published body retains the input to each selected layout rewrite when audited.
+// We verify that audited object publication retains intermediate resolved-layout
+// rows between selected x86 branch rewrites and rejects tampered receipts or bytes.
 use super::*;
 use encoding_admission::layout::relaxation::validate_resolved_layout_optimization;
 use machine_code::layout::X86BranchRelaxationRun;

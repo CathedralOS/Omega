@@ -1,5 +1,6 @@
-//! Measure an installed handler against its admitted entry and physical call graph.
-//! Image publication independently checks the completed body and arrival bridge.
+// Support submodule for `installation_binding`: measures a retained installed
+// interrupt handler's finite physical stack demand and verifies software-fault
+// exclusion before arrival composition (image publication re-checks the completed body).
 use installation_admission::selected::correlate_native_instruction_sources;
 use installation_conditions::{InstalledBodyFaultPremises, InstalledInterruptStackRequirement};
 use selected_instructions::{MachineEncodedTrapBehavior as Trap, SelectedInstructionKind as Kind};
@@ -124,6 +125,10 @@ pub fn measure_installed_handler(
     Ok(MeasuredInstalledHandler(requirement))
 }
 
+// Fatal interrupt handlers cannot survive a nested software fault, so when any
+// fatal entry exists we require a closed call graph with zero foreign calls, no
+// floating-point state, and every instruction either trap-free or discharged by
+// checked RAM/stack/CPL0 premises.
 fn plan_fault_exclusion(
     frame: &frame_planning::PhysicalFrameProgram,
     facts: &physical_program::EmissionFacts,

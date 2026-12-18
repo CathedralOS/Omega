@@ -1,3 +1,6 @@
+// Randomized cross-check verifying `intersect_candidates` agrees with naive
+// sorted-set retention across varying candidate list counts and sizes.
+
 use super::intersect_candidates;
 use register_model::RegisterViewId;
 

@@ -1,3 +1,5 @@
+// Support module in `operations::storage` that validates runtime index selectors (<= 64-bit integers) and resolves primitive leaf scalar types along structural paths.
+
 use semantic_vocabulary::{ScalarType, StructuralTypeId, ValueId};
 use terminal_psi::{StructuralPathSegment, StructuralTypeDeclaration};
 

@@ -1,3 +1,6 @@
+// Unit tests for `view_extent` and `AccessView` wrapper-machine provenance and
+// field-resolution checks in `function_field`.
+
 use super::*;
 
 #[test]

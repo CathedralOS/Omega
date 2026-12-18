@@ -1,14 +1,15 @@
-//! Verify the supplied entries and providers in a target with open requirements.
+// Support module for `target_supply` that validates supplied providers on an
+// incomplete deployment row and renders missing-provider diagnostics.
 use diagnostics::Diagnostic;
 
 /// Missing requirements and the selected providers joined to this publication.
 /// Diagnostic names come from the source that declared each requirement.
 #[derive(Debug)]
 pub struct MissingTargetSupplies {
-    pub(crate) target: target::TargetProfile,
-    pub(crate) artifact: std::sync::Arc<terminal_codec::CanonicalTerminalArtifact>,
-    pub(crate) rows: Box<crate::SelectedProviderRealization>,
-    pub(crate) requirements: Vec<(semantic_vocabulary::BoundaryMachineId, Option<String>)>,
+    pub(crate) target: target::TargetProfile, // Deployment target lacking one or more providers.
+    pub(crate) artifact: std::sync::Arc<terminal_codec::CanonicalTerminalArtifact>, // Published artifact whose requirements went unsatisfied.
+    pub(crate) rows: Box<crate::SelectedProviderRealization>, // Partial provider realization that was supplied for `target`.
+    pub(crate) requirements: Vec<(semantic_vocabulary::BoundaryMachineId, Option<String>)>, // Unsatisfied boundaries paired with optional source labels.
 }
 
 impl MissingTargetSupplies {
@@ -34,6 +35,9 @@ impl MissingTargetSupplies {
                 refuse("an incomplete deployment lost its target provider rows".to_owned())
             })?;
         let scalar = &module.scalars.scalar_applications;
+        // With no scalar conditions, admitting the supplied provider selection
+        // suffices; otherwise we still run constant checking over the entry
+        // roots so scalar errors surface before Build treats the row as incomplete.
         if scalar.conditions.is_empty() {
             return proposal
                 .selection

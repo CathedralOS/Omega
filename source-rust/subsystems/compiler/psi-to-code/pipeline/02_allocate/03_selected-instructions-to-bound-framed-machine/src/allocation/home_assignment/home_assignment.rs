@@ -1,13 +1,19 @@
-/*
-We solve transition-free, spill-free virtual-to-physical register home
-assignment over live ranges, allocation legality, tied-operand components,
-directional early clobbers, and target register-unit interference.
+// Transition-free, spill-free virtual-to-physical register home assignment.
+//
+// We solve register-home assignment over validated live ranges, allocation
+// legality, tied-operand components, directional early clobbers, and target
+// register-unit interference via `compute::compute_terminal_register_homes`.
+// `assign_register_homes_reusing` then seals the `RegisterHomePlan` with a
+// `RegisterHomeReceipt` binding the register environment, allocator
+// availability, function count, and assignment count so downstream stages can
+// verify which inputs produced an `AssignedRegisterHomes` without re-running
+// the solver.
 
-The solver produces a `RegisterHomePlan` and a `RegisterHomeReceipt`. The
-receipt binds the plan to the live ranges, allocation rules and register
-environment used to assign its homes. Consumers can identify which inputs
-produced a set of `AssignedRegisterHomes` without running the solver again.
-*/
+// Scope boundary: this module only solves spill-free home assignment and marks
+// recoverable pressure failures via `RegisterHomeError::admits_runtime_recovery`
+// (`NoCompatibleHome`, `NoCommonCandidate`, `UnresolvedEntryTransitions`).
+// Rewriting selected instructions to relieve pressure (splits, spills, and
+// rematerializations) lives in `assignment/runtime_spill/`.
 
 use register_environment::ValidatedTargetRegisterEnvironment;
 use selected_instruction_analyses::{ValidatedAllocationLegality, ValidatedLiveRanges};

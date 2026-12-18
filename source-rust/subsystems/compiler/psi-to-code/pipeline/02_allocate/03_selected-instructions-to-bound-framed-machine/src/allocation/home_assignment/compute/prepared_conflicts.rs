@@ -1,3 +1,7 @@
+// CSR interference and early-clobber conflict graph per allocation domain,
+// paired with thread-locally cached 128-bit physical view conflict masks (or a
+// wide byte-matrix fallback when the register model has more than 128 views).
+
 use std::cell::RefCell;
 use std::sync::Arc;
 
@@ -201,17 +205,17 @@ impl DomainPair {
 }
 
 pub(crate) struct PreparedConflicts {
-    offsets: Vec<u32>,
-    row_ends: Vec<u32>,
-    entries: Vec<PreparedNeighbor>,
-    affinity_offsets: Vec<u32>,
+    offsets: Vec<u32>, // Start offset in `entries` for each domain (`len == domain_count + 1`).
+    row_ends: Vec<u32>, // Exclusive end offset in `entries` after per-row deduplication (`row_ends[d] <= offsets[d + 1]`).
+    entries: Vec<PreparedNeighbor>, // Sorted unique neighbors per domain, packed as `(neighbor << 3) | relation_mask`.
+    affinity_offsets: Vec<u32>, // CSR prefix sums for the subset of neighbors that carry copy affinities.
     affinity_entries: Vec<PreparedNeighbor>,
     view_count: usize,
-    physical_counts: PhysicalCounts,
+    physical_counts: PhysicalCounts, // Number of conflicting used views per physical view ID (for neighbor-stranding checks).
     max_any_physical_conflicts: usize,
     uniform_physical_conflicts: bool,
-    physical_matrix: Vec<u8>,
-    conflict_masks: ConflictMasks,
+    physical_matrix: Vec<u8>, // Wide fallback `view_count * view_count` relation table when `conflict_masks` is `Empty`.
+    conflict_masks: ConflictMasks, // Indexed by `[other_view][relation_mask (0..8)]` on the <=128-view bitmask path.
 }
 
 impl Default for PreparedConflicts {
@@ -263,8 +267,13 @@ impl DomainPair {
     }
 }
 
+// Swaps bits 1 (`left_defines`) and 2 (`right_defines`) while leaving bit 0
+// (`interferes`) unchanged, reversing a directed 3-bit `DomainPair` mask in O(1).
 const REV_MASK: [u8; 8] = [0, 1, 4, 5, 2, 3, 6, 7];
 
+// Packs a 29-bit neighbor domain index in the upper bits and a 3-bit
+// `DomainPair` relation mask in the low bits so sorting by raw `u32` orders by
+// neighbor index directly.
 #[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
 struct PreparedNeighbor(u32);
 

@@ -1,11 +1,10 @@
-//! Offline one-register write-back model for the direct integer spill stream.
-//! Requests have a separate operand scratch. Keeping one value across requests
-//! is optional. Block boundaries and calls require all slots up to date.
+// We compute the offline one-register write-back lower bound for a straight-line
+// window of direct integer spill accesses between calls and block boundaries.
 
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Request {
-    pub slot: u32,
-    pub writes: bool,
+    pub slot: u32,    // Virtual-register spill slot ID.
+    pub writes: bool, // True for a spill store, false for a reload.
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -31,11 +30,12 @@ impl Traffic {
     }
 }
 
+// Reusable DP buffers so `traffic::measure` avoids per-window allocations.
 #[derive(Default)]
 pub(super) struct ScheduleScratch {
-    slots: Vec<u32>,
-    current: Vec<Option<Traffic>>,
-    next: Vec<Option<Traffic>>,
+    slots: Vec<u32>,               // Deduplicated sorted slot IDs in the current window.
+    current: Vec<Option<Traffic>>, // Best prefix cost per DP state at the previous request.
+    next: Vec<Option<Traffic>>, // Scratch frontier for the current request, swapped into `current`.
 }
 
 // State 0 is empty. Each slot gets two more states, clean then dirty.
@@ -50,6 +50,8 @@ pub(super) fn minimum_with_scratch(
     requests: &[Request],
     scratch: &mut ScheduleScratch,
 ) -> Option<Traffic> {
+    // Cap window length so the O(|requests| * |slots|) DP stays bounded on
+    // pathological blocks; callers count `None` under `unsupported_windows`.
     if requests.len() > 256 {
         return None;
     }

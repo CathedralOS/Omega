@@ -1,3 +1,6 @@
+// Validates that a `TaskRuntime` activation demand binds uniquely to one
+// retained selected provider plan, one requirement method, and one covering row.
+
 use super::{identity_text, nonzero};
 use build_providers::plans::{ServiceMethod, ServiceSchema};
 use diagnostics::Diagnostic;

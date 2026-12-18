@@ -1,5 +1,7 @@
-//! Offline audit of one capture at a time. Do not rely on line ordering across
-//! files. Refuse ambiguous body-local IDs instead of joining unrelated functions.
+// Offline capture audit replaying `graphs.csv` and `problems.csv` one capture
+// at a time to verify quotient merges, chordality loss witnesses, factor
+// graphs, and optimality certificates.
+
 mod production;
 mod structure;
 

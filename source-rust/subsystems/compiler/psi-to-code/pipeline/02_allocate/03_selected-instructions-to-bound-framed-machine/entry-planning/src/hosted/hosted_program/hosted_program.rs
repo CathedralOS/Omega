@@ -1,4 +1,21 @@
-//! Select a hosted entry after its reachable physical frames have closed.
+// Select and validate the hosted program entry wrapper once reachable physical
+// frames and stack demands have closed.
+//
+// We verify that the `PhysicalFrameProgram`, `StackDemand`, and any
+// `AdmittedHostedReceiver` agree on Psi identity, target, entry machine, and
+// profile. From those we choose one of four `HostedEntryMode`s: `LinuxArguments`
+// for Linux CLI schemas, `Receiver` when a hosted receiver binding is present,
+// `LoaderStack` when foreign calls force execution onto the OS loader stack, or
+// `OwnedStack` when the entire call graph fits in a private fixed stack. Modes
+// running on the loader stack are checked against the target's supply minus
+// `LOADER_STACK_HEADROOM_BYTES`; owned-stack modes reserve a 16-byte-aligned
+// stack plus aligned private-RAM extents.
+//
+// This module does not assign concrete BSS addresses. `plan_storage` only proves
+// that the stack and receiver extents fit without overflow starting from origin
+// zero; final placement is deferred to image layout.
+//
+// Unit tests for fixed-stack sizing and alignment rejection live in `tests.rs`.
 use crate::hosted_entry::ReceiverStorage;
 use diagnostics::Diagnostic;
 use frame_planning::PhysicalFrameProgram;
@@ -12,10 +29,10 @@ use program_entry_contracts::hosted_receiver::AdmittedHostedReceiver;
 use target_vocabulary::publication::EmissionProgramFacts;
 
 pub struct HostedProgramEntryRequest<'a> {
-    pub frame: &'a PhysicalFrameProgram,
-    pub program: &'a EmissionProgramFacts,
-    pub receiver: Option<AdmittedHostedReceiver>,
-    pub demand: StackDemand,
+    pub frame: &'a PhysicalFrameProgram, // Closed physical frames whose entry machine we are wrapping.
+    pub program: &'a EmissionProgramFacts, // Semantic signature facts used to detect free Unit entries.
+    pub receiver: Option<AdmittedHostedReceiver>, // Checked receiver/CLI contract, if the entry takes hosted inputs.
+    pub demand: StackDemand, // Measured call-graph stack bound; must match `frame`'s Psi, target, and entry.
 }
 
 impl HostedProgramEntryRequest<'_> {

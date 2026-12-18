@@ -1,3 +1,5 @@
+// Walks functions in lockstep across selected code, live ranges, and recovery classifications to derive and apply actions.
+
 use register_model::RegisterInstructionConstraint;
 use selected_instructions::SelectedInstructionPlan;
 

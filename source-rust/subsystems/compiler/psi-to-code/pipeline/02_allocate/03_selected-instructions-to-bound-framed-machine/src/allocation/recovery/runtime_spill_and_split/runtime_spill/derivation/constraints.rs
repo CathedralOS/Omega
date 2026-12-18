@@ -1,4 +1,4 @@
-//! Target spill-instruction constraint verification and clobber/cost derivation.
+// Verifies target spill-instruction constraints and derives the `SpillTransferKind`, effective clobbers, and store cost.
 
 #![deny(clippy::wildcard_enum_match_arm)]
 
@@ -107,14 +107,14 @@ pub(crate) struct SpillAccessConstraints<'source> {
     pub address: &'source RegisterInstructionConstraint,
     pub load: &'source RegisterInstructionConstraint,
     pub store: &'source RegisterInstructionConstraint,
-    pub direct_frame_load: bool,
-    pub direct_frame_store: bool,
-    pub direct_float_frame: bool,
-    pub carrier_class: RegisterClassId,
+    pub direct_frame_load: bool, // True when the load addresses the stack slot directly without `FrameAddress`.
+    pub direct_frame_store: bool, // True when the store addresses the stack slot directly without `FrameAddress`.
+    pub direct_float_frame: bool, // True for `LoadFloat64Frame`/`StoreFloat64Frame` (no GPR carrier conversion).
+    pub carrier_class: RegisterClassId, // GPR class used for `FrameAddress` and `bits_conversion` carriers.
     pub bits_conversion: Option<BitsConversion<'source>>,
-    pub reload_clobbers: Vec<RegisterUnitId>,
+    pub reload_clobbers: Vec<RegisterUnitId>, // Effective clobbers after stripping x86-64 `RFLAGS` when `slot.alignment <= 16`.
     pub store_clobbers: Vec<RegisterUnitId>,
-    pub store_cost: usize,
+    pub store_cost: usize, // Budget-step weight per emitted spill store.
     pub has_access_clobbers: bool,
 }
 

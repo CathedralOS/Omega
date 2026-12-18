@@ -1,4 +1,6 @@
-//! Checked call shapes and argument constraints for selected libSystem and glibc imports.
+// Support module defining the checked call-shape and constant-argument
+// contracts for selected libSystem and glibc imports.
+
 use calling_conventions::{
     BoundaryEntryPlan, CallSignature, CallingPolicy, terminal_layout::scalar_shape,
 };

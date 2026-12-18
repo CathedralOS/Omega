@@ -1,12 +1,5 @@
-/*
-We verify Linux supervisor-call (`SystemCall`) selected-form encodings and
-machine-effect declarations across `isa-aarch64` and `isa-x86_64`. Given an
-architecture's arity 0..=6 fixed-register transport rows, kernel-entry clobbers,
-encoder, validator, and replay hook, we check every arity and representative
-syscall number, verify control and stack effects, and assert that unsupported
-targets, non-canonical register models, duplicate or reordered operand views,
-and single-bit instruction mutations are refused.
-*/
+// We verify Linux `SystemCall` selected-form encodings and machine-effect
+// catalog declarations across `isa-aarch64` and `isa-x86_64`.
 
 use register_model::{
     PreparedRegisterConstraintCatalog, RegisterConstraintFamily, RegisterConstraintKey,
@@ -20,8 +13,8 @@ use selected_instructions::{
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Encoding {
-    pub bytes: Vec<u8>,
-    pub effects: MachineEncodedEffects,
+    pub bytes: Vec<u8>, // Emitted machine-code bytes for the supervisor call.
+    pub effects: MachineEncodedEffects, // Decoded or declared architectural effects to compare against the row.
 }
 
 pub fn conformance<E>(

@@ -1,3 +1,5 @@
+// Walks each selected function and its assigned register homes to collect callee-saved register writes for `preservation::compute`.
+
 use super::{super::AllocatedCalleeSavedRequirementError, DirectTraversal};
 
 pub(crate) fn derive(
@@ -10,6 +12,8 @@ pub(crate) fn derive(
         return Err(AllocatedCalleeSavedRequirementError::FunctionRosterMismatch);
     }
     for (function, homes) in selected.iter().zip(homes) {
+        // Hardware-entry functions carry assembly entry ABI contracts whose
+        // preserved register accounting differs from ordinary call-ABI functions.
         if contracts
             .function_abi(function.machine)
             .is_some_and(|abi| abi.assembly_hardware_entry.is_some())

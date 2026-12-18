@@ -1,10 +1,19 @@
-/*
-We project the staged result of whichever allocation procedure ran
-(`StagedAllocation`) into one `AllocationOutput` borrow and admit it as
-`RetainedAllocation`. Publication lowers the admitted allocation directly into
-`MachineBody` and retains optional allocation and post-allocation replay
-evidence separately when explicit verification is requested.
-*/
+// We unify the outputs of all four allocation procedures behind one borrowed
+// `AllocationOutput` projection and one owned `RetainedAllocation` admission
+// handle. Each procedure produces its own staged type (`StagedAllocation`
+// variants); `ProjectAllocation` projects them into a single uniform borrow so
+// post-allocation invariant checking, callee-saved preservation discovery, and
+// machine-effect capture do not branch on which recovery path ran.
+//
+// `RetainedAllocation::admit` validates invariants and freezes the owned
+// snapshot (`CurrentAllocation`), and `RetainedAllocation::publish` lowers that
+// admitted allocation directly into `FramedNativeBody`, keeping replay evidence
+// only when the compilation explicitly requested stage-input retention.
+
+// Scope boundary: this module only projects, admits, and retains the chosen
+// allocation result. It does not choose between recovery procedures (see
+// `../../allocate_registers.rs`) or replay custody receipts during default
+// compilation (see `../publication_validation/mod.rs`).
 
 macro_rules! allocation_output {
     ($self:expr, $placed:expr, $selected:expr, $history:expr, $evidence:expr) => {
@@ -82,9 +91,9 @@ pub struct AllocationOutput<'program> {
     ranges: &'program ValidatedLiveRanges,
     legality: &'program ValidatedAllocationLegality,
     homes: &'program AssignedRegisterHomes,
-    manifest: &'program ValidatedPostAllocationOptimizationManifest,
+    manifest: &'program ValidatedPostAllocationOptimizationManifest, // Post-allocation transformation record chaining back to `history`.
     environment: &'program ValidatedTargetRegisterEnvironment,
-    evidence: AllocationEvidence,
+    evidence: AllocationEvidence, // Producer custody receipt or spill manifest used only on explicit publication replay.
     selections: &'program OptimizationSelections,
     budget: OptimizationWorkBudget,
     history: &'program SelectedOptimizationRecord,
@@ -154,6 +163,6 @@ failed_display!(AllocationAdmissionError, "allocation admission failed");
 #[derive(Debug)]
 pub struct AllocationResult {
     pub program: crate::FramedNativeBody,
-    pub replay: Option<RetainedAllocation>,
+    pub replay: Option<RetainedAllocation>, // Populated only when `NativeBodyFacts::retains_stage_inputs()` is true.
     pub machine_replay: Option<crate::post_allocation::RetainedPostAllocationMachine>,
 }

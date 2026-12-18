@@ -1,15 +1,13 @@
-/*
-We provide a bounded receiving view (`ProviderPlanInput`) over the v8
-provider-plan commitment preimage. We authenticate the complete SHA-256
-commitment and validate canonical schema and row ordering before exposing
-checked-adapter row coordinates so artifact consumers can join checked
-realizations to verified bodies without minting a `ProviderPlan` or granting
-execution authority.
-*/
+// Support module for component-description: authenticates and parses bounded
+// v8 provider-plan commitment preimages without minting a `ProviderPlan` or
+// granting execution authority.
 
 use ::wire::digest_encoder::content_identity;
 use service_surface::ServiceMembershipSubject;
 
+// @Volatile: `PROVIDER_PLAN_DOMAIN` and the field layout parsed in
+// `ProviderPlanInput::read` must stay in lockstep with the v8 provider-plan
+// commitment writer in `build-providers`.
 const PROVIDER_PLAN_DOMAIN: &[u8] = b"omega.provider-plan.blake3.v8\0";
 
 // Matches `MAX_COMPONENT_DESCRIPTION_BYTES` and `terminal-wire`'s 64 MiB load budget.
@@ -19,7 +17,7 @@ const EMPTY_REQUIREMENT_SLOT: u32 = u32::MAX;
 const LINEAR_REQUIREMENT_SCAN_LIMIT: usize = 8;
 
 struct RequirementNameIndex {
-    slots: Vec<u32>,
+    slots: Vec<u32>, // Empty for <= LINEAR_REQUIREMENT_SCAN_LIMIT (linear scan); otherwise power-of-two open-addressed FNV-1a table storing entry indices, with EMPTY_REQUIREMENT_SLOT sentinel.
 }
 
 impl RequirementNameIndex {
@@ -70,8 +68,8 @@ impl RequirementNameIndex {
 }
 
 enum MethodCoverageSet {
-    Inline(u64),
-    Overflow(Vec<bool>),
+    Inline(u64),         // Zero-allocation bitmask for schemas with <= 64 methods.
+    Overflow(Vec<bool>), // Fallback for > 64 methods.
 }
 
 impl MethodCoverageSet {

@@ -1,3 +1,5 @@
+// Recomputes liveness, live ranges, and allocation legality over the transformed fixed-view copy graph for `reanalysis`.
+
 use crate::allocation::{
     ValidatedAllocationLegality, ValidatedLiveRanges, ValidatedLiveness,
     analyze_allocation_legality, analyze_live_ranges, analyze_liveness,

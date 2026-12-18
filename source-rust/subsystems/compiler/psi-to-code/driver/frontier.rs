@@ -1,4 +1,8 @@
 //! Bounded downstream comparison over a small, explicit set of graph choices.
+// Support module for `driver` (`graph-probes` feature): compares direct image
+// text/file/occupied-byte measurements across a bounded bitmask of rewrite sites
+// and verifies that the winning configuration reproduces before publication.
+
 use super::{Diagnostic, FinishedNativeImage, RetainedStageInputs};
 use native_artifact::RequestedNativeArtifact;
 use selected_rewrites::GraphComparison;
@@ -7,11 +11,11 @@ type ResearchResult<Value> = Result<Value, Vec<Diagnostic>>;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Measurement {
-    mask: usize,
-    text: usize,
-    file: usize,
-    digest: String,
-    occupied: u64,
+    mask: usize, // Bitmask over sorted rewrite sites (0 = ordinary baseline; bits 3..4 = copy chains).
+    text: usize, // Final `.text` section length in bytes; primary objective.
+    file: usize, // Complete emitted image length in bytes; co-primary Pareto objective.
+    digest: String, // BLAKE3 hex digest of the emitted image bytes for exact tie/reproduction checks.
+    occupied: u64, // Sum of occupied body bytes across workers; breaks only exact `(text, file)` ties.
 }
 
 type Compilation = (FinishedNativeImage, RetainedStageInputs);

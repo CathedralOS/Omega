@@ -1,5 +1,5 @@
-//! Cross-target entry bridge tests compare completed recipes with the
-//! independent published-byte check and a replay of the issued request.
+// We test cross-target native entry bridges and hosted receiver entries against
+// independent published-byte verification and canonical request replay.
 use entry_planning::test_support::native_entry_bridge::{
     NativeEntryBridgeError as Error, NativeEntryBridgeRequest,
     plan_installed_interrupt_entry_bridge, plan_native_entry_bridge,

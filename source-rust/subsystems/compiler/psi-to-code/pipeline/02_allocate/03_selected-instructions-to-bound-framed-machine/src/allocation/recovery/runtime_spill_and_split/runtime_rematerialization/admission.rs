@@ -1,3 +1,5 @@
+// Validates whether a virtual register can be rematerialized before its uses and constructs the per-use regeneration template.
+
 #![deny(clippy::wildcard_enum_match_arm)]
 
 use operation_evidence::provenance::ValueDefinitionSite;
@@ -25,13 +27,13 @@ use crate::allocation::rewrites::selected_operands::selected_operand;
 /// `rematerialize_local_batch` pass, avoiding repeated O(M) memory-access
 /// scans and O(N) instruction/register scans per candidate.
 pub(crate) struct BatchAdmitContext {
-    inst_offsets: Vec<u32>,
-    inst_accesses: Vec<u32>,
-    op_writes: Vec<(OperationId, PlaceId, u32)>,
-    base_scan: usize,
-    budget_limit: u64,
-    first_instruction: u32,
-    first_register: u32,
+    inst_offsets: Vec<u32>, // CSR offsets into `inst_accesses`, indexed by `SelectedInstructionId.0`.
+    inst_accesses: Vec<u32>, // Indices into `function.memory_accesses` grouped by instruction.
+    op_writes: Vec<(OperationId, PlaceId, u32)>, // Sorted `(operation, place, access_idx)` for O(log M) `WritePlace` lookup.
+    base_scan: usize, // Precomputed `rewrite_scan` step cost shared across the batch.
+    budget_limit: u64, // Validation-step ceiling from `required_rewrite_budget`.
+    first_instruction: u32, // First fresh `SelectedInstructionId` available for the batch.
+    first_register: u32, // First fresh `VirtualRegisterId` available for the batch.
 }
 
 impl BatchAdmitContext {
@@ -145,20 +147,18 @@ pub(crate) enum Lineage {
 
 pub(crate) struct Admission<'source> {
     pub function: &'source SelectedFunction,
-    /// Ascending, one entry per block that uses the victim.
-    pub use_blocks: Vec<usize>,
-    pub uses: usize,
-    pub initializer: Option<SelectedInstructionId>,
+    pub use_blocks: Vec<usize>, // Strictly ascending block indices that have at least one rewritten use.
+    pub uses: usize,            // Total rewritten use count across `use_blocks` (always >= 1).
+    pub initializer: Option<SelectedInstructionId>, // Operation-backed store that initializes a local-batch address and must keep the original register.
     pub victim: &'source VirtualRegister,
     pub lineage: Lineage,
-    /// The definition each use regenerates: `MaterializeI64` or `FrameAddress`.
-    pub kind: SelectedInstructionKind,
-    pub source_register: Option<VirtualRegisterId>,
+    pub kind: SelectedInstructionKind, // Definition instruction kind regenerated before each use.
+    pub source_register: Option<VirtualRegisterId>, // Base pointer register for 1-input `ReadOnlyPackedLoad` rematerialization.
     pub provenance: SelectedInstructionProvenance,
-    pub first_instruction: u32,
-    pub first_register: u32,
+    pub first_instruction: u32, // Starting fresh `SelectedInstructionId`.
+    pub first_register: u32,    // Starting fresh `VirtualRegisterId`.
     pub row: &'source RegisterInstructionConstraint,
-    pub clobbers_live_units: bool,
+    pub clobbers_live_units: bool, // False for x86-64 `FrameAddress` when `slot.alignment <= 16` (`lea` does not touch `RFLAGS`).
 }
 
 pub(crate) struct BatchAdmitState<'a> {

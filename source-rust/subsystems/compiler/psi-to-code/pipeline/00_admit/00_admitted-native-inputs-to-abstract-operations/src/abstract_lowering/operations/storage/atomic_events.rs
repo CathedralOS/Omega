@@ -1,3 +1,5 @@
+// Support module in `operations::storage` that lowers `AtomicAccess` operations into `AbstractOperation::AtomicEvent` and computes their backward-reaching residency/coherence edges.
+
 use abstract_operations::atomic::{AbstractAtomicLocation, AtomicStorageTypes};
 use abstract_operations::{
     AbstractAtomicEvent, AbstractOperation, AtomicResidencyEdge, AtomicResidencySource,
@@ -209,9 +211,10 @@ fn insert_unique_sorted<T: Ord>(values: &mut Vec<T>, value: T) -> bool {
     }
 }
 
+// Compressed sparse row (CSR) predecessor table indexed by dense block index.
 struct PredecessorGraph {
-    offsets: Vec<usize>,
-    predecessors: Vec<usize>,
+    offsets: Vec<usize>, // Length `block_count + 1`; slice `offsets[i]..offsets[i + 1]` gives block `i`'s predecessors.
+    predecessors: Vec<usize>, // Deduplicated predecessor block indices packed contiguously per successor.
 }
 
 impl PredecessorGraph {
@@ -272,6 +275,10 @@ impl PredecessorGraph {
     }
 }
 
+// Walk backward along the CFG from `target` to collect every reaching write,
+// effect, or `Initial` entry residency for the atomic cell. Fail closed with
+// `UnsupportedAtomicCoherence` on cycles without an intervening write,
+// unreachable blocks, or any unknown/unprojectable predecessor edge.
 fn reaching_fact(
     machine: &TerminalMachine,
     target: OperationId,

@@ -1,5 +1,31 @@
 //! Assemble the root and its private callables into the requested image.
 
+// Mechanism (Notes Last Updated: 2026-12-18)
+//
+// We coordinate register-machine image preparation from an `AdmittedRealization`
+// down to `ProgramImageInput` (single image) or `CohortImageInput` (multi-entry
+// test cohort):
+//   1. `plan_callables::plan_program` lowers the root to target operations and
+//      closes the transitive set of reachable private callback bodies.
+//   2. `object_emission::{emit_realization_object, emit_cohort_realization_object}`
+//      plans installed handlers and physical frames (`callback_thunks`), derives
+//      closed call-graph stack demand (`body_resources`), binds measured handler
+//      requirements, encodes and publishes each body (`callable_objects`), and
+//      composes the fragment object.
+//   3. For single executables, we settle the ELF interpreter against the published
+//      object before handing the `ProgramImageInput` back to `register::produce`.
+//
+// Cohort preparation refuses UEFI, physical-entry, private-entry-RAM,
+// access-view, and shared-library roots upfront because a cohort shares one
+// compiled image across free-Unit hosted test entries.
+
+// Scope Boundary
+//
+// We assemble the fragment object and image inputs for register-machine targets
+// that emit relocatable objects (x86-64, AArch64). Final executable image
+// linking lives in `native_artifact`, while standalone tape/static backends
+// (`register::alpha`, `register::riscv64`) and Wasm (`stack`) bypass this module.
+
 mod body_resources;
 mod callable_objects;
 #[path = "callback_thunks/callback_thunks.rs"]

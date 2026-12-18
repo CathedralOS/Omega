@@ -1,14 +1,7 @@
-/*
-Boundary application selection and selected declaration-policy admission.
-
-select_boundary_applications admits exact executable boundary applications from
-Terminal's retained catalog. Source declaration eligibility is a separate scope
-because unused generic declarations need no portable executable body; we select
-only actual demands, keeping row identity and its already-checked execution
-together without revisiting checked expressions or rederiving an intrinsic's
-meaning, while native realization owns physical operation coverage.
-
-*/
+// Selects exact executable boundary applications from Terminal's retained
+// catalog against `SelectedProviderPlanFacts`, pairing each demand with its
+// checked body or compiler-intrinsic execution without reopening source
+// expressions or rederiving intrinsic meaning.
 
 use build_providers::plans::{ProviderBinding, ProviderPlan, ServiceSchema};
 use diagnostics::Diagnostic;
@@ -16,8 +9,8 @@ use native_intrinsics::CompilerIntrinsicExecutionIdentity;
 
 pub struct CompilerIntrinsicPlanProvenance<'a> {
     pub plan: &'a ProviderPlan,
-    pub semantic_schema: &'a ServiceSchema, // contract classification authenticated before projecting a direct callable's selection coordinate
-    pub row_executions: &'a [Option<CompilerIntrinsicExecutionIdentity>],
+    pub semantic_schema: &'a ServiceSchema, // Contract classification authenticated before projecting a direct callable's selection coordinate.
+    pub row_executions: &'a [Option<CompilerIntrinsicExecutionIdentity>], // Aligned 1:1 with `plan.rows`.
 }
 
 pub fn select_boundary_applications(
@@ -80,6 +73,8 @@ pub fn select_boundary_applications(
         }
     }
     let demand_count = demands.rows().len();
+    // Build the sorted lookup index only when multiple demands scan more than
+    // 8 rows so small plans avoid extra allocations.
     let row_index = (demand_count > 1 && selected_rows.len() > 8).then(|| {
         let mut index = selected_rows
             .iter()

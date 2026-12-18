@@ -1,4 +1,4 @@
-//! Selected checked adapter headers, invocation rows, and canonical provider specializations.
+// Projects selected provider plans onto canonical Terminal candidate rows, checked adapter headers, and specialized requirement closures.
 
 use build_providers::plans::ProviderPlan;
 
@@ -144,6 +144,8 @@ pub fn selected_checked_invocation_rows<'plan, 'module>(
                 }
                 header
             };
+            // Toolchain-supplied bodies carry no user package key; allow `None`
+            // only when declaration custody is explicitly `Toolchain` or `ToolchainContract`.
             let package_matches = header.package == *machine_package_identity
                 || (header.package.is_none()
                     && header.compiler_evaluation.as_ref().is_ok_and(|eval| {
@@ -254,7 +256,7 @@ pub fn close_checked_provider_specializations(
 pub(crate) struct SelectedCheckedCandidate<'plan, 'terminal> {
     pub(crate) selected: &'plan ProviderPlan,
     pub(crate) row: &'plan build_providers::plans::ProviderPlanRow,
-    owner: &'plan str,
+    owner: &'plan str, // Non-empty `provider_declaration` selecting these candidates.
     pub(crate) candidates: Vec<&'terminal terminal_psi::ProviderCandidateConformance>,
 }
 

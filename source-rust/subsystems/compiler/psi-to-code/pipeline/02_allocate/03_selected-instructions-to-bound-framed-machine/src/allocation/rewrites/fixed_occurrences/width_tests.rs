@@ -1,3 +1,6 @@
+// Unit tests pinning ActivationOwner preservation, copy-carrier width checks,
+// vector-class copy selection, and sparse boundary-settlement remapping.
+
 use super::*;
 use register_model::{RegisterConstraintId, RegisterConstraintKey, RegisterOperandConstraint};
 use semantic_vocabulary::{IntegerSign, IntegerType, MachineId, ValueId, WidthParameter};

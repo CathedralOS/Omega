@@ -1,4 +1,26 @@
-//! Lay out one caller-owned fixed stack. Geometry is not a platform switch permit.
+// Lay out a single caller-owned fixed or split activation buffer and measure
+// its physical stack demand before emitting any transfer stubs.
+//
+// Each activation buffer starts with the target's fixed control block, followed
+// by optional argument and result homes (borrowed references store only an
+// 8-byte pointer rather than copying the referent), and finally the aligned
+// worker stack. In `Fixed` mode the full reachable worker call graph runs on
+// that retained stack. In `Split` mode we compute the reverse-transitive
+// `may_suspend` closure from `Park` and `ParkLease` sites: only suspending
+// machines stay on the retained stack, while every non-suspending callee called
+// from a suspending machine is measured separately to size a transient
+// execution stack (plus target-specific switch-stub overhead). We also scan the
+// post-allocation machine code of every reachable worker to verify it never
+// defines or clobbers the private execution owner register (`r12` on x86-64,
+// `x19` on AArch64) that `Park` reads.
+//
+// Geometry alone is not a platform switch permit. This module only measures
+// offsets, alignments, and call-graph bounds for x86-64 and AArch64; callbacks
+// with independent stack demands are refused until their measured physical body
+// is supplied.
+//
+// Packing and fit-check unit tests live in `tests.rs` (and `seen_callee_set_tests`
+// below); caller-ABI wrapper generation lives in `wrapper.rs`.
 mod wrapper;
 use crate::{
     callable_entry::PlannedCallableEntryTransport,
@@ -18,11 +40,11 @@ const WORD: u32 = 8;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FixedActivationLayout {
-    argument_offset: u64,
-    result_offset: u64,
-    stack_bottom: u64,
-    stack_top: u64,
-    alignment: u64,
+    argument_offset: u64, // Byte offset of the job argument home from the aligned buffer base.
+    result_offset: u64,   // Byte offset of the worker result home from the aligned buffer base.
+    stack_bottom: u64,    // Low byte offset of the retained worker stack; aligned to `alignment`.
+    stack_top: u64, // Total buffer size and initial descending stack pointer offset; fits in signed i32 for target displacements.
+    alignment: u64, // Power-of-two base alignment required for the buffer (at least 16).
 }
 
 impl FixedActivationLayout {
@@ -377,6 +399,7 @@ impl FixedActivationLayout {
             retained_stack,
             retained_alignment,
         )?;
+        // Target stack-setup instructions encode `stack_top` as a signed 32-bit displacement.
         let displacement = i32::try_from(layout.stack_top)
             .map_err(|_| "fixed worker stack exceeds the target displacement range")?;
         let transfer = FixedTransfer {
@@ -548,9 +571,9 @@ pub fn plan_transfer_for_storage(
 
 #[derive(Default)]
 struct SeenCalleeSet {
-    inline_words: [u64; 4],
-    overflow_slots: Option<Box<[u64]>>,
-    overflow_count: usize,
+    inline_words: [u64; 4], // 256-bit bitmap covering dense MachineIds < 256 without heap allocation.
+    overflow_slots: Option<Box<[u64]>>, // Open-addressed linear-probing table for MachineIds >= 256; 0 is the empty sentinel (MachineId is nonzero).
+    overflow_count: usize,              // Occupied entries in `overflow_slots`; grown at 75% load.
 }
 
 impl SeenCalleeSet {
@@ -625,6 +648,7 @@ impl SeenCalleeSet {
     }
 }
 
+// SplitMix64 finalizer to spread high MachineIds across the power-of-two overflow table.
 #[inline]
 fn mix_callee_raw(mut value: u64) -> u64 {
     value ^= value >> 30;

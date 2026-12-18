@@ -1,3 +1,26 @@
+// Register-home computation driver and cross-iteration reuse cache.
+//
+// `compute_terminal_register_homes` turns validated allocation legality and
+// live ranges into a `RegisterHomePlan`. After verifying that legality,
+// ranges, and the target register environment agree, it either runs
+// bottom-up interprocedural register allocation (`ipra::CallGraphOrder`) —
+// recording each acyclic callee's exact clobbered units and refining its
+// callers' legality spans — or colors functions in index order. Per-function
+// coloring delegates to `placement` (or `research` under
+// `feature = "allocation-research"`), reusing a single growable
+// `PlacementScratch` across functions.
+//
+// During spill/split recovery, `FunctionHomeReuse` caches both successful
+// `FunctionRegisterHomes` and recoverable pressure failures per function
+// slot, keyed by `(register_environment, legality, ranges)`. Lookups check
+// `Arc::ptr_eq` first before falling back to structural equality so untouched
+// functions skip re-coloring in O(1) across recovery rounds.
+
+// Scope boundary: this module computes an unsealed `RegisterHomePlan` from
+// validated legality and live-range facts. Sealing and receipt verification
+// live in `home_assignment.rs`; spill/split/rematerialization recovery on
+// pressure failures lives in `assignment/runtime_spill/`.
+
 pub(crate) mod conflicts;
 pub(crate) mod domain;
 pub(crate) mod ipra;
@@ -34,13 +57,13 @@ pub(crate) use research::compute_function_with_avoided_views_and_scratch;
 
 #[derive(Default)]
 pub(crate) struct FunctionHomeReuse {
-    register_environment: Option<TargetRegisterEnvironmentIdentity>,
-    functions: Vec<Option<ReusableFunctionHomes>>,
-    failures: Vec<Option<ReusableFunctionFailure>>,
-    pressure: Vec<RegisterHomeError>,
+    register_environment: Option<TargetRegisterEnvironmentIdentity>, // Switching environments invalidates `functions`, `failures`, and `ipra`.
+    functions: Vec<Option<ReusableFunctionHomes>>, // Per-function cached homes keyed by `(legality, ranges)`.
+    failures: Vec<Option<ReusableFunctionFailure>>, // Per-function cached recoverable pressure errors, cleared once that slot succeeds.
+    pressure: Vec<RegisterHomeError>, // Aggregated recoverable pressure errors from the most recent `compute` or `probe_all` pass.
     ipra: ipra::IpraClobberTable,
     ipra_enabled: bool,
-    scratch: PlacementScratch,
+    scratch: PlacementScratch, // Reused high-water coloring buffers across all functions in this session.
 }
 
 struct ReusableFunctionHomes {

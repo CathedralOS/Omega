@@ -1,3 +1,5 @@
+// Verifies that a published internal call's scalar or wide-scalar result matches the callee ABI, emission facts, and defining instruction operands.
+
 use super::PlanningSource;
 use super::{Error, source};
 use calling_conventions::{ValueLocation, ValuePlacement, ValueShape};
@@ -183,6 +185,8 @@ fn limb_is_exact(
     instruction: selected_instructions::SelectedInstructionId,
     index: usize,
 ) -> bool {
+    // Register limbs are allocated as 1-based `InstructionScratch` operands on
+    // the call instruction (`operand == index + 1`).
     matches!(register.scalar_type, ScalarType::Integer(integer)
         if integer.sign() == IntegerSign::Unsigned && integer.bits() == Some(64))
         && matches!(register.origin,

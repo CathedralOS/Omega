@@ -1,3 +1,6 @@
+// Runs the three-step fixed/precolored analysis chain (point intervals, split
+// requirements, and segment-home assignment) over staged allocation legality.
+
 use crate::allocation::{
     ValidatedFixedPrecoloredSegmentHomes, ValidatedFixedPrecoloredSplitRequirements,
     analyze_fixed_precolored_intervals, analyze_fixed_precolored_split_requirements,

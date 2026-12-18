@@ -1,32 +1,6 @@
-/*
-We execute the post-allocation optimization phase over the freshly constructed
-`PostAllocationMachinePlan`, rewriting instructions onto ISA-declared
-`OptimizationSelected` forms when their extra defined or clobbered physical
-register units are proved dead (`:DeclaredFormLiveness`).
-
-We project the `PostAllocationMachine` slice of the build's
-`OptimizationSelections` and execute each selected rule in catalog order. A
-rule contributes only its target architecture requirement and its predicate over
-`SelectedInstructionKind` (for example, `X86SelectXorZeroI64Materialization`
-matches exact `i64` zero materializations on x86-64). The shared rewrite
-(`rewrite_declared_forms`) locates the alternative tagged with that rule in the
-instruction's pre-allocation effect row, computes the set of extra physical
-register units (`extra_units`) that the optimizer form defines or clobbers
-beyond the baseline alternative, and queries `UnitLivenessTable` to verify that
-none of those units is read before the whole set is overwritten along any
-control-flow path.
-
-Because rewriting an instruction onto an optimizer form only adds clobbers, it
-can only shorten unit liveness; a single `UnitLivenessTable` computed per
-function and unit set remains conservatively sound across all candidates in
-that function. After all selected rules finish and work usage is checked
-against the phase budget. Later stages share the rewritten plan itself, so
-the phase records no digest of it.
-
-When the build selects no post-allocation rule, the phase reports one iteration
-and no work. That always fits, because every budget axis is nonzero, so we skip
-the successor table and the budget walk entirely.
-*/
+// We run post-allocation machine optimizations over `PostAllocationMachinePlan`,
+// rewriting instructions onto ISA-declared `OptimizationSelected` forms when
+// their extra defined or clobbered physical register units are proved dead.
 
 use optimization_core::{
     Optimization, OptimizationExecutionPhase, OptimizationSelectionIdentity,
@@ -59,6 +33,8 @@ pub(crate) fn execute_post_allocation_machine_optimizations(
         ..OptimizationWorkUsage::default()
     };
     let executions = if rules.is_empty() {
+        // Every budget axis is nonzero, so one zero-work iteration always fits;
+        // skip building the successor table and walking the plan.
         Vec::new()
     } else {
         execute_rules(plan, selected, effects, rules, budget, &mut usage)?
@@ -415,6 +391,9 @@ fn rewrite_declared_forms(
                     selected: form.key,
                 });
                 apply_form(instruction, form);
+                // Adding clobbers alone can only shorten liveness, so the
+                // cached table stays conservatively sound unless the rewrite
+                // adds implicit uses or flips whether clobbers count as kills.
                 if !form.encoded.implicit_unit_uses.is_empty()
                     || may_preserve_clobbers_family(baseline_family)
                         != may_preserve_clobbers_family(form.key.family)
@@ -528,8 +507,8 @@ fn sorted(units: impl Iterator<Item = RegisterUnitId>) -> register_model::Regist
 }
 
 struct UnitLivenessTable {
-    live_in: Vec<bool>,
-    suffix_offsets: Vec<u32>,
+    live_in: Vec<bool>, // Indexed by block; true if any watched unit is live on entry.
+    suffix_offsets: Vec<u32>, // CSR start index into `suffix_effects` per block (len = blocks + 1).
     suffix_effects: Vec<BlockEffect>, // Flat CSR: per block and instruction index `i`, the effect of `instructions[i + 1..]`.
 }
 

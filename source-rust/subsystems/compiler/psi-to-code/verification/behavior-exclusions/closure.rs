@@ -1,5 +1,6 @@
-//! Inspect the pre-optimization operations reachable under this target's selected
-//! provider plans. Keep a prohibited behavior distinct from a gap in retained evidence.
+// Support module for behavior-exclusions: walks the pre-optimization semantic
+// call and boundary closure under selected provider plans, keeping prohibited
+// behaviors distinct from retained-evidence gaps.
 
 use crate::{BehaviorExclusion, BehaviorExclusionReceipt, BehaviorExclusions};
 use diagnostics::Diagnostic;
@@ -298,9 +299,9 @@ fn short_service_name(identity: &str) -> Option<&str> {
 }
 
 struct VisitedMachines {
-    dense_limit: usize,
-    words: Vec<u64>,
-    overflow: Vec<MachineId>,
+    dense_limit: usize, // Capped at 1 << 20 so sparse/synthetic IDs cannot blow up bitset allocation.
+    words: Vec<u64>, // Dense bitset indexed by 0-based `MachineId::get() - 1` below `dense_limit`.
+    overflow: Vec<MachineId>, // Sorted fallback for IDs >= `dense_limit`.
 }
 
 impl VisitedMachines {
@@ -348,6 +349,8 @@ impl VisitedMachines {
     }
 }
 
+// Most modules assign dense 1-based ServiceIds in declaration order; check
+// `id - 1` in O(1) before falling back to binary or linear search.
 fn service_index(module: &TerminalModule, id: ServiceId) -> Option<usize> {
     let services = &module.interfaces.services;
     if let Some(slot) = usize::try_from(id.get())
@@ -369,11 +372,11 @@ fn service_index(module: &TerminalModule, id: ServiceId) -> Option<usize> {
 }
 
 struct ClosureIndex {
-    candidates_by_boundary: Option<Vec<(BoundaryMachineId, usize)>>,
-    callback_targets: Vec<(MachineId, OperationId, MachineId)>,
-    service_reaches_excluded: Vec<bool>,
-    target_plan_fingerprints: Vec<(usize, u64)>,
-    components_by_boundary: Option<Vec<(BoundaryMachineId, usize)>>,
+    candidates_by_boundary: Option<Vec<(BoundaryMachineId, usize)>>, // Sorted (boundary, candidate_idx); None when <= 8 candidates.
+    callback_targets: Vec<(MachineId, OperationId, MachineId)>, // Sorted by (registrar_machine, registrar_op) for range lookup.
+    service_reaches_excluded: Vec<bool>, // Parallel to `module.interfaces.services`; true if service or any ancestor is excluded.
+    target_plan_fingerprints: Vec<(usize, u64)>, // (plan_idx, report_fingerprint) filtered to `deployment_target`.
+    components_by_boundary: Option<Vec<(BoundaryMachineId, usize)>>, // Stably sorted (boundary, component_idx); None when <= 8 components.
 }
 
 impl ClosureIndex {
@@ -471,6 +474,9 @@ impl ClosureIndex {
             None
         };
 
+        // Build a reverse parent->child adjacency list using 1-based intrusive
+        // indices (`0` = end of list) so we can propagate exclusions downward
+        // in one worklist pass without allocating a `Vec` per service.
         let services = &module.interfaces.services;
         let service_reaches_excluded = if exclusions.services().is_empty() || services.is_empty() {
             Vec::new()

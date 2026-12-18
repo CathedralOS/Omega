@@ -1,3 +1,11 @@
+// We drive fixed-view copy materialization across all functions in a
+// `SelectedProgram`. After validating that all upstream analysis roots agree
+// (`preflight::validate_roots`), we derive canonical boundary evidence from
+// split requirements and segment homes, check combined work usage against the
+// pass budget, and then rewrite each function via either shared source-exit
+// copies (`source_exit::build_source_exit_copies`) or per-site copies
+// (`site::build_site_copies`) according to `FixedViewCopyPolicy`.
+
 pub(crate) mod apply;
 pub(crate) mod preflight;
 pub(crate) mod site;
@@ -79,6 +87,8 @@ pub(crate) fn compute_terminal_fixed_view_copies(
     let mut copies = Vec::new();
     let mut boundary_cursor = 0usize;
     let mut boundaries = Vec::new();
+    // `evidence.boundaries` is sorted by `(function, virtual_register, block, destination_segment)`,
+    // so a single forward cursor partitions each function's slice in O(n) total time.
     for (function_index, source_function) in selected.plan().functions.iter().enumerate() {
         while boundary_cursor < evidence.boundaries.len()
             && evidence.boundaries[boundary_cursor].function < function_index

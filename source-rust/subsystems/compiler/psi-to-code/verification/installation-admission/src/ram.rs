@@ -1,4 +1,6 @@
-//! Check that each installed memory obligation has exactly one admitted source.
+// Support module for installation-admission: verifies that every installed
+// handler's RAM obligation resolves to an admitted helper or a unique concrete
+// call inside the installed body closure.
 
 use provider_cohorts::{AdmittedInstalledEntryExecution, AdmittedInstalledInterruptCohort};
 use semantic_vocabulary::MachineId;
@@ -104,6 +106,8 @@ pub fn validate(
                             (helper.machine(), helper.operation())
                         })
                     {
+                        // Arrival-token helpers are closed by the installation
+                        // scope itself; nested `Install` cannot act as a closed Context source.
                         match helpers[index].kind() {
                             language_core::static_interrupts::StaticInterruptOperation::Context
                             | language_core::static_interrupts::StaticInterruptOperation::ArrivalFrame

@@ -1,4 +1,7 @@
 //! Plan every reachable private native body before physical resource planning begins.
+// Support module for `driver::image`: runs target lowering on the root and
+// transitively closes all reachable private callback bodies in producer
+// occurrence order before physical frame or stack-guard planning starts.
 use crate::driver::register::compile_body::NativeBodyPlanningError;
 use diagnostics::Diagnostic;
 use provider_admission::realization_error;
@@ -196,8 +199,8 @@ pub fn plan_program<'contract>(
 
 pub struct PlannedProgramBodies<'contract> {
     root: target_lowering::TargetLoweringOutput,
-    placement_count: usize,
-    bodies: Vec<(PrivateEntryContract<'contract>, CallableTargetProduct)>,
+    placement_count: usize, // Total original callback placements in the proposal (used to size dense tables).
+    bodies: Vec<(PrivateEntryContract<'contract>, CallableTargetProduct)>, // Only transitively reachable placements.
 }
 impl<'contract> PlannedProgramBodies<'contract> {
     pub fn into_parts(
@@ -238,9 +241,9 @@ impl<'contract> PlannedProgramBodies<'contract> {
 /// names its direct callees after target lowering, including installed gates.
 struct PrivateBodyDemand<'a> {
     occurrences: &'a [TerminalCallbackOccurrenceProposal],
-    by_placement: Vec<u32>,
-    queued: Vec<bool>,
-    pending: Vec<u32>,
+    by_placement: Vec<u32>, // Maps `placement_index -> occurrence index`, or `UNMAPPED_PLACEMENT`.
+    queued: Vec<bool>,      // Deduplicates worklist pushes by occurrence index.
+    pending: Vec<u32>, // BFS queue of occurrence indices; each sibling batch is sorted by index.
 }
 
 const UNMAPPED_PLACEMENT: u32 = u32::MAX;

@@ -1,4 +1,5 @@
-//! End-to-end live Wasmtime 51.0.0 verification for WASI Preview 2 / Component Model (`\0asm\x0d\x00\x01\x00`).
+// We test WASI Preview 2 and Component Model (`\0asm\x0d\x00\x01\x00`) emission,
+// WIT shared-library exports, structural validation, and execution under `wasmtime`.
 
 use std::path::PathBuf;
 use std::process::Command;

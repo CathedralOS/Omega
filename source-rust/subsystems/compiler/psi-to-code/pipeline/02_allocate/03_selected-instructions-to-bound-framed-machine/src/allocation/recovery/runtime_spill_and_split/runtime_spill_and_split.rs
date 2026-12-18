@@ -1,9 +1,15 @@
-/*
-We implement the runtime register-pressure recovery rewrites replayed during
-allocation: runtime constant/address rematerialization (`runtime_rematerialization`),
-stack-slot spill store/reload insertion (`runtime_spill`), and live-range copy
-splitting around fixed-register pins (`runtime_split`).
-*/
+// We coordinate the runtime register-pressure recovery rewrites replayed during
+// home assignment:
+// - `cold_call_split`: isolates live ranges across cold call boundaries.
+// - `runtime_rematerialization`: regenerates pure constants, frame addresses,
+//   and proven read-only loads directly before their uses instead of spilling.
+// - `runtime_spill`: inserts stack-slot spill stores and reloads while
+//   preserving live physical units and coalescing compatible spill slots.
+// - `runtime_split`: inserts register-to-register copies around fixed-register
+//   definitions or uses to free constrained physical views.
+
+// Handwritten x86-64 and AArch64 recovery unit tests live in `tests.rs` and
+// cross-case matrices live in `matrix_tests.rs`.
 
 #[cfg(test)]
 mod matrix_tests;

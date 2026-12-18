@@ -1,3 +1,6 @@
+// Unit tests covering interrupt-control intrinsic classification, receiver
+// permission adjudication, policy epoch binding, and device-backed port writes.
+
 use super::super::terminal_authority_permission_policy::{
     TerminalAuthorityPermissionPolicyRow, terminal_authority_permission_policy_with_rows,
 };

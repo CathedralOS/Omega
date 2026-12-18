@@ -1,5 +1,23 @@
-//! Check published task demands against the selected provider, target storage
-//! and suspension policy when binding the native execution scope.
+// Validate published task activation demands against the bound native
+// execution scope, selected provider plans, target storage geometry, and
+// suspension crossing invariants.
+//
+// `validate_task_activations` builds a target-specific `TaskStorage` from the
+// reached layout geometry and checks every `TerminalTaskActivationDemand` in
+// the artifact. Caller-funded demands whose preparation boundary is outside the
+// reached scope are skipped; reached caller-funded demands must match the
+// prepared worker shape exactly. `TaskRuntime` demands are checked against a
+// unique retained provider plan via `provider::validate_selected_runtime`.
+// For each checked demand, `check_plan` verifies canonical packed argument
+// marshalling (`arguments`), frame storage (`storage`), worst-case stack usage
+// composition and projection (`stack`), and suspension crossing ordering and
+// uniqueness (`carry`).
+
+// Scope boundary: this module only validates published activation demands and
+// rejects invalid or unrealized combinations. It does not allocate stacks,
+// lower suspension state machines, or silently substitute `Fixed` storage when
+// a `TaskRuntime` demand requests `Split` on a target without a split-stack
+// runtime realization.
 
 mod arguments;
 mod carry;
@@ -137,6 +155,8 @@ fn check_plan(
         frames,
     )
     .map_err(plan_diagnostic)?;
+    // Domain tag `0x53` separates the stack-plan representation hash from other
+    // FNV-1a digests; `finish_or(1)` guarantees the nonzero identity invariant.
     let mut representation = Fnv1a::new();
     representation.byte(0x53);
     representation.string_terminated(match selected_storage {

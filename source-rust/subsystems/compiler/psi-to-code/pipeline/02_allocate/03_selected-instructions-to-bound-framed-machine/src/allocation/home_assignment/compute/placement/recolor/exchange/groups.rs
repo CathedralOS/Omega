@@ -1,5 +1,7 @@
-//! Bounded group coalescing on the allocator's own constraint tables.
-//! Preserve a complete incumbent between trials, including on exhaustion.
+// Research-only bounded group coalescing and whole-color preserved-view
+// retirement operating directly on the allocator's constraint tables, always
+// preserving a complete incumbent solution on rejection or budget exhaustion.
+
 use super::*;
 
 const MAX_GROUP: usize = 64;

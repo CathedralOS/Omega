@@ -1,3 +1,5 @@
+// Projects plain baseline register-home assignment (`StagedOptimizedRegisterHomes`) into `AllocationOutput`.
+
 use super::{AllocationEvidence, AllocationOutput, ProjectAllocation};
 use crate::allocation::StagedOptimizedRegisterHomes;
 

@@ -1,3 +1,5 @@
+// Support module in `operations::scalars` that lowers trapping integer arithmetic, shifts, and conversions into `AbstractOperation::TrappingInteger` after checking operand integer types.
+
 use crate::abstract_lowering::operations::ValueTypeTable;
 
 use abstract_operations::AbstractOperation;

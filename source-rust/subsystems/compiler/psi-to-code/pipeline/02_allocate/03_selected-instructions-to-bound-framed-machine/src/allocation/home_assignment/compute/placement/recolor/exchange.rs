@@ -1,6 +1,7 @@
-//! Try a two-view exchange around a missed copy. Hard neighbors can force
-//! further exchanges. Matched copy partners can follow voluntarily. Only
-//! commit a complete change with a positive gain and no loss of loop votes.
+// Bounded two-view Kempe-style exchange around missed copies and retirement of
+// singly occupied callee-saved views, committing only complete moves with
+// positive copy gain and non-negative loop-weighted votes.
+
 use super::super::{PreparedAffinities, PreservationPreference};
 use super::{AllocationDomain, PreparedConflicts, RegisterViewId, assign, candidates};
 
@@ -16,11 +17,11 @@ struct Trial<'data, 'rows> {
     domains: &'data [AllocationDomain<'rows>],
     conflicts: &'data PreparedConflicts,
     copies: &'data PreparedAffinities,
-    colors: Vec<RegisterViewId>,
-    changes: Vec<(usize, RegisterViewId)>,
-    membership_epoch: Vec<u32>,
+    colors: Vec<RegisterViewId>, // Working color per domain; rolled back via `changes` on rejection or budget exhaustion.
+    changes: Vec<(usize, RegisterViewId)>, // Undo stack of `(domain, previous_view)` for the active trial.
+    membership_epoch: Vec<u32>, // Epoch-stamped visited markers so each exchange starts in O(1) without zeroing.
     current_epoch: u32,
-    remaining: usize,
+    remaining: usize, // Shared step budget across all coalescing scans and view retirements.
 }
 
 impl Trial<'_, '_> {

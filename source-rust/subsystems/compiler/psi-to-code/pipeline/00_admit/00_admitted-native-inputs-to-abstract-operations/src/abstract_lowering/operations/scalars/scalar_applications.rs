@@ -1,3 +1,5 @@
+// Support module in `operations::scalars` that lowers `ReadScalarApplication` into a constant `AbstractOperation` from the admitted build-time scalar values, failing closed on unmaterializable or wide results.
+
 use abstract_operations::AbstractOperation;
 use psi_scalar_applications::ScalarApplicationValues;
 use semantic_vocabulary::ScalarApplicationId;
@@ -49,6 +51,7 @@ pub(crate) fn lower(
             result: result.id,
             value,
         },
+        // @Incomplete: wide compile-time integer constants do not yet have native constant lowering.
         TerminalScalarValue::WideInteger { .. } => {
             return Err(LoweringError::UnmaterializableScalarApplication {
                 operation: operation.id,

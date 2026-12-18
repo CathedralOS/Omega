@@ -1,5 +1,5 @@
-//! Rejoin the nominated continuation's checked formals to the target's visible arrival contract.
-//! Capturing a parameter describes its required grant. Only the physical handoff can supply it.
+// Support module for `program_entry` that validates a nominated entry machine's
+// checked formals and linear claims against its target slot's visible arrival contract.
 
 use calling_conventions::terminal_layout::NativeGeometry;
 use program_entry_contracts::{
@@ -65,6 +65,8 @@ pub(super) fn from_terminal(
     }
     let arguments = slot.visible_parameters;
     let parameters = &machine.structural_parameters;
+    // Linux CLI entries receive one shared borrow of a slice of read-only byte
+    // slices (`&[&[u8]]`), passed as a 16-byte `(ptr, len)` descriptor.
     if slot.schema == target::ProgramEntrySchema::LinuxCliApplication {
         let [parameter] = parameters.as_slice() else {
             return Err("Linux CLI entry must receive one argument list".into());
@@ -102,7 +104,11 @@ pub(super) fn from_terminal(
             false,
         )]);
     }
+    // UEFI physical images receive an owned 8-byte `EfiBootSession` with a
+    // whole-parameter linear claim on param 0, plus a shared `@EfiSystemTable`.
     if slot.schema == target::ProgramEntrySchema::UefiPhysicalImage {
+        // Remaining storage-entry slots require one distinct whole-place linear
+        // `Extent` grant per visible argument, verified against `ProgramStorageGrant`.
         if parameters.len() != arguments.len()
             || machine.parameter_order.len() != arguments.len()
             || machine
@@ -183,6 +189,8 @@ pub(super) fn from_terminal(
         }
         return Ok(signature);
     }
+    // Remaining storage-entry slots require one distinct whole-place linear
+    // `Extent` grant per visible argument, verified against `ProgramStorageGrant`.
     if parameters.len() != arguments.len()
         || machine.parameter_order.len() != arguments.len()
         || machine

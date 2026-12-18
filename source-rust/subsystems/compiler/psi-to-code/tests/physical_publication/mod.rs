@@ -1,6 +1,14 @@
-// Exercise publication from actual staged native code, rather than fabricating
-// a physical-evidence record. Source admission is tested separately: this starts
-// from a canonical Psi artifact and does not establish standard-library support.
+// We exercise end-to-end native physical publication from canonical Psi artifacts
+// through target lowering, instruction selection, allocation, framing, encoding,
+// object publication, and receiver replay, rather than fabricating physical
+// evidence records. `emit_body_with_target` and `check_canonical_publication`
+// drive both ordinary and audit-retaining runs, asserting that retaining stage
+// inputs never alters the published artifact identity and that substituted
+// literals, provider records, frame plans, or emitted bytes are rejected by
+// the owning validator.
+
+// Source admission and standard-library compilation are tested outside this
+// module: every test here starts from an already-canonical Psi artifact.
 
 use std::sync::Arc;
 
@@ -457,7 +465,7 @@ fn reject_substituted_provider_record(
 /// The decisive checks on the plan stage 02 published for a compiled program.
 ///
 /// First the plan is selected with nothing but itself, its bound installations
-/// and the register model selected by the planâ€™s target. The entry takes no source module,
+/// and the register model selected by the plan's target. The entry takes no source module,
 /// abstract program or optimization-unit table, so none can be consulted.
 /// Then separate corruptions are each refused by the check that owns them: a
 /// changed value type, a width the module does not retain and a dropped

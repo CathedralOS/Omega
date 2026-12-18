@@ -1,3 +1,5 @@
+// Unit tests verifying exact definition matching for scalar call results, wide-scalar value slots, and per-position register limbs.
+
 use super::definition_is_exact;
 use selected_instructions::{
     SelectedInstructionId, VirtualRegister, VirtualRegisterId, VirtualRegisterOrigin,

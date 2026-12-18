@@ -1,3 +1,6 @@
+// Support module for `driver`: defines the per-invocation compile request,
+// baseline optimizer work budget, and image-emission request settlement.
+
 use diagnostics::Diagnostic;
 use optimization_core::OptimizationWorkBudget;
 use provider_admission::{TerminalAuthorityPermissionPolicy, TerminalAuthorityPolicy};
@@ -11,8 +14,8 @@ pub(crate) fn native_optimization_budget() -> OptimizationWorkBudget {
 }
 
 pub(crate) struct NativeCompileRequest<'request> {
-    pub(crate) policy_source: super::inputs::published_application::ProductPolicySource,
-    pub(crate) suppliers: &'request super::inputs::components::VerifiedSuppliers,
+    pub(crate) policy_source: super::inputs::published_application::ProductPolicySource, // Gates unsafe native-borrow emission on saved Psi.
+    pub(crate) suppliers: &'request super::inputs::components::VerifiedSuppliers, // Sorted by `PackageKeyIdentity` for binary search.
     /// Retain original stage inputs for explicitly requested correspondence audits.
     pub retain_native_stage_inputs: bool,
     pub private_entry_ram: &'request [psi_entry_memory::PrivateEntryRamInitialization],
@@ -24,7 +27,7 @@ pub(crate) struct NativeCompileRequest<'request> {
     pub terminal_authority_permission_policy: Option<TerminalAuthorityPermissionPolicy>,
     pub image_request: ExecutableImageEmissionRequest,
     pub scalar_receipts:
-        &'request mut Vec<provider_realization::scalar_applications::EvaluationReceipt>,
+        &'request mut Vec<provider_realization::scalar_applications::EvaluationReceipt>, // Accumulates scalar evaluation receipts across root and components.
 }
 
 pub(crate) fn image_request(

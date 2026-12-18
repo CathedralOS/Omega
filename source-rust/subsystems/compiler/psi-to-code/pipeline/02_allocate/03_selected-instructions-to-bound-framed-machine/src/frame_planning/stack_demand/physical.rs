@@ -1,5 +1,4 @@
-//! Project stack use from allocated instructions, frame geometry and closed
-//! call contracts, before any body or frame bytes are encoded.
+// Projects per-function local stack peaks, internal call edges, and foreign call stack commitments from allocated instructions and frame geometry.
 
 use crate::PhysicalFrameProgram;
 use crate::instruction_roster::SelectedInstructionRoster;
@@ -33,6 +32,8 @@ pub fn plan_physical_stack_program_for_entry(
         .execution()
         .and_then(|facts| facts.callable_invocations_from(entry))
         .ok_or("stack entry has no prepared callable invocation context")?;
+    // x86-64 `call` pushes an 8-byte return address onto the stack; link-register
+    // architectures keep the return address in a register until the callee saves it.
     let linkage = if program.target.architecture == Architecture::X86_64 {
         8
     } else {
@@ -215,6 +216,8 @@ pub fn plan_physical_stack_program_for_entry(
             }
             let binding = &call.call.binding;
             let extent = ForeignStackExtent::from_binding(binding);
+            // System calls enter the kernel via trap/syscall without pushing a
+            // return address onto the user stack.
             let committed = layout
                 .frame_size_bytes
                 .checked_sub(layout.red_zone_resident_bytes)

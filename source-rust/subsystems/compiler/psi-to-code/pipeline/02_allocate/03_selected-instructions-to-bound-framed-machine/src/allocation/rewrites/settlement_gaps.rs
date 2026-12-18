@@ -1,3 +1,6 @@
+// Records pre- and post-insertion instruction index maps so boundary
+// settlements can be remapped accurately when rewrites insert instructions.
+
 use selected_instructions::{
     SelectedBlock, SelectedBlockId, SelectedBoundarySettlement, SelectedBoundarySettlementPayload,
 };
@@ -24,6 +27,9 @@ pub(crate) fn remap(
         if settlement.block != block {
             continue;
         }
+        // `ClaimCompletion` settlements anchor at the gap before any inserted
+        // pre-instruction code (`boundaries`), whereas other settlements track
+        // the rewritten instruction's final index (`positions`).
         let table = match settlement.settlement {
             SelectedBoundarySettlementPayload::ClaimCompletion(_) => boundaries,
             _ => positions,

@@ -1,3 +1,5 @@
+// Support module in `operations::scalars` that lowers integer constants and integer equality/ordering relations into `AbstractOperation`.
+
 use abstract_operations::AbstractOperation;
 use terminal_psi::{Operation, OperationKind};
 

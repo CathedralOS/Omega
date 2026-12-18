@@ -1,5 +1,6 @@
-//! Run the selected entry policy on its actual semantic and physical signatures.
-//! Both results stay joined to the same target-owned storage contract.
+// Support module for `program_entry` that evaluates the selected entry calling
+// policy against its semantic and physical signatures and binds both to the
+// target's storage contract.
 
 use super::SelectedProgramEntryCallingPlans;
 use crate::calling_policy_plans::CallingProgram;
@@ -17,14 +18,14 @@ use terminal_psi::{CallingPolicyInstance, TerminalModule};
 /// The checked program supplies the exact schema, requirement identities and
 /// physical source commitment. Package permission remains a separate input.
 pub struct ProgramEntryCallingPlanRequest<'source> {
-    pub slot: target::ProgramEntrySlotDeclaration,
-    pub schema: ServiceSchema,
-    pub declaring_schema: &'source str,
-    pub semantic_requirement: &'source str,
-    pub physical_requirement: &'source str,
-    pub physical_source_digest: [u8; 32],
-    pub providers: &'source [build_providers::plans::ProviderPlan],
-    pub admission: crate::calling_policy_plans::TerminalCallingPolicyAdmission,
+    pub slot: target::ProgramEntrySlotDeclaration, // Target-owned entry slot governing schema and arrival roles.
+    pub schema: ServiceSchema, // Declared service schema; populated with calling applications below.
+    pub declaring_schema: &'source str, // Canonical source declaration identity for `schema`.
+    pub semantic_requirement: &'source str, // Requirement identity for the logical entry continuation.
+    pub physical_requirement: &'source str, // Requirement identity for the physical arrival handoff (equals semantic for UEFI).
+    pub physical_source_digest: [u8; 32], // Source commitment verified against `slot.physical_contract_package`.
+    pub providers: &'source [build_providers::plans::ProviderPlan], // Selected provider plans visible during policy evaluation.
+    pub admission: crate::calling_policy_plans::TerminalCallingPolicyAdmission, // Authenticated evaluation grant for the calling policy.
 }
 
 pub fn entry_calling_policy<'module>(
@@ -143,6 +144,9 @@ impl SelectedProgramEntryCallingPlans {
             return Err("entry schema has no canonical source declaration identity".into());
         }
         let policy = entry_calling_policy(module, declaring_schema, owner)?;
+        // Direct physical entries (UEFI) arrive straight at the entry machine,
+        // so semantic and physical signatures must coincide; hosted/storage
+        // entries bridge through an adapter and require two distinct signatures.
         let is_direct_physical = slot.schema == target::ProgramEntrySchema::UefiPhysicalImage;
         let semantic = signature(module, policy, semantic_requirement)?;
         let physical = if physical_requirement == semantic_requirement {
@@ -189,6 +193,8 @@ impl SelectedProgramEntryCallingPlans {
                 &paired_applications
             };
         for &application in applications {
+            // Host/firmware invokes the program entry directly without a trait
+            // table, so an omitted dispatch-only lookup argument is illegal.
             if application.dispatch_only_formal.is_some() {
                 return Err("a program entry cannot omit a table lookup argument".into());
             }

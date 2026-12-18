@@ -1,3 +1,5 @@
+// Verifies that a primitive scalar local place is established by a single same-block `FrameAddress` + `Store` pair matching its producer provenance.
+
 use selected_instructions::{
     FrameStorageSlotId, LocalStorageSlotId, SelectedFunction, SelectedInstructionKind,
     SelectedMemoryAccessOrigin, SelectedMemoryAccessRole, VirtualRegisterOrigin,
@@ -100,6 +102,8 @@ pub(super) fn establishment(
     let address_instruction = &block.instructions[address_position];
     let store_instruction = &block.instructions[store_position];
     let pointer = address_instruction.operands.first()?.virtual_register;
+    // Both instructions must live in the same block with `FrameAddress` before
+    // `Store` so the pointer register is defined prior to the initializing write.
     if address_position >= store_position
         || address_instruction.kind
             != (SelectedInstructionKind::FrameAddress {

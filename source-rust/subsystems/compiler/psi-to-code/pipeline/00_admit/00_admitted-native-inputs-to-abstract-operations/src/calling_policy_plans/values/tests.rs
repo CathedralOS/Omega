@@ -1,3 +1,5 @@
+// Unit test for `calling_policy_plans::values`: verifies `signature_contents` and `plan_value` round-trip a declared record field through an interpreted policy machine and reject missing fields.
+
 use super::*;
 use semantic_vocabulary::{BlockId, ContractId, EdgeId, MachineId, PlaceId, StructuralFieldId};
 use semantic_vocabulary::{ScalarType, StructuralPlaceKind};

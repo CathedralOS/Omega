@@ -1,12 +1,14 @@
-/*
-  Structural, primitive-place, borrowed-window, and atomic operation lowering
-  from Terminal Psi into `AbstractOperation` rows.
-
-  Lowers record, case, and scalar-array establishments, structural scalar field
-  reads and stores, leaf copies, primitive local storage and projections,
-  borrowed byte/element window slices, and sequentially consistent atomic memory
-  operations.
-*/
+// Mechanism:
+// This module groups the structural, primitive-place, borrowed-window, and
+// atomic storage lowerers that turn Terminal Psi storage `OperationKind`s into
+// `AbstractOperation` rows: atomic memory events and coherence edges
+// (`atomic_events`), borrowed-window field moves and stores
+// (`borrowed_windows`), primitive path leaf-type queries
+// (`primitive_projection`), primitive local storage (`primitive_storage`),
+// record/case/array/literal establishments (`structural_establishment`), leaf
+// copies (`structural_leaf_copy`), and scalar field reads/stores
+// (`structural_scalar_fields`). We also share `unique_row` here so submodules
+// fail closed whenever a lookup finds zero or multiple matching declarations.
 
 use super::{LoweredAffineLocal, StructuralLiteral, structural_result};
 

@@ -1,3 +1,5 @@
+// Support module in `operations` that collapses required-adjacent assembly block chains into a single physical `AbstractBlock` with simultaneously resolved SSA bindings.
+
 //! A required adjacent transfer has no machine opcode and cannot perform a
 //! parallel copy. For a linear assembly body its scalar block parameters are
 //! names for the same SSA definitions on both sides of the local label.

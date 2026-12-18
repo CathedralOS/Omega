@@ -1,14 +1,14 @@
-// Provider plans and canonical direct-boundary inputs. Source declaration
-// proof records are no longer produced now that the old checker is gone.
+// Support module for `providers` that projects canonical direct-boundary inputs
+// and builds `DirectBoundaryLeaf` bindings for requested core/numeric primitives.
 use build_providers::plans::ProviderPlan;
 use diagnostics::Diagnostic;
 
 pub(crate) struct DirectBoundaryInput {
-    declaration_identity: String,
-    callable_identity: String,
-    provider_declaration: Option<String>,
-    realization_owner: String,
-    realization_package: Option<semantic_vocabulary::PackageKeyIdentity>,
+    declaration_identity: String, // Canonical semantic declaration identity for the boundary.
+    callable_identity: String,    // Exact callable identity used to key the projected leaf plan.
+    provider_declaration: Option<String>, // `None` for direct callables; `Some` for target-bound checked float machines.
+    realization_owner: String, // Owning machine/provider type identity (empty for direct Build requirements).
+    realization_package: Option<semantic_vocabulary::PackageKeyIdentity>, // Package identity owning the realization, if any.
 }
 
 impl DirectBoundaryInput {
@@ -252,6 +252,8 @@ pub fn direct_compiler_primitive_leaves(
                             target_realization: Some(entry),
                         }
                     }
+                    // Some targets realize canonical float operations via a
+                    // checked Omega machine rather than a hardware intrinsic.
                     target::CanonicalFloatRealization::CheckedMachine { machine, .. } => {
                         let (_, candidate) =
                             terminal_semantics::numeric_primitives::checked_float_machine_candidate(

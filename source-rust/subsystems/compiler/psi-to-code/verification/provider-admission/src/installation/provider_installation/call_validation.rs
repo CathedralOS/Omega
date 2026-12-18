@@ -46,6 +46,8 @@ fn external_completion_provider_result(
     Ok(())
 }
 
+// Borrows the slice directly when strictly sorted; otherwise builds a
+// deduplicated index that keeps the first occurrence for duplicate keys.
 enum SortedKeyIndex<'a, T, K> {
     Direct(&'a [T], fn(&T) -> K),
     Indexed {
@@ -88,8 +90,8 @@ impl<'a, T, K: Ord + Copy> SortedKeyIndex<'a, T, K> {
 }
 
 struct ClaimMatchTracker {
-    inline_mask: u64,
-    overflow: Vec<bool>,
+    inline_mask: u64,    // Tracks up to 64 matched entry claims without heap allocation.
+    overflow: Vec<bool>, // Allocated lazily when a call has more than 64 entry claims.
 }
 
 impl ClaimMatchTracker {

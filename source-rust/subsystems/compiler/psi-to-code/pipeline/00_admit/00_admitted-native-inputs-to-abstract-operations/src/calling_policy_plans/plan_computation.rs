@@ -1,6 +1,4 @@
-// Materialize default ABI applications from canonical Terminal declarations
-// and validate their actual physical plans. Authored policies are evaluated
-// separately by CallingProgram; this helper cannot replace a missing policy.
+// Support module for `calling_policy_plans`: materializes default native ABI plans from canonical Terminal declarations via `evaluate_ordinary_boundary_entry_plan` (never substitutes for a missing custom policy).
 
 use calling_conventions::{CallingPolicy, evaluate_ordinary_boundary_entry_plan};
 

@@ -1,4 +1,6 @@
-//! Map a selected numeric identity into an executable IEEE operation and format.
+// Maps a `CompilerIntrinsicExecutionIdentity` and optional boundary float
+// format into a closed `NearestIeeeFloatArithmeticRealization` catalog entry.
+
 use language_core::BuiltinFunction;
 use native_intrinsics::CompilerIntrinsicExecutionIdentity;
 use target_vocabulary::NearestIeeeFloatArithmeticRealization;
@@ -251,6 +253,9 @@ pub const fn catalog_realization(
             (operation, ieee_format(format))
         }
         CompilerIntrinsicExecutionIdentity::BuiltinFunction(function) => {
+            // Format-bearing builtins (e.g. `FloatAddTowardZeroF32`) already fix
+            // their width; polymorphic builtins (`FloatMinimum`, `FloatIsNan`,
+            // etc.) require `boundary_format` from the Psi boundary declaration.
             if let Some(execution) = format_bearing_builtin(function) {
                 return Some(execution);
             }

@@ -1,3 +1,5 @@
+// Support module in `operations::storage` that lowers `MoveStructuralField` and `StoreStructuralField` borrowed-window operations and resolves structural place signatures.
+
 use abstract_operations::{
     AbstractOperation, StructuralScalarStoreDestination, StructuralWindowRoot,
 };
@@ -304,6 +306,9 @@ fn declared_window_projection(
     field: Option<StructuralFieldId>,
     required_access: StructuralAccess,
 ) -> Option<terminal_semantics::StructuralWindowProjection> {
+    // When the path crosses a `Referent` segment, check the last crossed
+    // reference carrier's access right and forbid owned-result roots that still
+    // carry pending qualification establishments.
     if let Some(crossing) = path
         .iter()
         .rposition(|segment| *segment == StructuralPathSegment::Referent)
@@ -334,11 +339,11 @@ fn declared_window_projection(
 }
 
 pub(crate) struct SourceSignature<'declaration> {
-    pub(crate) structural_type: StructuralTypeId,
-    access: StructuralAccess,
-    multiplicity: StructuralMultiplicity,
-    qualifications: &'declaration [semantic_vocabulary::StructuralDomainId],
-    projected_qualifications: &'declaration [terminal_psi::StructuralPathQualification],
+    pub(crate) structural_type: StructuralTypeId, // Declared structural type of the place.
+    access: StructuralAccess, // Access mode (owned or borrowed) as declared on the parameter or operation result.
+    multiplicity: StructuralMultiplicity, // Linear/affine/unrestricted multiplicity carried by the place.
+    qualifications: &'declaration [semantic_vocabulary::StructuralDomainId], // Direct domain memberships held on the place.
+    projected_qualifications: &'declaration [terminal_psi::StructuralPathQualification], // Child-path memberships retained for restorable window checks.
 }
 
 impl<'declaration> SourceSignature<'declaration> {

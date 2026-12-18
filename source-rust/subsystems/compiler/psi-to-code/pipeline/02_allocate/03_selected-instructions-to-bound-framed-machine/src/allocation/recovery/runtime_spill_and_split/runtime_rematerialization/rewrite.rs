@@ -1,3 +1,5 @@
+// Rewrites admitted runtime-rematerialization victims in single-victim or local-batch mode while preserving boundary settlements.
+
 use optimization_core::OptimizationWorkBudget;
 use register_environment::ValidatedTargetRegisterEnvironment;
 use register_model::{RegisterOperandAccess, RegisterViewId};
@@ -58,6 +60,9 @@ pub fn rematerialize_selected_runtime_value(
                         {
                             continue;
                         }
+                        // If one instruction pins two uses of the same victim to the
+                        // same fixed physical view, reuse one copy so the two
+                        // regenerated registers do not interfere on that view.
                         if let Some(view) = operand.fixed_view
                             && let Some(&(_, existing)) =
                                 fixed_view_reuses.iter().find(|&&(v, _)| v == view)
@@ -158,6 +163,9 @@ pub fn rematerialize_selected_runtime_value(
                         {
                             continue;
                         }
+                        // If one instruction pins two uses of the same victim to the
+                        // same fixed physical view, reuse one copy so the two
+                        // regenerated registers do not interfere on that view.
                         if let Some(view) = operand.fixed_view {
                             if let Some(&(_, existing)) =
                                 fixed_view_reuses.iter().find(|&&(v, _)| v == view)
@@ -319,6 +327,8 @@ pub(crate) fn rematerialize_local_batch_with_headroom(
         }
         admissions.push(admitted);
     }
+    // Batch local rematerialization only pays off when at least two primary
+    // candidates qualify; a single candidate falls back to the single-victim path.
     if admissions.len() < 2 {
         return None;
     }

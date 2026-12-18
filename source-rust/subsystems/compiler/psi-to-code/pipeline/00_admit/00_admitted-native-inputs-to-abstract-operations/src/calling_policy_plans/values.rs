@@ -1,4 +1,7 @@
 //! Input and result shapes for an executed native calling policy.
+
+// Support module for `calling_policy_plans`: thin projection helpers converting `BuildTimeValue` signatures into `TerminalStructuralContents` and reading policy results back as `BuildTimeValue`.
+
 use build_model::values::BuildTimeValue;
 use semantic_vocabulary::StructuralTypeId;
 use terminal_interpreter::{TerminalInstance, TerminalProgram, TerminalStructuralContents};

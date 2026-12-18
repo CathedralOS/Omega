@@ -1,3 +1,7 @@
+// Unit tests for `call_validation::external_completion_provider_result`
+// verifying empty logical result custody, multiplicity, normal-return
+// rejection, and boundary-established qualification routes.
+
 use super::*;
 use semantic_vocabulary::{
     BoundaryCompletion, ExternalCompletionKind, PlaceId, Proposition, StructuralTypeId,

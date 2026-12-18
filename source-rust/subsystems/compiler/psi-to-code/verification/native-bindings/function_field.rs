@@ -1,4 +1,5 @@
-//! Locate one described function pointer in the native layout of the borrowed record.
+// Resolves Build-evaluated function-pointer fields to native byte offsets and
+// traces borrowed function-table provenance back to an admitted external supplier.
 
 use build_providers::plans::EvaluatedFunctionField;
 use calling_conventions::FunctionFieldLocation;
@@ -261,9 +262,11 @@ fn selected_table<'module>(
     Ok((formal, table))
 }
 
+// Hybrid bitset for dense `MachineId` values (< 1M) with a sorted overflow vec
+// for sparse IDs, avoiding a HashSet during transitive call-closure walks.
 struct DenseMachineSet {
     words: Vec<u64>,
-    overflow: Vec<semantic_vocabulary::MachineId>,
+    overflow: Vec<semantic_vocabulary::MachineId>, // Kept sorted for binary search.
 }
 
 impl DenseMachineSet {
@@ -856,12 +859,15 @@ fn boundary_matches_route(
     })
 }
 
+// Generation-stamped scratch for structural-type reachability walks. Bumping
+// `current_stamp` resets the dense visited table in O(1) instead of zeroing
+// the vector on every query; IDs >= `DENSE_TYPE_STAMP_CAP` spill to `sparse_visited`.
 const DENSE_TYPE_STAMP_CAP: usize = 65_536;
 
 #[derive(Default)]
 struct StructuralTypeSearchScratch {
     visited_stamp: Vec<u32>,
-    current_stamp: u32,
+    current_stamp: u32, // 0 is reserved for "unvisited"; wraps back to 1 after clearing.
     sparse_visited: Vec<semantic_vocabulary::StructuralTypeId>,
     worklist: Vec<semantic_vocabulary::StructuralTypeId>,
 }
@@ -1847,9 +1853,9 @@ fn admits_external_entry_table_supplier(
 
 /// The calling plan owns whether the declared table formal is passed to the native callee.
 pub struct FunctionFieldDispatch {
-    pub byte_offset: u32,
-    pub table_operand: u32,
-    pub dispatch_only: bool,
+    pub byte_offset: u32, // Byte offset of the function-pointer field inside the borrowed table record.
+    pub table_operand: u32, // Calling-plan operand index supplying the table pointer.
+    pub dispatch_only: bool, // True when the table pointer is consumed only to load the callee address and omitted from the native argument list.
 }
 
 pub fn function_field_dispatch(

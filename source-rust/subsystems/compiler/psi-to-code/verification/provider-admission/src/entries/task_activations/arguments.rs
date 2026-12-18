@@ -1,10 +1,13 @@
+// Computes and verifies the canonical packed marshalling layout for task
+// activation arguments.
+
 use super::{TaskPlanDiagnostic, validate_alignment};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct TaskArgumentExtent {
-    offset: u64,
+    offset: u64, // Aligned byte offset within the marshalled argument image.
     bytes: u64,
-    alignment: u64,
+    alignment: u64, // Nonzero power of two, bounded by `MAX_TASK_ARGUMENT_ALIGNMENT`.
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -40,6 +43,8 @@ impl TaskArgumentLayout {
                 )));
             }
             image_alignment = image_alignment.max(field.alignment);
+            // Bitmask rounding relies on `validate_alignment` ensuring a nonzero
+            // power of two, while `checked_add` prevents wraparound near `u64::MAX`.
             let offset = cursor
                 .checked_add(field.alignment - 1)
                 .map(|padded| padded & !(field.alignment - 1))

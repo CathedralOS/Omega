@@ -1,6 +1,30 @@
-//! Recheck the emitted object against original stage inputs on an explicit
-//! audit request. Only a compile that requested an audit retains those
-//! inputs; without them each audit refuses rather than passing.
+// We recheck emitted native `ObjectArtifact`s (root body, private bodies, and
+// independently compiled components) against the original stage outputs
+// retained for an explicit post-compilation audit. Each audit binds the
+// artifact's `FragmentReplay` readback to `RetainedPhysicalInputs` by physical
+// identity and `Arc::ptr_eq` on the encoded machine program, then runs one of
+// three independent checks:
+// - target-operation correspondence (`verify_retained_target_operations`):
+//   re-validates lowering context, execution plan, borrowed storage layouts,
+//   access-reference backing geometry, and published function ABIs;
+// - fixed-frame correspondence (`verify_retained_fixed_frame`): replays
+//   physical instruction origins, fixed-frame text/container invariants,
+//   encoding/layout relaxation, callee-saved preservation, and recovery
+//   selection identity;
+// - semantic fact-transport accounting (`verify_retained_fact_transport` and
+//   `verify_archive_fact_transport_accounting`): walks every distinct retained
+//   plan from Stage 00/02 through Native Emit 11 so no intermediate rewrite
+//   can silently drop, widen, or substitute a proved fact or obligation.
+
+// Default compilation does not retain stage originals; this crate only runs on
+// an explicit audit request. When retained originals are absent or belong to a
+// different object, every audit fails closed with `ReplayUnavailable` or a
+// root-mismatch diagnostic rather than passing.
+
+// Callee-saved preservation replay lives in `allocation.rs`, access-reference
+// backing proofs live in `backing_geometry.rs`, and snapshot/token/range
+// transport checks live in `fact_transport.rs`. Cross-stage accounting unit
+// tests live at the bottom of this file.
 
 #![forbid(unsafe_code)]
 
@@ -16,12 +40,12 @@ use register_allocation::{RetainedAllocation, RetainedPostAllocationMachine};
 /// The original stage outputs retained for an explicit validator.
 #[derive(Debug)]
 pub struct RetainedPhysicalInputs {
-    pub target_operations: RetainedTargetOperations,
-    pub selection: Box<selected_instructions::RetainedSelection>,
-    pub allocation: RetainedAllocation,
-    pub machine: RetainedPostAllocationMachine,
-    pub encoding: machine_code::EncodedMachineProgram,
-    pub baseline_layout: machine_code::ResolvedMachineProgram,
+    pub target_operations: RetainedTargetOperations, // Stage 02/04 lowered plans and lowering facts.
+    pub selection: Box<selected_instructions::RetainedSelection>, // All five Stage 05/06 selected snapshots.
+    pub allocation: RetainedAllocation, // Allocator-issued homes, preservation, and publication manifest.
+    pub machine: RetainedPostAllocationMachine, // Post-allocation physical machine program and phase receipts.
+    pub encoding: machine_code::EncodedMachineProgram, // Pre-layout encoded machine bytes and origins.
+    pub baseline_layout: machine_code::ResolvedMachineProgram, // Pre-relaxation resolved layout baseline.
 }
 
 impl RetainedPhysicalInputs {
@@ -76,13 +100,13 @@ fn missing_originals() -> diagnostics::Diagnostic {
 /// The compilation report owns the inputs requested for independent verification.
 #[derive(Debug, Default)]
 pub struct RetainedStageInputs {
-    scalar_target: Option<RetainedTargetOperations>,
-    root: Option<Box<RetainedPhysicalInputs>>,
+    scalar_target: Option<RetainedTargetOperations>, // Scalar-only backends (e.g. RISC-V) without an ObjectArtifact.
+    root: Option<Box<RetainedPhysicalInputs>>, // Root emitted object originals; absent fails closed.
     private: Vec<(
         function_identity::MachineFunctionIdentity,
         Box<RetainedPhysicalInputs>,
-    )>,
-    components: Vec<([u8; 32], Box<RetainedPhysicalInputs>)>,
+    )>, // Sorted unique by identity bytes for O(log N) lookup.
+    components: Vec<([u8; 32], Box<RetainedPhysicalInputs>)>, // Sorted by export slot; multiple receivers may share a slot.
 }
 
 impl RetainedStageInputs {
@@ -133,6 +157,8 @@ impl RetainedStageInputs {
         if !components.is_sorted_by_key(|(slot, _)| *slot) {
             components.sort_unstable_by_key(|(slot, _)| *slot);
         }
+        // Two receivers can share one export slot; reject only when the exact
+        // same encoded object (`Arc::ptr_eq`) is registered twice under that slot.
         for (index, (slot, original)) in components.iter().enumerate() {
             if components[..index]
                 .iter()
@@ -816,13 +842,13 @@ fn verify_accepted_site_facts(
 }
 
 struct CrossStageProvedValueRanges<'plans> {
-    abstract_operations: &'plans operation_evidence::value_ranges::ProvedValueRanges,
-    target_working: &'plans operation_evidence::value_ranges::ProvedValueRanges,
-    execution_plan: &'plans operation_evidence::value_ranges::ProvedValueRanges,
-    selected_stages: [&'plans operation_evidence::value_ranges::ProvedValueRanges; 5],
-    allocated_selected: &'plans operation_evidence::value_ranges::ProvedValueRanges,
-    current_selected: Option<&'plans operation_evidence::value_ranges::ProvedValueRanges>,
-    homed_selected: Option<&'plans operation_evidence::value_ranges::ProvedValueRanges>,
+    abstract_operations: &'plans operation_evidence::value_ranges::ProvedValueRanges, // Stage 00/02 admitted ranges.
+    target_working: &'plans operation_evidence::value_ranges::ProvedValueRanges, // Stage 04 working target plan.
+    execution_plan: &'plans operation_evidence::value_ranges::ProvedValueRanges, // Stage 04/05 legalized plan.
+    selected_stages: [&'plans operation_evidence::value_ranges::ProvedValueRanges; 5], // Selected -> SIMD -> addr -> structural -> optimized.
+    allocated_selected: &'plans operation_evidence::value_ranges::ProvedValueRanges, // Stage 07 post-allocation selected plan.
+    current_selected: Option<&'plans operation_evidence::value_ranges::ProvedValueRanges>, // Distinct current selected plan if pointer differs.
+    homed_selected: Option<&'plans operation_evidence::value_ranges::ProvedValueRanges>, // Distinct register-homed plan if Arc differs.
 }
 
 fn verify_cross_stage_proved_value_ranges(

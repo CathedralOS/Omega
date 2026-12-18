@@ -1,3 +1,5 @@
+// Unit tests verifying boundary settlement anchor capture and refusal of substituted sources, scratch slots, or duplicate/missing blocks.
+
 use super::*;
 use selected_instructions::{
     SelectedBlock, SelectedBlockId, SelectedBlockOrigin, SelectedBoundarySettlement,

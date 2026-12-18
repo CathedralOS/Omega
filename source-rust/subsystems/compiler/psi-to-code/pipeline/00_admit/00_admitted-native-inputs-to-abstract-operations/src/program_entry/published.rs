@@ -1,4 +1,5 @@
-//! Select and plan the entry of the published program against its settled providers.
+// Support module for `program_entry` that nominates the published program's
+// entry and plans its calling conventions against settled providers.
 use super::{
     ProgramEntryCallingPlanRequest, SelectedCompilerProgramEntry, SelectedProgramEntryCallingPlans,
 };
@@ -10,9 +11,9 @@ use terminal_codec::CanonicalTerminalArtifact;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PublishedEntryNomination {
-    program: terminal_psi::TerminalPsiIdentity,
-    selected: SelectedCompilerProgramEntry,
-    schema_declaration: terminal_psi::TerminalIdentityIndex,
+    program: terminal_psi::TerminalPsiIdentity, // Identity of the published artifact this nomination came from.
+    selected: SelectedCompilerProgramEntry, // Entry signature validated against the target slot (plans not yet attached).
+    schema_declaration: terminal_psi::TerminalIdentityIndex, // Identity index of the entry's declaring service schema in `module.identities`.
 }
 
 impl PublishedEntryNomination {
@@ -161,6 +162,8 @@ fn requirement_identity<'surface>(
     Ok(identity)
 }
 
+// Verifies that the published entry's schema trait belongs to the authenticated
+// package or toolchain contract designated by `slot.boundary_schema`.
 fn admit_entry_schema(
     slot: target::ProgramEntrySlotDeclaration,
     schema: &build_providers::plans::ServiceSchema,

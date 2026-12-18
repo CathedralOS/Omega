@@ -1,9 +1,19 @@
-//! Settle the provider values the accepted Psi program actually chooses.
-//!
-//! Source selection and Build-over-default precedence finish before judgment.
-//! This owner consumes canonical service schemas, selected declaration values,
-//! proved candidate rows and actual native execution inputs. Retained code and
-//! schemas are not invocation roots; the caller supplies the reached boundaries.
+// Settles the provider values that an accepted Psi program chooses for a target.
+//
+// `plan_realization` builds `ProviderPlan`s and direct boundary leaves from
+// `ClosedLogicalProviders` and frozen `TargetSupplyExecutionInputs`.
+// `realized_supply` checks complete roster correspondence, composition modes,
+// and independent component imports before sealing a `RealizedTargetSupply`.
+// `installation_reach` then resolves authored installation-reach service bounds
+// against the selected bodies' call closures, and `incomplete` validates and
+// reports partial deployments as `MissingTargetSupplies`. This anchor also
+// defines the shared `DirectLeafKey` (`(declaration_identity, callable_identity)`)
+// index helpers so leaves and checked boundaries match via binary search rather
+// than quadratic scans.
+//
+// Scope boundary: source selection and Build-over-default precedence finish
+// before this module runs. Retained code and schemas are never treated as
+// invocation roots; the caller supplies the reached boundaries to settle.
 
 mod incomplete;
 mod plan_realization;
@@ -39,6 +49,8 @@ fn boundary_leaf_key<'text>(
     kind: semantic_vocabulary::BoundaryRequirementKind,
     declaration: &terminal_psi::CheckedBoundaryCallable,
 ) -> Option<DirectLeafKey<'text>> {
+    // Trait requirements and non-`Provider` executions key on the semantic
+    // declaration, whereas `Provider` executions key on the concrete machine identity.
     let declaration_identity = if kind == semantic_vocabulary::BoundaryRequirementKind::Trait
         || declaration.execution != terminal_psi::CheckedBoundaryExecution::Provider
     {

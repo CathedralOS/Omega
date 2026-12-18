@@ -1,4 +1,7 @@
-//! Certified upper bounds from validated homes. Lower bounds do not read those homes.
+// Branch-and-bound optimality certifier combining clique-matching callee-save
+// lower bounds, spanning-forest copy-cost message passing, and view-symmetry
+// breaking against a validated incumbent assignment.
+
 use std::collections::VecDeque;
 
 use super::{Cost, MAX_TRIALS, Problem, View, interferes, overlap};

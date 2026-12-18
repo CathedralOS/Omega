@@ -1,3 +1,5 @@
+// Thin helpers for `fixed_view_copy::compute` that apply a planned copy to a function and check 64-bit integer scalar eligibility.
+
 use super::{RegisterInstructionConstraint, ScalarType};
 use crate::allocation::{FixedViewCopy, FixedViewCopyError};
 

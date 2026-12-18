@@ -1,3 +1,5 @@
+// Unit tests for `structural_scalar_fields::opened_store_contract`: verifies callback field contract changes require a matching checked package receipt.
+
 use super::*;
 use semantic_vocabulary::CallableContractId;
 

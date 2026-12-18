@@ -1,19 +1,5 @@
-/*
-Closed compiler-intrinsic inventory and authority-disposition classification.
-
-`committed_policy_mechanisms` enumerates the exact `CLOSED_POLICY_ROW_COUNT`
-non-parameterized compiler-intrinsic coordinates committed into the policy
-table, deriving the runtime builtin count from the catalog so source-only
-declarations do not acquire provider authority or require a second roster.
-
-`classify_compiler_intrinsic` assigns each intrinsic's host-authority classes:
-CLI/STI require `InterruptControl`; general flags restoration, static interrupt
-installation and privileged register/descriptor operations require `MachineControl`.
-Port I/O builtins require `PortIo`, hosted exit/write
-builtins require `ProcessTermination`/`ProcessOutput`, and
-storage, lifecycle, address-observation, caller-RAM accessor, and arithmetic
-intrinsics exercise no host authority class.
-*/
+// Enumerates the closed non-parameterized compiler-intrinsic policy roster and
+// classifies each intrinsic into its host `TerminalAuthorityDisposition`.
 
 use std::sync::OnceLock;
 
@@ -27,6 +13,8 @@ use semantic_vocabulary::{TerminalAuthorityClass, TerminalAuthorityDisposition};
 
 use super::UnclassifiedTerminalMechanism;
 
+// 71 fixed non-builtin intrinsics plus every runtime `BuiltinFunction`
+// (excluding source special forms); asserted against `closed_policy_mechanisms().len()`.
 pub(super) const CLOSED_POLICY_ROW_COUNT: u32 = {
     let mut count = 71;
     let mut ordinal = 0;

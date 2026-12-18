@@ -1,5 +1,8 @@
-// Exercise the shared installed-helper join directly. These owner tests do not
-// claim artifact verification or physical interrupt installation.
+// Unit tests for `CallbackProviderDeclarations::installed_helper_roots`
+// covering exact body rejoining, missing/substituted/duplicate refusals,
+// distinct machines sharing local operation IDs, and ordinal error precedence;
+// these tests do not claim artifact verification or physical installation.
+
 use super::CallbackProviderDeclarations;
 use semantic_vocabulary::{
     BlockId, ContractId, EdgeId, IntegerSign, IntegerType, IntegerValue, MachineId, OperationId,

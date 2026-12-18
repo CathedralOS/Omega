@@ -1,3 +1,6 @@
+// Wires allocation rewrite receipts into `ValidatedSelectedAnalysis` and
+// implements `SelectedProgramView` for `MaterializedFixedViewCopies`.
+
 use crate::allocation::{
     MaterializedFixedViewCopies, ValidatedFixedOccurrences, ValidatedPressureRematerialization,
     ValidatedRuntimeRematerialization, ValidatedRuntimeSpill, ValidatedRuntimeSplit,

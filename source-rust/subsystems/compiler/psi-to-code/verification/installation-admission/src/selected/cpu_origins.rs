@@ -1,5 +1,6 @@
-//! Capture source-only CPU queries while physical planning owns the instructions.
-//! The byte receiver keeps its independent frame, branch and ISA-effect decoding.
+// Support module for installation-admission::selected: captures indirect calls,
+// interrupt-unmasking operations, and constant MSR selectors from selected
+// instructions while physical planning owns the instruction roster.
 use machine_code::cpu_origins::*;
 use selected_instructions::{RegisterOperation, SelectedInstructionKind};
 
