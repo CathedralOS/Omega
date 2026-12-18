@@ -26,6 +26,11 @@ public data RemapLookup [copy] {
     result: |it|::GenHandle;
 }
 
+public data RemapMemoHeader [copy] {
+    stamp: u32;
+    overflow_len: u64;
+}
+
 public data RemapMemo {
     stamp: u32;
     slots: [RemapSlot; 64];
@@ -37,10 +42,10 @@ machine clear_remap_slots(
     slots: @mutable [RemapSlot],
     slot_index: u64
 )
-    requires slots.length == RM_DENSE_CAP && slot_index <= RM_DENSE_CAP
-    terminates by RM_DENSE_CAP - slot_index
+    requires slot_index <= slots.length
+    terminates by slots.length - slot_index
 {
-    transition slot_index < RM_DENSE_CAP {
+    transition slot_index < slots.length {
         true -> {
             slots[slot_index] = RemapSlot {
                 stamp: 0u32,
@@ -54,29 +59,49 @@ machine clear_remap_slots(
     }
 }
 
+public machine rm_init_slice(
+    header: @mutable RemapMemoHeader,
+    slots: @mutable [RemapSlot]
+) {
+    header.stamp = 0u32;
+    header.overflow_len = 0u64;
+    clear_remap_slots(slots, 0u64);
+}
+
 public machine rm_init(
     memo: @mutable RemapMemo
 ) {
-    memo.stamp = 0u32;
-    memo.overflow_len = 0u64;
-    clear_remap_slots(@mutable memo.slots[..], 0u64);
+    mutable header: RemapMemoHeader = RemapMemoHeader { stamp: memo.stamp, overflow_len: memo.overflow_len };
+    rm_init_slice(@mutable header, @mutable memo.slots[..]);
+    memo.stamp = header.stamp;
+    memo.overflow_len = header.overflow_len;
 }
 
-// Mirrors `RemapScratch::begin`: O(1) query reset via advancing `stamp`,
-// clearing dense slots only when `stamp` wraps around `u32::MAX`.
+// Mirrors `RemapScratch::begin` over caller-owned slices: O(1) query reset via
+// advancing `stamp`, clearing dense slots only when `stamp` wraps around `u32::MAX`.
+public machine rm_begin_slice(
+    header: @mutable RemapMemoHeader,
+    slots: @mutable [RemapSlot]
+) {
+    header.overflow_len = 0u64;
+    match header.stamp == 4294967295u32 {
+        true -> {
+            clear_remap_slots(slots, 0u64);
+            header.stamp = 1u32;
+        },
+        _ -> {
+            header.stamp = header.stamp + 1u32;
+        }
+    };
+}
+
 public machine rm_begin(
     memo: @mutable RemapMemo
 ) {
-    memo.overflow_len = 0u64;
-    match memo.stamp == 4294967295u32 {
-        true -> {
-            clear_remap_slots(@mutable memo.slots[..], 0u64);
-            memo.stamp = 1u32;
-        },
-        _ -> {
-            memo.stamp = memo.stamp + 1u32;
-        }
-    };
+    mutable header: RemapMemoHeader = RemapMemoHeader { stamp: memo.stamp, overflow_len: memo.overflow_len };
+    rm_begin_slice(@mutable header, @mutable memo.slots[..]);
+    memo.stamp = header.stamp;
+    memo.overflow_len = header.overflow_len;
 }
 
 machine overflow_lookup(
@@ -104,51 +129,64 @@ machine overflow_lookup(
     }
 }
 
+public machine rm_get_slice(
+    header: RemapMemoHeader,
+    slots: @[RemapSlot],
+    overflow: @[RemapOverflowEntry],
+    term: |it|::GenHandle,
+    scope: u32
+) -> RemapLookup {
+    let idx: u64 = term.index as u64;
+    let ov_len: u64 = match header.overflow_len <= overflow.length {
+        true -> header.overflow_len,
+        _ -> overflow.length
+    };
+    match idx < slots.length {
+        true -> {
+            let slot: RemapSlot = slots[idx];
+            match slot.stamp == header.stamp {
+                true ->
+                    match slot.generation == term.generation && slot.scope == scope {
+                        true -> RemapLookup { found: true, result: slot.result },
+                        _ -> overflow_lookup(overflow, ov_len, term, scope, 0u64)
+                    },
+                _ -> overflow_lookup(overflow, ov_len, term, scope, 0u64)
+            }
+        },
+        _ -> overflow_lookup(overflow, ov_len, term, scope, 0u64)
+    }
+}
+
 public machine rm_get(
     memo: @RemapMemo,
     term: |it|::GenHandle,
     scope: u32
 ) -> RemapLookup {
-    let idx: u64 = term.index as u64;
-    let ov_len: u64 = match memo.overflow_len <= RM_OVERFLOW_CAP {
-        true -> memo.overflow_len,
-        _ -> RM_OVERFLOW_CAP
-    };
-    match idx < RM_DENSE_CAP {
-        true -> {
-            let slot: RemapSlot = memo.slots[idx];
-            match slot.stamp == memo.stamp {
-                true ->
-                    match slot.generation == term.generation && slot.scope == scope {
-                        true -> RemapLookup { found: true, result: slot.result },
-                        _ -> overflow_lookup(@memo.overflow[..], ov_len, term, scope, 0u64)
-                    },
-                _ -> overflow_lookup(@memo.overflow[..], ov_len, term, scope, 0u64)
-            }
-        },
-        _ -> overflow_lookup(@memo.overflow[..], ov_len, term, scope, 0u64)
-    }
+    let header: RemapMemoHeader = RemapMemoHeader { stamp: memo.stamp, overflow_len: memo.overflow_len };
+    rm_get_slice(header, @memo.slots[..], @memo.overflow[..], term, scope)
 }
 
-public machine rm_put(
-    memo: @mutable RemapMemo,
+public machine rm_put_slice(
+    header: @mutable RemapMemoHeader,
+    slots: @mutable [RemapSlot],
+    overflow: @mutable [RemapOverflowEntry],
     term: |it|::GenHandle,
     scope: u32,
     result: |it|::GenHandle,
     dense_limit: u64
 ) -> u8 {
-    let eff_dense: u64 = match dense_limit <= RM_DENSE_CAP {
+    let eff_dense: u64 = match dense_limit <= slots.length {
         true -> dense_limit,
-        _ -> RM_DENSE_CAP
+        _ -> slots.length
     };
     let idx: u64 = term.index as u64;
     match idx < eff_dense {
         true -> {
-            let slot: RemapSlot = memo.slots[idx];
-            match slot.stamp != memo.stamp {
+            let slot: RemapSlot = slots[idx];
+            match slot.stamp != header.stamp {
                 true -> {
-                    memo.slots[idx] = RemapSlot {
-                        stamp: memo.stamp,
+                    slots[idx] = RemapSlot {
+                        stamp: header.stamp,
                         generation: term.generation,
                         scope: scope,
                         result: result
@@ -158,38 +196,39 @@ public machine rm_put(
                 _ ->
                     match slot.generation == term.generation && slot.scope == scope {
                         true -> {
-                            memo.slots[idx].result = result;
+                            slots[idx].result = result;
                             RM_OK
                         },
-                        _ -> put_overflow(memo, term, scope, result)
+                        _ -> put_overflow(header, overflow, term, scope, result)
                     }
             }
         },
-        _ -> put_overflow(memo, term, scope, result)
+        _ -> put_overflow(header, overflow, term, scope, result)
     }
 
     machine put_overflow(
-        memo: @mutable RemapMemo,
+        header: @mutable RemapMemoHeader,
+        overflow: @mutable [RemapOverflowEntry],
         term: |it|::GenHandle,
         scope: u32,
         result: |it|::GenHandle
     ) -> u8 {
-        let ov_len: u64 = match memo.overflow_len <= RM_OVERFLOW_CAP {
-            true -> memo.overflow_len,
-            _ -> RM_OVERFLOW_CAP
+        let ov_len: u64 = match header.overflow_len <= overflow.length {
+            true -> header.overflow_len,
+            _ -> overflow.length
         };
-        let pos: u64 = find_overflow(@memo.overflow[..], ov_len, term, scope, 0u64);
+        let pos: u64 = find_overflow(@overflow[..], ov_len, term, scope, 0u64);
         match pos < ov_len {
             true -> {
-                memo.overflow[pos].result = result;
+                overflow[pos].result = result;
                 RM_OK
             },
             _ ->
-                match ov_len >= RM_OVERFLOW_CAP {
+                match ov_len >= overflow.length {
                     true -> RM_ERR_FULL,
                     _ -> {
-                        memo.overflow[ov_len] = RemapOverflowEntry { term: term, scope: scope, result: result };
-                        memo.overflow_len = ov_len + 1u64;
+                        overflow[ov_len] = RemapOverflowEntry { term: term, scope: scope, result: result };
+                        header.overflow_len = ov_len + 1u64;
                         RM_OK
                     }
                 }
@@ -218,4 +257,18 @@ public machine rm_put(
             _ -> len
         }
     }
+}
+
+public machine rm_put(
+    memo: @mutable RemapMemo,
+    term: |it|::GenHandle,
+    scope: u32,
+    result: |it|::GenHandle,
+    dense_limit: u64
+) -> u8 {
+    mutable header: RemapMemoHeader = RemapMemoHeader { stamp: memo.stamp, overflow_len: memo.overflow_len };
+    let status: u8 = rm_put_slice(@mutable header, @mutable memo.slots[..], @mutable memo.overflow[..], term, scope, result, dense_limit);
+    memo.stamp = header.stamp;
+    memo.overflow_len = header.overflow_len;
+    status
 }
