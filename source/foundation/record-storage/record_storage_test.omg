@@ -395,18 +395,18 @@ public machine test_values_codecs_and_canonical_order(
     let u64_src: [u64; 2] = [0x0102_0304_0506_0708u64, 18446744073709551615u64];
     let bool_src: [bool; 4] = [true, false, true, true];
     |wr|::rw_init(@mutable bufs.writer, limits);
-    require_true(|val|::rw_write_u32_slice(@mutable bufs.writer, @mutable bufs.buf[..], @u32_src[..]).code == |lim|::REC_OK);
-    require_true(|val|::rw_write_u64_slice(@mutable bufs.writer, @mutable bufs.buf[..], @u64_src[..]).code == |lim|::REC_OK);
-    require_true(|val|::rw_write_bool_slice(@mutable bufs.writer, @mutable bufs.buf[..], @bool_src[..]).code == |lim|::REC_OK);
+    require_true(|entrypoints|::rw_write_u32_slice(@mutable bufs.writer, @mutable bufs.buf[..], @u32_src[..]).code == |lim|::REC_OK);
+    require_true(|entrypoints|::rw_write_u64_slice(@mutable bufs.writer, @mutable bufs.buf[..], @u64_src[..]).code == |lim|::REC_OK);
+    require_true(|entrypoints|::rw_write_bool_slice(@mutable bufs.writer, @mutable bufs.buf[..], @bool_src[..]).code == |lim|::REC_OK);
     require_true(bufs.writer.pos == 35u64);
 
     mutable u32_dst: [u32; 4];
     mutable u64_dst: [u64; 4];
     mutable bool_dst: [bool; 4];
     require_true(|rd|::rr_init(@mutable bufs.reader, 35u64, limits).code == |lim|::REC_OK);
-    let r_u32: |val|::ReadSliceLenRes = |val|::rr_read_u32_slice(@mutable bufs.reader, @bufs.buf[0..35], @mutable u32_dst[..]);
-    let r_u64: |val|::ReadSliceLenRes = |val|::rr_read_u64_slice(@mutable bufs.reader, @bufs.buf[0..35], @mutable u64_dst[..]);
-    let r_bool: |val|::ReadSliceLenRes = |val|::rr_read_bool_slice(@mutable bufs.reader, @bufs.buf[0..35], @mutable bool_dst[..]);
+    let r_u32: |val|::ReadSliceLenRes = |entrypoints|::rr_read_u32_slice(@mutable bufs.reader, @bufs.buf[0..35], @mutable u32_dst[..]);
+    let r_u64: |val|::ReadSliceLenRes = |entrypoints|::rr_read_u64_slice(@mutable bufs.reader, @bufs.buf[0..35], @mutable u64_dst[..]);
+    let r_bool: |val|::ReadSliceLenRes = |entrypoints|::rr_read_bool_slice(@mutable bufs.reader, @bufs.buf[0..35], @mutable bool_dst[..]);
     require_true(r_u32.status.code == |lim|::REC_OK && r_u32.count == 3u64 && u32_dst[0u64] == 10u32 && u32_dst[1u64] == 0x1234_5678u32 && u32_dst[2u64] == 4294967295u32);
     require_true(r_u64.status.code == |lim|::REC_OK && r_u64.count == 2u64 && u64_dst[0u64] == 0x0102_0304_0506_0708u64 && u64_dst[1u64] == 18446744073709551615u64);
     require_true(r_bool.status.code == |lim|::REC_OK && r_bool.count == 4u64 && bool_dst[0u64] && !bool_dst[1u64] && bool_dst[2u64] && bool_dst[3u64]);
@@ -415,7 +415,7 @@ public machine test_values_codecs_and_canonical_order(
     // Reject invalid bool byte in bulk bool slice at exact 1-based byte offset (4).
     bufs.buf[33u64] = 2u8;
     require_true(|rd|::rr_init(@mutable bufs.reader, 5u64, limits).code == |lim|::REC_OK);
-    let bad_bool: |val|::ReadSliceLenRes = |val|::rr_read_bool_slice(@mutable bufs.reader, @bufs.buf[30..35], @mutable bool_dst[..]);
+    let bad_bool: |val|::ReadSliceLenRes = |entrypoints|::rr_read_bool_slice(@mutable bufs.reader, @bufs.buf[30..35], @mutable bool_dst[..]);
     require_true(bad_bool.status.code == |lim|::REC_ERR_INVALID_BOOL && bad_bool.status.position == 4u64);
 
     let dup_spans: [|val|::KeyByteSpan; 2] = [
@@ -538,7 +538,8 @@ public machine test_reader_and_writer_unbounded_slices(
     // 1. Reader shared slots beyond RR_MAX_SHARED (64): 80 slots.
     mutable rh: |rd|::RecordReaderHeader;
     mutable shared_80: [|rd|::SharedSlot; 80];
-    require_true(|rd|::rr_init_beside_slice(@mutable rh, @mutable shared_80[0u64..0u64], 16u64, lims, 7u64, 1u64).code == |lim|::REC_ERR_BUFFER_CAP);
+    require_true(|entrypoints|::rr_init_beside_slice(@mutable rh, @mutable shared_80[0u64..0u64], 16u64, lims, 7u64, 1u64).code == |lim|::REC_ERR_BUFFER_CAP);
+    require_true(|entrypoints|::rr_init_beside_slice(@mutable rh, @mutable shared_80[..], 16u64, lims, 7u64, 1u64).code == |lim|::REC_OK);
     require_true(|rd|::rr_init_header(@mutable rh, 16u64, lims).code == |lim|::REC_OK);
     register_80_reader_shared(@mutable rh, @mutable shared_80[..], 0u64);
     let r1: |rd|::ReadU64Res = |entrypoints|::rr_shared_slice(@rh, @shared_80[..], 1u64, 42u64);
@@ -581,12 +582,13 @@ public machine test_reader_and_writer_unbounded_slices(
     );
     require_true(g_full.status.code == |lim|::REC_ERR_ELEM_LIMIT);
     // 21st domain exceeds 20-domain slice -> REC_ERR_ELEM_LIMIT.
-    require_true(|rd|::rr_remap_generations_slice(@mutable rh, @mutable domains_20[..], 200u64).code == |lim|::REC_ERR_ELEM_LIMIT);
+    require_true(|entrypoints|::rr_remap_generations_slice(@mutable rh, @mutable domains_20[..], 200u64).code == |lim|::REC_ERR_ELEM_LIMIT);
 
     // 3. Writer shared keys beyond RW_MAX_SHARED (64): 80 shared identities.
     mutable wh: |wr|::RecordWriterHeader;
     mutable keys_80: [|wr|::SharedKeyEntry; 80];
-    require_true(|wr|::rw_init_beside_slice(@mutable wh, @mutable keys_80[0u64..0u64], lims, 7u64, 1u64).code == |lim|::REC_ERR_BUFFER_CAP);
+    require_true(|entrypoints|::rw_init_beside_slice(@mutable wh, @mutable keys_80[0u64..0u64], lims, 7u64, 1u64).code == |lim|::REC_ERR_BUFFER_CAP);
+    require_true(|entrypoints|::rw_init_beside_slice(@mutable wh, @mutable keys_80[..], lims, 7u64, 1u64).code == |lim|::REC_OK);
     |wr|::rw_init_header(@mutable wh, lims);
     register_80_writer_shared(@mutable wh, @mutable keys_80[..], 0u64);
     let w_dup: |wr|::SharedIdentityResult = |entrypoints|::rw_shared_identity_slice(@mutable wh, @mutable keys_80[..], 9u64, 5079u64, 16u64);
