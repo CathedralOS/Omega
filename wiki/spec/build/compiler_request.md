@@ -15,7 +15,7 @@ Bootstrap Alpha tape is an explicit requested product—never inferred from a fi
 
 [Default builds and anonymous owners](declarations.md#default-builds-and-anonymous-owner-identity) belong to this logical contract. Source preparation closes and deduplicates the graph and provides default configuration when a root has no build file; the compiler validates those identity inputs rather than a catalog of past builds. Missing build source must stay distinguishable from malformed build declarations, and default configuration cannot inject ambient dependencies, authority, or executable-entry discovery.
 
-The package rows encode named owners identified by name and lineage, not anonymous-owner records or default-build provenance; supporting that input requires an explicit request extension in both compilers. Never fake an anonymous owner with a fabricated name, host-path lineage, or repurposed tag. This wire limitation does not revoke anonymous compilation or force authored build files in the language.
+Package rows distinguish named and anonymous owners independently of Build selection. A named dependency without a local Build keeps its package key. An anonymous root has no name, acquisition lineage, or sender-chosen owner key.
 
 External admissions cover the assumptions and authority the requested compilation needs, including build execution. Ordinary artifact production needs no ecosystem receiving policy and claims no execution permission; receiver admission stays a separate step under [service permission](permissions.md#artifact-production-versus-receiver-admission).
 
@@ -36,7 +36,7 @@ OCREQ uses one flat version with no nested section versions. Pre-release format 
 
 ## Canonical subject
 
-Package rows are ordered strictly by recomputed `PackageKeyIdentity`. Each row carries structural name and lineage, separate exact revision/tree/content resolution, role, and snapshot. Recompute key identities from structural fields—never trust a supplied digest. Graph edges index the validated package table and are ordered by requester index and local alias.
+Named rows are ordered strictly by recomputed `PackageKeyIdentity`, followed by the anonymous root when present. Each named row carries structural name and lineage and separate exact revision/tree/content resolution. All rows carry Build provenance, role and snapshot. Recompute key identities from structural fields—never trust a supplied digest. Graph edges index the validated package table and are ordered by requester index and local alias.
 
 Reject duplicate, dangling, foreign, unreachable, cyclic, role-inconsistent, identity-mismatched, or misordered rows. An alias is local name-resolution syntax, not package identity, so one requester cannot rename another package's alias. [Source acquisition](../packages/sources.md) defines selection and lineage separately from this encoding.
 
@@ -46,7 +46,7 @@ The request carries the exact structured source-lineage record used by package a
 
 For named packages, only the declared name and canonical lineage determine the key; requester-local aliases live on dependency edges, while revision, tree, and content identify exact resolution. Identical canonical name/lineage inputs must yield identical keys across package management, the bootstrap compiler, and the Omega compiler—defined once and checked by shared vectors.
 
-Each row's `lineage` field is a length-framed `bytes` payload using the encoding below. Discriminants are one byte, text fields are little-endian `u32` length plus canonical UTF-8 bytes, digests are 32 bytes, and the decoder must consume the payload with no leftover bytes:
+Each named row's `lineage` field is a length-framed `bytes` payload using the encoding below. Discriminants are one byte, text fields are little-endian `u32` length plus canonical UTF-8 bytes, digests are 32 bytes, and the decoder must consume the payload with no leftover bytes:
 
 | Tag | Family | Payload after the tag, in order |
 | --- | --- | --- |
@@ -97,16 +97,19 @@ Each package row encodes:
 
 | Order | Field | Encoding |
 | --- | --- | --- |
-| 1 | `name` | `bytes`, the declared package name |
-| 2 | `lineage` | `bytes` containing the [structured source lineage](#shared-package-identity) |
-| 3 | `revision` | `bytes`, exact selected revision resolution |
-| 4 | `tree` | `bytes`, exact tree resolution |
-| 5 | `content` | `bytes`, exact content resolution |
-| 6 | `member` | `bytes`, member projection path; empty selects the repository root |
-| 7 | `role` | `u32` tag: 1 `package`, 2 `application`; the row's declared role |
-| 8 | `snapshot` | `u32` count, then that many snapshot rows |
+| 1 | `owner` | `u32` 1 named, 2 anonymous |
+| 2 | `build` | `u32` 1 local, 2 default |
+| 3 | `core` | 32 bytes identifying the exact applicable core snapshot |
+| 4 | `default_revision` | only for default Build, 32 bytes identifying the admitted core default source |
+| 5 | `identity` | named only, the six fields below, absent for anonymous |
+| 6 | `role` | `u32` 1 package, 2 application |
+| 7 | `snapshot` | `u32` count, then that many snapshot rows |
 
-Recompute `PackageKeyIdentity` from `name` and `lineage`, and order package rows by unsigned lexicographic comparison of the 32 digest bytes. Resolution stays separate; acquisition canonicalizes sources, while the compiler decodes and validates the canonical identity structure instead of treating it as opaque text.
+The named identity consists of six consecutive `bytes` fields in order. They carry the declared `name`, [structured lineage](#shared-package-identity), exact `revision`, `tree`, `content` and `member` projection (empty for repository root). Order named rows strictly by recomputed package key. All references to a key share one row and one resolution. Distinct aliases and purposes stay on edges. Only the selected root may be anonymous and it follows the named rows. No edge can target it.
+
+Local Build requires a regular `build.omg` at the snapshot root. Any entry there precludes default selection, even an invalid declaration or a non-file. Default selection carries the exact toolchain revision, never synthetic user source. Reject zero revisions and a default revision equal to the core snapshot identity. Verify these inputs against admitted toolchain content before execution.
+
+For the anonymous row derive the [content owner](declarations.md#default-builds-and-anonymous-owner-identity) using the existing `OMEGA-ANONYMOUS-CONTENT-OWNER-V1` record. Use the captured entries below the root directory, the resolved outgoing edges in purpose then alias order with exact target keys and resolutions, and the sorted set of core, applicable default and other admitted semantic revisions. Graph indices, root role, target and private Build activation never enter this record.
 
 Each snapshot row encodes:
 

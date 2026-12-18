@@ -16,7 +16,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[4]
 sys.path.insert(0, str(ROOT / "tests/bootstrap/conformance"))
-from vectors import ocreq_lineage_cases, ocreq_request
+from vectors import ocreq_lineage_cases, ocreq_provenance_cases, ocreq_request
 
 COMPILER = ROOT / 'bootstrap/epsilon/compiler'
 FIXTURES = Path(__file__).resolve().parent
@@ -241,7 +241,7 @@ def stored_customers(work, observe, compile_delta, reference, compiler, pack):
             assert reply[:5] == b'\0' + struct.pack('<i', 42)
             assert struct.unpack('<14i', reply[5:])[12:] == result, payload
 
-    for label, payload, failure in ocreq_lineage_cases():
+    for label, payload, failure in (*ocreq_lineage_cases(), *ocreq_provenance_cases()):
         reply = observe(executable, payload)
         assert reply[:5] == b'\0' + struct.pack('<i', 42), label
         fields = struct.unpack('<14i', reply[5:])
@@ -521,7 +521,10 @@ def run(work, vm, producer, realize, seconds):
     support = (work.parent / 'support.bin').read_bytes()
 
     def compile_delta(source, name):
-        request = b'DCREQ\x01\0\0' + struct.pack('<II', 1, len(source)) + source + support
+        # The compiler signature customer includes all production data
+        # declarations and now needs the larger Delta construction profile.
+        profile = 2 if name == 'compiler-signature' else 1
+        request = vm.delta_request(source, support, profile=profile)
         (work / f'{name}.delta').write_bytes(source)
         (work / f'{name}.request').write_bytes(request)
         receipt = observe(work.parent / 'delta', request)

@@ -78,11 +78,10 @@ product. Listing them gives that variant no priority over the other routes.
     must agree on identity and order before later phases publish refusals. Cover
     each supported origin, alias-only changes, changed lineage, and changed
     resolution (same key, different instance).
-  - With **MODULE-NAMESPACE-RESOLUTION** in `TASKS.md`,
-    extend the request for anonymous content owners and default-build
-    provenance. V1's named-only rows are not that encoding; validate canonical
-    identity inputs and graph sharing in D and C without a compiled-project
-    registry or fake lineage.
+  - Complete semantic admission for the [owner inputs](wiki/spec/build/compiler_request.md#subject-fieldtag-table)
+    with **MODULE-NAMESPACE-RESOLUTION** in `TASKS.md`. Bind D's verified graph
+    to the same admitted toolchain revisions and content digest as C before
+    publishing a standalone product. Keep the coverage refusal until then.
   - Continue from the [source-to-executable gate](tests/bootstrap/interpreted/omega-executable/README.md)
     and `bootstrap/omega/compiler/scalar_compilation.epsilon`: extend parsed
     scalar operations and checked call and state sequencing through the existing

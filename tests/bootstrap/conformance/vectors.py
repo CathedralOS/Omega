@@ -392,37 +392,107 @@ def blake3_digest(data: bytes) -> bytes:
         pos = chunk_end
 
 
+def _word(value):
+    return struct.pack("<I", value)
+
+
+def _field(payload):
+    return _word(len(payload)) + payload
+
+
+def _owner(kind, build, core=b"C" * 32, default=b"D" * 32):
+    return _word(kind) + _word(build) + core + (default if build == 2 else b"")
+
+
+def _ocreq(subject):
+    commitment = blake3_digest(b"omega.ocreq.subject.blake3.v1\x00" + subject)
+    invocation = _word(4) + _field(b"alpha_bootstrap") + _word(0) + commitment
+    return (b"OCREQ\x01\x00\x00" + _word(len(subject)) + _word(len(invocation))
+            + subject + invocation)
+
+
 def ocreq_request(source, path, *, lineage_field=None):
     """Frame the OCREQ V1 structure fixture for this gate's single-source
     program: one application package whose snapshot is exactly `path` as a
     non-executable regular file, an empty edge table, and an invocation
     selecting the alpha_bootstrap_tape product on the alpha_bootstrap
     target profile with the bound BLAKE3 subject commitment."""
-    def u32(value):
-        return struct.pack("<I", value)
-
-    def field(payload):
-        return u32(len(payload)) + payload
-
     if lineage_field is None:
         workspace = blake3_digest(b"OCREQ test workspace")
-        lineage_field = field(b"\x03" + workspace + field(b"program"))
-    snapshot_row = u32(2) + field(path) + u32(0) + field(source)
+        lineage_field = _field(b"\x03" + workspace + _field(b"program"))
+    snapshot_row = _word(2) + _field(path) + _word(0) + _field(source)
     package_row = (
-        field(b"program")        # name
+        _owner(1, 2) + _field(b"program")  # named, default Build
         + lineage_field          # framed source lineage
-        + field(b"")             # revision
-        + field(b"")             # tree
-        + field(b"")             # content
-        + field(b"")             # member projection
-        + u32(2)                 # role: application
-        + u32(1) + snapshot_row  # snapshot table
+        + _field(b"")             # revision
+        + _field(b"")             # tree
+        + _field(b"")             # content
+        + _field(b"")             # member projection
+        + _word(2)                 # role: application
+        + _word(1) + snapshot_row  # snapshot table
     )
-    subject = u32(1) + package_row + u32(0) + u32(0) + u32(2)
-    commitment = blake3_digest(b"omega.ocreq.subject.blake3.v1\x00" + subject)
-    invocation = u32(4) + field(b"alpha_bootstrap") + u32(0) + commitment
-    return (b"OCREQ\x01\x00\x00" + u32(len(subject)) + u32(len(invocation))
-            + subject + invocation)
+    subject = _word(1) + package_row + _word(0) + _word(0) + _word(2)
+    return _ocreq(subject)
+
+
+def ocreq_provenance_cases():
+    """Change one provenance input at a time, rebinding the subject each time."""
+    def file(path, body):
+        return _word(2) + _field(path) + _word(0) + _field(body)
+
+    def row(prefix, files, role=2):
+        return prefix + _word(role) + _word(len(files)) + b"".join(files)
+
+    def request(rows, edges=(), root=None):
+        selected = len(rows) - 1 if root is None else root
+        return _ocreq(_word(len(rows)) + b"".join(rows) + _word(len(edges))
+                      + b"".join(edges) + _word(selected) + _word(2))
+
+    main = file(b"main.omg", b"machine main() -> u8 { 42 }")
+    local = file(b"build.omg", b"malformed")
+    anonymous = _owner(2, 2)
+    root = row(anonymous, [main])
+    yield "anonymous-default", request([root]), None
+    yield "anonymous-local", request([row(_owner(2, 1), [local, main])]), None
+    yield "hidden-local", request([row(anonymous, [local, main])]), 24
+    yield "missing-local", request([row(_owner(2, 1), [main])]), 24
+    yield "owner-tag", request([row(_owner(3, 2), [main])]), 20
+    yield "build-tag", request([row(_owner(2, 3), [main])]), 24
+    yield "zero-core", request([row(_owner(2, 2, core=bytes(32)), [main])]), 28
+    yield "zero-default", request([row(_owner(2, 2, default=bytes(32)), [main])]), 60
+    yield "swapped-domain", request([row(_owner(2, 2, default=b"C"*32), [main])]), 60
+    for path in (b"/build.omg", b"./build.omg", b"../build.omg", b"dir//file", b"a\x00b", b"dir\\file"):
+        yield f"bad-path-{path!r}", request([row(anonymous, [file(path, b"")])]), 20 + len(anonymous) + 16
+    yield "build-symlink", request([row(anonymous, [_word(3) + _field(b"build.omg") + _field(b"main.omg"), main])]), 20 + len(anonymous) + 8
+    yield "duplicate-root", request([root, root]), 20
+    yield "duplicate-file", request([row(anonymous, [main, main])]), 20 + len(root) + 8
+
+    identity = (_field(b"lib") + _field(b"\x03" + b"W"*32 + _field(b"lib"))
+                + _field(b"rev") + _field(b"tree") + _field(b"content") + _field(b""))
+    library = row(_owner(1, 2) + identity, [main], 1)
+    rows = [library, root]
+    def edge(alias, target=0):
+        return _word(1) + _word(1) + _field(alias) + _word(target)
+
+    yield "duplicate-named", request([library, library, root]), 20 + len(library) + len(_owner(1, 2))
+    changed = library.replace(b"rev", b"new")
+    yield "conflicting-resolution", request([library, changed, root]), 20 + len(library) + len(_owner(1, 2))
+    yield "unreachable", request(rows), 20 + len(library) + len(root) + 4
+    yield "wrong-role", request([row(anonymous, [main], 1)]), 20 + len(root) + 8
+    first = edge(b"a")
+    second = edge(b"b")
+    start = 20 + len(library) + len(root) + 4
+    other = library.replace(b"lib", b"alt")
+    cycle = [_word(0) + _word(1) + _field(b"b") + _word(1), first,
+             _word(2) + _word(1) + _field(b"a") + _word(0)]
+    yield "cycle", request([library, other, root], cycle), start + len(other) + sum(map(len, cycle))
+    yield "shared-target", request(rows, [first, second]), None
+    yield "duplicate-alias", request(rows, [first, first]), start + len(first) + 8
+    yield "unordered-alias", request(rows, [second, first]), start + len(first) + 8
+    yield "dangling-target", request(rows, [edge(b"a", 2)]), start + len(first) - 4
+    yield "anonymous-target", request(rows, [edge(b"a", 1)]), start + len(first) - 4
+    yield "anonymous-nonroot", request(rows, [first], 0), start + len(first)
+
 
 def _ocreq_lineage_payloads():
     """Wire examples and first malformed offsets relative to the lineage payload."""
@@ -457,7 +527,7 @@ def _ocreq_lineage_payloads():
 def ocreq_lineage_cases():
     """Complete requests and absolute refusal coordinates for both compilers."""
     # The envelope precedes the package count, name and outer lineage frame.
-    payload_at = 16 + 4 + 4 + len(b"program") + 4
+    payload_at = 16 + 4 + len(_owner(1, 2)) + 4 + len(b"program") + 4
     for label, payload, bad in _ocreq_lineage_payloads():
         framed = struct.pack("<I", len(payload)) + payload
         request = ocreq_request(b"", b"program.omg", lineage_field=framed)

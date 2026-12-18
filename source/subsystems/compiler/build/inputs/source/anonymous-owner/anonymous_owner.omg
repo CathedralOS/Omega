@@ -4,6 +4,8 @@
 
 use {build_input_trees}/staged_output_tree.omg as tree;
 use {wire}/hashes/digest_encoder.omg as dde;
+use {wire}/record_views.omg as views;
+use {wire}/cursor.omg;
 
 // Use the same ordered path and payload spans as captured_source.
 
@@ -169,52 +171,6 @@ machine hash_snapshot_entries(
         }
     }
 
-    machine check_order(
-        pool: @[u8],
-        rows: @[|tree|::TreeEntryRef],
-        idx: u64
-    ) -> u8
-        requires idx <= rows.length
-        terminates by rows.length - idx
-    {
-        transition idx < rows.length {
-            true -> {
-                let cur: |tree|::TreeEntryRef = rows[idx];
-                let cs: u64 = cur.path_start;
-                let cl: u64 = cur.path_len;
-                let ps: u64 = cur.payload_start;
-                let pl: u64 = cur.payload_len;
-                transition cur.kind > |tree|::ENTRY_SYMLINK {
-                    true -> ANON_OWNER_ERR_INVALID_ENTRY_KIND,
-                    _ -> {
-                        transition cl > 0 && cs <= pool.length && cl <= pool.length - cs && ps <= pool.length && pl <= pool.length - ps {
-                            false -> ANON_OWNER_ERR_INVALID_SPAN,
-                            _ -> {
-                                transition idx > 0u64 {
-                                    true -> {
-                                        let prev: |tree|::TreeEntryRef = rows[idx - 1u64];
-                                        let prs: u64 = prev.path_start;
-                                        let prl: u64 = prev.path_len;
-                                        transition prs <= pool.length && prl <= pool.length - prs {
-                                            true ->
-                                                match |tree|::cmp_bytes(@pool[prs..(prs + prl)], @pool[cs..(cs + cl)]) >= 0i8 {
-                                                    true -> ANON_OWNER_ERR_UNORDERED_ENTRIES,
-                                                    _ -> check_order(pool, rows, idx + 1u64)
-                                                },
-                                            _ -> ANON_OWNER_ERR_INVALID_SPAN
-                                        }
-                                    },
-                                    _ -> check_order(pool, rows, idx + 1u64)
-                                }
-                            }
-                        }
-                    }
-                }
-            },
-            _ -> ANON_OWNER_OK
-        }
-    }
-
     machine emit_entries(
         enc: @mutable |dde|::DomainDigestEncoder,
         pool: @[u8],
@@ -370,61 +326,6 @@ public machine derive_anonymous_content_owner(
         }
     }
 
-    machine check_edges(
-        pool: @[u8],
-        rows: @[ResolvedDependencyEdgeRow],
-        idx: u64
-    ) -> u8
-        requires idx <= rows.length
-        terminates by rows.length - idx
-    {
-        transition idx < rows.length {
-            true -> {
-                let cur: ResolvedDependencyEdgeRow = rows[idx];
-                let cs: u64 = cur.alias_start;
-                let cl: u64 = cur.alias_len;
-                transition cs <= pool.length && cl <= pool.length - cs {
-                    false -> ANON_OWNER_ERR_INVALID_SPAN,
-                    _ -> {
-                        transition idx > 0u64 {
-                            true -> {
-                                let prev: ResolvedDependencyEdgeRow = rows[idx - 1u64];
-                                let ps: u64 = prev.alias_start;
-                                let pl: u64 = prev.alias_len;
-                                transition ps <= pool.length && pl <= pool.length - ps {
-                                    false -> ANON_OWNER_ERR_INVALID_SPAN,
-                                    _ -> {
-                                        transition prev.purpose > cur.purpose {
-                                            true -> ANON_OWNER_ERR_UNORDERED_EDGES,
-                                            _ -> {
-                                                transition prev.purpose == cur.purpose {
-                                                    true -> {
-                                                        let ca: i8 = |tree|::cmp_bytes(@pool[ps..(ps + pl)], @pool[cs..(cs + cl)]);
-                                                        match ca == 0i8 {
-                                                            true -> ANON_OWNER_ERR_DUPLICATE_EDGE,
-                                                            _ ->
-                                                                match ca > 0i8 {
-                                                                    true -> ANON_OWNER_ERR_UNORDERED_EDGES,
-                                                                    _ -> check_edges(pool, rows, idx + 1u64)
-                                                                }
-                                                        }
-                                                    },
-                                                    _ -> check_edges(pool, rows, idx + 1u64)
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            },
-                            _ -> check_edges(pool, rows, idx + 1u64)
-                        }
-                    }
-                }
-            },
-            _ -> ANON_OWNER_OK
-        }
-    }
-
     machine check_core(
         rows: @[[u8; 32]],
         idx: u64
@@ -495,5 +396,249 @@ public machine derive_anonymous_content_owner(
             },
             _ -> {}
         }
+    }
+}
+
+// OCREQ package prefix. The caller supplies the recomputed named key (one
+// row) or an empty slice for the anonymous root, plus independently admitted
+// toolchain revisions. No request-provided digest can substitute for them.
+public const ANON_OWNER_ERR_PROVENANCE: u8 = 9;
+public const ANON_OWNER_ERR_GRAPH: u8 = 10;
+
+public data BuildProvenance [copy] {
+    core: [u8; 32];
+    default_revision: [u8; 32];
+    selected_root: bool;
+}
+
+public machine request_owner(
+    encoder: @mutable |dde|::DomainDigestEncoder,
+    prefix: @[u8],
+    admitted: BuildProvenance,
+    named: @[[u8; 32]],
+    pool: @[u8],
+    entries: @[|tree|::TreeEntryRef],
+    edges: @[ResolvedDependencyEdgeRow]
+) -> OwnerDigestResult {
+    let owner: |cursor|::ReadU32Result = |views|::view_read_u32(prefix, 0);
+    let build: |cursor|::ReadU32Result = |views|::view_read_u32(prefix, 4);
+    let core: [u8; 32] = admitted.core;
+    let revision: [u8; 32] = admitted.default_revision;
+    let rejected: OwnerDigestResult = OwnerDigestResult { status: ANON_OWNER_ERR_PROVENANCE, .. };
+    transition {
+        !owner.ok || !build.ok || prefix.length < 40 -> rejected,
+        owner.value != 1 && owner.value != 2 -> rejected,
+        owner.value == 1 && (named.length != 1 || is_zero_digest(named[0])) -> rejected,
+        owner.value == 2 && (!admitted.selected_root || named.length != 0) -> rejected,
+        is_zero_digest(core) || |tree|::cmp_bytes(@prefix[8..40], @core[..]) != 0 -> rejected,
+        build.value == 1 && prefix.length != 40 -> rejected,
+        build.value == 2 && (prefix.length != 72 || is_zero_digest(revision) || |tree|::cmp_bytes(@revision[..], @core[..]) == 0) -> rejected,
+        build.value == 2 && prefix.length == 72 && |tree|::cmp_bytes(@prefix[40..72], @revision[..]) != 0 -> rejected,
+        build.value != 1 && build.value != 2 -> rejected,
+        !snapshot_build(pool, entries, build.value == 1, false, 0) -> rejected,
+        !shared_resolutions(edges, 0) -> OwnerDigestResult { status: ANON_OWNER_ERR_GRAPH, .. },
+        named.length == 1 && check_order(pool, entries, 0) != ANON_OWNER_OK -> rejected,
+        named.length == 1 && check_edges(pool, edges, 0) != ANON_OWNER_OK -> OwnerDigestResult { status: ANON_OWNER_ERR_GRAPH, .. },
+        named.length == 1 -> OwnerDigestResult { status: ANON_OWNER_OK, digest: named[0] },
+        _ -> {
+            let revisions: [[u8; 32]; 2] = match build.value == 2 && |tree|::cmp_bytes(@revision[..], @core[..]) < 0 {
+                true -> [revision, core],
+                false -> [core, revision]
+            };
+            match build.value == 1 {
+                true -> derive_anonymous_content_owner(encoder, pool, entries, edges, @revisions[..1]),
+                false -> derive_anonymous_content_owner(encoder, pool, entries, edges, @revisions[..])
+            }
+        }
+    }
+}
+
+// A failed lookup in an invalid table cannot prove absence.
+machine snapshot_build(
+    pool: @[u8],
+    entries: @[|tree|::TreeEntryRef],
+    local: bool,
+    found: bool,
+    index: u64
+) -> bool
+    requires index <= entries.length
+    terminates by entries.length - index
+{
+    transition {
+        index == entries.length -> found == local,
+        _ -> {
+            let entry: |tree|::TreeEntryRef = entries[index];
+            let start: u64 = entry.path_start;
+            let length: u64 = entry.path_len;
+            transition {
+                length == 0 || start > pool.length || length > pool.length - start -> false,
+                !relative_path(@pool[start..start + length], 0, 0) -> false,
+                |tree|::cmp_bytes(@pool[start..start + length], "build.omg") != 0 -> snapshot_build(pool, entries, local, found, index + 1),
+                !local || found || entry.kind != |tree|::ENTRY_FILE -> false,
+                _ -> snapshot_build(pool, entries, local, true, index + 1)
+            }
+        }
+    }
+}
+
+// Aliases may converge on a key. A second resolution for the same key
+// would describe two instances in a graph promising one shared row.
+machine shared_resolutions(
+    edges: @[ResolvedDependencyEdgeRow],
+    index: u64
+) -> bool
+    requires index <= edges.length
+    terminates by edges.length - index
+{
+    transition {
+        index == edges.length -> true,
+        _ -> {
+            let edge: ResolvedDependencyEdgeRow = edges[index];
+            transition edge.purpose <= DEP_PURPOSE_BUILD && edge.alias_len > 0 && !is_zero_digest(edge.owner_digest) && !is_zero_digest(edge.resolution_digest)
+                    && agrees(@edges[..index], edge, 0) {
+                true -> shared_resolutions(edges, index + 1),
+                false -> false
+            }
+        }
+    }
+
+    machine agrees(
+        earlier: @[ResolvedDependencyEdgeRow],
+        edge: ResolvedDependencyEdgeRow,
+        previous: u64
+    ) -> bool
+        requires previous <= earlier.length
+        terminates by earlier.length - previous
+    {
+        transition {
+            previous == earlier.length -> true,
+            _ -> {
+                let other: ResolvedDependencyEdgeRow = earlier[previous];
+                transition {
+                    |tree|::cmp_bytes(@edge.owner_digest[..], @other.owner_digest[..]) == 0 ->
+                        |tree|::cmp_bytes(@edge.resolution_digest[..], @other.resolution_digest[..]) == 0,
+                    _ -> agrees(earlier, edge, previous + 1)
+                }
+            }
+        }
+    }
+}
+
+// Preserve raw bytes while refusing empty and traversal components.
+machine relative_path(
+    path: @[u8],
+    start: u64,
+    offset: u64
+) -> bool
+    requires start <= offset && offset <= path.length
+    terminates by path.length - offset
+{
+    transition {
+        offset < path.length && (path[offset] == 0 || path[offset] == 92) -> false,
+        offset < path.length && path[offset] != 47 -> relative_path(path, start, offset + 1),
+        offset == start || |tree|::cmp_bytes(@path[start..offset], ".") == 0 || |tree|::cmp_bytes(@path[start..offset], "..") == 0 -> false,
+        offset == path.length -> true,
+        _ -> relative_path(path, offset + 1, offset + 1)
+    }
+}
+
+machine check_order(
+    pool: @[u8],
+    rows: @[|tree|::TreeEntryRef],
+    idx: u64
+) -> u8
+    requires idx <= rows.length
+    terminates by rows.length - idx
+{
+    transition idx < rows.length {
+        true -> {
+            let cur: |tree|::TreeEntryRef = rows[idx];
+            let cs: u64 = cur.path_start;
+            let cl: u64 = cur.path_len;
+            let ps: u64 = cur.payload_start;
+            let pl: u64 = cur.payload_len;
+            transition cur.kind > |tree|::ENTRY_SYMLINK {
+                true -> ANON_OWNER_ERR_INVALID_ENTRY_KIND,
+                _ -> {
+                    transition cl > 0 && cs <= pool.length && cl <= pool.length - cs && ps <= pool.length && pl <= pool.length - ps {
+                        false -> ANON_OWNER_ERR_INVALID_SPAN,
+                        _ -> {
+                            transition idx > 0u64 {
+                                true -> {
+                                    let prev: |tree|::TreeEntryRef = rows[idx - 1u64];
+                                    let prs: u64 = prev.path_start;
+                                    let prl: u64 = prev.path_len;
+                                    transition prs <= pool.length && prl <= pool.length - prs {
+                                        true ->
+                                            match |tree|::cmp_bytes(@pool[prs..(prs + prl)], @pool[cs..(cs + cl)]) >= 0i8 {
+                                                true -> ANON_OWNER_ERR_UNORDERED_ENTRIES,
+                                                _ -> check_order(pool, rows, idx + 1u64)
+                                            },
+                                        _ -> ANON_OWNER_ERR_INVALID_SPAN
+                                    }
+                                },
+                                _ -> check_order(pool, rows, idx + 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        _ -> ANON_OWNER_OK
+    }
+}
+
+machine check_edges(
+    pool: @[u8],
+    rows: @[ResolvedDependencyEdgeRow],
+    idx: u64
+) -> u8
+    requires idx <= rows.length
+    terminates by rows.length - idx
+{
+    transition idx < rows.length {
+        true -> {
+            let cur: ResolvedDependencyEdgeRow = rows[idx];
+            let cs: u64 = cur.alias_start;
+            let cl: u64 = cur.alias_len;
+            transition cs <= pool.length && cl <= pool.length - cs {
+                false -> ANON_OWNER_ERR_INVALID_SPAN,
+                _ -> {
+                    transition idx > 0u64 {
+                        true -> {
+                            let prev: ResolvedDependencyEdgeRow = rows[idx - 1u64];
+                            let ps: u64 = prev.alias_start;
+                            let pl: u64 = prev.alias_len;
+                            transition ps <= pool.length && pl <= pool.length - ps {
+                                false -> ANON_OWNER_ERR_INVALID_SPAN,
+                                _ -> {
+                                    transition prev.purpose > cur.purpose {
+                                        true -> ANON_OWNER_ERR_UNORDERED_EDGES,
+                                        _ -> {
+                                            transition prev.purpose == cur.purpose {
+                                                true -> {
+                                                    let ca: i8 = |tree|::cmp_bytes(@pool[ps..(ps + pl)], @pool[cs..(cs + cl)]);
+                                                    match ca == 0i8 {
+                                                        true -> ANON_OWNER_ERR_DUPLICATE_EDGE,
+                                                        _ ->
+                                                            match ca > 0i8 {
+                                                                true -> ANON_OWNER_ERR_UNORDERED_EDGES,
+                                                                _ -> check_edges(pool, rows, idx + 1u64)
+                                                            }
+                                                    }
+                                                },
+                                                _ -> check_edges(pool, rows, idx + 1u64)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        _ -> check_edges(pool, rows, idx + 1u64)
+                    }
+                }
+            }
+        },
+        _ -> ANON_OWNER_OK
     }
 }

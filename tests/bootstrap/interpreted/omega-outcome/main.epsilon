@@ -11,7 +11,7 @@ data Main {
     envelope: OmegaRequestEnvelope;
     structure: OmegaRequestStructure;
     frame: OmegaOutcomeFrame;
-    req: [u8; 160];
+    req: [u8; 232];
     req_cursor: i32;
     subject_at: i32;
     invocation_at: i32;
@@ -70,6 +70,10 @@ machine Main::build_request(@mutable self) {
     self.req_u32(0);
     self.subject_at = self.req_cursor;
     self.req_u32(1);
+    self.req_u32(1);
+    self.req_u32(2);
+    self.req_raw("CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC");
+    self.req_raw("DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD");
     self.req_bytes("a");
     self.req_u32(8);
     self.req_raw("\x01");

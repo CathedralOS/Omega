@@ -16,7 +16,7 @@
 // the first out-of-slice coordinate: the assigned Reject codes name every
 // request refusal this route can publish, and unassigned coverage stays
 // unassigned rather than inventing wire numbers. The 32-byte subject
-// commitment is shape-checked here; its SHA-256 binding belongs to the
+// commitment is shape-checked here; its BLAKE3 binding belongs to the
 // contract's commitment phase, not this shape pass. The selected entry name
 // is `main`, the machine `alpha_bootstrap::ProgramEntry` binds in
 // source/omega/build.omg - the route's target supplies the entry contract,
@@ -36,9 +36,6 @@ data Main {
     length: i32;
     structure: OmegaRequestStructure;
     frame: OmegaOutcomeFrame;
-    // Package-row start offsets recorded while walking the validated
-    // subject, so the extraction pass can re-enter the selected root row.
-    package_rows: [i32; 256];
     source_start: i32;
     source_end: i32;
     selected_files: i32;
@@ -82,169 +79,19 @@ machine Main::main(@mutable self) {
         }
     }
 
-    // Walk the validated subject again: record each package row's start,
-    // then admit the slice constraints this route implements.
+    // Use the admitted unit offset without decoding package identities twice.
     machine extract() {
-        self.structure.cursor = self.structure.envelope.subject_start;
+        let offset: i32 = self.structure.application_units(self.request.as_slice[0..self.length]);
+        transition offset >= 0 {
+            true -> source_begin(offset)
+            _ -> refuse(self.structure.envelope.subject_start)
+        }
+    }
+
+    machine source_begin(offset: i32) {
+        self.structure.cursor = offset;
         self.structure.section_end = self.structure.envelope.subject_end;
-        transition true { true -> package_count() }
-    }
-
-    machine package_count() {
-        let count: i32 = self.structure.take_u32(self.request.as_slice[0..self.length]);
-        transition (count >= 1) && (count <= 256) {
-            true -> package_row(0, count)
-            _ -> refuse(self.structure.cursor - 4)
-        }
-    }
-
-    machine package_row(index: i32, count: i32) {
-        transition index < count {
-            true -> package_name(index, count)
-            _ -> edge_count()
-        }
-    }
-
-    machine package_name(index: i32, count: i32) {
-        self.package_rows[index] = self.structure.cursor;
-        let start: i32 = self.structure.take_bytes(self.request.as_slice[0..self.length]);
-        transition start >= 0 {
-            true -> package_lineage(index, count)
-            _ -> internal()
-        }
-    }
-
-    machine package_lineage(index: i32, count: i32) {
-        let lineage: i32 = self.structure.take_bytes(self.request.as_slice[0..self.length]);
-        let revision: i32 = self.structure.take_bytes(self.request.as_slice[0..self.length]);
-        let tree: i32 = self.structure.take_bytes(self.request.as_slice[0..self.length]);
-        let content: i32 = self.structure.take_bytes(self.request.as_slice[0..self.length]);
-        let member: i32 = self.structure.take_bytes(self.request.as_slice[0..self.length]);
-        transition (lineage >= 0) && (revision >= 0) && (tree >= 0) && (content >= 0) && (member >= 0) {
-            true -> package_role(index, count)
-            _ -> internal()
-        }
-    }
-
-    machine package_role(index: i32, count: i32) {
-        let role: i32 = self.structure.take_u32(self.request.as_slice[0..self.length]);
-        let snapshots: i32 = self.structure.take_u32(self.request.as_slice[0..self.length]);
-        transition (role >= 0) && (snapshots >= 0) {
-            true -> snapshot_row(index, count, 0, snapshots)
-            _ -> internal()
-        }
-    }
-
-    machine snapshot_row(index: i32, count: i32, row: i32, rows: i32) {
-        transition row < rows {
-            true -> snapshot_kind(index, count, row, rows)
-            _ -> package_row(index + 1, count)
-        }
-    }
-
-    machine snapshot_kind(index: i32, count: i32, row: i32, rows: i32) {
-        let kind: i32 = self.structure.take_u32(self.request.as_slice[0..self.length]);
-        let path: i32 = self.structure.take_bytes(self.request.as_slice[0..self.length]);
-        transition (kind >= 0) && (path >= 0) {
-            true -> snapshot_payload(index, count, row, rows, kind)
-            _ -> internal()
-        }
-    }
-
-    machine snapshot_payload(index: i32, count: i32, row: i32, rows: i32, kind: i32) {
-        transition kind {
-            1 -> snapshot_row(index, count, row + 1, rows)
-            2 -> snapshot_file(index, count, row, rows)
-            _ -> snapshot_link(index, count, row, rows)
-        }
-    }
-
-    machine snapshot_file(index: i32, count: i32, row: i32, rows: i32) {
-        let executable: i32 = self.structure.take_u32(self.request.as_slice[0..self.length]);
-        let content: i32 = self.structure.take_bytes(self.request.as_slice[0..self.length]);
-        transition (executable >= 0) && (content >= 0) {
-            true -> snapshot_row(index, count, row + 1, rows)
-            _ -> internal()
-        }
-    }
-
-    machine snapshot_link(index: i32, count: i32, row: i32, rows: i32) {
-        let target: i32 = self.structure.take_bytes(self.request.as_slice[0..self.length]);
-        transition target >= 0 {
-            true -> snapshot_row(index, count, row + 1, rows)
-            _ -> internal()
-        }
-    }
-
-    machine edge_count() {
-        let count: i32 = self.structure.take_u32(self.request.as_slice[0..self.length]);
-        transition count >= 0 {
-            true -> edge_row(0, count)
-            _ -> internal()
-        }
-    }
-
-    machine edge_row(index: i32, count: i32) {
-        transition index < count {
-            true -> edge_fields(index, count)
-            _ -> root_package()
-        }
-    }
-
-    machine edge_fields(index: i32, count: i32) {
-        let requester: i32 = self.structure.take_u32(self.request.as_slice[0..self.length]);
-        let scope: i32 = self.structure.take_u32(self.request.as_slice[0..self.length]);
-        let alias: i32 = self.structure.take_bytes(self.request.as_slice[0..self.length]);
-        let target: i32 = self.structure.take_u32(self.request.as_slice[0..self.length]);
-        transition (requester >= 0) && (scope >= 0) && (alias >= 0) && (target >= 0) {
-            true -> edge_row(index + 1, count)
-            _ -> internal()
-        }
-    }
-
-    machine root_package() {
-        let root: i32 = self.structure.take_u32(self.request.as_slice[0..self.length]);
-        transition (root >= 0) && (root < self.structure.package_count) {
-            true -> root_role(root)
-            _ -> refuse(self.structure.cursor - 4)
-        }
-    }
-
-    // The executable route admits an application root; a package root names
-    // a library and has no machine body for this adapter to enter.
-    machine root_role(root: i32) {
-        let role: i32 = self.structure.take_u32(self.request.as_slice[0..self.length]);
-        transition role == 2 {
-            true -> source_begin(root)
-            _ -> refuse(self.structure.cursor - 4)
-        }
-    }
-
-    // Re-enter the selected root package row and locate its one .omg file.
-    machine source_begin(root: i32) {
-        self.structure.cursor = self.package_rows[root];
-        self.structure.section_end = self.structure.envelope.subject_end;
-        transition true { true -> source_name(root) }
-    }
-
-    machine source_name(root: i32) {
-        let start: i32 = self.structure.take_bytes(self.request.as_slice[0..self.length]);
-        transition start >= 0 {
-            true -> source_lineage(root)
-            _ -> internal()
-        }
-    }
-
-    machine source_lineage(root: i32) {
-        let lineage: i32 = self.structure.take_bytes(self.request.as_slice[0..self.length]);
-        let revision: i32 = self.structure.take_bytes(self.request.as_slice[0..self.length]);
-        let tree: i32 = self.structure.take_bytes(self.request.as_slice[0..self.length]);
-        let content: i32 = self.structure.take_bytes(self.request.as_slice[0..self.length]);
-        let member: i32 = self.structure.take_bytes(self.request.as_slice[0..self.length]);
-        transition (lineage >= 0) && (revision >= 0) && (tree >= 0) && (content >= 0) && (member >= 0) {
-            true -> source_rows(root)
-            _ -> internal()
-        }
+        transition true { true -> source_rows(self.structure.root_package) }
     }
 
     machine source_rows(root: i32) {
@@ -355,7 +202,7 @@ machine Main::main(@mutable self) {
     machine have_source(root: i32) {
         transition self.selected_files {
             1 -> invocation_product()
-            _ -> refuse(self.package_rows[root])
+            _ -> refuse(self.structure.owners[root].role_offset)
         }
     }
 

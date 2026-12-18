@@ -5,11 +5,11 @@ Alpha tape encoder through the request pipeline. The gate builds a canonical
 OCREQ V1 request: one application package containing
 [program.omg](../../conformance/omega/program.omg) as a single `.omg` file,
 empty edges, the `alpha_bootstrap_tape` product on the `alpha_bootstrap` profile,
-and a SHA-256 input digest. [main_ocreq.epsilon](../../conformance/omega/main_ocreq.epsilon)
+and a BLAKE3 subject commitment. [main_ocreq.epsilon](../../conformance/omega/main_ocreq.epsilon)
 runs the compiler's `OmegaRequestStructure::check` validation, extracts the root
 package's single `.omg` file, compiles it, and outputs the unwrapped tape on
 `Complete` or a single OCOUT V1 frame on failure. Only `alpha_bootstrap_tape`
-with a single-file application root is supported; otherwise valid requests fail
+with a single-file default-build application and no dependencies is supported; otherwise valid requests fail
 with `malformed_request` at the first unsupported offset. The target's
 ProgramEntry rule fixes the entry machine name to `main`, so the route—not an
 adapter—selects the entry. The emitted tape halts Alpha with `main`'s return
@@ -172,7 +172,7 @@ never part of its source manifest.
 | Entry | Bytes | SHA-256 |
 | --- | ---: | --- |
 | `main.epsilon` | 1,773 | `b00055a485ceea91c7a9da3d2f67300781cd2b26f0622d6f06b4605b74d58610` |
-| `main_ocreq.epsilon` | 19,153 | `60bf9cecc88d541ed7772c5d20dc4c8327192479aa05a3cd0c7b56957e226538` |
+| `main_ocreq.epsilon` | 12,706 | `55d3dc3b0e69e1b8bbf51192859bd30652c4902063f26b86a6a01cf4bf0d25c7` |
 | `controls.epsilon` | 3,565 | `4cfbf5e948782e914c31b30655cf78ca79bb9353024261b61402b1bb0f6c6fac` |
 | `controls_b.epsilon` | 2,830 | `92beaa488636420bc7596f7415384839c3701c30d4bdbcdbe033b8c9166a3f07` |
 | `controls_c.epsilon` | 2,860 | `4e23cb403427b9e96c395315e7a1f9d167214669c0fce07faf66f92478b84399` |
