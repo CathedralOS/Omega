@@ -1687,3 +1687,360 @@ public machine test_unbounded_memberships_slice(
     );
     require_true(r_mismatch.status == |mem|::MEM_ERR_REQUIREMENTS_DIFFER && r_mismatch.binding_count == 0u64);
 }
+
+machine fill_unbounded_provider_fixture(
+    boundaries: @mutable [|prov|::BoundaryMachineDecl],
+    machines: @mutable [|prov|::MachineDecl],
+    candidates: @mutable [|prov|::ProviderCandidateConformance],
+    region_args: @mutable [u32],
+    selections: @mutable [|prov|::ProviderInstallationSelection],
+    req_id: u32,
+    owner_id: u32,
+    prov_id: u32,
+    decl_id: u32,
+    i: u64
+)
+    requires i <= 70u64
+        && boundaries.length >= 70u64
+        && machines.length >= 70u64
+        && candidates.length >= 130u64
+        && region_args.length >= 280u64
+        && selections.length >= 70u64
+    terminates by 70u64 - i
+{
+    transition i < 70u64 {
+        true -> {
+            let b_id: u32 = (i + 1u64) as u32;
+            let m_id: u32 = (i + 1u64) as u32;
+            boundaries[i] = |prov|::BoundaryMachineDecl {
+                id: b_id,
+                identity: req_id,
+                owner: owner_id,
+                role: |prov|::ROLE_CALLABLE,
+                unconditional_termination: true,
+                has_declaration: true,
+                completion: 1u8,
+                contract_hash: 5000u64 + i,
+                memberships_ok: true,
+                lifetimes_ok: true
+            };
+            machines[i] = |prov|::MachineDecl { id: m_id, terminates: true, has_callable_formal: false };
+            let r_base: u64 = i * 4u64;
+            region_args[r_base] = b_id;
+            region_args[r_base + 1u64] = b_id + 100u32;
+            region_args[r_base + 2u64] = b_id + 200u32;
+            region_args[r_base + 3u64] = b_id + 300u32;
+
+            // 130 total candidates (> MAX_CANDIDATES = 128), sorted by boundary:
+            // boundaries 1..60 get 2 candidates each (120 rows), boundaries 61..70 get 1 each (10 rows).
+            match i < 60u64 {
+                true -> {
+                    let c_idx: u64 = i * 2u64;
+                    candidates[c_idx] = |prov|::ProviderCandidateConformance {
+                        boundary: b_id,
+                        requirement_identity: req_id,
+                        source_requirement_identity: req_id,
+                        declaration_application: b_id,
+                        receiving_application: b_id + 1000u32,
+                        region_arg_start: r_base as u32,
+                        region_arg_len: 4u32,
+                        provider_identity: prov_id,
+                        provider_declaration: decl_id,
+                        candidate: m_id,
+                        conservation_ok: true
+                    };
+                    candidates[c_idx + 1u64] = |prov|::ProviderCandidateConformance {
+                        boundary: b_id,
+                        requirement_identity: req_id,
+                        source_requirement_identity: req_id,
+                        declaration_application: b_id,
+                        receiving_application: b_id + 2000u32,
+                        region_arg_start: r_base as u32,
+                        region_arg_len: 4u32,
+                        provider_identity: prov_id,
+                        provider_declaration: decl_id,
+                        candidate: m_id + 500u32,
+                        conservation_ok: true
+                    };
+                },
+                _ -> {
+                    let c_idx: u64 = 120u64 + (i - 60u64);
+                    candidates[c_idx] = |prov|::ProviderCandidateConformance {
+                        boundary: b_id,
+                        requirement_identity: req_id,
+                        source_requirement_identity: req_id,
+                        declaration_application: b_id,
+                        receiving_application: b_id + 1000u32,
+                        region_arg_start: r_base as u32,
+                        region_arg_len: 4u32,
+                        provider_identity: prov_id,
+                        provider_declaration: decl_id,
+                        candidate: m_id,
+                        conservation_ok: true
+                    };
+                }
+            };
+            // Reverse selection order to exercise sorted insertion past 64.
+            let sel_slot: u64 = 69u64 - i;
+            selections[sel_slot] = |prov|::make_selection(b_id, @CELL_CTRL_TEXT[..], @ROUTE_ISSUE_TEXT[..], m_id);
+            fill_unbounded_provider_fixture(boundaries, machines, candidates, region_args, selections, req_id, owner_id, prov_id, decl_id, i + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine fill_unbounded_membership_map(
+    entries: @mutable [|comp|::MembershipMapEntry],
+    i: u64
+)
+    requires i <= 70u64 && entries.length >= 70u64
+    terminates by 70u64 - i
+{
+    transition i < 70u64 {
+        true -> {
+            entries[i] = |comp|::MembershipMapEntry {
+                input_index: 2u32,
+                source_domain: (i + 1u64) as u32,
+                target_domain: (i + 201u64) as u32
+            };
+            fill_unbounded_membership_map(entries, i + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+public machine test_unbounded_provider_and_component_admission(
+    _bufs: @mutable ProviderTestBufs
+)
+    satisfies ProviderSelectionsTests::run
+    crashes? Trap
+{
+    mutable ident_bytes: [u8; 256];
+    mutable ident_byte_len: u64 = 0u64;
+    mutable ident_spans: [|prov|::TextSpan; 8];
+    mutable ident_count: u64 = 0u64;
+
+    let req_id: u32 = |prov|::intern_identity_slice(
+        @mutable ident_bytes[..],
+        @mutable ident_byte_len,
+        @mutable ident_spans[..],
+        @mutable ident_count,
+        @CELL_BASE_TEXT[..]
+    );
+    let owner_id: u32 = |prov|::intern_identity_slice(
+        @mutable ident_bytes[..],
+        @mutable ident_byte_len,
+        @mutable ident_spans[..],
+        @mutable ident_count,
+        @ROUTE_OWNER_TEXT[..]
+    );
+    let prov_id: u32 = |prov|::intern_identity_slice(
+        @mutable ident_bytes[..],
+        @mutable ident_byte_len,
+        @mutable ident_spans[..],
+        @mutable ident_count,
+        @CELL_CTRL_TEXT[..]
+    );
+    let decl_id: u32 = |prov|::intern_identity_slice(
+        @mutable ident_bytes[..],
+        @mutable ident_byte_len,
+        @mutable ident_spans[..],
+        @mutable ident_count,
+        @ROUTE_ISSUE_TEXT[..]
+    );
+
+    mutable boundaries: [|prov|::BoundaryMachineDecl; 70];
+    mutable machines: [|prov|::MachineDecl; 70];
+    mutable candidates: [|prov|::ProviderCandidateConformance; 130];
+    mutable region_args: [u32; 280];
+    mutable selections: [|prov|::ProviderInstallationSelection; 70];
+    fill_unbounded_provider_fixture(
+        @mutable boundaries[..],
+        @mutable machines[..],
+        @mutable candidates[..],
+        @mutable region_args[..],
+        @mutable selections[..],
+        req_id,
+        owner_id,
+        prov_id,
+        decl_id,
+        0u64
+    );
+
+    mutable out_providers: [|prov|::AdmittedProviderSelection; 70];
+    mutable out_provider_count: u64 = 0u64;
+    mutable out_region_args: [u32; 280];
+    mutable out_region_arg_count: u64 = 0u64;
+
+    // 1. Admit 70 selections (>64) across 130 candidates (>128) and 280 region args (>256).
+    let r_ok: |prov|::AdmitProvidersResult = |prov|::admit_provider_selections_slice(
+        @ident_bytes[..],
+        @ident_spans[..],
+        ident_count,
+        @boundaries[..],
+        70u64,
+        @machines[..],
+        70u64,
+        @candidates[..],
+        130u64,
+        @region_args[..],
+        280u64,
+        @selections[..],
+        70u64,
+        @mutable out_providers[..],
+        @mutable out_provider_count,
+        @mutable out_region_args[..],
+        @mutable out_region_arg_count
+    );
+    require_true(r_ok.error == |prov|::PROV_OK && out_provider_count == 70u64 && out_region_arg_count == 280u64);
+
+    let hit70: |prov|::OptProviderSelection = |prov|::admitted_provider_entry_slice(@out_providers[..], 70u64, 70u32);
+    require_true(hit70.found && hit70.index == 69u64 && hit70.selection.candidate == 70u32 && hit70.selection.receiving_application == 1070u32);
+    require_true(|prov|::admitted_contains_candidate_slice(@out_providers[..], 70u64, @out_region_args[..], 280u64, @candidates[129u64], @region_args[..]));
+
+    // Subset check beyond 64 selections (equal count and strict subset).
+    let code_id: |prov|::TerminalExecutionIdentity = zero_value::<|prov|::TerminalExecutionIdentity>();
+    let no_folded: [u8; 1] = [0u8];
+    require_true(|prov|::admitted_is_subset_of_slice(
+        @code_id,
+        false,
+        @no_folded[0u64..0u64],
+        @out_providers[..],
+        70u64,
+        @out_region_args[..],
+        280u64,
+        @code_id,
+        false,
+        @no_folded[0u64..0u64],
+        @out_providers[..],
+        70u64,
+        @out_region_args[..],
+        280u64
+    ));
+    require_true(|prov|::admitted_is_subset_of_slice(
+        @code_id,
+        false,
+        @no_folded[0u64..0u64],
+        @out_providers[..],
+        69u64,
+        @out_region_args[..],
+        280u64,
+        @code_id,
+        false,
+        @no_folded[0u64..0u64],
+        @out_providers[..],
+        70u64,
+        @out_region_args[..],
+        280u64
+    ));
+
+    // 2. Component admission and membership lookup beyond 64.
+    mutable comp_out_providers: [|prov|::AdmittedProviderSelection; 1];
+    mutable comp_out_provider_count: u64 = 0u64;
+    mutable comp_out_regions: [u32; 4];
+    mutable comp_out_region_count: u64 = 0u64;
+    let c_ok: u8 = |comp|::admit_component_provider_slice(
+        @ident_bytes[..],
+        @ident_spans[..],
+        ident_count,
+        @boundaries[..],
+        70u64,
+        70u32,
+        @ident_bytes[..],
+        @ident_spans[..],
+        ident_count,
+        @boundaries[..],
+        70u64,
+        @machines[..],
+        70u64,
+        @candidates[..],
+        130u64,
+        @region_args[..],
+        280u64,
+        selections[0u64],
+        @mutable comp_out_providers[..],
+        @mutable comp_out_provider_count,
+        @mutable comp_out_regions[..],
+        @mutable comp_out_region_count
+    );
+    require_true(c_ok == |comp|::COMP_OK && comp_out_provider_count == 1u64 && comp_out_region_count == 4u64);
+
+    mutable mem_entries: [|comp|::MembershipMapEntry; 70];
+    fill_unbounded_membership_map(@mutable mem_entries[..], 0u64);
+    let in_hit: |comp|::OptDomainId = |comp|::component_input_membership_slice(@mem_entries[..], 70u64, 2u32, 70u32);
+    let res_hit: |comp|::OptDomainId = |comp|::component_result_membership_slice(@mem_entries[..], 70u64, 70u32);
+    require_true(in_hit.found && in_hit.domain == 270u32 && res_hit.found && res_hit.domain == 270u32);
+
+    // 3. Fail-closed negative twins beyond 64/128/256.
+    mutable small_out_providers: [|prov|::AdmittedProviderSelection; 69];
+    let r_small_p: |prov|::AdmitProvidersResult = |prov|::admit_provider_selections_slice(
+        @ident_bytes[..],
+        @ident_spans[..],
+        ident_count,
+        @boundaries[..],
+        70u64,
+        @machines[..],
+        70u64,
+        @candidates[..],
+        130u64,
+        @region_args[..],
+        280u64,
+        @selections[..],
+        70u64,
+        @mutable small_out_providers[..],
+        @mutable out_provider_count,
+        @mutable out_region_args[..],
+        @mutable out_region_arg_count
+    );
+    require_true(r_small_p.error == |prov|::PROV_ERR_CAPACITY);
+
+    mutable small_out_regions: [u32; 279];
+    let r_small_r: |prov|::AdmitProvidersResult = |prov|::admit_provider_selections_slice(
+        @ident_bytes[..],
+        @ident_spans[..],
+        ident_count,
+        @boundaries[..],
+        70u64,
+        @machines[..],
+        70u64,
+        @candidates[..],
+        130u64,
+        @region_args[..],
+        280u64,
+        @selections[..],
+        70u64,
+        @mutable out_providers[..],
+        @mutable out_provider_count,
+        @mutable small_out_regions[..],
+        @mutable out_region_arg_count
+    );
+    require_true(r_small_r.error == |prov|::PROV_ERR_CAPACITY);
+
+    mutable bad_recv_boundaries: [|prov|::BoundaryMachineDecl; 70] = boundaries;
+    bad_recv_boundaries[69u64].contract_hash = 99999u64;
+    let c_mismatch: u8 = |comp|::admit_component_provider_slice(
+        @ident_bytes[..],
+        @ident_spans[..],
+        ident_count,
+        @bad_recv_boundaries[..],
+        70u64,
+        70u32,
+        @ident_bytes[..],
+        @ident_spans[..],
+        ident_count,
+        @boundaries[..],
+        70u64,
+        @machines[..],
+        70u64,
+        @candidates[..],
+        130u64,
+        @region_args[..],
+        280u64,
+        selections[0u64],
+        @mutable comp_out_providers[..],
+        @mutable comp_out_provider_count,
+        @mutable comp_out_regions[..],
+        @mutable comp_out_region_count
+    );
+    require_true(c_mismatch == |comp|::COMP_ERR_CONTRACT_MISMATCH);
+}
