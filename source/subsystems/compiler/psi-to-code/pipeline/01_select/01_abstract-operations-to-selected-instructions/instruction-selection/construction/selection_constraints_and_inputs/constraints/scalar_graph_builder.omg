@@ -9,7 +9,7 @@
 //     `word_binary_constraint`, `emit_integer` fixed-view input copying, and `copy`
 //   - `select_function` entry/block-parameter/elision/post-pass/invariant orchestration
 
-use selection_constraints_and_inputs.omg as sci;
+use constraints/constraints_model.omg as sci;
 
 public const SG_ERR_NONE: u64 = 0u64;
 public const SG_ERR_CUSTODY: u64 = 1u64;

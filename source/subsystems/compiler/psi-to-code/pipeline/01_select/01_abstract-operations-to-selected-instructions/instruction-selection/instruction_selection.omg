@@ -34,7 +34,7 @@ use {reference_and_record_inputs}/reference_and_record_inputs.omg as is_rri;
 use {scalar_array_and_value_transport}/scalar_array_and_value_transport.omg as is_sav;
 use {scoped_ranges}/scoped_ranges.omg as is_sr;
 use {scoped_ranges_relations_and_queries}/scoped_ranges_relations_and_queries.omg as is_srrq;
-use {selection_constraints_and_inputs}/selection_constraints_and_inputs.omg as is_sci;
+use {selection_constraints_and_inputs}/constraints/constraints_model.omg as is_sci;
 use {shared_parameters}/shared_parameters.omg as is_sp;
 use {shifted_alu_fusion}/shifted_alu_fusion.omg as is_saf;
 use {slp_vectorize}/slp_vectorize.omg as is_slp;
