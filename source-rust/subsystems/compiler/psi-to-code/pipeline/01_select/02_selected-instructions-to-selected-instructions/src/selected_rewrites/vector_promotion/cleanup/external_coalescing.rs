@@ -190,6 +190,10 @@ fn inst_redefines(inst: &SelectedInstruction, vreg: VirtualRegisterId) -> bool {
     })
 }
 
+fn can_skip_external_store_coalescing(ext8_count: usize, ext4_count: usize) -> bool {
+    ext8_count < 2 && ext4_count < 4
+}
+
 pub(super) fn coalesce_external_stores(
     insts: &mut Vec<SelectedInstruction>,
     get_ext_store_info: impl Fn(SelectedInstructionId) -> Option<ExtStoreInfo>,
@@ -208,6 +212,24 @@ pub(super) fn coalesce_external_stores(
         SelectedInstructionId,
     ),
 ) -> Result<(), StructuralRewriteError> {
+    let mut ext8_count = 0usize;
+    let mut ext4_count = 0usize;
+    for inst in insts.iter() {
+        if !inst.provenance.obligations.is_empty() {
+            continue;
+        }
+        if let Some(info) = get_ext_store_info(inst.id) {
+            if info.width == 8 {
+                ext8_count += 1;
+            } else if info.width == 4 {
+                ext4_count += 1;
+            }
+        }
+    }
+    if can_skip_external_store_coalescing(ext8_count, ext4_count) {
+        return Ok(());
+    }
+
     let mut block_local_ptrs = collect_block_local_ptrs(insts, &is_local_slot, &is_multi_def);
     for (vreg, orig) in dominating_ptrs {
         if let PtrOrigin::Local { slot, .. } = orig
@@ -226,307 +248,316 @@ pub(super) fn coalesce_external_stores(
     let mut last_broadcast: Option<(usize, VirtualRegisterId, u8, VirtualRegisterId)> = None;
     let mut removed = vec![false; insts.len()];
 
-    let mut i = 0;
-    while i < insts.len() {
-        if removed[i] {
-            i += 1;
-            continue;
-        }
-        let Some(info1) = get_ext_store_info(insts[i].id) else {
-            i += 1;
-            continue;
-        };
-        if info1.width != 8 || !insts[i].provenance.obligations.is_empty() {
-            i += 1;
-            continue;
-        }
-
-        // Scan forward over instructions that do not touch memory or redefine `info1.base`.
-        let mut match_idx = None;
-        let limit = (i + 1 + MAX_EXTERNAL_COALESCE_WINDOW).min(insts.len());
-        for (j, mid) in insts.iter().enumerate().take(limit).skip(i + 1) {
-            if removed[j] {
+    if ext8_count >= 2 {
+        let mut i = 0;
+        while i < insts.len() {
+            if removed[i] {
+                i += 1;
                 continue;
             }
-            if let Some(info2) = get_ext_store_info(mid.id)
-                && info2.width == 8
-                && info2.base == info1.base
-                && (info1.offset.checked_add(8) == Some(info2.offset)
-                    || info2.offset.checked_add(8) == Some(info1.offset))
-            {
-                let compatible = match (info1.source, info2.source) {
-                    (ExtStoreSource::Zero, ExtStoreSource::Zero) => Some(CoalescedVecSource::Zero),
-                    (ExtStoreSource::VecSlice(v1, 0), ExtStoreSource::VecSlice(v2, 8))
-                        if v1 == v2 && info1.offset.checked_add(8) == Some(info2.offset) =>
-                    {
-                        Some(CoalescedVecSource::Existing(v1))
-                    }
-                    (ExtStoreSource::VecSlice(v1, 8), ExtStoreSource::VecSlice(v2, 0))
-                        if v1 == v2 && info2.offset.checked_add(8) == Some(info1.offset) =>
-                    {
-                        Some(CoalescedVecSource::Existing(v1))
-                    }
-                    (ExtStoreSource::GprSplat(g1, lb1), ExtStoreSource::GprSplat(g2, lb2))
-                        if g1 == g2
-                            && lb1 == lb2
-                            && packed_keys.broadcast_gpr.is_some()
-                            && !is_multi_def(g1) =>
-                    {
-                        Some(CoalescedVecSource::GprSplat(g1, lb1))
-                    }
-                    _ => None,
-                };
-                let low_off = info1.offset.min(info2.offset);
-                if let Some(vec_src) = compatible
-                    && mid.provenance.obligations.is_empty()
-                    && packed_mem_offset_supported(
-                        environment.physical().model().architecture,
-                        low_off,
-                        16,
-                    )
+            let Some(info1) = get_ext_store_info(insts[i].id) else {
+                i += 1;
+                continue;
+            };
+            if info1.width != 8 || !insts[i].provenance.obligations.is_empty() {
+                i += 1;
+                continue;
+            }
+
+            // Scan forward over instructions that do not touch memory or redefine `info1.base`.
+            let mut match_idx = None;
+            let limit = (i + 1 + MAX_EXTERNAL_COALESCE_WINDOW).min(insts.len());
+            for (j, mid) in insts.iter().enumerate().take(limit).skip(i + 1) {
+                if removed[j] {
+                    continue;
+                }
+                if let Some(info2) = get_ext_store_info(mid.id)
+                    && info2.width == 8
+                    && info2.base == info1.base
+                    && (info1.offset.checked_add(8) == Some(info2.offset)
+                        || info2.offset.checked_add(8) == Some(info1.offset))
                 {
-                    match_idx = Some((j, low_off, vec_src));
+                    let compatible = match (info1.source, info2.source) {
+                        (ExtStoreSource::Zero, ExtStoreSource::Zero) => {
+                            Some(CoalescedVecSource::Zero)
+                        }
+                        (ExtStoreSource::VecSlice(v1, 0), ExtStoreSource::VecSlice(v2, 8))
+                            if v1 == v2 && info1.offset.checked_add(8) == Some(info2.offset) =>
+                        {
+                            Some(CoalescedVecSource::Existing(v1))
+                        }
+                        (ExtStoreSource::VecSlice(v1, 8), ExtStoreSource::VecSlice(v2, 0))
+                            if v1 == v2 && info2.offset.checked_add(8) == Some(info1.offset) =>
+                        {
+                            Some(CoalescedVecSource::Existing(v1))
+                        }
+                        (ExtStoreSource::GprSplat(g1, lb1), ExtStoreSource::GprSplat(g2, lb2))
+                            if g1 == g2
+                                && lb1 == lb2
+                                && packed_keys.broadcast_gpr.is_some()
+                                && !is_multi_def(g1) =>
+                        {
+                            Some(CoalescedVecSource::GprSplat(g1, lb1))
+                        }
+                        _ => None,
+                    };
+                    let low_off = info1.offset.min(info2.offset);
+                    if let Some(vec_src) = compatible
+                        && mid.provenance.obligations.is_empty()
+                        && packed_mem_offset_supported(
+                            environment.physical().model().architecture,
+                            low_off,
+                            16,
+                        )
+                    {
+                        match_idx = Some((j, low_off, vec_src));
+                        break;
+                    }
+                }
+                if !is_barrier_free(mid)
+                    || inst_redefines(mid, info1.base)
+                    || is_multi_def(info1.base)
+                {
                     break;
                 }
             }
-            if !is_barrier_free(mid) || inst_redefines(mid, info1.base) || is_multi_def(info1.base)
-            {
-                break;
-            }
-        }
 
-        if let Some((j, low_off, vec_src)) = match_idx {
-            let old1 = insts[i].id;
-            let prov1 = insts[i].provenance.clone();
-            removed[i] = true;
-            let store_vreg = materialize_coalesced_vec(
-                insts,
-                &mut removed,
-                i,
-                vec_src,
-                &mut last_zero_store,
-                &mut last_broadcast,
-                j,
-                environment,
-                packed_keys,
-                vec128_class,
-                &is_barrier_free,
-                next_inst_id,
-                next_vreg_id,
-                added_vregs,
-            )?;
-            if !removed[i] {
-                merge_provenance_into(&mut insts[j].provenance, prov1);
-                let (mut deleted, old_last, coalesced_id) = emit_coalesced_store128(
+            if let Some((j, low_off, vec_src)) = match_idx {
+                let old1 = insts[i].id;
+                let prov1 = insts[i].provenance.clone();
+                removed[i] = true;
+                let store_vreg = materialize_coalesced_vec(
                     insts,
                     &mut removed,
-                    &[],
+                    i,
+                    vec_src,
+                    &mut last_zero_store,
+                    &mut last_broadcast,
                     j,
-                    info1.base,
-                    low_off,
-                    store_vreg,
                     environment,
                     packed_keys,
+                    vec128_class,
+                    &is_barrier_free,
                     next_inst_id,
+                    next_vreg_id,
+                    added_vregs,
                 )?;
-                deleted.push(old1);
-                record_coalesced_mem(&deleted, old_last, coalesced_id);
-            } else {
-                let (deleted, old_last, coalesced_id) = emit_coalesced_store128(
-                    insts,
-                    &mut removed,
-                    &[i],
-                    j,
-                    info1.base,
-                    low_off,
-                    store_vreg,
-                    environment,
-                    packed_keys,
-                    next_inst_id,
-                )?;
-                record_coalesced_mem(&deleted, old_last, coalesced_id);
+                if !removed[i] {
+                    merge_provenance_into(&mut insts[j].provenance, prov1);
+                    let (mut deleted, old_last, coalesced_id) = emit_coalesced_store128(
+                        insts,
+                        &mut removed,
+                        &[],
+                        j,
+                        info1.base,
+                        low_off,
+                        store_vreg,
+                        environment,
+                        packed_keys,
+                        next_inst_id,
+                    )?;
+                    deleted.push(old1);
+                    record_coalesced_mem(&deleted, old_last, coalesced_id);
+                } else {
+                    let (deleted, old_last, coalesced_id) = emit_coalesced_store128(
+                        insts,
+                        &mut removed,
+                        &[i],
+                        j,
+                        info1.base,
+                        low_off,
+                        store_vreg,
+                        environment,
+                        packed_keys,
+                        next_inst_id,
+                    )?;
+                    record_coalesced_mem(&deleted, old_last, coalesced_id);
+                }
             }
+            i += 1;
         }
-        i += 1;
     }
 
     // Coalesce 4 x 4-byte external stores (offsets `low_off + {0, 4, 8, 12}` in any order)
     // from the same vec128 register, all-zero constants, or splatted GPR into `PackedStore128`.
-    let arch = environment.physical().model().architecture;
-    let find_4x4_group = |insts: &[SelectedInstruction],
-                          removed: &[bool],
-                          start: usize,
-                          info0: ExtStoreInfo,
-                          low_off: u32,
-                          vec_src: CoalescedVecSource|
-     -> Option<[usize; 4]> {
-        if !packed_mem_offset_supported(arch, low_off, 16) {
-            return None;
-        }
-        let rel0 = info0.offset.checked_sub(low_off)?;
-        if !matches!(rel0, 0 | 4 | 8 | 12) {
-            return None;
-        }
-        let mut slots = [None; 4];
-        slots[(rel0 / 4) as usize] = Some(start);
-        let limit = (start + 1 + MAX_EXTERNAL_COALESCE_WINDOW * 2).min(insts.len());
-        for (j, mid) in insts.iter().enumerate().take(limit).skip(start + 1) {
-            if removed[j] {
-                continue;
+    if ext4_count >= 4 {
+        let arch = environment.physical().model().architecture;
+        let find_4x4_group = |insts: &[SelectedInstruction],
+                              removed: &[bool],
+                              start: usize,
+                              info0: ExtStoreInfo,
+                              low_off: u32,
+                              vec_src: CoalescedVecSource|
+         -> Option<[usize; 4]> {
+            if !packed_mem_offset_supported(arch, low_off, 16) {
+                return None;
             }
-            if let Some(mid_info) = get_ext_store_info(mid.id)
-                && mid_info.width == 4
-                && mid_info.base == info0.base
-                && mid.provenance.obligations.is_empty()
-                && let Some(rel) = mid_info.offset.checked_sub(low_off)
-                && matches!(rel, 0 | 4 | 8 | 12)
-            {
-                let lane = (rel / 4) as usize;
-                let source_matches = match (vec_src, mid_info.source) {
-                    (CoalescedVecSource::Existing(v), ExtStoreSource::VecSlice(v2, vo2)) => {
-                        v == v2 && u32::from(vo2) == rel
+            let rel0 = info0.offset.checked_sub(low_off)?;
+            if !matches!(rel0, 0 | 4 | 8 | 12) {
+                return None;
+            }
+            let mut slots = [None; 4];
+            slots[(rel0 / 4) as usize] = Some(start);
+            let limit = (start + 1 + MAX_EXTERNAL_COALESCE_WINDOW * 2).min(insts.len());
+            for (j, mid) in insts.iter().enumerate().take(limit).skip(start + 1) {
+                if removed[j] {
+                    continue;
+                }
+                if let Some(mid_info) = get_ext_store_info(mid.id)
+                    && mid_info.width == 4
+                    && mid_info.base == info0.base
+                    && mid.provenance.obligations.is_empty()
+                    && let Some(rel) = mid_info.offset.checked_sub(low_off)
+                    && matches!(rel, 0 | 4 | 8 | 12)
+                {
+                    let lane = (rel / 4) as usize;
+                    let source_matches = match (vec_src, mid_info.source) {
+                        (CoalescedVecSource::Existing(v), ExtStoreSource::VecSlice(v2, vo2)) => {
+                            v == v2 && u32::from(vo2) == rel
+                        }
+                        (CoalescedVecSource::Zero, ExtStoreSource::Zero) => true,
+                        (
+                            CoalescedVecSource::GprSplat(g, lb),
+                            ExtStoreSource::GprSplat(g2, lb2),
+                        ) => g == g2 && lb == lb2,
+                        _ => false,
+                    };
+                    if !source_matches || slots[lane].is_some() {
+                        break;
                     }
-                    (CoalescedVecSource::Zero, ExtStoreSource::Zero) => true,
-                    (CoalescedVecSource::GprSplat(g, lb), ExtStoreSource::GprSplat(g2, lb2)) => {
-                        g == g2 && lb == lb2
+                    slots[lane] = Some(j);
+                    if let [Some(s0), Some(s1), Some(s2), Some(s3)] = slots {
+                        return Some([s0, s1, s2, s3]);
                     }
-                    _ => false,
-                };
-                if !source_matches || slots[lane].is_some() {
+                    continue;
+                }
+                if !is_barrier_free(mid)
+                    || inst_redefines(mid, info0.base)
+                    || match vec_src {
+                        CoalescedVecSource::Existing(v) | CoalescedVecSource::GprSplat(v, _) => {
+                            inst_redefines(mid, v)
+                        }
+                        CoalescedVecSource::Zero => false,
+                    }
+                {
                     break;
                 }
-                slots[lane] = Some(j);
-                if let [Some(s0), Some(s1), Some(s2), Some(s3)] = slots {
-                    return Some([s0, s1, s2, s3]);
-                }
+            }
+            None
+        };
+
+        let mut i = 0;
+        while i < insts.len() {
+            if removed[i] {
+                i += 1;
                 continue;
             }
-            if !is_barrier_free(mid)
-                || inst_redefines(mid, info0.base)
-                || match vec_src {
-                    CoalescedVecSource::Existing(v) | CoalescedVecSource::GprSplat(v, _) => {
-                        inst_redefines(mid, v)
-                    }
-                    CoalescedVecSource::Zero => false,
-                }
-            {
-                break;
-            }
-        }
-        None
-    };
-
-    let mut i = 0;
-    while i < insts.len() {
-        if removed[i] {
-            i += 1;
-            continue;
-        }
-        let Some(info0) = get_ext_store_info(insts[i].id) else {
-            i += 1;
-            continue;
-        };
-        if info0.width != 4
-            || !insts[i].provenance.obligations.is_empty()
-            || is_multi_def(info0.base)
-        {
-            i += 1;
-            continue;
-        }
-        let found = match info0.source {
-            ExtStoreSource::VecSlice(v, vec_off)
-                if vec_off.is_multiple_of(4) && vec_off <= 12 && !is_multi_def(v) =>
-            {
-                info0
-                    .offset
-                    .checked_sub(u32::from(vec_off))
-                    .and_then(|low_off| {
-                        let vec_src = CoalescedVecSource::Existing(v);
-                        find_4x4_group(insts, &removed, i, info0, low_off, vec_src)
-                            .map(|group| (low_off, vec_src, group))
-                    })
-            }
-            ExtStoreSource::Zero => {
-                let vec_src = CoalescedVecSource::Zero;
-                [info0.offset, info0.offset.saturating_sub(12)]
-                    .into_iter()
-                    .find_map(|low_off| {
-                        find_4x4_group(insts, &removed, i, info0, low_off, vec_src)
-                            .map(|group| (low_off, vec_src, group))
-                    })
-            }
-            ExtStoreSource::GprSplat(g, lb)
-                if packed_keys.broadcast_gpr.is_some() && !is_multi_def(g) =>
-            {
-                let vec_src = CoalescedVecSource::GprSplat(g, lb);
-                [info0.offset, info0.offset.saturating_sub(12)]
-                    .into_iter()
-                    .find_map(|low_off| {
-                        find_4x4_group(insts, &removed, i, info0, low_off, vec_src)
-                            .map(|group| (low_off, vec_src, group))
-                    })
-            }
-            ExtStoreSource::GprSplat(..) | ExtStoreSource::VecSlice(..) => None,
-        };
-
-        if let Some((low_off, vec_src, mut group)) = found {
-            group.sort_unstable();
-            let [s0, s1, s2, s3] = group;
-            debug_assert_eq!(s0, i);
-            let old0_id = insts[s0].id;
-            let old0_prov = insts[s0].provenance.clone();
-            removed[s0] = true;
-            let store_vreg = materialize_coalesced_vec(
-                insts,
-                &mut removed,
-                s0,
-                vec_src,
-                &mut last_zero_store,
-                &mut last_broadcast,
-                s3,
-                environment,
-                packed_keys,
-                vec128_class,
-                &is_barrier_free,
-                next_inst_id,
-                next_vreg_id,
-                added_vregs,
-            )?;
-            let (deleted, old_last, coalesced_id) = if !removed[s0] {
-                // `s0` was reused to host `PackedMaterializeZero` / `PackedBroadcastGpr`;
-                // record its old ID/provenance directly onto `s3` before replacing `s3`.
-                merge_provenance_into(&mut insts[s3].provenance, old0_prov);
-                let (mut deleted, old_last, coalesced_id) = emit_coalesced_store128(
-                    insts,
-                    &mut removed,
-                    &[s1, s2],
-                    s3,
-                    info0.base,
-                    low_off,
-                    store_vreg,
-                    environment,
-                    packed_keys,
-                    next_inst_id,
-                )?;
-                deleted.push(old0_id);
-                (deleted, old_last, coalesced_id)
-            } else {
-                emit_coalesced_store128(
-                    insts,
-                    &mut removed,
-                    &[s0, s1, s2],
-                    s3,
-                    info0.base,
-                    low_off,
-                    store_vreg,
-                    environment,
-                    packed_keys,
-                    next_inst_id,
-                )?
+            let Some(info0) = get_ext_store_info(insts[i].id) else {
+                i += 1;
+                continue;
             };
-            record_coalesced_mem(&deleted, old_last, coalesced_id);
+            if info0.width != 4
+                || !insts[i].provenance.obligations.is_empty()
+                || is_multi_def(info0.base)
+            {
+                i += 1;
+                continue;
+            }
+            let found = match info0.source {
+                ExtStoreSource::VecSlice(v, vec_off)
+                    if vec_off.is_multiple_of(4) && vec_off <= 12 && !is_multi_def(v) =>
+                {
+                    info0
+                        .offset
+                        .checked_sub(u32::from(vec_off))
+                        .and_then(|low_off| {
+                            let vec_src = CoalescedVecSource::Existing(v);
+                            find_4x4_group(insts, &removed, i, info0, low_off, vec_src)
+                                .map(|group| (low_off, vec_src, group))
+                        })
+                }
+                ExtStoreSource::Zero => {
+                    let vec_src = CoalescedVecSource::Zero;
+                    [info0.offset, info0.offset.saturating_sub(12)]
+                        .into_iter()
+                        .find_map(|low_off| {
+                            find_4x4_group(insts, &removed, i, info0, low_off, vec_src)
+                                .map(|group| (low_off, vec_src, group))
+                        })
+                }
+                ExtStoreSource::GprSplat(g, lb)
+                    if packed_keys.broadcast_gpr.is_some() && !is_multi_def(g) =>
+                {
+                    let vec_src = CoalescedVecSource::GprSplat(g, lb);
+                    [info0.offset, info0.offset.saturating_sub(12)]
+                        .into_iter()
+                        .find_map(|low_off| {
+                            find_4x4_group(insts, &removed, i, info0, low_off, vec_src)
+                                .map(|group| (low_off, vec_src, group))
+                        })
+                }
+                ExtStoreSource::GprSplat(..) | ExtStoreSource::VecSlice(..) => None,
+            };
+
+            if let Some((low_off, vec_src, mut group)) = found {
+                group.sort_unstable();
+                let [s0, s1, s2, s3] = group;
+                debug_assert_eq!(s0, i);
+                let old0_id = insts[s0].id;
+                let old0_prov = insts[s0].provenance.clone();
+                removed[s0] = true;
+                let store_vreg = materialize_coalesced_vec(
+                    insts,
+                    &mut removed,
+                    s0,
+                    vec_src,
+                    &mut last_zero_store,
+                    &mut last_broadcast,
+                    s3,
+                    environment,
+                    packed_keys,
+                    vec128_class,
+                    &is_barrier_free,
+                    next_inst_id,
+                    next_vreg_id,
+                    added_vregs,
+                )?;
+                let (deleted, old_last, coalesced_id) = if !removed[s0] {
+                    // `s0` was reused to host `PackedMaterializeZero` / `PackedBroadcastGpr`;
+                    // record its old ID/provenance directly onto `s3` before replacing `s3`.
+                    merge_provenance_into(&mut insts[s3].provenance, old0_prov);
+                    let (mut deleted, old_last, coalesced_id) = emit_coalesced_store128(
+                        insts,
+                        &mut removed,
+                        &[s1, s2],
+                        s3,
+                        info0.base,
+                        low_off,
+                        store_vreg,
+                        environment,
+                        packed_keys,
+                        next_inst_id,
+                    )?;
+                    deleted.push(old0_id);
+                    (deleted, old_last, coalesced_id)
+                } else {
+                    emit_coalesced_store128(
+                        insts,
+                        &mut removed,
+                        &[s0, s1, s2],
+                        s3,
+                        info0.base,
+                        low_off,
+                        store_vreg,
+                        environment,
+                        packed_keys,
+                        next_inst_id,
+                    )?
+                };
+                record_coalesced_mem(&deleted, old_last, coalesced_id);
+            }
+            i += 1;
         }
-        i += 1;
     }
 
     if removed.iter().any(|&r| r) {
@@ -1169,6 +1200,58 @@ pub(super) fn pointer_access(kind: &SelectedInstructionKind) -> Option<(bool, u3
 /// str x -> ldr q`). Folding it here eliminates the stall and lets
 /// `block_promotion` forward the `VECTOR128` value directly across the copy and
 /// promote the destination to a `VECTOR128` `BlockParameter` when eligible.
+fn function_has_16byte_vector_copy_candidate(function: &SelectedFunction) -> bool {
+    let mut has_vector_op = false;
+    let mut has_copy_quad_block = false;
+    for block in &function.blocks {
+        let mut load64_count = 0usize;
+        let mut store8_count = 0usize;
+        for inst in &block.instructions {
+            if !has_copy_quad_block {
+                #[allow(clippy::wildcard_enum_match_arm)]
+                // Targeted Load64 / 8-byte Store counter for 16-byte copy-quad precheck.
+                match inst.kind {
+                    SelectedInstructionKind::Load64 { .. } => {
+                        load64_count += 1;
+                    }
+                    SelectedInstructionKind::Store { byte_size: 8, .. } => {
+                        store8_count += 1;
+                    }
+                    _ => {}
+                }
+                if load64_count >= 2 && store8_count >= 2 {
+                    has_copy_quad_block = true;
+                }
+            }
+            if !has_vector_op {
+                #[allow(clippy::wildcard_enum_match_arm)]
+                // Matches the exact vector-seeding instruction set in Step 2 below.
+                let is_vec_seed = matches!(
+                    inst.kind,
+                    SelectedInstructionKind::PackedLoad128 { .. }
+                        | SelectedInstructionKind::PackedStore128 { .. }
+                        | SelectedInstructionKind::PackedLoad64ZeroExtend { .. }
+                        | SelectedInstructionKind::PackedStore64 { .. }
+                        | SelectedInstructionKind::PackedLoad32ZeroExtend { .. }
+                        | SelectedInstructionKind::PackedStore32 { .. }
+                        | SelectedInstructionKind::PackedLoad128Frame { .. }
+                        | SelectedInstructionKind::PackedStore128Frame { .. }
+                        | SelectedInstructionKind::PackedLoad256 { .. }
+                        | SelectedInstructionKind::PackedStore256 { .. }
+                ) || packed_op_spec(&inst.kind).is_some()
+                    || vec256_promotion::is_vec256_instruction(&inst.kind);
+                if is_vec_seed {
+                    has_vector_op = true;
+                }
+            }
+            if has_vector_op && has_copy_quad_block {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 pub(super) fn coalesce_16byte_vector_copies(
     function: &mut SelectedFunction,
     environment: &ValidatedTargetRegisterEnvironment,
@@ -1182,6 +1265,9 @@ pub(super) fn coalesce_16byte_vector_copies(
     let arch = environment.physical().model().architecture;
     let load128_row = constraint_row(environment, packed_keys.load_128)?;
     let store128_row = constraint_row(environment, packed_keys.store_128)?;
+    if !function_has_16byte_vector_copy_candidate(function) {
+        return Ok(false);
+    }
     let vec256_rows = vec256_keys.and_then(|(load256_key, store256_key)| {
         let load256_row = environment.constraint(load256_key)?;
         let store256_row = environment.constraint(store256_key)?;
@@ -1201,7 +1287,6 @@ pub(super) fn coalesce_16byte_vector_copies(
     let mut frame_roots: Vec<VirtualRegisterId> = Vec::new();
     let mut frame_edges: Vec<(VirtualRegisterId, VirtualRegisterId, u32)> = Vec::new();
     let mut base_edges: Vec<(VirtualRegisterId, VirtualRegisterId, u32)> = Vec::new();
-    let mut base_ptr_map: StampMap<(VirtualRegisterId, u32)> = StampMap::new();
     for block in &function.blocks {
         for inst in &block.instructions {
             #[allow(clippy::wildcard_enum_match_arm)]
@@ -1244,7 +1329,6 @@ pub(super) fn coalesce_16byte_vector_copies(
         }
     }
     propagate_frame_ptrs_worklist(frame_roots, &mut frame_edges, &mut all_frame_ptrs);
-    propagate_base_ptrs_worklist(&mut base_edges, &mut base_ptr_map);
 
     // 2. Seed vector-typed byte ranges on frame slots from 128-bit packed ops
     //    and packed loads/stores. Exclude slots touched by 256-bit vector ops
@@ -1353,6 +1437,9 @@ pub(super) fn coalesce_16byte_vector_copies(
         return Ok(false);
     }
 
+    let mut base_ptr_map: StampMap<(VirtualRegisterId, u32)> = StampMap::new();
+    propagate_base_ptrs_worklist(&mut base_edges, &mut base_ptr_map);
+
     // 3. Count uses of every vreg across the entire function (including spill references).
     let vreg_use_count = cleanup::collect_vreg_use_counts(function);
     let (has_settlements, settled_blocks) = cleanup::collect_settled_blocks(function);
@@ -1424,13 +1511,14 @@ pub(super) fn coalesce_16byte_vector_copies(
 
     // 4. Discover all contiguous 16-byte Load64+Store(8) copy quads per block.
     let mut all_quads: Vec<CopyQuad> = Vec::new();
+    let mut halves: Vec<CopyHalf> = Vec::new();
     let mut half_inst_ids = StampSet::new();
     for (block_idx, block) in function.blocks.iter().enumerate() {
         if has_settlements && settled_blocks.contains(block.id.0) {
             continue;
         }
         let insts = &block.instructions;
-        let mut halves: Vec<CopyHalf> = Vec::new();
+        halves.clear();
         half_inst_ids.clear();
         for (s_idx, store) in insts.iter().enumerate() {
             let SelectedInstructionKind::Store {
@@ -2689,5 +2777,14 @@ mod ptr_and_slot_bfs_tests {
                 "escaping tmp_reg store before packed op must block folding"
             );
         }
+    }
+
+    #[test]
+    fn fast_exit_gates_for_external_stores_and_vector_copies() {
+        assert!(can_skip_external_store_coalescing(0, 0));
+        assert!(can_skip_external_store_coalescing(1, 3));
+        assert!(!can_skip_external_store_coalescing(2, 0));
+        assert!(!can_skip_external_store_coalescing(0, 4));
+        assert!(!can_skip_external_store_coalescing(2, 4));
     }
 }

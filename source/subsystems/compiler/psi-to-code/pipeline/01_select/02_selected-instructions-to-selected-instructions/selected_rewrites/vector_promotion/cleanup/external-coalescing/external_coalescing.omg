@@ -2120,3 +2120,123 @@ public machine packed_dest_slot_or_regs_live_outside(
         }
     }
 }
+
+// =========================================================================
+// Fast-exit precheck gates mirroring `external_coalescing.rs`:
+// `can_skip_external_store_coalescing` and `function_has_16byte_vector_copy_candidate`.
+// =========================================================================
+
+public const PRECHECK_KIND_OTHER: u32 = 0u32;
+public const PRECHECK_KIND_LOAD64: u32 = 1u32;
+public const PRECHECK_KIND_STORE8: u32 = 2u32;
+public const PRECHECK_KIND_VECTOR_SEED: u32 = 3u32;
+
+public data ExternalStorePrecheckRow [copy] {
+    width: u32;
+    has_obligations: u32;
+}
+
+public data ExternalStoreCandidateCounts [copy] {
+    ext8_count: u64;
+    ext4_count: u64;
+}
+
+public data CopyQuadPrecheckSummary [copy] {
+    has_vector_op: u32;
+    has_copy_quad_block: u32;
+}
+
+public machine can_skip_external_store_coalescing(
+    ext8_count: u64,
+    ext4_count: u64
+) -> bool {
+    ext8_count < 2u64 && ext4_count < 4u64
+}
+
+public machine count_block_external_store_candidates(
+    rows: @[ExternalStorePrecheckRow]
+) -> ExternalStoreCandidateCounts {
+    scan(rows, 0u64, 0u64, 0u64)
+
+    machine scan(
+        rows: @[ExternalStorePrecheckRow],
+        i: u64,
+        ext8: u64,
+        ext4: u64
+    ) -> ExternalStoreCandidateCounts
+        requires i <= rows.length && ext8 <= i && ext4 <= i
+        terminates by rows.length - i
+    {
+        transition i < rows.length {
+            false -> ExternalStoreCandidateCounts { ext8_count: ext8, ext4_count: ext4 },
+            true -> {
+                let r: ExternalStorePrecheckRow = rows[i];
+                let next8: u64 = match r.has_obligations == 0u32 && r.width == 8u32 {
+                    true -> ext8 + 1u64,
+                    false -> ext8
+                };
+                let next4: u64 = match r.has_obligations == 0u32 && r.width == 4u32 {
+                    true -> ext4 + 1u64,
+                    false -> ext4
+                };
+                scan(rows, i + 1u64, next8, next4)
+            }
+        }
+    }
+}
+
+public machine can_skip_16byte_vector_copy_coalescing(
+    has_vector_op: bool,
+    has_copy_quad_block: bool
+) -> bool {
+    !has_vector_op || !has_copy_quad_block
+}
+
+// Scans one block's precheck instruction kind tags (`PRECHECK_KIND_*`) to update
+// whether any vector-seeding op or a `>= 2 Load64 && >= 2 Store(8)` copy-quad
+// block has been observed.
+public machine update_copy_quad_precheck_for_block(
+    block_kinds: @[u32],
+    prior: CopyQuadPrecheckSummary
+) -> CopyQuadPrecheckSummary {
+    scan(block_kinds, 0u64, 0u64, 0u64, prior.has_vector_op, prior.has_copy_quad_block)
+
+    machine scan(
+        kinds: @[u32],
+        i: u64,
+        loads: u64,
+        stores: u64,
+        has_vec: u32,
+        has_quad: u32
+    ) -> CopyQuadPrecheckSummary
+        requires i <= kinds.length && loads <= i && stores <= i
+        terminates by kinds.length - i
+    {
+        transition i < kinds.length {
+            false -> CopyQuadPrecheckSummary { has_vector_op: has_vec, has_copy_quad_block: has_quad },
+            true -> {
+                let k: u32 = kinds[i];
+                let next_loads: u64 = match k == PRECHECK_KIND_LOAD64 {
+                    true -> loads + 1u64,
+                    false -> loads
+                };
+                let next_stores: u64 = match k == PRECHECK_KIND_STORE8 {
+                    true -> stores + 1u64,
+                    false -> stores
+                };
+                let next_vec: u32 = match has_vec != 0u32 || k == PRECHECK_KIND_VECTOR_SEED {
+                    true -> 1u32,
+                    false -> 0u32
+                };
+                let next_quad: u32 = match has_quad != 0u32 || (next_loads >= 2u64 && next_stores >= 2u64) {
+                    true -> 1u32,
+                    false -> 0u32
+                };
+                match next_vec != 0u32 && next_quad != 0u32 {
+                    true -> CopyQuadPrecheckSummary { has_vector_op: 1u32, has_copy_quad_block: 1u32 },
+                    false -> scan(kinds, i + 1u64, next_loads, next_stores, next_vec, next_quad)
+                }
+            }
+        }
+    }
+}

@@ -7,6 +7,14 @@ public trait ExternalCoalescingTests {
         crashes? Trap;
 }
 
+public data ExternalCoalescingTestFn = machine() crashes? Trap;
+
+public machine run_external_coalescing_test<const Test: ExternalCoalescingTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine require_true(
     cond: bool
 )
@@ -1438,4 +1446,75 @@ public machine test_external_coalescing_entrypoints_wiring()
     let no_insts: [|co|::CopyBlockInst; 0] = [];
     let oct: |co|::CopyOctMatchResult = |ep|::external_coalescing_match_32byte_copy_oct(q, q, @no_insts[..], false);
     require_true(!oct.matched);
+}
+
+public machine test_fast_exit_gates_for_external_stores_and_vector_copies()
+    satisfies ExternalCoalescingTests::run
+    crashes? Trap
+{
+    // 1. External store coalescing fast exit: obligation-bearing stores are excluded;
+    //    < 2 clean 8-byte stores AND < 4 clean 4-byte stores skips.
+    let sparse_rows: [|ec|::ExternalStorePrecheckRow; 5] = [
+        |ec|::ExternalStorePrecheckRow { width: 8u32, has_obligations: 0u32 },
+        |ec|::ExternalStorePrecheckRow { width: 8u32, has_obligations: 1u32 },
+        |ec|::ExternalStorePrecheckRow { width: 4u32, has_obligations: 0u32 },
+        |ec|::ExternalStorePrecheckRow { width: 4u32, has_obligations: 0u32 },
+        |ec|::ExternalStorePrecheckRow { width: 4u32, has_obligations: 0u32 }
+    ];
+    let c_sparse: |ec|::ExternalStoreCandidateCounts = |ec|::count_block_external_store_candidates(@sparse_rows[..]);
+    assert_eq_u64(c_sparse.ext8_count, 1u64);
+    assert_eq_u64(c_sparse.ext4_count, 3u64);
+    assert_eq_bool(|ec|::can_skip_external_store_coalescing(c_sparse.ext8_count, c_sparse.ext4_count), true);
+
+    // Positive twins: >= 2 clean 8-byte stores OR >= 4 clean 4-byte stores admitted.
+    let pair8_rows: [|ec|::ExternalStorePrecheckRow; 2] = [
+        |ec|::ExternalStorePrecheckRow { width: 8u32, has_obligations: 0u32 },
+        |ec|::ExternalStorePrecheckRow { width: 8u32, has_obligations: 0u32 }
+    ];
+    let c_pair8: |ec|::ExternalStoreCandidateCounts = |ec|::count_block_external_store_candidates(@pair8_rows[..]);
+    assert_eq_bool(|ec|::can_skip_external_store_coalescing(c_pair8.ext8_count, c_pair8.ext4_count), false);
+
+    let quad4_rows: [|ec|::ExternalStorePrecheckRow; 4] = [
+        |ec|::ExternalStorePrecheckRow { width: 4u32, has_obligations: 0u32 },
+        |ec|::ExternalStorePrecheckRow { width: 4u32, has_obligations: 0u32 },
+        |ec|::ExternalStorePrecheckRow { width: 4u32, has_obligations: 0u32 },
+        |ec|::ExternalStorePrecheckRow { width: 4u32, has_obligations: 0u32 }
+    ];
+    let c_quad4: |ec|::ExternalStoreCandidateCounts = |ec|::count_block_external_store_candidates(@quad4_rows[..]);
+    assert_eq_bool(|ec|::can_skip_external_store_coalescing(c_quad4.ext8_count, c_quad4.ext4_count), false);
+
+    // 2. 16-byte vector copy precheck across blocks:
+    //    Block A has only 1 Load64 + 1 Store8 + 1 vector op (not a copy-quad block).
+    //    Block B has 2 Load64 + 2 Store8 (copy-quad block) -> combined summary admits.
+    let empty_sum: |ec|::CopyQuadPrecheckSummary = |ec|::CopyQuadPrecheckSummary { has_vector_op: 0u32, has_copy_quad_block: 0u32 };
+    let blk_a: [u32; 3] = [
+        |ec|::PRECHECK_KIND_LOAD64,
+        |ec|::PRECHECK_KIND_STORE8,
+        |ec|::PRECHECK_KIND_VECTOR_SEED
+    ];
+    let after_a: |ec|::CopyQuadPrecheckSummary = |ec|::update_copy_quad_precheck_for_block(@blk_a[..], empty_sum);
+    require_true(after_a.has_vector_op == 1u32 && after_a.has_copy_quad_block == 0u32);
+    assert_eq_bool(|ec|::can_skip_16byte_vector_copy_coalescing(after_a.has_vector_op != 0u32, after_a.has_copy_quad_block != 0u32), true);
+
+    // Two blocks each with 1 Load64 + 1 Store8 do NOT form a single-block copy quad.
+    let blk_split: [u32; 2] = [|ec|::PRECHECK_KIND_LOAD64, |ec|::PRECHECK_KIND_STORE8];
+    let after_split: |ec|::CopyQuadPrecheckSummary = |ec|::update_copy_quad_precheck_for_block(@blk_split[..], after_a);
+    require_true(after_split.has_vector_op == 1u32 && after_split.has_copy_quad_block == 0u32);
+    assert_eq_bool(|ec|::can_skip_16byte_vector_copy_coalescing(after_split.has_vector_op != 0u32, after_split.has_copy_quad_block != 0u32), true);
+
+    // Block B with 2 Load64 + 2 Store8 without any vector op still skips.
+    let blk_b: [u32; 4] = [
+        |ec|::PRECHECK_KIND_LOAD64,
+        |ec|::PRECHECK_KIND_LOAD64,
+        |ec|::PRECHECK_KIND_STORE8,
+        |ec|::PRECHECK_KIND_STORE8
+    ];
+    let only_b: |ec|::CopyQuadPrecheckSummary = |ec|::update_copy_quad_precheck_for_block(@blk_b[..], empty_sum);
+    require_true(only_b.has_vector_op == 0u32 && only_b.has_copy_quad_block == 1u32);
+    assert_eq_bool(|ec|::can_skip_16byte_vector_copy_coalescing(only_b.has_vector_op != 0u32, only_b.has_copy_quad_block != 0u32), true);
+
+    // Combined Block A (vector op) + Block B (copy-quad block) admits.
+    let combined: |ec|::CopyQuadPrecheckSummary = |ec|::update_copy_quad_precheck_for_block(@blk_b[..], after_a);
+    require_true(combined.has_vector_op == 1u32 && combined.has_copy_quad_block == 1u32);
+    assert_eq_bool(|ec|::can_skip_16byte_vector_copy_coalescing(combined.has_vector_op != 0u32, combined.has_copy_quad_block != 0u32), false);
 }
