@@ -832,3 +832,310 @@ public machine test_unified_transaction_direct_entrypoints()
     require_true(sel_ok_valid);
     require_true(!sel_bad_valid);
 }
+
+public machine test_proposal_encode_unbounded_prefix_stack_and_indexed_resume()
+    satisfies TransactionPrimitivesTests::run
+    crashes? Trap
+{
+    // 1. 270 prefix-sharing build inputs ("a", "a-", "a--", ..., len 270) reach prefix-stack depth 270 > 256.
+    //    '-' (45) < '/' (47) keeps every prior path live on the stack simultaneously.
+    mutable path_pool: [u8; 272];
+    fill_prefix_chain_pool(@mutable path_pool[..], 0u64);
+    mutable inputs270: [|pe|::ProposalBuildInput; 270];
+    fill_prefix_chain_inputs(@mutable inputs270[..], 0u64);
+
+    let header: |pe|::ProposalEncodeHeader = |pe|::ProposalEncodeHeader {
+        command_kind: |pe|::COMMAND_UPDATE,
+        before_build: make_digest_32(1u8),
+        has_before_lock: false,
+        before_lock: make_digest_32(0u8),
+        original_content: make_digest_32(2u8),
+        has_refresh_selection: false,
+        has_build_inputs: true,
+        has_source: false
+    };
+    let targets: [u64; 1] = [|pe|::TARGET_ID_LINUX_X86_64];
+    let empty_refresh: [[u8; 32]; 1] = [make_digest_32(0u8)];
+    let req_desc: @[u8] = "read-inputs";
+    let one_req: [|pe|::ProposalBuildRequest; 1] = [|pe|::ProposalBuildRequest { key: make_digest_32(9u8), description: |views|::FieldSpan { offset: 0u64, length: req_desc.length } }];
+    mutable encoded: [u8; 56000];
+
+    // Legacy 256-entry wrapper refuses depth 270 with TooManyBuildInputs.
+    let legacy_res: |pe|::ProposalEncodeOutcome = |txe|::tx_encode_proposal(
+        @header,
+        @targets[..],
+        @empty_refresh[0u64..0u64],
+        @inputs270[..],
+        @path_pool[0u64..270u64],
+        "machine build(plan: @mutable BuildPlan) {}\n",
+        @one_req[..],
+        req_desc,
+        "",
+        @mutable encoded[..]
+    );
+    let legacy_too_many: bool = match legacy_res.error {
+        |pe|::ProposalEncodeError::TooManyBuildInputs -> true,
+        _ -> false
+    };
+    require_true(!legacy_res.ok && legacy_too_many);
+
+    // Caller-owned 270-slot scratch succeeds past the old 256 cap.
+    mutable stack270: [|views|::FieldSpan; 270];
+    let scratch_ok: |pe|::ProposalEncodeOutcome = |txe|::tx_encode_proposal_with_scratch(
+        @header,
+        @targets[..],
+        @empty_refresh[0u64..0u64],
+        @inputs270[..],
+        @path_pool[0u64..270u64],
+        "machine build(plan: @mutable BuildPlan) {}\n",
+        @one_req[..],
+        req_desc,
+        "",
+        @mutable stack270[..],
+        @mutable encoded[..]
+    );
+    require_true(scratch_ok.ok && scratch_ok.written > 36585u64 && scratch_ok.written <= encoded.length);
+
+    // Negative twin 1a: undersized caller scratch (269 < 270) fails closed with TooManyBuildInputs.
+    let scratch_short: |pe|::ProposalEncodeOutcome = |txe|::tx_encode_proposal_with_scratch(
+        @header,
+        @targets[..],
+        @empty_refresh[0u64..0u64],
+        @inputs270[..],
+        @path_pool[0u64..270u64],
+        "machine build(plan: @mutable BuildPlan) {}\n",
+        @one_req[..],
+        req_desc,
+        "",
+        @mutable stack270[0u64..269u64],
+        @mutable encoded[..]
+    );
+    let short_too_many: bool = match scratch_short.error {
+        |pe|::ProposalEncodeError::TooManyBuildInputs -> true,
+        _ -> false
+    };
+    require_true(!scratch_short.ok && short_too_many);
+
+    // Negative twin 1b: nested child path at depth 270 fails closed with NestedBuildInputPath.
+    path_pool[269u64] = 47u8;
+    path_pool[270u64] = 99u8;
+    inputs270[269u64].path = |views|::FieldSpan { offset: 0u64, length: 271u64 };
+    let nested_res: |pe|::ProposalEncodeOutcome = |txe|::tx_encode_proposal_with_scratch(
+        @header,
+        @targets[..],
+        @empty_refresh[0u64..0u64],
+        @inputs270[..],
+        @path_pool[0u64..271u64],
+        "machine build(plan: @mutable BuildPlan) {}\n",
+        @one_req[..],
+        req_desc,
+        "",
+        @mutable stack270[..],
+        @mutable encoded[..]
+    );
+    let is_nested_err: bool = match nested_res.error {
+        |pe|::ProposalEncodeError::NestedBuildInputPath -> true,
+        _ -> false
+    };
+    require_true(!nested_res.ok && is_nested_err);
+
+    // 2. Indexed resume update matching over 64 requested keys and 128 accepted packages
+    //    (out of order + duplicates) on dirty `matched_flags` scratch, verified against `match_resume_updates`.
+    mutable req64: [u64; 64];
+    fill_req64(@mutable req64[..], 0u64);
+    mutable acc128: [u64; 128];
+    fill_acc128(@mutable acc128[..], 0u64);
+
+    mutable ref_matched: [u64; 64];
+    let ref_res: |pv|::ResumeMatchResult = |pv|::match_resume_updates(true, @req64[..], 64u64, true, @acc128[..], 128u64, @mutable ref_matched[..]);
+    let ref_ok: bool = match ref_res.status {
+        |pv|::ResumeMatchStatus::SelectedMatched -> true,
+        _ -> false
+    };
+    require_true(ref_ok && ref_res.matched_count == 64u64);
+
+    mutable dirty_flags: [bool; 64];
+    set_all_true(@mutable dirty_flags[..], 0u64);
+    mutable idx_matched: [u64; 64];
+    let idx_res: |pv|::ResumeMatchResult = |txe|::tx_match_resume_updates_indexed(
+        true,
+        @req64[..],
+        64u64,
+        true,
+        @acc128[..],
+        128u64,
+        @mutable dirty_flags[..],
+        @mutable idx_matched[..]
+    );
+    let idx_ok: bool = match idx_res.status {
+        |pv|::ResumeMatchStatus::SelectedMatched -> true,
+        _ -> false
+    };
+    require_true(idx_ok && idx_res.matched_count == 64u64);
+    require_true(u64_slices_equal(@ref_matched[..], @idx_matched[..], 0u64));
+
+    // Negative twin 2a: undersized `matched_flags` (63 < 64) fails closed leaving `out_matched` untouched.
+    mutable sentinel_out: [u64; 64];
+    fill_sentinel64(@mutable sentinel_out[..], 0u64);
+    let short_flags_res: |pv|::ResumeMatchResult = |txe|::tx_match_resume_updates_indexed(
+        true,
+        @req64[..],
+        64u64,
+        true,
+        @acc128[..],
+        128u64,
+        @mutable dirty_flags[0u64..63u64],
+        @mutable sentinel_out[..]
+    );
+    let short_flags_diff: bool = match short_flags_res.status {
+        |pv|::ResumeMatchStatus::SelectionDiffers -> true,
+        _ -> false
+    };
+    require_true(short_flags_diff && short_flags_res.matched_count == 0u64 && sentinel_out[0u64] == 99999u64 && sentinel_out[63u64] == 99999u64);
+
+    // Negative twin 2b: replacing the unique occurrence of req64[0] with a duplicate fails closed with matched_count == 63.
+    acc128[126u64] = req64[63u64];
+    let dup_missing_res: |pv|::ResumeMatchResult = |txe|::tx_match_resume_updates_indexed(
+        true,
+        @req64[..],
+        64u64,
+        true,
+        @acc128[..],
+        128u64,
+        @mutable dirty_flags[..],
+        @mutable idx_matched[..]
+    );
+    let dup_missing_diff: bool = match dup_missing_res.status {
+        |pv|::ResumeMatchStatus::SelectionDiffers -> true,
+        _ -> false
+    };
+    require_true(dup_missing_diff && dup_missing_res.matched_count == 63u64);
+
+    machine fill_prefix_chain_pool(
+        pool: @mutable [u8],
+        idx: u64
+    )
+        requires pool.length == 272u64 && idx <= 272u64
+        terminates by 272u64 - idx
+    {
+        transition idx < 272u64 {
+            false -> {},
+            true -> {
+                pool[idx] = match idx == 0u64 {
+                    true -> 97u8,
+                    false -> 45u8
+                };
+                fill_prefix_chain_pool(pool, idx + 1u64)
+            }
+        }
+    }
+
+    machine fill_prefix_chain_inputs(
+        inputs: @mutable [|pe|::ProposalBuildInput],
+        idx: u64
+    )
+        requires inputs.length == 270u64 && idx <= 270u64
+        terminates by 270u64 - idx
+    {
+        transition idx < 270u64 {
+            false -> {},
+            true -> {
+                inputs[idx] = |pe|::ProposalBuildInput {
+                    is_required: true,
+                    path: |views|::FieldSpan { offset: 0u64, length: idx + 1u64 }
+                };
+                fill_prefix_chain_inputs(inputs, idx + 1u64)
+            }
+        }
+    }
+
+    machine fill_req64(
+        req: @mutable [u64],
+        idx: u64
+    )
+        requires req.length == 64u64 && idx <= 64u64
+        terminates by 64u64 - idx
+    {
+        transition idx < 64u64 {
+            false -> {},
+            true -> {
+                req[idx] = 1000u64 + idx * 10u64;
+                fill_req64(req, idx + 1u64)
+            }
+        }
+    }
+
+    machine fill_acc128(
+        acc: @mutable [u64],
+        idx: u64
+    )
+        requires acc.length == 128u64 && idx <= 128u64
+        terminates by 128u64 - idx
+    {
+        transition idx < 128u64 {
+            false -> {},
+            true -> {
+                // Reverse-ordered requested keys at even indices (0, 2, ..., 126), duplicates & noise at odd indices.
+                acc[idx] = match idx % 2u64 == 0u64 {
+                    true -> 1000u64 + (63u64 - (idx / 2u64)) * 10u64,
+                    false ->
+                        match idx < 64u64 {
+                            true -> 1000u64 + (63u64 - (idx / 2u64)) * 10u64,
+                            false -> 9000u64 + idx
+                        }
+                };
+                fill_acc128(acc, idx + 1u64)
+            }
+        }
+    }
+
+    machine set_all_true(
+        flags: @mutable [bool],
+        idx: u64
+    )
+        requires idx <= flags.length
+        terminates by flags.length - idx
+    {
+        transition idx < flags.length {
+            false -> {},
+            true -> {
+                flags[idx] = true;
+                set_all_true(flags, idx + 1u64)
+            }
+        }
+    }
+
+    machine fill_sentinel64(
+        buf: @mutable [u64],
+        idx: u64
+    )
+        requires idx <= buf.length
+        terminates by buf.length - idx
+    {
+        transition idx < buf.length {
+            false -> {},
+            true -> {
+                buf[idx] = 99999u64;
+                fill_sentinel64(buf, idx + 1u64)
+            }
+        }
+    }
+
+    machine u64_slices_equal(
+        a: @[u64],
+        b: @[u64],
+        idx: u64
+    ) -> bool
+        requires a.length == b.length && idx <= a.length
+        terminates by a.length - idx
+    {
+        transition idx < a.length {
+            false -> true,
+            true ->
+                match a[idx] == b[idx] {
+                    false -> false,
+                    true -> u64_slices_equal(a, b, idx + 1u64)
+                }
+        }
+    }
+}

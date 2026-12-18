@@ -2,6 +2,7 @@
 // (`planning-and-proposal`, `restricted-build-grants`, `review-and-state`) into
 // `package_manager_transaction_primitives`.
 
+use {wire}/record_views.omg as views;
 use planning_selection.omg as ps;
 use proposal_encode.omg as pe;
 use proposal_validation.omg as pv;
@@ -84,6 +85,34 @@ public machine tx_encode_proposal(
         build_requests,
         build_request_pool,
         source_text,
+        output
+    )
+}
+
+public machine tx_encode_proposal_with_scratch(
+    header: @|pe|::ProposalEncodeHeader,
+    target_ids: @[u64],
+    refresh_keys: @[[u8; 32]],
+    build_inputs: @[|pe|::ProposalBuildInput],
+    build_input_pool: @[u8],
+    proposed_build: @[u8],
+    build_requests: @[|pe|::ProposalBuildRequest],
+    build_request_pool: @[u8],
+    source_text: @[u8],
+    prefix_stack: @mutable [|views|::FieldSpan],
+    output: @mutable [u8]
+) -> |pe|::ProposalEncodeOutcome {
+    |pe|::encode_proposal_with_scratch(
+        header,
+        target_ids,
+        refresh_keys,
+        build_inputs,
+        build_input_pool,
+        proposed_build,
+        build_requests,
+        build_request_pool,
+        source_text,
+        prefix_stack,
         output
     )
 }
@@ -217,4 +246,17 @@ public machine tx_validate_targets(
     source_target: u64
 ) -> |pv|::TargetValidationStatus {
     |pv|::validate_targets(targets, count, source_target)
+}
+
+public machine tx_match_resume_updates_indexed(
+    has_refresh: bool,
+    requested_keys: @[u64],
+    requested_count: u64,
+    has_accepted: bool,
+    accepted_pkgs: @[u64],
+    accepted_count: u64,
+    matched_flags: @mutable [bool],
+    out_matched: @mutable [u64]
+) -> |pv|::ResumeMatchResult {
+    |pv|::match_resume_updates_indexed(has_refresh, requested_keys, requested_count, has_accepted, accepted_pkgs, accepted_count, matched_flags, out_matched)
 }
