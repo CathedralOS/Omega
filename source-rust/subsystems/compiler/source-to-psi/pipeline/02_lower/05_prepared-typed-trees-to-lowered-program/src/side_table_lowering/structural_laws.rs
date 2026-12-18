@@ -565,38 +565,28 @@ fn is_recursive(context: &SideTableContext<'_>, symbol: u32) -> bool {
     context.item_for_symbol(symbol).is_some_and(|handle|matches!(context.syntax.items.item(handle),Item::Data(definition) if super::declarations::is_directly_recursive_proof_data(context,symbol,definition)))
 }
 
-pub(super) fn lower<'syntax>(
-    context: &mut SideTableContext<'syntax>,
-    machine: &'syntax Machine,
-    owner: u32,
-    id: MachineId,
-) -> Checked<bool> {
-    if owner == 0
-        || !machine.type_parameters.is_empty()
-        || machine.boundary
-        || machine.is_public
-        || !machine.service_reaches.is_empty()
-        || !machine.invokes.is_empty()
-        || machine.blocks
-        || machine.suspends
-        || !machine.nested_machines.is_empty()
-    {
-        return Ok(false);
+fn pure_signature(machine: &Machine) -> bool {
+    machine.type_parameters.is_empty()
+        && machine.service_reaches.is_empty()
+        && machine.invokes.is_empty()
+        && !machine.blocks
+        && !machine.suspends
+}
+
+pub(super) fn law_carrier(context: &SideTableContext<'_>, machine: &Machine) -> Option<u32> {
+    if !pure_signature(machine) || machine.boundary || machine.is_public {
+        return None;
     }
     let syntax = context.syntax;
-    let Some(state) = entry(syntax, machine) else {
-        return Ok(false);
-    };
-    let Some(facts) = proof_facts(syntax, machine, state) else {
-        return Ok(false);
-    };
+    let state = entry(syntax, machine)?;
+    let facts = proof_facts(syntax, machine, state)?;
     if !facts
         .iter()
         .any(|(kind, _)| *kind == CapabilityContractKind::Ensures)
     {
-        return Ok(false);
+        return None;
     }
-    let Some(symbol) = recursive_result(context, machine)
+    recursive_result(context, machine)
         .or_else(|| {
             syntax
                 .items
@@ -612,7 +602,18 @@ pub(super) fn lower<'syntax>(
                 carrier_for(context, *expression).filter(|&key| is_recursive(context, key))
             })
         })
-    else {
+}
+
+pub(super) fn lower<'syntax>(
+    context: &mut SideTableContext<'syntax>,
+    machine: &'syntax Machine,
+    owner: u32,
+    id: MachineId,
+) -> Checked<bool> {
+    if owner == 0 {
+        return Ok(false);
+    }
+    let Some(symbol) = law_carrier(context, machine) else {
         return Ok(false);
     };
     context.structural_laws.push((machine, owner, id, symbol));
@@ -672,50 +673,33 @@ fn append_law(
         };
         bindings.push((name, value));
     }
-    let mut result = None;
-    for &handle in syntax.items.statements(state.statements) {
-        if result.is_some() {
+    let mut cited = Vec::new();
+    let result = if machine.boundary {
+        // Admission applies only to the exact, bodyless boundary contract.
+        // An opaque application would add a universally quantified variable
+        // and thereby strengthen the assumption.
+        if !pure_signature(machine)
+            || !machine.nested_machines.is_empty()
+            || !state.statements.is_empty()
+            || recursive_result(context, machine) != Some(symbol)
+            || bindings.len() != reader.binders.len()
+            || facts.is_empty()
+            || facts
+                .iter()
+                .any(|(kind, _)| *kind != CapabilityContractKind::Ensures)
+        {
             return Err(invalid());
         }
-        let expression = match syntax.statements.statement(handle) {
-            StatementNode::Call(call) if call.discards_result => {
-                reader
-                    .proof_value(call.expression, &bindings, 0)
-                    .ok_or_else(invalid)?;
-                continue;
-            }
-            StatementNode::Transition(transfer)
-                if matches!(transfer.guard, TransitionGuardNode::Always)
-                    && transfer.patterns.is_empty() =>
-            {
-                syntax
-                    .statements
-                    .transition_target(transfer.target)
-                    .expression()
-            }
-            StatementNode::Dispatch(handle) => {
-                let dispatch = syntax.statements.dispatch(*handle);
-                let [arm] = dispatch.arms.as_ref() else {
-                    return Err(invalid());
-                };
-                if !dispatch.subjects.is_empty()
-                    || !matches!(arm.guard, TransitionGuardNode::Always)
-                {
-                    return Err(invalid());
-                }
-                syntax.statements.transition_target(arm.target).expression()
-            }
-            _ => return Err(invalid()),
-        }
-        .ok_or_else(invalid)?;
+        None
+    } else {
         let value = reader
-            .proof_value(expression, &bindings, 0)
+            .direct_body(machine, state, &bindings, id, &mut cited)
             .ok_or_else(invalid)?;
-        result = Some(value);
-    }
-    if result.is_some() != (data_symbol(context, state.return_type) == Some(symbol)) {
-        return Err(invalid());
-    }
+        if value.is_some() != (data_symbol(context, state.return_type) == Some(symbol)) {
+            return Err(invalid());
+        }
+        value
+    };
     let mut premises = Vec::new();
     let mut conclusions = Vec::new();
     for (kind, expression) in facts {
@@ -753,9 +737,31 @@ fn append_law(
             premises.push((left, right));
         }
     }
+    if machine.boundary && !reader.applications.is_empty() {
+        return Err(invalid());
+    }
     let count = reader.binders.len();
     let formal_names = reader.binders;
     let declared_functions = reader.declared_functions;
+    let proof = if machine.boundary {
+        LawProof::Assumed
+    } else {
+        let citations = cited
+            .into_iter()
+            .map(|(statement, operands)| Citation {
+                evidence: Evidence::Statement(statement),
+                arguments: operands
+                    .iter()
+                    .map(|operand| carrier.term(signature, operand, count))
+                    .collect(),
+                descent: None,
+            })
+            .collect();
+        LawProof::Direct(LawCase {
+            citations,
+            ..LawCase::default()
+        })
+    };
     if !declared_functions.is_empty() {
         ensure_conformance_licenses(context, &carrier, signature, &declared_functions);
     }
@@ -789,7 +795,7 @@ fn append_law(
             premises: premises.clone(),
             goal,
             declared: None,
-            proof: LawProof::Direct(LawCase::default()),
+            proof: proof.clone(),
             formal_names: formal_names.clone(),
             machine_name: name,
             text: String::new(),
@@ -797,6 +803,141 @@ fn append_law(
         });
     }
     Ok(())
+}
+
+impl<'syntax> Reader<'_, 'syntax> {
+    // Read the actual tail transfer before binding a nested step. Never infer
+    // a citation from a helper name or from an unexecuted declaration.
+    fn direct_body(
+        &mut self,
+        machine: &Machine,
+        state: &State,
+        bindings: &[(String, Value)],
+        id: MachineId,
+        cited: &mut Vec<(u32, Vec<Operand>)>,
+    ) -> Option<Option<Value>> {
+        let context = self.context;
+        let syntax = context.syntax;
+        let mut result = None;
+        for &handle in syntax.items.statements(state.statements) {
+            if result.is_some() {
+                return None;
+            }
+            let expression = match syntax.statements.statement(handle) {
+                StatementNode::Call(statement) => {
+                    let expression = statement.expression;
+                    if let ExpressionNode::Call(call) = syntax.expressions.expression(expression)
+                        && let Some(owner) = call_target_machine_symbol(context, expression, call)
+                        && let Some(item) = context.item_for_symbol(owner)
+                        && let Item::Machine(target) = syntax.items.item(item)
+                        && target.boundary
+                        && let Some(target_state) = entry(syntax, target)
+                        && !proof_facts(syntax, target, target_state)?.is_empty()
+                    {
+                        let operands = syntax
+                            .expressions
+                            .expression_handles(call.arguments)
+                            .iter()
+                            .map(|&argument| match self.proof_value(argument, bindings, 0)? {
+                                Value::Term(term) => Some(term),
+                                _ => None,
+                            })
+                            .collect::<Option<Vec<_>>>()?;
+                        if operands.len() != target_state.parameters.len() {
+                            return None;
+                        }
+                        if find_existing_law_statement(self.signature, owner).is_none() {
+                            append_law(
+                                context,
+                                self.signature,
+                                target,
+                                owner,
+                                id,
+                                self.carrier.symbol,
+                            )
+                            .ok()?;
+                        }
+                        for law in &self.signature.laws {
+                            if law.machine == SymbolHandle::from_parts(owner, 1) {
+                                cited.push((law.statement, operands.clone()));
+                            }
+                        }
+                    } else if statement.discards_result {
+                        self.proof_value(expression, bindings, 0)?;
+                    } else {
+                        return None;
+                    }
+                    continue;
+                }
+                StatementNode::Transition(transfer)
+                    if matches!(transfer.guard, TransitionGuardNode::Always)
+                        && transfer.patterns.is_empty() =>
+                {
+                    syntax
+                        .statements
+                        .transition_target(transfer.target)
+                        .expression()
+                }
+                StatementNode::Dispatch(handle) => {
+                    let dispatch = syntax.statements.dispatch(*handle);
+                    let [arm] = dispatch.arms.as_ref() else {
+                        return None;
+                    };
+                    if !dispatch.subjects.is_empty()
+                        || !matches!(arm.guard, TransitionGuardNode::Always)
+                    {
+                        return None;
+                    }
+                    syntax.statements.transition_target(arm.target).expression()
+                }
+                _ => return None,
+            }?;
+
+            if machine.nested_machines.is_empty() {
+                result = Some(self.proof_value(expression, bindings, 0)?);
+                continue;
+            }
+            let ExpressionNode::Call(call) = syntax.expressions.expression(expression) else {
+                return None;
+            };
+            let target =
+                context.item_for_symbol(call_target_machine_symbol(context, expression, call)?)?;
+            let Item::Machine(step) = syntax.items.item(target) else {
+                return None;
+            };
+            let step_state = entry(syntax, step)?;
+            let parameters = syntax.items.state_parameters(step_state.parameters);
+            let arguments = syntax.expressions.expression_handles(call.arguments);
+            if !machine.nested_machines.handles().eq([target])
+                || !pure_signature(step)
+                || step.boundary
+                || step.bodyless
+                || step.is_public
+                || !step.nested_machines.is_empty()
+                || !proof_facts(syntax, step, step_state)?.is_empty()
+                || recursive_result(context, step) != Some(self.carrier.symbol)
+                || parameters.len() != arguments.len()
+            {
+                return None;
+            }
+            let mut locals = Vec::with_capacity(parameters.len());
+            for (&parameter, &argument) in parameters.iter().zip(arguments) {
+                let parameter = syntax.items.state_parameter(parameter);
+                if parameter.is_mutable
+                    || data_symbol(context, parameter.type_reference) != Some(self.carrier.symbol)
+                {
+                    return None;
+                }
+                let value = self.proof_value(argument, bindings, 0)?;
+                locals.push((parameter.name.as_str(syntax).to_owned(), value));
+            }
+            result = Some(self.direct_body(step, step_state, &locals, id, cited)??);
+        }
+        if !machine.nested_machines.is_empty() && result.is_none() {
+            return None;
+        }
+        Some(result)
+    }
 }
 
 fn call_target_machine_symbol(

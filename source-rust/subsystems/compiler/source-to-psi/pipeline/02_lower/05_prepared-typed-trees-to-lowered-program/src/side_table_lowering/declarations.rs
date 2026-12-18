@@ -528,7 +528,6 @@ pub(crate) fn lower_declarations_and_signatures(
     // (or fall back to monomorphic machines if no specializations were pre-registered).
     let mut signatures: IdTable<MachineId, Signature> = IdTable::default();
 
-    let _ = skipped_proof_data;
     let is_imported_proof_machine = |context: &SideTableContext<'_>, decl: &Machine| -> bool {
         !skipped_data_symbols.is_empty()
             && has_multiple_sources
@@ -536,15 +535,19 @@ pub(crate) fn lower_declarations_and_signatures(
             && machine_references_skipped_data(context, decl, &skipped_data_symbols)
     };
 
-    // The induction reader checks nested steps in the case scope of the theorem.
-    // Standalone runtime machines have no binding for the enclosing indices.
-    let mut induction_steps = Vec::new();
-    if !context.indexed.records.is_empty() {
+    // Proof steps are checked in the enclosing law's scope, with the actual
+    // arguments of the transition. They have no independent runtime signature.
+    let mut proof_steps = Vec::new();
+    if skipped_proof_data || !context.indexed.records.is_empty() {
         for &(_, source) in &machine_sources {
             if let Some(machine) = context.machine_decl(source)
-                && super::indexed::is_theorem(context, machine)
+                && !machine.nested_machines.is_empty()
+                && ((!context.indexed.records.is_empty()
+                    && super::indexed::is_theorem(context, machine))
+                    || (skipped_proof_data
+                        && super::structural_laws::law_carrier(context, machine).is_some()))
             {
-                induction_steps.extend(machine.nested_machines.handles());
+                proof_steps.extend(machine.nested_machines.handles());
             }
         }
     }
@@ -577,7 +580,7 @@ pub(crate) fn lower_declarations_and_signatures(
                 continue;
             }
             let spec_type_args = context.prepared.specialization_type_args(spec_id);
-            if matches!(source, MachineSource::Item(handle) if induction_steps.contains(&handle)) {
+            if matches!(source, MachineSource::Item(handle) if proof_steps.contains(&handle)) {
                 continue;
             }
             if let Some(decl) = context.machine_decl(source) {
@@ -711,6 +714,9 @@ pub(crate) fn lower_declarations_and_signatures(
         }
     } else {
         for &(symbol_id, source) in &machine_sources {
+            if matches!(source, MachineSource::Item(handle) if proof_steps.contains(&handle)) {
+                continue;
+            }
             if let Some(decl) = context.machine_decl(source)
                 && (needs_static_arguments(context, decl)
                     || matches!(

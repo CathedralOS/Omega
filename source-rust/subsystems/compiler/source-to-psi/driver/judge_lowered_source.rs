@@ -495,16 +495,24 @@ fn recursive_runtime_parameter_still_requires_finite_storage() {
         "data Count { case Zero; case Next(previous: Count); }
          machine main(value: Count) -> Count { value }",
     );
-    let failure = SourcePublication::judge_prepared_side_table_with_timings(
-        source,
-        None,
-        ProofWorkPolicy::default(),
-        &mut CompileTimings::default(),
-    )
-    .expect_err("a recursive runtime parameter cannot have a finite layout");
-    assert!(failure.diagnostics.iter().any(|diagnostic| {
-        diagnostic
-            .message
-            .contains("recursive data declaration cannot be lowered to RecordType")
-    }));
+    use terminal_check_tables::{Construct, RefusalReason, RefusalSite};
+    let typed = &source.typed;
+    let refusal =
+        prepared_typed_trees_to_lowered_program::side_table_lowering::lower_with_mathematics(
+            prepared_typed_trees_to_lowered_program::SideTableLoweringInput {
+                syntax: &typed.ast,
+                dense_index: &typed.dense_index,
+                resolved: &typed.resolved,
+                typed: &typed.typed,
+                prepared: &source.prepared,
+                entry_specialization: None,
+            },
+        )
+        .err()
+        .expect("a recursive runtime parameter cannot have a finite layout");
+    assert_eq!(refusal.reason, RefusalReason::Unsupported);
+    assert!(matches!(
+        refusal.site,
+        RefusalSite::Machine(_, Construct::Machine)
+    ));
 }
