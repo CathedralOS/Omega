@@ -670,60 +670,138 @@ machine init_order_domains_loop(
     }
 }
 
-machine insert_order_domain_loop(
+machine order_domain_lt(
     problem: @SolverProblem,
-    insert_domain: u64,
-    insert_size: u64,
-    cursor_index: u64,
-    workspace: @mutable ExactSolverWorkspace
-) -> u64
-    requires cursor_index < MAX_SOLVER_DOMAINS
-    terminates by cursor_index
+    a_dom: u64,
+    b_dom: u64
+) -> bool {
+    let a_size: u64 = match a_dom < MAX_SOLVER_DOMAINS {
+        true -> popcount_u64(problem.domain_masks[a_dom]),
+        false -> 0u64
+    };
+    let b_size: u64 = match b_dom < MAX_SOLVER_DOMAINS {
+        true -> popcount_u64(problem.domain_masks[b_dom]),
+        false -> 0u64
+    };
+    a_size < b_size || (a_size == b_size && a_dom < b_dom)
+}
+
+machine order_domains_sorted(
+    problem: @SolverProblem,
+    workspace: @mutable ExactSolverWorkspace,
+    n: u64,
+    idx: u64
+) -> bool
+    requires n <= MAX_SOLVER_DOMAINS && idx >= 1u64 && idx <= n
+    terminates by n - idx
 {
-    match cursor_index == 0u64 {
-        true -> {
-            workspace.order_domains[0u64] = insert_domain;
-            0u64
-        },
-        false -> {
-            let prev_domain: u64 = workspace.order_domains[cursor_index - 1u64];
-            let prev_size: u64 = match prev_domain < MAX_SOLVER_DOMAINS {
-                true -> popcount_u64(problem.domain_masks[prev_domain]),
-                false -> 0u64
-            };
-            match prev_size > insert_size {
-                true -> {
-                    workspace.order_domains[cursor_index] = prev_domain;
-                    insert_order_domain_loop(problem, insert_domain, insert_size, cursor_index - 1u64, workspace)
-                },
-                false -> {
-                    workspace.order_domains[cursor_index] = insert_domain;
-                    cursor_index
-                }
+    transition idx < n {
+        false -> true,
+        true ->
+            match order_domain_lt(problem, workspace.order_domains[idx], workspace.order_domains[idx - 1u64]) {
+                true -> false,
+                false -> order_domains_sorted(problem, workspace, n, idx + 1u64)
             }
-        }
+    }
+}
+
+machine sift_down_order_domains(
+    problem: @SolverProblem,
+    heap_count: u64,
+    root_index: u64,
+    steps: u64,
+    workspace: @mutable ExactSolverWorkspace
+)
+    requires heap_count <= MAX_SOLVER_DOMAINS
+    terminates by steps
+{
+    transition steps > 0u64 && root_index < heap_count && root_index < 1073741824u64 {
+        true -> {
+            let left: u64 = root_index * 2u64 + 1u64;
+            match left < heap_count && left < MAX_SOLVER_DOMAINS {
+                true -> {
+                    let right: u64 = left + 1u64;
+                    let best: u64 = match right < heap_count && right < MAX_SOLVER_DOMAINS {
+                        true ->
+                            match order_domain_lt(problem, workspace.order_domains[left], workspace.order_domains[right]) {
+                                true -> right,
+                                false -> left
+                            },
+                        false -> left
+                    };
+                    match best < MAX_SOLVER_DOMAINS && order_domain_lt(problem, workspace.order_domains[root_index], workspace.order_domains[best]) {
+                        true -> {
+                            let tmp: u64 = workspace.order_domains[root_index];
+                            workspace.order_domains[root_index] = workspace.order_domains[best];
+                            workspace.order_domains[best] = tmp;
+                            sift_down_order_domains(problem, heap_count, best, steps - 1u64, workspace)
+                        },
+                        false -> {}
+                    }
+                },
+                false -> {}
+            }
+        },
+        false -> {}
+    }
+}
+
+machine build_order_domains_heap(
+    problem: @SolverProblem,
+    heap_count: u64,
+    cursor: u64,
+    workspace: @mutable ExactSolverWorkspace
+)
+    requires heap_count <= MAX_SOLVER_DOMAINS
+    terminates by cursor
+{
+    transition cursor > 0u64 {
+        true -> {
+            let next_root: u64 = cursor - 1u64;
+            sift_down_order_domains(problem, heap_count, next_root, 64u64, workspace);
+            build_order_domains_heap(problem, heap_count, next_root, workspace)
+        },
+        false -> {}
+    }
+}
+
+machine drain_order_domains_heap(
+    problem: @SolverProblem,
+    remaining: u64,
+    workspace: @mutable ExactSolverWorkspace
+)
+    requires remaining <= MAX_SOLVER_DOMAINS
+    terminates by remaining
+{
+    transition remaining > 1u64 {
+        true -> {
+            let last: u64 = remaining - 1u64;
+            let top: u64 = workspace.order_domains[0u64];
+            workspace.order_domains[0u64] = workspace.order_domains[last];
+            workspace.order_domains[last] = top;
+            sift_down_order_domains(problem, last, 0u64, 64u64, workspace);
+            drain_order_domains_heap(problem, last, workspace)
+        },
+        false -> {}
     }
 }
 
 machine sort_order_domains_loop(
     problem: @SolverProblem,
-    pos_index: u64,
+    _pos_index: u64,
     workspace: @mutable ExactSolverWorkspace
-) -> u64
-    requires pos_index <= MAX_SOLVER_DOMAINS
-    terminates by MAX_SOLVER_DOMAINS - pos_index
-{
-    match pos_index < problem.domain_count && pos_index < MAX_SOLVER_DOMAINS {
-        false -> pos_index,
+) -> u64 {
+    let n: u64 = match problem.domain_count <= MAX_SOLVER_DOMAINS {
+        true -> problem.domain_count,
+        false -> MAX_SOLVER_DOMAINS
+    };
+    match n > 1u64 && !order_domains_sorted(problem, workspace, n, 1u64) {
         true -> {
-            let dom: u64 = workspace.order_domains[pos_index];
-            let dom_size: u64 = match dom < MAX_SOLVER_DOMAINS {
-                true -> popcount_u64(problem.domain_masks[dom]),
-                false -> 0u64
-            };
-            _ = insert_order_domain_loop(problem, dom, dom_size, pos_index, workspace);
-            sort_order_domains_loop(problem, pos_index + 1u64, workspace)
-        }
+            build_order_domains_heap(problem, n, n / 2u64, workspace);
+            drain_order_domains_heap(problem, n, workspace);
+            n
+        },
+        false -> n
     }
 }
 

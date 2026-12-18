@@ -730,59 +730,115 @@ machine sort_leaves_in_place(
     id_spans: @[IdentitySpan],
     id_text_pool: @[u8]
 ) {
-    transition leaves.length <= 1u64 {
-        true -> done(),
-        _ -> outer(leaves, id_spans, id_text_pool, 1u64)
+    let n: u64 = leaves.length;
+    transition n > 1u64 && !leaves_sorted(@leaves[..], id_spans, id_text_pool, 1u64) {
+        true -> {
+            build_heap(leaves, id_spans, id_text_pool, n, n / 2u64);
+            drain_heap(leaves, id_spans, id_text_pool, n)
+        },
+        _ -> {}
     }
 
-    machine done() {
-    }
-
-    machine outer(
-        leaves: @mutable [TerminalAuthorityClosureLeaf],
+    machine leaves_sorted(
+        leaves: @[TerminalAuthorityClosureLeaf],
         id_spans: @[IdentitySpan],
         id_text_pool: @[u8],
-        i: u64
-    )
-        requires i <= leaves.length
-        terminates by leaves.length - i
+        idx: u64
+    ) -> bool
+        requires idx >= 1u64 && idx <= leaves.length
+        terminates by leaves.length - idx
     {
-        transition i < leaves.length {
-            true -> {
-                let key: TerminalAuthorityClosureLeaf = leaves[i];
-                insert(leaves, id_spans, id_text_pool, key, i);
-                outer(leaves, id_spans, id_text_pool, i + 1u64)
-            },
-            _ -> done()
+        transition idx < leaves.length {
+            false -> true,
+            true ->
+                match compare_closure_leaves(leaves[idx - 1u64], leaves[idx], id_spans, id_text_pool) <= 0i8 {
+                    false -> false,
+                    true -> leaves_sorted(leaves, id_spans, id_text_pool, idx + 1u64)
+                }
         }
     }
 
-    machine insert(
+    machine sift_down(
         leaves: @mutable [TerminalAuthorityClosureLeaf],
         id_spans: @[IdentitySpan],
         id_text_pool: @[u8],
-        key: TerminalAuthorityClosureLeaf,
-        j: u64
+        heap_count: u64,
+        root_index: u64,
+        steps: u64
     )
-        requires j < leaves.length
-        terminates by j
+        requires heap_count <= leaves.length
+        terminates by steps
     {
-        transition j > 0u64 {
+        transition steps > 0u64 && root_index < heap_count && root_index < 1073741824u64 {
             true -> {
-                let prev: TerminalAuthorityClosureLeaf = leaves[j - 1u64];
-                transition compare_closure_leaves(prev, key, id_spans, id_text_pool) > 0i8 {
+                let left: u64 = root_index * 2u64 + 1u64;
+                match left < heap_count && left < leaves.length {
                     true -> {
-                        leaves[j] = prev;
-                        insert(leaves, id_spans, id_text_pool, key, j - 1u64)
+                        let right: u64 = left + 1u64;
+                        let best: u64 = match right < heap_count && right < leaves.length {
+                            true ->
+                                match compare_closure_leaves(leaves[left], leaves[right], id_spans, id_text_pool) < 0i8 {
+                                    true -> right,
+                                    _ -> left
+                                },
+                            _ -> left
+                        };
+                        match best < leaves.length && compare_closure_leaves(leaves[root_index], leaves[best], id_spans, id_text_pool) < 0i8 {
+                            true -> {
+                                let tmp: TerminalAuthorityClosureLeaf = leaves[root_index];
+                                leaves[root_index] = leaves[best];
+                                leaves[best] = tmp;
+                                sift_down(leaves, id_spans, id_text_pool, heap_count, best, steps - 1u64)
+                            },
+                            _ -> {}
+                        }
                     },
-                    _ -> {
-                        leaves[j] = key;
-                    }
+                    _ -> {}
                 }
             },
-            _ -> {
-                leaves[0u64] = key;
-            }
+            _ -> {}
+        }
+    }
+
+    machine build_heap(
+        leaves: @mutable [TerminalAuthorityClosureLeaf],
+        id_spans: @[IdentitySpan],
+        id_text_pool: @[u8],
+        heap_count: u64,
+        cursor: u64
+    )
+        requires heap_count <= leaves.length
+        terminates by cursor
+    {
+        transition cursor > 0u64 {
+            true -> {
+                let next_root: u64 = cursor - 1u64;
+                sift_down(leaves, id_spans, id_text_pool, heap_count, next_root, 64u64);
+                build_heap(leaves, id_spans, id_text_pool, heap_count, next_root)
+            },
+            _ -> {}
+        }
+    }
+
+    machine drain_heap(
+        leaves: @mutable [TerminalAuthorityClosureLeaf],
+        id_spans: @[IdentitySpan],
+        id_text_pool: @[u8],
+        remaining: u64
+    )
+        requires remaining <= leaves.length
+        terminates by remaining
+    {
+        transition remaining > 1u64 {
+            true -> {
+                let last: u64 = remaining - 1u64;
+                let top: TerminalAuthorityClosureLeaf = leaves[0u64];
+                leaves[0u64] = leaves[last];
+                leaves[last] = top;
+                sift_down(leaves, id_spans, id_text_pool, last, 0u64, 64u64);
+                drain_heap(leaves, id_spans, id_text_pool, last)
+            },
+            _ -> {}
         }
     }
 }

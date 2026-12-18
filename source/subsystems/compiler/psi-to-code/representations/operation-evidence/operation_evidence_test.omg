@@ -637,3 +637,97 @@ public machine test_wired_all_operation_evidence_direct_modules(
     let v_big: |vr|::I128 = |oee|::op_evidence_i128_from_u64(123456789u64);
     require_true(v_big.hi == 0i64 && v_big.lo == 123456789u64);
 }
+
+public machine test_value_ranges_heapsort_32_reverse(
+    _bufs: @mutable EvidenceTestBufs
+)
+    satisfies OperationEvidenceTests::run
+    crashes? Trap
+{
+    mutable m: |vr|::MachineValueRanges;
+    |vr|::machine_ranges_init(@mutable m);
+    fill_rev_params(@mutable m, 0u64);
+    |vr|::machine_ranges_sort_params(@mutable m);
+    verify_asc_params(@m, 0u64);
+
+    mutable entries: [|vr|::MachineRangesRow; 32];
+    fill_rev_machines(@mutable entries[..], m, 0u64);
+    mutable proved: |vr|::ProvedValueRanges;
+    |vr|::proved_ranges_from_entries(@entries[..], @mutable proved);
+    require_true(proved.count == 32u64);
+    verify_asc_machines(@proved, 0u64);
+
+    machine fill_rev_params(
+        dst: @mutable |vr|::MachineValueRanges,
+        idx: u64
+    )
+        requires idx <= 32u64
+        terminates by 32u64 - idx
+    {
+        transition idx < 32u64 {
+            false -> {},
+            true -> {
+                let vid: u64 = 32u64 - idx;
+                let v: |vr|::I128 = |vr|::i128_from_u64(vid * 10u64);
+                let r: |vr|::ValueRange = |vr|::ValueRange { min: v, max: v };
+                _ = |vr|::machine_ranges_push_param(dst, vid, r);
+                fill_rev_params(dst, idx + 1u64)
+            }
+        }
+    }
+
+    machine verify_asc_params(
+        src: @|vr|::MachineValueRanges,
+        idx: u64
+    )
+        requires idx <= 32u64
+        terminates by 32u64 - idx
+        crashes? Trap
+    {
+        transition idx < 32u64 {
+            false -> {},
+            true -> {
+                let vid: u64 = idx + 1u64;
+                let got: |vr|::OptValueRange = |vr|::machine_ranges_parameter(src, vid);
+                require_true(got.some && got.value.min.lo == vid * 10u64);
+                verify_asc_params(src, idx + 1u64)
+            }
+        }
+    }
+
+    machine fill_rev_machines(
+        rows_out: @mutable [|vr|::MachineRangesRow],
+        template: |vr|::MachineValueRanges,
+        idx: u64
+    )
+        requires rows_out.length >= 32u64 && idx <= 32u64
+        terminates by 32u64 - idx
+    {
+        transition idx < 32u64 {
+            false -> {},
+            true -> {
+                rows_out[idx] = |vr|::MachineRangesRow { machine_id: 32u64 - idx, ranges: template };
+                fill_rev_machines(rows_out, template, idx + 1u64)
+            }
+        }
+    }
+
+    machine verify_asc_machines(
+        prv: @|vr|::ProvedValueRanges,
+        idx: u64
+    )
+        requires idx <= 32u64
+        terminates by 32u64 - idx
+        crashes? Trap
+    {
+        transition idx < 32u64 {
+            false -> {},
+            true -> {
+                let mid: u64 = idx + 1u64;
+                let found: u64 = |vr|::proved_ranges_find_machine_idx(prv, mid);
+                require_true(found == idx);
+                verify_asc_machines(prv, idx + 1u64)
+            }
+        }
+    }
+}

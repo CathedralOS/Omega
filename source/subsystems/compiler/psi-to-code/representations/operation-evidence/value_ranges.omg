@@ -1387,36 +1387,117 @@ public machine machine_ranges_sort_params(
     machine sort_p(
         m: @mutable MachineValueRanges,
         n: u64,
-        i: u64
+        _i: u64
     )
-        requires i <= n && n <= VR_MAX_PARAMS
-        terminates by n - i
+        requires n <= VR_MAX_PARAMS
     {
-        transition i < n {
+        match n > 1u64 {
             true -> {
-                let key: ParamRangeEntry = m.params[i];
-                ins_p(m, i, key);
-                sort_p(m, n, i + 1u64)
+                let already_sorted: bool = is_sorted_p(m, n, 1u64);
+                match already_sorted {
+                    false -> {
+                        build_heap_p(m, n, n / 2u64);
+                        drain_heap_p(m, n);
+                    },
+                    _ -> {}
+                };
             },
             _ -> {}
-        }
-    }
+        };
 
-    machine ins_p(
-        m: @mutable MachineValueRanges,
-        j: u64,
-        key: ParamRangeEntry
-    )
-        requires j < VR_MAX_PARAMS
-        terminates by j
-    {
-        transition j > 0u64 && m.params[j - 1u64].value_id > key.value_id {
-            true -> {
-                m.params[j] = m.params[j - 1u64];
-                ins_p(m, j - 1u64, key)
-            },
-            _ -> {
-                m.params[j] = key;
+        machine is_sorted_p(
+            m: @mutable MachineValueRanges,
+            n: u64,
+            idx: u64
+        ) -> bool
+            requires n <= VR_MAX_PARAMS && idx >= 1u64 && idx <= n
+            terminates by n - idx
+        {
+            transition idx < n {
+                false -> true,
+                true ->
+                    match m.params[idx - 1u64].value_id <= m.params[idx].value_id {
+                        false -> false,
+                        true -> is_sorted_p(m, n, idx + 1u64)
+                    }
+            }
+        }
+
+        machine sift_down_p(
+            m: @mutable MachineValueRanges,
+            heap_count: u64,
+            root_index: u64,
+            steps: u64
+        )
+            requires heap_count <= VR_MAX_PARAMS
+            terminates by steps
+        {
+            transition steps > 0u64 && root_index < heap_count && root_index < 1073741824u64 {
+                true -> {
+                    let left: u64 = root_index * 2u64 + 1u64;
+                    match left < heap_count && left < VR_MAX_PARAMS {
+                        true -> {
+                            let right: u64 = left + 1u64;
+                            let best: u64 = match right < heap_count && right < VR_MAX_PARAMS {
+                                true ->
+                                    match m.params[left].value_id < m.params[right].value_id {
+                                        true -> right,
+                                        _ -> left
+                                    },
+                                _ -> left
+                            };
+                            match best < VR_MAX_PARAMS && m.params[root_index].value_id < m.params[best].value_id {
+                                true -> {
+                                    let tmp: ParamRangeEntry = m.params[root_index];
+                                    m.params[root_index] = m.params[best];
+                                    m.params[best] = tmp;
+                                    sift_down_p(m, heap_count, best, steps - 1u64)
+                                },
+                                _ -> {}
+                            }
+                        },
+                        _ -> {}
+                    }
+                },
+                _ -> {}
+            }
+        }
+
+        machine build_heap_p(
+            m: @mutable MachineValueRanges,
+            heap_count: u64,
+            cursor: u64
+        )
+            requires heap_count <= VR_MAX_PARAMS
+            terminates by cursor
+        {
+            transition cursor > 0u64 {
+                true -> {
+                    let next_root: u64 = cursor - 1u64;
+                    sift_down_p(m, heap_count, next_root, 64u64);
+                    build_heap_p(m, heap_count, next_root)
+                },
+                _ -> {}
+            }
+        }
+
+        machine drain_heap_p(
+            m: @mutable MachineValueRanges,
+            remaining: u64
+        )
+            requires remaining <= VR_MAX_PARAMS
+            terminates by remaining
+        {
+            transition remaining > 1u64 {
+                true -> {
+                    let last: u64 = remaining - 1u64;
+                    let top: ParamRangeEntry = m.params[0u64];
+                    m.params[0u64] = m.params[last];
+                    m.params[last] = top;
+                    sift_down_p(m, last, 0u64, 64u64);
+                    drain_heap_p(m, last)
+                },
+                _ -> {}
             }
         }
     }
@@ -1619,36 +1700,117 @@ public machine proved_ranges_from_entries(
     machine sort_m(
         out: @mutable ProvedValueRanges,
         n: u64,
-        i: u64
+        _i: u64
     )
-        requires i <= n && n <= VR_MAX_MACHINES
-        terminates by n - i
+        requires n <= VR_MAX_MACHINES
     {
-        transition i < n {
+        match n > 1u64 {
             true -> {
-                let key: MachineRangesRow = out.rows[i];
-                ins_m(out, i, key);
-                sort_m(out, n, i + 1u64)
+                let already_sorted: bool = is_sorted_m(out, n, 1u64);
+                match already_sorted {
+                    false -> {
+                        build_heap_m(out, n, n / 2u64);
+                        drain_heap_m(out, n);
+                    },
+                    _ -> {}
+                };
             },
             _ -> {}
-        }
-    }
+        };
 
-    machine ins_m(
-        out: @mutable ProvedValueRanges,
-        j: u64,
-        key: MachineRangesRow
-    )
-        requires j < VR_MAX_MACHINES
-        terminates by j
-    {
-        transition j > 0u64 && out.rows[j - 1u64].machine_id > key.machine_id {
-            true -> {
-                out.rows[j] = out.rows[j - 1u64];
-                ins_m(out, j - 1u64, key)
-            },
-            _ -> {
-                out.rows[j] = key;
+        machine is_sorted_m(
+            out: @mutable ProvedValueRanges,
+            n: u64,
+            idx: u64
+        ) -> bool
+            requires n <= VR_MAX_MACHINES && idx >= 1u64 && idx <= n
+            terminates by n - idx
+        {
+            transition idx < n {
+                false -> true,
+                true ->
+                    match out.rows[idx - 1u64].machine_id <= out.rows[idx].machine_id {
+                        false -> false,
+                        true -> is_sorted_m(out, n, idx + 1u64)
+                    }
+            }
+        }
+
+        machine sift_down_m(
+            out: @mutable ProvedValueRanges,
+            heap_count: u64,
+            root_index: u64,
+            steps: u64
+        )
+            requires heap_count <= VR_MAX_MACHINES
+            terminates by steps
+        {
+            transition steps > 0u64 && root_index < heap_count && root_index < 1073741824u64 {
+                true -> {
+                    let left: u64 = root_index * 2u64 + 1u64;
+                    match left < heap_count && left < VR_MAX_MACHINES {
+                        true -> {
+                            let right: u64 = left + 1u64;
+                            let best: u64 = match right < heap_count && right < VR_MAX_MACHINES {
+                                true ->
+                                    match out.rows[left].machine_id < out.rows[right].machine_id {
+                                        true -> right,
+                                        _ -> left
+                                    },
+                                _ -> left
+                            };
+                            match best < VR_MAX_MACHINES && out.rows[root_index].machine_id < out.rows[best].machine_id {
+                                true -> {
+                                    let tmp: MachineRangesRow = out.rows[root_index];
+                                    out.rows[root_index] = out.rows[best];
+                                    out.rows[best] = tmp;
+                                    sift_down_m(out, heap_count, best, steps - 1u64)
+                                },
+                                _ -> {}
+                            }
+                        },
+                        _ -> {}
+                    }
+                },
+                _ -> {}
+            }
+        }
+
+        machine build_heap_m(
+            out: @mutable ProvedValueRanges,
+            heap_count: u64,
+            cursor: u64
+        )
+            requires heap_count <= VR_MAX_MACHINES
+            terminates by cursor
+        {
+            transition cursor > 0u64 {
+                true -> {
+                    let next_root: u64 = cursor - 1u64;
+                    sift_down_m(out, heap_count, next_root, 64u64);
+                    build_heap_m(out, heap_count, next_root)
+                },
+                _ -> {}
+            }
+        }
+
+        machine drain_heap_m(
+            out: @mutable ProvedValueRanges,
+            remaining: u64
+        )
+            requires remaining <= VR_MAX_MACHINES
+            terminates by remaining
+        {
+            transition remaining > 1u64 {
+                true -> {
+                    let last: u64 = remaining - 1u64;
+                    let top: MachineRangesRow = out.rows[0u64];
+                    out.rows[0u64] = out.rows[last];
+                    out.rows[last] = top;
+                    sift_down_m(out, last, 0u64, 64u64);
+                    drain_heap_m(out, last)
+                },
+                _ -> {}
             }
         }
     }
