@@ -299,49 +299,40 @@ machine copy_member_ids_loop(
     }
 }
 
-const MAX_HEAP_SLICE_LEN: u64 = 576460752303423487u64;
-
 machine sift_down_u64_loop(
     values: @mutable [u64],
     root: u64,
-    end: u64,
-    remaining: u64
+    end: u64
 )
-    requires root < end && end <= MAX_HEAP_SLICE_LEN && end <= values.length
-    terminates by remaining
+    requires root < end && end <= values.length
+    terminates by end - root
 {
-    transition (remaining == 0u64) {
-        true -> {},
-        false -> {
-            let left: u64 = root * 2u64 + 1u64;
-            transition (left < end) {
-                false -> {},
+    let tail_count: u64 = end - root;
+    transition tail_count > root + 1u64 {
+        true -> {
+            let rem_after_left: u64 = tail_count - (root + 1u64);
+            let left: u64 = end - rem_after_left;
+            let best: u64 = match rem_after_left > 1u64 {
                 true -> {
-                    let right: u64 = left + 1u64;
-                    let best_left: u64 = match values[left] > values[root] {
-                        true -> left,
-                        false -> root
-                    };
-                    let best: u64 = match right < end {
-                        true ->
-                            match values[right] > values[best_left] {
-                                true -> right,
-                                false -> best_left
-                            },
-                        false -> best_left
-                    };
-                    transition (best > root && best < end) {
-                        true -> {
-                            let tmp: u64 = values[root];
-                            values[root] = values[best];
-                            values[best] = tmp;
-                            sift_down_u64_loop(values, best, end, remaining - 1u64)
-                        },
-                        false -> {}
+                    let right: u64 = end - (rem_after_left - 1u64);
+                    match values[left] < values[right] {
+                        true -> right,
+                        false -> left
                     }
-                }
+                },
+                false -> left
+            };
+            transition best > root && end - best < end - root && values[root] < values[best] {
+                true -> {
+                    let tmp: u64 = values[root];
+                    values[root] = values[best];
+                    values[best] = tmp;
+                    sift_down_u64_loop(values, best, end)
+                },
+                false -> {}
             }
-        }
+        },
+        false -> {}
     }
 }
 
@@ -350,7 +341,7 @@ machine heapify_u64_loop(
     count: u64,
     next_root_plus_one: u64
 )
-    requires count <= MAX_HEAP_SLICE_LEN && count <= values.length
+    requires count <= values.length
     requires next_root_plus_one <= count
     terminates by next_root_plus_one
 {
@@ -358,7 +349,7 @@ machine heapify_u64_loop(
         true -> {},
         false -> {
             let root: u64 = next_root_plus_one - 1u64;
-            sift_down_u64_loop(values, root, count, 64u64);
+            sift_down_u64_loop(values, root, count);
             heapify_u64_loop(values, count, root)
         }
     }
@@ -368,7 +359,7 @@ machine extract_heap_u64_loop(
     values: @mutable [u64],
     end: u64
 )
-    requires end <= MAX_HEAP_SLICE_LEN && end <= values.length
+    requires end <= values.length
     terminates by end
 {
     transition (end <= 1u64) {
@@ -378,7 +369,7 @@ machine extract_heap_u64_loop(
             let top: u64 = values[0u64];
             values[0u64] = values[last];
             values[last] = top;
-            sift_down_u64_loop(values, 0u64, last, 64u64);
+            sift_down_u64_loop(values, 0u64, last);
             extract_heap_u64_loop(values, last)
         }
     }
@@ -388,7 +379,7 @@ machine heapsort_u64_slice(
     values: @mutable [u64],
     count: u64
 )
-    requires count <= MAX_HEAP_SLICE_LEN && count <= values.length
+    requires count <= values.length
 {
     transition (count <= 1u64) {
         true -> {},
@@ -513,7 +504,7 @@ public machine validate_member_declarations_with_scratch(
             let max_members: u64 = min_u64(decl_limits.maximum_members, source_limits.max_entries);
             let max_decl_bytes: u64 = min_u64(decl_limits.maximum_declaration_bytes, source_limits.max_bytes);
             let max_total_bytes: u64 = min_u64(decl_limits.maximum_total_declaration_bytes, source_limits.max_bytes);
-            transition (members.length > max_members || members.length > MAX_HEAP_SLICE_LEN || scratch_ids.length < members.length) {
+            transition (members.length > max_members || scratch_ids.length < members.length) {
                 true ->
                     MemberBudgetOutcome {
                         status: ERR_TOO_MANY_FILES,

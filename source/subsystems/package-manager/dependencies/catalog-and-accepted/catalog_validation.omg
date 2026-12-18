@@ -204,44 +204,37 @@ machine copy_sources_slice_loop(
 machine sift_down_sources_slice(
     items: @mutable [SourceCustodyEntry],
     root: u64,
-    end: u64,
-    remaining: u64
+    end: u64
 )
-    requires root < end && end <= 576460752303423487u64 && end <= items.length
-    terminates by remaining
+    requires root < end && end <= items.length
+    terminates by end - root
 {
-    transition remaining == 0u64 {
-        true -> {},
-        false -> {
-            let left: u64 = (root * 2u64) + 1u64;
-            transition left < end {
-                false -> {},
+    let tail_count: u64 = end - root;
+    transition tail_count > root + 1u64 {
+        true -> {
+            let rem_after_left: u64 = tail_count - (root + 1u64);
+            let left: u64 = end - rem_after_left;
+            let best: u64 = match rem_after_left > 1u64 {
                 true -> {
-                    let right: u64 = left + 1u64;
-                    let best_l: u64 = match items[root].key_id < items[left].key_id {
-                        true -> left,
-                        false -> root
-                    };
-                    let best: u64 = match right < end {
-                        true ->
-                            match items[best_l].key_id < items[right].key_id {
-                                true -> right,
-                                false -> best_l
-                            },
-                        false -> best_l
-                    };
-                    transition best > root && best < end {
-                        true -> {
-                            let tmp: SourceCustodyEntry = items[root];
-                            items[root] = items[best];
-                            items[best] = tmp;
-                            sift_down_sources_slice(items, best, end, remaining - 1u64)
-                        },
-                        false -> {}
+                    let right: u64 = end - (rem_after_left - 1u64);
+                    match items[left].key_id < items[right].key_id {
+                        true -> right,
+                        false -> left
                     }
-                }
+                },
+                false -> left
+            };
+            transition best > root && end - best < end - root && items[root].key_id < items[best].key_id {
+                true -> {
+                    let tmp: SourceCustodyEntry = items[root];
+                    items[root] = items[best];
+                    items[best] = tmp;
+                    sift_down_sources_slice(items, best, end)
+                },
+                false -> {}
             }
-        }
+        },
+        false -> {}
     }
 }
 
@@ -250,12 +243,12 @@ machine build_sources_heap_slice(
     n: u64,
     pos: u64
 )
-    requires n <= 576460752303423487u64 && n <= items.length && pos <= n
+    requires n <= items.length && pos <= n
     terminates by pos
 {
     transition pos > 0u64 {
         true -> {
-            sift_down_sources_slice(items, pos - 1u64, n, n);
+            sift_down_sources_slice(items, pos - 1u64, n);
             build_sources_heap_slice(items, n, pos - 1u64)
         },
         false -> {}
@@ -266,7 +259,7 @@ machine drain_sources_heap_slice(
     items: @mutable [SourceCustodyEntry],
     end: u64
 )
-    requires end <= 576460752303423487u64 && end <= items.length
+    requires end <= items.length
     terminates by end
 {
     transition end > 1u64 {
@@ -275,7 +268,7 @@ machine drain_sources_heap_slice(
             let tmp: SourceCustodyEntry = items[0u64];
             items[0u64] = items[last];
             items[last] = tmp;
-            sift_down_sources_slice(items, 0u64, last, last);
+            sift_down_sources_slice(items, 0u64, last);
             drain_sources_heap_slice(items, last)
         },
         false -> {}
@@ -286,7 +279,7 @@ machine heapsort_sources_slice(
     items: @mutable [SourceCustodyEntry],
     n: u64
 )
-    requires n <= 576460752303423487u64 && n <= items.length
+    requires n <= items.length
 {
     transition n > 1u64 {
         true -> {
@@ -319,7 +312,7 @@ machine check_custody_conflict_with_scratch(
             }
         },
         false -> {
-            transition source_count > sorted_sources_scratch.length || source_count > 576460752303423487u64 {
+            transition source_count > sorted_sources_scratch.length {
                 true -> CAT_ERR_CAPACITY,
                 false -> {
                     copy_sources_slice_loop(sources, sorted_sources_scratch, source_count, 0u64);

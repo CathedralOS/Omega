@@ -54,37 +54,36 @@ machine swap(
     entries[second] = saved;
 }
 
-// A heap of at most 65536 entries has at most 16 edges from root to leaf.
-const MAX_DEPTH: u64 = 16u64;
-
 machine sift_down(
     entries: @mutable [Entry],
     paths: @[u8],
     count: u64,
-    parent: u64,
-    levels: u64
+    parent: u64
 )
-    requires count <= entries.length, count <= 65536u64, parent < count
-    terminates by levels
+    requires count <= entries.length, parent < count
+    terminates by count - parent
 {
-    let left: u64 = parent * 2u64 + 1u64;
-    let right: u64 = left + 1u64;
-    transition levels > 0u64 && left < count && left < entries.length {
+    let tail_count: u64 = count - parent;
+    transition tail_count > parent + 1u64 {
         false -> {},
         true -> {
-            let larger: u64 = match right < count && right < entries.length {
-                true ->
+            let rem_after_left: u64 = tail_count - (parent + 1u64);
+            let left: u64 = count - rem_after_left;
+            let larger: u64 = match rem_after_left > 1u64 {
+                true -> {
+                    let right: u64 = count - (rem_after_left - 1u64);
                     match before(entries[left], entries[right], paths) {
                         true -> right,
                         false -> left
-                    },
+                    }
+                },
                 false -> left
             };
-            transition before(entries[parent], entries[larger], paths) {
+            transition larger > parent && count - larger < count - parent && before(entries[parent], entries[larger], paths) {
                 false -> {},
                 true -> {
                     swap(entries, parent, larger);
-                    sift_down(entries, paths, count, larger, levels - 1u64)
+                    sift_down(entries, paths, count, larger)
                 }
             }
         }
@@ -96,14 +95,14 @@ machine heapify(
     paths: @[u8],
     remaining: u64
 )
-    requires remaining <= entries.length, entries.length <= 65536u64
+    requires remaining <= entries.length
     terminates by remaining
 {
     transition remaining > 0u64 {
         false -> {},
         true -> {
             let count: u64 = entries.length;
-            sift_down(entries, paths, count, remaining - 1u64, MAX_DEPTH);
+            sift_down(entries, paths, count, remaining - 1u64);
             heapify(entries, paths, remaining - 1u64)
         }
     }
@@ -116,7 +115,7 @@ machine extract(
     paths: @[u8],
     count: u64
 ) -> bool
-    requires count <= entries.length, entries.length <= 65536u64
+    requires count <= entries.length
     terminates by count
 {
     transition count > 0u64 {
@@ -129,7 +128,7 @@ machine extract(
                         false -> true,
                         true -> {
                             swap(entries, 0u64, count - 1u64);
-                            sift_down(entries, paths, count - 1u64, 0u64, MAX_DEPTH);
+                            sift_down(entries, paths, count - 1u64, 0u64);
                             extract(entries, paths, count - 1u64)
                         }
                     }
@@ -143,12 +142,7 @@ public machine sort(
     entries: @mutable [Entry],
     paths: @[u8]
 ) -> bool {
-    transition entries.length <= 65536u64 {
-        false -> false,
-        true -> {
-            let count: u64 = entries.length;
-            heapify(entries, paths, count / 2u64);
-            extract(entries, paths, count)
-        }
-    }
+    let count: u64 = entries.length;
+    heapify(entries, paths, count / 2u64);
+    extract(entries, paths, count)
 }

@@ -95,44 +95,37 @@ machine dep_key_eq(
 machine sift_down_pkgs_slice(
     pkgs: @mutable [ResolvedPackageEntry],
     root: u64,
-    end: u64,
-    remaining: u64
+    end: u64
 )
-    requires root < end && end <= ABSOLUTE_PACKAGE_LIMIT && end <= pkgs.length
-    terminates by remaining
+    requires root < end && end <= pkgs.length
+    terminates by end - root
 {
-    transition remaining == 0u64 {
-        true -> {},
-        false -> {
-            let left: u64 = (root * 2u64) + 1u64;
-            transition left < end {
-                false -> {},
+    let tail_count: u64 = end - root;
+    transition tail_count > root + 1u64 {
+        true -> {
+            let rem_after_left: u64 = tail_count - (root + 1u64);
+            let left: u64 = end - rem_after_left;
+            let best: u64 = match rem_after_left > 1u64 {
                 true -> {
-                    let right: u64 = left + 1u64;
-                    let best_l: u64 = match pkgs[root].package_key_id < pkgs[left].package_key_id {
-                        true -> left,
-                        false -> root
-                    };
-                    let best: u64 = match right < end {
-                        true ->
-                            match pkgs[best_l].package_key_id < pkgs[right].package_key_id {
-                                true -> right,
-                                false -> best_l
-                            },
-                        false -> best_l
-                    };
-                    transition best > root && best < end {
-                        true -> {
-                            let tmp: ResolvedPackageEntry = pkgs[root];
-                            pkgs[root] = pkgs[best];
-                            pkgs[best] = tmp;
-                            sift_down_pkgs_slice(pkgs, best, end, remaining - 1u64)
-                        },
-                        false -> {}
+                    let right: u64 = end - (rem_after_left - 1u64);
+                    match pkgs[left].package_key_id < pkgs[right].package_key_id {
+                        true -> right,
+                        false -> left
                     }
-                }
+                },
+                false -> left
+            };
+            transition best > root && end - best < end - root && pkgs[root].package_key_id < pkgs[best].package_key_id {
+                true -> {
+                    let tmp: ResolvedPackageEntry = pkgs[root];
+                    pkgs[root] = pkgs[best];
+                    pkgs[best] = tmp;
+                    sift_down_pkgs_slice(pkgs, best, end)
+                },
+                false -> {}
             }
-        }
+        },
+        false -> {}
     }
 }
 
@@ -146,7 +139,7 @@ machine build_pkgs_heap_slice(
 {
     transition pos > 0u64 {
         true -> {
-            sift_down_pkgs_slice(pkgs, pos - 1u64, n, n);
+            sift_down_pkgs_slice(pkgs, pos - 1u64, n);
             build_pkgs_heap_slice(pkgs, n, pos - 1u64)
         },
         false -> {}
@@ -166,7 +159,7 @@ machine drain_pkgs_heap_slice(
             let tmp: ResolvedPackageEntry = pkgs[0u64];
             pkgs[0u64] = pkgs[last];
             pkgs[last] = tmp;
-            sift_down_pkgs_slice(pkgs, 0u64, last, last);
+            sift_down_pkgs_slice(pkgs, 0u64, last);
             drain_pkgs_heap_slice(pkgs, last)
         },
         false -> {}
@@ -176,44 +169,37 @@ machine drain_pkgs_heap_slice(
 machine sift_down_deps_slice(
     deps: @mutable [ResolvedDepRequestEntry],
     root: u64,
-    end: u64,
-    remaining: u64
+    end: u64
 )
-    requires root < end && end <= ABSOLUTE_DEP_REQUEST_LIMIT && end <= deps.length
-    terminates by remaining
+    requires root < end && end <= deps.length
+    terminates by end - root
 {
-    transition remaining == 0u64 {
-        true -> {},
-        false -> {
-            let left: u64 = (root * 2u64) + 1u64;
-            transition left < end {
-                false -> {},
+    let tail_count: u64 = end - root;
+    transition tail_count > root + 1u64 {
+        true -> {
+            let rem_after_left: u64 = tail_count - (root + 1u64);
+            let left: u64 = end - rem_after_left;
+            let best: u64 = match rem_after_left > 1u64 {
                 true -> {
-                    let right: u64 = left + 1u64;
-                    let best_l: u64 = match dep_key_lt(deps[root], deps[left]) {
-                        true -> left,
-                        false -> root
-                    };
-                    let best: u64 = match right < end {
-                        true ->
-                            match dep_key_lt(deps[best_l], deps[right]) {
-                                true -> right,
-                                false -> best_l
-                            },
-                        false -> best_l
-                    };
-                    transition best > root && best < end {
-                        true -> {
-                            let tmp: ResolvedDepRequestEntry = deps[root];
-                            deps[root] = deps[best];
-                            deps[best] = tmp;
-                            sift_down_deps_slice(deps, best, end, remaining - 1u64)
-                        },
-                        false -> {}
+                    let right: u64 = end - (rem_after_left - 1u64);
+                    match dep_key_lt(deps[left], deps[right]) {
+                        true -> right,
+                        false -> left
                     }
-                }
+                },
+                false -> left
+            };
+            transition best > root && end - best < end - root && dep_key_lt(deps[root], deps[best]) {
+                true -> {
+                    let tmp: ResolvedDepRequestEntry = deps[root];
+                    deps[root] = deps[best];
+                    deps[best] = tmp;
+                    sift_down_deps_slice(deps, best, end)
+                },
+                false -> {}
             }
-        }
+        },
+        false -> {}
     }
 }
 
@@ -227,7 +213,7 @@ machine build_deps_heap_slice(
 {
     transition pos > 0u64 {
         true -> {
-            sift_down_deps_slice(deps, pos - 1u64, n, n);
+            sift_down_deps_slice(deps, pos - 1u64, n);
             build_deps_heap_slice(deps, n, pos - 1u64)
         },
         false -> {}
@@ -247,7 +233,7 @@ machine drain_deps_heap_slice(
             let tmp: ResolvedDepRequestEntry = deps[0u64];
             deps[0u64] = deps[last];
             deps[last] = tmp;
-            sift_down_deps_slice(deps, 0u64, last, last);
+            sift_down_deps_slice(deps, 0u64, last);
             drain_deps_heap_slice(deps, last)
         },
         false -> {}
