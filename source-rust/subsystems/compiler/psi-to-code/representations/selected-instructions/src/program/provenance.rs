@@ -37,6 +37,7 @@ impl SelectedInstructionProvenanceData {
 struct ProvenanceStorage {
     data: SelectedInstructionProvenanceData,
     inlined_machine: Option<MachineId>,
+    inlined_call_chain: Vec<crate::InlinedCalleeRecord>,
     inlined_obligations: Vec<(MachineId, ObligationId)>,
 }
 
@@ -44,6 +45,7 @@ impl ProvenanceStorage {
     fn is_empty(&self) -> bool {
         self.data.is_empty()
             && self.inlined_machine.is_none()
+            && self.inlined_call_chain.is_empty()
             && self.inlined_obligations.is_empty()
     }
 }
@@ -57,6 +59,7 @@ static EMPTY_PROVENANCE: ProvenanceStorage = ProvenanceStorage {
         work: Vec::new(),
     },
     inlined_machine: None,
+    inlined_call_chain: Vec::new(),
     inlined_obligations: Vec::new(),
 };
 
@@ -78,6 +81,7 @@ impl SelectedInstructionProvenance {
                 inner: Some(Arc::new(ProvenanceStorage {
                     data,
                     inlined_machine: None,
+                    inlined_call_chain: Vec::new(),
                     inlined_obligations: Vec::new(),
                 })),
             }
@@ -121,6 +125,27 @@ impl SelectedInstructionProvenance {
 
     pub fn set_inlined_machine(&mut self, machine: MachineId) {
         self.storage_mut().inlined_machine = Some(machine);
+    }
+
+    #[inline]
+    pub fn inlined_call_chain(&self) -> &[crate::InlinedCalleeRecord] {
+        &self.as_storage().inlined_call_chain
+    }
+
+    pub fn set_inlined_call_chain(&mut self, chain: Vec<crate::InlinedCalleeRecord>) {
+        if chain.is_empty() {
+            if let Some(inner) = self.inner.as_mut()
+                && !inner.inlined_call_chain.is_empty()
+            {
+                let storage = Arc::make_mut(inner);
+                storage.inlined_call_chain.clear();
+                if storage.is_empty() {
+                    self.inner = None;
+                }
+            }
+            return;
+        }
+        self.storage_mut().inlined_call_chain = chain;
     }
 
     #[inline]
@@ -243,7 +268,10 @@ impl Eq for SelectedInstructionProvenance {}
 impl std::fmt::Debug for SelectedInstructionProvenance {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let storage = self.as_storage();
-        if storage.inlined_machine.is_none() && storage.inlined_obligations.is_empty() {
+        if storage.inlined_machine.is_none()
+            && storage.inlined_call_chain.is_empty()
+            && storage.inlined_obligations.is_empty()
+        {
             std::fmt::Debug::fmt(&storage.data, f)
         } else {
             std::fmt::Debug::fmt(storage, f)

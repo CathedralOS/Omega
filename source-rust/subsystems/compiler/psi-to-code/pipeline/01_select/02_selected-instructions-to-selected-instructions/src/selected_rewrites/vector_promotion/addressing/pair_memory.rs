@@ -1008,6 +1008,7 @@ pub(super) fn pair_aarch64_loads_and_stores(
                 if c1.kind.is_load() {
                     // Place Load*Pair at i1 and delete i2.
                     let surviving_id = block.instructions[i1].id;
+                    let surviving_vreg = block.instructions[i1].operands[1].virtual_register;
                     let deleted_id = block.instructions[i2].id;
                     let deleted_prov = std::mem::take(&mut block.instructions[i2].provenance);
                     let deleted_vreg = block.instructions[i2].operands[1].virtual_register;
@@ -1022,6 +1023,9 @@ pub(super) fn pair_aarch64_loads_and_stores(
                     block.instructions[i1].clobbers = pair_row.clobbers.clone();
                     removed[i2] = true;
 
+                    if !first_is_low {
+                        origin_remaps.insert(surviving_id.0, (surviving_id, surviving_vreg, 2));
+                    }
                     origin_remaps
                         .insert(deleted_id.0, (surviving_id, deleted_vreg, deleted_new_op));
                     has_origin_remaps = true;

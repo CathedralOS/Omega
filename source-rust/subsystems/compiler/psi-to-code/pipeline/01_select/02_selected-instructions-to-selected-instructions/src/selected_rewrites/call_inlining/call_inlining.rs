@@ -2089,7 +2089,7 @@ fn apply_inline(
     };
 
     // 3. Split caller_block at call_inst_pos (or replace its TailCall terminator).
-    let (call_inst_id, continuation) = match site {
+    let (call_inst_id, outer_call_chain, continuation) = match site {
         CallSitePosition::Body(call_inst_pos) => {
             let orig_caller_block = &mut caller.blocks[caller_block_idx];
             let mut tail_instructions = orig_caller_block.instructions.split_off(call_inst_pos);
@@ -2120,17 +2120,21 @@ fn apply_inline(
                 },
             );
             let call_inst = tail_instructions.remove(0);
+            let outer_chain = call_inst.provenance.inlined_call_chain().to_vec();
             (
                 call_inst.id,
+                outer_chain,
                 Some((call_inst_pos, tail_instructions, orig_terminator)),
             )
         }
         CallSitePosition::TailCall => {
-            let call_inst_id =
-                terminator_instruction(&caller.blocks[caller_block_idx].terminator).id;
-            (call_inst_id, None)
+            let call_inst = terminator_instruction(&caller.blocks[caller_block_idx].terminator);
+            let call_inst_id = call_inst.id;
+            let outer_chain = call_inst.provenance.inlined_call_chain().to_vec();
+            (call_inst_id, outer_chain, None)
         }
     };
+    let legalized_record = plan.legalized_record;
 
     let op_provenance = || {
         SelectedInstructionProvenance::from_data(
@@ -2159,7 +2163,13 @@ fn apply_inline(
         let dst = plan.reg_map[&arg.callee_param];
         let scalar_type = caller.virtual_registers[dst.0 as usize].scalar_type;
         let class = caller.virtual_registers[dst.0 as usize].class;
-        let prov = work_provenance.take().unwrap_or_else(op_provenance);
+        let mut prov = work_provenance.take().unwrap_or_else(op_provenance);
+        attach_inlined_provenance(
+            &mut prov,
+            &SelectedInstructionProvenance::default(),
+            &outer_call_chain,
+            legalized_record,
+        );
         let def_id = emit_value_copy(
             env,
             arg.caller_arg,
@@ -2235,7 +2245,8 @@ fn apply_inline(
                 inst,
                 new_id,
                 prov,
-                callee.machine,
+                &outer_call_chain,
+                legalized_record,
                 &plan.reg_map,
                 &plan.slot_map,
                 &plan.outgoing_slots,
@@ -2255,7 +2266,8 @@ fn apply_inline(
                         instruction,
                         new_term_id,
                         tail_exit_provenance(psi_return_edge),
-                        callee.machine,
+                        &outer_call_chain,
+                        legalized_record,
                         &plan.reg_map,
                         &plan.slot_map,
                         &plan.outgoing_slots,
@@ -2274,7 +2286,8 @@ fn apply_inline(
                         instruction,
                         new_term_id,
                         tail_exit_provenance(psi_return_edge),
-                        callee.machine,
+                        &outer_call_chain,
+                        legalized_record,
                         &plan.reg_map,
                         &plan.slot_map,
                         &plan.outgoing_slots,
@@ -2309,7 +2322,12 @@ fn apply_inline(
                     operands.push(def_op);
                 }
                 let mut call_prov = work_provenance.take().unwrap_or_else(op_provenance);
-                attach_inlined_provenance(&mut call_prov, &instruction.provenance, callee.machine);
+                attach_inlined_provenance(
+                    &mut call_prov,
+                    &instruction.provenance,
+                    &outer_call_chain,
+                    legalized_record,
+                );
                 instructions.push(SelectedInstruction {
                     id: new_call_id,
                     kind: spec.kind,
@@ -2386,7 +2404,8 @@ fn apply_inline(
                 attach_inlined_provenance(
                     &mut ret_jump_prov,
                     &instruction.provenance,
-                    callee.machine,
+                    &outer_call_chain,
+                    legalized_record,
                 );
                 let ret_jump_inst = instruction_from_row(
                     ret_jump_id,
@@ -2434,7 +2453,8 @@ fn apply_inline(
                         t_inst,
                         new_term_id,
                         op_provenance(),
-                        callee.machine,
+                        &outer_call_chain,
+                        legalized_record,
                         &plan.reg_map,
                         &plan.slot_map,
                         &plan.outgoing_slots,
@@ -2857,12 +2877,20 @@ fn remap_origin_instruction(origin: &mut VirtualRegisterOrigin, new_inst: Select
 fn attach_inlined_provenance(
     target: &mut SelectedInstructionProvenance,
     callee_provenance: &SelectedInstructionProvenance,
-    callee_machine: MachineId,
+    outer_call_chain: &[InlinedCalleeRecord],
+    legalized_record: InlinedCalleeRecord,
 ) {
+    let callee_machine = legalized_record.callee;
     let origin_machine = callee_provenance
         .inlined_machine()
         .unwrap_or(callee_machine);
     target.set_inlined_machine(origin_machine);
+    let inner_chain = callee_provenance.inlined_call_chain();
+    let mut call_chain = Vec::with_capacity(outer_call_chain.len() + 1 + inner_chain.len());
+    call_chain.extend_from_slice(outer_call_chain);
+    call_chain.push(legalized_record);
+    call_chain.extend_from_slice(inner_chain);
+    target.set_inlined_call_chain(call_chain);
     for &obligation in &callee_provenance.obligations {
         target.push_inlined_obligation(callee_machine, obligation);
     }
@@ -2873,17 +2901,24 @@ fn remap_callee_instruction(
     inst: &SelectedInstruction,
     new_id: SelectedInstructionId,
     provenance: SelectedInstructionProvenance,
-    callee_machine: MachineId,
+    outer_call_chain: &[InlinedCalleeRecord],
+    legalized_record: InlinedCalleeRecord,
     reg_map: &FlatIdMap<VirtualRegisterId, VirtualRegisterId>,
     slot_map: &FlatIdMap<LocalStorageSlotId, LocalStorageSlotId>,
     outgoing_slots: &[SelectedOutgoingArgumentSlot],
     outgoing_map: &FlatIdMap<OutgoingArgumentSlotId, LocalStorageSlotId>,
     callee_outgoing_map: &FlatIdMap<OutgoingArgumentSlotId, OutgoingArgumentSlotId>,
 ) -> SelectedInstruction {
+    let callee_machine = legalized_record.callee;
     let mut cloned = inst.clone();
     cloned.id = new_id;
     cloned.provenance = provenance;
-    attach_inlined_provenance(&mut cloned.provenance, &inst.provenance, callee_machine);
+    attach_inlined_provenance(
+        &mut cloned.provenance,
+        &inst.provenance,
+        outer_call_chain,
+        legalized_record,
+    );
     for op in &mut cloned.operands {
         op.virtual_register = reg_map[&op.virtual_register];
     }

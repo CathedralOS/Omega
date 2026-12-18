@@ -5878,6 +5878,19 @@ fn inline_and_simplify_records_inlined_callee_and_preserves_callee_provenance() 
         functions[0]
             .instructions_and_terminators()
             .any(|instruction| {
+                instruction.provenance.inlined_call_chain()
+                    == [selected_instructions::InlinedCalleeRecord {
+                        callee: callee_machine,
+                        caller: caller_machine,
+                        call_operation,
+                    }]
+            }),
+        "expected cloned callee instructions to retain inlined_call_chain provenance"
+    );
+    assert!(
+        functions[0]
+            .instructions_and_terminators()
+            .any(|instruction| {
                 instruction
                     .provenance
                     .inlined_obligations()

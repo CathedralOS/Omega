@@ -10,6 +10,7 @@
 //! tree maps.
 
 mod entry_lengths;
+mod inlined_operands;
 mod lengths;
 mod widening;
 
@@ -526,8 +527,14 @@ pub(super) fn audit_snapshot(
     );
     let backed_non_exact_facts = collect_backed_non_exact_facts(legalized_plan, &lowered_machines);
     let integer_constants = collect_integer_constants(legalized_plan, &lowered_machines);
-    let all_downstream_tokens =
-        collect_selected_exact_tokens(selected_plan, &definitions, &integer_constants, &mut report);
+    let all_downstream_tokens = collect_selected_exact_tokens(
+        terminal_module,
+        legalized_plan,
+        selected_plan,
+        &definitions,
+        &integer_constants,
+        &mut report,
+    );
 
     let token_report = reconcile_selected_tokens_with_provenance(
         &upstream_tokens,
@@ -3148,6 +3155,8 @@ fn is_accounted_inlined_callee(
 }
 
 fn collect_selected_exact_tokens(
+    terminal_module: &TerminalModule,
+    legalized_plan: &LegalizedOperationPlan,
     selected_plan: &SelectedInstructionPlan,
     definitions: &OperandDefinitions,
     constants: &[(MachineId, ValueId, i128)],
@@ -3192,7 +3201,21 @@ fn collect_selected_exact_tokens(
                     let mut read_values = [None, None];
                     let mut literals = [None, None];
                     for (slot, id) in instruction.vreg_uses().take(2).enumerate() {
-                        read_values[slot] = source_values.get(id.0 as usize).copied().flatten();
+                        read_values[slot] = if owner_machine != function.machine {
+                            inlined_operands::resolve_inlined_operand(
+                                terminal_module,
+                                legalized_plan,
+                                selected_plan,
+                                function,
+                                instruction,
+                                owner_machine,
+                                id,
+                                &source_values,
+                                definitions,
+                            )
+                        } else {
+                            source_values.get(id.0 as usize).copied().flatten()
+                        };
                         if read_values[slot].is_none()
                             && let Some((producer, scalar)) =
                                 temporary_producer(function, block, position, id)
@@ -6221,8 +6244,14 @@ mod tests {
         ));
 
         let definitions = OperandDefinitions::default();
-        let selected_tokens =
-            collect_selected_exact_tokens(&valid_plan, &definitions, &[], &mut valid_report);
+        let selected_tokens = collect_selected_exact_tokens(
+            &TerminalModule::declarations(),
+            &legalized_plan,
+            &valid_plan,
+            &definitions,
+            &[],
+            &mut valid_report,
+        );
         assert_eq!(selected_tokens.len(), 1);
         assert_eq!(selected_tokens[0].record.machine, leaf_machine);
         assert_eq!(selected_tokens[0].record.obligation, leaf_obligation);
