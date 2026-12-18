@@ -65,8 +65,8 @@ mod tests;
 
 pub use dyld_linking::imports::validate_macho_import_binding_pairing;
 use dyld_linking::imports::{
-    install_import_thunks, macho_bind_info_for_segment, patch_import_thunks,
-    validate_import_thunk_footprints,
+    bind_info_size, install_import_thunks, patch_import_thunks, validate_import_thunk_footprints,
+    write_macho_bind_info_for_segment,
 };
 use dyld_linking::load_commands::{
     write_macho_code_signature_command, write_macho_dyld_info_command, write_macho_dylib_header,
@@ -182,12 +182,19 @@ fn emit_macho_container_contents(
     let import_thunks = imports.thunks;
     let dylibs = imports.dylibs;
     let data_segment = file_layout::plan::macho_data_segment_index(&image, identity.is_some());
-    let bind_info = macho_bind_info_for_segment(&import_thunks, data_segment.unwrap_or(0))?;
-    let rebase_info = macho_rebase_info_for_segment(&image, data_segment.unwrap_or(0))?;
+    let segment = data_segment.unwrap_or(0);
+    let rebase_info = macho_rebase_info_for_segment(&image, segment)?;
+    let mut dyld_bytes =
+        Vec::with_capacity(rebase_info.encoded_capacity() + bind_info_size(&import_thunks));
+    rebase_info.write_to(&mut dyld_bytes);
+    let bind_start = dyld_bytes.len();
+    write_macho_bind_info_for_segment(&mut dyld_bytes, &import_thunks, segment)?;
+    // File alignment belongs to the layout plan, outside both opcode streams.
+    let (rebase_bytes, bind_info) = dyld_bytes.split_at(bind_start);
     let mut plan = file_layout::plan::plan_macho_container(
         &image,
         import_thunks.len(),
-        rebase_info.bytes.len(),
+        rebase_bytes.len(),
         bind_info.len(),
         &dylibs,
         code_signature_identifier,
@@ -211,7 +218,7 @@ fn emit_macho_container_contents(
         plan = file_layout::plan::plan_macho_container(
             &image,
             import_thunks.len(),
-            rebase_info.bytes.len(),
+            rebase_bytes.len(),
             bind_info.len(),
             &dylibs,
             code_signature_identifier,
@@ -289,7 +296,7 @@ fn emit_macho_container_contents(
         write_macho_dyld_info_command(
             &mut bytes,
             plan.rebase_offset,
-            rebase_info.bytes.len(),
+            rebase_bytes.len(),
             plan.bind_offset,
             bind_info.len(),
         );
@@ -326,9 +333,9 @@ fn emit_macho_container_contents(
         bytes.extend(&image.memory.data);
     }
     bytes.resize(plan.rebase_offset, 0);
-    bytes.extend(&rebase_info.bytes);
+    bytes.extend_from_slice(rebase_bytes);
     bytes.resize(plan.bind_offset, 0);
-    bytes.extend(bind_info);
+    bytes.extend_from_slice(bind_info);
     bytes.resize(plan.export_offset, 0);
     bytes.extend(&export_bytes);
     if nsyms > 0 {

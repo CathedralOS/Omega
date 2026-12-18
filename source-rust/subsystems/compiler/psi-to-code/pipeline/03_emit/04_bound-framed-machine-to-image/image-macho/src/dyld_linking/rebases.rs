@@ -14,7 +14,7 @@ const REBASE_OPCODE_DO_REBASE_IMM_TIMES: u8 = 0x50;
 const POINTER_WIDTH: usize = 8;
 
 pub(crate) struct MachoRebaseInfo {
-    pub(crate) bytes: Vec<u8>,
+    data_segment: u8,
     sites: Vec<MachoRebaseSite>,
 }
 
@@ -85,7 +85,7 @@ pub(crate) fn macho_rebase_info_for_segment(
 
     if image.relocation_table.relocations.is_empty() {
         return Ok(MachoRebaseInfo {
-            bytes: Vec::new(),
+            data_segment,
             sites: Vec::new(),
         });
     }
@@ -158,7 +158,7 @@ pub(crate) fn macho_rebase_info_for_segment(
     }
     if sites.is_empty() {
         return Ok(MachoRebaseInfo {
-            bytes: Vec::new(),
+            data_segment,
             sites,
         });
     }
@@ -193,15 +193,32 @@ pub(crate) fn macho_rebase_info_for_segment(
         }
     }
 
-    let mut bytes = Vec::with_capacity(2 + sites.len() * 4);
-    bytes.push(REBASE_OPCODE_SET_TYPE_IMM | REBASE_TYPE_POINTER);
-    for site in &sites {
-        bytes.push(REBASE_OPCODE_SET_SEGMENT_AND_OFFSET_ULEB | data_segment);
-        write_uleb128(&mut bytes, site.offset as u64);
-        bytes.push(REBASE_OPCODE_DO_REBASE_IMM_TIMES | 1);
+    Ok(MachoRebaseInfo {
+        data_segment,
+        sites,
+    })
+}
+
+impl MachoRebaseInfo {
+    pub(crate) fn encoded_capacity(&self) -> usize {
+        // Sorted sites make the last offset the widest ULEB in the stream.
+        self.sites.last().map_or(0, |last| {
+            2 + self.sites.len() * (2 + super::uleb128_len(last.offset as u64))
+        })
     }
-    bytes.push(REBASE_OPCODE_DONE);
-    Ok(MachoRebaseInfo { bytes, sites })
+
+    pub(crate) fn write_to(&self, bytes: &mut Vec<u8>) {
+        if self.sites.is_empty() {
+            return;
+        }
+        bytes.push(REBASE_OPCODE_SET_TYPE_IMM | REBASE_TYPE_POINTER);
+        for site in &self.sites {
+            bytes.push(REBASE_OPCODE_SET_SEGMENT_AND_OFFSET_ULEB | self.data_segment);
+            write_uleb128(bytes, site.offset as u64);
+            bytes.push(REBASE_OPCODE_DO_REBASE_IMM_TIMES | 1);
+        }
+        bytes.push(REBASE_OPCODE_DONE);
+    }
 }
 
 #[cfg(test)]

@@ -55,10 +55,12 @@ fn data_absolute_relocations_become_exact_dyld_pointer_sites() {
         data_pointer_relocation(&mut image, offset, 0, function);
     }
 
+    let mut bytes = Vec::new();
+    macho_rebase_info_for_segment(&image, EXECUTABLE_DATA_SEGMENT)
+        .expect("valid rebase sites")
+        .write_to(&mut bytes);
     assert_eq!(
-        macho_rebase_info_for_segment(&image, EXECUTABLE_DATA_SEGMENT)
-            .expect("valid rebase sites")
-            .bytes,
+        bytes,
         vec![0x11, 0x22, 0x08, 0x51, 0x22, 0x90, 0x01, 0x51, 0x00]
     );
 }

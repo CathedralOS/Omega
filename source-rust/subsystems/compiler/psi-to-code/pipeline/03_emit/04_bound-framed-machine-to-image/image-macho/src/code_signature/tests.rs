@@ -150,3 +150,26 @@ fn code_signature_identifier_rejects_malformed_headers_commands_and_superblob() 
         .copy_from_slice(&short_cd_len.to_be_bytes());
     assert_eq!(code_signature_identifier(&truncated_cd), None);
 }
+
+#[test]
+fn signed_page_slots_match_live_sha256_across_padding_and_partial_pages() {
+    for isa in [MachoIsa::X86_64, MachoIsa::Aarch64] {
+        let page_size = isa.page_size() as usize;
+        let mut code = vec![0; 4 * page_size + 123];
+        code[0] = 1;
+        code[4 * page_size - 1] = 1;
+        let blob =
+            macho_ad_hoc_code_signature_for_container(&code, page_size, "omega-padding", isa, true);
+
+        // Read the emitted CodeDirectory instead of assuming the writer's layout.
+        let word = |offset: usize| {
+            u32::from_be_bytes(blob[offset..offset + 4].try_into().unwrap()) as usize
+        };
+        let directory = word(16);
+        let hashes = directory + word(directory + 16);
+        let end = directory + word(directory + 4);
+        let expected: Vec<u8> = code.chunks(page_size).flat_map(Sha256::digest).collect();
+        assert_eq!(word(directory + 28), 5);
+        assert_eq!(&blob[hashes..end], expected);
+    }
+}

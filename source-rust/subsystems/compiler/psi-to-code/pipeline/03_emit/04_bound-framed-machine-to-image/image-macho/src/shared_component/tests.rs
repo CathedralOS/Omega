@@ -187,7 +187,10 @@ fn rejected_exports_return_the_complete_original_image_and_roster() {
 #[test]
 fn dyld_segment_immediates_refuse_out_of_range_indices() {
     let (image, _) = image(target::NativeTarget::macos_arm64());
-    assert!(crate::dyld_linking::imports::macho_bind_info_for_segment(&[], 16).is_err());
+    assert!(
+        crate::dyld_linking::imports::write_macho_bind_info_for_segment(&mut Vec::new(), &[], 16)
+            .is_err()
+    );
     assert!(crate::dyld_linking::rebases::macho_rebase_info_for_segment(&image, 16).is_err());
 }
 

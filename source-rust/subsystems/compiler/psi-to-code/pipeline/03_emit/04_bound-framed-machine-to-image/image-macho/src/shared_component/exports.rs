@@ -1,4 +1,4 @@
-use crate::dyld_linking::write_uleb128;
+use crate::dyld_linking::{uleb128_len, write_uleb128};
 use diagnostics::Diagnostic;
 
 const NO_EDGE: u32 = u32::MAX;
@@ -42,10 +42,6 @@ struct ValidateFrame {
 fn invalid(reason: &str) -> Diagnostic {
     Diagnostic::error(format!("Mach-O component export trie: {reason}"))
         .with_refusal_kind(diagnostics::NativeRefusalKind::MachoImageEmissionFailed)
-}
-
-fn uleb128_len(value: u64) -> usize {
-    ((64 - value.leading_zeros()).max(1) as usize).div_ceil(7)
 }
 
 pub(super) fn encode(exports: &[(&[u8], u64)]) -> Result<Vec<u8>, Diagnostic> {
