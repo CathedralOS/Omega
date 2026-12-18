@@ -7,6 +7,17 @@ public machine targets_layout_recipe_integer(
     |bv|::recipe_integer(byte_size)
 }
 
+public machine targets_layout_append_boundary_value_shape_slice(
+    shapes: @mutable [|bv|::BoundaryValueShape],
+    shape_len: u64,
+    shape: |bv|::BoundaryValueShape
+) -> |bv|::AppendShapeResult
+    requires shape_len <= shapes.length
+    ensures result.next_len <= shapes.length
+{
+    |bv|::append_boundary_value_shape_slice(shapes, shape_len, shape)
+}
+
 public machine targets_layout_value_type_slice(
     header: @mutable |bv|::BoundaryValueLayoutHeader,
     shapes: @mutable [|bv|::BoundaryValueShape],
@@ -21,6 +32,18 @@ public machine targets_layout_value_type_slice(
     requires initial_depth <= 32u8
 {
     |bv|::layout_value_type_slice(header, shapes, fields, opaque_occurrences, field_scratch, recipes, recipe_fields, recipe_index, initial_depth)
+}
+
+public machine targets_layout_matches_value_slice(
+    expected_shapes: @[|bv|::BoundaryValueShape],
+    expected_fields: @[|bv|::BoundaryValueField],
+    expected_root: u16,
+    actual_shapes: @[|bv|::BoundaryValueShape],
+    actual_fields: @[|bv|::BoundaryValueField],
+    actual_root: u16,
+    work: @mutable [|bv|::MatchPair]
+) -> bool {
+    |bv|::matches_value_slice(expected_shapes, expected_fields, expected_root, actual_shapes, actual_fields, actual_root, work)
 }
 
 public machine targets_layout_matches_value_with_opaques_slice(
