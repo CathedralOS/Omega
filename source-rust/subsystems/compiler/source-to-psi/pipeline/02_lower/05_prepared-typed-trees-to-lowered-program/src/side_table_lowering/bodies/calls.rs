@@ -676,6 +676,11 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     }
                 }
                 let known_actual = match &unwrapped.kind {
+                    ExpressionKind::Field { base, field }
+                        if matches!(unwrapped.result, Some(ValueType::Scalar(..))) =>
+                    {
+                        self.context.scalar_field_domain(base.result, *field)
+                    }
                     ExpressionKind::Call {
                         callee: CallTarget::Selected { contract, .. },
                         ..
@@ -878,7 +883,14 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 arguments.push(lowered_val);
             }
         }
-        if matches!(callee, CallTarget::Boundary { .. }) {
+        if let CallTarget::Boundary { boundary, .. } = callee {
+            if let Some(Some((formals, clauses))) =
+                self.context.boundary_requires.get(boundary.get() as usize)
+            {
+                self.names
+                    .callee_requires
+                    .push((call_span, formals.clone(), clauses.clone()));
+            }
             let name = if call.callee.is_valid() {
                 self.context
                     .syntax

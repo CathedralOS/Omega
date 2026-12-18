@@ -1021,6 +1021,36 @@ impl<'a> SideTableContext<'a> {
         .filter(|domain| self.policy_for_symbol(domain.raw()).is_none())
     }
 
+    /// Predicate domains can expand into proof clauses. Recover the declared
+    /// qualification from the exact record and its live field ordinal.
+    pub(in super::super) fn scalar_field_domain(
+        &self,
+        base: Option<ValueType>,
+        field: usize,
+    ) -> Option<Option<SymbolId>> {
+        let ValueType::Record(record, ..) = base? else {
+            return None;
+        };
+        let owner = self.record_metadata_for(record)?.owner?;
+        let Item::Data(data) = self.syntax.items.item(self.item_for_symbol(owner.raw())?) else {
+            return None;
+        };
+        let reference = self
+            .syntax
+            .items
+            .data_members(data.members)
+            .iter()
+            .filter_map(|member| {
+                let syntax_trees::item::DataMember::Field(member) = member else {
+                    return None;
+                };
+                (member.relevance != language_core::BindingRelevance::Erased)
+                    .then_some(member.type_reference)
+            })
+            .nth(field)?;
+        Some(self.semantic_domain_for_type_reference(reference))
+    }
+
     pub(crate) fn semantic_domain_for_type_reference(
         &self,
         mut type_reference: TypeReferenceHandle,

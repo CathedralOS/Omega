@@ -2698,13 +2698,17 @@ fn resolve_expression(
                         let span = member_idents
                             .last()
                             .map_or(SourceSpan::default(), |ident| ident.source_span());
-                        SideTableSymbolIndex::record_refusal(
-                            sink.side_table,
-                            ResolveRefusalKind::UndeclaredIdentifier,
+                        let type_lookup = symbols
+                            .record(parent)
+                            .is_some_and(|record| record.kind == SideTableSymbolKind::Data)
+                            .then_some(TypeLookup::DataMember(handle));
+                        sink.side_table.record_refusal(ResolveRefusal {
+                            kind: ResolveRefusalKind::UndeclaredIdentifier,
                             span,
-                            None,
-                            Some(parent),
-                        );
+                            existing_symbol: None,
+                            related_symbol: Some(parent),
+                            type_lookup,
+                        });
                         None
                     }
                     QualifiedNameLookup::NotFound => {

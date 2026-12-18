@@ -395,7 +395,7 @@ impl SideTableTyper<'_> {
                     return if matches!(destination, Destination::Argument) {
                         "the caller lends only immutable access to this argument and its parameter writes through it (TypeMismatch)".into()
                     } else {
-                        "this expression lends only immutable access where a mutable reference is required (TypeMismatch)".into()
+                        "this value grants only shared access where a mutable reference is required (TypeMismatch)".into()
                     };
                 }
             }

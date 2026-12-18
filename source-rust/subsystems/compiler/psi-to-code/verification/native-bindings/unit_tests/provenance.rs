@@ -606,6 +606,22 @@ fn view_extent_table_provenance_admits_granted_suppliers_and_rejects_unrelated_e
     function_field::check_table_issuers(&base, &op_boundary, &evaluated, &empty_retained, profile)
         .unwrap();
 
+    // A proven supplier cannot authorize another application.
+    let mut wrong_application = op_boundary.clone();
+    wrong_application.identity = project_machine_name;
+    let error = function_field::check_table_issuers(
+        &base,
+        &wrong_application,
+        &evaluated,
+        &empty_retained,
+        profile,
+    )
+    .unwrap_err();
+    assert!(
+        error.contains("different requirement application"),
+        "{error}"
+    );
+
     // Negative 1: unrelated extent (dropping BootServicesExtent leaves only
     // Extent::Granted, whose route is forge_unrelated_extent over PlainRecord).
     let mut unrelated_extent = base.clone();

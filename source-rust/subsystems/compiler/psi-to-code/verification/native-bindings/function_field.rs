@@ -14,7 +14,8 @@ pub fn resolve_function_field(
     evaluated: &EvaluatedFunctionField,
 ) -> Result<FunctionFieldLocation, String> {
     let selector = evaluated.selector();
-    let (formal, table) = selected_table(module, boundary, evaluated)?;
+    validate_table_application(module, boundary, evaluated)?;
+    let (formal, table) = table_formal(boundary, evaluated)?;
     let record = module
         .structural_type(table.structural_type)
         .ok_or("function table formal lost its borrowed type")?;
@@ -208,18 +209,25 @@ fn resolve_access_view_function_field(
     })
 }
 
-fn selected_table<'module>(
+fn validate_table_application(
     module: &TerminalModule,
-    boundary: &'module BoundaryMachineDeclaration,
+    boundary: &BoundaryMachineDeclaration,
     evaluated: &EvaluatedFunctionField,
-) -> Result<(u32, &'module terminal_psi::StructuralParameterDeclaration), String> {
+) -> Result<(), String> {
     let selector = evaluated.selector();
     if module.identities.text(boundary.identity).map(str::as_bytes)
         != Some(selector.table.requirement_application.as_slice())
     {
         return Err("function table formal belongs to a different requirement application".into());
     }
-    let formal = u32::try_from(selector.table.declaration_position)
+    Ok(())
+}
+
+fn table_formal<'module>(
+    boundary: &'module BoundaryMachineDeclaration,
+    evaluated: &EvaluatedFunctionField,
+) -> Result<(u32, &'module terminal_psi::StructuralParameterDeclaration), String> {
+    let formal = u32::try_from(evaluated.selector().table.declaration_position)
         .map_err(|_| "function table formal exceeds its native coordinate")?;
     // A selector names a source formal. Terminal Psi indexes scalar and
     // structural arguments separately and retains their interleaving here.
@@ -617,7 +625,10 @@ pub(super) fn check_table_issuers(
     retained: &super::RetainedNativeBindings,
     profile: target::TargetProfile,
 ) -> Result<(), String> {
-    let (_, table) = selected_table(module, boundary, evaluated)?;
+    // Issuer authority belongs to the checked formal. Diagnose a missing
+    // issuer even when the supplied selector also names another application.
+    let (_, table) = table_formal(boundary, evaluated)?;
+    let application = validate_table_application(module, boundary, evaluated);
     let required = table
         .additional_input_qualifications
         .iter()
@@ -636,13 +647,17 @@ pub(super) fn check_table_issuers(
             &mut visited,
             &mut index,
         ) {
-            return Ok(());
+            return application;
         }
     }
     if admits_access_view_table(module, retained, profile, table.structural_type, &mut index) {
-        return Ok(());
+        return application;
     }
-    Err("native function table needs provenance from an admitted foreign issuer; a readable record alone cannot establish its function address".into())
+    let reason = "native function table needs provenance from an admitted foreign issuer; a readable record alone cannot establish its function address";
+    Err(match application {
+        Ok(()) => reason.to_owned(),
+        Err(detail) => format!("{reason} ({detail})"),
+    })
 }
 
 /// Evaluate the exact sealed establishment routes governing `domain`, whether
