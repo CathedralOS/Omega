@@ -1858,3 +1858,181 @@ public machine test_return_transport_resolve_into_slice_beyond_caps(
         }
     }
 }
+
+public machine test_admit_foreign_call_template_unbounded_slices(
+    _bufs: @mutable ForeignCallTestBufs
+)
+    satisfies ForeignCallsTests::run
+    crashes? Trap
+{
+    // 24 operand views (> NFC_MAX_OPERANDS = 16), 24 callbacks (> NFC_MAX_CALLBACKS = 16),
+    // and 320 template bytes (> NFC_MAX_TEMPLATE_BYTES = 256).
+    let phys: [u8; 32] = fill32(31u8);
+    let eff: [u8; 32] = fill32(42u8);
+    let kind_ok: |afc|::SelectedInstructionKind = |afc|::SelectedInstructionKind {
+        tag: |afc|::KIND_NORMALIZED_FOREIGN_CALL,
+        boundary: 19u64,
+        ordinal: 5u32
+    };
+    let rec_import: |afc|::SelectedForeignCallRecord = |afc|::SelectedForeignCallRecord {
+        boundary: 19u64,
+        has_native_target: true,
+        native_target: 2u8,
+        has_import_locator: true,
+        has_fixed_activation: false,
+        fixed_activation_boundary: 0u64,
+        fixed_matches_execution: false,
+        callback_count: 24u64
+    };
+    let alts: [|afc|::MachineAlternative; 1] = [|afc|::MachineAlternative { key: 9u32, encoded_effects_digest: eff }];
+
+    mutable views_in: [u32; 24];
+    mutable accesses_in: [u8; 24];
+    mutable constraints_in: [|afc|::OperandConstraint; 24];
+    mutable cbs_in: [|afc|::CallbackFixup; 24];
+    mutable bytes_in: [u8; 320];
+    fill_24_ops(@mutable views_in[..], @mutable accesses_in[..], @mutable constraints_in[..], @mutable cbs_in[..], 0u64);
+    fill_320_bytes(@mutable bytes_in[..], 0u64);
+
+    let admitted: |afc|::AdmitResult = |afc|::admit_foreign_call(
+        true,
+        2u8,
+        @phys,
+        @phys,
+        kind_ok,
+        9u32,
+        @views_in[..],
+        @accesses_in[..],
+        @eff,
+        rec_import,
+        true,
+        @constraints_in[..],
+        true,
+        @alts[..]
+    );
+    require_true(admitted.status == |afc|::NFC_OK && admitted.boundary == 19u64 && admitted.ordinal == 5u32);
+
+    let fixup_hdr: |afc|::FixupHeader = |afc|::FixupHeader {
+        kind: 3u16,
+        state: 1u16,
+        boundary: 19u64,
+        ordinal: 5u32,
+        opcode_byte_offset: 12u16,
+        patch_byte_offset: 16u16,
+        reference_byte_offset: 20u16,
+        patch_byte_width: 4u8,
+        callback_count: 24u64
+    };
+
+    mutable tpl_hdr: |afc|::TemplateHeader;
+    mutable views_out: [u32; 24];
+    mutable bytes_out: [u8; 320];
+    mutable cbs_out: [|afc|::CallbackFixup; 24];
+    let ok_init: bool = |fcep|::fc_template_init_slice(
+        @mutable tpl_hdr,
+        @mutable views_out[..],
+        @mutable bytes_out[..],
+        @mutable cbs_out[..],
+        kind_ok,
+        9u32,
+        @views_in[..],
+        eff,
+        @bytes_in[..],
+        fixup_hdr,
+        @cbs_in[..]
+    );
+    require_true(ok_init && tpl_hdr.operand_view_count == 24u64 && tpl_hdr.byte_len == 320u64 && tpl_hdr.fixup.callback_count == 24u64);
+    require_true(tpl_hdr.kind.boundary == 19u64 && tpl_hdr.alternative == 9u32 && |fcep|::fc_digest32_eq(@tpl_hdr.effects_digest, @eff));
+    require_true(views_out[0u64] == 100u32 && views_out[23u64] == 123u32);
+    require_true(bytes_out[0u64] == 0u8 && bytes_out[255u64] == 255u8 && bytes_out[319u64] == 63u8);
+    require_true(cbs_out[0u64].application_index == 0u32 && cbs_out[23u64].application_index == 23u32 && cbs_out[23u64].patch_byte_offset == 192u16);
+
+    // Negative twin 1: undersized operand_views_out fails closed.
+    require_true(!|afc|::template_init_slice(
+        @mutable tpl_hdr,
+        @mutable views_out[0u64..23u64],
+        @mutable bytes_out[..],
+        @mutable cbs_out[..],
+        kind_ok,
+        9u32,
+        @views_in[..],
+        eff,
+        @bytes_in[..],
+        fixup_hdr,
+        @cbs_in[..]
+    ));
+
+    // Negative twin 2: undersized bytes_out fails closed.
+    require_true(!|afc|::template_init_slice(
+        @mutable tpl_hdr,
+        @mutable views_out[..],
+        @mutable bytes_out[0u64..319u64],
+        @mutable cbs_out[..],
+        kind_ok,
+        9u32,
+        @views_in[..],
+        eff,
+        @bytes_in[..],
+        fixup_hdr,
+        @cbs_in[..]
+    ));
+
+    // Negative twin 3: undersized callbacks_out fails closed.
+    require_true(!|afc|::template_init_slice(
+        @mutable tpl_hdr,
+        @mutable views_out[..],
+        @mutable bytes_out[..],
+        @mutable cbs_out[0u64..23u64],
+        kind_ok,
+        9u32,
+        @views_in[..],
+        eff,
+        @bytes_in[..],
+        fixup_hdr,
+        @cbs_in[..]
+    ));
+
+    machine fill_24_ops(
+        views: @mutable [u32],
+        accesses: @mutable [u8],
+        constraints: @mutable [|afc|::OperandConstraint],
+        cbs: @mutable [|afc|::CallbackFixup],
+        i: u64
+    )
+        requires views.length == 24u64 && accesses.length == 24u64 && constraints.length == 24u64 && cbs.length == 24u64 && i <= 24u64
+        terminates by 24u64 - i
+    {
+        transition i < 24u64 {
+            false -> {},
+            true -> {
+                let v: u32 = (100u64 + i) as u32;
+                let acc: u8 = (i % 3u64) as u8;
+                views[i] = v;
+                accesses[i] = acc;
+                constraints[i] = |afc|::OperandConstraint { has_fixed_view: true, fixed_view: v, access: acc };
+                cbs[i] = |afc|::CallbackFixup {
+                    application_index: i as u32,
+                    destination_tag: (i + 1u64) as u16,
+                    patch_byte_offset: ((i + 1u64) * 8u64) as u16
+                };
+                fill_24_ops(views, accesses, constraints, cbs, i + 1u64)
+            }
+        }
+    }
+
+    machine fill_320_bytes(
+        buf: @mutable [u8],
+        i: u64
+    )
+        requires buf.length == 320u64 && i <= 320u64
+        terminates by 320u64 - i
+    {
+        transition i < 320u64 {
+            false -> {},
+            true -> {
+                buf[i] = (i % 256u64) as u8;
+                fill_320_bytes(buf, i + 1u64)
+            }
+        }
+    }
+}
