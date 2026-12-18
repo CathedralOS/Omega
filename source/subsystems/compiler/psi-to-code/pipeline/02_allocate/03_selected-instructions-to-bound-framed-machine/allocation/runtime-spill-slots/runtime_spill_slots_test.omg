@@ -1,7 +1,6 @@
-use runtime_spill_admission.omg as rsa;
-use runtime_spill_core.omg as rsc;
+use admission/runtime_spill_admission.omg as rsa;
+use admission/runtime_spill_core.omg as rsc;
 use runtime_spill_slots.omg as sl;
-use runtime_spill_slots_entrypoints.omg as entry;
 
 public trait RuntimeSpillSlotsTests {
     machine run()
@@ -1006,11 +1005,11 @@ public machine test_wired_all_runtime_spill_slots_entrypoints()
     satisfies RuntimeSpillSlotsTests::run
     crashes? Trap
 {
-    let vr: |rsa|::SynthVreg = |entry|::runtime_spill_slots_empty_vreg();
+    let vr: |rsa|::SynthVreg = |sl|::runtime_spill_slots_empty_vreg();
     require_ok(!vr.present);
-    require_ok(|entry|::runtime_spill_slots_is_scalar_float_scratch_def(|rsc|::INST_SCALAR_FLOAT_BINARY_REG, false, false));
+    require_ok(|sl|::runtime_spill_slots_is_scalar_float_scratch_def(|rsc|::INST_SCALAR_FLOAT_BINARY_REG, false, false));
     let parents: [u64; 3] = [0u64, 0u64, 1u64];
-    require_ok(|entry|::runtime_spill_slots_uf_find(@parents[..], 2u64) == 0u64);
+    require_ok(|sl|::runtime_spill_slots_uf_find(@parents[..], 2u64) == 0u64);
 }
 
 public machine test_bucket_300_windows_and_slots_above_256_via_entrypoints()
@@ -1029,7 +1028,7 @@ public machine test_bucket_300_windows_and_slots_above_256_via_entrypoints()
     mutable win_offsets: [u64; 301];
     mutable win_cursors: [u64; 300];
     mutable win_bucketed: [|sl|::WindowPositionEntry; 301];
-    let win_valid: u64 = |entry|::runtime_spill_slots_bucket_window_positions(
+    let win_valid: u64 = |sl|::runtime_spill_slots_bucket_window_positions(
         300u64,
         @positions[..],
         @mutable win_offsets[..],
@@ -1054,7 +1053,7 @@ public machine test_bucket_300_windows_and_slots_above_256_via_entrypoints()
     mutable slot_offsets: [u64; 301];
     mutable slot_cursors: [u64; 300];
     mutable slot_bucketed: [|sl|::RawSlotAccessEntry; 301];
-    let slot_valid: u64 = |entry|::runtime_spill_slots_bucket_valid_slot_accesses(
+    let slot_valid: u64 = |sl|::runtime_spill_slots_bucket_valid_slot_accesses(
         300u64,
         @invalid_slots[..],
         @raw_accesses[..],
@@ -1074,7 +1073,7 @@ public machine test_bucket_300_windows_and_slots_above_256_via_entrypoints()
     mutable state_scratch: [u64; 2] = [0u64, 0u64];
     mutable queued: [bool; 2] = [false, false];
     mutable queue: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
-    require_ok(|entry|::runtime_spill_slots_compute_reaching_entries_multiword(
+    require_ok(|sl|::runtime_spill_slots_compute_reaching_entries_multiword(
         @last_def[..],
         @succ_offsets[..],
         @succ_targets[..],

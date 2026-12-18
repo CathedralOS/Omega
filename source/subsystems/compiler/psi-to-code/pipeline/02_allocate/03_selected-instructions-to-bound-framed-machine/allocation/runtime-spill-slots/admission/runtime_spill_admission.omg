@@ -8,7 +8,7 @@
 // - `synthesize_store` (packed direct/indirect, direct float frame, and word+conversion
 //   stores, exact stream ordering)
 
-use runtime_spill_core.omg as core;
+use admission/runtime_spill_core.omg as core;
 
 public const ADM_OK: u8 = 0u8;
 public const ADM_ERR_IDENTITY_OVERFLOW: u8 = 1u8;
