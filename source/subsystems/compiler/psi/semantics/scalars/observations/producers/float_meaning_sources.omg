@@ -378,45 +378,38 @@ machine collect_ops_step(
 machine sift_down_float_sources(
     rows: @mutable [FloatMeaningSourceRow],
     heap_count: u64,
-    root_index: u64,
-    steps_remaining: u64
+    root_index: u64
 )
     requires heap_count <= rows.length
     requires root_index < heap_count
-    terminates by steps_remaining
+    terminates by heap_count - root_index
 {
-    match steps_remaining > 0u64 && root_index < 1073741824u64 {
-        false -> {},
+    let tail_count: u64 = heap_count - root_index;
+    transition tail_count > root_index + 1u64 {
         true -> {
-            let left_child: u64 = root_index * 2u64 + 1u64;
-            match left_child < heap_count && left_child < rows.length {
-                false -> {},
+            let rem_after_left: u64 = tail_count - (root_index + 1u64);
+            let left_child: u64 = heap_count - rem_after_left;
+            let largest_child: u64 = match rem_after_left > 1u64 {
                 true -> {
-                    let right_child: u64 = left_child + 1u64;
-                    let largest_with_left: u64 = match rows[left_child].value_id > rows[root_index].value_id {
-                        true -> left_child,
-                        false -> root_index
-                    };
-                    let largest_index: u64 = match right_child < heap_count && right_child < rows.length {
-                        true ->
-                            match rows[right_child].value_id > rows[largest_with_left].value_id {
-                                true -> right_child,
-                                false -> largest_with_left
-                            },
-                        false -> largest_with_left
-                    };
-                    match largest_index == root_index {
-                        true -> {},
-                        false -> {
-                            let saved_root: FloatMeaningSourceRow = rows[root_index];
-                            rows[root_index] = rows[largest_index];
-                            rows[largest_index] = saved_root;
-                            sift_down_float_sources(rows, heap_count, largest_index, steps_remaining - 1u64)
-                        }
+                    let right_child: u64 = heap_count - (rem_after_left - 1u64);
+                    match rows[right_child].value_id > rows[left_child].value_id {
+                        true -> right_child,
+                        false -> left_child
                     }
-                }
+                },
+                false -> left_child
+            };
+            match largest_child > root_index && heap_count - largest_child < heap_count - root_index && rows[largest_child].value_id > rows[root_index].value_id {
+                true -> {
+                    let saved_root: FloatMeaningSourceRow = rows[root_index];
+                    rows[root_index] = rows[largest_child];
+                    rows[largest_child] = saved_root;
+                    sift_down_float_sources(rows, heap_count, largest_child)
+                },
+                false -> {}
             }
-        }
+        },
+        false -> {}
     }
 }
 
@@ -433,7 +426,7 @@ machine build_float_sources_heap(
         true -> {},
         false -> {
             let root_index: u64 = next_root - 1u64;
-            sift_down_float_sources(rows, heap_count, root_index, 64u64);
+            sift_down_float_sources(rows, heap_count, root_index);
             build_float_sources_heap(rows, heap_count, root_index)
         }
     }
@@ -453,7 +446,7 @@ machine extract_float_sources_heap(
             let top_row: FloatMeaningSourceRow = rows[0u64];
             rows[0u64] = rows[last_index];
             rows[last_index] = top_row;
-            sift_down_float_sources(rows, last_index, 0u64, 64u64);
+            sift_down_float_sources(rows, last_index, 0u64);
             extract_float_sources_heap(rows, last_index)
         }
     }
