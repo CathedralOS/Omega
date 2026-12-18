@@ -1416,6 +1416,7 @@ CLI_DEPENDENCIES = {
         'pm_build_source_acquisition', 'pm_bundled_build_store', 'pm_staged_handoff_and_publication', 'pm_dependency_declarations_edit', 'psi_wire_block_wire',
         'source_acquisition_selection', 'source_admission', 'stage01_data_and_domain_declarations',
         'symbol_table', 'typed_trees_type_system_indices',
+        'lowered_program_names', 'checked_program',
     ),
     'compiler_build_manifest_planner': (
         'backend_target', 'build_input_trees', 'build_inputs', 'build_inputs_declarations_and_library',
