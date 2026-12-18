@@ -16,12 +16,27 @@ public data EntryResult [copy] {
     int_value: i64;
 }
 
+public data ApplicationObservationsHeader [copy] {
+    has_value: bool;
+    scalar_type_tag: u8;
+    int_value: i64;
+    result_start: u64;
+    result_cap: u64;
+    result_count: u64;
+}
+
 public data ApplicationObservationsRow [copy] {
     has_value: bool;
     scalar_type_tag: u8;
     int_value: i64;
     result_count: u64;
     results: [EntryResult; 8];
+}
+
+public data CompletedScalarConditionsHeader [copy] {
+    range_count: u64;
+    predicate_count: u64;
+    completion_count: u64;
 }
 
 public data CompletedScalarConditions [copy] {
@@ -33,23 +48,26 @@ public data CompletedScalarConditions [copy] {
     completions: [u64; 32];
 }
 
-// Mirrors `CompletedScalarConditions::new`: copies selected range, predicate, and
-// completion positions and sorts any unsorted slice in place.
-public machine build_completed_scalar_conditions(
+// Mirrors `CompletedScalarConditions::new` over caller-owned unbounded output slices: copies
+// selected range, predicate, and completion positions and sorts any unsorted slice in place.
+public machine build_completed_scalar_conditions_slices(
     ranges: @[u64],
     predicates: @[u64],
     completions: @[u64],
-    out: @mutable CompletedScalarConditions
+    out_ranges: @mutable [u64],
+    out_predicates: @mutable [u64],
+    out_completions: @mutable [u64],
+    out_header: @mutable CompletedScalarConditionsHeader
 ) -> bool {
-    match ranges.length > MAX_COMPLETED_POSITIONS || predicates.length > MAX_COMPLETED_POSITIONS || completions.length > MAX_COMPLETED_POSITIONS {
+    match ranges.length > out_ranges.length || predicates.length > out_predicates.length || completions.length > out_completions.length {
         true -> false,
         _ -> {
-            copy_and_sort(ranges, @mutable out.ranges[..]);
-            out.range_count = ranges.length;
-            copy_and_sort(predicates, @mutable out.predicates[..]);
-            out.predicate_count = predicates.length;
-            copy_and_sort(completions, @mutable out.completions[..]);
-            out.completion_count = completions.length;
+            copy_and_sort(ranges, out_ranges);
+            copy_and_sort(predicates, out_predicates);
+            copy_and_sort(completions, out_completions);
+            out_header.range_count = ranges.length;
+            out_header.predicate_count = predicates.length;
+            out_header.completion_count = completions.length;
             true
         }
     }
@@ -197,31 +215,58 @@ public machine build_completed_scalar_conditions(
     }
 }
 
-public machine find_entry_result(
-    row: @ApplicationObservationsRow,
+// Fixed-capacity compatibility wrapper over `build_completed_scalar_conditions_slices`.
+public machine build_completed_scalar_conditions(
+    ranges: @[u64],
+    predicates: @[u64],
+    completions: @[u64],
+    out: @mutable CompletedScalarConditions
+) -> bool {
+    mutable header: CompletedScalarConditionsHeader = CompletedScalarConditionsHeader {
+        range_count: 0u64,
+        predicate_count: 0u64,
+        completion_count: 0u64
+    };
+    let ok: bool = build_completed_scalar_conditions_slices(
+        ranges,
+        predicates,
+        completions,
+        @mutable out.ranges[..],
+        @mutable out.predicates[..],
+        @mutable out.completions[..],
+        @mutable header
+    );
+    match ok {
+        true -> {
+            out.range_count = header.range_count;
+            out.predicate_count = header.predicate_count;
+            out.completion_count = header.completion_count;
+            true
+        },
+        _ -> false
+    }
+}
+
+public machine find_entry_result_slice(
+    results: @[EntryResult],
     result_value_id: u64
 ) -> EntryResult {
-    let count: u64 = match row.result_count <= MAX_ENTRY_RESULTS {
-        true -> row.result_count,
-        _ -> MAX_ENTRY_RESULTS
-    };
-    scan(row, count, result_value_id, 0u64)
+    scan(results, result_value_id, 0u64)
 
     machine scan(
-        row: @ApplicationObservationsRow,
-        count: u64,
+        results: @[EntryResult],
         result_value_id: u64,
         result_index: u64
     ) -> EntryResult
-        requires count <= MAX_ENTRY_RESULTS && result_index <= count
-        terminates by count - result_index
+        requires result_index <= results.length
+        terminates by results.length - result_index
     {
-        transition result_index < count {
+        transition result_index < results.length {
             true -> {
-                let entry_result: EntryResult = row.results[result_index];
+                let entry_result: EntryResult = results[result_index];
                 match entry_result.observed && entry_result.result_value_id == result_value_id {
                     true -> entry_result,
-                    _ -> scan(row, count, result_value_id, result_index + 1u64)
+                    _ -> scan(results, result_value_id, result_index + 1u64)
                 }
             },
             _ -> EntryResult {
@@ -232,4 +277,16 @@ public machine find_entry_result(
                 }
         }
     }
+}
+
+// Fixed-capacity compatibility wrapper over `find_entry_result_slice`.
+public machine find_entry_result(
+    row: @ApplicationObservationsRow,
+    result_value_id: u64
+) -> EntryResult {
+    let count: u64 = match row.result_count <= MAX_ENTRY_RESULTS {
+        true -> row.result_count,
+        _ -> MAX_ENTRY_RESULTS
+    };
+    find_entry_result_slice(@row.results[0u64..count], result_value_id)
 }
