@@ -25,6 +25,68 @@ public machine elaboration_requirements_strictly_ascending(
     |prg|::requirements_strictly_ascending(requirements)
 }
 
+public machine elaboration_validate_requirements_slice(
+    requirements: @[u64],
+    bodies: @[|prg|::BodySummarySpec],
+    sorted_scratch: @mutable [u64]
+) -> |prg|::ValidateReqsResult {
+    |prg|::validate_requirements_slice(requirements, bodies, sorted_scratch)
+}
+
+public machine elaboration_proposition_mentions_remap_slice(
+    nodes: @[|prg|::PropNode],
+    children: @[u64],
+    app_decls: @[u64],
+    root_idx: u64,
+    remap: @[|prg|::DeclRemapPair],
+    remap_count: u64,
+    stack: @mutable [u64],
+    visited_words: @mutable [u64]
+) -> |prg|::PropMentionsResult {
+    |prg|::proposition_mentions_remap_slice(nodes, children, app_decls, root_idx, remap, remap_count, stack, visited_words)
+}
+
+public machine elaboration_remap_proposition_decls_slice(
+    nodes: @[|prg|::PropNode],
+    children: @[u64],
+    app_decls: @mutable [u64],
+    root_idx: u64,
+    remap: @[|prg|::DeclRemapPair],
+    remap_count: u64,
+    stack: @mutable [u64],
+    visited_words: @mutable [u64]
+) -> |prg|::PropRemapResult {
+    |prg|::remap_proposition_decls_slice(nodes, children, app_decls, root_idx, remap, remap_count, stack, visited_words)
+}
+
+public machine elaboration_publish_forwarded_callback_relations_slice(
+    relations: @[|prg|::CallbackRelationEntry],
+    applications: @[|prg|::StaticReachApplicationSpec],
+    args: @[|prg|::ForwardArgSpec],
+    ensures_roots: @[u64],
+    nodes: @[|prg|::PropNode],
+    children: @[u64],
+    app_decls: @mutable [u64],
+    out_applied: @mutable [|prg|::AppliedOperationOut],
+    remap_scratch: @mutable [|prg|::DeclRemapPair],
+    prop_stack: @mutable [u64],
+    prop_visited_words: @mutable [u64]
+) -> |prg|::PublishForwardedSliceResult {
+    |prg|::publish_forwarded_callback_relations_slice(
+        relations,
+        applications,
+        args,
+        ensures_roots,
+        nodes,
+        children,
+        app_decls,
+        out_applied,
+        remap_scratch,
+        prop_stack,
+        prop_visited_words
+    )
+}
+
 public machine elaboration_filter_displaced_store_candidates(
     types: @[|sto|::StructuralTypeFlags],
     ops: @[|sto|::DisplacedStoreCandidateOp],

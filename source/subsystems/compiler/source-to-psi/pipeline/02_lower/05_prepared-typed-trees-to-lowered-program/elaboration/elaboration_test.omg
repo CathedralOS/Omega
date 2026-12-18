@@ -868,12 +868,12 @@ public machine test_program_unbounded_slice_validation_and_remapping()
 
     // Strictly ascending >64 succeeds with ZERO scratch.
     mutable zero_scratch: [u64; 0];
-    let asc_res: |prg|::ValidateReqsResult = |prg|::validate_requirements_slice(@asc_reqs[..], @bodies[..], @mutable zero_scratch[..]);
+    let asc_res: |prg|::ValidateReqsResult = |elab_ep|::elaboration_validate_requirements_slice(@asc_reqs[..], @bodies[..], @mutable zero_scratch[..]);
     require_true(asc_res.status == |prg|::REQ_OK);
 
     // Unsorted >64 succeeds with caller-owned scratch of length 72.
     mutable sort_scratch: [u64; 72];
-    let desc_res: |prg|::ValidateReqsResult = |prg|::validate_requirements_slice(@desc_reqs[..], @bodies[..], @mutable sort_scratch[..]);
+    let desc_res: |prg|::ValidateReqsResult = |elab_ep|::elaboration_validate_requirements_slice(@desc_reqs[..], @bodies[..], @mutable sort_scratch[..]);
     require_true(desc_res.status == |prg|::REQ_OK);
 
     // Negative twin: legacy validate_requirements fails closed with REQ_ERR_CAPACITY on unsorted >64.
@@ -882,7 +882,7 @@ public machine test_program_unbounded_slice_validation_and_remapping()
 
     // Soundness check: duplicate inside >64 unsorted requirements is caught (not silently ignored!).
     desc_reqs[70u64] = desc_reqs[5u64];
-    let dup_res: |prg|::ValidateReqsResult = |prg|::validate_requirements_slice(@desc_reqs[..], @bodies[..], @mutable sort_scratch[..]);
+    let dup_res: |prg|::ValidateReqsResult = |elab_ep|::elaboration_validate_requirements_slice(@desc_reqs[..], @bodies[..], @mutable sort_scratch[..]);
     require_true(dup_res.status == |prg|::REQ_ERR_DUPLICATE);
     let legacy_dup_cap: |prg|::ValidateReqsResult = |prg|::validate_requirements(@desc_reqs[..], @bodies[..]);
     require_true(legacy_dup_cap.status == |prg|::REQ_ERR_CAPACITY);
@@ -899,7 +899,7 @@ public machine test_program_unbounded_slice_validation_and_remapping()
     // Pre-dirty visited_words with all-ones to prove dirty-scratch safety.
     fill_u64_array(@mutable visited_words[..], 18446744073709551615u64, 0u64);
 
-    let long_mentions: |prg|::PropMentionsResult = |prg|::proposition_mentions_remap_slice(
+    let long_mentions: |prg|::PropMentionsResult = |elab_ep|::elaboration_proposition_mentions_remap_slice(
         @long_nodes[..],
         @empty_children[..],
         @long_decls[..],
@@ -912,7 +912,7 @@ public machine test_program_unbounded_slice_validation_and_remapping()
     require_true(long_mentions.ok && long_mentions.mentions);
 
     // Negative twin: 16 visited words (legacy size) fails closed on 1060 nodes.
-    let short_visited: |prg|::PropMentionsResult = |prg|::proposition_mentions_remap_slice(
+    let short_visited: |prg|::PropMentionsResult = |elab_ep|::elaboration_proposition_mentions_remap_slice(
         @long_nodes[..],
         @empty_children[..],
         @long_decls[..],
@@ -923,6 +923,31 @@ public machine test_program_unbounded_slice_validation_and_remapping()
         @mutable visited_words[0u64..16u64]
     );
     require_true(!short_visited.ok);
+
+    // Direct facade test for elaboration_remap_proposition_decls_slice (positive >1024-node remap + undersized-visited fail-closed).
+    mutable direct_remap_decls: [u64; 1] = [10039u64];
+    let direct_remap_short: |prg|::PropRemapResult = |elab_ep|::elaboration_remap_proposition_decls_slice(
+        @long_nodes[..],
+        @empty_children[..],
+        @mutable direct_remap_decls[..],
+        0u64,
+        @single_remap[..],
+        1u64,
+        @mutable prop_stack[..],
+        @mutable visited_words[0u64..16u64]
+    );
+    require_true(!direct_remap_short.ok && direct_remap_decls[0u64] == 10039u64);
+    let direct_remap_ok: |prg|::PropRemapResult = |elab_ep|::elaboration_remap_proposition_decls_slice(
+        @long_nodes[..],
+        @empty_children[..],
+        @mutable direct_remap_decls[..],
+        0u64,
+        @single_remap[..],
+        1u64,
+        @mutable prop_stack[..],
+        @mutable visited_words[..]
+    );
+    require_true(direct_remap_ok.ok && direct_remap_ok.remapped_count == 1u64 && direct_remap_decls[0u64] == 20039u64);
 
     // 3. 80-child conjunction (> legacy 64-entry stack cap) + 40 callback remaps (> legacy 32-entry remap cap).
     mutable wide_nodes: [|prg|::PropNode; 81];
@@ -946,7 +971,7 @@ public machine test_program_unbounded_slice_validation_and_remapping()
     mutable out_applied: [|prg|::AppliedOperationOut; 2];
 
     // Negative twin: 64-slot stack fails closed instead of silently dropping children 64..79.
-    let small_stack_res: |prg|::PublishForwardedSliceResult = |prg|::publish_forwarded_callback_relations_slice(
+    let small_stack_res: |prg|::PublishForwardedSliceResult = |elab_ep|::elaboration_publish_forwarded_callback_relations_slice(
         @many_relations[..],
         @wide_apps[..],
         @many_args[..],
@@ -962,7 +987,7 @@ public machine test_program_unbounded_slice_validation_and_remapping()
     require_true(!small_stack_res.ok && long_decls[0u64] == 10039u64);
 
     // Negative twin: 32-slot remap_scratch fails closed instead of silently dropping args 32..39.
-    let small_remap_res: |prg|::PublishForwardedSliceResult = |prg|::publish_forwarded_callback_relations_slice(
+    let small_remap_res: |prg|::PublishForwardedSliceResult = |elab_ep|::elaboration_publish_forwarded_callback_relations_slice(
         @many_relations[..],
         @wide_apps[..],
         @many_args[..],
@@ -980,7 +1005,7 @@ public machine test_program_unbounded_slice_validation_and_remapping()
     // Negative twin: 0-length out_applied fails closed instead of silently dropping the applied record.
     mutable empty_applied: [|prg|::AppliedOperationOut; 0];
     mutable tmp_decls: [u64; 1] = [10039u64];
-    let empty_out_res: |prg|::PublishForwardedSliceResult = |prg|::publish_forwarded_callback_relations_slice(
+    let empty_out_res: |prg|::PublishForwardedSliceResult = |elab_ep|::elaboration_publish_forwarded_callback_relations_slice(
         @many_relations[..],
         @wide_apps[..],
         @many_args[..],
@@ -996,7 +1021,7 @@ public machine test_program_unbounded_slice_validation_and_remapping()
     require_true(!empty_out_res.ok);
 
     // Positive twin: caller-sized slices succeed and remap decl 10039 -> 20039 at child 79 via remap #40!
-    let ok_res: |prg|::PublishForwardedSliceResult = |prg|::publish_forwarded_callback_relations_slice(
+    let ok_res: |prg|::PublishForwardedSliceResult = |elab_ep|::elaboration_publish_forwarded_callback_relations_slice(
         @many_relations[..],
         @wide_apps[..],
         @many_args[..],
