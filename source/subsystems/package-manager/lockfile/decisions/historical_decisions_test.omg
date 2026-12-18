@@ -1,6 +1,6 @@
 use historical_decisions.omg as hd;
 use text_codec.omg as tc;
-use decisions_entrypoints.omg as ep;
+use decisions.omg as ep;
 
 public trait HistoricalDecisionsTests {
     machine run()

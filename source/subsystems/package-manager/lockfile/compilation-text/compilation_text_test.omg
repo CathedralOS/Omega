@@ -1,5 +1,5 @@
 use compilation_text.omg as ct;
-use compilation_text_entrypoints.omg as entry;
+use compilation_text.omg as entry;
 use compilation_wire.omg as cw;
 use lockfile_reader.omg as lr;
 

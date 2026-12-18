@@ -1,8 +1,18 @@
+// Package entry point for `package-manager/lockfile/compilation-text`.
+//
+// Directory map:
+// - `compilation_text.omg` — compiler identity validation, compilation input framing, hex budgets, and package facade
+// - `compilation_wire.omg` — compilation wire role-tag and digest helpers
+// - `lockfile_reader.omg`  — canonical lockfile reader and aggregate recovery
+//
 // 1:1 Omega port of `lockfile/compilation.rs` and `lockfile/text/compilation.rs`:
 // - Non-zero compiler identity validation
 // - Bounded length-framed compilation input validation (coordinates, semantic bindings,
 //   strictly ordered permission requirements & authority classes, optional `native_bindings_v1`)
 // - Lowercase hex validation & nibble decoding under aggregate budget accounting
+
+use compilation_wire.omg as cw;
+use lockfile_reader.omg as lr;
 
 public const COMP_OK: u64 = 0u64;
 public const ERR_COMPILER_IDENTITY: u64 = 1u64;
@@ -582,4 +592,40 @@ public machine measure_compilation_write(
             CompWriteSummary { emitted_rows: 0u64, hex_temp_allocs: 0u64 }
         }
     }
+}
+
+public machine is_valid_role_tag(
+    role_tag: u64
+) -> bool {
+    |cw|::is_valid_role_tag(role_tag)
+}
+
+public machine digest_is_nonzero(
+    digest: @[u8; 32]
+) -> bool {
+    |cw|::digest_is_nonzero(digest)
+}
+
+public machine digests_equal(
+    left: @[u8; 32],
+    right: @[u8; 32]
+) -> bool {
+    |cw|::digests_equal(left, right)
+}
+
+public machine parse_canonical_u64_index(
+    bytes: @[u8]
+) -> |lr|::ParsedCanonicalIndex {
+    |lr|::parse_canonical_u64_index(bytes)
+}
+
+public machine recover_lock_targets_and_aggregate_limits(
+    targets: @[|lr|::LockTargetSectionInput],
+    target_count: u64,
+    occurrences: @[|lr|::LockOccurrenceInput],
+    limits: |lr|::LockRecoveryLimits
+) -> |lr|::LockRecoveryOutcome
+    requires target_count <= targets.length
+{
+    |lr|::recover_lock_targets_and_aggregate_limits(targets, target_count, occurrences, limits)
 }
