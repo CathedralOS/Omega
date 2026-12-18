@@ -100,7 +100,7 @@ pub enum SideTableExecutionRequest {
     Initializer {
         symbol_id: u32,
         item_handle: syntax_trees::item::ItemHandle,
-        entry_specialization: SpecId,
+        entry_specialization: Option<SpecId>,
     },
     /// Pure non-foldable constant initializer machine whose result is installed
     /// back into [`PreparedSideTable::symbol_consts`].

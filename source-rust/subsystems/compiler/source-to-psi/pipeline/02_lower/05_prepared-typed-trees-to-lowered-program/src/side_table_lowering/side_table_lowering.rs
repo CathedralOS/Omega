@@ -1770,6 +1770,11 @@ pub fn lower_from_side_tables_initializer(
         })?;
         roots.push(declaration.declaration_symbol_id);
     }
+    // Even a call-free aggregate may have obligations (for example a
+    // domain introduction). Root only its declaration, never an unrelated main.
+    if roots.is_empty() {
+        roots.push(symbol.raw());
+    }
     lower_invocation(input, EntryScope::Initializer(item), &roots)
 }
 
@@ -2082,7 +2087,7 @@ fn lower_from_side_tables_internal(
     )?;
     contracts::propagate_conformance_trait_bound_contracts(&context, &mut signatures)?;
     contracts::collect_theorem_parameters(&mut context)?;
-    if context.machine_plans.is_empty() {
+    if context.machine_plans.is_empty() && !matches!(scope, EntryScope::Initializer(_)) {
         return Err(refuse(
             entry_fallback,
             Construct::Machine,
@@ -2116,6 +2121,7 @@ fn lower_from_side_tables_internal(
     // a diagnostic anchor while checking bodies but have no executable entry.
     let entry = match program_entry {
         Some(entry) => entry,
+        None if matches!(scope, EntryScope::Initializer(_)) => entry_fallback,
         None if publication == terminal_codec::TerminalPublication::Portable
             && !extra_root_symbols.is_empty() =>
         {

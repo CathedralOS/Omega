@@ -637,7 +637,30 @@ fn machine_operations<'a>(
                     "static implementation lost its published operational contract",
                 )
             })?;
-        check_service_limit(site, limit, &runtime.service_reach, false)?;
+        check_service_limit(site, limit, &runtime.service_reach, false).map_err(
+            |mut refusal| {
+                if let StaticServiceCeiling::Closed(ceiling) = limit
+                    && let Some(provider) = &question.provider
+                    && let Some(service) = runtime
+                        .service_reach
+                        .iter()
+                        .find(|service| ceiling.binary_search(service).is_err())
+                    && let Some(row) = elaboration
+                        .module
+                        .interfaces
+                        .services
+                        .iter()
+                        .find(|row| row.id == *service)
+                    && let Some(name) = elaboration.module.identities.text(row.identity)
+                {
+                    refusal.detail.push_str(&format!(
+                        ": its call of `{}` contributes `{name}`",
+                        provider.source_candidate
+                    ));
+                }
+                refusal
+            },
+        )?;
         return Ok(CallableOperationalView::from(runtime));
     }
     let generic = elaboration

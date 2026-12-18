@@ -206,11 +206,18 @@ fn scalar_range_failure_distinguishes_overflow_from_unknown_operands() {
             })
             .unwrap_or_else(|| panic!("{expression}: {errors:?}"));
         if let Some(bounds) = expected {
+            assert!(
+                refusal
+                    .message
+                    .contains("this anonymous calculation has the exact value"),
+                "{refusal:?}"
+            );
             let range = format!("scalar range condition: bounds {bounds} lie outside [0, 255]");
             assert!(refusal.message.contains(&range), "{refusal:?}");
         } else {
             assert!(
-                !refusal.message.contains("scalar range condition"),
+                !refusal.message.contains("scalar range condition")
+                    && !refusal.message.contains("exact value"),
                 "{refusal:?}"
             );
         }
@@ -242,4 +249,23 @@ fn layout_initializers_check_each_intermediate_and_dependency() {
             "{errors:?}"
         );
     }
+}
+
+#[test]
+fn atomic_exchange_identifies_the_incompatible_operand_carrier() {
+    let root = repo_root();
+    let errors = super::publish_sample_entry_with_imports(
+        &root,
+        "samples/spec/language/atomic_operand_carrier_once/invalid_local/main.omg",
+        &root.join("source/library"),
+    )
+    .expect_err("reject a u64 replacement for an atomic u32");
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.message.contains("scalar carrier `u64`")
+                && error.message.contains("requires `u32`")
+                && error.message.contains("no implicit scalar conversion")),
+        "{errors:?}"
+    );
 }

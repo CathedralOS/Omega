@@ -1097,6 +1097,20 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     value.result = Some(resident_ty);
                 }
             }
+            if let Some(ValueType::Scalar(actual, _)) = value.result
+                && actual != cell.scalar_type()
+            {
+                let supplied = super::super::contracts::format_scalar_carrier_name(actual);
+                let required =
+                    super::super::contracts::format_scalar_carrier_name(cell.scalar_type());
+                return Err(crate::reject(
+                    lowerer.machine_id,
+                    value.source,
+                    format!(
+                        "atomic operand has scalar carrier `{supplied}` but the cell requires `{required}`: no implicit scalar conversion"
+                    ),
+                ));
+            }
             if value.result != Some(resident_ty) {
                 return Err(crate::reject(
                     lowerer.machine_id,

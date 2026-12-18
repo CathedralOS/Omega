@@ -3680,3 +3680,50 @@ fn inferred_fixed_array_const_extent_encodes_as_spec_const_value() {
         Some(PreparedConstValue::Uint(2))
     );
 }
+
+#[test]
+fn exact_unsigned_overflow_preserves_the_mathematical_result_and_carrier() {
+    for (operator, left, right, expected) in [
+        (BinaryOperator::Add, u64::MAX, 1, "18446744073709551616"),
+        (BinaryOperator::Subtract, 0, 1, "-1"),
+        (
+            BinaryOperator::Multiply,
+            u64::MAX,
+            2,
+            "36893488147419103230",
+        ),
+    ] {
+        let mut prepared = prepared_source::side_table::PreparedSideTable::new();
+        let result = super::evaluate_binary_const(
+            super::BinaryConstOperation {
+                operator,
+                policy: ArithmeticDomain::Exact,
+                negation: false,
+                bit_width: Some(64),
+                untyped_division: false,
+            },
+            PreparedConstValue::Uint(left),
+            PreparedConstValue::Uint(right),
+            super::ConstDiagnosticSite {
+                span_start: 4,
+                span_end: 9,
+                owner_symbol_id: 1,
+                require_const: true,
+            },
+            &mut prepared,
+        );
+        assert!(result.is_none());
+        assert_eq!(
+            prepared.refusals()[0].kind,
+            PrepareRefusalKind::ConstOverflow
+        );
+        let detail = prepared.refusal_detail(0).expect("overflow bounds");
+        assert!(
+            detail.contains(&format!(
+                "bounds [{expected}, {expected}] lie outside [0, {}]",
+                u64::MAX
+            )),
+            "{detail}"
+        );
+    }
+}
