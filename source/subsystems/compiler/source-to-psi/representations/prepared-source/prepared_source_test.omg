@@ -566,3 +566,119 @@ public machine test_wired_all_prepared_source_entrypoints(
     require_ok(dec_conf.found && dec_conf.conformance_symbol_id == 1234u32 && dec_conf.member_index == 9u32);
     require_ok(!|entry|::prepared_source_decode_conformance_method_symbol(1234u32).found);
 }
+
+machine fill_pure_literal_leaves(
+    exprs: @mutable [|cr|::ExprNodeDesc],
+    children: @mutable [u64],
+    leaf_index: u64,
+    leaf_count: u64
+)
+    requires exprs.length >= 1u64 && leaf_count <= exprs.length - 1u64 && leaf_count <= children.length && leaf_index <= leaf_count
+    terminates by leaf_count - leaf_index
+{
+    transition leaf_index < leaf_count {
+        false -> {},
+        true -> {
+            let expr_slot: u64 = leaf_index + 1u64;
+            exprs[expr_slot] = |cr|::ExprNodeDesc {
+                kind: |cr|::EXPR_LITERAL,
+                child_start: 0u64,
+                child_len: 0u64,
+                zero_omitted_fields: false,
+                type_is_toolchain_build: false,
+                case_is_toolchain_build: false,
+                variant_is_toolchain_build: false
+            };
+            children[leaf_index] = expr_slot;
+            fill_pure_literal_leaves(exprs, children, leaf_index + 1u64, leaf_count)
+        }
+    }
+}
+
+machine poison_visited_scratch(
+    visited: @mutable [u8],
+    expr_index: u64
+)
+    requires expr_index <= visited.length
+    terminates by visited.length - expr_index
+{
+    transition expr_index < visited.length {
+        false -> {},
+        true -> {
+            visited[expr_index] = 1u8;
+            poison_visited_scratch(visited, expr_index + 1u64)
+        }
+    }
+}
+
+public machine test_constant_reads_unbounded_scratch_exceeds_legacy_cap(
+    _bufs: @mutable PreparedTestBufs
+)
+    satisfies PreparedSourceTests::run
+    crashes? Trap
+{
+    // 72 expressions: root array literal (0) referencing 71 literal leaves (1..71) (> legacy 64 cap).
+    mutable exprs: [|cr|::ExprNodeDesc; 72];
+    mutable children: [u64; 71];
+    exprs[0u64] = |cr|::ExprNodeDesc {
+        kind: |cr|::EXPR_ARRAY_LITERAL,
+        child_start: 0u64,
+        child_len: 71u64,
+        zero_omitted_fields: false,
+        type_is_toolchain_build: false,
+        case_is_toolchain_build: false,
+        variant_is_toolchain_build: false
+    };
+    fill_pure_literal_leaves(@mutable exprs[..], @mutable children[..], 0u64, 71u64);
+
+    let read_desc: |cr|::ConstReadDesc = |cr|::ConstReadDesc {
+        handle: 1u32,
+        source_file: |cr|::SourceFileMeta {
+            origin: |cr|::ORIGIN_TOOLCHAIN,
+            has_package_identity: false,
+            dependency_scope: |cr|::SCOPE_BUILD,
+            resolution_stratum: |cr|::STRATUM_BASE,
+            toolchain_path_kind: |cr|::PATH_BUILD_PRELUDE
+        },
+        has_evaluated_value: true,
+        pending_target_observation: false,
+        has_evaluation_entry: false,
+        has_evaluation_expression: false,
+        has_authored_initializer: true,
+        initializer_expr: 0u64
+    };
+
+    mutable stack_scratch: [u64; 72];
+    mutable visited_scratch: [u8; 72];
+
+    // Negative twins: legacy 64-capped wrappers fail closed on the 72-expr tree.
+    require_ok(!|cr|::is_pure_literal_initializer(@exprs[..], @children[..], 0u64));
+    require_ok(!|cr|::should_omit_constant_read(@read_desc, @exprs[..], @children[..]));
+
+    // Negative twins: undersized stack (70 slots for 71 children) and undersized visited (71 bytes) fail closed.
+    require_ok(!|cr|::is_pure_literal_initializer_with_scratch(
+        @exprs[..],
+        @children[..],
+        0u64,
+        @mutable stack_scratch[0u64..70u64],
+        @mutable visited_scratch[..]
+    ));
+    require_ok(!|cr|::is_pure_literal_initializer_with_scratch(
+        @exprs[..],
+        @children[..],
+        0u64,
+        @mutable stack_scratch[..],
+        @mutable visited_scratch[0u64..71u64]
+    ));
+
+    // Positive run with dirty visited scratch poisoned to 1u8.
+    poison_visited_scratch(@mutable visited_scratch[..], 0u64);
+    require_ok(|cr|::is_pure_literal_initializer_with_scratch(@exprs[..], @children[..], 0u64, @mutable stack_scratch[..], @mutable visited_scratch[..]));
+    poison_visited_scratch(@mutable visited_scratch[..], 0u64);
+    require_ok(|cr|::should_omit_constant_read_with_scratch(@read_desc, @exprs[..], @children[..], @mutable stack_scratch[..], @mutable visited_scratch[..]));
+
+    // Negative twin: impure leaf beyond index 64 (exprs[71]) rejected cleanly.
+    exprs[71u64].kind = |cr|::EXPR_OTHER;
+    require_ok(!|cr|::is_pure_literal_initializer_with_scratch(@exprs[..], @children[..], 0u64, @mutable stack_scratch[..], @mutable visited_scratch[..]));
+    require_ok(!|cr|::should_omit_constant_read_with_scratch(@read_desc, @exprs[..], @children[..], @mutable stack_scratch[..], @mutable visited_scratch[..]));
+}

@@ -63,6 +63,157 @@ public machine is_immutable_toolchain_build_file(
         && (file.toolchain_path_kind == PATH_BUILD_PRELUDE || file.toolchain_path_kind == PATH_DEFAULT_BUILD || file.toolchain_path_kind == PATH_CORE_ROOT)
 }
 
+data PushChildrenResult [copy] {
+    ok: bool;
+    next_depth: u64;
+}
+
+machine zero_visited_prefix(
+    visited: @mutable [u8],
+    count: u64,
+    expr_index: u64
+)
+    requires count <= visited.length && expr_index <= count
+    terminates by count - expr_index
+{
+    transition expr_index < count {
+        false -> {},
+        true -> {
+            visited[expr_index] = 0u8;
+            zero_visited_prefix(visited, count, expr_index + 1u64)
+        }
+    }
+}
+
+// Iterative O(V + E) mark-on-push DFS check matching `is_pure_literal_initializer`
+// over caller-owned scratch slices (dirty-scratch safe, zero 64-expression ceiling).
+public machine is_pure_literal_initializer_with_scratch(
+    exprs: @[ExprNodeDesc],
+    children: @[u64],
+    root: u64,
+    stack_scratch: @mutable [u64],
+    visited_scratch: @mutable [u8]
+) -> bool {
+    match root < exprs.length && stack_scratch.length > 0u64 && visited_scratch.length >= exprs.length {
+        false -> false,
+        true -> {
+            zero_visited_prefix(visited_scratch, exprs.length, 0u64);
+            visited_scratch[root] = 1u8;
+            stack_scratch[0u64] = root;
+            walk(exprs, children, stack_scratch, visited_scratch, 1u64, exprs.length)
+        }
+    }
+
+    machine push_children(
+        expr_count: u64,
+        children: @[u64],
+        child_start: u64,
+        child_len: u64,
+        child_offset: u64,
+        stack: @mutable [u64],
+        visited: @mutable [u8],
+        stack_depth: u64
+    ) -> PushChildrenResult
+        requires expr_count <= visited.length
+        requires child_start <= children.length && child_len <= children.length - child_start && child_offset <= child_len
+        requires stack_depth <= stack.length
+        ensures result.next_depth <= stack.length
+        terminates by child_len - child_offset
+    {
+        transition child_offset < child_len {
+            false -> PushChildrenResult { ok: true, next_depth: stack_depth },
+            true -> {
+                let child_id: u64 = children[child_start + child_offset];
+                match child_id < expr_count {
+                    false -> PushChildrenResult { ok: false, next_depth: stack_depth },
+                    true ->
+                        match visited[child_id] != 0u8 {
+                            true -> push_children(expr_count, children, child_start, child_len, child_offset + 1u64, stack, visited, stack_depth),
+                            false ->
+                                match stack_depth < stack.length {
+                                    false -> PushChildrenResult { ok: false, next_depth: stack_depth },
+                                    true -> {
+                                        visited[child_id] = 1u8;
+                                        stack[stack_depth] = child_id;
+                                        push_children(expr_count, children, child_start, child_len, child_offset + 1u64, stack, visited, stack_depth + 1u64)
+                                    }
+                                }
+                        }
+                }
+            }
+        }
+    }
+
+    machine walk(
+        exprs: @[ExprNodeDesc],
+        children: @[u64],
+        stack: @mutable [u64],
+        visited: @mutable [u8],
+        stack_depth: u64,
+        remaining_nodes: u64
+    ) -> bool
+        requires exprs.length <= visited.length && stack_depth <= stack.length
+        terminates by remaining_nodes
+    {
+        transition stack_depth > 0u64 {
+            false -> true,
+            true ->
+                match remaining_nodes == 0u64 {
+                    true -> false,
+                    false -> {
+                        let top_index: u64 = stack_depth - 1u64;
+                        let expr_id: u64 = stack[top_index];
+                        match expr_id < exprs.length {
+                            false -> false,
+                            true -> {
+                                let node: ExprNodeDesc = exprs[expr_id];
+                                let needs_children: bool = match node.kind {
+                                    1u8 -> true,
+                                    2u8 -> true,
+                                    3u8 -> true,
+                                    4u8 -> !node.zero_omitted_fields && node.type_is_toolchain_build && node.case_is_toolchain_build,
+                                    _ -> false
+                                };
+                                match needs_children {
+                                    true ->
+                                        match node.child_start <= children.length && node.child_len <= children.length - node.child_start {
+                                            false -> false,
+                                            true -> {
+                                                let pushed: PushChildrenResult = push_children(
+                                                    exprs.length,
+                                                    children,
+                                                    node.child_start,
+                                                    node.child_len,
+                                                    0u64,
+                                                    stack,
+                                                    visited,
+                                                    top_index
+                                                );
+                                                match pushed.ok {
+                                                    false -> false,
+                                                    true -> walk(exprs, children, stack, visited, pushed.next_depth, remaining_nodes - 1u64)
+                                                }
+                                            }
+                                        },
+                                    false ->
+                                        match node.kind {
+                                            0u8 -> walk(exprs, children, stack, visited, top_index, remaining_nodes - 1u64),
+                                            5u8 ->
+                                                match node.variant_is_toolchain_build {
+                                                    true -> walk(exprs, children, stack, visited, top_index, remaining_nodes - 1u64),
+                                                    false -> false
+                                                },
+                                            _ -> false
+                                        }
+                                }
+                            }
+                        }
+                    }
+                }
+        }
+    }
+}
+
 // Iterative bounded-stack check matching `is_pure_literal_initializer` without
 // recursion depth hazards or heap allocations.
 public machine is_pure_literal_initializer(
@@ -70,111 +221,30 @@ public machine is_pure_literal_initializer(
     children: @[u64],
     root: u64
 ) -> bool {
-    let cap: u64 = match exprs.length <= 64u64 {
+    let cap: u64 = match exprs.length <= MAX_EXPRS {
         true -> exprs.length,
-        _ -> 64u64
+        _ -> MAX_EXPRS
     };
-    match root < cap {
-        true -> {
-            mutable stack: [u64; 64];
-            stack[0u64] = root;
-            walk(exprs, cap, children, @mutable stack[..], 1u64, 0u64, cap)
-        },
-        _ -> false
-    }
+    mutable stack: [u64; 64];
+    mutable visited: [u8; 64];
+    is_pure_literal_initializer_with_scratch(@exprs[0u64..cap], children, root, @mutable stack[..], @mutable visited[..])
+}
 
-    machine push_children(
-        children: @[u64],
-        start: u64,
-        len: u64,
-        i: u64,
-        stack: @mutable [u64],
-        sp: u64
-    ) -> u64
-        requires start <= children.length && len <= children.length - start && i <= len && sp <= 64u64 && 64u64 <= stack.length
-        terminates by len - i
-    {
-        transition i < len {
-            true ->
-                match sp < 64u64 {
-                    true -> {
-                        let sub: @[u64] = @children[start..start + len];
-                        stack[sp] = sub[i];
-                        push_children(children, start, len, i + 1u64, stack, sp + 1u64)
-                    },
-                    _ -> 65u64
-                },
-            _ -> sp
-        }
-    }
-
-    machine walk(
-        exprs: @[ExprNodeDesc],
-        cap: u64,
-        children: @[u64],
-        stack: @mutable [u64],
-        sp: u64,
-        visited: u64,
-        rem_unvisited: u64
-    ) -> bool
-        requires cap <= exprs.length && cap <= 64u64 && sp <= 64u64 && 64u64 <= stack.length && rem_unvisited <= 64u64
-        terminates by 65u64 * rem_unvisited + sp
-    {
-        transition sp > 0u64 {
-            true -> {
-                let top_idx: u64 = sp - 1u64;
-                let expr_id: u64 = stack[top_idx];
-                match expr_id < cap {
-                    false -> false,
-                    _ -> {
-                        let bit: u64 = 1u64 << expr_id;
-                        match (visited & bit) != 0u64 {
-                            true -> walk(exprs, cap, children, stack, top_idx, visited, rem_unvisited),
-                            _ ->
-                                match rem_unvisited == 0u64 {
-                                    true -> false,
-                                    _ -> {
-                                        let next_vis: u64 = visited | bit;
-                                        let next_rem: u64 = rem_unvisited - 1u64;
-                                        let node: ExprNodeDesc = exprs[expr_id];
-                                        let needs_children: bool = match node.kind {
-                                            1u8 -> true,
-                                            2u8 -> true,
-                                            3u8 -> true,
-                                            4u8 -> !node.zero_omitted_fields && node.type_is_toolchain_build && node.case_is_toolchain_build,
-                                            _ -> false
-                                        };
-                                        match needs_children {
-                                            true ->
-                                                match node.child_start <= children.length && node.child_len <= children.length - node.child_start {
-                                                    true -> {
-                                                        let next_sp: u64 = push_children(children, node.child_start, node.child_len, 0u64, stack, top_idx);
-                                                        match next_sp <= 64u64 && 65u64 * next_rem + next_sp < 65u64 * rem_unvisited + sp {
-                                                            true -> walk(exprs, cap, children, stack, next_sp, next_vis, next_rem),
-                                                            _ -> false
-                                                        }
-                                                    },
-                                                    _ -> false
-                                                },
-                                            _ ->
-                                                match node.kind {
-                                                    0u8 -> walk(exprs, cap, children, stack, top_idx, next_vis, next_rem),
-                                                    5u8 ->
-                                                        match node.variant_is_toolchain_build {
-                                                            true -> walk(exprs, cap, children, stack, top_idx, next_vis, next_rem),
-                                                            _ -> false
-                                                        },
-                                                    _ -> false
-                                                }
-                                        }
-                                    }
-                                }
-                        }
-                    }
-                }
-            },
-            _ -> true
-        }
+public machine should_omit_constant_read_with_scratch(
+    desc: @ConstReadDesc,
+    exprs: @[ExprNodeDesc],
+    children: @[u64],
+    stack_scratch: @mutable [u64],
+    visited_scratch: @mutable [u8]
+) -> bool {
+    match !is_immutable_toolchain_build_file(desc.source_file) {
+        true -> false,
+        _ ->
+            match !desc.has_evaluated_value || desc.pending_target_observation || desc.has_evaluation_entry || desc.has_evaluation_expression
+                    || !desc.has_authored_initializer {
+                true -> false,
+                _ -> is_pure_literal_initializer_with_scratch(exprs, children, desc.initializer_expr, stack_scratch, visited_scratch)
+            }
     }
 }
 
@@ -183,13 +253,11 @@ public machine should_omit_constant_read(
     exprs: @[ExprNodeDesc],
     children: @[u64]
 ) -> bool {
-    match !is_immutable_toolchain_build_file(desc.source_file) {
-        true -> false,
-        _ ->
-            match !desc.has_evaluated_value || desc.pending_target_observation || desc.has_evaluation_entry || desc.has_evaluation_expression
-                    || !desc.has_authored_initializer {
-                true -> false,
-                _ -> is_pure_literal_initializer(exprs, children, desc.initializer_expr)
-            }
-    }
+    let cap: u64 = match exprs.length <= MAX_EXPRS {
+        true -> exprs.length,
+        _ -> MAX_EXPRS
+    };
+    mutable stack: [u64; 64];
+    mutable visited: [u8; 64];
+    should_omit_constant_read_with_scratch(desc, @exprs[0u64..cap], children, @mutable stack[..], @mutable visited[..])
 }
