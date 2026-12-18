@@ -267,3 +267,123 @@ public machine test_selected_declaration_key_validation_and_domain_framing()
     require_true(|store_mod|::write_prechecked_core_key_domain_prefix(@mutable key_hdr[0u64..37u64], |store_mod|::PURPOSE_BYTE_PRODUCT) == 37u64);
     require_true(key_hdr[0u64] == 111u8 && key_hdr[27u64] == 49u8 && key_hdr[28u64] == 1u8 && key_hdr[36u64] == |store_mod|::PURPOSE_BYTE_PRODUCT);
 }
+
+public machine test_core_store_slices_exceed_legacy_caps()
+    satisfies CompilerDriverCoreStoreTests::run
+    crashes? Trap
+{
+    // 1. in_process_table_insert_into over 16 slots (> MAX_IN_PROCESS_CORES = 8) + FIFO eviction on 17th key.
+    mutable core_entries: [|store_mod|::InProcessCoreEntry; 16];
+    let filled_cores: u64 = fill_cores(@mutable core_entries[..], 0u64, 0u64);
+    require_true(filled_cores == 16u64 && core_entries[0u64].key_id == 100u64 && core_entries[15u64].key_id == 115u64);
+    let evicted_core: |store_mod|::InProcessInsertOutcome = |store_mod|::in_process_table_insert_into(@mutable core_entries[..], 16u64, 116u64, 2u64);
+    require_true(evicted_core.inserted && evicted_core.entry_count == 16u64);
+    require_true(core_entries[0u64].key_id == 101u64 && core_entries[15u64].key_id == 116u64);
+
+    // 2. enqueue_pending_write_into over 24 slots (> MAX_PENDING_WRITES = 16) + coalescing + fail-closed overflow.
+    mutable pending: [|store_mod|::PendingWriteEntry; 24];
+    let filled_pending: u64 = fill_pending(@mutable pending[..], 0u64, 0u64);
+    require_true(filled_pending == 24u64 && pending[23u64].key_id == 223u64);
+    require_true(|store_mod|::has_pending_write_for_key_in_slice(@pending[..], 24u64, false, 0u64, 0u64, |store_mod|::SUBLANE_CORE, 223u64));
+
+    // Coalescing existing key at capacity succeeds without overflow.
+    let coalesce_outcome: |store_mod|::PendingWriteEnqueueOutcome = |store_mod|::enqueue_pending_write_into(
+        @mutable pending[..],
+        24u64,
+        true,
+        |store_mod|::PendingWriteEntry {
+            sublane: |store_mod|::SUBLANE_CORE,
+            key_id: 223u64,
+            revision_id: 99u64
+        }
+    );
+    require_true(!coalesce_outcome.overflowed && !coalesce_outcome.spawned_worker && coalesce_outcome.queued_count == 24u64);
+    require_true(pending[23u64].revision_id == 99u64);
+
+    // New distinct key past capacity fails closed with overflowed == true.
+    let overflow_outcome: |store_mod|::PendingWriteEnqueueOutcome = |store_mod|::enqueue_pending_write_into(
+        @mutable pending[..],
+        24u64,
+        true,
+        |store_mod|::PendingWriteEntry {
+            sublane: |store_mod|::SUBLANE_CORE,
+            key_id: 999u64,
+            revision_id: 1u64
+        }
+    );
+    require_true(overflow_outcome.overflowed && overflow_outcome.queued_count == 24u64);
+
+    // 3. retained_base_table_insert_into & release_declaration_bases_in_slice over 16 slots (> 8).
+    mutable bases: [|store_mod|::RetainedBaseEntry; 16];
+    let filled_bases: u64 = fill_bases(@mutable bases[..], 0u64, 0u64);
+    require_true(filled_bases == 16u64);
+    let released: |store_mod|::ReleaseDeclarationBasesOutcome = |store_mod|::release_declaration_bases_in_slice(@mutable bases[..], 16u64);
+    require_true(released.retired_count == 8u64 && released.kept_count == 8u64);
+    require_true(bases[0u64].key_id == 301u64 && bases[7u64].key_id == 315u64);
+
+    machine fill_cores(
+        entries: @mutable [|store_mod|::InProcessCoreEntry],
+        idx: u64,
+        count: u64
+    ) -> u64
+        reaches none
+        requires entries.length == 16u64
+        requires idx <= 16u64
+        requires count <= entries.length
+        terminates by 16u64 - idx
+    {
+        match idx == 16u64 {
+            true -> count,
+            false -> {
+                let outcome: |store_mod|::InProcessInsertOutcome = |store_mod|::in_process_table_insert_into(entries, count, 100u64 + idx, 1u64);
+                fill_cores(entries, idx + 1u64, outcome.entry_count)
+            }
+        }
+    }
+
+    machine fill_pending(
+        queued: @mutable [|store_mod|::PendingWriteEntry],
+        idx: u64,
+        count: u64
+    ) -> u64
+        reaches none
+        requires queued.length == 24u64
+        requires idx <= 24u64
+        requires count <= queued.length
+        terminates by 24u64 - idx
+    {
+        match idx == 24u64 {
+            true -> count,
+            false -> {
+                let job: |store_mod|::PendingWriteEntry = |store_mod|::PendingWriteEntry {
+                    sublane: |store_mod|::SUBLANE_CORE,
+                    key_id: 200u64 + idx,
+                    revision_id: 1u64
+                };
+                let outcome: |store_mod|::PendingWriteEnqueueOutcome = |store_mod|::enqueue_pending_write_into(queued, count, idx > 0u64, job);
+                fill_pending(queued, idx + 1u64, outcome.queued_count)
+            }
+        }
+    }
+
+    machine fill_bases(
+        entries: @mutable [|store_mod|::RetainedBaseEntry],
+        idx: u64,
+        count: u64
+    ) -> u64
+        reaches none
+        requires entries.length == 16u64
+        requires idx <= 16u64
+        requires count <= entries.length
+        terminates by 16u64 - idx
+    {
+        match idx == 16u64 {
+            true -> count,
+            false -> {
+                let decl_only: bool = (idx & 1u64) == 0u64;
+                let outcome: |store_mod|::InProcessInsertOutcome = |store_mod|::retained_base_table_insert_into(entries, count, 300u64 + idx, 1u64, decl_only);
+                fill_bases(entries, idx + 1u64, outcome.entry_count)
+            }
+        }
+    }
+}

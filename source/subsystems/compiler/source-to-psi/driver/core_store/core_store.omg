@@ -259,6 +259,94 @@ public machine validate_core_entry_header(
     }
 }
 
+public data InProcessInsertOutcome [copy] {
+    inserted: bool;
+    entry_count: u64;
+}
+
+public data PendingWriteEnqueueOutcome [copy] {
+    spawned_worker: bool;
+    overflowed: bool;
+    queued_count: u64;
+    worker_running: bool;
+}
+
+public data ReleaseDeclarationBasesOutcome [copy] {
+    retired_count: u64;
+    kept_count: u64;
+}
+
+public machine in_process_table_insert_into(
+    entries: @mutable [InProcessCoreEntry],
+    count: u64,
+    key_id: u64,
+    generation_id: u64
+) -> InProcessInsertOutcome
+    reaches none
+    requires count <= entries.length
+    ensures result.entry_count <= entries.length
+{
+    match entries.length == 0u64 {
+        true -> InProcessInsertOutcome { inserted: false, entry_count: 0u64 },
+        false ->
+            match contains_key(@entries[..], count, key_id, 0u64) {
+                true -> InProcessInsertOutcome { inserted: false, entry_count: count },
+                false ->
+                    match count >= entries.length {
+                        true -> {
+                            shift_left_from_one(entries, 1u64);
+                            entries[entries.length - 1u64] = InProcessCoreEntry { key_id: key_id, generation_id: generation_id };
+                            InProcessInsertOutcome { inserted: true, entry_count: entries.length }
+                        },
+                        false -> {
+                            entries[count] = InProcessCoreEntry { key_id: key_id, generation_id: generation_id };
+                            InProcessInsertOutcome { inserted: true, entry_count: count + 1u64 }
+                        }
+                    }
+            }
+    }
+
+    machine contains_key(
+        entries: @[InProcessCoreEntry],
+        count: u64,
+        target_key: u64,
+        entry_index: u64
+    ) -> bool
+        reaches none
+        requires count <= entries.length
+        requires entry_index <= count
+        terminates by count - entry_index
+    {
+        match entry_index < count {
+            false -> false,
+            true ->
+                match entries[entry_index].key_id == target_key {
+                    true -> true,
+                    false -> contains_key(entries, count, target_key, entry_index + 1u64)
+                }
+        }
+    }
+
+    machine shift_left_from_one(
+        entries: @mutable [InProcessCoreEntry],
+        entry_index: u64
+    )
+        reaches none
+        requires entries.length >= 1u64
+        requires entry_index >= 1u64
+        requires entry_index <= entries.length
+        terminates by entries.length - entry_index
+    {
+        match entry_index < entries.length {
+            false -> {},
+            true -> {
+                entries[entry_index - 1u64] = entries[entry_index];
+                shift_left_from_one(entries, entry_index + 1u64)
+            }
+        }
+    }
+}
+
 public machine in_process_table_insert(
     table: @mutable InProcessCoreTable,
     key_id: u64,
@@ -270,60 +358,68 @@ public machine in_process_table_insert(
         true -> table.entry_count,
         false -> MAX_IN_PROCESS_CORES
     };
-    match contains_key(table, bounded_count, key_id, 0u64) {
-        true -> false,
+    let outcome: InProcessInsertOutcome = in_process_table_insert_into(@mutable table.entries[..], bounded_count, key_id, generation_id);
+    table.entry_count = outcome.entry_count;
+    outcome.inserted
+}
+
+public machine enqueue_pending_write_into(
+    queued: @mutable [PendingWriteEntry],
+    count: u64,
+    worker_running: bool,
+    job: PendingWriteEntry
+) -> PendingWriteEnqueueOutcome
+    reaches none
+    requires count <= queued.length
+    ensures result.queued_count <= queued.length
+{
+    let coalesced: bool = replace_existing(queued, count, job, 0u64);
+    match !coalesced && count >= queued.length {
+        true -> PendingWriteEnqueueOutcome {
+                spawned_worker: false,
+                overflowed: true,
+                queued_count: count,
+                worker_running: worker_running
+            },
         false -> {
-            match bounded_count >= MAX_IN_PROCESS_CORES {
-                true -> {
-                    shift_left_from_one(table, 1u64);
-                    table.entries[MAX_IN_PROCESS_CORES - 1u64] = InProcessCoreEntry { key_id: key_id, generation_id: generation_id };
-                    table.entry_count = MAX_IN_PROCESS_CORES;
-                    true
-                },
+            let next_count: u64 = match coalesced {
+                true -> count,
                 false -> {
-                    table.entries[bounded_count] = InProcessCoreEntry { key_id: key_id, generation_id: generation_id };
-                    table.entry_count = bounded_count + 1u64;
-                    true
+                    queued[count] = job;
+                    count + 1u64
                 }
+            };
+            PendingWriteEnqueueOutcome {
+                spawned_worker: !worker_running,
+                overflowed: false,
+                queued_count: next_count,
+                worker_running: true
             }
         }
     }
 
-    machine contains_key(
-        entries: @InProcessCoreTable,
+    machine replace_existing(
+        target: @mutable [PendingWriteEntry],
         count: u64,
-        target_key: u64,
+        candidate: PendingWriteEntry,
         entry_index: u64
     ) -> bool
         reaches none
-        requires count <= MAX_IN_PROCESS_CORES
+        requires count <= target.length
         requires entry_index <= count
         terminates by count - entry_index
     {
         match entry_index < count {
             false -> false,
-            true ->
-                match entries.entries[entry_index].key_id == target_key {
-                    true -> true,
-                    false -> contains_key(entries, count, target_key, entry_index + 1u64)
-                }
-        }
-    }
-
-    machine shift_left_from_one(
-        entries: @mutable InProcessCoreTable,
-        entry_index: u64
-    )
-        reaches none
-        requires entry_index >= 1u64
-        requires entry_index <= MAX_IN_PROCESS_CORES
-        terminates by MAX_IN_PROCESS_CORES - entry_index
-    {
-        match entry_index < MAX_IN_PROCESS_CORES {
-            false -> {},
             true -> {
-                entries.entries[entry_index - 1u64] = entries.entries[entry_index];
-                shift_left_from_one(entries, entry_index + 1u64)
+                let current: PendingWriteEntry = target [entry_index];
+                match current.sublane == candidate.sublane && current.key_id == candidate.key_id {
+                    true -> {
+                        target [entry_index] = candidate;
+                        true
+                    },
+                    false -> replace_existing(target, count, candidate, entry_index + 1u64)
+                }
             }
         }
     }
@@ -339,43 +435,49 @@ public machine enqueue_pending_write(
         true -> queue.queued_count,
         false -> MAX_PENDING_WRITES
     };
-    let coalesced: bool = replace_existing(queue, bounded_count, job, 0u64);
-    match !coalesced && bounded_count < MAX_PENDING_WRITES {
-        true -> {
-            queue.queued[bounded_count] = job;
-            queue.queued_count = bounded_count + 1u64;
-        },
-        false -> {}
-    };
-    match queue.worker_running {
-        true -> false,
-        false -> {
-            queue.worker_running = true;
-            true
-        }
+    let outcome: PendingWriteEnqueueOutcome = enqueue_pending_write_into(@mutable queue.queued[..], bounded_count, queue.worker_running, job);
+    queue.queued_count = outcome.queued_count;
+    queue.worker_running = outcome.worker_running;
+    outcome.spawned_worker
+}
+
+public machine has_pending_write_for_key_in_slice(
+    queued: @[PendingWriteEntry],
+    count: u64,
+    has_active: bool,
+    active_sublane: u64,
+    active_key_id: u64,
+    sublane: u64,
+    key_id: u64
+) -> bool
+    reaches none
+    requires count <= queued.length
+{
+    let active_match: bool = has_active && active_sublane == sublane && active_key_id == key_id;
+    match active_match {
+        true -> true,
+        false -> scan_queued(queued, count, sublane, key_id, 0u64)
     }
 
-    machine replace_existing(
-        target: @mutable PendingWriteQueue,
+    machine scan_queued(
+        target: @[PendingWriteEntry],
         count: u64,
-        candidate: PendingWriteEntry,
+        target_sublane: u64,
+        target_key: u64,
         entry_index: u64
     ) -> bool
         reaches none
-        requires count <= MAX_PENDING_WRITES
+        requires count <= target.length
         requires entry_index <= count
         terminates by count - entry_index
     {
         match entry_index < count {
             false -> false,
             true -> {
-                let current: PendingWriteEntry = target.queued[entry_index];
-                match current.sublane == candidate.sublane && current.key_id == candidate.key_id {
-                    true -> {
-                        target.queued[entry_index] = candidate;
-                        true
-                    },
-                    false -> replace_existing(target, count, candidate, entry_index + 1u64)
+                let row: PendingWriteEntry = target [entry_index];
+                match row.sublane == target_sublane && row.key_id == target_key {
+                    true -> true,
+                    false -> scan_queued(target, count, target_sublane, target_key, entry_index + 1u64)
                 }
             }
         }
@@ -389,41 +491,11 @@ public machine has_pending_write_for_key(
 ) -> bool
     reaches none
 {
-    let active_match: bool = queue.has_active && queue.active_sublane == sublane && queue.active_key_id == key_id;
-    match active_match {
-        true -> true,
-        false -> {
-            let bounded_count: u64 = match queue.queued_count <= MAX_PENDING_WRITES {
-                true -> queue.queued_count,
-                false -> MAX_PENDING_WRITES
-            };
-            scan_queued(queue, bounded_count, sublane, key_id, 0u64)
-        }
-    }
-
-    machine scan_queued(
-        target: @PendingWriteQueue,
-        count: u64,
-        target_sublane: u64,
-        target_key: u64,
-        entry_index: u64
-    ) -> bool
-        reaches none
-        requires count <= MAX_PENDING_WRITES
-        requires entry_index <= count
-        terminates by count - entry_index
-    {
-        match entry_index < count {
-            false -> false,
-            true -> {
-                let row: PendingWriteEntry = target.queued[entry_index];
-                match row.sublane == target_sublane && row.key_id == target_key {
-                    true -> true,
-                    false -> scan_queued(target, count, target_sublane, target_key, entry_index + 1u64)
-                }
-            }
-        }
-    }
+    let bounded_count: u64 = match queue.queued_count <= MAX_PENDING_WRITES {
+        true -> queue.queued_count,
+        false -> MAX_PENDING_WRITES
+    };
+    has_pending_write_for_key_in_slice(@queue.queued[..], bounded_count, queue.has_active, queue.active_sublane, queue.active_key_id, sublane, key_id)
 }
 
 public data RetainedBaseEntry [copy] {
@@ -439,6 +511,84 @@ public data RetainedBaseTable [copy] {
 
 // Mirrors `RETAINED_BASES` insertion in `driver/resolve_and_type/core_store.rs` (75ea3a674),
 // tagging each retained base with whether it came from a declaration-only dependency handoff.
+public machine retained_base_table_insert_into(
+    entries: @mutable [RetainedBaseEntry],
+    count: u64,
+    key_id: u64,
+    generation_id: u64,
+    declarations_only: bool
+) -> InProcessInsertOutcome
+    reaches none
+    requires count <= entries.length
+    ensures result.entry_count <= entries.length
+{
+    match entries.length == 0u64 {
+        true -> InProcessInsertOutcome { inserted: false, entry_count: 0u64 },
+        false ->
+            match contains_base_key(@entries[..], count, key_id, 0u64) {
+                true -> InProcessInsertOutcome { inserted: false, entry_count: count },
+                false -> {
+                    let new_entry: RetainedBaseEntry = RetainedBaseEntry {
+                        key_id: key_id,
+                        generation_id: generation_id,
+                        declarations_only: declarations_only
+                    };
+                    match count >= entries.length {
+                        true -> {
+                            shift_bases_left(entries, 1u64);
+                            entries[entries.length - 1u64] = new_entry;
+                            InProcessInsertOutcome { inserted: true, entry_count: entries.length }
+                        },
+                        false -> {
+                            entries[count] = new_entry;
+                            InProcessInsertOutcome { inserted: true, entry_count: count + 1u64 }
+                        }
+                    }
+                }
+            }
+    }
+
+    machine contains_base_key(
+        entries: @[RetainedBaseEntry],
+        count: u64,
+        target_key: u64,
+        entry_index: u64
+    ) -> bool
+        reaches none
+        requires count <= entries.length
+        requires entry_index <= count
+        terminates by count - entry_index
+    {
+        match entry_index < count {
+            false -> false,
+            true ->
+                match entries[entry_index].key_id == target_key {
+                    true -> true,
+                    false -> contains_base_key(entries, count, target_key, entry_index + 1u64)
+                }
+        }
+    }
+
+    machine shift_bases_left(
+        entries: @mutable [RetainedBaseEntry],
+        entry_index: u64
+    )
+        reaches none
+        requires entries.length >= 1u64
+        requires entry_index >= 1u64
+        requires entry_index <= entries.length
+        terminates by entries.length - entry_index
+    {
+        match entry_index < entries.length {
+            false -> {},
+            true -> {
+                entries[entry_index - 1u64] = entries[entry_index];
+                shift_bases_left(entries, entry_index + 1u64)
+            }
+        }
+    }
+}
+
 public machine retained_base_table_insert(
     table: @mutable RetainedBaseTable,
     key_id: u64,
@@ -451,73 +601,54 @@ public machine retained_base_table_insert(
         true -> table.entry_count,
         false -> MAX_IN_PROCESS_CORES
     };
-    match contains_base_key(table, bounded_count, key_id, 0u64) {
-        true -> false,
-        false -> {
-            let new_entry: RetainedBaseEntry = RetainedBaseEntry {
-                key_id: key_id,
-                generation_id: generation_id,
-                declarations_only: declarations_only
-            };
-            match bounded_count >= MAX_IN_PROCESS_CORES {
-                true -> {
-                    shift_bases_left(table, 1u64);
-                    table.entries[MAX_IN_PROCESS_CORES - 1u64] = new_entry;
-                    table.entry_count = MAX_IN_PROCESS_CORES;
-                    true
-                },
-                false -> {
-                    table.entries[bounded_count] = new_entry;
-                    table.entry_count = bounded_count + 1u64;
-                    true
-                }
-            }
-        }
-    }
+    let outcome: InProcessInsertOutcome = retained_base_table_insert_into(@mutable table.entries[..], bounded_count, key_id, generation_id, declarations_only);
+    table.entry_count = outcome.entry_count;
+    outcome.inserted
+}
 
-    machine contains_base_key(
-        entries: @RetainedBaseTable,
+// Mirrors `core_store::release_declaration_bases` (75ea3a674):
+// evicts declaration-only bases in place while preserving ordinary full bases in FIFO order,
+// returning retired and kept counts.
+public machine release_declaration_bases_in_slice(
+    entries: @mutable [RetainedBaseEntry],
+    count: u64
+) -> ReleaseDeclarationBasesOutcome
+    reaches none
+    requires count <= entries.length
+    ensures result.kept_count <= count
+{
+    let kept: u64 = compact_full_bases(entries, count, 0u64, 0u64);
+    ReleaseDeclarationBasesOutcome { retired_count: count - kept, kept_count: kept }
+
+    machine compact_full_bases(
+        entries: @mutable [RetainedBaseEntry],
         count: u64,
-        target_key: u64,
-        entry_index: u64
-    ) -> bool
+        read_idx: u64,
+        write_idx: u64
+    ) -> u64
         reaches none
-        requires count <= MAX_IN_PROCESS_CORES
-        requires entry_index <= count
-        terminates by count - entry_index
+        requires count <= entries.length
+        requires read_idx <= count
+        requires write_idx <= read_idx
+        ensures result <= count
+        terminates by count - read_idx
     {
-        match entry_index < count {
-            false -> false,
-            true ->
-                match entries.entries[entry_index].key_id == target_key {
-                    true -> true,
-                    false -> contains_base_key(entries, count, target_key, entry_index + 1u64)
-                }
-        }
-    }
-
-    machine shift_bases_left(
-        entries: @mutable RetainedBaseTable,
-        entry_index: u64
-    )
-        reaches none
-        requires entry_index >= 1u64
-        requires entry_index <= MAX_IN_PROCESS_CORES
-        terminates by MAX_IN_PROCESS_CORES - entry_index
-    {
-        match entry_index < MAX_IN_PROCESS_CORES {
-            false -> {},
+        match read_idx < count {
+            false -> write_idx,
             true -> {
-                entries.entries[entry_index - 1u64] = entries.entries[entry_index];
-                shift_bases_left(entries, entry_index + 1u64)
+                let row: RetainedBaseEntry = entries[read_idx];
+                match row.declarations_only {
+                    true -> compact_full_bases(entries, count, read_idx + 1u64, write_idx),
+                    false -> {
+                        entries[write_idx] = row;
+                        compact_full_bases(entries, count, read_idx + 1u64, write_idx + 1u64)
+                    }
+                }
             }
         }
     }
 }
 
-// Mirrors `core_store::release_declaration_bases` (75ea3a674):
-// evicts declaration-only bases in place while preserving ordinary full bases in FIFO order,
-// returning the number of retired declaration-only entries.
 public machine release_declaration_bases(
     table: @mutable RetainedBaseTable
 ) -> u64
@@ -527,37 +658,9 @@ public machine release_declaration_bases(
         true -> table.entry_count,
         false -> MAX_IN_PROCESS_CORES
     };
-    let kept: u64 = compact_full_bases(table, bounded_count, 0u64, 0u64);
-    table.entry_count = kept;
-    bounded_count - kept
-
-    machine compact_full_bases(
-        entries: @mutable RetainedBaseTable,
-        count: u64,
-        read_idx: u64,
-        write_idx: u64
-    ) -> u64
-        reaches none
-        requires count <= MAX_IN_PROCESS_CORES
-        requires read_idx <= count
-        requires write_idx <= read_idx
-        ensures result <= count
-        terminates by count - read_idx
-    {
-        match read_idx < count {
-            false -> write_idx,
-            true -> {
-                let row: RetainedBaseEntry = entries.entries[read_idx];
-                match row.declarations_only {
-                    true -> compact_full_bases(entries, count, read_idx + 1u64, write_idx),
-                    false -> {
-                        entries.entries[write_idx] = row;
-                        compact_full_bases(entries, count, read_idx + 1u64, write_idx + 1u64)
-                    }
-                }
-            }
-        }
-    }
+    let outcome: ReleaseDeclarationBasesOutcome = release_declaration_bases_in_slice(@mutable table.entries[..], bounded_count);
+    table.entry_count = outcome.kept_count;
+    outcome.retired_count
 }
 
 machine copy_digest32_at_loop(
