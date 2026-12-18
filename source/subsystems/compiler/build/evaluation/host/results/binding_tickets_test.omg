@@ -370,6 +370,10 @@ public machine test_unsafe_atoms_require_an_executed_pair_and_the_returned_owner
     check(|vocabulary|::unsafe_atom_set_is_empty(|tickets|::returned_unsafe_atoms(@host, owner)));
     check(|tickets|::dispatch(@mutable host, owner, site(5, 1), receiver) in |tickets|::Result::Ticket);
     check(|tickets|::dispatch(@mutable host, owner, site(6, 2), |tickets|::Arguments::Unsigned { ticket: 1 }) in |tickets|::Result::Unit);
+    check(host.unsafe_enables == 2);
+    check(|tickets|::dispatch(@mutable host, owner, site(3, 1), receiver) in |tickets|::Result::Ticket);
+    check(|tickets|::dispatch(@mutable host, owner, site(4, 2), |tickets|::Arguments::Unsigned { ticket: 2 }) in |tickets|::Result::Unit);
+    check(host.unsafe_enables == 3 && host.consumed == 3);
     check(|tickets|::finish(@mutable host, owner, true) in |tickets|::Completion::Returned);
     let atoms: |vocabulary|::UnsafeAtomSet = |tickets|::returned_unsafe_atoms(@host, owner);
     check(atoms.bits == (|vocabulary|::unsafe_atom_bit(read) | |vocabulary|::unsafe_atom_bit(foreign)));
@@ -378,6 +382,7 @@ public machine test_unsafe_atoms_require_an_executed_pair_and_the_returned_owner
     other.fingerprint[31] = 1;
     check(|vocabulary|::unsafe_atom_set_is_empty(|tickets|::returned_unsafe_atoms(@host, other)));
     |tickets|::begin(@mutable host, other, original);
+    check(host.unsafe_enables == 0);
     check(|tickets|::finish(@mutable host, other, true) in |tickets|::Completion::Returned);
     check(|vocabulary|::unsafe_atom_set_is_empty(|tickets|::returned_unsafe_atoms(@host, other)));
 }
@@ -396,7 +401,7 @@ public machine test_unconsumed_ticket_discards_committed_unsafe_atoms()
     check(|tickets|::dispatch(@mutable host, owner, site(1, 1), receiver) in |tickets|::Result::Ticket);
     check(|tickets|::dispatch(@mutable host, owner, site(2, 2), |tickets|::Arguments::Unsigned { ticket: 1 }) in |tickets|::Result::Unit);
     check(|tickets|::finish(@mutable host, owner, true) in |tickets|::Completion::Refused);
-    check(|vocabulary|::unsafe_atom_set_is_empty(host.enabled_unsafe_atoms));
+    check(host.unsafe_enables == 0 && |vocabulary|::unsafe_atom_set_is_empty(host.enabled_unsafe_atoms));
     check(!|tickets|::returned_to(@host, owner));
 }
 

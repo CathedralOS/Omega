@@ -163,6 +163,9 @@ public data Activation {
     service_paths: [u8; 32768];
     service_bytes: u64;
     // Product policy, kept separate from the running Build's services.
+    // Several successful requests can enable the same atom. Each retires
+    // a distinct ticket even though the resulting permission is a set.
+    unsafe_enables: u64;
     enabled_unsafe_atoms: |vocabulary|::UnsafeAtomSet;
     provider_sites: u64;
     providers: [Provider; 512];
@@ -217,6 +220,7 @@ public machine begin(
     host.service_count = 0;
     host.deferred_count = 0;
     host.service_bytes = 0;
+    host.unsafe_enables = 0;
     host.enabled_unsafe_atoms = |vocabulary|::unsafe_atom_set_empty();
     host.option_count = 0;
     host.provider_count = 0;
@@ -712,6 +716,7 @@ machine commit(
                     transition {
                         !(arguments in Arguments::Unsigned) || occurrence != origin || atom != prepared -> Result::Refused,
                         _ -> {
+                            host.unsafe_enables = host.unsafe_enables +| 1;
                             host.enabled_unsafe_atoms = |vocabulary|::unsafe_atom_set_insert(host.enabled_unsafe_atoms, atom);
                             Result::Unit
                         }
@@ -889,6 +894,7 @@ public machine finish(
             host.service_count = 0;
             host.deferred_count = 0;
             host.service_bytes = 0;
+            host.unsafe_enables = 0;
             host.enabled_unsafe_atoms = |vocabulary|::unsafe_atom_set_empty();
             host.option_count = 0;
             host.provider_count = 0;

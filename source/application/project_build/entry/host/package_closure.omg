@@ -127,19 +127,18 @@ machine retain_requests_scoped(
     let described: u64 = host.roots.descriptions;
     let services: u64 = host.roots.service_count;
     let reflected: bool = returned && services != 0 && services <= described && services <= host.roots.services.length && host.roots.option_count <= host.roots.options.length;
-    let accounted: u64 = providers +| groups +| described +| natives;
+    let accounted: u64 = providers +| groups +| described +| natives +| host.roots.unsafe_enables;
     let consumed_after_commit: u64 = consumed -| committed;
     // Only bundled toolchain libraries (e.g. {system}) may enable unsafe atoms
     // for their own native bindings; ordinary packages remain strictly fail-closed.
-    let unsafe_ok: bool = host.roots.enabled_unsafe_atoms.bits == 0 || (bundled_child && !application && returned);
-    let tickets_ok: bool = match host.roots.enabled_unsafe_atoms.bits != 0 && bundled_child && !application && returned {
-        true -> consumed_after_commit >= accounted && consumed_after_commit -| accounted <= 64u64,
-        false -> consumed_after_commit == accounted
+    let unsafe_ok: bool = match host.roots.unsafe_enables == 0 {
+        true -> host.roots.enabled_unsafe_atoms.bits == 0,
+        false -> bundled_child && !application && returned && host.roots.enabled_unsafe_atoms.bits != 0
     };
     result.requires_admission = result.requires_admission || result.pending_providers != 0 || (!application && committed != 0) || (providers != 0
         && !pending && !child_provider_ok) || (natives != 0 && !native_ok) || (groups != 0 && (!returned || groups > host.roots.groups.length))
-        || host.roots.issued != consumed || consumed > host.roots.pending.length || consumed < committed || !tickets_ok || (!reflected && (described != 0
-        || services != 0 || host.roots.option_count != 0)) || host.roots.deferred_count != 0 || !unsafe_ok || count > host.dependencies.length
+        || host.roots.issued != consumed || consumed > host.roots.pending.length || consumed < committed || consumed_after_commit != accounted
+        || (!reflected && (described != 0 || services != 0 || host.roots.option_count != 0)) || host.roots.deferred_count != 0 || !unsafe_ok || count > host.dependencies.length
         || !ordinary(@host.dependencies[..count], reflected, host.service_ids.length, 0);
 
     match !result.requires_admission {
