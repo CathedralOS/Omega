@@ -402,6 +402,10 @@ name = "core_crypto_vectors"
 path = "tests/library/core_crypto_vectors.rs"
 
 [[test]]
+name = "core_pqc_vectors"
+path = "tests/library/core_pqc_vectors.rs"
+
+[[test]]
 name = "generic_vec"
 path = "tests/library/generic_vec.rs"
 

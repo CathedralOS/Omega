@@ -1,0 +1,488 @@
+// Pure-Omega allocation-free FIPS 202 (SHA-3 and SHAKE) implementation.
+// Provides Keccak-f[1600], streaming absorb/squeeze sponges, and one-shot
+// SHA3-256, SHA3-512, SHAKE128, and SHAKE256.
+use math/nat.omg;
+
+public const SHA3_256_DIGEST_LEN: u64 = 32u64;
+public const SHA3_512_DIGEST_LEN: u64 = 64u64;
+public const SHAKE128_RATE: u64 = 168u64;
+public const SHAKE256_RATE: u64 = 136u64;
+public const SHA3_256_RATE: u64 = 136u64;
+public const SHA3_512_RATE: u64 = 72u64;
+
+const DOMAIN_SHA3: u8 = 0x06u8;
+const DOMAIN_SHAKE: u8 = 0x1fu8;
+
+public data Sponge {
+    lanes: [u64; 25];
+    rate: u64;
+    position: u64;
+    domain_separator: u8;
+    squeezing: bool;
+}
+
+machine rotl64(
+    value: u64,
+    shift: u64
+) -> u64
+    requires shift >= 1u64 && shift <= 63u64
+    reaches none
+{
+    (value <<% shift) | (value >>(64u64 - shift))
+}
+
+machine round_constant(
+    round_index: u64
+) -> u64
+    requires round_index < 24u64
+    reaches none
+{
+    match round_index {
+        0u64 -> 0x0000000000000001u64,
+        1u64 -> 0x0000000000008082u64,
+        2u64 -> 0x800000000000808au64,
+        3u64 -> 0x8000000080008000u64,
+        4u64 -> 0x000000000000808bu64,
+        5u64 -> 0x0000000080000001u64,
+        6u64 -> 0x8000000080008081u64,
+        7u64 -> 0x8000000000008009u64,
+        8u64 -> 0x000000000000008au64,
+        9u64 -> 0x0000000000000088u64,
+        10u64 -> 0x0000000080008009u64,
+        11u64 -> 0x000000008000000au64,
+        12u64 -> 0x000000008000808bu64,
+        13u64 -> 0x800000000000008bu64,
+        14u64 -> 0x8000000000008089u64,
+        15u64 -> 0x8000000000008003u64,
+        16u64 -> 0x8000000000008002u64,
+        17u64 -> 0x8000000000000080u64,
+        18u64 -> 0x000000000000800au64,
+        19u64 -> 0x800000008000000au64,
+        20u64 -> 0x8000000080008081u64,
+        21u64 -> 0x8000000000008080u64,
+        22u64 -> 0x0000000080000001u64,
+        _ -> 0x8000000080008008u64
+    }
+}
+
+machine keccak_round(
+    lanes: @mutable [u64; 25],
+    constant: u64
+)
+    reaches none
+{
+    // Theta
+    let col0: u64 = lanes[0] ^ lanes[5] ^ lanes[10] ^ lanes[15] ^ lanes[20];
+    let col1: u64 = lanes[1] ^ lanes[6] ^ lanes[11] ^ lanes[16] ^ lanes[21];
+    let col2: u64 = lanes[2] ^ lanes[7] ^ lanes[12] ^ lanes[17] ^ lanes[22];
+    let col3: u64 = lanes[3] ^ lanes[8] ^ lanes[13] ^ lanes[18] ^ lanes[23];
+    let col4: u64 = lanes[4] ^ lanes[9] ^ lanes[14] ^ lanes[19] ^ lanes[24];
+
+    let diff0: u64 = col4 ^ rotl64(col1, 1u64);
+    let diff1: u64 = col0 ^ rotl64(col2, 1u64);
+    let diff2: u64 = col1 ^ rotl64(col3, 1u64);
+    let diff3: u64 = col2 ^ rotl64(col4, 1u64);
+    let diff4: u64 = col3 ^ rotl64(col0, 1u64);
+
+    // Rho and Pi combined
+    let b0: u64 = lanes[0] ^ diff0;
+    let b10: u64 = rotl64(lanes[1] ^ diff1, 1u64);
+    let b20: u64 = rotl64(lanes[2] ^ diff2, 62u64);
+    let b5: u64 = rotl64(lanes[3] ^ diff3, 28u64);
+    let b15: u64 = rotl64(lanes[4] ^ diff4, 27u64);
+
+    let b16: u64 = rotl64(lanes[5] ^ diff0, 36u64);
+    let b1: u64 = rotl64(lanes[6] ^ diff1, 44u64);
+    let b11: u64 = rotl64(lanes[7] ^ diff2, 6u64);
+    let b21: u64 = rotl64(lanes[8] ^ diff3, 55u64);
+    let b6: u64 = rotl64(lanes[9] ^ diff4, 20u64);
+
+    let b7: u64 = rotl64(lanes[10] ^ diff0, 3u64);
+    let b17: u64 = rotl64(lanes[11] ^ diff1, 10u64);
+    let b2: u64 = rotl64(lanes[12] ^ diff2, 43u64);
+    let b12: u64 = rotl64(lanes[13] ^ diff3, 25u64);
+    let b22: u64 = rotl64(lanes[14] ^ diff4, 39u64);
+
+    let b23: u64 = rotl64(lanes[15] ^ diff0, 41u64);
+    let b8: u64 = rotl64(lanes[16] ^ diff1, 45u64);
+    let b18: u64 = rotl64(lanes[17] ^ diff2, 15u64);
+    let b3: u64 = rotl64(lanes[18] ^ diff3, 21u64);
+    let b13: u64 = rotl64(lanes[19] ^ diff4, 8u64);
+
+    let b14: u64 = rotl64(lanes[20] ^ diff0, 18u64);
+    let b24: u64 = rotl64(lanes[21] ^ diff1, 2u64);
+    let b9: u64 = rotl64(lanes[22] ^ diff2, 61u64);
+    let b19: u64 = rotl64(lanes[23] ^ diff3, 56u64);
+    let b4: u64 = rotl64(lanes[24] ^ diff4, 14u64);
+
+    // Chi and Iota
+    let mask: u64 = 0xffffffffffffffffu64;
+    lanes[0] = (b0 ^ ((b1 ^ mask) & b2)) ^ constant;
+    lanes[1] = b1 ^ ((b2 ^ mask) & b3);
+    lanes[2] = b2 ^ ((b3 ^ mask) & b4);
+    lanes[3] = b3 ^ ((b4 ^ mask) & b0);
+    lanes[4] = b4 ^ ((b0 ^ mask) & b1);
+
+    lanes[5] = b5 ^ ((b6 ^ mask) & b7);
+    lanes[6] = b6 ^ ((b7 ^ mask) & b8);
+    lanes[7] = b7 ^ ((b8 ^ mask) & b9);
+    lanes[8] = b8 ^ ((b9 ^ mask) & b5);
+    lanes[9] = b9 ^ ((b5 ^ mask) & b6);
+
+    lanes[10] = b10 ^ ((b11 ^ mask) & b12);
+    lanes[11] = b11 ^ ((b12 ^ mask) & b13);
+    lanes[12] = b12 ^ ((b13 ^ mask) & b14);
+    lanes[13] = b13 ^ ((b14 ^ mask) & b10);
+    lanes[14] = b14 ^ ((b10 ^ mask) & b11);
+
+    lanes[15] = b15 ^ ((b16 ^ mask) & b17);
+    lanes[16] = b16 ^ ((b17 ^ mask) & b18);
+    lanes[17] = b17 ^ ((b18 ^ mask) & b19);
+    lanes[18] = b18 ^ ((b19 ^ mask) & b15);
+    lanes[19] = b19 ^ ((b15 ^ mask) & b16);
+
+    lanes[20] = b20 ^ ((b21 ^ mask) & b22);
+    lanes[21] = b21 ^ ((b22 ^ mask) & b23);
+    lanes[22] = b22 ^ ((b23 ^ mask) & b24);
+    lanes[23] = b23 ^ ((b24 ^ mask) & b20);
+    lanes[24] = b24 ^ ((b20 ^ mask) & b21);
+}
+
+public machine keccak_f1600(
+    lanes: @mutable [u64; 25]
+)
+    reaches none
+{
+    loop_rounds(lanes, 0u64)
+
+    machine loop_rounds(
+        lanes: @mutable [u64; 25],
+        round_index: u64
+    )
+        requires round_index <= 24u64
+        reaches none
+        terminates by round_index -> |nat|::Nat::IncreasingTo(24u64)
+    {
+        transition round_index < 24u64 {
+            true -> step_round(lanes, round_index),
+            _ -> done()
+        }
+    }
+
+    machine step_round(
+        lanes: @mutable [u64; 25],
+        round_index: u64
+    )
+        requires round_index < 24u64
+        reaches none
+        terminates by round_index -> |nat|::Nat::IncreasingTo(24u64)
+    {
+        keccak_round(lanes, round_constant(round_index));
+        loop_rounds(lanes, round_index + 1u64)
+    }
+
+    machine done()
+        reaches none
+    {
+    }
+}
+
+machine zero_lanes(
+    lanes: @mutable [u64; 25]
+)
+    reaches none
+{
+    clear_loop(lanes, 0u64)
+
+    machine clear_loop(
+        lanes: @mutable [u64; 25],
+        lane_index: u64
+    )
+        requires lane_index <= 25u64
+        reaches none
+        terminates by lane_index -> |nat|::Nat::IncreasingTo(25u64)
+    {
+        transition lane_index < 25u64 {
+            true -> step_clear(lanes, lane_index),
+            _ -> done()
+        }
+    }
+
+    machine step_clear(
+        lanes: @mutable [u64; 25],
+        lane_index: u64
+    )
+        requires lane_index < 25u64
+        reaches none
+        terminates by lane_index -> |nat|::Nat::IncreasingTo(25u64)
+    {
+        lanes[lane_index] = 0u64;
+        clear_loop(lanes, lane_index + 1u64)
+    }
+
+    machine done()
+        reaches none
+    {
+    }
+}
+
+machine init_sponge(
+    rate: u64,
+    domain_separator: u8
+) -> Sponge
+    requires rate > 0u64 && rate <= 200u64
+    ensures result.rate == rate && result.position == 0u64 && !result.squeezing
+    reaches none
+{
+    mutable sponge: Sponge;
+    zero_lanes(@mutable sponge.lanes);
+    sponge.rate = rate;
+    sponge.position = 0u64;
+    sponge.domain_separator = domain_separator;
+    sponge.squeezing = false;
+    sponge
+}
+
+public machine init_shake128(
+) -> Sponge
+    ensures result.rate == 168u64 && result.position == 0u64 && !result.squeezing
+    reaches none
+{
+    init_sponge(SHAKE128_RATE, DOMAIN_SHAKE)
+}
+
+public machine init_shake256(
+) -> Sponge
+    ensures result.rate == 136u64 && result.position == 0u64 && !result.squeezing
+    reaches none
+{
+    init_sponge(SHAKE256_RATE, DOMAIN_SHAKE)
+}
+
+public machine init_sha3_256(
+) -> Sponge
+    ensures result.rate == 136u64 && result.position == 0u64 && !result.squeezing
+    reaches none
+{
+    init_sponge(SHA3_256_RATE, DOMAIN_SHA3)
+}
+
+public machine init_sha3_512(
+) -> Sponge
+    ensures result.rate == 72u64 && result.position == 0u64 && !result.squeezing
+    reaches none
+{
+    init_sponge(SHA3_512_RATE, DOMAIN_SHA3)
+}
+
+machine xor_byte_at(
+    lanes: @mutable [u64; 25],
+    byte_offset: u64,
+    byte_value: u8
+)
+    requires byte_offset < 200u64
+    reaches none
+{
+    let lane_index: u64 = byte_offset / 8u64;
+    let bit_shift: u64 = (byte_offset % 8u64) * 8u64;
+    lanes[lane_index] = lanes[lane_index] ^ ((byte_value as u64) <<% bit_shift);
+}
+
+machine read_byte_at(
+    lanes: @[u64; 25],
+    byte_offset: u64
+) -> u8
+    requires byte_offset < 200u64
+    reaches none
+{
+    let lane_index: u64 = byte_offset / 8u64;
+    let bit_shift: u64 = (byte_offset % 8u64) * 8u64;
+    ((lanes[lane_index] >> bit_shift) & 0xffu64) as u8
+}
+
+public machine absorb_byte(
+    sponge: @mutable Sponge,
+    byte_value: u8
+)
+    requires sponge.rate > 0u64 && sponge.rate <= 200u64 && sponge.position < sponge.rate && !sponge.squeezing
+    ensures sponge.rate > 0u64 && sponge.rate <= 200u64 && sponge.position < sponge.rate && !sponge.squeezing
+    reaches none
+{
+    xor_byte_at(@mutable sponge.lanes, sponge.position, byte_value);
+    let next_position: u64 = sponge.position + 1u64;
+    match next_position == sponge.rate {
+        true -> {
+            keccak_f1600(@mutable sponge.lanes);
+            sponge.position = 0u64;
+        },
+        false -> {
+            sponge.position = next_position;
+        }
+    }
+}
+
+public machine absorb(
+    sponge: @mutable Sponge,
+    input: @[u8]
+)
+    requires sponge.rate > 0u64 && sponge.rate <= 200u64 && sponge.position < sponge.rate && !sponge.squeezing
+    ensures sponge.rate > 0u64 && sponge.rate <= 200u64 && sponge.position < sponge.rate && !sponge.squeezing
+    reaches none
+{
+    absorb_loop(sponge, input, 0u64)
+
+    machine absorb_loop(
+        sponge: @mutable Sponge,
+        input: @[u8],
+        byte_index: u64
+    )
+        requires sponge.rate > 0u64 && sponge.rate <= 200u64 && sponge.position < sponge.rate && !sponge.squeezing && byte_index <= input.length
+        ensures sponge.rate > 0u64 && sponge.rate <= 200u64 && sponge.position < sponge.rate && !sponge.squeezing
+        reaches none
+        terminates by input.length - byte_index
+    {
+        transition byte_index < input.length {
+            true -> absorb_step(sponge, input, byte_index),
+            _ -> {}
+        }
+    }
+
+    machine absorb_step(
+        sponge: @mutable Sponge,
+        input: @[u8],
+        byte_index: u64
+    )
+        requires sponge.rate > 0u64 && sponge.rate <= 200u64 && sponge.position < sponge.rate && !sponge.squeezing && byte_index < input.length
+        ensures sponge.rate > 0u64 && sponge.rate <= 200u64 && sponge.position < sponge.rate && !sponge.squeezing
+        reaches none
+        terminates by input.length - byte_index
+    {
+        absorb_byte(sponge, input[byte_index]);
+        absorb_loop(sponge, input, byte_index + 1u64)
+    }
+}
+
+public machine finalize(
+    sponge: @mutable Sponge
+)
+    requires sponge.rate > 0u64 && sponge.rate <= 200u64 && sponge.position < sponge.rate && !sponge.squeezing
+    ensures sponge.rate > 0u64 && sponge.rate <= 200u64 && sponge.position == 0u64 && sponge.squeezing
+    reaches none
+{
+    xor_byte_at(@mutable sponge.lanes, sponge.position, sponge.domain_separator);
+    xor_byte_at(@mutable sponge.lanes, sponge.rate - 1u64, 0x80u8);
+    keccak_f1600(@mutable sponge.lanes);
+    sponge.position = 0u64;
+    sponge.squeezing = true;
+}
+
+public machine squeeze_byte(
+    sponge: @mutable Sponge
+) -> u8
+    requires sponge.rate > 0u64 && sponge.rate <= 200u64 && sponge.position <= sponge.rate && sponge.squeezing
+    ensures sponge.rate > 0u64 && sponge.rate <= 200u64 && sponge.position <= sponge.rate && sponge.squeezing
+    reaches none
+{
+    match sponge.position == sponge.rate {
+        true -> {
+            keccak_f1600(@mutable sponge.lanes);
+            let value: u8 = read_byte_at(@sponge.lanes, 0u64);
+            sponge.position = 1u64;
+            value
+        },
+        false -> {
+            let value: u8 = read_byte_at(@sponge.lanes, sponge.position);
+            sponge.position = sponge.position + 1u64;
+            value
+        }
+    }
+}
+
+public machine squeeze(
+    sponge: @mutable Sponge,
+    output: @mutable [u8]
+)
+    requires sponge.rate > 0u64 && sponge.rate <= 200u64 && sponge.position <= sponge.rate && sponge.squeezing
+    ensures sponge.rate > 0u64 && sponge.rate <= 200u64 && sponge.position <= sponge.rate && sponge.squeezing
+    reaches none
+{
+    squeeze_loop(sponge, output, 0u64)
+
+    machine squeeze_loop(
+        sponge: @mutable Sponge,
+        output: @mutable [u8],
+        byte_index: u64
+    )
+        requires sponge.rate > 0u64 && sponge.rate <= 200u64 && sponge.position <= sponge.rate && sponge.squeezing && byte_index <= output.length
+        ensures sponge.rate > 0u64 && sponge.rate <= 200u64 && sponge.position <= sponge.rate && sponge.squeezing
+        reaches none
+        terminates by output.length - byte_index
+    {
+        transition byte_index < output.length {
+            true -> squeeze_step(sponge, output, byte_index),
+            _ -> {}
+        }
+    }
+
+    machine squeeze_step(
+        sponge: @mutable Sponge,
+        output: @mutable [u8],
+        byte_index: u64
+    )
+        requires sponge.rate > 0u64 && sponge.rate <= 200u64 && sponge.position <= sponge.rate && sponge.squeezing && byte_index < output.length
+        ensures sponge.rate > 0u64 && sponge.rate <= 200u64 && sponge.position <= sponge.rate && sponge.squeezing
+        reaches none
+        terminates by output.length - byte_index
+    {
+        output[byte_index] = squeeze_byte(sponge);
+        squeeze_loop(sponge, output, byte_index + 1u64)
+    }
+}
+
+public machine sha3_256(
+    input: @[u8],
+    output: @mutable [u8; 32]
+)
+    reaches none
+{
+    mutable sponge: Sponge = init_sha3_256();
+    absorb(@mutable sponge, input);
+    finalize(@mutable sponge);
+    squeeze(@mutable sponge, @mutable output[..]);
+}
+
+public machine sha3_512(
+    input: @[u8],
+    output: @mutable [u8; 64]
+)
+    reaches none
+{
+    mutable sponge: Sponge = init_sha3_512();
+    absorb(@mutable sponge, input);
+    finalize(@mutable sponge);
+    squeeze(@mutable sponge, @mutable output[..]);
+}
+
+public machine shake128(
+    input: @[u8],
+    output: @mutable [u8]
+)
+    reaches none
+{
+    mutable sponge: Sponge = init_shake128();
+    absorb(@mutable sponge, input);
+    finalize(@mutable sponge);
+    squeeze(@mutable sponge, output);
+}
+
+public machine shake256(
+    input: @[u8],
+    output: @mutable [u8]
+)
+    reaches none
+{
+    mutable sponge: Sponge = init_shake256();
+    absorb(@mutable sponge, input);
+    finalize(@mutable sponge);
+    squeeze(@mutable sponge, output);
+}
