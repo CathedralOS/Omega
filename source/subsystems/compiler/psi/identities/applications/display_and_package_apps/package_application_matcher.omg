@@ -128,9 +128,9 @@ public machine check_witness_substitution(
             true -> {
                 let top: u64 = sp - 1u64;
                 let fr: ComparePairFrame = frames[top];
-                match fr.pub_idx >= nodes.length || fr.act_idx >= nodes.length {
-                    true -> false,
-                    false -> {
+                match fr.pub_idx < nodes.length && fr.act_idx < nodes.length {
+                    false -> false,
+                    true -> {
                         let pn: TypeAppNode = nodes[fr.pub_idx];
                         let an: TypeAppNode = nodes[fr.act_idx];
                         match pn.kind != 1u8 || an.kind != 1u8 || pn.id != an.id || pn.arg_count != an.arg_count {

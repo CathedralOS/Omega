@@ -28,19 +28,8 @@ public data ProviderAndSchemaCatalogTestBuffers {
 }
 
 public trait ProviderAndSchemaCatalogTests {
-    machine run(
-        buffers: @mutable ProviderAndSchemaCatalogTestBuffers
-    )
+    machine run()
         crashes? Trap;
-}
-
-public data ProviderAndSchemaCatalogTestFn = machine(buffers: @mutable ProviderAndSchemaCatalogTestBuffers) crashes? Trap;
-
-public machine with_provider_and_schema_catalog_bufs<const Test: ProviderAndSchemaCatalogTestFn>()
-    crashes? Trap
-{
-    mutable buffers: ProviderAndSchemaCatalogTestBuffers;
-    Test(@mutable buffers);
 }
 
 data MachineDeclOffsets [copy] {
@@ -523,12 +512,12 @@ machine write_sample_provider_candidate_row(
 // Test 1: Program entry contracts (including exact 68-byte Rust fixture)
 // ============================================================================
 
-public machine test_program_entry_contract_rust_fixture_and_refusals(
-    buffers: @mutable ProviderAndSchemaCatalogTestBuffers
-)
+public machine test_program_entry_contract_rust_fixture_and_refusals()
     satisfies ProviderAndSchemaCatalogTests::run
     crashes? Trap
 {
+    mutable storage: ProviderAndSchemaCatalogTestBuffers;
+    let buffers: @mutable ProviderAndSchemaCatalogTestBuffers = @mutable storage;
     // Exact 68-byte section captured from Rust `--emit-psi` (1 row including list count).
     let rust_fixture: [u8; 68] = "\x01\0\0\0\x0C\0\0\0linux_x86_64\x01\0\0\0\0\0\0\0\x1F\x02\0\0\x8A\x01\0\0\x43\x06\x3F\x34\xCE\x8C\x87\xCA\x08\x6A\x4F\xE9\xE8\x2E\x3B\xE3\x2E\x99\x06\xF8\xC0\x22\xA7\xC4\x75\xCA\x7F\x54\x8E\xCB\xD6\xAD";
 
@@ -600,12 +589,12 @@ public machine test_program_entry_contract_rust_fixture_and_refusals(
 // Test 2: Service schemas positive and negative
 // ============================================================================
 
-public machine test_service_schema_catalog_positive_and_negative(
-    buffers: @mutable ProviderAndSchemaCatalogTestBuffers
-)
+public machine test_service_schema_catalog_positive_and_negative()
     satisfies ProviderAndSchemaCatalogTests::run
     crashes? Trap
 {
+    mutable storage: ProviderAndSchemaCatalogTestBuffers;
+    let buffers: @mutable ProviderAndSchemaCatalogTestBuffers = @mutable storage;
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
     put_u32(@mutable writer, @mutable buffers.encoded[..], 1u32);
     write_sample_service_schema_row(@mutable writer, @mutable buffers.encoded[..]);
@@ -708,12 +697,12 @@ public machine test_service_schema_catalog_positive_and_negative(
 // Test 3: Provider selections & provider exports
 // ============================================================================
 
-public machine test_provider_selections_and_exports(
-    buffers: @mutable ProviderAndSchemaCatalogTestBuffers
-)
+public machine test_provider_selections_and_exports()
     satisfies ProviderAndSchemaCatalogTests::run
     crashes? Trap
 {
+    mutable storage: ProviderAndSchemaCatalogTestBuffers;
+    let buffers: @mutable ProviderAndSchemaCatalogTestBuffers = @mutable storage;
     // Two valid ProviderSelection rows.
     mutable selection_writer: |wire|::WireWriter = |wire|::writer_new();
     put_u32(@mutable selection_writer, @mutable buffers.encoded[..], 2u32);
@@ -838,12 +827,12 @@ public machine test_provider_selections_and_exports(
 // Test 4: Opaque representations & unoptimized behavior
 // ============================================================================
 
-public machine test_opaque_representations_and_unoptimized_behavior(
-    buffers: @mutable ProviderAndSchemaCatalogTestBuffers
-)
+public machine test_opaque_representations_and_unoptimized_behavior()
     satisfies ProviderAndSchemaCatalogTests::run
     crashes? Trap
 {
+    mutable storage: ProviderAndSchemaCatalogTestBuffers;
+    let buffers: @mutable ProviderAndSchemaCatalogTestBuffers = @mutable storage;
     mutable opaque_writer: |wire|::WireWriter = |wire|::writer_new();
     put_u32(@mutable opaque_writer, @mutable buffers.encoded[..], 2u32);
     let first_opaque_offset: u64 = opaque_writer.offset;
@@ -956,12 +945,12 @@ public machine test_opaque_representations_and_unoptimized_behavior(
 // Test 5: External providers positive and negative
 // ============================================================================
 
-public machine test_external_providers_positive_and_negative(
-    buffers: @mutable ProviderAndSchemaCatalogTestBuffers
-)
+public machine test_external_providers_positive_and_negative()
     satisfies ProviderAndSchemaCatalogTests::run
     crashes? Trap
 {
+    mutable storage: ProviderAndSchemaCatalogTestBuffers;
+    let buffers: @mutable ProviderAndSchemaCatalogTestBuffers = @mutable storage;
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
     put_u32(@mutable writer, @mutable buffers.encoded[..], 2u32);
 
@@ -1067,12 +1056,12 @@ public machine test_external_providers_positive_and_negative(
 // Test 6: Provider candidates & provider instance requirements
 // ============================================================================
 
-public machine test_provider_candidates_and_instance_requirements(
-    buffers: @mutable ProviderAndSchemaCatalogTestBuffers
-)
+public machine test_provider_candidates_and_instance_requirements()
     satisfies ProviderAndSchemaCatalogTests::run
     crashes? Trap
 {
+    mutable storage: ProviderAndSchemaCatalogTestBuffers;
+    let buffers: @mutable ProviderAndSchemaCatalogTestBuffers = @mutable storage;
     // Provider candidates: 2 rows with equal boundary/identities and increasing candidate IDs.
     mutable candidate_writer: |wire|::WireWriter = |wire|::writer_new();
     put_u32(@mutable candidate_writer, @mutable buffers.encoded[..], 2u32);
@@ -1198,12 +1187,12 @@ public machine test_provider_candidates_and_instance_requirements(
 // Test 7: Combined sequential reader across all 9 sections
 // ============================================================================
 
-public machine test_combined_provider_and_schema_catalogs_sequence(
-    buffers: @mutable ProviderAndSchemaCatalogTestBuffers
-)
+public machine test_combined_provider_and_schema_catalogs_sequence()
     satisfies ProviderAndSchemaCatalogTests::run
     crashes? Trap
 {
+    mutable storage: ProviderAndSchemaCatalogTestBuffers;
+    let buffers: @mutable ProviderAndSchemaCatalogTestBuffers = @mutable storage;
     // All 9 sections empty (9 * 4 = 36 zero bytes) with zero-length slices.
     mutable empty_bytes: [u8; 36];
     let empty_combined: |catalog|::ProviderAndSchemaCatalogResult = |catalog|::decode_provider_and_schema_catalogs(
@@ -1379,12 +1368,12 @@ machine write_entry(
     put_u8(writer, bytes, 1);
 }
 
-public machine test_entry_contract_references(
-    buffers: @mutable ProviderAndSchemaCatalogTestBuffers
-)
+public machine test_entry_contract_references()
     satisfies ProviderAndSchemaCatalogTests::run
     crashes? Trap
 {
+    mutable storage: ProviderAndSchemaCatalogTestBuffers;
+    let buffers: @mutable ProviderAndSchemaCatalogTestBuffers = @mutable storage;
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
     put_raw_bytes(@mutable writer, @mutable buffers.encoded[..], "Serviceapplied(Service)");
     let start: u64 = writer.offset;

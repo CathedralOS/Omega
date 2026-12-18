@@ -9,19 +9,8 @@ public data TargetLayoutsTestBufs {
 }
 
 public trait TargetLayoutsTests {
-    machine run(
-        bufs: @mutable TargetLayoutsTestBufs
-    )
+    machine run()
         crashes? Trap;
-}
-
-public data TargetLayoutsTestFn = machine(bufs: @mutable TargetLayoutsTestBufs) crashes? Trap;
-
-public machine with_target_layouts_bufs<const Test: TargetLayoutsTestFn>()
-    crashes? Trap
-{
-    mutable bufs: TargetLayoutsTestBufs;
-    Test(@mutable bufs);
 }
 
 machine assert_ok(
@@ -225,12 +214,12 @@ machine setup_valid_record_and_overlay(
     m.apps_len = 1u64;
 }
 
-public machine test_target_layouts_record_and_overlay_contracts(
-    bufs: @mutable TargetLayoutsTestBufs
-)
+public machine test_target_layouts_record_and_overlay_contracts()
     satisfies TargetLayoutsTests::run
     crashes? Trap
 {
+    mutable storage: TargetLayoutsTestBufs;
+    let bufs: @mutable TargetLayoutsTestBufs = @mutable storage;
     setup_valid_record_and_overlay(@mutable bufs.model);
     assert_ok(|tl|::tl_validate_module(@bufs.model, @mutable bufs.scratch) == |tl|::TL_OK);
 
@@ -291,12 +280,12 @@ public machine test_target_layouts_record_and_overlay_contracts(
     assert_ok(|tl|::tl_validate_module(@bufs.model, @mutable bufs.scratch) == |tl|::TL_OK);
 }
 
-public machine test_target_layouts_tagged_sum_contracts(
-    bufs: @mutable TargetLayoutsTestBufs
-)
+public machine test_target_layouts_tagged_sum_contracts()
     satisfies TargetLayoutsTests::run
     crashes? Trap
 {
+    mutable storage: TargetLayoutsTestBufs;
+    let bufs: @mutable TargetLayoutsTestBufs = @mutable storage;
     setup_valid_record_and_overlay(@mutable bufs.model);
 
     // Convert record 1 / schema 2 into TargetSum / Sum with 1 payload case (case 7 / schema case 8).
@@ -366,12 +355,12 @@ public machine test_target_layouts_tagged_sum_contracts(
     assert_ok(|tl|::tl_validate_module(@bufs.model, @mutable bufs.scratch) == |tl|::TL_OK);
 }
 
-public machine test_target_layouts_unbounded_slices(
-    bufs: @mutable TargetLayoutsTestBufs
-)
+public machine test_target_layouts_unbounded_slices()
     satisfies TargetLayoutsTests::run
     crashes? Trap
 {
+    mutable storage: TargetLayoutsTestBufs;
+    let bufs: @mutable TargetLayoutsTestBufs = @mutable storage;
     bufs.model.apps_len = 0u64;
     // Exercise beyond all legacy caps:
     // - 40 identities (> 32), 80 types (> 32), 40 apps (> 16 apps and > 32 records)

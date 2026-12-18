@@ -15,19 +15,8 @@ public data CallValidationTestBufs {
 }
 
 public trait CallValidationTests {
-    machine run(
-        bufs: @mutable CallValidationTestBufs
-    )
+    machine run()
         crashes? Trap;
-}
-
-public data CallValidationTestFn = machine(bufs: @mutable CallValidationTestBufs) crashes? Trap;
-
-public machine with_call_validation_bufs<const Test: CallValidationTestFn>()
-    crashes? Trap
-{
-    mutable bufs: CallValidationTestBufs;
-    Test(@mutable bufs);
 }
 
 machine assert_ok(
@@ -44,12 +33,12 @@ machine assert_ok(
     }
 }
 
-public machine test_task_activation_validation_and_refusals(
-    bufs: @mutable CallValidationTestBufs
-)
+public machine test_task_activation_validation_and_refusals()
     satisfies CallValidationTests::run
     crashes? Trap
 {
+    mutable storage: CallValidationTestBufs;
+    let bufs: @mutable CallValidationTestBufs = @mutable storage;
     // Empty demands fast path.
     bufs.ta_mod.demands_len = 0u64;
     assert_ok(|ta|::ta_validate_module(@bufs.ta_mod, @mutable bufs.ta_scratch) == |ta|::TA_OK);
@@ -142,12 +131,12 @@ public machine test_task_activation_validation_and_refusals(
     assert_ok(|ta|::ta_validate_module(@bufs.ta_mod, @mutable bufs.ta_scratch) == |ta|::TA_ERR_LIVE_CARRY);
 }
 
-public machine test_task_activation_unbounded_slices(
-    bufs: @mutable CallValidationTestBufs
-)
+public machine test_task_activation_unbounded_slices()
     satisfies CallValidationTests::run
     crashes? Trap
 {
+    mutable storage: CallValidationTestBufs;
+    let bufs: @mutable CallValidationTestBufs = @mutable storage;
     bufs.ta_mod.demands_len = 0u64;
     // Exercise beyond all legacy caps:
     // - 40 demands (> 8 demands / > 32 owned_preps)
@@ -482,12 +471,12 @@ public machine test_task_activation_unbounded_slices(
     }
 }
 
-public machine test_installed_interrupts_validation_and_refusals(
-    bufs: @mutable CallValidationTestBufs
-)
+public machine test_installed_interrupts_validation_and_refusals()
     satisfies CallValidationTests::run
     crashes? Trap
 {
+    mutable storage: CallValidationTestBufs;
+    let bufs: @mutable CallValidationTestBufs = @mutable storage;
     // Fast path: 0 calls and 0 registrations passes immediately.
     assert_ok(|ii|::ii_validate_installed_interrupts(
         @bufs.ii_calls[0u64..0u64],
@@ -573,12 +562,12 @@ public machine test_installed_interrupts_validation_and_refusals(
     ) == |ii|::II_ERR_BAD_CALLBACK);
 }
 
-public machine test_installed_interrupts_unbounded_slices(
-    bufs: @mutable CallValidationTestBufs
-)
+public machine test_installed_interrupts_unbounded_slices()
     satisfies CallValidationTests::run
     crashes? Trap
 {
+    mutable storage: CallValidationTestBufs;
+    let bufs: @mutable CallValidationTestBufs = @mutable storage;
     bufs.ta_mod.demands_len = 0u64;
     // 48 out-of-order install calls (> 32 legacy cap), 10 existing callbacks + 48 new callbacks = 58 total (> 32).
     mutable install_calls: [|ii|::InterruptInstallCall; 48] = zero_value::<[|ii|::InterruptInstallCall; 48]>();

@@ -426,9 +426,9 @@ public machine contains_membership_into(
                                                         match node.shape_kind != TYPE_SHAPE_COMPOSITE {
                                                             true -> MembershipCheck { code: ERR_INVALID_TAG, found: false },
                                                             false ->
-                                                                match node.field_start > edges.length || node.field_count > edges.length - node.field_start {
-                                                                    true -> MembershipCheck { code: ERR_INVALID_SPAN, found: false },
-                                                                    false -> {
+                                                                match node.field_start <= edges.length && node.field_count <= edges.length - node.field_start {
+                                                                    false -> MembershipCheck { code: ERR_INVALID_SPAN, found: false },
+                                                                    true -> {
                                                                         let er: EdgeScan = scan_edges(
                                                                             edges,
                                                                             sorted_field_rows,

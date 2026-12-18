@@ -9,19 +9,8 @@ public data ProofScopeTestBufs {
 }
 
 public trait ProofScopeTests {
-    machine run(
-        bufs: @mutable ProofScopeTestBufs
-    )
+    machine run()
         crashes? Trap;
-}
-
-public data ProofScopeTestFn = machine(bufs: @mutable ProofScopeTestBufs) crashes? Trap;
-
-public machine with_proof_scope_bufs<const Test: ProofScopeTestFn>()
-    crashes? Trap
-{
-    mutable bufs: ProofScopeTestBufs;
-    Test(@mutable bufs);
 }
 
 machine assert_ok(
@@ -185,12 +174,12 @@ machine setup_valid_base(
     m.callables_len = 2u64;
 }
 
-public machine test_proof_scope_headers_and_recursion(
-    bufs: @mutable ProofScopeTestBufs
-)
+public machine test_proof_scope_headers_and_recursion()
     satisfies ProofScopeTests::run
     crashes? Trap
 {
+    mutable storage: ProofScopeTestBufs;
+    let bufs: @mutable ProofScopeTestBufs = @mutable storage;
     setup_valid_base(@mutable bufs.model);
     assert_ok(|ps|::ps_validate_scope(@bufs.model, @mutable bufs.scratch) == |ps|::PS_OK);
 
@@ -229,12 +218,12 @@ public machine test_proof_scope_headers_and_recursion(
     assert_ok(|ps|::ps_validate_scope(@bufs.model, @mutable bufs.scratch) == |ps|::PS_OK);
 }
 
-public machine test_proof_scope_ownership_callables_and_bindings(
-    bufs: @mutable ProofScopeTestBufs
-)
+public machine test_proof_scope_ownership_callables_and_bindings()
     satisfies ProofScopeTests::run
     crashes? Trap
 {
+    mutable storage: ProofScopeTestBufs;
+    let bufs: @mutable ProofScopeTestBufs = @mutable storage;
     setup_valid_base(@mutable bufs.model);
     assert_ok(|ps|::ps_validate_scope(@bufs.model, @mutable bufs.scratch) == |ps|::PS_OK);
 
@@ -287,12 +276,12 @@ public machine test_proof_scope_ownership_callables_and_bindings(
     assert_ok(|ps|::ps_validate_scope(@bufs.model, @mutable bufs.scratch) == |ps|::PS_OK);
 }
 
-public machine test_proof_scope_unbounded_slices(
-    bufs: @mutable ProofScopeTestBufs
-)
+public machine test_proof_scope_unbounded_slices()
     satisfies ProofScopeTests::run
     crashes? Trap
 {
+    mutable storage: ProofScopeTestBufs;
+    let bufs: @mutable ProofScopeTestBufs = @mutable storage;
     bufs.model.decls_len = 0u64;
     // 40-element tables (> 32 legacy cap) and 20 recursive components (> 16 legacy cap).
     mutable identity_nonempty: [bool; 40] = zero_value::<[bool; 40]>();

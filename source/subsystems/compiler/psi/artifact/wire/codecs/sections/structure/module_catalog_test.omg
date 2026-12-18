@@ -22,19 +22,8 @@ public data ModuleCatalogTestBuffers {
 }
 
 public trait ModuleCatalogTests {
-    machine run(
-        buffers: @mutable ModuleCatalogTestBuffers
-    )
+    machine run()
         crashes? Trap;
-}
-
-public data ModuleCatalogTestFn = machine(buffers: @mutable ModuleCatalogTestBuffers) crashes? Trap;
-
-public machine with_module_catalog_bufs<const Test: ModuleCatalogTestFn>()
-    crashes? Trap
-{
-    mutable buffers: ModuleCatalogTestBuffers;
-    Test(@mutable buffers);
 }
 
 machine require_true(
@@ -670,12 +659,12 @@ machine verify_truncation_rollback_and_machine_capacity_limit(
     };
 }
 
-public machine test_structural_catalog_links(
-    buffers: @mutable ModuleCatalogTestBuffers
-)
+public machine test_structural_catalog_links()
     satisfies ModuleCatalogTests::run
     crashes? Trap
 {
+    mutable storage: ModuleCatalogTestBuffers;
+    let buffers: @mutable ModuleCatalogTestBuffers = @mutable storage;
     verify_elements(buffers);
     let offsets: PopulatedModuleOffsets = put_populated_full_module(@mutable buffers.encoded[..], 1, 2);
     let length: u64 = offsets.total_length;
@@ -819,12 +808,12 @@ public machine test_structural_catalog_links(
     }
 }
 
-public machine test_portable_entry_links(
-    buffers: @mutable ModuleCatalogTestBuffers
-)
+public machine test_portable_entry_links()
     satisfies ModuleCatalogTests::run
     crashes? Trap
 {
+    mutable storage: ModuleCatalogTestBuffers;
+    let buffers: @mutable ModuleCatalogTestBuffers = @mutable storage;
     // Two bodies, IDs 1 and 7. The populated module has concrete root reach.
     check_entry(buffers, |prefix|::CallableEntry::Machine { id: 7 }, true);
     check_entry(buffers, |prefix|::CallableEntry::Machine { id: 2 }, false);
@@ -867,12 +856,12 @@ public machine test_portable_entry_links(
     }
 }
 
-public machine test_module_catalog_end_to_end(
-    buffers: @mutable ModuleCatalogTestBuffers
-)
+public machine test_module_catalog_end_to_end()
     satisfies ModuleCatalogTests::run
     crashes? Trap
 {
+    mutable storage: ModuleCatalogTestBuffers;
+    let buffers: @mutable ModuleCatalogTestBuffers = @mutable storage;
     verify_empty_full_semantic_module(buffers);
     verify_populated_full_semantic_module(buffers);
     verify_trailing_bytes_rejected_at_eof(buffers);
