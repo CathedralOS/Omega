@@ -846,11 +846,20 @@ pub(super) fn evaluate_binary_const(
                 BinaryOperator::And | BinaryOperator::Or => None,
             }
         }
+        (
+            PreparedConstValue::Uint(0) | PreparedConstValue::Int(0),
+            PreparedConstValue::FloatBits(rhs_bits),
+        ) if negation && operator == BinaryOperator::Subtract => {
+            Some(PreparedConstValue::FloatBits(rhs_bits ^ (1u64 << 63)))
+        }
         (PreparedConstValue::FloatBits(lhs_bits), PreparedConstValue::FloatBits(rhs_bits)) => {
             let lhs = f64::from_bits(lhs_bits);
             let rhs = f64::from_bits(rhs_bits);
             match operator {
                 BinaryOperator::Add => Some(PreparedConstValue::FloatBits((lhs + rhs).to_bits())),
+                BinaryOperator::Subtract if negation => {
+                    Some(PreparedConstValue::FloatBits(rhs_bits ^ (1u64 << 63)))
+                }
                 BinaryOperator::Subtract => {
                     Some(PreparedConstValue::FloatBits((lhs - rhs).to_bits()))
                 }

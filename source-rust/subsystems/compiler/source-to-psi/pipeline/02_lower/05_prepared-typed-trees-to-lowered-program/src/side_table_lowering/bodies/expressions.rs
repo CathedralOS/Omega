@@ -1145,6 +1145,46 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         // Custom operator machine overload (e.g. `machine == f64::Marked::same`).
                         let left_domain = self.expression_semantic_domain(binary.left, &left);
                         let right_domain = self.expression_semantic_domain(binary.right, &right);
+                        // IEEE-754 unary negation (`-x`) flips the sign bit (`F32::negate` /
+                        // `F64::negate`) rather than subtracting from `+0.0`, which would map
+                        // `-(+0.0)` to `+0.0` under round-to-nearest-even.
+                        if binary.negation
+                            && other == BinaryOperator::Subtract
+                            && right_domain.is_none()
+                            && let Some(ValueType::Scalar(ScalarType::IeeeFloat(right_fmt), _)) =
+                                right.result
+                        {
+                            let op_name = match right_fmt {
+                                IeeeFloatFormat::Binary32 => "F32::negate",
+                                IeeeFloatFormat::Binary64 => "F64::negate",
+                            };
+                            if let Some(operation) =
+                                language_core::float_operations::canonical_exact_entry(op_name)
+                            {
+                                let float_ty = ValueType::plain(ScalarType::IeeeFloat(right_fmt));
+                                let boundary_id = self
+                                    .context
+                                    .intern_float_unary_boundary(operation, right_fmt);
+                                return Ok(Expression {
+                                    call_context: None,
+                                    kind: ExpressionKind::Call {
+                                        callee: CallTarget::Boundary {
+                                            boundary: boundary_id,
+                                            installed_interrupt: None,
+                                        },
+                                        required_contract: None,
+                                        static_reach_binding: None,
+                                        static_reach_arguments: Vec::new(),
+                                        forwarded_binders: Vec::new(),
+                                        proof_arguments: Vec::new(),
+                                        arguments: vec![right],
+                                        designated: None,
+                                    },
+                                    result: Some(float_ty),
+                                    source,
+                                });
+                            }
+                        }
                         let custom_operator_target = self
                             .context
                             .resolve_call_target(
