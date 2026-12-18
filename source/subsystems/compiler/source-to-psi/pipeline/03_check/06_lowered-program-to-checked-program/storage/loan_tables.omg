@@ -224,43 +224,40 @@ machine sift_down_action_order(
     order_scratch: @mutable [u64],
     copy_scratch: @[ActionCohortRow],
     heap_len: u64,
-    root: u64,
-    steps_remaining: u64
+    root: u64
 )
     requires heap_len <= order_scratch.length
     requires root < heap_len
-    terminates by steps_remaining
+    terminates by heap_len - root
 {
-    match steps_remaining > 0u64 && root < 4611686018427387903u64 {
+    let remaining_after_root: u64 = (heap_len - root) - 1u64;
+    match root < remaining_after_root {
         false -> {},
         true -> {
-            let left: u64 = root * 2u64 + 1u64;
-            match left < heap_len && left < order_scratch.length {
-                false -> {},
+            let tail_count: u64 = remaining_after_root - root;
+            let left: u64 = heap_len - tail_count;
+            let best_left: u64 = match action_order_lt(copy_scratch, order_scratch[root], order_scratch[left]) {
+                true -> left,
+                false -> root
+            };
+            let best: u64 = match tail_count > 1u64 {
                 true -> {
-                    let right: u64 = left + 1u64;
-                    let best_left: u64 = match action_order_lt(copy_scratch, order_scratch[root], order_scratch[left]) {
-                        true -> left,
-                        false -> root
-                    };
-                    let best: u64 = match right < heap_len && right < order_scratch.length {
-                        true ->
-                            match action_order_lt(copy_scratch, order_scratch[best_left], order_scratch[right]) {
-                                true -> right,
-                                false -> best_left
-                            },
+                    let right: u64 = heap_len - (tail_count - 1u64);
+                    match action_order_lt(copy_scratch, order_scratch[best_left], order_scratch[right]) {
+                        true -> right,
                         false -> best_left
-                    };
-                    match best == root {
-                        true -> {},
-                        false -> {
-                            let saved: u64 = order_scratch[root];
-                            order_scratch[root] = order_scratch[best];
-                            order_scratch[best] = saved;
-                            sift_down_action_order(order_scratch, copy_scratch, heap_len, best, steps_remaining - 1u64)
-                        }
                     }
-                }
+                },
+                false -> best_left
+            };
+            match best != root && best < heap_len && heap_len - best < heap_len - root {
+                true -> {
+                    let saved: u64 = order_scratch[root];
+                    order_scratch[root] = order_scratch[best];
+                    order_scratch[best] = saved;
+                    sift_down_action_order(order_scratch, copy_scratch, heap_len, best)
+                },
+                false -> {}
             }
         }
     }
@@ -280,7 +277,7 @@ machine build_action_order_heap(
         true -> {},
         false -> {
             let root: u64 = next_root - 1u64;
-            sift_down_action_order(order_scratch, copy_scratch, heap_len, root, 64u64);
+            sift_down_action_order(order_scratch, copy_scratch, heap_len, root);
             build_action_order_heap(order_scratch, copy_scratch, heap_len, root)
         }
     }
@@ -301,7 +298,7 @@ machine extract_action_order_heap(
             let top: u64 = order_scratch[0u64];
             order_scratch[0u64] = order_scratch[last];
             order_scratch[last] = top;
-            sift_down_action_order(order_scratch, copy_scratch, last, 0u64, 64u64);
+            sift_down_action_order(order_scratch, copy_scratch, last, 0u64);
             extract_action_order_heap(order_scratch, copy_scratch, last)
         }
     }
@@ -428,26 +425,34 @@ machine bsearch_action_key(
     target_edge: u64,
     target_ord: u32,
     low_index: u64,
-    high_index: u64,
-    remaining_steps: u64
+    upper_bound: u64,
+    remaining_span: u64
 ) -> u64
-    requires low_index <= high_index && high_index <= action_keys.length
-    ensures result >= low_index && result <= high_index
-    terminates by remaining_steps
+    requires upper_bound <= action_keys.length
+    requires low_index <= upper_bound
+    requires remaining_span <= upper_bound - low_index
+    ensures result >= low_index && result <= upper_bound
+    terminates by remaining_span
 {
-    transition low_index < high_index && remaining_steps > 0u64 {
-        false -> low_index,
-        true -> {
-            let span: u64 = high_index - low_index;
-            let half: u64 = span / 2u64;
-            match half < span {
+    transition remaining_span == 0u64 {
+        true -> low_index,
+        false -> {
+            let half_span: u64 = remaining_span / 2u64;
+            match half_span < remaining_span && half_span <= upper_bound - low_index {
                 false -> low_index,
                 true -> {
-                    let mid_index: u64 = low_index + half;
+                    let mid_index: u64 = low_index + half_span;
                     let mid_key: ActionCohortKey = action_keys[mid_index];
                     match action_key_lt(mid_key.edge_id, mid_key.action_ordinal, target_edge, target_ord) {
-                        true -> bsearch_action_key(action_keys, target_edge, target_ord, mid_index + 1u64, high_index, remaining_steps - 1u64),
-                        false -> bsearch_action_key(action_keys, target_edge, target_ord, low_index, mid_index, remaining_steps - 1u64)
+                        true -> {
+                            let next_low: u64 = mid_index + 1u64;
+                            let next_span: u64 = (remaining_span - half_span) - 1u64;
+                            match next_low <= upper_bound && next_span <= upper_bound - next_low && next_span < remaining_span {
+                                true -> bsearch_action_key(action_keys, target_edge, target_ord, next_low, upper_bound, next_span),
+                                false -> next_low
+                            }
+                        },
+                        false -> bsearch_action_key(action_keys, target_edge, target_ord, low_index, upper_bound, half_span)
                     }
                 }
             }
@@ -495,43 +500,40 @@ machine call_arg_row_lt(
 machine sift_down_call_arg_rows(
     rows: @mutable [CallArgLoanRow],
     heap_length: u64,
-    root_index: u64,
-    steps_remaining: u64
+    root_index: u64
 )
     requires heap_length <= rows.length
     requires root_index < heap_length
-    terminates by steps_remaining
+    terminates by heap_length - root_index
 {
-    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+    let remaining_after_root: u64 = (heap_length - root_index) - 1u64;
+    match root_index < remaining_after_root {
         false -> {},
         true -> {
-            let left_child: u64 = root_index * 2u64 + 1u64;
-            match left_child < heap_length && left_child < rows.length {
-                false -> {},
+            let tail_count: u64 = remaining_after_root - root_index;
+            let left_child: u64 = heap_length - tail_count;
+            let largest_with_left: u64 = match call_arg_row_lt(rows[root_index], rows[left_child]) {
+                true -> left_child,
+                false -> root_index
+            };
+            let largest_index: u64 = match tail_count > 1u64 {
                 true -> {
-                    let right_child: u64 = left_child + 1u64;
-                    let largest_with_left: u64 = match call_arg_row_lt(rows[root_index], rows[left_child]) {
-                        true -> left_child,
-                        false -> root_index
-                    };
-                    let largest_index: u64 = match right_child < heap_length && right_child < rows.length {
-                        true ->
-                            match call_arg_row_lt(rows[largest_with_left], rows[right_child]) {
-                                true -> right_child,
-                                false -> largest_with_left
-                            },
+                    let right_child: u64 = heap_length - (tail_count - 1u64);
+                    match call_arg_row_lt(rows[largest_with_left], rows[right_child]) {
+                        true -> right_child,
                         false -> largest_with_left
-                    };
-                    match largest_index == root_index {
-                        true -> {},
-                        false -> {
-                            let saved_root: CallArgLoanRow = rows[root_index];
-                            rows[root_index] = rows[largest_index];
-                            rows[largest_index] = saved_root;
-                            sift_down_call_arg_rows(rows, heap_length, largest_index, steps_remaining - 1u64)
-                        }
                     }
-                }
+                },
+                false -> largest_with_left
+            };
+            match largest_index != root_index && largest_index < heap_length && heap_length - largest_index < heap_length - root_index {
+                true -> {
+                    let saved_root: CallArgLoanRow = rows[root_index];
+                    rows[root_index] = rows[largest_index];
+                    rows[largest_index] = saved_root;
+                    sift_down_call_arg_rows(rows, heap_length, largest_index)
+                },
+                false -> {}
             }
         }
     }
@@ -550,7 +552,7 @@ machine build_call_arg_rows_heap(
         true -> {},
         false -> {
             let root_index: u64 = next_root - 1u64;
-            sift_down_call_arg_rows(rows, heap_length, root_index, 64u64);
+            sift_down_call_arg_rows(rows, heap_length, root_index);
             build_call_arg_rows_heap(rows, heap_length, root_index)
         }
     }
@@ -570,7 +572,7 @@ machine extract_call_arg_rows_heap(
             let top_row: CallArgLoanRow = rows[0u64];
             rows[0u64] = rows[last_index];
             rows[last_index] = top_row;
-            sift_down_call_arg_rows(rows, last_index, 0u64, 64u64);
+            sift_down_call_arg_rows(rows, last_index, 0u64);
             extract_call_arg_rows_heap(rows, last_index)
         }
     }
@@ -609,26 +611,34 @@ machine bsearch_call_arg_start(
     target_op: u32,
     target_arg: u64,
     low_index: u64,
-    high_index: u64,
-    remaining_steps: u64
+    upper_bound: u64,
+    remaining_span: u64
 ) -> u64
-    requires low_index <= high_index && high_index <= sorted_rows.length
-    ensures result >= low_index && result <= high_index
-    terminates by remaining_steps
+    requires upper_bound <= sorted_rows.length
+    requires low_index <= upper_bound
+    requires remaining_span <= upper_bound - low_index
+    ensures result >= low_index && result <= upper_bound
+    terminates by remaining_span
 {
-    transition low_index < high_index && remaining_steps > 0u64 {
-        false -> low_index,
-        true -> {
-            let span: u64 = high_index - low_index;
-            let half: u64 = span / 2u64;
-            match half < span {
+    transition remaining_span == 0u64 {
+        true -> low_index,
+        false -> {
+            let half_span: u64 = remaining_span / 2u64;
+            match half_span < remaining_span && half_span <= upper_bound - low_index {
                 false -> low_index,
                 true -> {
-                    let mid_index: u64 = low_index + half;
+                    let mid_index: u64 = low_index + half_span;
                     let mid_row: CallArgLoanRow = sorted_rows[mid_index];
                     match call_arg_key_lt(mid_row.block_id, mid_row.op_ordinal, mid_row.arg_position, target_block, target_op, target_arg) {
-                        true -> bsearch_call_arg_start(sorted_rows, target_block, target_op, target_arg, mid_index + 1u64, high_index, remaining_steps - 1u64),
-                        false -> bsearch_call_arg_start(sorted_rows, target_block, target_op, target_arg, low_index, mid_index, remaining_steps - 1u64)
+                        true -> {
+                            let next_low: u64 = mid_index + 1u64;
+                            let next_span: u64 = (remaining_span - half_span) - 1u64;
+                            match next_low <= upper_bound && next_span <= upper_bound - next_low && next_span < remaining_span {
+                                true -> bsearch_call_arg_start(sorted_rows, target_block, target_op, target_arg, next_low, upper_bound, next_span),
+                                false -> next_low
+                            }
+                        },
+                        false -> bsearch_call_arg_start(sorted_rows, target_block, target_op, target_arg, low_index, upper_bound, half_span)
                     }
                 }
             }
@@ -697,43 +707,40 @@ machine seed_precedes(
 machine sift_down_exposed_seeds(
     seeds: @mutable [ExposedRegionSeed],
     heap_length: u64,
-    root_index: u64,
-    steps_remaining: u64
+    root_index: u64
 )
     requires heap_length <= seeds.length
     requires root_index < heap_length
-    terminates by steps_remaining
+    terminates by heap_length - root_index
 {
-    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+    let remaining_after_root: u64 = (heap_length - root_index) - 1u64;
+    match root_index < remaining_after_root {
         false -> {},
         true -> {
-            let left_child: u64 = root_index * 2u64 + 1u64;
-            match left_child < heap_length && left_child < seeds.length {
-                false -> {},
+            let tail_count: u64 = remaining_after_root - root_index;
+            let left_child: u64 = heap_length - tail_count;
+            let largest_with_left: u64 = match seed_precedes(seeds[root_index], seeds[left_child]) {
+                true -> left_child,
+                false -> root_index
+            };
+            let largest_index: u64 = match tail_count > 1u64 {
                 true -> {
-                    let right_child: u64 = left_child + 1u64;
-                    let largest_with_left: u64 = match seed_precedes(seeds[root_index], seeds[left_child]) {
-                        true -> left_child,
-                        false -> root_index
-                    };
-                    let largest_index: u64 = match right_child < heap_length && right_child < seeds.length {
-                        true ->
-                            match seed_precedes(seeds[largest_with_left], seeds[right_child]) {
-                                true -> right_child,
-                                false -> largest_with_left
-                            },
+                    let right_child: u64 = heap_length - (tail_count - 1u64);
+                    match seed_precedes(seeds[largest_with_left], seeds[right_child]) {
+                        true -> right_child,
                         false -> largest_with_left
-                    };
-                    match largest_index == root_index {
-                        true -> {},
-                        false -> {
-                            let saved_root: ExposedRegionSeed = seeds[root_index];
-                            seeds[root_index] = seeds[largest_index];
-                            seeds[largest_index] = saved_root;
-                            sift_down_exposed_seeds(seeds, heap_length, largest_index, steps_remaining - 1u64)
-                        }
                     }
-                }
+                },
+                false -> largest_with_left
+            };
+            match largest_index != root_index && largest_index < heap_length && heap_length - largest_index < heap_length - root_index {
+                true -> {
+                    let saved_root: ExposedRegionSeed = seeds[root_index];
+                    seeds[root_index] = seeds[largest_index];
+                    seeds[largest_index] = saved_root;
+                    sift_down_exposed_seeds(seeds, heap_length, largest_index)
+                },
+                false -> {}
             }
         }
     }
@@ -752,7 +759,7 @@ machine build_exposed_seeds_heap(
         true -> {},
         false -> {
             let root_index: u64 = next_root - 1u64;
-            sift_down_exposed_seeds(seeds, heap_length, root_index, 64u64);
+            sift_down_exposed_seeds(seeds, heap_length, root_index);
             build_exposed_seeds_heap(seeds, heap_length, root_index)
         }
     }
@@ -772,7 +779,7 @@ machine extract_exposed_seeds_heap(
             let top_seed: ExposedRegionSeed = seeds[0u64];
             seeds[0u64] = seeds[last_index];
             seeds[last_index] = top_seed;
-            sift_down_exposed_seeds(seeds, last_index, 0u64, 64u64);
+            sift_down_exposed_seeds(seeds, last_index, 0u64);
             extract_exposed_seeds_heap(seeds, last_index)
         }
     }
@@ -1191,43 +1198,40 @@ machine block_write_lt(
 machine sift_down_block_writes(
     rows: @mutable [BlockWriteRow],
     heap_length: u64,
-    root_index: u64,
-    steps_remaining: u64
+    root_index: u64
 )
     requires heap_length <= rows.length
     requires root_index < heap_length
-    terminates by steps_remaining
+    terminates by heap_length - root_index
 {
-    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+    let remaining_after_root: u64 = (heap_length - root_index) - 1u64;
+    match root_index < remaining_after_root {
         false -> {},
         true -> {
-            let left_child: u64 = root_index * 2u64 + 1u64;
-            match left_child < heap_length && left_child < rows.length {
-                false -> {},
+            let tail_count: u64 = remaining_after_root - root_index;
+            let left_child: u64 = heap_length - tail_count;
+            let largest_with_left: u64 = match block_write_lt(rows[root_index], rows[left_child]) {
+                true -> left_child,
+                false -> root_index
+            };
+            let largest_index: u64 = match tail_count > 1u64 {
                 true -> {
-                    let right_child: u64 = left_child + 1u64;
-                    let largest_with_left: u64 = match block_write_lt(rows[root_index], rows[left_child]) {
-                        true -> left_child,
-                        false -> root_index
-                    };
-                    let largest_index: u64 = match right_child < heap_length && right_child < rows.length {
-                        true ->
-                            match block_write_lt(rows[largest_with_left], rows[right_child]) {
-                                true -> right_child,
-                                false -> largest_with_left
-                            },
+                    let right_child: u64 = heap_length - (tail_count - 1u64);
+                    match block_write_lt(rows[largest_with_left], rows[right_child]) {
+                        true -> right_child,
                         false -> largest_with_left
-                    };
-                    match largest_index == root_index {
-                        true -> {},
-                        false -> {
-                            let saved_root: BlockWriteRow = rows[root_index];
-                            rows[root_index] = rows[largest_index];
-                            rows[largest_index] = saved_root;
-                            sift_down_block_writes(rows, heap_length, largest_index, steps_remaining - 1u64)
-                        }
                     }
-                }
+                },
+                false -> largest_with_left
+            };
+            match largest_index != root_index && largest_index < heap_length && heap_length - largest_index < heap_length - root_index {
+                true -> {
+                    let saved_root: BlockWriteRow = rows[root_index];
+                    rows[root_index] = rows[largest_index];
+                    rows[largest_index] = saved_root;
+                    sift_down_block_writes(rows, heap_length, largest_index)
+                },
+                false -> {}
             }
         }
     }
@@ -1246,7 +1250,7 @@ machine build_block_writes_heap(
         true -> {},
         false -> {
             let root_index: u64 = next_root - 1u64;
-            sift_down_block_writes(rows, heap_length, root_index, 64u64);
+            sift_down_block_writes(rows, heap_length, root_index);
             build_block_writes_heap(rows, heap_length, root_index)
         }
     }
@@ -1266,7 +1270,7 @@ machine extract_block_writes_heap(
             let top_row: BlockWriteRow = rows[0u64];
             rows[0u64] = rows[last_index];
             rows[last_index] = top_row;
-            sift_down_block_writes(rows, last_index, 0u64, 64u64);
+            sift_down_block_writes(rows, last_index, 0u64);
             extract_block_writes_heap(rows, last_index)
         }
     }
@@ -1556,25 +1560,33 @@ machine bsearch_root_place(
     roots: @[u64],
     target_root: u64,
     low_index: u64,
-    high_index: u64,
-    remaining_steps: u64
+    upper_bound: u64,
+    remaining_span: u64
 ) -> u64
-    requires low_index <= high_index && high_index <= roots.length
-    ensures result >= low_index && result <= high_index
-    terminates by remaining_steps
+    requires upper_bound <= roots.length
+    requires low_index <= upper_bound
+    requires remaining_span <= upper_bound - low_index
+    ensures result >= low_index && result <= upper_bound
+    terminates by remaining_span
 {
-    transition low_index < high_index && remaining_steps > 0u64 {
-        false -> low_index,
-        true -> {
-            let span: u64 = high_index - low_index;
-            let half: u64 = span / 2u64;
-            match half < span {
+    transition remaining_span == 0u64 {
+        true -> low_index,
+        false -> {
+            let half_span: u64 = remaining_span / 2u64;
+            match half_span < remaining_span && half_span <= upper_bound - low_index {
                 false -> low_index,
                 true -> {
-                    let mid_index: u64 = low_index + half;
+                    let mid_index: u64 = low_index + half_span;
                     match roots[mid_index] < target_root {
-                        true -> bsearch_root_place(roots, target_root, mid_index + 1u64, high_index, remaining_steps - 1u64),
-                        false -> bsearch_root_place(roots, target_root, low_index, mid_index, remaining_steps - 1u64)
+                        true -> {
+                            let next_low: u64 = mid_index + 1u64;
+                            let next_span: u64 = (remaining_span - half_span) - 1u64;
+                            match next_low <= upper_bound && next_span <= upper_bound - next_low && next_span < remaining_span {
+                                true -> bsearch_root_place(roots, target_root, next_low, upper_bound, next_span),
+                                false -> next_low
+                            }
+                        },
+                        false -> bsearch_root_place(roots, target_root, low_index, upper_bound, half_span)
                     }
                 }
             }
@@ -1791,43 +1803,40 @@ machine sift_down_entry_obs_order(
     order_scratch: @mutable [u64],
     copy_scratch: @[BlockEntryObservation],
     heap_len: u64,
-    root: u64,
-    steps_remaining: u64
+    root: u64
 )
     requires heap_len <= order_scratch.length
     requires root < heap_len
-    terminates by steps_remaining
+    terminates by heap_len - root
 {
-    match steps_remaining > 0u64 && root < 4611686018427387903u64 {
+    let remaining_after_root: u64 = (heap_len - root) - 1u64;
+    match root < remaining_after_root {
         false -> {},
         true -> {
-            let left: u64 = root * 2u64 + 1u64;
-            match left < heap_len && left < order_scratch.length {
-                false -> {},
+            let tail_count: u64 = remaining_after_root - root;
+            let left: u64 = heap_len - tail_count;
+            let best_left: u64 = match entry_obs_order_lt(copy_scratch, order_scratch[root], order_scratch[left]) {
+                true -> left,
+                false -> root
+            };
+            let best: u64 = match tail_count > 1u64 {
                 true -> {
-                    let right: u64 = left + 1u64;
-                    let best_left: u64 = match entry_obs_order_lt(copy_scratch, order_scratch[root], order_scratch[left]) {
-                        true -> left,
-                        false -> root
-                    };
-                    let best: u64 = match right < heap_len && right < order_scratch.length {
-                        true ->
-                            match entry_obs_order_lt(copy_scratch, order_scratch[best_left], order_scratch[right]) {
-                                true -> right,
-                                false -> best_left
-                            },
+                    let right: u64 = heap_len - (tail_count - 1u64);
+                    match entry_obs_order_lt(copy_scratch, order_scratch[best_left], order_scratch[right]) {
+                        true -> right,
                         false -> best_left
-                    };
-                    match best == root {
-                        true -> {},
-                        false -> {
-                            let saved: u64 = order_scratch[root];
-                            order_scratch[root] = order_scratch[best];
-                            order_scratch[best] = saved;
-                            sift_down_entry_obs_order(order_scratch, copy_scratch, heap_len, best, steps_remaining - 1u64)
-                        }
                     }
-                }
+                },
+                false -> best_left
+            };
+            match best != root && best < heap_len && heap_len - best < heap_len - root {
+                true -> {
+                    let saved: u64 = order_scratch[root];
+                    order_scratch[root] = order_scratch[best];
+                    order_scratch[best] = saved;
+                    sift_down_entry_obs_order(order_scratch, copy_scratch, heap_len, best)
+                },
+                false -> {}
             }
         }
     }
@@ -1847,7 +1856,7 @@ machine build_entry_obs_order_heap(
         true -> {},
         false -> {
             let root: u64 = next_root - 1u64;
-            sift_down_entry_obs_order(order_scratch, copy_scratch, heap_len, root, 64u64);
+            sift_down_entry_obs_order(order_scratch, copy_scratch, heap_len, root);
             build_entry_obs_order_heap(order_scratch, copy_scratch, heap_len, root)
         }
     }
@@ -1868,7 +1877,7 @@ machine extract_entry_obs_order_heap(
             let top: u64 = order_scratch[0u64];
             order_scratch[0u64] = order_scratch[last];
             order_scratch[last] = top;
-            sift_down_entry_obs_order(order_scratch, copy_scratch, last, 0u64, 64u64);
+            sift_down_entry_obs_order(order_scratch, copy_scratch, last, 0u64);
             extract_entry_obs_order_heap(order_scratch, copy_scratch, last)
         }
     }
@@ -1929,7 +1938,10 @@ public machine finalize_block_entry_observations_with_scratch(
                     };
                     match sort_ok {
                         false -> FinalizeEntryObservationsResult { ok: false, count: 0u64 },
-                        true -> FinalizeEntryObservationsResult { ok: true, count: dedup_entry_obs_loop(1u64, 1u64, count, rows) }
+                        true -> FinalizeEntryObservationsResult {
+                                ok: true,
+                                count: dedup_entry_obs_loop(1u64, 1u64, count, rows)
+                            }
                     }
                 }
             }
@@ -2119,43 +2131,40 @@ machine sift_down_read_obs_order(
     order_scratch: @mutable [u64],
     copy_scratch: @[BlockReadObservationRow],
     heap_len: u64,
-    root: u64,
-    steps_remaining: u64
+    root: u64
 )
     requires heap_len <= order_scratch.length
     requires root < heap_len
-    terminates by steps_remaining
+    terminates by heap_len - root
 {
-    match steps_remaining > 0u64 && root < 4611686018427387903u64 {
+    let remaining_after_root: u64 = (heap_len - root) - 1u64;
+    match root < remaining_after_root {
         false -> {},
         true -> {
-            let left: u64 = root * 2u64 + 1u64;
-            match left < heap_len && left < order_scratch.length {
-                false -> {},
+            let tail_count: u64 = remaining_after_root - root;
+            let left: u64 = heap_len - tail_count;
+            let best_left: u64 = match read_obs_order_lt(copy_scratch, order_scratch[root], order_scratch[left]) {
+                true -> left,
+                false -> root
+            };
+            let best: u64 = match tail_count > 1u64 {
                 true -> {
-                    let right: u64 = left + 1u64;
-                    let best_left: u64 = match read_obs_order_lt(copy_scratch, order_scratch[root], order_scratch[left]) {
-                        true -> left,
-                        false -> root
-                    };
-                    let best: u64 = match right < heap_len && right < order_scratch.length {
-                        true ->
-                            match read_obs_order_lt(copy_scratch, order_scratch[best_left], order_scratch[right]) {
-                                true -> right,
-                                false -> best_left
-                            },
+                    let right: u64 = heap_len - (tail_count - 1u64);
+                    match read_obs_order_lt(copy_scratch, order_scratch[best_left], order_scratch[right]) {
+                        true -> right,
                         false -> best_left
-                    };
-                    match best == root {
-                        true -> {},
-                        false -> {
-                            let saved: u64 = order_scratch[root];
-                            order_scratch[root] = order_scratch[best];
-                            order_scratch[best] = saved;
-                            sift_down_read_obs_order(order_scratch, copy_scratch, heap_len, best, steps_remaining - 1u64)
-                        }
                     }
-                }
+                },
+                false -> best_left
+            };
+            match best != root && best < heap_len && heap_len - best < heap_len - root {
+                true -> {
+                    let saved: u64 = order_scratch[root];
+                    order_scratch[root] = order_scratch[best];
+                    order_scratch[best] = saved;
+                    sift_down_read_obs_order(order_scratch, copy_scratch, heap_len, best)
+                },
+                false -> {}
             }
         }
     }
@@ -2175,7 +2184,7 @@ machine build_read_obs_order_heap(
         true -> {},
         false -> {
             let root: u64 = next_root - 1u64;
-            sift_down_read_obs_order(order_scratch, copy_scratch, heap_len, root, 64u64);
+            sift_down_read_obs_order(order_scratch, copy_scratch, heap_len, root);
             build_read_obs_order_heap(order_scratch, copy_scratch, heap_len, root)
         }
     }
@@ -2196,7 +2205,7 @@ machine extract_read_obs_order_heap(
             let top: u64 = order_scratch[0u64];
             order_scratch[0u64] = order_scratch[last];
             order_scratch[last] = top;
-            sift_down_read_obs_order(order_scratch, copy_scratch, last, 0u64, 64u64);
+            sift_down_read_obs_order(order_scratch, copy_scratch, last, 0u64);
             extract_read_obs_order_heap(order_scratch, copy_scratch, last)
         }
     }
@@ -2508,43 +2517,40 @@ machine position_pair_less(
 machine sift_down_position_pairs(
     pairs: @mutable [PositionBucketPair],
     heap_length: u64,
-    root_index: u64,
-    steps_remaining: u64
+    root_index: u64
 )
     requires heap_length <= pairs.length
     requires root_index < heap_length
-    terminates by steps_remaining
+    terminates by heap_length - root_index
 {
-    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+    let remaining_after_root: u64 = (heap_length - root_index) - 1u64;
+    match root_index < remaining_after_root {
         false -> {},
         true -> {
-            let left_child: u64 = root_index * 2u64 + 1u64;
-            match left_child < heap_length && left_child < pairs.length {
-                false -> {},
+            let tail_count: u64 = remaining_after_root - root_index;
+            let left_child: u64 = heap_length - tail_count;
+            let largest_with_left: u64 = match position_pair_less(pairs[root_index], pairs[left_child]) {
+                true -> left_child,
+                false -> root_index
+            };
+            let largest_index: u64 = match tail_count > 1u64 {
                 true -> {
-                    let right_child: u64 = left_child + 1u64;
-                    let largest_with_left: u64 = match position_pair_less(pairs[root_index], pairs[left_child]) {
-                        true -> left_child,
-                        false -> root_index
-                    };
-                    let largest_index: u64 = match right_child < heap_length && right_child < pairs.length {
-                        true ->
-                            match position_pair_less(pairs[largest_with_left], pairs[right_child]) {
-                                true -> right_child,
-                                false -> largest_with_left
-                            },
+                    let right_child: u64 = heap_length - (tail_count - 1u64);
+                    match position_pair_less(pairs[largest_with_left], pairs[right_child]) {
+                        true -> right_child,
                         false -> largest_with_left
-                    };
-                    match largest_index == root_index {
-                        true -> {},
-                        false -> {
-                            let saved_root: PositionBucketPair = pairs[root_index];
-                            pairs[root_index] = pairs[largest_index];
-                            pairs[largest_index] = saved_root;
-                            sift_down_position_pairs(pairs, heap_length, largest_index, steps_remaining - 1u64)
-                        }
                     }
-                }
+                },
+                false -> largest_with_left
+            };
+            match largest_index != root_index && largest_index < heap_length && heap_length - largest_index < heap_length - root_index {
+                true -> {
+                    let saved_root: PositionBucketPair = pairs[root_index];
+                    pairs[root_index] = pairs[largest_index];
+                    pairs[largest_index] = saved_root;
+                    sift_down_position_pairs(pairs, heap_length, largest_index)
+                },
+                false -> {}
             }
         }
     }
@@ -2563,7 +2569,7 @@ machine build_position_pairs_heap(
         true -> {},
         false -> {
             let root_index: u64 = next_root - 1u64;
-            sift_down_position_pairs(pairs, heap_length, root_index, 64u64);
+            sift_down_position_pairs(pairs, heap_length, root_index);
             build_position_pairs_heap(pairs, heap_length, root_index)
         }
     }
@@ -2583,7 +2589,7 @@ machine extract_position_pairs_heap(
             let top_pair: PositionBucketPair = pairs[0u64];
             pairs[0u64] = pairs[last_index];
             pairs[last_index] = top_pair;
-            sift_down_position_pairs(pairs, last_index, 0u64, 64u64);
+            sift_down_position_pairs(pairs, last_index, 0u64);
             extract_position_pairs_heap(pairs, last_index)
         }
     }
@@ -2695,26 +2701,34 @@ machine bsearch_position_bucket(
     target_block: u64,
     target_ord: u32,
     low_index: u64,
-    high_index: u64,
-    remaining_steps: u64
+    upper_bound: u64,
+    remaining_span: u64
 ) -> u64
-    requires low_index <= high_index && high_index <= positions.length
-    ensures result >= low_index && result <= high_index
-    terminates by remaining_steps
+    requires upper_bound <= positions.length
+    requires low_index <= upper_bound
+    requires remaining_span <= upper_bound - low_index
+    ensures result >= low_index && result <= upper_bound
+    terminates by remaining_span
 {
-    match low_index < high_index && remaining_steps > 0u64 {
-        false -> low_index,
-        true -> {
-            let span: u64 = high_index - low_index;
-            let half: u64 = span / 2u64;
-            match half < span {
+    match remaining_span == 0u64 {
+        true -> low_index,
+        false -> {
+            let half_span: u64 = remaining_span / 2u64;
+            match half_span < remaining_span && half_span <= upper_bound - low_index {
                 false -> low_index,
                 true -> {
-                    let mid_index: u64 = low_index + half;
+                    let mid_index: u64 = low_index + half_span;
                     let mid: PositionBucketKey = positions[mid_index];
                     match position_key_less(mid.block_id, mid.position_ordinal, target_block, target_ord) {
-                        true -> bsearch_position_bucket(positions, target_block, target_ord, mid_index + 1u64, high_index, remaining_steps - 1u64),
-                        false -> bsearch_position_bucket(positions, target_block, target_ord, low_index, mid_index, remaining_steps - 1u64)
+                        true -> {
+                            let next_low: u64 = mid_index + 1u64;
+                            let next_span: u64 = (remaining_span - half_span) - 1u64;
+                            match next_low <= upper_bound && next_span <= upper_bound - next_low && next_span < remaining_span {
+                                true -> bsearch_position_bucket(positions, target_block, target_ord, next_low, upper_bound, next_span),
+                                false -> next_low
+                            }
+                        },
+                        false -> bsearch_position_bucket(positions, target_block, target_ord, low_index, upper_bound, half_span)
                     }
                 }
             }
