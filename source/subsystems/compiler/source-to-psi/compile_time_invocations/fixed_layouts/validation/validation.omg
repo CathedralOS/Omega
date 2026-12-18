@@ -67,7 +67,7 @@ public data RecordPlanOutcome [copy] {
     bit_span_count: u64;
 }
 
-data KeyIndex [copy] {
+public data KeyIndex [copy] {
     key: u64;
     index: u64;
 }
@@ -77,7 +77,7 @@ data LookupIndex [copy] {
     index: u64;
 }
 
-data FieldEntryRow [copy] {
+public data FieldEntryRow [copy] {
     field_index: u64;
     entry: ReturnedRecordEntry;
 }
@@ -189,17 +189,18 @@ public machine record_schema_field(
     }
 }
 
-public machine validate_returned_plan_header(
+public machine validate_returned_plan_header_slice(
     entry_count: u64,
     entries_array_len: u64,
+    expected_array_len: u64,
     size_is_dynamic: bool,
     size_fixed: u64,
     align: u64
 ) -> u8 {
-    match entries_array_len != MAX_PLAN_ENTRIES {
+    match entries_array_len != expected_array_len {
         true -> VAL_ERR_ENTRY_ARRAY_LEN,
         false ->
-            match entry_count > MAX_PLAN_ENTRIES {
+            match entry_count > expected_array_len {
                 true -> VAL_ERR_ENTRY_COUNT_RANGE,
                 false ->
                     match size_is_dynamic {
@@ -212,6 +213,16 @@ public machine validate_returned_plan_header(
                     }
             }
     }
+}
+
+public machine validate_returned_plan_header(
+    entry_count: u64,
+    entries_array_len: u64,
+    size_is_dynamic: bool,
+    size_fixed: u64,
+    align: u64
+) -> u8 {
+    validate_returned_plan_header_slice(entry_count, entries_array_len, MAX_PLAN_ENTRIES, size_is_dynamic, size_fixed, align)
 }
 
 machine fail_record(
@@ -576,9 +587,8 @@ machine partition_entries_loop(
         && schema_len <= key_index.length
         && schema_len <= has_group.length
         && schema_len <= groups.length
-        && field_entries.length == MAX_PLAN_ENTRIES
-        && fe_count <= MAX_PLAN_ENTRIES
-    ensures result.entry_count <= MAX_PLAN_ENTRIES
+        && fe_count <= field_entries.length
+    ensures result.entry_count <= field_entries.length
     reaches none
     terminates by entry_count - idx
 {
@@ -630,7 +640,7 @@ machine partition_entries_loop(
                                         }
                                     },
                                 0u8 ->
-                                    match fe_count < MAX_PLAN_ENTRIES {
+                                    match fe_count < field_entries.length {
                                         false -> PartitionOutcome {
                                                 error: VAL_ERR_CAPACITY,
                                                 offending_key: e.key,
@@ -652,7 +662,7 @@ machine partition_entries_loop(
                                         }
                                     },
                                 1u8 ->
-                                    match fe_count < MAX_PLAN_ENTRIES {
+                                    match fe_count < field_entries.length {
                                         false -> PartitionOutcome {
                                                 error: VAL_ERR_CAPACITY,
                                                 offending_key: e.key,
@@ -717,13 +727,8 @@ machine emit_be_fragment_bytes_loop(
     spans: @mutable [|ov|::FieldBits],
     span_count: u64
 ) -> ByteEmitOutcome
-    requires container_bytes >= 1u64
-        && container_bytes <= 8u64
-        && dest_bit_cur <= dest_bit_end
-        && dest_bit_end <= 64u64
-        && spans.length == MAX_BIT_SPANS
-        && span_count <= MAX_BIT_SPANS
-    ensures result.span_count <= MAX_BIT_SPANS
+    requires container_bytes >= 1u64 && container_bytes <= 8u64 && dest_bit_cur <= dest_bit_end && dest_bit_end <= 64u64 && span_count <= spans.length
+    ensures result.span_count <= spans.length
     reaches none
     terminates by dest_bit_end - dest_bit_cur
 {
@@ -732,7 +737,7 @@ machine emit_be_fragment_bytes_loop(
         false -> {
             let byte_in_container: u64 = dest_bit_cur / 8u64;
             let bit_in_byte: u64 = dest_bit_cur % 8u64;
-            match bit_in_byte < 8u64 && byte_in_container < container_bytes && span_count < MAX_BIT_SPANS {
+            match bit_in_byte < 8u64 && byte_in_container < container_bytes && span_count < spans.length {
                 false -> ByteEmitOutcome { ok: false, span_count: span_count },
                 true -> {
                     let rem_in_byte: u64 = 8u64 - bit_in_byte;
@@ -789,13 +794,8 @@ machine validate_fragments_loop(
     spans: @mutable [|ov|::FieldBits],
     span_count: u64
 ) -> FragCheckOutcome
-    requires end <= field_entries.length
-        && idx <= end
-        && numeric_bit_width >= 1u64
-        && numeric_bit_width <= 64u64
-        && spans.length == MAX_BIT_SPANS
-        && span_count <= MAX_BIT_SPANS
-    ensures result.span_count <= MAX_BIT_SPANS
+    requires end <= field_entries.length && idx <= end && numeric_bit_width >= 1u64 && numeric_bit_width <= 64u64 && span_count <= spans.length
+    ensures result.span_count <= spans.length
     reaches none
     terminates by end - idx
 {
@@ -846,7 +846,7 @@ machine validate_fragments_loop(
                                         false ->
                                             match little_endian {
                                                 true ->
-                                                    match span_count < MAX_BIT_SPANS {
+                                                    match span_count < spans.length {
                                                         false -> FragCheckOutcome {
                                                                 error: VAL_ERR_CAPACITY,
                                                                 cov_mask: cov_mask,
@@ -935,6 +935,17 @@ machine validate_fragments_loop(
     }
 }
 
+machine increment_bounded(
+    value: u64,
+    limit: u64
+) -> u64
+    requires value < limit
+    ensures result == value + 1u64 && result <= limit
+    reaches none
+{
+    value + 1u64
+}
+
 machine sweep_schema_fields_loop(
     schema: @[RecordSchemaField],
     idx: u64,
@@ -952,16 +963,14 @@ machine sweep_schema_fields_loop(
     span_count: u64
 ) -> SweepOutcome
     requires idx <= schema.length
-        && schema.length <= MAX_SCHEMA_FIELDS
         && schema.length <= has_group.length
         && schema.length <= groups.length
         && schema.length <= out_offsets.length
         && fe_count <= field_entries.length
         && fe_cursor <= fe_count
         && direct_count <= idx
-        && spans.length == MAX_BIT_SPANS
-        && span_count <= MAX_BIT_SPANS
-    ensures result.direct_count <= schema.length && result.span_count <= MAX_BIT_SPANS
+        && span_count <= spans.length
+    ensures result.direct_count <= schema.length && result.span_count <= spans.length
     reaches none
     terminates by schema.length - idx
 {
@@ -1022,6 +1031,7 @@ machine sweep_schema_fields_loop(
                                                     },
                                                 false -> {
                                                     out_offsets[idx] = off;
+                                                    let next_direct: u64 = increment_bounded(direct_count, schema.length);
                                                     match f.byte_size == 0u64 {
                                                         true ->
                                                             sweep_schema_fields_loop(
@@ -1036,12 +1046,12 @@ machine sweep_schema_fields_loop(
                                                                 has_group,
                                                                 groups,
                                                                 out_offsets,
-                                                                direct_count + 1u64,
+                                                                next_direct,
                                                                 spans,
                                                                 span_count
                                                             ),
                                                         false ->
-                                                            match span_count < MAX_BIT_SPANS {
+                                                            match span_count < spans.length {
                                                                 false ->
                                                                     SweepOutcome {
                                                                         error: VAL_ERR_CAPACITY,
@@ -1069,7 +1079,7 @@ machine sweep_schema_fields_loop(
                                                                         has_group,
                                                                         groups,
                                                                         out_offsets,
-                                                                        direct_count + 1u64,
+                                                                        next_direct,
                                                                         spans,
                                                                         span_count + 1u64
                                                                     )
@@ -1163,7 +1173,6 @@ machine collect_overlay_members_loop(
     written: u64
 ) -> u64
     requires idx <= schema.length
-        && schema.length <= MAX_SCHEMA_FIELDS
         && schema.length <= has_group.length
         && schema.length <= groups.length
         && schema.length <= out_keys.length
@@ -1191,6 +1200,125 @@ machine collect_overlay_members_loop(
     }
 }
 
+machine clear_overlay_scratch_loop(
+    has_group: @mutable [bool],
+    groups: @mutable [u64],
+    count: u64,
+    idx: u64
+)
+    requires count <= has_group.length && count <= groups.length && idx <= count
+    reaches none
+    terminates by count - idx
+{
+    match idx == count {
+        true -> {},
+        false -> {
+            has_group[idx] = false;
+            groups[idx] = 0u64;
+            clear_overlay_scratch_loop(has_group, groups, count, idx + 1u64)
+        }
+    }
+}
+
+// Validates a returned fixed-record layout plan over unbounded caller-owned slices,
+// lifting the legacy `MAX_PLAN_ENTRIES = 64`, `MAX_SCHEMA_FIELDS = 64`, and
+// `MAX_BIT_SPANS = 512` stack ceilings.
+public machine validate_record_plan_slice(
+    header: ReturnedRecordHeader,
+    entries: @[ReturnedRecordEntry],
+    schema: @[RecordSchemaField],
+    little_endian: bool,
+    key_index_scratch: @mutable [KeyIndex],
+    has_group_scratch: @mutable [bool],
+    groups_scratch: @mutable [u64],
+    field_entries_scratch: @mutable [FieldEntryRow],
+    spans_scratch: @mutable [|ov|::FieldBits],
+    out_offsets: @mutable [u64],
+    out_overlay_keys: @mutable [u64],
+    out_overlay_groups: @mutable [u64]
+) -> RecordPlanOutcome {
+    match header.entry_count > entries.length {
+        true -> fail_record(VAL_ERR_ENTRY_COUNT_RANGE, 0u64, 0u64),
+        false ->
+            match !|geom|::is_aligned_pow2(header.size, header.align) {
+                true -> fail_record(VAL_ERR_UNALIGNED_STORAGE, 0u64, 0u64),
+                false ->
+                    match key_index_scratch.length < schema.length || has_group_scratch.length < schema.length || groups_scratch.length < schema.length
+                            || field_entries_scratch.length < header.entry_count || out_offsets.length < schema.length || out_overlay_keys.length < schema.length
+                            || out_overlay_groups.length < schema.length {
+                        true -> fail_record(VAL_ERR_CAPACITY, 0u64, 0u64),
+                        false -> {
+                            init_key_index_loop(schema, 0u64, key_index_scratch);
+                            sort_key_index_heapsort(key_index_scratch, schema.length);
+                            clear_overlay_scratch_loop(has_group_scratch, groups_scratch, schema.length, 0u64);
+                            let part: PartitionOutcome = partition_entries_loop(
+                                entries,
+                                header.entry_count,
+                                0u64,
+                                @key_index_scratch[..],
+                                schema.length,
+                                has_group_scratch,
+                                groups_scratch,
+                                field_entries_scratch,
+                                0u64
+                            );
+                            match part.error != VAL_ERR_NONE {
+                                true -> fail_record(part.error, part.offending_key, 0u64),
+                                false -> {
+                                    sort_field_entries_heapsort(field_entries_scratch, part.entry_count);
+                                    let swept: SweepOutcome = sweep_schema_fields_loop(
+                                        schema,
+                                        0u64,
+                                        header.size,
+                                        header.align,
+                                        little_endian,
+                                        @field_entries_scratch[..],
+                                        part.entry_count,
+                                        0u64,
+                                        @has_group_scratch[..],
+                                        @groups_scratch[..],
+                                        out_offsets,
+                                        0u64,
+                                        spans_scratch,
+                                        0u64
+                                    );
+                                    match swept.error != VAL_ERR_NONE {
+                                        true -> fail_record(swept.error, swept.first_key, 0u64),
+                                        false -> {
+                                            let conflict: |ov|::ConflictResult = |ov|::conflicting_fields(@mutable spans_scratch[0u64..swept.span_count]);
+                                            match conflict.found {
+                                                true -> fail_record(VAL_ERR_CONFLICTING_FIELDS, conflict.first, conflict.second),
+                                                false -> {
+                                                    let ov_count: u64 = collect_overlay_members_loop(
+                                                        schema,
+                                                        @has_group_scratch[..],
+                                                        @groups_scratch[..],
+                                                        0u64,
+                                                        out_overlay_keys,
+                                                        out_overlay_groups,
+                                                        0u64
+                                                    );
+                                                    RecordPlanOutcome {
+                                                        error: VAL_ERR_NONE,
+                                                        first_key: 0u64,
+                                                        second_key: 0u64,
+                                                        has_all_direct_offsets: swept.direct_count == schema.length,
+                                                        is_overlay: ov_count > 0u64,
+                                                        overlay_member_count: ov_count,
+                                                        bit_span_count: swept.span_count
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+    }
+}
+
 public machine validate_record_plan(
     header: ReturnedRecordHeader,
     entries: @[ReturnedRecordEntry],
@@ -1212,75 +1340,24 @@ public machine validate_record_plan(
         true -> fail_record(hdr_err, 0u64, 0u64),
         false -> {
             mutable key_index: [KeyIndex; 64];
-            init_key_index_loop(schema, 0u64, @mutable key_index[..]);
-            sort_key_index_heapsort(@mutable key_index[..], schema.length);
-
             mutable has_group: [bool; 64];
             mutable groups: [u64; 64];
             mutable field_entries: [FieldEntryRow; 64];
-            let part: PartitionOutcome = partition_entries_loop(
+            mutable spans: [|ov|::FieldBits; 512];
+            validate_record_plan_slice(
+                header,
                 entries,
-                header.entry_count,
-                0u64,
-                @key_index[..],
-                schema.length,
+                schema,
+                little_endian,
+                @mutable key_index[..],
                 @mutable has_group[..],
                 @mutable groups[..],
                 @mutable field_entries[..],
-                0u64
-            );
-            match part.error != VAL_ERR_NONE {
-                true -> fail_record(part.error, part.offending_key, 0u64),
-                false -> {
-                    sort_field_entries_heapsort(@mutable field_entries[..], part.entry_count);
-                    mutable spans: [|ov|::FieldBits; 512];
-                    let swept: SweepOutcome = sweep_schema_fields_loop(
-                        schema,
-                        0u64,
-                        header.size,
-                        header.align,
-                        little_endian,
-                        @field_entries[..],
-                        part.entry_count,
-                        0u64,
-                        @has_group[..],
-                        @groups[..],
-                        out_offsets,
-                        0u64,
-                        @mutable spans[..],
-                        0u64
-                    );
-                    match swept.error != VAL_ERR_NONE {
-                        true -> fail_record(swept.error, swept.first_key, 0u64),
-                        false -> {
-                            let conflict: |ov|::ConflictResult = |ov|::conflicting_fields(@mutable spans[0u64..swept.span_count]);
-                            match conflict.found {
-                                true -> fail_record(VAL_ERR_CONFLICTING_FIELDS, conflict.first, conflict.second),
-                                false -> {
-                                    let ov_count: u64 = collect_overlay_members_loop(
-                                        schema,
-                                        @has_group[..],
-                                        @groups[..],
-                                        0u64,
-                                        out_overlay_keys,
-                                        out_overlay_groups,
-                                        0u64
-                                    );
-                                    RecordPlanOutcome {
-                                        error: VAL_ERR_NONE,
-                                        first_key: 0u64,
-                                        second_key: 0u64,
-                                        has_all_direct_offsets: swept.direct_count == schema.length,
-                                        is_overlay: ov_count > 0u64,
-                                        overlay_member_count: ov_count,
-                                        bit_span_count: swept.span_count
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+                @mutable spans[..],
+                out_offsets,
+                out_overlay_keys,
+                out_overlay_groups
+            )
         }
     }
 }
