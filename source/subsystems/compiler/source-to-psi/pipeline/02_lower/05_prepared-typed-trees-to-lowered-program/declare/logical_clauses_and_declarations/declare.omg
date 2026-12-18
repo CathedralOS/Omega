@@ -44,29 +44,29 @@ public data BinarySearchResult [copy] {
 
 machine binary_search_u64_loop(
     sorted: @[u64],
-    lo: u64,
-    hi: u64,
-    target: u64,
-    remaining_steps: u64
+    upper_bound: u64,
+    low_index: u64,
+    remaining_span: u64,
+    target: u64
 ) -> BinarySearchResult
-    terminates by remaining_steps
+    requires upper_bound <= sorted.length && low_index <= upper_bound && remaining_span <= upper_bound - low_index
+    terminates by remaining_span
 {
-    match (remaining_steps > 0u64) && (lo < hi) && (hi <= sorted.length) {
-        false -> BinarySearchResult { found: false, index: lo },
-        true -> {
-            let span: u64 = hi - lo;
-            let half: u64 = span / 2u64;
-            let mid: u64 = lo + half;
-            match mid < sorted.length {
-                false -> BinarySearchResult { found: false, index: lo },
+    transition remaining_span == 0u64 {
+        true -> BinarySearchResult { found: false, index: low_index },
+        false -> {
+            let half_span: u64 = remaining_span / 2u64;
+            transition half_span < remaining_span && half_span <= upper_bound - low_index {
+                false -> BinarySearchResult { found: false, index: low_index },
                 true -> {
-                    let val: u64 = sorted[mid];
-                    match val == target {
-                        true -> BinarySearchResult { found: true, index: mid },
+                    let mid_index: u64 = low_index + half_span;
+                    let value: u64 = sorted[mid_index];
+                    match value == target {
+                        true -> BinarySearchResult { found: true, index: mid_index },
                         false ->
-                            match val < target {
-                                true -> binary_search_u64_loop(sorted, mid + 1u64, hi, target, remaining_steps - 1u64),
-                                false -> binary_search_u64_loop(sorted, lo, mid, target, remaining_steps - 1u64)
+                            match value < target {
+                                true -> binary_search_u64_loop(sorted, upper_bound, mid_index + 1u64, (remaining_span - half_span) - 1u64, target),
+                                false -> binary_search_u64_loop(sorted, upper_bound, low_index, half_span, target)
                             }
                     }
                 }
@@ -81,7 +81,10 @@ public machine binary_search_u64(
     hi: u64,
     target: u64
 ) -> BinarySearchResult {
-    binary_search_u64_loop(sorted, lo, hi, target, sorted.length)
+    transition (lo < hi) && (hi <= sorted.length) {
+        false -> BinarySearchResult { found: false, index: lo },
+        true -> binary_search_u64_loop(sorted, hi, lo, hi - lo, target)
+    }
 }
 
 machine reach_within_limit_loop(

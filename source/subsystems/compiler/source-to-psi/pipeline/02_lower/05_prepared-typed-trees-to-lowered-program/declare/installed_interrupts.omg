@@ -143,37 +143,43 @@ machine sym_decls_is_sorted_loop(
 
 machine sym_decls_sift_down(
     decls: @mutable [SymbolDeclEntry],
-    root: u64,
-    heap_len: u64,
-    steps_remaining: u64
+    root_index: u64,
+    heap_len: u64
 )
-    requires heap_len <= decls.length && root < heap_len
-    terminates by steps_remaining
+    requires heap_len <= decls.length && root_index < heap_len
+    terminates by heap_len - root_index
 {
-    transition steps_remaining > 0u64 && root < 4611686018427387903u64 {
+    let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
+    transition root_index < remaining_after_root {
         true -> {
-            let left: u64 = root * 2u64 + 1u64;
-            let right: u64 = left + 1u64;
-            let best_left: u64 = match left < heap_len {
-                true -> match sym_decl_lt(decls[root].arena_index, decls[root].generation, decls[left].arena_index, decls[left].generation) {
-                    true -> left,
-                    false -> root
-                },
-                false -> root
-            };
-            let best: u64 = match right < heap_len {
-                true -> match sym_decl_lt(decls[best_left].arena_index, decls[best_left].generation, decls[right].arena_index, decls[right].generation) {
-                    true -> right,
-                    false -> best_left
-                },
-                false -> best_left
-            };
-            match best != root {
+            let tail_count: u64 = remaining_after_root - root_index;
+            let left_child: u64 = heap_len - tail_count;
+            let largest_child: u64 = match tail_count > 1u64 {
                 true -> {
-                    let tmp: SymbolDeclEntry = decls[root];
-                    decls[root] = decls[best];
-                    decls[best] = tmp;
-                    sym_decls_sift_down(decls, best, heap_len, steps_remaining - 1u64)
+                    let right_child: u64 = heap_len - (tail_count - 1u64);
+                    match sym_decl_lt(
+                            decls[left_child].arena_index,
+                            decls[left_child].generation,
+                            decls[right_child].arena_index,
+                            decls[right_child].generation
+                        ) {
+                        true -> right_child,
+                        false -> left_child
+                    }
+                },
+                false -> left_child
+            };
+            transition heap_len - largest_child < heap_len - root_index && sym_decl_lt(
+                    decls[root_index].arena_index,
+                    decls[root_index].generation,
+                    decls[largest_child].arena_index,
+                    decls[largest_child].generation
+                ) {
+                true -> {
+                    let saved_root: SymbolDeclEntry = decls[root_index];
+                    decls[root_index] = decls[largest_child];
+                    decls[largest_child] = saved_root;
+                    sym_decls_sift_down(decls, largest_child, heap_len)
                 },
                 false -> {}
             }
@@ -193,7 +199,7 @@ machine sym_decls_heapify_loop(
     transition idx > 0u64 {
         true -> {
             let parent: u64 = idx - 1u64;
-            sym_decls_sift_down(decls, parent, len, 64u64);
+            sym_decls_sift_down(decls, parent, len);
             sym_decls_heapify_loop(decls, parent, len)
         },
         false -> {}
@@ -213,7 +219,7 @@ machine sym_decls_extract_loop(
             let tmp: SymbolDeclEntry = decls[0u64];
             decls[0u64] = decls[last];
             decls[last] = tmp;
-            sym_decls_sift_down(decls, 0u64, last, 64u64);
+            sym_decls_sift_down(decls, 0u64, last);
             sym_decls_extract_loop(decls, last)
         },
         false -> {}

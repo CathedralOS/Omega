@@ -220,37 +220,33 @@ machine contracts_is_sorted_loop(
 
 machine contracts_sift_down(
     rows: @mutable [MachineContractRow],
-    root: u64,
-    heap_len: u64,
-    steps_remaining: u64
+    root_index: u64,
+    heap_len: u64
 )
-    requires heap_len <= rows.length && root < heap_len
-    terminates by steps_remaining
+    requires heap_len <= rows.length && root_index < heap_len
+    terminates by heap_len - root_index
 {
-    transition steps_remaining > 0u64 && root < 4611686018427387903u64 {
+    let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
+    transition root_index < remaining_after_root {
         true -> {
-            let left: u64 = root * 2u64 + 1u64;
-            let right: u64 = left + 1u64;
-            let best_left: u64 = match left < heap_len {
-                true -> match rows[root].symbol_key < rows[left].symbol_key {
-                    true -> left,
-                    false -> root
-                },
-                false -> root
-            };
-            let best: u64 = match right < heap_len {
-                true -> match rows[best_left].symbol_key < rows[right].symbol_key {
-                    true -> right,
-                    false -> best_left
-                },
-                false -> best_left
-            };
-            match best != root {
+            let tail_count: u64 = remaining_after_root - root_index;
+            let left_child: u64 = heap_len - tail_count;
+            let largest_child: u64 = match tail_count > 1u64 {
                 true -> {
-                    let tmp: MachineContractRow = rows[root];
-                    rows[root] = rows[best];
-                    rows[best] = tmp;
-                    contracts_sift_down(rows, best, heap_len, steps_remaining - 1u64)
+                    let right_child: u64 = heap_len - (tail_count - 1u64);
+                    match rows[left_child].symbol_key < rows[right_child].symbol_key {
+                        true -> right_child,
+                        false -> left_child
+                    }
+                },
+                false -> left_child
+            };
+            transition heap_len - largest_child < heap_len - root_index && rows[root_index].symbol_key < rows[largest_child].symbol_key {
+                true -> {
+                    let saved_root: MachineContractRow = rows[root_index];
+                    rows[root_index] = rows[largest_child];
+                    rows[largest_child] = saved_root;
+                    contracts_sift_down(rows, largest_child, heap_len)
                 },
                 false -> {}
             }
@@ -270,7 +266,7 @@ machine contracts_heapify_loop(
     transition idx > 0u64 {
         true -> {
             let parent: u64 = idx - 1u64;
-            contracts_sift_down(rows, parent, count, 64u64);
+            contracts_sift_down(rows, parent, count);
             contracts_heapify_loop(rows, parent, count)
         },
         false -> {}
@@ -290,7 +286,7 @@ machine contracts_extract_loop(
             let tmp: MachineContractRow = rows[0u64];
             rows[0u64] = rows[last];
             rows[last] = tmp;
-            contracts_sift_down(rows, 0u64, last, 64u64);
+            contracts_sift_down(rows, 0u64, last);
             contracts_extract_loop(rows, last)
         },
         false -> {}
@@ -321,24 +317,26 @@ machine sort_contracts_insertion(
 machine lower_bound_contract(
     rows: @[MachineContractRow],
     key: u64,
-    lo: u64,
-    hi: u64,
-    remaining_steps: u64
+    upper_bound: u64,
+    low_index: u64,
+    remaining_span: u64
 ) -> u64
-    terminates by remaining_steps
+    requires upper_bound <= rows.length && low_index <= upper_bound && remaining_span <= upper_bound - low_index
+    terminates by remaining_span
 {
-    match (lo < hi) && (hi <= rows.length) && (remaining_steps > 0u64) {
-        false -> lo,
-        true -> {
-            let half: u64 = (hi - lo) / 2u64;
-            let mid: u64 = lo + half;
-            match mid < rows.length {
-                false -> lo,
-                true ->
-                    match rows[mid].symbol_key < key {
-                        true -> lower_bound_contract(rows, key, mid + 1u64, hi, remaining_steps - 1u64),
-                        false -> lower_bound_contract(rows, key, lo, mid, remaining_steps - 1u64)
+    transition remaining_span == 0u64 {
+        true -> low_index,
+        false -> {
+            let half_span: u64 = remaining_span / 2u64;
+            transition half_span < remaining_span && half_span <= upper_bound - low_index {
+                false -> low_index,
+                true -> {
+                    let mid_index: u64 = low_index + half_span;
+                    match rows[mid_index].symbol_key < key {
+                        true -> lower_bound_contract(rows, key, upper_bound, mid_index + 1u64, (remaining_span - half_span) - 1u64),
+                        false -> lower_bound_contract(rows, key, upper_bound, low_index, half_span)
                     }
+                }
             }
         }
     }
@@ -398,7 +396,10 @@ machine publish_callback_arg(
             0u64
         },
         3u64 -> {
-            let start: u64 = lower_bound_contract(contracts, arg.a, 0u64, contract_count, contract_count);
+            let start: u64 = match contract_count <= contracts.length {
+                true -> lower_bound_contract(contracts, arg.a, contract_count, 0u64, contract_count),
+                false -> 0u64
+            };
             match (start < contract_count) && (start < contracts.length) {
                 false -> 1u64,
                 true -> {

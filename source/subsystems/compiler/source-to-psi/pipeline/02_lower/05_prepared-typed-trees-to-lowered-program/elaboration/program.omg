@@ -137,37 +137,33 @@ machine u64s_is_sorted_loop(
 
 machine u64s_sift_down(
     items: @mutable [u64],
-    root: u64,
-    heap_len: u64,
-    steps_remaining: u64
+    root_index: u64,
+    heap_len: u64
 )
-    requires heap_len <= items.length && root < heap_len
-    terminates by steps_remaining
+    requires heap_len <= items.length && root_index < heap_len
+    terminates by heap_len - root_index
 {
-    transition steps_remaining > 0u64 && root < 4611686018427387903u64 {
+    let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
+    transition root_index < remaining_after_root {
         true -> {
-            let left: u64 = root * 2u64 + 1u64;
-            let right: u64 = left + 1u64;
-            let best_left: u64 = match left < heap_len {
-                true -> match items[root] < items[left] {
-                    true -> left,
-                    false -> root
-                },
-                false -> root
-            };
-            let best: u64 = match right < heap_len {
-                true -> match items[best_left] < items[right] {
-                    true -> right,
-                    false -> best_left
-                },
-                false -> best_left
-            };
-            match best != root {
+            let tail_count: u64 = remaining_after_root - root_index;
+            let left_child: u64 = heap_len - tail_count;
+            let largest_child: u64 = match tail_count > 1u64 {
                 true -> {
-                    let tmp: u64 = items[root];
-                    items[root] = items[best];
-                    items[best] = tmp;
-                    u64s_sift_down(items, best, heap_len, steps_remaining - 1u64)
+                    let right_child: u64 = heap_len - (tail_count - 1u64);
+                    match items[left_child] < items[right_child] {
+                        true -> right_child,
+                        false -> left_child
+                    }
+                },
+                false -> left_child
+            };
+            transition heap_len - largest_child < heap_len - root_index && items[root_index] < items[largest_child] {
+                true -> {
+                    let saved_root: u64 = items[root_index];
+                    items[root_index] = items[largest_child];
+                    items[largest_child] = saved_root;
+                    u64s_sift_down(items, largest_child, heap_len)
                 },
                 false -> {}
             }
@@ -187,7 +183,7 @@ machine u64s_heapify_loop(
     transition idx > 0u64 {
         true -> {
             let parent: u64 = idx - 1u64;
-            u64s_sift_down(items, parent, len, 64u64);
+            u64s_sift_down(items, parent, len);
             u64s_heapify_loop(items, parent, len)
         },
         false -> {}
@@ -207,7 +203,7 @@ machine u64s_extract_loop(
             let tmp: u64 = items[0u64];
             items[0u64] = items[last];
             items[last] = tmp;
-            u64s_sift_down(items, 0u64, last, 64u64);
+            u64s_sift_down(items, 0u64, last);
             u64s_extract_loop(items, last)
         },
         false -> {}

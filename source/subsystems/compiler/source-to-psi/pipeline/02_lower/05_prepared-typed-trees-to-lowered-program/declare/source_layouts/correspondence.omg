@@ -47,28 +47,28 @@ public data PublishDeclResult [copy] {
 machine bsearch_plan_loop(
     plans: @[LayoutPlanEntry],
     target: u64,
-    lo: u64,
-    hi: u64,
-    steps: u64
+    low_index: u64,
+    remaining_span: u64
 ) -> u64
-    requires lo <= hi
-    requires hi <= plans.length
-    terminates by steps
+    requires low_index <= plans.length
+    requires remaining_span <= plans.length - low_index
+    terminates by remaining_span
 {
-    match steps == 0u64 || lo >= hi {
+    transition remaining_span == 0u64 {
         true -> NOT_FOUND,
         false -> {
-            let mid: u64 = lo + ((hi - lo) / 2u64);
-            match lo <= mid && mid < hi {
+            let half_span: u64 = remaining_span / 2u64;
+            transition half_span < remaining_span && half_span <= plans.length - low_index {
                 false -> NOT_FOUND,
                 true -> {
-                    let cand: u64 = plans[mid].identity;
+                    let mid_index: u64 = low_index + half_span;
+                    let cand: u64 = plans[mid_index].identity;
                     match cand == target {
-                        true -> plans[mid].plan_index,
+                        true -> plans[mid_index].plan_index,
                         false ->
                             match cand < target {
-                                true -> bsearch_plan_loop(plans, target, mid + 1u64, hi, steps - 1u64),
-                                false -> bsearch_plan_loop(plans, target, lo, mid, steps - 1u64)
+                                true -> bsearch_plan_loop(plans, target, mid_index + 1u64, (remaining_span - half_span) - 1u64),
+                                false -> bsearch_plan_loop(plans, target, low_index, half_span)
                             }
                     }
                 }
@@ -83,35 +83,35 @@ public machine lookup_layout_plan(
 ) -> u64 {
     match plans.length == 0u64 {
         true -> NOT_FOUND,
-        false -> bsearch_plan_loop(plans, identity, 0u64, plans.length, plans.length)
+        false -> bsearch_plan_loop(plans, identity, 0u64, plans.length)
     }
 }
 
 machine bsearch_structural_loop(
     rows: @[StructuralTypeRow],
     record_id: u64,
-    lo: u64,
-    hi: u64,
-    steps: u64
+    low_index: u64,
+    remaining_span: u64
 ) -> u64
-    requires lo <= hi
-    requires hi <= rows.length
-    terminates by steps
+    requires low_index <= rows.length
+    requires remaining_span <= rows.length - low_index
+    terminates by remaining_span
 {
-    match steps == 0u64 || lo >= hi {
+    transition remaining_span == 0u64 {
         true -> NOT_FOUND,
         false -> {
-            let mid: u64 = lo + ((hi - lo) / 2u64);
-            match lo <= mid && mid < hi {
+            let half_span: u64 = remaining_span / 2u64;
+            transition half_span < remaining_span && half_span <= rows.length - low_index {
                 false -> NOT_FOUND,
                 true -> {
-                    let cand: u64 = rows[mid].record_id;
+                    let mid_index: u64 = low_index + half_span;
+                    let cand: u64 = rows[mid_index].record_id;
                     match cand == record_id {
-                        true -> mid,
+                        true -> mid_index,
                         false ->
                             match cand < record_id {
-                                true -> bsearch_structural_loop(rows, record_id, mid + 1u64, hi, steps - 1u64),
-                                false -> bsearch_structural_loop(rows, record_id, lo, mid, steps - 1u64)
+                                true -> bsearch_structural_loop(rows, record_id, mid_index + 1u64, (remaining_span - half_span) - 1u64),
+                                false -> bsearch_structural_loop(rows, record_id, low_index, half_span)
                             }
                     }
                 }
@@ -135,12 +135,12 @@ public machine lookup_structural_type(
             match rows[record_id - 1u64].record_id == record_id {
                 true -> StructuralLookup { position: record_id - 1u64, dense_hit: true },
                 false -> StructuralLookup {
-                        position: bsearch_structural_loop(rows, record_id, 0u64, rows.length, rows.length),
+                        position: bsearch_structural_loop(rows, record_id, 0u64, rows.length),
                         dense_hit: false
                     }
             },
         false -> StructuralLookup {
-                position: bsearch_structural_loop(rows, record_id, 0u64, rows.length, rows.length),
+                position: bsearch_structural_loop(rows, record_id, 0u64, rows.length),
                 dense_hit: false
             }
     }
@@ -167,29 +167,31 @@ machine has_dup_field_spec_loop(
 
 machine bsearch_field_spec_loop(
     specs: @[SourceFieldSpec],
-    lo: u64,
-    hi: u64,
-    target_id: u64,
-    steps: u64
+    upper_bound: u64,
+    low_index: u64,
+    remaining_span: u64,
+    target_id: u64
 ) -> u64
-    requires lo <= hi
-    requires hi <= specs.length
-    terminates by steps
+    requires upper_bound <= specs.length
+    requires low_index <= upper_bound
+    requires remaining_span <= upper_bound - low_index
+    terminates by remaining_span
 {
-    match steps == 0u64 || lo >= hi {
+    transition remaining_span == 0u64 {
         true -> NOT_FOUND,
         false -> {
-            let mid: u64 = lo + ((hi - lo) / 2u64);
-            match lo <= mid && mid < hi {
+            let half_span: u64 = remaining_span / 2u64;
+            transition half_span < remaining_span && half_span <= upper_bound - low_index {
                 false -> NOT_FOUND,
                 true -> {
-                    let cand: u64 = specs[mid].field_id;
+                    let mid_index: u64 = low_index + half_span;
+                    let cand: u64 = specs[mid_index].field_id;
                     match cand == target_id {
-                        true -> mid,
+                        true -> mid_index,
                         false ->
                             match cand < target_id {
-                                true -> bsearch_field_spec_loop(specs, mid + 1u64, hi, target_id, steps - 1u64),
-                                false -> bsearch_field_spec_loop(specs, lo, mid, target_id, steps - 1u64)
+                                true -> bsearch_field_spec_loop(specs, upper_bound, mid_index + 1u64, (remaining_span - half_span) - 1u64, target_id),
+                                false -> bsearch_field_spec_loop(specs, upper_bound, low_index, half_span, target_id)
                             }
                     }
                 }
@@ -227,7 +229,7 @@ machine publish_fields_loop(
                                 true -> s_start,
                                 false -> NOT_FOUND
                             },
-                        false -> bsearch_field_spec_loop(src_specs, s_start, s_end, cur.field_id, s_end - s_start)
+                        false -> bsearch_field_spec_loop(src_specs, s_end, s_start, s_end - s_start, cur.field_id)
                     };
                     match idx < src_specs.length {
                         false -> STATUS_MALFORMED,
