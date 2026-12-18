@@ -35,3 +35,24 @@ public machine ieee_div_sqrt_narrow_ensure_base_handles(
 ) -> bool {
     |proofs|::ensure_ieee_base_handles(arena, theory)
 }
+
+public machine ieee_div_sqrt_narrow_verify_term_closed_into(
+    arena: @|proofs|::IeeeProofArena,
+    root_term: u32,
+    decl_limit: u32,
+    work_handles: @mutable [u32],
+    work_depths: @mutable [u32],
+    step_budget: u64
+) -> u8 {
+    |proofs|::ieee_verify_term_closed_into(arena, root_term, decl_limit, work_handles, work_depths, step_budget)
+}
+
+public machine ieee_div_sqrt_narrow_verify_signature_into(
+    arena: @|proofs|::IeeeProofArena,
+    theory: @|proofs|::IeeeProofTheory,
+    work_handles: @mutable [u32],
+    work_depths: @mutable [u32],
+    term_step_budget: u64
+) -> |proofs|::IeeeVerifyReport {
+    |proofs|::verify_ieee_proof_signature_into(arena, theory, work_handles, work_depths, term_step_budget)
+}

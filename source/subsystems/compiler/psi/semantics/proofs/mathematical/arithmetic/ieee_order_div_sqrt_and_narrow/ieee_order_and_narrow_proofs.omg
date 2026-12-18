@@ -1124,7 +1124,7 @@ public machine ieee_peel_pi_binders(
     arena: @IeeeProofArena,
     root_term: u32
 ) -> IeeePiStripResult {
-    ipeel_pi_step(arena, root_term, 0u8, 64u64)
+    ipeel_pi_step(arena, root_term, 0u8, 256u64)
 }
 
 public machine classify_ieee_conclusion(
@@ -1165,7 +1165,7 @@ machine iverify_closed_loop(
     stack_len: u64,
     remaining_steps: u64
 ) -> u8
-    requires work_handles.length >= 3u64 && work_depths.length == work_handles.length
+    requires work_handles.length >= 3u64 && work_depths.length >= work_handles.length
     terminates by remaining_steps
 {
     match stack_len == 0u64 {
@@ -1270,6 +1270,24 @@ machine iverify_closed_loop(
     }
 }
 
+public machine ieee_verify_term_closed_into(
+    arena: @IeeeProofArena,
+    root_term: u32,
+    decl_limit: u32,
+    work_handles: @mutable [u32],
+    work_depths: @mutable [u32],
+    step_budget: u64
+) -> u8 {
+    match work_handles.length < 3u64 || work_depths.length < work_handles.length {
+        true -> IEEE_STATUS_STACK_OVERFLOW,
+        false -> {
+            work_handles[0u64] = root_term;
+            work_depths[0u64] = 0u32;
+            iverify_closed_loop(arena, decl_limit, work_handles, work_depths, 1u64, step_budget)
+        }
+    }
+}
+
 public machine ieee_verify_term_closed(
     arena: @IeeeProofArena,
     root_term: u32,
@@ -1277,14 +1295,15 @@ public machine ieee_verify_term_closed(
 ) -> u8 {
     mutable work_handles: [u32; 128];
     mutable work_depths: [u32; 128];
-    work_handles[0u64] = root_term;
-    work_depths[0u64] = 0u32;
-    iverify_closed_loop(arena, decl_limit, @mutable work_handles[..], @mutable work_depths[..], 1u64, 4096u64)
+    ieee_verify_term_closed_into(arena, root_term, decl_limit, @mutable work_handles[..], @mutable work_depths[..], 4096u64)
 }
 
 machine verify_ieee_sig_step(
     arena: @IeeeProofArena,
     theory: @IeeeProofTheory,
+    work_handles: @mutable [u32],
+    work_depths: @mutable [u32],
+    term_step_budget: u64,
     cursor: u64,
     assumption_count: u64,
     remaining_steps: u64
@@ -1307,7 +1326,7 @@ machine verify_ieee_sig_step(
                 true -> assumption_count + 1u64,
                 false -> assumption_count
             };
-            let ty_status: u8 = ieee_verify_term_closed(arena, entry.type_term, decl_index);
+            let ty_status: u8 = ieee_verify_term_closed_into(arena, entry.type_term, decl_index, work_handles, work_depths, term_step_budget);
             match ty_status != IEEE_STATUS_OK {
                 true ->
                     IeeeVerifyReport {
@@ -1318,7 +1337,7 @@ machine verify_ieee_sig_step(
                     },
                 false -> {
                     let body_status: u8 = match entry.has_body {
-                        true -> ieee_verify_term_closed(arena, entry.body_term, decl_index),
+                        true -> ieee_verify_term_closed_into(arena, entry.body_term, decl_index, work_handles, work_depths, term_step_budget),
                         false -> IEEE_STATUS_OK
                     };
                     match body_status != IEEE_STATUS_OK {
@@ -1344,7 +1363,17 @@ machine verify_ieee_sig_step(
                                         assumption_count: next_assumptions,
                                         failing_declaration: decl_index
                                     },
-                                true -> verify_ieee_sig_step(arena, theory, cursor + 1u64, next_assumptions, remaining_steps - 1u64)
+                                true ->
+                                    verify_ieee_sig_step(
+                                        arena,
+                                        theory,
+                                        work_handles,
+                                        work_depths,
+                                        term_step_budget,
+                                        cursor + 1u64,
+                                        next_assumptions,
+                                        remaining_steps - 1u64
+                                    )
                             }
                         }
                     }
@@ -1354,9 +1383,30 @@ machine verify_ieee_sig_step(
     }
 }
 
+public machine verify_ieee_proof_signature_into(
+    arena: @IeeeProofArena,
+    theory: @IeeeProofTheory,
+    work_handles: @mutable [u32],
+    work_depths: @mutable [u32],
+    term_step_budget: u64
+) -> IeeeVerifyReport {
+    match work_handles.length < 3u64 || work_depths.length < work_handles.length {
+        true ->
+            IeeeVerifyReport {
+                status: IEEE_STATUS_STACK_OVERFLOW,
+                checked_declarations: 0u64,
+                assumption_count: 0u64,
+                failing_declaration: IEEE_U32_SENTINEL
+            },
+        false -> verify_ieee_sig_step(arena, theory, work_handles, work_depths, term_step_budget, 0u64, 0u64, IEEE_DECL_CAPACITY)
+    }
+}
+
 public machine verify_ieee_proof_signature(
     arena: @IeeeProofArena,
     theory: @IeeeProofTheory
 ) -> IeeeVerifyReport {
-    verify_ieee_sig_step(arena, theory, 0u64, 0u64, IEEE_DECL_CAPACITY)
+    mutable work_handles: [u32; 128];
+    mutable work_depths: [u32; 128];
+    verify_ieee_proof_signature_into(arena, theory, @mutable work_handles[..], @mutable work_depths[..], 4096u64)
 }
