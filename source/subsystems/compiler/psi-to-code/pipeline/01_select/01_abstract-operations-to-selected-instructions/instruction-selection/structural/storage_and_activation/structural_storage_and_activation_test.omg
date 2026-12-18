@@ -10,6 +10,14 @@ public trait StructuralStorageAndActivationTests {
         crashes? Trap;
 }
 
+public data StructuralStorageAndActivationTestFn = machine() crashes? Trap;
+
+public machine run_structural_storage_and_activation_test<const Test: StructuralStorageAndActivationTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine assert_true(
     cond: bool
 )

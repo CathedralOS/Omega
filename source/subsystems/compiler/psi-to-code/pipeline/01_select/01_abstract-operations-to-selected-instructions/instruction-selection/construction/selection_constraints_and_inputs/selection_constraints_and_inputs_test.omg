@@ -9,6 +9,14 @@ public trait SelectionConstraintsAndInputsTests {
         crashes? Trap;
 }
 
+public data SelectionConstraintsAndInputsTestFn = machine() crashes? Trap;
+
+public machine run_selection_constraints_and_inputs_test<const Test: SelectionConstraintsAndInputsTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine assert_true(
     cond: bool
 )

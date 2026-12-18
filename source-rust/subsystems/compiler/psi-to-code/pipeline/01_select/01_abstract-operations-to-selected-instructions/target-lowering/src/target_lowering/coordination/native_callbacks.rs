@@ -80,7 +80,9 @@ pub(crate) fn bind_native_callback_arguments(
             });
     }
     for callbacks in native_callbacks_by_operation.values_mut() {
-        callbacks.sort_unstable_by_key(|callback| callback.placement_index);
+        if callbacks.len() > 1 && !callbacks.is_sorted_by_key(|callback| callback.placement_index) {
+            callbacks.sort_unstable_by_key(|callback| callback.placement_index);
+        }
     }
     Ok(native_callbacks_by_operation)
 }

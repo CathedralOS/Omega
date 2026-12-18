@@ -1178,17 +1178,19 @@ machine chunks_sift_down(
             let left: u64 = root * 2u64 + 1u64;
             let right: u64 = left + 1u64;
             let best_left: u64 = match left < heap_len {
-                true -> match chunk_comes_before(buf[root], buf[left]) {
-                    true -> left,
-                    false -> root
-                },
+                true ->
+                    match chunk_comes_before(buf[root], buf[left]) {
+                        true -> left,
+                        false -> root
+                    },
                 false -> root
             };
             let best: u64 = match right < heap_len {
-                true -> match chunk_comes_before(buf[best_left], buf[right]) {
-                    true -> right,
-                    false -> best_left
-                },
+                true ->
+                    match chunk_comes_before(buf[best_left], buf[right]) {
+                        true -> right,
+                        false -> best_left
+                    },
                 false -> best_left
             };
             match best != root {
@@ -1398,9 +1400,9 @@ public machine coalesce_leaf_stores_with_max(
                                 true -> {
                                     let _: bool = sort_chunks_loop(work_buf, in_len, 1u64);
                                     let first: |zt|::ZeroChunk = work_buf[0u64];
-                                    let first_end: u64 = match first.width > MAX_U32_U64 || first.offset > MAX_U32_U64 - first.width {
-                                        true -> MAX_U32_U64,
-                                        false -> first.offset + first.width
+                                    let first_end: u64 = match first.width <= MAX_U32_U64 && first.offset <= MAX_U32_U64 - first.width {
+                                        false -> MAX_U32_U64,
+                                        true -> first.offset + first.width
                                     };
                                     match first.offset > first_end {
                                         true -> CoalesceResult { status: ZtStatus::Invalid, count: 0u64 },

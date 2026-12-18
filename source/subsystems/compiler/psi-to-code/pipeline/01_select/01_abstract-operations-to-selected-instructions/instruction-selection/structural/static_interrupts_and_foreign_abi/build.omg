@@ -4,5 +4,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "static_interrupts_and_foreign_abi" };
-    _ = builder.tests.group::<|tests|::StaticInterruptsAndForeignAbiTests::run>();
+    _ = builder.tests.group::<|tests|::StaticInterruptsAndForeignAbiTests::run, |tests|::run_static_interrupts_and_foreign_abi_test>();
 }

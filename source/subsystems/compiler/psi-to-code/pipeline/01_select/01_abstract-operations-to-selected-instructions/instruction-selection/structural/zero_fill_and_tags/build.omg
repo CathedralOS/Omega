@@ -4,5 +4,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "structural_zero_fill_and_tags" };
-    _ = builder.tests.group::<|tests|::StructuralZeroFillAndTagsTests::run>();
+    _ = builder.tests.group::<|tests|::StructuralZeroFillAndTagsTests::run, |tests|::run_structural_zero_fill_and_tags_test>();
 }
