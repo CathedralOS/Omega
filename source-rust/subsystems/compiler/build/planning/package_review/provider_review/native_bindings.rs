@@ -1,0 +1,955 @@
+// Projects evaluated target native bindings (`DllImport`, `Syscall`, `FunctionField`)
+// and their validated physical calling applications into canonical
+// `PackagePolicyNativeBinding` records and opaque `PackagePolicyRepresentationDemand`
+// rows, failing closed if any binding, calling plan, opaque use, or producer custody
+// cannot be verified against the accepted AST and Terminal Psi declarations.
+
+use super::{
+    super::{
+        callables,
+        declarations::{nominal_identity_from_parts, unavailable},
+        services::ReviewedService,
+    },
+    calling,
+};
+use build_model::receipts::NativeBindingMaterialization;
+use build_providers::plans::{EvaluatedNativeBinding, ProviderBinding};
+use calling_conventions::{
+    BoundaryCallingApplication, BoundaryNativeParameterOrigin, BoundaryNativeParameterShape,
+    BoundaryOpaqueRepresentationMovementRole,
+};
+use diagnostics::Diagnostic;
+use review_evidence::record::*;
+use semantic_vocabulary::{BoundaryMachineId, PackageKeyIdentity};
+use source_compiler::{
+    compile_product::PackageDeclarations, representations::source_inputs::SourceMap,
+};
+use syntax_trees::{
+    item::{Item, StateSignature, TraitDefinition, TypeParameterKind},
+    types::{TypeReferenceHandle, TypeReferenceNode},
+};
+use target::{ForeignLocatorCandidate, NormalizedForeignLocator, TargetProfile};
+use terminal_psi::TerminalModule;
+
+pub(in crate::planning::package_review) struct ProjectedNativeBindings {
+    pub bindings: Vec<PackagePolicyNativeBinding>,
+    pub representation_demands: Vec<PackagePolicyRepresentationDemand>,
+    pub covered_boundaries: Vec<BoundaryMachineId>,
+}
+
+/// Convert a normalized target foreign locator into its canonical review record.
+pub(super) fn foreign_locator(locator: &NormalizedForeignLocator) -> PackageReviewForeignLocator {
+    match locator.locator() {
+        ForeignLocatorCandidate::PeByName { library, export } => {
+            PackageReviewForeignLocator::PeByName {
+                library: library.clone(),
+                export: export.clone(),
+            }
+        }
+        ForeignLocatorCandidate::PeByOrdinal { library, ordinal } => {
+            PackageReviewForeignLocator::PeByOrdinal {
+                library: library.clone(),
+                ordinal: *ordinal,
+            }
+        }
+        ForeignLocatorCandidate::ElfVersioned {
+            object,
+            symbol,
+            version,
+        } => PackageReviewForeignLocator::ElfVersioned {
+            object: object.clone(),
+            symbol: symbol.clone(),
+            version: version.clone(),
+        },
+        ForeignLocatorCandidate::MachODylibSymbol {
+            install_name,
+            symbol,
+        } => PackageReviewForeignLocator::MachODylibSymbol {
+            install_name: install_name.clone(),
+            symbol: symbol.clone(),
+        },
+        ForeignLocatorCandidate::WasmImport { module, name } => {
+            PackageReviewForeignLocator::WasmImport {
+                module: module.clone(),
+                name: name.clone(),
+            }
+        }
+    }
+}
+
+/// Project an evaluated native binding into a canonical `PackagePolicyProviderBinding`
+/// along with its verified Build producer custody.
+pub(super) fn evaluated_provider_binding(
+    binding: &EvaluatedNativeBinding,
+    producer: PackagePolicyEvaluatedBindingProducer,
+    target: TargetProfile,
+) -> Result<PackagePolicyProviderBinding, Vec<Diagnostic>> {
+    let target_identity = target.identity().as_str().to_owned();
+    match binding {
+        EvaluatedNativeBinding::Import(import) => Ok(PackagePolicyProviderBinding::Import {
+            target: target_identity,
+            producer,
+            locator: foreign_locator(import.locator()),
+        }),
+        EvaluatedNativeBinding::Syscall(syscall) => Ok(PackagePolicyProviderBinding::Syscall {
+            number: syscall.number(),
+            evaluated: Some(PackagePolicyProviderEvaluatedSyscall {
+                target: target_identity,
+                producer,
+            }),
+        }),
+        EvaluatedNativeBinding::FunctionField(field) => {
+            Ok(PackagePolicyProviderBinding::FunctionField {
+                target: target_identity,
+                selector: Box::new(field.selector().clone()),
+                producer,
+            })
+        }
+    }
+}
+
+/// Project a `ProviderBinding` from a native Build `ProviderPlan` row.
+pub(super) fn plan_row_native_binding(
+    binding: &ProviderBinding,
+    build_identity: &PackageReviewNominalIdentity,
+    producer_callable_identity: &str,
+    package: PackageKeyIdentity,
+    target: TargetProfile,
+) -> Result<
+    (
+        PackagePolicyProviderBinding,
+        PackagePolicyEvaluatedBindingProducer,
+    ),
+    Vec<Diagnostic>,
+> {
+    if producer_callable_identity.is_empty()
+        || build_identity.owner != PackageReviewNominalOwner::Package(package)
+    {
+        return Err(unavailable("the native binding's evaluated Build producer"));
+    }
+    let producer = PackagePolicyEvaluatedBindingProducer {
+        declaration: build_identity.clone(),
+        package: Some(package),
+        callable_identity: producer_callable_identity.to_owned(),
+    };
+    let target_identity = target.identity().as_str().to_owned();
+    let projected = match binding {
+        ProviderBinding::Import { evaluated } => PackagePolicyProviderBinding::Import {
+            target: target_identity,
+            producer: producer.clone(),
+            locator: foreign_locator(evaluated.locator()),
+        },
+        ProviderBinding::Syscall { number } => PackagePolicyProviderBinding::Syscall {
+            number: *number,
+            evaluated: Some(PackagePolicyProviderEvaluatedSyscall {
+                target: target_identity,
+                producer: producer.clone(),
+            }),
+        },
+        ProviderBinding::FunctionField { evaluated } => {
+            PackagePolicyProviderBinding::FunctionField {
+                target: target_identity,
+                selector: Box::new(evaluated.selector().clone()),
+                producer: producer.clone(),
+            }
+        }
+        _ => return Err(unavailable("a native binding mechanism on provider plan")),
+    };
+    Ok((projected, producer))
+}
+
+fn producer_from_materialization(
+    materialization: &NativeBindingMaterialization,
+    build_identity: &PackageReviewNominalIdentity,
+    package: PackageKeyIdentity,
+) -> Result<PackagePolicyEvaluatedBindingProducer, Vec<Diagnostic>> {
+    if materialization.supplier_package != package
+        || materialization.producer_identity.is_empty()
+        || build_identity.owner != PackageReviewNominalOwner::Package(package)
+    {
+        return Err(unavailable("the native binding's evaluated Build producer"));
+    }
+    Ok(PackagePolicyEvaluatedBindingProducer {
+        declaration: build_identity.clone(),
+        package: Some(package),
+        callable_identity: materialization.producer_identity.clone(),
+    })
+}
+
+/// Project all reviewed target native bindings and their calling applications into
+/// canonical `PackagePolicyNativeBinding` and `PackagePolicyRepresentationDemand` rows.
+#[allow(clippy::too_many_arguments)]
+pub(in crate::planning::package_review) fn project(
+    declarations: &PackageDeclarations,
+    files: &SourceMap,
+    module: &TerminalModule,
+    reviewed_services: &[ReviewedService],
+    selected_representations: &[PackagePolicyRepresentationSelection],
+    providers: &compiler::ReviewedPackageProviders,
+    build_identity: &PackageReviewNominalIdentity,
+    exact_toolchain_sources: &[(source_text::SourceId, [u8; 32])],
+    package: PackageKeyIdentity,
+    target: TargetProfile,
+) -> Result<ProjectedNativeBindings, Vec<Diagnostic>> {
+    let review = providers
+        .providers
+        .package_review()
+        .ok_or_else(|| unavailable("the checked target review inventories"))?;
+    let reviewed_bindings = review.bindings.as_ref().map_err(Clone::clone)?;
+    let calling_applications = reviewed_bindings.calling.as_ref().map_err(Clone::clone)?;
+    if !reviewed_bindings.unused_generic_imports.is_empty() {
+        return Err(unavailable(
+            "the complete inventory of unused generic native imports",
+        ));
+    }
+    if reviewed_bindings.rows.is_empty() {
+        return Ok(ProjectedNativeBindings {
+            bindings: Vec::new(),
+            representation_demands: Vec::new(),
+            covered_boundaries: Vec::new(),
+        });
+    }
+
+    let representation_target = super::super::policy::representation_target(target)?;
+    let mut projected_bindings = Vec::with_capacity(reviewed_bindings.rows.len());
+    let mut representation_demands = Vec::new();
+    let mut covered_boundaries = Vec::with_capacity(reviewed_bindings.rows.len());
+    let mut matched_calling = vec![false; calling_applications.len()];
+
+    for row in &reviewed_bindings.rows {
+        let incomplete = || {
+            unavailable(format!(
+                "the complete target native binding `{}`",
+                row.materialization.requirement_identity
+            ))
+        };
+        if row.materialization.target != target.target_name() {
+            return Err(incomplete());
+        }
+        let boundary_row = module
+            .boundary_machine(row.boundary)
+            .ok_or_else(incomplete)?;
+        let boundary_decl = boundary_row.declaration.as_ref().ok_or_else(incomplete)?;
+        let callable_identity = module
+            .identities
+            .text(boundary_decl.source.callable)
+            .ok_or_else(incomplete)?;
+        let service_id = boundary_row.owning_service.ok_or_else(incomplete)?;
+        let reviewed_service = reviewed_services
+            .iter()
+            .find(|service| service.id == service_id)
+            .ok_or_else(|| unavailable("a checked service declaration"))?;
+        let (trait_def, signature, schema_declaration) = resolve_boundary_requirement(
+            declarations,
+            files,
+            service_id,
+            &row.materialization.requirement_identity,
+            boundary_row,
+            module,
+            exact_toolchain_sources,
+        )?;
+        if schema_declaration != reviewed_service.identity.declaration {
+            return Err(incomplete());
+        }
+        let method_name = signature.name.as_str(&declarations.syntax.ast).to_owned();
+        let mut requirement_identity = schema_declaration.clone();
+        requirement_identity.path.push_str("::");
+        requirement_identity.path.push_str(&method_name);
+
+        let calling_matches: Vec<usize> = calling_applications
+            .iter()
+            .enumerate()
+            .filter_map(|(index, app)| {
+                (app.requirement_identity == callable_identity
+                    || app.requirement_identity == row.materialization.requirement_identity)
+                    .then_some(index)
+            })
+            .collect();
+        let [calling_index] = calling_matches.as_slice() else {
+            return Err(unavailable(format!(
+                "one validated calling plan for `{callable_identity}`"
+            )));
+        };
+        matched_calling[*calling_index] = true;
+        let calling_app = &calling_applications[*calling_index];
+
+        let (service_method, calling_plan) = build_native_service_method_and_calling(
+            declarations,
+            files,
+            module,
+            reviewed_services,
+            selected_representations,
+            trait_def,
+            signature,
+            &schema_declaration,
+            &requirement_identity,
+            boundary_row,
+            calling_app,
+            representation_target,
+        )?;
+
+        for opaque_use in &calling_plan.opaque_uses {
+            representation_demands.push(PackagePolicyRepresentationDemand {
+                opaque: opaque_use.opaque.clone(),
+                calling: calling_plan.clone(),
+            });
+        }
+
+        // `PackagePolicyBaseline.native_bindings` retains only native bindings
+        // supplied by this reviewed package (`supplier_package == package`);
+        // dependency-supplied bindings are owned and reviewed by their supplying package.
+        if row.materialization.supplier_package == package {
+            let producer =
+                producer_from_materialization(&row.materialization, build_identity, package)?;
+            let projected_binding = evaluated_provider_binding(&row.binding, producer, target)?;
+
+            let application =
+                if trait_def.type_parameters.is_empty() && signature.type_parameters.is_empty() {
+                    PackagePolicyNativeApplication::Concrete(None)
+                } else {
+                    PackagePolicyNativeApplication::Concrete(Some(callable_identity.to_owned()))
+                };
+
+            projected_bindings.push(PackagePolicyNativeBinding {
+                application,
+                method: service_method,
+                binding: projected_binding,
+            });
+        }
+        covered_boundaries.push(row.boundary);
+    }
+
+    if matched_calling.iter().any(|matched| !matched) {
+        return Err(unavailable("every validated target calling application"));
+    }
+
+    projected_bindings.sort_by(|left, right| left.key().cmp(&right.key()));
+    representation_demands.sort_by(PackagePolicyRepresentationDemand::compare_application);
+    covered_boundaries.sort_unstable();
+    covered_boundaries.dedup();
+
+    Ok(ProjectedNativeBindings {
+        bindings: projected_bindings,
+        representation_demands,
+        covered_boundaries,
+    })
+}
+
+fn resolve_boundary_requirement<'a>(
+    declarations: &'a PackageDeclarations,
+    files: &SourceMap,
+    service_id: semantic_vocabulary::ServiceId,
+    requirement_text: &str,
+    boundary_row: &terminal_psi::BoundaryMachineDeclaration,
+    module: &TerminalModule,
+    exact_toolchain_sources: &[(source_text::SourceId, [u8; 32])],
+) -> Result<
+    (
+        &'a TraitDefinition,
+        &'a StateSignature,
+        PackageReviewNominalIdentity,
+    ),
+    Vec<Diagnostic>,
+> {
+    let syntax = &declarations.syntax;
+    let ast = &syntax.ast;
+    let incomplete = || unavailable("the native binding's checked trait requirement");
+    let owner_raw = declarations
+        .service_owners
+        .get((service_id.get() - 1) as usize)
+        .copied()
+        .flatten()
+        .ok_or_else(incomplete)?;
+    let mut matches = ast.root_item_handles().iter().copied().filter(|&handle| {
+        syntax
+            .resolved
+            .item_symbol(&syntax.dense_index, handle)
+            .map(|symbol| symbol.raw())
+            == Some(owner_raw)
+    });
+    let (Some(handle), None) = (matches.next(), matches.next()) else {
+        return Err(incomplete());
+    };
+    let Item::Trait(trait_def) = ast.root_item(handle) else {
+        return Err(incomplete());
+    };
+    if !trait_def.is_boundary || !trait_def.lifetime_parameters.is_empty() {
+        return Err(incomplete());
+    }
+    let trait_file = files
+        .file_at(trait_def.name.source_span())
+        .filter(|file| files.source_is_selected(file.source_id))
+        .ok_or_else(incomplete)?;
+    let trait_path = format!(
+        "{}::{}",
+        trait_file.logical_filename().map_err(unavailable)?,
+        trait_def.name.as_str(ast)
+    );
+    let schema_declaration =
+        nominal_identity_from_parts(trait_file, &trait_path, exact_toolchain_sources)?;
+
+    let boundary_name = module
+        .identities
+        .text(boundary_row.identity)
+        .unwrap_or(requirement_text);
+    fn candidate_method_name(text: &str) -> &str {
+        let trimmed = text.split('<').next().unwrap_or(text);
+        trimmed.rsplit("::").next().unwrap_or(trimmed)
+    }
+    let expected_name = candidate_method_name(boundary_name);
+    let mut sig_matches = ast
+        .items
+        .state_signatures(trait_def.machines)
+        .iter()
+        .map(|&sig| ast.items.state_signature(sig))
+        .filter(|sig| {
+            let name = sig.name.as_str(ast);
+            name == expected_name
+                || name == candidate_method_name(requirement_text)
+                || requirement_text.ends_with(&format!("::{name}"))
+        });
+    let (Some(signature), None) = (sig_matches.next(), sig_matches.next()) else {
+        return Err(incomplete());
+    };
+    Ok((trait_def, signature, schema_declaration))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_native_service_method_and_calling(
+    declarations: &PackageDeclarations,
+    files: &SourceMap,
+    module: &TerminalModule,
+    reviewed_services: &[ReviewedService],
+    selected_representations: &[PackagePolicyRepresentationSelection],
+    trait_def: &TraitDefinition,
+    signature: &StateSignature,
+    schema_declaration: &PackageReviewNominalIdentity,
+    requirement_identity: &PackageReviewNominalIdentity,
+    boundary_row: &terminal_psi::BoundaryMachineDeclaration,
+    calling_app: &BoundaryCallingApplication,
+    representation_target: PackageReviewRepresentationTarget,
+) -> Result<(PackagePolicyServiceMethod, PackagePolicyCallingPlan), Vec<Diagnostic>> {
+    let syntax = &declarations.syntax;
+    let ast = &syntax.ast;
+    let incomplete = || {
+        unavailable(format!(
+            "the complete native calling plan for {}",
+            requirement_identity.path
+        ))
+    };
+    if !trait_def.type_parameters.is_empty()
+        || !signature.lifetime_parameters.is_empty()
+        || !signature.type_parameters.is_empty()
+        || !signature.native_callback_parameters.is_empty()
+        || !calling_app.signature.callback_binding_rows.is_empty()
+        || !calling_app.signature.callback_layout_rows.is_empty()
+    {
+        return Err(incomplete());
+    }
+
+    let source_params = ast.items.state_parameters(signature.parameters);
+    if source_params.len() != calling_app.signature.parameters.len() {
+        return Err(incomplete());
+    }
+
+    let mut parameters = Vec::with_capacity(source_params.len());
+    let mut semantic_parameters = Vec::with_capacity(source_params.len());
+    let mut parameter_type_identities = Vec::with_capacity(source_params.len());
+    let mut param_refs = Vec::with_capacity(source_params.len());
+    for (index, &param_handle) in source_params.iter().enumerate() {
+        let param = ast.items.state_parameter(param_handle);
+        let canonical = callables::declared_type(declarations, files, param.type_reference, None)?;
+        let name = param.name.as_str(ast).to_owned();
+        let shape_root = calling_app.signature.parameters[index];
+        parameters.push(PackageReviewSignatureParameter {
+            name: name.clone(),
+            type_identity: PackageReviewTypeIdentity {
+                canonical: canonical.clone(),
+            },
+            is_const: param.is_const,
+            is_mutable: param.is_mutable,
+        });
+        semantic_parameters.push(PackagePolicyCallingParameter {
+            name,
+            value_type: PackageReviewTypeIdentity {
+                canonical: canonical.clone(),
+            },
+            is_mutable: param.is_mutable,
+            is_const: param.is_const,
+            shape_root,
+        });
+        parameter_type_identities.push(canonical);
+        param_refs.push(param.type_reference);
+    }
+
+    let (result, result_type_identity, result_ref) = if signature.return_type.is_valid() {
+        let canonical = callables::declared_type(declarations, files, signature.return_type, None)?;
+        (
+            Some(PackageReviewTypeIdentity {
+                canonical: canonical.clone(),
+            }),
+            Some(canonical),
+            Some(signature.return_type),
+        )
+    } else {
+        (None, None, None)
+    };
+
+    let shape_graph = PackageReviewBoundaryShapeGraph {
+        shapes: calling_app
+            .signature
+            .shapes
+            .iter()
+            .map(|shape| PackageReviewBoundaryShape {
+                class: shape.class,
+                byte_size: shape.byte_size,
+                alignment: shape.alignment,
+            })
+            .collect(),
+        fields: calling_app
+            .signature
+            .fields
+            .iter()
+            .map(|field| PackageReviewBoundaryShapeField {
+                shape: field.shape,
+                byte_offset: field.byte_offset,
+            })
+            .collect(),
+        parameters: calling_app.signature.parameters.clone(),
+        result: calling_app.signature.result,
+    };
+
+    let native_rows = calling_app
+        .signature
+        .native_parameters
+        .span(calling_app.signature.native_parameter_rows)
+        .ok_or_else(incomplete)?;
+    let mut native_parameters = Vec::with_capacity(native_rows.len());
+    for native_param in native_rows {
+        let BoundaryNativeParameterOrigin::SemanticFormal { formal_ordinal } = native_param.origin
+        else {
+            return Err(incomplete());
+        };
+        let BoundaryNativeParameterShape::Semantic(shape_root) = native_param.shape else {
+            return Err(incomplete());
+        };
+        let formal = semantic_parameters
+            .get(formal_ordinal as usize)
+            .ok_or_else(incomplete)?;
+        native_parameters.push(PackagePolicyNativeParameter {
+            name: formal.name.clone(),
+            origin: PackagePolicyNativeParameterOrigin::SemanticFormal {
+                formal_ordinal,
+                shape_root,
+            },
+        });
+    }
+
+    let physical_contract = calling::project(&calling_app.plan);
+
+    let opaque_uses = collect_calling_opaque_uses(
+        declarations,
+        files,
+        selected_representations,
+        calling_app,
+        &param_refs,
+        result_ref,
+        &native_parameters,
+        &physical_contract,
+    )?;
+
+    let static_parameters = ast
+        .items
+        .type_parameters(signature.type_parameters)
+        .iter()
+        .map(|param| match param.kind {
+            TypeParameterKind::Type => Ok(PackagePolicyTypeParameter {
+                kind: PackagePolicyTypeParameterKind::Type,
+                bounds: PackageReviewDataProperties {
+                    multiplicity: param.bounds.multiplicity,
+                },
+            }),
+            TypeParameterKind::Const { type_reference } => {
+                let canonical =
+                    callables::declared_type(declarations, files, type_reference, None)?;
+                Ok(PackagePolicyTypeParameter {
+                    kind: PackagePolicyTypeParameterKind::Const(PackageReviewTypeIdentity {
+                        canonical,
+                    }),
+                    bounds: PackageReviewDataProperties {
+                        multiplicity: param.bounds.multiplicity,
+                    },
+                })
+            }
+            _ => Err(incomplete()),
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+
+    let mut abi = calling_app.abi.clone();
+    let short_trait = trait_def.name.as_str(ast);
+    let short_method = signature.name.as_str(ast);
+    let short_req = format!("{short_trait}::{short_method}");
+    if abi.requirement_identity == short_req {
+        abi.requirement_identity = canonical_named_callable_key(
+            requirement_identity,
+            &parameters,
+            &parameter_type_identities,
+        )?;
+    }
+    if abi.declaring_application == short_trait {
+        abi.declaring_application = canonical_unapplied_trait_key(schema_declaration)?;
+    }
+
+    let calling_plan = PackagePolicyCallingPlan {
+        abi,
+        boundary_trait: schema_declaration.clone(),
+        boundary_arguments: Vec::new(),
+        boundary_lifetime_parameter_count: 0,
+        boundary_lifetime_arguments: Vec::new(),
+        application_lifetime_parameter_count: 0,
+        requirement: requirement_identity.clone(),
+        requirement_trait: schema_declaration.clone(),
+        requirement_arguments: Vec::new(),
+        requirement_lifetime_arguments: Vec::new(),
+        requirement_lifetime_parameter_count: 0,
+        static_parameters: static_parameters.clone(),
+        target: representation_target,
+        shape_graph,
+        semantic_parameters,
+        semantic_result: result.clone(),
+        dispatch_only_formal: calling_app.dispatch_only_formal,
+        native_parameters,
+        callbacks: PackagePolicyCallbacks::default(),
+        opaque_uses,
+        physical: physical_contract,
+    };
+
+    let mut authority_reach = Vec::new();
+    let mut service_reach_names = Vec::new();
+    for &reach_id in &boundary_row.published_service_ceiling {
+        let reviewed = reviewed_services
+            .iter()
+            .find(|service| service.id == reach_id)
+            .ok_or_else(|| unavailable("a checked service declaration"))?;
+        authority_reach.push(reviewed.identity.clone());
+        let name = module
+            .interfaces
+            .services
+            .iter()
+            .find(|service| service.id == reach_id)
+            .and_then(|service| module.identities.text(service.identity))
+            .ok_or_else(incomplete)?;
+        service_reach_names.push(name.to_owned());
+    }
+    authority_reach.sort();
+    authority_reach.dedup();
+    service_reach_names.sort();
+    service_reach_names.dedup();
+
+    let (may_suspend, may_block) =
+        boundary_row
+            .declaration
+            .as_ref()
+            .map_or((false, false), |decl| {
+                (
+                    decl.source.published_may_suspend,
+                    decl.source.published_may_block,
+                )
+            });
+    let terminates_guarantee = boundary_row.unconditional_termination;
+
+    let service_method = PackagePolicyServiceMethod {
+        completion: boundary_row.completion,
+        name: signature.name.as_str(ast).to_owned(),
+        requirement_owner: schema_declaration.clone(),
+        requirement: requirement_identity.clone(),
+        signature: PackagePolicyServiceSignature {
+            schema_arguments: Vec::new(),
+            schema_lifetime_parameter_count: 0,
+            schema_lifetime_arguments: Vec::new(),
+            application_lifetime_parameter_count: 0,
+            requirement_arguments: Vec::new(),
+            requirement_lifetime_arguments: Vec::new(),
+            requirement_lifetime_parameter_count: 0,
+            static_parameters,
+            parameters,
+            result,
+        },
+        authority: PackagePolicyServiceAuthority {
+            service_reach: authority_reach,
+            synchronous_invocations: Vec::new(),
+            progress_premises: Vec::new(),
+        },
+        parameter_count: source_params.len(),
+        parameter_type_identities,
+        entry_claims: Vec::new(),
+        has_result: result_type_identity.is_some(),
+        result_type_identity,
+        domain_memberships: Vec::new(),
+        result_claims: Vec::new(),
+        service_reach: service_reach_names,
+        synchronous_invocations: Vec::new(),
+        may_suspend,
+        may_block,
+        admitted_same_stack_bytes: signature.admitted_same_stack_bytes,
+        terminates_guarantee,
+        termination_premises: Vec::new(),
+        identities: Default::default(),
+        calling: vec![calling_plan.clone()],
+    };
+
+    Ok((service_method, calling_plan))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn collect_calling_opaque_uses(
+    declarations: &PackageDeclarations,
+    files: &SourceMap,
+    selected_representations: &[PackagePolicyRepresentationSelection],
+    calling_app: &BoundaryCallingApplication,
+    param_refs: &[TypeReferenceHandle],
+    result_ref: Option<TypeReferenceHandle>,
+    native_parameters: &[PackagePolicyNativeParameter],
+    physical: &PackagePolicyPhysicalCallingContract,
+) -> Result<Vec<PackagePolicyCallingOpaqueUse>, Vec<Diagnostic>> {
+    if calling_app.opaque_applications.is_empty() {
+        return Ok(Vec::new());
+    }
+    let incomplete = || unavailable("the complete opaque representation uses in calling plan");
+    let mut uses_by_opaque: Vec<PackagePolicyCallingOpaqueUse> = Vec::new();
+    let mut matched_roots = vec![false; calling_app.opaque_applications.len()];
+
+    let mut record_occurrence =
+        |selection: &PackagePolicyRepresentationSelection,
+         carrier_shape_root: u16,
+         role: BoundaryOpaqueRepresentationMovementRole,
+         path: Vec<PackageReviewOpaqueRepresentationPathElement>,
+         placement: PackageReviewBoundaryValuePlacement| {
+            if let Some(pos) = calling_app
+                .opaque_applications
+                .iter()
+                .position(|app| app.shape_root == carrier_shape_root)
+            {
+                matched_roots[pos] = true;
+            }
+            let occurrence = PackageReviewOpaqueRepresentationOccurrence {
+                carrier_shape_root,
+                role,
+                path,
+                placement,
+            };
+            if let Some(existing) = uses_by_opaque
+                .iter_mut()
+                .find(|use_| use_.opaque == selection.opaque)
+            {
+                existing.occurrences.push(occurrence);
+            } else {
+                uses_by_opaque.push(PackagePolicyCallingOpaqueUse {
+                    opaque: selection.opaque.clone(),
+                    carrier: selection.carrier.clone(),
+                    selection_owner: selection.selection_owner,
+                    application: selection.application.clone(),
+                    origin: selection.origin,
+                    lifecycle: selection.lifecycle,
+                    copy_disposition: selection.copy_disposition,
+                    occurrences: vec![occurrence],
+                });
+            }
+        };
+
+    for (formal_ordinal, &type_ref) in param_refs.iter().enumerate() {
+        let Some(selection) = resolve_direct_opaque_selection(
+            declarations,
+            files,
+            type_ref,
+            selected_representations,
+        )?
+        else {
+            continue;
+        };
+        let native_ordinal = native_parameters
+            .iter()
+            .position(|param| {
+                matches!(
+                    param.origin,
+                    PackagePolicyNativeParameterOrigin::SemanticFormal {
+                        formal_ordinal: candidate,
+                        ..
+                    } if candidate as usize == formal_ordinal
+                )
+            })
+            .ok_or_else(incomplete)?;
+        let placement = physical
+            .parameters
+            .get(native_ordinal)
+            .ok_or_else(incomplete)?
+            .clone();
+        let shape_root = calling_app.signature.parameters[formal_ordinal];
+        record_occurrence(
+            selection,
+            shape_root,
+            BoundaryOpaqueRepresentationMovementRole::Parameter {
+                formal_ordinal: u32::try_from(formal_ordinal).map_err(|_| incomplete())?,
+                native_ordinal: u32::try_from(native_ordinal).map_err(|_| incomplete())?,
+            },
+            Vec::new(),
+            placement,
+        );
+    }
+
+    if let Some(type_ref) = result_ref
+        && let Some(selection) = resolve_direct_opaque_selection(
+            declarations,
+            files,
+            type_ref,
+            selected_representations,
+        )?
+    {
+        let shape_root = calling_app.signature.result.ok_or_else(incomplete)?;
+        let placement = physical.result.clone().ok_or_else(incomplete)?;
+        record_occurrence(
+            selection,
+            shape_root,
+            BoundaryOpaqueRepresentationMovementRole::Result,
+            Vec::new(),
+            placement,
+        );
+    }
+
+    if matched_roots.iter().any(|matched| !matched) {
+        return Err(incomplete());
+    }
+    for use_ in &mut uses_by_opaque {
+        use_.occurrences.sort();
+    }
+    uses_by_opaque.sort();
+    Ok(uses_by_opaque)
+}
+
+fn resolve_direct_opaque_selection<'a>(
+    declarations: &PackageDeclarations,
+    files: &SourceMap,
+    mut reference: TypeReferenceHandle,
+    selected_representations: &'a [PackagePolicyRepresentationSelection],
+) -> Result<Option<&'a PackagePolicyRepresentationSelection>, Vec<Diagnostic>> {
+    let syntax = &declarations.syntax;
+    let ast = &syntax.ast;
+    while let TypeReferenceNode::Constrained { base_type, .. } =
+        ast.type_references.type_reference(reference)
+    {
+        reference = *base_type;
+    }
+    let TypeReferenceNode::Named(_) = ast.type_references.type_reference(reference) else {
+        return Ok(None);
+    };
+    let Some(symbol) = syntax.resolved.type_symbol(&syntax.dense_index, reference) else {
+        return Ok(None);
+    };
+    let mut matches =
+        ast.root_item_handles().iter().copied().filter(|&handle| {
+            syntax.resolved.item_symbol(&syntax.dense_index, handle) == Some(symbol)
+        });
+    let (Some(handle), None) = (matches.next(), matches.next()) else {
+        return Ok(None);
+    };
+    let Item::Data(data) = ast.root_item(handle) else {
+        return Ok(None);
+    };
+    if data.supply_mode != language_core::DataSupplyMode::BoundaryOpaque {
+        return Ok(None);
+    }
+    let file = files
+        .file_at(data.name.source_span())
+        .filter(|file| files.source_is_selected(file.source_id))
+        .ok_or_else(|| unavailable("the opaque parameter's checked declaration"))?;
+    let path = format!(
+        "{}::{}",
+        file.logical_filename().map_err(unavailable)?,
+        data.name.as_str(ast)
+    );
+    let nominal = nominal_identity_from_parts(
+        file,
+        &path,
+        files.toolchain_source_identities().map_err(unavailable)?,
+    )?;
+    let selection = selected_representations
+        .iter()
+        .find(|selection| selection.opaque == nominal)
+        .ok_or_else(|| unavailable("the selected representation for an opaque calling type"))?;
+    Ok(Some(selection))
+}
+
+fn canonical_nominal_key(
+    identity: &PackageReviewNominalIdentity,
+) -> Result<String, Vec<Diagnostic>> {
+    use application_identity::type_identity::{
+        encoding::{atom, byte_atom, compound},
+        vocabulary::{Label, NameForm, OwnerForm},
+    };
+    let owner = match identity.owner {
+        PackageReviewNominalOwner::Package(package) => {
+            byte_atom(OwnerForm::Package, &package.digest())
+        }
+        PackageReviewNominalOwner::ToolchainSource(source) => {
+            byte_atom(OwnerForm::ToolchainSource, &source.digest)
+        }
+        PackageReviewNominalOwner::Unresolved => {
+            return Err(unavailable("a resolved nominal owner for calling ABI key"));
+        }
+    };
+    Ok(compound(
+        NameForm::Nominal,
+        [owner, atom(Label::Path, &identity.path)],
+    ))
+}
+
+fn canonical_unapplied_trait_key(
+    schema: &PackageReviewNominalIdentity,
+) -> Result<String, Vec<Diagnostic>> {
+    use application_identity::type_identity::encoding::{CoordinateTag, atom};
+    let nominal = canonical_nominal_key(schema)?;
+    Ok(format!(
+        "trait-application({},arguments(),lifetimes())",
+        atom(CoordinateTag::Declaration, &nominal)
+    ))
+}
+
+fn canonical_named_callable_key(
+    requirement: &PackageReviewNominalIdentity,
+    parameters: &[PackageReviewSignatureParameter],
+    parameter_type_identities: &[String],
+) -> Result<String, Vec<Diagnostic>> {
+    use application_identity::type_identity::{
+        encoding::{CoordinateTag, atom},
+        vocabulary::Spelled,
+    };
+    let nominal = canonical_nominal_key(requirement)?;
+    let parameter_tag = CoordinateTag::Parameter.spelling();
+    let mutable_tag = CoordinateTag::Mutable.spelling();
+    let const_tag = CoordinateTag::Const.spelling();
+    let mut encoded_params = String::new();
+    for (index, (parameter, type_identity)) in
+        parameters.iter().zip(parameter_type_identities).enumerate()
+    {
+        if index > 0 {
+            encoded_params.push(',');
+        }
+        encoded_params.push_str(parameter_tag);
+        encoded_params.push('(');
+        encoded_params.push_str(mutable_tag);
+        encoded_params.push('(');
+        encoded_params.push_str(if parameter.is_mutable { "yes" } else { "no" });
+        encoded_params.push_str("),");
+        encoded_params.push_str(const_tag);
+        encoded_params.push('(');
+        encoded_params.push_str(if parameter.is_const { "yes" } else { "no" });
+        encoded_params.push_str("),");
+        encoded_params.push_str(type_identity);
+        encoded_params.push(')');
+    }
+    Ok(format!(
+        "named-callable({},{},result-dispatch())",
+        atom(CoordinateTag::Path, &nominal),
+        atom(CoordinateTag::Parameters, &encoded_params),
+    ))
+}

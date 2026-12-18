@@ -506,15 +506,21 @@ pub(super) fn project(
         return Err(unavailable("the reviewed package's own Build"));
     }
     callables::validate_body_effect_inventory(build_module, |_| false)?;
+    let build_services = super::providers::reviewed_build_services(
+        declarations,
+        files,
+        build_module,
+        input.sources().exact_toolchain_sources(),
+    )?;
     let build_inventory = callables::Inventory {
         module: build_module,
-        services: &[],
+        services: &build_services,
         declarations,
         files,
     };
     callables.push(build_inventory.callable(
         machine,
-        build_identity,
+        build_identity.clone(),
         PackagePolicyCallableRole::Build,
         entry,
     )?);
@@ -546,9 +552,28 @@ pub(super) fn project(
         .package_review()
         .ok_or_else(|| unavailable("the checked target review inventories"))?;
     let bindings = review.bindings.as_ref().map_err(Clone::clone)?;
-    let calling = bindings.calling.as_ref().map_err(Clone::clone)?;
+    let _calling = bindings.calling.as_ref().map_err(Clone::clone)?;
     let numeric = review.numeric.as_ref().map_err(Clone::clone)?;
     let candidates = review.provider_candidates.as_ref().map_err(Clone::clone)?;
+    let selected_representations = super::opaque::selected_representations(
+        declarations,
+        files,
+        package,
+        &policy.representations,
+        &candidates_by_conformance,
+    )?;
+    let projected_native = super::provider_review::native_bindings::project(
+        declarations,
+        files,
+        module,
+        &reviewed_services,
+        &selected_representations,
+        providers,
+        &build_identity,
+        input.sources().exact_toolchain_sources(),
+        package,
+        target,
+    )?;
     let (selected_plans, _provided_services) = super::providers::selected_provider_plans(
         declarations,
         files,
@@ -556,6 +581,9 @@ pub(super) fn project(
         checked,
         providers,
         &reviewed_services,
+        &projected_native,
+        &build_identity,
+        &selected.callable_identity,
         input.sources().exact_toolchain_sources(),
         package,
         target,
@@ -564,6 +592,7 @@ pub(super) fn project(
         .iter()
         .filter(|row| selected_plans.iter().any(|plan| plan.plan_name == row.plan))
         .flat_map(|row| row.candidates.iter().map(|&(boundary, _)| boundary))
+        .chain(projected_native.covered_boundaries.iter().copied())
         .collect();
     provided_boundaries.sort_unstable();
     provided_boundaries.dedup();
@@ -584,6 +613,49 @@ pub(super) fn project(
                             .is_some_and(|name| name == plan.provider_type)
                 })
         });
+    let target_product = semantic_vocabulary::source_selections::ProductTarget::from_canonical_name(
+        target.target_name(),
+    );
+    let target_policy_native_count = policy
+        .native_bindings
+        .iter()
+        .filter(|row| target_product.is_some_and(|selected| row.target == selected))
+        .count();
+    let target_native_supply_count = checked
+        .prepared
+        .native_supplies
+        .iter()
+        .filter(|row| target_product.is_some_and(|selected| row.selection.target == selected))
+        .count();
+    let all_native_bindings_covered = projected_native.covered_boundaries.len()
+        >= target_policy_native_count
+        && projected_native.covered_boundaries.len() >= target_native_supply_count;
+    let has_unprojected_active_providers = selected_plans.is_empty()
+        && checked
+            .prepared
+            .providers
+            .iter()
+            .chain(checked.prepared.default_providers.iter())
+            .any(|selection| {
+            let active_for_target = selection.target.is_none()
+                || target_product.is_some_and(|selected| selection.target == Some(selected));
+            if !active_for_target {
+                return false;
+            }
+            // A generic boundary trait with no local invocations produces no target
+            // provider plans in this package's own TerminalModule; monomorphic
+            // selections must still produce a reviewed plan.
+            let is_generic_boundary_trait = ast.root_item_handles().iter().copied().any(|handle| {
+                syntax.resolved.item_symbol(&syntax.dense_index, handle)
+                    == Some(selection.subject.symbol)
+                    && matches!(
+                        ast.root_item(handle),
+                        Item::Trait(definition)
+                            if definition.is_boundary && !definition.type_parameters.is_empty()
+                    )
+            });
+            !is_generic_boundary_trait
+        });
     let origins = std::cell::LazyCell::new(|| {
         terminal_semantics::callable_values::terminal_callable_values(module)
     });
@@ -592,10 +664,9 @@ pub(super) fn project(
     let unsupported = [
         (!review.admitted_paths.is_empty(), "Unsafe dependency paths"),
         (
-            !bindings.rows.is_empty() || !bindings.unused_generic_imports.is_empty(),
-            "target native binding declarations",
+            !bindings.unused_generic_imports.is_empty(),
+            "unused generic native binding declarations",
         ),
-        (!calling.is_empty(), "target calling applications"),
         (!numeric.is_empty(), "target numeric bindings"),
         (!all_candidates_covered, "checked provider candidates"),
         (!all_selections_covered, "published provider selections"),
@@ -609,12 +680,11 @@ pub(super) fn project(
         ),
         (!policy.grants.is_empty(), "grants"),
         (!policy.exclusions.is_empty(), "exclusions"),
-        (!policy.representations.is_empty(), "representations"),
         (
             !policy.declarations.service_audits.is_empty(),
             "service audits",
         ),
-        (!policy.native_bindings.is_empty(), "native bindings"),
+        (!all_native_bindings_covered, "native bindings"),
         (
             !policy.native_export_machines.is_empty(),
             "native export machines",
@@ -632,18 +702,7 @@ pub(super) fn project(
             }),
             "native export constants",
         ),
-        (
-            !checked.prepared.providers.is_empty() && selected_plans.is_empty(),
-            "providers",
-        ),
-        (
-            !checked.prepared.default_providers.is_empty(),
-            "default providers",
-        ),
-        (
-            !checked.prepared.native_supplies.is_empty(),
-            "native supplies",
-        ),
+        (has_unprojected_active_providers, "providers"),
         (
             !build.config.wire_compatibility_demands.is_empty(),
             "wire compatibility demands",
@@ -792,10 +851,10 @@ pub(super) fn project(
             target: representation_target(target)?,
             declarations: opaque,
             producer_availability: candidates_by_conformance,
-            selected_availability: Vec::new(),
-            demands: Vec::new(),
+            selected_availability: selected_representations,
+            demands: projected_native.representation_demands,
         },
-        native_bindings: Vec::new(),
+        native_bindings: projected_native.bindings,
         external_supplies: Vec::new(),
         dangerous_capabilities: Vec::new(),
         slack_uses: Vec::new(),

@@ -496,6 +496,9 @@ pub fn first_unreviewed_publication_row(
 /// machine checks membership only. All bodies are scanned, and the host
 /// must independently admit the actual root and its provider installation.
 pub fn admit_psi_publication(module: &TerminalModule) -> Result<(), String> {
+    if module.entry.is_none() && module.machines.is_empty() {
+        return Ok(());
+    }
     let root = module.entry.or_else(|| {
         module
             .machines

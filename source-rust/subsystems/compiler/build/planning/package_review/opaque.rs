@@ -164,3 +164,135 @@ pub(super) fn candidate(
         },
     })
 }
+
+pub(super) fn selected_representations(
+    declarations: &PackageDeclarations,
+    files: &SourceMap,
+    package: semantic_vocabulary::PackageKeyIdentity,
+    selections: &[source_compiler::compile_product::SideTableOpaqueRepresentationSelection],
+    producer_availability: &[PackagePolicyRepresentationAvailability],
+) -> Result<Vec<PackagePolicyRepresentationSelection>, Vec<Diagnostic>> {
+    let syntax = &declarations.syntax;
+    let ast = &syntax.ast;
+    let exact_toolchain = files.toolchain_source_identities().map_err(unavailable)?;
+    let mut selected = Vec::with_capacity(selections.len());
+    for selection in selections {
+        let incomplete = || unavailable("the selected opaque representation");
+        let conformance_symbol = selection.conformance_symbol.ok_or_else(incomplete)?;
+        let trait_symbol = selection.trait_symbol.ok_or_else(incomplete)?;
+        let find_item = |symbol| {
+            let mut matches = ast.root_item_handles().iter().copied().filter(|&handle| {
+                syntax.resolved.item_symbol(&syntax.dense_index, handle) == Some(symbol)
+            });
+            let (Some(handle), None) = (matches.next(), matches.next()) else {
+                return Err(incomplete());
+            };
+            Ok(ast.root_item(handle))
+        };
+        let Item::Conformance(witness) = find_item(conformance_symbol)? else {
+            return Err(incomplete());
+        };
+        if witness.alias.is_none()
+            || !witness.members.is_empty()
+            || !witness.lifetime_parameters.is_empty()
+            || !witness.type_parameters.is_empty()
+            || !witness.trait_lifetime_arguments.is_empty()
+        {
+            return Err(incomplete());
+        }
+        let nominal = |name: &syntax_trees::identifier::Identifier| {
+            let file = files
+                .file_at(name.source_span())
+                .filter(|file| files.source_is_selected(file.source_id))
+                .ok_or_else(incomplete)?;
+            let path = format!(
+                "{}::{}",
+                file.logical_filename().map_err(unavailable)?,
+                name.as_str(ast)
+            );
+            nominal_identity_from_parts(file, &path, exact_toolchain)
+        };
+        let conf_alias = witness.alias.as_ref().ok_or_else(incomplete)?;
+        let declaration = nominal(conf_alias)?;
+        let Item::Trait(schema) = find_item(trait_symbol)? else {
+            return Err(incomplete());
+        };
+        if !declarations.is_representation_trait(files, schema) {
+            return Err(incomplete());
+        }
+        let trait_identity = nominal(&schema.name)?;
+        let Item::Data(opaque_data) = find_item(selection.opaque_symbol)? else {
+            return Err(incomplete());
+        };
+        let Item::Data(carrier_data) = find_item(selection.carrier_symbol)? else {
+            return Err(incomplete());
+        };
+        let opaque = nominal(&opaque_data.name)?;
+        let carrier = nominal(&carrier_data.name)?;
+        let [subject_ref, underlying_ref] = ast
+            .type_references
+            .type_reference_handles(witness.trait_arguments)
+        else {
+            return Err(incomplete());
+        };
+        let public_owner = witness.is_public.then_some(declaration.path.as_str());
+        let subject_canonical =
+            callables::declared_type(declarations, files, *subject_ref, public_owner)?;
+        let underlying_canonical =
+            callables::declared_type(declarations, files, *underlying_ref, public_owner)?;
+        let trait_arguments = vec![
+            PackageReviewTypeIdentity {
+                canonical: subject_canonical,
+            },
+            PackageReviewTypeIdentity {
+                canonical: underlying_canonical,
+            },
+        ];
+        // If this conformance is already in `producer_availability`, verify exact agreement.
+        if let Some(candidate) = producer_availability
+            .iter()
+            .find(|candidate| candidate.conformance.identity == declaration)
+            && (candidate.opaque != opaque
+                || candidate.carrier != carrier
+                || candidate.conformance.interface.trait_identity != trait_identity
+                || candidate.conformance.interface.arguments != trait_arguments)
+        {
+            return Err(incomplete());
+        }
+        let copy_disposition = match selection.copy {
+            source_compiler::OpaqueRepresentationCopyDisposition::CheckedSemanticCopy => {
+                PackageReviewOpaqueRepresentationCopyDisposition::CheckedSemanticCopy
+            }
+            source_compiler::OpaqueRepresentationCopyDisposition::PlacementOnly => {
+                PackageReviewOpaqueRepresentationCopyDisposition::PlacementOnly
+            }
+        };
+        selected.push(PackagePolicyRepresentationSelection {
+            opaque,
+            carrier,
+            selection_owner: PackageReviewNominalOwner::Package(package),
+            application: PackagePolicyClosedConformanceApplication {
+                declaration,
+                lifetime_arguments: Vec::new(),
+                type_arguments: Vec::new(),
+                const_arguments: Vec::new(),
+                machine_arguments: Vec::new(),
+                trait_identity,
+                trait_lifetime_arguments: Vec::new(),
+                trait_arguments,
+                rows: Vec::new(),
+            },
+            origin: PackageReviewOpaqueRepresentationApplicationOrigin::NamedConformance,
+            lifecycle: PackageReviewOpaqueRepresentationLifecycleDisposition::Inert,
+            copy_disposition,
+        });
+    }
+    selected.sort_by(|left, right| left.opaque.cmp(&right.opaque));
+    if selected
+        .windows(2)
+        .any(|pair| pair[0].opaque == pair[1].opaque)
+    {
+        return Err(unavailable("one selected representation per opaque type"));
+    }
+    Ok(selected)
+}

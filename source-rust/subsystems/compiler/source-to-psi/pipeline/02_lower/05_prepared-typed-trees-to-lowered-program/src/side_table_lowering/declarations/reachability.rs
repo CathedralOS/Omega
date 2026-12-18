@@ -186,7 +186,11 @@ pub(super) fn collect_reachable_machine_sources(
     if reachable.is_empty() {
         return ReachableProgramInfo {
             inactive_specs: Vec::new(),
-            sources: all_sources.iter().map(|&(_, src)| src).collect(),
+            sources: if seed_primary_file {
+                all_sources.iter().map(|&(_, src)| src).collect()
+            } else {
+                Vec::new()
+            },
             symbols: Vec::new(),
         };
     }
