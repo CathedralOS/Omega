@@ -107,24 +107,87 @@ impl TerminalAuthorityPolicy {
         selected: Vec<TerminalAuthorityPolicyRow>,
         reached: impl IntoIterator<Item = TerminalMechanismIdentity>,
     ) -> Result<Option<Self>, TerminalAuthorityPolicyBuildError> {
-        let reviewed = selected
-            .into_iter()
-            .chain(reached.into_iter().filter_map(reviewed_host_operation));
-        let mut effective: Option<Vec<TerminalAuthorityPolicyRow>> = None;
-        for row in reviewed {
-            let rows = effective.as_deref().unwrap_or(&self.explicit_rows);
-            if !rows
-                .iter()
-                .any(|existing| existing.mechanism() == row.mechanism())
+        let mut incoming: Vec<TerminalAuthorityPolicyRow> = selected;
+        incoming.extend(reached.into_iter().filter_map(reviewed_host_operation));
+        if incoming.is_empty() {
+            return Ok(None);
+        }
+        if self.explicit_rows.len() + incoming.len() <= 8 {
+            let mut effective: Option<Vec<TerminalAuthorityPolicyRow>> = None;
+            for row in incoming {
+                let rows = effective.as_deref().unwrap_or(&self.explicit_rows);
+                if !rows
+                    .iter()
+                    .any(|existing| existing.mechanism() == row.mechanism())
+                {
+                    effective
+                        .get_or_insert_with(|| self.explicit_rows.clone())
+                        .push(row);
+                }
+            }
+            return effective
+                .map(terminal_authority_policy_with_rows)
+                .transpose();
+        }
+        let base_keys: Vec<Vec<u8>> = self
+            .explicit_rows
+            .iter()
+            .map(|row| terminal_mechanism_identity_bytes(row.mechanism))
+            .collect();
+        let mut added: Vec<(Vec<u8>, usize, TerminalAuthorityPolicyRow)> = Vec::new();
+        for (order, row) in incoming.into_iter().enumerate() {
+            let key = terminal_mechanism_identity_bytes(row.mechanism);
+            if base_keys
+                .binary_search_by(|existing| existing.as_slice().cmp(key.as_slice()))
+                .is_ok()
             {
-                effective
-                    .get_or_insert_with(|| self.explicit_rows.clone())
-                    .push(row);
+                continue;
+            }
+            added.push((key, order, row));
+        }
+        if added.is_empty() {
+            return Ok(None);
+        }
+        if added.len() > 1 {
+            added.sort_unstable_by(|left, right| left.0.cmp(&right.0).then(left.1.cmp(&right.1)));
+            added.dedup_by(|right, left| left.0 == right.0);
+        }
+        for (_, _, row) in &added {
+            validate_explicit_row(row)?;
+        }
+        let mut keyed: Vec<(Vec<u8>, TerminalAuthorityPolicyRow)> =
+            Vec::with_capacity(self.explicit_rows.len() + added.len());
+        let mut base_iter = base_keys
+            .into_iter()
+            .zip(self.explicit_rows.iter().cloned())
+            .peekable();
+        let mut added_iter = added.into_iter().map(|(key, _, row)| (key, row)).peekable();
+        loop {
+            match (base_iter.peek(), added_iter.peek()) {
+                (Some((base_key, _)), Some((added_key, _))) => {
+                    if base_key <= added_key {
+                        keyed.push(base_iter.next().expect("peeked base row"));
+                    } else {
+                        keyed.push(added_iter.next().expect("peeked added row"));
+                    }
+                }
+                (Some(_), None) => {
+                    keyed.extend(base_iter);
+                    break;
+                }
+                (None, Some(_)) => {
+                    keyed.extend(added_iter);
+                    break;
+                }
+                (None, None) => break,
             }
         }
-        effective
-            .map(terminal_authority_policy_with_rows)
-            .transpose()
+        let identity = TerminalAuthorityPolicyIdentity::from_parts(
+            TERMINAL_AUTHORITY_POLICY_VERSION,
+            complete_policy_commitment_with_keys(&keyed),
+        );
+        let explicit_rows = keyed.into_iter().map(|(_, row)| row).collect();
+        Ok(Some(TerminalAuthorityPolicy::new(identity, explicit_rows)))
     }
 
     pub fn classify(
@@ -175,104 +238,110 @@ pub enum TerminalAuthorityPolicyBuildError {
     DuplicateMechanism(TerminalMechanismIdentity),
 }
 
+fn validate_explicit_row(
+    row: &TerminalAuthorityPolicyRow,
+) -> Result<(), TerminalAuthorityPolicyBuildError> {
+    match row.mechanism {
+        TerminalMechanismIdentity::CompilerIntrinsic(intrinsic) => {
+            Err(TerminalAuthorityPolicyBuildError::CompilerIntrinsicRowIsReserved(intrinsic))
+        }
+        TerminalMechanismIdentity::NormalizedForeign(foreign)
+            if foreign.implementation_contract().is_zero() =>
+        {
+            Err(TerminalAuthorityPolicyBuildError::EmptyImplementationContract(row.mechanism))
+        }
+        TerminalMechanismIdentity::NormalizedForeign(foreign)
+            if matches!(
+                foreign.argument_contract(),
+                NormalizedForeignArgumentContract::Checked(contract) if contract.is_zero()
+            ) =>
+        {
+            Err(
+                TerminalAuthorityPolicyBuildError::EmptyCheckedForeignArgumentContract(
+                    row.mechanism,
+                ),
+            )
+        }
+        TerminalMechanismIdentity::NormalizedForeign(_) => Ok(()),
+        TerminalMechanismIdentity::Table {
+            calling, authority, ..
+        } => {
+            if calling.is_zero() || authority.commitment() == &[0; 32] {
+                Err(TerminalAuthorityPolicyBuildError::EmptyImplementationContract(row.mechanism))
+            } else {
+                Ok(())
+            }
+        }
+        TerminalMechanismIdentity::Syscall(syscall)
+            if !matches!(
+                syscall.target(),
+                target::TargetProfile::LinuxX64 | target::TargetProfile::LinuxArm64
+            ) =>
+        {
+            Err(TerminalAuthorityPolicyBuildError::UnsupportedSyscallTarget(
+                row.mechanism,
+            ))
+        }
+        TerminalMechanismIdentity::Syscall(syscall)
+            if syscall.checked_argument_contract().is_zero() =>
+        {
+            Err(
+                TerminalAuthorityPolicyBuildError::EmptyCheckedSyscallArgumentContract(
+                    row.mechanism,
+                ),
+            )
+        }
+        TerminalMechanismIdentity::Syscall(_) => Ok(()),
+        TerminalMechanismIdentity::CheckedPhysical(physical) => match physical.operation() {
+            CheckedPhysicalOperationIdentity::PortWrite { .. }
+                if !row
+                    .disposition
+                    .classes()
+                    .contains(&TerminalAuthorityClass::PortIo) =>
+            {
+                Err(
+                    TerminalAuthorityPolicyBuildError::CheckedPortWriteRequiresPortIo(
+                        row.mechanism,
+                    ),
+                )
+            }
+            CheckedPhysicalOperationIdentity::PortWrite { .. } => Ok(()),
+        },
+    }
+}
+
 pub fn terminal_authority_policy_with_rows(
     explicit_rows: Vec<TerminalAuthorityPolicyRow>,
 ) -> Result<TerminalAuthorityPolicy, TerminalAuthorityPolicyBuildError> {
     for row in &explicit_rows {
-        match row.mechanism {
-            TerminalMechanismIdentity::CompilerIntrinsic(intrinsic) => {
-                return Err(
-                    TerminalAuthorityPolicyBuildError::CompilerIntrinsicRowIsReserved(intrinsic),
-                );
-            }
-            TerminalMechanismIdentity::NormalizedForeign(foreign)
-                if foreign.implementation_contract().is_zero() =>
-            {
-                return Err(
-                    TerminalAuthorityPolicyBuildError::EmptyImplementationContract(row.mechanism),
-                );
-            }
-            TerminalMechanismIdentity::NormalizedForeign(foreign)
-                if matches!(
-                    foreign.argument_contract(),
-                    NormalizedForeignArgumentContract::Checked(contract) if contract.is_zero()
-                ) =>
-            {
-                return Err(
-                    TerminalAuthorityPolicyBuildError::EmptyCheckedForeignArgumentContract(
-                        row.mechanism,
-                    ),
-                );
-            }
-            TerminalMechanismIdentity::NormalizedForeign(_) => {}
-            TerminalMechanismIdentity::Table {
-                calling, authority, ..
-            } => {
-                if calling.is_zero() || authority.commitment() == &[0; 32] {
-                    return Err(
-                        TerminalAuthorityPolicyBuildError::EmptyImplementationContract(
-                            row.mechanism,
-                        ),
-                    );
-                }
-            }
-            TerminalMechanismIdentity::Syscall(syscall)
-                if !matches!(
-                    syscall.target(),
-                    target::TargetProfile::LinuxX64 | target::TargetProfile::LinuxArm64
-                ) =>
-            {
-                return Err(TerminalAuthorityPolicyBuildError::UnsupportedSyscallTarget(
-                    row.mechanism,
-                ));
-            }
-            TerminalMechanismIdentity::Syscall(syscall)
-                if syscall.checked_argument_contract().is_zero() =>
-            {
-                return Err(
-                    TerminalAuthorityPolicyBuildError::EmptyCheckedSyscallArgumentContract(
-                        row.mechanism,
-                    ),
-                );
-            }
-            TerminalMechanismIdentity::Syscall(_) => {}
-            TerminalMechanismIdentity::CheckedPhysical(physical) => match physical.operation() {
-                CheckedPhysicalOperationIdentity::PortWrite { .. }
-                    if !row
-                        .disposition
-                        .classes()
-                        .contains(&TerminalAuthorityClass::PortIo) =>
-                {
-                    return Err(
-                        TerminalAuthorityPolicyBuildError::CheckedPortWriteRequiresPortIo(
-                            row.mechanism,
-                        ),
-                    );
-                }
-                CheckedPhysicalOperationIdentity::PortWrite { .. } => {}
-            },
-        }
+        validate_explicit_row(row)?;
     }
     if explicit_rows.is_empty() {
         return Ok(current_terminal_authority_policy());
+    }
+    if explicit_rows.len() == 1 {
+        let bytes = terminal_mechanism_identity_bytes(explicit_rows[0].mechanism);
+        let identity = TerminalAuthorityPolicyIdentity::from_parts(
+            TERMINAL_AUTHORITY_POLICY_VERSION,
+            complete_policy_commitment_single(&bytes, &explicit_rows[0]),
+        );
+        return Ok(TerminalAuthorityPolicy::new(identity, explicit_rows));
     }
     let mut keyed: Vec<(Vec<u8>, TerminalAuthorityPolicyRow)> = explicit_rows
         .into_iter()
         .map(|row| (terminal_mechanism_identity_bytes(row.mechanism), row))
         .collect();
-    if keyed.len() > 1 {
-        if !keyed.is_sorted_by(|left, right| left.0 <= right.0) {
-            keyed.sort_unstable_by(|left, right| left.0.cmp(&right.0));
-        }
-        if let Some(duplicate) = keyed
-            .windows(2)
-            .find(|rows| rows[0].1.mechanism == rows[1].1.mechanism)
-            .map(|rows| rows[0].1.mechanism)
-        {
-            return Err(TerminalAuthorityPolicyBuildError::DuplicateMechanism(
-                duplicate,
-            ));
-        }
+    if !keyed.is_sorted_by(|left, right| left.0 <= right.0) {
+        keyed.sort_unstable_by(|left, right| left.0.cmp(&right.0));
+    }
+    if let Some(duplicate) = keyed
+        .windows(2)
+        .find(|rows| rows[0].1.mechanism == rows[1].1.mechanism)
+        .map(|rows| rows[0].1.mechanism)
+    {
+        return Err(TerminalAuthorityPolicyBuildError::DuplicateMechanism(
+            duplicate,
+        ));
     }
     let identity = TerminalAuthorityPolicyIdentity::from_parts(
         TERMINAL_AUTHORITY_POLICY_VERSION,
@@ -405,6 +474,16 @@ fn closed_policy_wire_bytes() -> &'static [u8] {
     })
 }
 
+fn complete_policy_commitment_single(bytes: &[u8], row: &TerminalAuthorityPolicyRow) -> [u8; 32] {
+    let mut hasher = DomainDigestEncoder::new(POLICY_COMMITMENT_DOMAIN);
+    hasher.raw(&TERMINAL_AUTHORITY_POLICY_VERSION.to_be_bytes());
+    hasher.raw(&(CLOSED_POLICY_ROW_COUNT + PARAMETERIZED_POLICY_FAMILY_COUNT + 1).to_be_bytes());
+    hasher.raw(closed_policy_wire_bytes());
+    encode_mechanism_bytes(&mut hasher, bytes);
+    encode_disposition(&mut hasher, &row.disposition);
+    hasher.finish()
+}
+
 fn complete_policy_commitment_with_keys(
     explicit_rows: &[(Vec<u8>, TerminalAuthorityPolicyRow)],
 ) -> [u8; 32] {
@@ -488,6 +567,108 @@ fn worker_operations_have_no_host_authority_of_their_own() {
             language_core::BuiltinFunction::CodeLayout
         )
     ));
+}
+
+#[test]
+fn with_reviewed_operations_preserves_receiver_and_first_seen_precedence_past_threshold() {
+    use terminal_authority_receipts::{
+        CheckedSyscallArgumentContractIdentity, SyscallTerminalMechanismIdentity,
+    };
+
+    let syscall_row = |number: u32, classes: &[TerminalAuthorityClass]| {
+        TerminalAuthorityPolicyRow::new(
+            TerminalMechanismIdentity::Syscall(SyscallTerminalMechanismIdentity::new(
+                target::TargetProfile::LinuxX64,
+                number,
+                CheckedSyscallArgumentContractIdentity::from_digest([7; 32]),
+            )),
+            TerminalAuthorityDisposition::from_classes(classes.iter().copied()),
+        )
+    };
+
+    // Single-row fast path matches policy classification.
+    let single = terminal_authority_policy_with_rows(vec![syscall_row(
+        1,
+        &[TerminalAuthorityClass::ProcessOutput],
+    )])
+    .expect("single explicit row succeeds");
+    assert_eq!(
+        single
+            .classify(syscall_row(1, &[]).mechanism())
+            .unwrap()
+            .classes(),
+        &[TerminalAuthorityClass::ProcessOutput],
+    );
+
+    // 10 base rows + 10 reviewed rows (2 shadowed base, 1 duplicate new, 7 distinct new -> 17 total).
+    let base_rows: Vec<_> = (1..=10)
+        .map(|num| syscall_row(num, &[TerminalAuthorityClass::ProcessOutput]))
+        .collect();
+    let base = terminal_authority_policy_with_rows(base_rows.clone()).expect("base policy");
+
+    let mut reviewed = vec![
+        // Shadow existing base row 1 and 10 with ProcessInput (base ProcessOutput must win).
+        syscall_row(1, &[TerminalAuthorityClass::ProcessInput]),
+        syscall_row(10, &[TerminalAuthorityClass::ProcessInput]),
+        // Duplicate new row 20: first-seen ProcessInput must win over later ProcessTermination.
+        syscall_row(20, &[TerminalAuthorityClass::ProcessInput]),
+        syscall_row(20, &[TerminalAuthorityClass::ProcessTermination]),
+    ];
+    for num in (11..=16).rev() {
+        reviewed.push(syscall_row(
+            num,
+            &[TerminalAuthorityClass::FilesystemMetadataQuery],
+        ));
+    }
+
+    let merged = base
+        .with_reviewed_operations(reviewed, std::iter::empty())
+        .expect("merged policy")
+        .expect("new rows added");
+    assert_eq!(
+        merged
+            .classify(syscall_row(1, &[]).mechanism())
+            .unwrap()
+            .classes(),
+        &[TerminalAuthorityClass::ProcessOutput],
+    );
+    assert_eq!(
+        merged
+            .classify(syscall_row(20, &[]).mechanism())
+            .unwrap()
+            .classes(),
+        &[TerminalAuthorityClass::ProcessInput],
+    );
+    assert_eq!(
+        merged
+            .classify(syscall_row(11, &[]).mechanism())
+            .unwrap()
+            .classes(),
+        &[TerminalAuthorityClass::FilesystemMetadataQuery],
+    );
+
+    // Identity matches direct construction of the expected merged roster bit-for-bit.
+    let mut expected_rows = base_rows;
+    expected_rows.push(syscall_row(20, &[TerminalAuthorityClass::ProcessInput]));
+    for num in 11..=16 {
+        expected_rows.push(syscall_row(
+            num,
+            &[TerminalAuthorityClass::FilesystemMetadataQuery],
+        ));
+    }
+    let expected =
+        terminal_authority_policy_with_rows(expected_rows).expect("expected merged policy");
+    assert_eq!(merged.identity(), expected.identity());
+
+    // All-shadowed reviewed rows return Ok(None).
+    let shadowed_only: Vec<_> = (1..=10)
+        .map(|num| syscall_row(num, &[TerminalAuthorityClass::ProcessInput]))
+        .collect();
+    assert!(
+        base.with_reviewed_operations(shadowed_only, std::iter::empty())
+            .expect("shadowed merge succeeds")
+            .is_none()
+    );
 }
 
 #[cfg(test)]
