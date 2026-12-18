@@ -88,32 +88,72 @@ public machine checked_context_eq(
         || a.build_execution_profile_id == b.build_execution_profile_id)
 }
 
-public machine review_set_count_for(
-    set: @CompilerIssuedPackageReviewSet,
+public machine review_slice_count_for(
+    reviews: @[CompilerIssuedPackageReview],
+    count: u64,
     package_id: u32
 ) -> u64 {
-    transition set.count > MAX_REVIEWS {
+    transition count > reviews.length {
         true -> 0u64,
-        false -> scan(set, set.count, package_id, 0u64, 0u64)
+        false -> scan(reviews, count, package_id, 0u64, 0u64)
     }
 
     machine scan(
-        set: @CompilerIssuedPackageReviewSet,
+        reviews: @[CompilerIssuedPackageReview],
         limit: u64,
         package_id: u32,
         i: u64,
         acc: u64
     ) -> u64
-        requires limit <= MAX_REVIEWS && i <= limit && acc <= i
+        requires limit <= reviews.length && i <= limit && acc <= i
         terminates by limit - i
     {
         transition i < limit {
             true ->
-                match set.reviews[i].package_id == package_id {
-                    true -> scan(set, limit, package_id, i + 1u64, acc + 1u64),
-                    _ -> scan(set, limit, package_id, i + 1u64, acc)
+                match reviews[i].package_id == package_id {
+                    true -> scan(reviews, limit, package_id, i + 1u64, acc + 1u64),
+                    _ -> scan(reviews, limit, package_id, i + 1u64, acc)
                 },
             _ -> acc
+        }
+    }
+}
+
+public machine review_set_count_for(
+    set: @CompilerIssuedPackageReviewSet,
+    package_id: u32
+) -> u64 {
+    review_slice_count_for(@set.reviews[..], set.count, package_id)
+}
+
+public machine review_slice_occurrence(
+    reviews: @[CompilerIssuedPackageReview],
+    count: u64,
+    package_id: u32,
+    purpose: u8
+) -> OptReviewIndex {
+    transition count > reviews.length {
+        true -> OptReviewIndex { found: false, index: 0u64 },
+        false -> scan(reviews, count, package_id, purpose, 0u64)
+    }
+
+    machine scan(
+        reviews: @[CompilerIssuedPackageReview],
+        limit: u64,
+        package_id: u32,
+        purpose: u8,
+        i: u64
+    ) -> OptReviewIndex
+        requires limit <= reviews.length && i <= limit
+        terminates by limit - i
+    {
+        transition i < limit {
+            true ->
+                match reviews[i].package_id == package_id && reviews[i].context.purpose == purpose {
+                    true -> OptReviewIndex { found: true, index: i },
+                    _ -> scan(reviews, limit, package_id, purpose, i + 1u64)
+                },
+            _ -> OptReviewIndex { found: false, index: 0u64 }
         }
     }
 }
@@ -123,26 +163,33 @@ public machine review_set_occurrence(
     package_id: u32,
     purpose: u8
 ) -> OptReviewIndex {
-    transition set.count > MAX_REVIEWS {
+    review_slice_occurrence(@set.reviews[..], set.count, package_id, purpose)
+}
+
+public machine custody_entries_find(
+    entries: @[SourceCustodyEntry],
+    count: u64,
+    package_id: u32
+) -> OptReviewIndex {
+    transition count > entries.length {
         true -> OptReviewIndex { found: false, index: 0u64 },
-        false -> scan(set, set.count, package_id, purpose, 0u64)
+        false -> scan(entries, count, package_id, 0u64)
     }
 
     machine scan(
-        set: @CompilerIssuedPackageReviewSet,
+        entries: @[SourceCustodyEntry],
         limit: u64,
         package_id: u32,
-        purpose: u8,
         i: u64
     ) -> OptReviewIndex
-        requires limit <= MAX_REVIEWS && i <= limit
+        requires limit <= entries.length && i <= limit
         terminates by limit - i
     {
         transition i < limit {
             true ->
-                match set.reviews[i].package_id == package_id && set.reviews[i].context.purpose == purpose {
+                match entries[i].package_id == package_id {
                     true -> OptReviewIndex { found: true, index: i },
-                    _ -> scan(set, limit, package_id, purpose, i + 1u64)
+                    _ -> scan(entries, limit, package_id, i + 1u64)
                 },
             _ -> OptReviewIndex { found: false, index: 0u64 }
         }
@@ -153,66 +200,46 @@ public machine custody_closure_find(
     closure: @SourceCustodyClosure,
     package_id: u32
 ) -> OptReviewIndex {
-    transition closure.count > MAX_CUSTODY_ENTRIES {
-        true -> OptReviewIndex { found: false, index: 0u64 },
-        false -> scan(closure, closure.count, package_id, 0u64)
-    }
-
-    machine scan(
-        closure: @SourceCustodyClosure,
-        limit: u64,
-        package_id: u32,
-        i: u64
-    ) -> OptReviewIndex
-        requires limit <= MAX_CUSTODY_ENTRIES && i <= limit
-        terminates by limit - i
-    {
-        transition i < limit {
-            true ->
-                match closure.entries[i].package_id == package_id {
-                    true -> OptReviewIndex { found: true, index: i },
-                    _ -> scan(closure, limit, package_id, i + 1u64)
-                },
-            _ -> OptReviewIndex { found: false, index: 0u64 }
-        }
-    }
+    custody_entries_find(@closure.entries[..], closure.count, package_id)
 }
 
-// Mirrors `custody.rs::verify_selected_source_custody`:
+// Unbounded slice-backed `custody.rs::verify_selected_source_custody`:
 // Retained in-memory captures (`has_captured_source == true`) skip physical
 // on-disk snapshot verification; persistent snapshots require `snapshot_valid`.
 // Selection evidence is always revalidated for every reachable source package.
-public machine verify_selected_source_custody(
-    closure: @SourceCustodyClosure,
+public machine verify_selected_source_custody_slice(
+    entries: @[SourceCustodyEntry],
+    count: u64,
     compiling_package: u32,
     scope_packages: @[u32],
     phase: u8
 ) -> CustodyVerifyResult {
-    transition closure.count > MAX_CUSTODY_ENTRIES {
+    transition count > entries.length {
         true -> CustodyVerifyResult {
                 status: CUSTODY_ERR_CAPACITY,
                 compiling_package: compiling_package,
                 source_package: 0u32,
                 phase: phase
             },
-        false -> check_loop(closure, compiling_package, scope_packages, phase, 0u64)
+        false -> check_loop(entries, count, compiling_package, scope_packages, phase, 0u64)
     }
 
     machine check_loop(
-        closure: @SourceCustodyClosure,
+        entries: @[SourceCustodyEntry],
+        count: u64,
         compiling_package: u32,
         scope_packages: @[u32],
         phase: u8,
         i: u64
     ) -> CustodyVerifyResult
-        requires i <= scope_packages.length
+        requires count <= entries.length && i <= scope_packages.length
         terminates by scope_packages.length - i
     {
         transition i < scope_packages.length {
             true -> {
                 let source_pkg: u32 = scope_packages[i];
-                let hit: OptReviewIndex = custody_closure_find(closure, source_pkg);
-                match hit.found && hit.index < MAX_CUSTODY_ENTRIES {
+                let hit: OptReviewIndex = custody_entries_find(entries, count, source_pkg);
+                match hit.found && hit.index < count {
                     false ->
                         CustodyVerifyResult {
                             status: CUSTODY_ERR_MISSING_CUSTODY,
@@ -221,7 +248,7 @@ public machine verify_selected_source_custody(
                             phase: phase
                         },
                     _ -> {
-                        let entry: SourceCustodyEntry = closure.entries[hit.index];
+                        let entry: SourceCustodyEntry = entries[hit.index];
                         match !entry.has_captured_source && !entry.snapshot_valid {
                             true ->
                                 CustodyVerifyResult {
@@ -239,7 +266,7 @@ public machine verify_selected_source_custody(
                                             source_package: source_pkg,
                                             phase: phase
                                         },
-                                    _ -> check_loop(closure, compiling_package, scope_packages, phase, i + 1u64)
+                                    _ -> check_loop(entries, count, compiling_package, scope_packages, phase, i + 1u64)
                                 }
                         }
                     }
@@ -253,4 +280,13 @@ public machine verify_selected_source_custody(
                 }
         }
     }
+}
+
+public machine verify_selected_source_custody(
+    closure: @SourceCustodyClosure,
+    compiling_package: u32,
+    scope_packages: @[u32],
+    phase: u8
+) -> CustodyVerifyResult {
+    verify_selected_source_custody_slice(@closure.entries[..], closure.count, compiling_package, scope_packages, phase)
 }

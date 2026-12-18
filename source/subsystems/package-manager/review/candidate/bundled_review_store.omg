@@ -139,6 +139,11 @@ public data RetainedLookupResult [copy] {
     policy_commitment: [u8; 32];
 }
 
+public data RetainedInsertResult [copy] {
+    status: u8;
+    count: u64;
+}
+
 // ---------------------------------------------------------------------------
 // Byte and digest helpers
 // ---------------------------------------------------------------------------
@@ -720,15 +725,16 @@ public machine retained_review_clear(
     table.count = 0u64;
 }
 
-// Mirrors `RetainedReviews::lookup_slot`: O(1) last/first check + O(log N) binary search.
-public machine retained_review_lookup(
-    table: @RetainedReviewTable,
+// Unbounded slice-backed `RetainedReviews::lookup_slot`: O(1) last/first check + O(log N) binary search.
+public machine retained_review_lookup_slice(
+    slots: @[RetainedReviewSlot],
+    count: u64,
     key: @[u8; 32]
 ) -> RetainedLookupResult
     reaches none
 {
     mutable zero: [u8; 32];
-    match table.count == 0u64 || table.count > MAX_RETAINED_REVIEWS {
+    match count == 0u64 || count > slots.length {
         true -> RetainedLookupResult {
                 found: false,
                 slot_index: 0u64,
@@ -737,12 +743,12 @@ public machine retained_review_lookup(
                 policy_commitment: zero
             },
         false -> {
-            let last_idx: u64 = table.count - 1u64;
-            let last_cmp: i8 = digest32_cmp(@table.slots[last_idx].key, key);
+            let last_idx: u64 = count - 1u64;
+            let last_cmp: i8 = digest32_cmp(@slots[last_idx].key, key);
             match last_cmp < 0i8 {
                 true -> RetainedLookupResult {
                         found: false,
-                        slot_index: table.count,
+                        slot_index: count,
                         record_handle: 0u64,
                         policy_bytes: 0u64,
                         policy_commitment: zero
@@ -750,7 +756,7 @@ public machine retained_review_lookup(
                 false ->
                     match last_cmp == 0i8 {
                         true -> {
-                            let s: RetainedReviewSlot = table.slots[last_idx];
+                            let s: RetainedReviewSlot = slots[last_idx];
                             RetainedLookupResult {
                                 found: true,
                                 slot_index: last_idx,
@@ -770,7 +776,7 @@ public machine retained_review_lookup(
                                         policy_commitment: zero
                                     },
                                 false -> {
-                                    let first_cmp: i8 = digest32_cmp(@table.slots[0u64].key, key);
+                                    let first_cmp: i8 = digest32_cmp(@slots[0u64].key, key);
                                     match first_cmp > 0i8 {
                                         true ->
                                             RetainedLookupResult {
@@ -783,7 +789,7 @@ public machine retained_review_lookup(
                                         false ->
                                             match first_cmp == 0i8 {
                                                 true -> {
-                                                    let s0: RetainedReviewSlot = table.slots[0u64];
+                                                    let s0: RetainedReviewSlot = slots[0u64];
                                                     RetainedLookupResult {
                                                         found: true,
                                                         slot_index: 0u64,
@@ -802,7 +808,7 @@ public machine retained_review_lookup(
                                                                 policy_bytes: 0u64,
                                                                 policy_commitment: zero
                                                             },
-                                                        false -> bsearch(@table.slots[..], key, 1u64, last_idx - 1u64)
+                                                        false -> bsearch(slots, key, 1u64, last_idx - 1u64)
                                                     }
                                             }
                                     }
@@ -870,34 +876,44 @@ public machine retained_review_lookup(
     }
 }
 
-// Mirrors `RetainedReviews::insert`: overwrite existing key or shift-insert in sorted order.
-public machine retained_review_insert(
-    table: @mutable RetainedReviewTable,
-    slot: RetainedReviewSlot
-) -> u8
+// Mirrors `RetainedReviews::lookup_slot`: O(1) last/first check + O(log N) binary search.
+public machine retained_review_lookup(
+    table: @RetainedReviewTable,
+    key: @[u8; 32]
+) -> RetainedLookupResult
     reaches none
 {
-    match table.count > MAX_RETAINED_REVIEWS {
-        true -> REVIEW_STORE_ERR_CAPACITY,
+    retained_review_lookup_slice(@table.slots[..], table.count, key)
+}
+
+// Unbounded slice-backed `RetainedReviews::insert`: overwrite existing key or shift-insert in sorted order.
+public machine retained_review_insert_slice(
+    slots: @mutable [RetainedReviewSlot],
+    count: u64,
+    slot: RetainedReviewSlot
+) -> RetainedInsertResult
+    reaches none
+{
+    match count > slots.length {
+        true -> RetainedInsertResult { status: REVIEW_STORE_ERR_CAPACITY, count: count },
         false -> {
-            let lookup: RetainedLookupResult = retained_review_lookup(table, @slot.key);
+            let lookup: RetainedLookupResult = retained_review_lookup_slice(@slots[..], count, @slot.key);
             match lookup.found {
                 true ->
-                    match lookup.slot_index < MAX_RETAINED_REVIEWS {
+                    match lookup.slot_index < slots.length {
                         true -> {
-                            table.slots[lookup.slot_index] = slot;
-                            REVIEW_STORE_OK
+                            slots[lookup.slot_index] = slot;
+                            RetainedInsertResult { status: REVIEW_STORE_OK, count: count }
                         },
-                        false -> REVIEW_STORE_ERR_CAPACITY
+                        false -> RetainedInsertResult { status: REVIEW_STORE_ERR_CAPACITY, count: count }
                     },
                 false ->
-                    match table.count >= MAX_RETAINED_REVIEWS || lookup.slot_index > table.count {
-                        true -> REVIEW_STORE_ERR_CAPACITY,
+                    match count >= slots.length || lookup.slot_index > count {
+                        true -> RetainedInsertResult { status: REVIEW_STORE_ERR_CAPACITY, count: count },
                         false -> {
-                            shift_right(@mutable table.slots[..], lookup.slot_index, table.count);
-                            table.slots[lookup.slot_index] = slot;
-                            table.count = table.count + 1u64;
-                            REVIEW_STORE_OK
+                            shift_right(slots, lookup.slot_index, count);
+                            slots[lookup.slot_index] = slot;
+                            RetainedInsertResult { status: REVIEW_STORE_OK, count: count + 1u64 }
                         }
                     }
             }
@@ -920,5 +936,22 @@ public machine retained_review_insert(
             },
             false -> {}
         }
+    }
+}
+
+// Mirrors `RetainedReviews::insert`: overwrite existing key or shift-insert in sorted order.
+public machine retained_review_insert(
+    table: @mutable RetainedReviewTable,
+    slot: RetainedReviewSlot
+) -> u8
+    reaches none
+{
+    let res: RetainedInsertResult = retained_review_insert_slice(@mutable table.slots[..], table.count, slot);
+    match res.status == REVIEW_STORE_OK {
+        true -> {
+            table.count = res.count;
+            REVIEW_STORE_OK
+        },
+        false -> res.status
     }
 }
