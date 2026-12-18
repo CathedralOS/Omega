@@ -364,6 +364,9 @@ public machine test_build_ops_and_bundled_files()
     crashes? Trap
 {
     walk_build_ops(0u64);
+    require_true(bytes_eq(|bfiles|::bundled_file_core_relative_path(|bfiles|::BF_CORE_NATURAL_PROJECTION), "math/natural_projection.omg"));
+    require_true(bytes_eq(|bfiles|::bundled_file_core_relative_path(|bfiles|::BF_CORE_PRESENTATION_AUTHORITY), "authority/presentation_authority.omg"));
+    require_true(bytes_eq(|bfiles|::bundled_file_core_relative_path(|bfiles|::BF_CORE_TIME_AUTHORITY), "authority/time_authority.omg"));
     walk_bundled_files(0u64, 0u64);
     walk_companions(0u64);
 
