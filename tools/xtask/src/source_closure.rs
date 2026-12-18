@@ -745,8 +745,8 @@ mod tests {
             ),
             (
                 "bootstrap/epsilon/interpreter/epsilon_compiler.delta.sources",
-                647533,
-                "390b3cd185f478409b883491bb8912560a4f6a319b1003d8706bc298e0d37255",
+                647998,
+                "8f2bee6d063bc4a3acd3cb2f4019d674c0617d0ab97ca569cea12092c312cff5",
                 None,
             ),
             (

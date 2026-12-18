@@ -18,21 +18,21 @@
 # not a proof that the evaluator implements Epsilon. Changing a member or the
 # manifest invalidates the dependent evidence and must update every record.
 EPSILON_EVALUATOR_MANIFEST_SIZE=16915
-EPSILON_EVALUATOR_MANIFEST_SHA256=643d193437c5370572fd7147c57632b5bfc567fc8a0c3a3f476b552240a7bb0d
-EPSILON_EVALUATOR_PACKED_SIZE=647533
-EPSILON_EVALUATOR_PACKED_SHA256=390b3cd185f478409b883491bb8912560a4f6a319b1003d8706bc298e0d37255
+EPSILON_EVALUATOR_MANIFEST_SHA256=9f2b3fe34b018a72b50b62e5e9d80ab2bad90c1667877c18d87d3716a1268815
+EPSILON_EVALUATOR_PACKED_SIZE=647998
+EPSILON_EVALUATOR_PACKED_SHA256=8f2bee6d063bc4a3acd3cb2f4019d674c0617d0ab97ca569cea12092c312cff5
 
 # The interpreted Omega executable gate appends its private driver to the
 # evaluator closure. These pins bind that diagnostic entry and its reconstructed
 # Gamma receipt. The canonical EEREQ entry below has a different contract.
 EPSILON_EXECUTION_DRIVER_SIZE=2150
 EPSILON_EXECUTION_DRIVER_SHA256=ab79416b4278d3b132a4fd432485f1b90e868c0549af96e604e2e8da570d1baa
-EPSILON_EVALUATOR_RECEIPT_SIZE=734524
-EPSILON_EVALUATOR_RECEIPT_SHA256=a0494ef8e401eb2543cb32f8f243e8df2ea1109d12817516c4fc74eb5b148cd9
+EPSILON_EVALUATOR_RECEIPT_SIZE=734729
+EPSILON_EVALUATOR_RECEIPT_SHA256=4aef7a7c4bc39631dc9fbecc7646681ea848895a0482c2d3238741b4f29afd88
 # Same diagnostic driver compiled under DCREQ profile 2 (ConstructionBytesV1,
 # 8 MiB application input cap) for compiler-sized (>4 MiB) Omega D customers.
-EPSILON_CONSTRUCTION_RECEIPT_SIZE=735364
-EPSILON_CONSTRUCTION_RECEIPT_SHA256=78dbdfdd78d0694ea7ab87470440ed4ab275a64d2b6a3b3ebd02ad19a2d7ac47
+EPSILON_CONSTRUCTION_RECEIPT_SIZE=735569
+EPSILON_CONSTRUCTION_RECEIPT_SHA256=98c436dcc2009f2985fa8e7abd4c0d8b6ca8263bdde8caa3eefc1e025b96e0fc
 
 # Append bootstrap/epsilon/interpreter.delta to the packed interpreter source
 # and compile through Delta with its bound support. The resulting evaluator
@@ -41,9 +41,9 @@ EPSILON_CONSTRUCTION_RECEIPT_SHA256=78dbdfdd78d0694ea7ab87470440ed4ab275a64d2b6a
 # interpreter manifest can each be checked independently.
 # See bootstrap/epsilon/interpreter/EVALUATOR_ENTRY.md.
 EPSILON_EVALUATOR_ENTRY_SIZE=6359
-EPSILON_EVALUATOR_ENTRY_SHA256=1b1239d60eecf756468e43492d3eb59a91fe6c8769f23c71b7a300cced143ab3
-EPSILON_EVALUATOR_ENTRY_RECEIPT_SIZE=741921
-EPSILON_EVALUATOR_ENTRY_RECEIPT_SHA256=c6fe21d720bab132c67e8a4a79fd246e72b4d223d4fe34c7fedda6b81b4fa2b1
+EPSILON_EVALUATOR_ENTRY_SHA256=b389a1e2f2539742c9eabb6f0dd254d65172ddccf295c90ec8f09713acf291a1
+EPSILON_EVALUATOR_ENTRY_RECEIPT_SIZE=742131
+EPSILON_EVALUATOR_ENTRY_RECEIPT_SHA256=a49aa51a536083c36bffb7eebd955fb72035fb9445ef597a0f9593e6d74f07c5
 
 # Bound gate-local driver entries packed on top of the bound Epsilon member
 # closure. checking's checking_driver.delta and array-storage's
