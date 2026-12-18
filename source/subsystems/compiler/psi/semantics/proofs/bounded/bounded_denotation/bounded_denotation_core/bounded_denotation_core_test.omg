@@ -206,10 +206,12 @@ public machine test_flat_u64_set_inline_and_spill()
     crashes? Trap
 {
     mutable set: |fsts|::FlatU64Set = |fsts|::flat_u64_set_new();
+    require_true(set.table_len == 0u64 && !set.spilled);
     // Positive + negative twin for boundary keys 0 and u64::MAX while inline.
     require_true(!|fsts|::flat_u64_set_contains(@set, 0u64));
     require_true(|fsts|::flat_u64_set_insert(@mutable set, 0u64));
     require_true(!|fsts|::flat_u64_set_insert(@mutable set, 0u64));
+    require_true(set.table_len == 1u64 && !set.spilled);
     require_true(|fsts|::flat_u64_set_contains(@set, 0u64));
     require_true(|fsts|::flat_u64_set_insert(@mutable set, 18446744073709551615u64));
     require_true(!|fsts|::flat_u64_set_insert(@mutable set, 18446744073709551615u64));
