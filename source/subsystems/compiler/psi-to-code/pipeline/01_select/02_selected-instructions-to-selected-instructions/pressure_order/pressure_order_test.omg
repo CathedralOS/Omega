@@ -1512,3 +1512,251 @@ public machine test_wired_all_pressure_order_entrypoints()
     let m: |po|::ScheduleMode = |po_ep|::po_mode_ready();
     require_true(m.schedule && !m.reassociate);
 }
+
+machine fill_unbounded_call_xor_chain(
+    out_rows: @mutable [|po|::SelectedRow],
+    call_count: u64,
+    total_rows: u64,
+    idx: u64
+)
+    requires call_count >= 2u64 && call_count <= 256u64 && total_rows == call_count * 2u64 - 1u64 && total_rows <= out_rows.length && idx <= total_rows
+    terminates by total_rows - idx
+{
+    transition idx < total_rows {
+        false -> {},
+        true -> {
+            match idx < call_count {
+                true -> {
+                    // Direct scalar call k defining register k (id = 1000 + k).
+                    out_rows[idx] = |po|::SelectedRow {
+                        instruction_id: (1000u64 + idx) as u32,
+                        kind: |po|::KIND_CALL_SCALAR,
+                        left_use: |po|::NO_REGISTER,
+                        right_use: |po|::NO_REGISTER,
+                        defined_register: idx as u32,
+                        clobber_mask: 0u64,
+                        implicit_use_mask: 2u64,
+                        is_movable_reduction: false,
+                        is_direct_scalar_call: true
+                    };
+                },
+                false -> {
+                    // Reverse-ordered left-fold XOR reduction chain over call results:
+                    // first XOR uses (call_count - 1, call_count - 2); step r uses (prev_def, call_count - 2 - r).
+                    let r: u64 = idx - call_count;
+                    let left_reg: u32 = match r == 0u64 {
+                        true -> (call_count - 1u64) as u32,
+                        false -> (idx - 1u64) as u32
+                    };
+                    let right_reg: u32 = match r == 0u64 {
+                        true -> (call_count - 2u64) as u32,
+                        false ->
+                            match r <= call_count - 2u64 {
+                                true -> (call_count - 2u64 - r) as u32,
+                                false -> 0u32
+                            }
+                    };
+                    out_rows[idx] = |po|::SelectedRow {
+                        instruction_id: (2000u64 + r) as u32,
+                        kind: |po|::KIND_BITWISE_XOR_I64,
+                        left_use: left_reg,
+                        right_use: right_reg,
+                        defined_register: idx as u32,
+                        clobber_mask: 1u64,
+                        implicit_use_mask: 0u64,
+                        is_movable_reduction: true,
+                        is_direct_scalar_call: false
+                    };
+                }
+            };
+            fill_unbounded_call_xor_chain(out_rows, call_count, total_rows, idx + 1u64)
+        }
+    }
+}
+
+machine dirty_po_scratch(
+    def_positions: @mutable [u32],
+    use_counts: @mutable [u64],
+    defined_flags: @mutable [bool],
+    leaves_a: @mutable [u32],
+    leaves_b: @mutable [u32],
+    idx: u64
+)
+    requires def_positions.length == 257u64
+        && use_counts.length == 257u64
+        && defined_flags.length == 257u64
+        && leaves_a.length == 257u64
+        && leaves_b.length == 257u64
+        && idx <= 257u64
+    terminates by 257u64 - idx
+{
+    transition idx < 257u64 {
+        false -> {},
+        true -> {
+            def_positions[idx] = 12345u32;
+            use_counts[idx] = 777u64;
+            defined_flags[idx] = true;
+            leaves_a[idx] = 888u32;
+            leaves_b[idx] = 999u32;
+            dirty_po_scratch(def_positions, use_counts, defined_flags, leaves_a, leaves_b, idx + 1u64)
+        }
+    }
+}
+
+public machine test_pressure_order_unbounded_slices()
+    satisfies PressureOrderTests::run
+    crashes? Trap
+{
+    // 80 calls + 79 reverse-ordered XOR reductions = 159 rows, 159 registers (> 2.4x legacy MAX_ROWS=64 / MAX_REGISTERS=64).
+    mutable before: [|po|::SelectedRow; 257];
+    mutable scheduled_out: [|po|::SelectedRow; 257];
+    fill_unbounded_call_xor_chain(@mutable before[..], 80u64, 159u64, 0u64);
+
+    mutable def_positions: [u32; 257];
+    mutable use_counts: [u64; 257];
+    mutable defined_flags: [bool; 257];
+    mutable leaves_a: [u32; 257];
+    mutable leaves_b: [u32; 257];
+    mutable leaf_inputs: [|po|::LeafInput; 257];
+    dirty_po_scratch(@mutable def_positions[..], @mutable use_counts[..], @mutable defined_flags[..], @mutable leaves_a[..], @mutable leaves_b[..], 0u64);
+
+    let term_reg: u32 = 158u32;
+    let before_cost: |po|::PressureCost = |po|::measure_live_pressure_cost_slice(
+        @before[..],
+        159u64,
+        term_reg,
+        159u64,
+        @mutable use_counts[..],
+        @mutable defined_flags[..]
+    );
+    // Before: all 80 call results stay live until row 80 -> peak_live = 80, call_crossings = 0+1+...+79 = 3160.
+    require_true(before_cost.peak_live == 80u64 && before_cost.call_crossings == 3160u64);
+
+    // Full combined reassociation (heapsort over 80 reverse-ordered leaves) + ready scheduling over pre-dirtied scratch.
+    dirty_po_scratch(@mutable def_positions[..], @mutable use_counts[..], @mutable defined_flags[..], @mutable leaves_a[..], @mutable leaves_b[..], 0u64);
+    let budget: |po|::ReductionBudget = |po|::ReductionBudget {
+        remaining_commits: 4u64,
+        remaining_visits: 10000u64,
+        remaining_candidates: 16u64,
+        remaining_checks: 10000u64
+    };
+    let decision: |po|::ReductionDecision = |po|::evaluate_reduction_candidate_slice(
+        @before[..],
+        159u64,
+        term_reg,
+        159u64,
+        |po|::mode_combined(),
+        budget,
+        @mutable scheduled_out[..],
+        @mutable def_positions[..],
+        @mutable use_counts[..],
+        @mutable defined_flags[..],
+        @mutable leaves_a[..],
+        @mutable leaves_b[..],
+        @mutable leaf_inputs[..]
+    );
+    require_true(decision.accepted && decision.next_budget.remaining_commits == 3u64);
+
+    // After reassociation + scheduling: peak_live drops 80 -> 2, call_crossings drops 3160 -> 79!
+    let after_cost: |po|::PressureCost = |po|::measure_live_pressure_cost_slice(
+        @scheduled_out[..],
+        159u64,
+        term_reg,
+        159u64,
+        @mutable use_counts[..],
+        @mutable defined_flags[..]
+    );
+    require_true(after_cost.peak_live == 2u64 && after_cost.call_crossings == 79u64);
+
+    // Independent certificate check over pre-dirtied scratch passes.
+    dirty_po_scratch(@mutable def_positions[..], @mutable use_counts[..], @mutable defined_flags[..], @mutable leaves_a[..], @mutable leaves_b[..], 0u64);
+    require_true(|po|::verify_reduction_certificate_slice(
+        @before[..],
+        @scheduled_out[..],
+        159u64,
+        term_reg,
+        159u64,
+        true,
+        true,
+        @mutable use_counts[..],
+        @mutable defined_flags[..],
+        @mutable def_positions[..],
+        @mutable leaves_a[..],
+        @mutable leaves_b[..]
+    ));
+
+    // apply_selected_reduction_slice accepts reassociation when selected.
+    let reassoc_rules: [u8; 1] = [|catalog|::OPT_SELECTED_REDUCTION_REASSOCIATION];
+    let sel_reassoc: |selections|::OptimizationSelections = |selections|::opt_selections_from_tags(@reassoc_rules[..]).selections;
+    mutable reassoc_only: [|po|::SelectedRow; 257];
+    let applied: |po|::ReductionDecision = |po|::apply_selected_reduction_slice(
+        sel_reassoc,
+        |catalog|::OPT_SELECTED_REDUCTION_REASSOCIATION,
+        @before[..],
+        159u64,
+        term_reg,
+        159u64,
+        budget,
+        @mutable reassoc_only[..],
+        @mutable def_positions[..],
+        @mutable use_counts[..],
+        @mutable defined_flags[..],
+        @mutable leaves_a[..],
+        @mutable leaves_b[..],
+        @mutable leaf_inputs[..]
+    );
+    require_true(applied.accepted);
+
+    // Fail-closed twin 1: corrupting a call's instruction_id past index 64 fails certificate verification.
+    let saved_id: u32 = scheduled_out[120u64].instruction_id;
+    scheduled_out[120u64].instruction_id = 99999u32;
+    require_true(!|po|::verify_reduction_certificate_slice(
+        @before[..],
+        @scheduled_out[..],
+        159u64,
+        term_reg,
+        159u64,
+        true,
+        true,
+        @mutable use_counts[..],
+        @mutable defined_flags[..],
+        @mutable def_positions[..],
+        @mutable leaves_a[..],
+        @mutable leaves_b[..]
+    ));
+    scheduled_out[120u64].instruction_id = saved_id;
+
+    // Fail-closed twin 2: clobber hazard (implicit_use_mask & clobber_mask != 0) on a crossed call fails certificate.
+    before[70u64].implicit_use_mask = 1u64;
+    scheduled_out[139u64].implicit_use_mask = 1u64;
+    require_true(!|po|::verify_reduction_certificate_slice(
+        @before[..],
+        @scheduled_out[..],
+        159u64,
+        term_reg,
+        159u64,
+        true,
+        true,
+        @mutable use_counts[..],
+        @mutable defined_flags[..],
+        @mutable def_positions[..],
+        @mutable leaves_a[..],
+        @mutable leaves_b[..]
+    ));
+
+    // Fail-closed twin 3: 129 calls + 128 XORs (257 rows, chain_len = 128 > Rust policy limit 127) rejected by plan_reduction_schedule_slice.
+    fill_unbounded_call_xor_chain(@mutable before[..], 129u64, 257u64, 0u64);
+    let over_chain: |po|::SchedulePlanResult = |po|::plan_reduction_schedule_slice(
+        @before[..],
+        257u64,
+        256u32,
+        257u64,
+        |po|::mode_combined(),
+        @mutable scheduled_out[..],
+        @mutable def_positions[..],
+        @mutable use_counts[..],
+        @mutable leaves_a[..],
+        @mutable leaf_inputs[..]
+    );
+    require_true(!over_chain.admitted);
+}
