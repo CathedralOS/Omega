@@ -767,7 +767,7 @@ public machine result_matches(
     multiplicity: u8
 ) -> bool {
     let row: u64 = storage_index(records, storage, 0);
-    row < records.length && (scalar_reference(records, row) || record_index(records, storage, true) == row || plain_storage(
+    row < records.length && (scalar_reference(records, row) || record_index(records, storage, true) == row || plain_sum(@records[row]) || plain_storage(
         @records[row],
         |types|::TAG_FIXED_ARRAY,
         records[row].header.declaration_identity == 0
@@ -1012,19 +1012,37 @@ public machine bind_case(
             let home: Place = locals.slots[place - 1];
             transition {
                 !home.live || home.selected_case != 0 || case_fields(locals, home, tag, home.case_count).case_id != tag -> false,
-                home.multiplicity == |tags|::MULTIPLICITY_AFFINE && !owns_root(locals, place) -> false,
+                !bind_sum(locals, place) -> false,
                 _ -> {
                     locals.slots[place - 1].selected_case = tag;
-                    match home.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED {
-                        true -> {
-                            locals.copies = |sets|::set(locals.copies, place, true);
-                        },
-                        false -> {
-                            locals.plain = |sets|::set(locals.plain, place, true);
-                        }
-                    };
                     true
                 }
+            }
+        }
+    }
+}
+
+// A call supplies the tag at run time. Keep the same ownership
+// as a local constructor without selecting a case before a match.
+public machine bind_sum(
+    locals: @mutable Locals,
+    place: u64
+) -> bool {
+    transition {
+        place == 0 || place > locals.count || place > locals.slots.length -> false,
+        _ -> {
+            let home: Place = locals.slots[place - 1];
+            transition {
+                !home.live || home.case_count == 0 || home.selected_case != 0 -> false,
+                home.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED -> {
+                    locals.copies = |sets|::set(locals.copies, place, true);
+                    true
+                },
+                home.multiplicity == |tags|::MULTIPLICITY_AFFINE && owns_root(locals, place) -> {
+                    locals.plain = |sets|::set(locals.plain, place, true);
+                    true
+                },
+                _ -> false
             }
         }
     }

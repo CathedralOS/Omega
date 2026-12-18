@@ -604,7 +604,6 @@ public machine return_fields(
     let missing: |ir|::AdmittedBlockInput = |ir|::AdmittedBlockInput { .. };
     transition {
         place == 0 || place > locals.homes.length -> missing,
-        place > locals.arrays.length -> missing,
         locals.arrays[place - 1].live && locals.homes[place - 1].count == 0 && (locals.homes[place - 1].address == 0 || !establish(locals, place, locals.arrays[place - 1].extent as u64)) ->
             missing,
         _ -> {
@@ -1569,7 +1568,7 @@ public machine lower(
         },
         op.kind == |structural|::OP_STRUCTURAL_CASE_MEMBERSHIP && result_type == |ir|::SCALAR_TYPE_BOOL ->
             discriminant(locals, @op, dest, @mutable out_input.operations[..]),
-        !in_entry_chain && op.kind != |structural|::OP_BYTE_SEQUENCE_READ && op.kind != |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE && op.kind != |structural|::OP_ESTABLISH_RECORD && op.kind != |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL && !|body|::scalar_array_constructor(@op) && !|body|::case_constructor(op.kind) && op.kind != |structural|::OP_SCALAR_STRUCTURAL_FIELD && op.kind != |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED && !|body|::storage_observation(op.kind) ->
+        !in_entry_chain && op.kind != |structural|::OP_STRUCTURAL_LEAF_COPY && op.kind != |structural|::OP_BYTE_SEQUENCE_READ && op.kind != |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE && op.kind != |structural|::OP_ESTABLISH_RECORD && op.kind != |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL && !|body|::scalar_array_constructor(@op) && !|body|::case_constructor(op.kind) && op.kind != |structural|::OP_SCALAR_STRUCTURAL_FIELD && op.kind != |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED && !|body|::storage_observation(op.kind) ->
             rejected,
         op.left == 0 || (op.argument_count != 0 && !|body|::local_constructor(op.kind)) || op.callee != 0 -> rejected,
         op.left > locals.arrays.length -> rejected,

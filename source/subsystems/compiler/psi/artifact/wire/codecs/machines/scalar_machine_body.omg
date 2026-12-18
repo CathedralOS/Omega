@@ -473,7 +473,7 @@ machine field_result(
 ) -> |inputs|::RecordResult {
     let invalid: |inputs|::RecordResult = |inputs|::RecordResult { .. };
     transition {
-        place == 0 || home.storage == 0 || home.count == 0 || home.case_count != 0 -> invalid,
+        place == 0 || home.storage == 0 || home.count == 0 -> invalid,
         home.first > layout.fields.length || home.count > layout.fields.length - home.first -> invalid,
         !record_fields(@layout.fields[home.first..home.first + home.count], home.count) -> invalid,
         _ -> |inputs|::RecordResult {
@@ -1926,7 +1926,7 @@ machine read_operands(
                     op.record_result = record;
                     op.result.scalar_type = result_carrier(layout, record);
                     op.kind = SCALAR_CALL;
-                    home.live && record.storage != 0
+                    home.live && record.storage != 0 && (home.case_count == 0 || |local_records|::bind_sum(locals, place))
                 }
             }
         },
@@ -2012,8 +2012,12 @@ machine read_operands(
             let status: u8 = |places|::decode_structural_path(@mutable reader, bytes, @mutable path);
             let offset: u64 = |local_records|::record_offset(locals, source_id, @path);
             transition {
-                !entry || source.status != |err|::CODEC_OK || status != |err|::CODEC_OK || offset >= locals.scalars.length -> false,
+                source.status != |err|::CODEC_OK || status != |err|::CODEC_OK || offset >= locals.scalars.length -> false,
+                // A live slot alone can belong to a sibling branch.
+                // Require the source on every edge reaching this block.
+                !entry && !|local_records|::stable_record(locals, source_id) && !|local_records|::live_sum(locals, source_id) -> false,
                 _ -> {
+                    locals.ordered = locals.ordered || !entry;
                     let home: |local_records|::Place = |local_records|::establish(produced, op.id, locals);
                     pos.offset = reader.offset;
                     op.left = produced.prefix.slot_id;
