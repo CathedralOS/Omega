@@ -71,6 +71,13 @@ public data LoweredBoundarySignature [copy] {
     result_val_type: u64;
 }
 
+public data LoweredBoundarySignatureHeader [copy] {
+    ok: bool;
+    param_count: u64;
+    has_result: bool;
+    result_val_type: u64;
+}
+
 public machine flat_id_map_reset(
     table: @mutable FlatIdMapTable
 )
@@ -234,126 +241,111 @@ public machine flat_set_reset(
     set.item_count = 0u64;
 }
 
-public machine flat_set_insert(
-    set: @mutable FlatSetTable,
+public machine flat_set_position(
+    items: @[u64],
+    value: u64
+) -> u64
+    reaches none
+{
+    search_set(items, value, 0u64, items.length)
+
+    machine search_set(
+        rows: @[u64],
+        wanted: u64,
+        low_index: u64,
+        high_index: u64
+    ) -> u64
+        reaches none
+        requires low_index <= high_index && high_index <= rows.length
+        terminates by high_index - low_index
+    {
+        transition low_index == high_index {
+            true -> low_index,
+            false -> {
+                let midpoint: u64 = low_index + ((high_index - low_index) / 2u64);
+                let next_low: u64 = midpoint + 1u64;
+                transition {
+                    rows[midpoint] == wanted -> midpoint,
+                    rows[midpoint] < wanted -> {
+                        transition high_index - next_low < high_index - low_index {
+                            true -> search_set(rows, wanted, next_low, high_index),
+                            false -> next_low
+                        }
+                    },
+                    midpoint - low_index < high_index - low_index -> search_set(rows, wanted, low_index, midpoint),
+                    _ -> midpoint
+                }
+            }
+        }
+    }
+}
+
+public machine flat_set_insert_slice(
+    items: @mutable [u64],
+    count: @mutable u64,
     value: u64
 ) -> bool
     reaches none
 {
-    let bounded_count: u64 = match set.item_count <= MAX_FLAT_ENTRIES {
-        true -> set.item_count,
-        false -> MAX_FLAT_ENTRIES
-    };
-    match bounded_count == 0u64 {
-        true -> {
-            set.items[0u64] = value;
-            set.item_count = 1u64;
-            true
-        },
+    let current_count: u64 = $count;
+    match current_count > items.length {
+        true -> false,
         false -> {
-            let last_item: u64 = set.items[bounded_count - 1u64];
-            match value > last_item {
-                true ->
-                    match bounded_count < MAX_FLAT_ENTRIES {
-                        true -> {
-                            set.items[bounded_count] = value;
-                            set.item_count = bounded_count + 1u64;
-                            true
-                        },
-                        false -> false
-                    },
-                false ->
-                    match value == last_item {
-                        true -> false,
-                        false -> {
-                            mutable found: bool = false;
-                            mutable pos: u64 = 0u64;
-                            search_set(set, value, 0u64, bounded_count, @mutable found, @mutable pos);
-                            match !found && bounded_count < MAX_FLAT_ENTRIES && pos <= bounded_count {
-                                true -> {
-                                    shift_set_right(set, pos, bounded_count);
-                                    set.items[pos] = value;
-                                    set.item_count = bounded_count + 1u64;
-                                    true
-                                },
-                                false -> false
-                            }
-                        }
-                    }
-            }
-        }
-    }
-
-    machine search_set(
-        target: @FlatSetTable,
-        key: u64,
-        low_index: u64,
-        high_index: u64,
-        found_flag: @mutable bool,
-        out_pos: @mutable u64
-    )
-        reaches none
-        requires high_index <= MAX_FLAT_ENTRIES
-        requires low_index <= high_index
-        terminates by high_index - low_index
-    {
-        match low_index < high_index {
-            false -> {
-                $found_flag = false;
-                $out_pos = low_index;
-            },
-            true -> {
-                let midpoint: u64 = low_index + ((high_index - low_index) / 2u64);
-                let mid_val: u64 = target.items[midpoint];
-                match mid_val == key {
-                    true -> {
-                        $found_flag = true;
-                        $out_pos = midpoint;
-                    },
-                    false ->
-                        match mid_val < key {
-                            true -> {
-                                let next_low: u64 = midpoint + 1u64;
-                                match high_index - next_low < high_index - low_index {
-                                    true -> search_set(target, key, next_low, high_index, found_flag, out_pos),
-                                    false -> {
-                                        $found_flag = false;
-                                        $out_pos = next_low;
-                                    }
-                                }
-                            },
-                            false ->
-                                match midpoint - low_index < high_index - low_index {
-                                    true -> search_set(target, key, low_index, midpoint, found_flag, out_pos),
-                                    false -> {
-                                        $found_flag = false;
-                                        $out_pos = midpoint;
-                                    }
-                                }
-                        }
+            let at: u64 = match {
+                current_count == 0u64 || items[current_count - 1u64] < value -> current_count,
+                items[current_count - 1u64] == value -> current_count - 1u64,
+                _ -> flat_set_position(@items[..current_count], value)
+            };
+            transition {
+                at < current_count && items[at] == value -> false,
+                current_count >= items.length || at > current_count -> false,
+                _ -> {
+                    shift_set_right(items, at, current_count);
+                    items[at] = value;
+                    $count = current_count + 1u64;
+                    true
                 }
             }
         }
     }
 
     machine shift_set_right(
-        target: @mutable FlatSetTable,
+        rows: @mutable [u64],
         insert_pos: u64,
         cursor: u64
     )
         reaches none
-        requires insert_pos <= cursor
-        requires cursor < MAX_FLAT_ENTRIES
+        requires insert_pos <= cursor && cursor < rows.length
         terminates by cursor - insert_pos
     {
-        match cursor > insert_pos {
-            false -> {},
-            true -> {
-                target.items[cursor] = target.items[cursor - 1u64];
-                shift_set_right(target, insert_pos, cursor - 1u64)
+        transition cursor == insert_pos {
+            true -> {},
+            false -> {
+                rows[cursor] = rows[cursor - 1u64];
+                shift_set_right(rows, insert_pos, cursor - 1u64)
             }
         }
     }
+}
+
+public machine flat_set_insert(
+    set: @mutable FlatSetTable,
+    value: u64
+) -> bool
+    reaches none
+{
+    mutable count: u64 = match set.item_count <= set.items.length {
+        true -> set.item_count,
+        false -> set.items.length
+    };
+    let inserted: bool = flat_set_insert_slice(@mutable set.items[..], @mutable count, value);
+    match inserted {
+        true -> {
+            set.item_count = count;
+        },
+        false -> {}
+    };
+    inserted
 }
 
 public machine import_plan_reset(
@@ -366,8 +358,8 @@ public machine import_plan_reset(
     plan.entry_count = 0u64;
 }
 
-public machine import_plan_find_module_name(
-    plan: @WasmImportPlanTable,
+public machine import_plan_find_module_name_slice(
+    by_module_name: @[WasmImportKeyEntry],
     module_id: u64,
     name_id: u64,
     found_ref: @mutable bool,
@@ -375,14 +367,10 @@ public machine import_plan_find_module_name(
 )
     reaches none
 {
-    let bounded_count: u64 = match plan.unique_import_count <= MAX_IMPORT_ENTRIES {
-        true -> plan.unique_import_count,
-        false -> MAX_IMPORT_ENTRIES
-    };
-    search_keys(plan, module_id, name_id, 0u64, bounded_count, found_ref, position_ref);
+    search_keys(by_module_name, module_id, name_id, 0u64, by_module_name.length, found_ref, position_ref);
 
     machine search_keys(
-        target: @WasmImportPlanTable,
+        rows: @[WasmImportKeyEntry],
         mod_id: u64,
         nm_id: u64,
         low_index: u64,
@@ -391,8 +379,7 @@ public machine import_plan_find_module_name(
         out_pos: @mutable u64
     )
         reaches none
-        requires high_index <= MAX_IMPORT_ENTRIES
-        requires low_index <= high_index
+        requires low_index <= high_index && high_index <= rows.length
         terminates by high_index - low_index
     {
         match low_index < high_index {
@@ -402,7 +389,7 @@ public machine import_plan_find_module_name(
             },
             true -> {
                 let midpoint: u64 = low_index + ((high_index - low_index) / 2u64);
-                let row: WasmImportKeyEntry = target.by_module_name[midpoint];
+                let row: WasmImportKeyEntry = rows[midpoint];
                 let is_equal: bool = row.module_id == mod_id && row.name_id == nm_id;
                 match is_equal {
                     true -> {
@@ -414,8 +401,8 @@ public machine import_plan_find_module_name(
                         match is_less {
                             true -> {
                                 let next_low: u64 = midpoint + 1u64;
-                                match high_index - next_low < high_index - low_index {
-                                    true -> search_keys(target, mod_id, nm_id, next_low, high_index, found_flag, out_pos),
+                                match next_low <= high_index && high_index - next_low < high_index - low_index {
+                                    true -> search_keys(rows, mod_id, nm_id, next_low, high_index, found_flag, out_pos),
                                     false -> {
                                         $found_flag = false;
                                         $out_pos = next_low;
@@ -424,7 +411,7 @@ public machine import_plan_find_module_name(
                             },
                             false ->
                                 match midpoint - low_index < high_index - low_index {
-                                    true -> search_keys(target, mod_id, nm_id, low_index, midpoint, found_flag, out_pos),
+                                    true -> search_keys(rows, mod_id, nm_id, low_index, midpoint, found_flag, out_pos),
                                     false -> {
                                         $found_flag = false;
                                         $out_pos = midpoint;
@@ -433,6 +420,108 @@ public machine import_plan_find_module_name(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+public machine import_plan_find_module_name(
+    plan: @WasmImportPlanTable,
+    module_id: u64,
+    name_id: u64,
+    found_ref: @mutable bool,
+    position_ref: @mutable u64
+)
+    reaches none
+{
+    let bounded_count: u64 = match plan.unique_import_count <= plan.by_module_name.length {
+        true -> plan.unique_import_count,
+        false -> plan.by_module_name.length
+    };
+    import_plan_find_module_name_slice(@plan.by_module_name[..bounded_count], module_id, name_id, found_ref, position_ref);
+}
+
+public machine import_plan_push_slice(
+    by_boundary_entries: @mutable [FlatIdEntry],
+    by_boundary_count: @mutable u64,
+    by_module_name: @mutable [WasmImportKeyEntry],
+    unique_import_count: @mutable u64,
+    entry_func_indices: @mutable [u64],
+    entry_count: @mutable u64,
+    boundary_id: u64,
+    module_id: u64,
+    name_id: u64
+) -> bool
+    reaches none
+{
+    let boundary_cnt: u64 = $by_boundary_count;
+    let unique_cnt: u64 = $unique_import_count;
+    let current_entry_cnt: u64 = $entry_count;
+    match boundary_cnt > by_boundary_entries.length || unique_cnt > by_module_name.length || current_entry_cnt > entry_func_indices.length {
+        true -> false,
+        false -> {
+            let existing_at: u64 = flat_id_position(@by_boundary_entries[..boundary_cnt], boundary_id);
+            match existing_at < boundary_cnt && by_boundary_entries[existing_at].key == boundary_id {
+                true -> true,
+                false -> {
+                    mutable found_key: bool = false;
+                    mutable key_pos: u64 = 0u64;
+                    import_plan_find_module_name_slice(@by_module_name[..unique_cnt], module_id, name_id, @mutable found_key, @mutable key_pos);
+                    let need_new_key: bool = !(found_key && key_pos < unique_cnt);
+                    let has_key_room: bool = !need_new_key || (unique_cnt < by_module_name.length && key_pos <= unique_cnt);
+                    match !has_key_room || current_entry_cnt >= entry_func_indices.length || boundary_cnt >= by_boundary_entries.length {
+                        true -> false,
+                        false -> {
+                            let func_index: u64 = match found_key && key_pos < unique_cnt {
+                                true -> by_module_name[key_pos].func_index,
+                                false -> {
+                                    let allocated_func: u64 = unique_cnt;
+                                    match unique_cnt < by_module_name.length && key_pos <= unique_cnt {
+                                        true -> {
+                                            shift_keys_right(by_module_name, key_pos, unique_cnt);
+                                            by_module_name[key_pos] = WasmImportKeyEntry {
+                                                module_id: module_id,
+                                                name_id: name_id,
+                                                func_index: allocated_func
+                                            };
+                                            $unique_import_count = unique_cnt + 1u64;
+                                        },
+                                        false -> {}
+                                    };
+                                    allocated_func
+                                }
+                            };
+                            entry_func_indices[current_entry_cnt] = func_index;
+                            $entry_count = current_entry_cnt + 1u64;
+                            match insert_id(by_boundary_entries, boundary_cnt, boundary_id, current_entry_cnt) {
+                                IdInsertion::Inserted -> {
+                                    $by_boundary_count = boundary_cnt + 1u64;
+                                    true
+                                },
+                                IdInsertion::Full -> false,
+                                _ -> true
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine shift_keys_right(
+        rows: @mutable [WasmImportKeyEntry],
+        insert_pos: u64,
+        cursor: u64
+    )
+        reaches none
+        requires insert_pos <= cursor && cursor < rows.length
+        terminates by cursor - insert_pos
+    {
+        transition cursor == insert_pos {
+            true -> {},
+            false -> {
+                rows[cursor] = rows[cursor - 1u64];
+                shift_keys_right(rows, insert_pos, cursor - 1u64)
             }
         }
     }
@@ -446,67 +535,62 @@ public machine import_plan_push(
 )
     reaches none
 {
-    mutable already_mapped: bool = false;
-    mutable existing_entry: u64 = 0u64;
-    flat_id_map_get(@plan.by_boundary, boundary_id, @mutable already_mapped, @mutable existing_entry);
-    match already_mapped {
-        true -> {},
-        false -> {
-            mutable found_key: bool = false;
-            mutable key_pos: u64 = 0u64;
-            import_plan_find_module_name(plan, module_id, name_id, @mutable found_key, @mutable key_pos);
-            let unique_bounded: u64 = match plan.unique_import_count <= MAX_IMPORT_ENTRIES {
-                true -> plan.unique_import_count,
-                false -> MAX_IMPORT_ENTRIES
-            };
-            let func_index: u64 = match found_key && key_pos < MAX_IMPORT_ENTRIES {
-                true -> plan.by_module_name[key_pos].func_index,
-                false -> {
-                    let allocated_func: u64 = unique_bounded;
-                    match unique_bounded < MAX_IMPORT_ENTRIES && key_pos <= unique_bounded {
-                        true -> {
-                            shift_keys_right(plan, key_pos, unique_bounded);
-                            plan.by_module_name[key_pos] = WasmImportKeyEntry {
-                                module_id: module_id,
-                                name_id: name_id,
-                                func_index: allocated_func
-                            };
-                            plan.unique_import_count = unique_bounded + 1u64;
-                        },
-                        false -> {}
-                    };
-                    allocated_func
-                }
-            };
-            let entry_index: u64 = plan.entry_count;
-            match entry_index < MAX_IMPORT_ENTRIES {
-                true -> {
-                    plan.entry_func_indices[entry_index] = func_index;
-                    plan.entry_count = entry_index + 1u64;
-                    mutable replaced: bool = false;
-                    mutable prev_val: u64 = 0u64;
-                    flat_id_map_insert(@mutable plan.by_boundary, boundary_id, entry_index, @mutable replaced, @mutable prev_val);
-                },
-                false -> {}
-            }
-        }
+    mutable boundary_cnt: u64 = match plan.by_boundary.entry_count <= plan.by_boundary.entries.length {
+        true -> plan.by_boundary.entry_count,
+        false -> plan.by_boundary.entries.length
+    };
+    mutable unique_cnt: u64 = match plan.unique_import_count <= plan.by_module_name.length {
+        true -> plan.unique_import_count,
+        false -> plan.by_module_name.length
+    };
+    mutable entry_cnt: u64 = match plan.entry_count <= plan.entry_func_indices.length {
+        true -> plan.entry_count,
+        false -> plan.entry_func_indices.length
+    };
+    let ok: bool = import_plan_push_slice(
+        @mutable plan.by_boundary.entries[..],
+        @mutable boundary_cnt,
+        @mutable plan.by_module_name[..],
+        @mutable unique_cnt,
+        @mutable plan.entry_func_indices[..],
+        @mutable entry_cnt,
+        boundary_id,
+        module_id,
+        name_id
+    );
+    match ok {
+        true -> {
+            plan.by_boundary.entry_count = boundary_cnt;
+            plan.unique_import_count = unique_cnt;
+            plan.entry_count = entry_cnt;
+        },
+        false -> {}
     }
+}
 
-    machine shift_keys_right(
-        target: @mutable WasmImportPlanTable,
-        insert_pos: u64,
-        cursor: u64
-    )
-        reaches none
-        requires insert_pos <= cursor
-        requires cursor < MAX_IMPORT_ENTRIES
-        terminates by cursor - insert_pos
-    {
-        match cursor > insert_pos {
-            false -> {},
-            true -> {
-                target.by_module_name[cursor] = target.by_module_name[cursor - 1u64];
-                shift_keys_right(target, insert_pos, cursor - 1u64)
+public machine import_plan_proc_exit_func_slice(
+    by_module_name: @[WasmImportKeyEntry],
+    found_ref: @mutable bool,
+    func_index_ref: @mutable u64
+)
+    reaches none
+{
+    mutable pos: u64 = 0u64;
+    import_plan_find_module_name_slice(by_module_name, WASI_SNAPSHOT_PREVIEW1_MODULE_ID, WASI_PROC_EXIT_NAME_ID, found_ref, @mutable pos);
+    match $found_ref && pos < by_module_name.length {
+        true -> {
+            $func_index_ref = by_module_name[pos].func_index;
+        },
+        false -> {
+            import_plan_find_module_name_slice(by_module_name, WASI_UNSTABLE_MODULE_ID, WASI_PROC_EXIT_NAME_ID, found_ref, @mutable pos);
+            match $found_ref && pos < by_module_name.length {
+                true -> {
+                    $func_index_ref = by_module_name[pos].func_index;
+                },
+                false -> {
+                    $found_ref = false;
+                    $func_index_ref = 0u64;
+                }
             }
         }
     }
@@ -519,21 +603,118 @@ public machine import_plan_proc_exit_func(
 )
     reaches none
 {
-    mutable pos: u64 = 0u64;
-    import_plan_find_module_name(plan, WASI_SNAPSHOT_PREVIEW1_MODULE_ID, WASI_PROC_EXIT_NAME_ID, found_ref, @mutable pos);
-    match $found_ref && pos < MAX_IMPORT_ENTRIES {
+    let bounded_count: u64 = match plan.unique_import_count <= plan.by_module_name.length {
+        true -> plan.unique_import_count,
+        false -> plan.by_module_name.length
+    };
+    import_plan_proc_exit_func_slice(@plan.by_module_name[..bounded_count], found_ref, func_index_ref);
+}
+
+public machine plan_boundary_func_signature_slice(
+    params: @[BoundaryParamSpec],
+    result_kind: u64,
+    result_scalar_val_type: u64,
+    structural_result_uninhabited: bool,
+    is_memory64: bool,
+    out_param_types: @mutable [u64],
+    out_header: @mutable LoweredBoundarySignatureHeader
+)
+    reaches none
+{
+    let addr_ty: u64 = match is_memory64 {
+        true -> VAL_TYPE_I64,
+        false -> VAL_TYPE_I32
+    };
+    out_header.ok = true;
+    out_header.param_count = 0u64;
+    out_header.has_result = false;
+    out_header.result_val_type = VAL_TYPE_I32;
+    let needs_sret: bool = result_kind == RESULT_KIND_STRUCTURAL && !structural_result_uninhabited;
+    let valid_result_kind: bool = result_kind == RESULT_KIND_UNIT || result_kind == RESULT_KIND_SCALAR || result_kind == RESULT_KIND_STRUCTURAL;
+    let valid_result_ty: bool = result_kind != RESULT_KIND_SCALAR || result_scalar_val_type <= VAL_TYPE_F64;
+    let sret_extra: u64 = match needs_sret {
+        true -> 1u64,
+        false -> 0u64
+    };
+    match !valid_result_kind || !valid_result_ty || params.length > out_param_types.length || sret_extra > out_param_types.length - params.length {
         true -> {
-            $func_index_ref = plan.by_module_name[pos].func_index;
+            out_header.ok = false;
         },
         false -> {
-            import_plan_find_module_name(plan, WASI_UNSTABLE_MODULE_ID, WASI_PROC_EXIT_NAME_ID, found_ref, @mutable pos);
-            match $found_ref && pos < MAX_IMPORT_ENTRIES {
+            lower_params(params, addr_ty, 0u64, out_param_types, out_header);
+            match !out_header.ok {
                 true -> {
-                    $func_index_ref = plan.by_module_name[pos].func_index;
+                    out_header.param_count = 0u64;
+                    out_header.has_result = false;
                 },
-                false -> {
-                    $found_ref = false;
-                    $func_index_ref = 0u64;
+                false ->
+                    match result_kind == RESULT_KIND_SCALAR {
+                        true -> {
+                            out_header.has_result = true;
+                            out_header.result_val_type = result_scalar_val_type;
+                        },
+                        false ->
+                            match needs_sret {
+                                true -> {
+                                    let count: u64 = out_header.param_count;
+                                    match count < out_param_types.length {
+                                        true -> {
+                                            out_param_types[count] = addr_ty;
+                                            out_header.param_count = count + 1u64;
+                                        },
+                                        false -> {
+                                            out_header.ok = false;
+                                            out_header.param_count = 0u64;
+                                        }
+                                    }
+                                },
+                                false -> {}
+                            }
+                    }
+            }
+        }
+    };
+
+    machine lower_params(
+        rows: @[BoundaryParamSpec],
+        pointer_val_type: u64,
+        row_index: u64,
+        dst_param_types: @mutable [u64],
+        header: @mutable LoweredBoundarySignatureHeader
+    )
+        reaches none
+        requires row_index <= rows.length
+        terminates by rows.length - row_index
+    {
+        match row_index < rows.length && header.ok {
+            false -> {},
+            true -> {
+                let row: BoundaryParamSpec = rows[row_index];
+                match row.param_kind == PARAM_KIND_SCALAR {
+                    true ->
+                        match row.scalar_val_type <= VAL_TYPE_F64 && header.param_count < dst_param_types.length {
+                            true -> {
+                                let write_index: u64 = header.param_count;
+                                dst_param_types[write_index] = row.scalar_val_type;
+                                header.param_count = write_index + 1u64;
+                                lower_params(rows, pointer_val_type, row_index + 1u64, dst_param_types, header)
+                            },
+                            false -> {
+                                header.ok = false;
+                            }
+                        },
+                    false ->
+                        match row.param_kind == PARAM_KIND_STRUCTURAL && header.param_count < dst_param_types.length {
+                            true -> {
+                                let write_index: u64 = header.param_count;
+                                dst_param_types[write_index] = pointer_val_type;
+                                header.param_count = write_index + 1u64;
+                                lower_params(rows, pointer_val_type, row_index + 1u64, dst_param_types, header)
+                            },
+                            false -> {
+                                header.ok = false;
+                            }
+                        }
                 }
             }
         }
@@ -550,101 +731,18 @@ public machine plan_boundary_func_signature(
 )
     reaches none
 {
-    let addr_ty: u64 = match is_memory64 {
-        true -> VAL_TYPE_I64,
-        false -> VAL_TYPE_I32
-    };
-    output.ok = true;
-    output.param_count = 0u64;
-    output.has_result = false;
-    output.result_val_type = VAL_TYPE_I32;
-    let needs_sret: bool = result_kind == RESULT_KIND_STRUCTURAL && !structural_result_uninhabited;
-    let valid_result_kind: bool = result_kind == RESULT_KIND_UNIT || result_kind == RESULT_KIND_SCALAR || result_kind == RESULT_KIND_STRUCTURAL;
-    let valid_result_ty: bool = result_kind != RESULT_KIND_SCALAR || result_scalar_val_type <= VAL_TYPE_F64;
-    let sret_extra: u64 = match needs_sret {
-        true -> 1u64,
-        false -> 0u64
-    };
-    match !valid_result_kind || !valid_result_ty || params.length > MAX_SIG_PARAMS || sret_extra > MAX_SIG_PARAMS - params.length {
-        true -> {
-            output.ok = false;
-        },
-        false -> {
-            lower_params(params, addr_ty, 0u64, output);
-            match !output.ok {
-                true -> {
-                    output.param_count = 0u64;
-                    output.has_result = false;
-                },
-                false ->
-                    match result_kind == RESULT_KIND_SCALAR {
-                        true -> {
-                            output.has_result = true;
-                            output.result_val_type = result_scalar_val_type;
-                        },
-                        false ->
-                            match needs_sret {
-                                true -> {
-                                    let count: u64 = output.param_count;
-                                    match count < MAX_SIG_PARAMS {
-                                        true -> {
-                                            output.param_types[count] = addr_ty;
-                                            output.param_count = count + 1u64;
-                                        },
-                                        false -> {
-                                            output.ok = false;
-                                            output.param_count = 0u64;
-                                        }
-                                    }
-                                },
-                                false -> {}
-                            }
-                    }
-            }
-        }
-    };
-
-    machine lower_params(
-        rows: @[BoundaryParamSpec],
-        pointer_val_type: u64,
-        row_index: u64,
-        sig: @mutable LoweredBoundarySignature
-    )
-        reaches none
-        requires row_index <= rows.length
-        terminates by rows.length - row_index
-    {
-        match row_index < rows.length && sig.ok {
-            false -> {},
-            true -> {
-                let row: BoundaryParamSpec = rows[row_index];
-                match row.param_kind == PARAM_KIND_SCALAR {
-                    true ->
-                        match row.scalar_val_type <= VAL_TYPE_F64 && sig.param_count < MAX_SIG_PARAMS {
-                            true -> {
-                                let write_index: u64 = sig.param_count;
-                                sig.param_types[write_index] = row.scalar_val_type;
-                                sig.param_count = write_index + 1u64;
-                                lower_params(rows, pointer_val_type, row_index + 1u64, sig)
-                            },
-                            false -> {
-                                sig.ok = false;
-                            }
-                        },
-                    false ->
-                        match row.param_kind == PARAM_KIND_STRUCTURAL && sig.param_count < MAX_SIG_PARAMS {
-                            true -> {
-                                let write_index: u64 = sig.param_count;
-                                sig.param_types[write_index] = pointer_val_type;
-                                sig.param_count = write_index + 1u64;
-                                lower_params(rows, pointer_val_type, row_index + 1u64, sig)
-                            },
-                            false -> {
-                                sig.ok = false;
-                            }
-                        }
-                }
-            }
-        }
-    }
+    mutable header: LoweredBoundarySignatureHeader;
+    plan_boundary_func_signature_slice(
+        params,
+        result_kind,
+        result_scalar_val_type,
+        structural_result_uninhabited,
+        is_memory64,
+        @mutable output.param_types[..],
+        @mutable header
+    );
+    output.ok = header.ok;
+    output.param_count = header.param_count;
+    output.has_result = header.has_result;
+    output.result_val_type = header.result_val_type;
 }

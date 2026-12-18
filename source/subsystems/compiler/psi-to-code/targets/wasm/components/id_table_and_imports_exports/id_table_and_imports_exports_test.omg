@@ -161,3 +161,242 @@ public machine test_import_plan_dedup_proc_exit_and_boundary_sig()
     );
     require_true(!sig.ok && sig.param_count == 0u64);
 }
+
+public machine test_unbounded_id_table_imports_and_boundary_sig_slices()
+    satisfies BackendWasmIdTableAndImportsExportsTests::run
+    crashes? Trap
+{
+    // 1. FlatSet slice beyond MAX_FLAT_ENTRIES = 32 (48 reverse-inserted items + dedup + full fail-closed).
+    mutable set_items: [u64; 48];
+    mutable set_count: u64 = 0u64;
+    insert_set_reverse(@mutable set_items[..], @mutable set_count, 48u64);
+    require_true(set_count == 48u64);
+    verify_set_sorted(@set_items[..], 0u64);
+    require_true(!|wasm_mod|::flat_set_insert_slice(@mutable set_items[..], @mutable set_count, 200u64));
+    require_true(!|wasm_mod|::flat_set_insert_slice(@mutable set_items[..], @mutable set_count, 9999u64));
+    let final_set_count: u64 = set_count;
+    require_true(final_set_count == 48u64);
+    require_true(|wasm_mod|::flat_set_position(@set_items[..], 200u64) == 20u64);
+
+    // 2. Import plan slice beyond MAX_IMPORT_ENTRIES = 16 (24 unique imports + dedup + proc_exit + full fail-closed).
+    mutable by_boundary_entries: [|wasm_mod|::FlatIdEntry; 32];
+    mutable by_boundary_count: u64 = 0u64;
+    mutable by_module_name: [|wasm_mod|::WasmImportKeyEntry; 24];
+    mutable unique_import_count: u64 = 0u64;
+    mutable entry_func_indices: [u64; 32];
+    mutable entry_count: u64 = 0u64;
+
+    push_unique_imports_reverse(
+        @mutable by_boundary_entries[..],
+        @mutable by_boundary_count,
+        @mutable by_module_name[..],
+        @mutable unique_import_count,
+        @mutable entry_func_indices[..],
+        @mutable entry_count,
+        23u64
+    );
+    require_true(unique_import_count == 23u64 && entry_count == 23u64 && by_boundary_count == 23u64);
+
+    // 24th unique import is WASI unstable proc_exit -> func_index 23.
+    require_true(|wasm_mod|::import_plan_push_slice(
+        @mutable by_boundary_entries[..],
+        @mutable by_boundary_count,
+        @mutable by_module_name[..],
+        @mutable unique_import_count,
+        @mutable entry_func_indices[..],
+        @mutable entry_count,
+        900u64,
+        |wasm_mod|::WASI_UNSTABLE_MODULE_ID,
+        |wasm_mod|::WASI_PROC_EXIT_NAME_ID
+    ));
+    require_true(unique_import_count == 24u64 && entry_count == 24u64 && by_boundary_count == 24u64);
+
+    // Existing (module, name) reuses func_index even when unique_import_count is at capacity (24).
+    require_true(|wasm_mod|::import_plan_push_slice(
+        @mutable by_boundary_entries[..],
+        @mutable by_boundary_count,
+        @mutable by_module_name[..],
+        @mutable unique_import_count,
+        @mutable entry_func_indices[..],
+        @mutable entry_count,
+        901u64,
+        |wasm_mod|::WASI_UNSTABLE_MODULE_ID,
+        |wasm_mod|::WASI_PROC_EXIT_NAME_ID
+    ));
+    require_true(unique_import_count == 24u64 && entry_count == 25u64 && by_boundary_count == 25u64);
+    require_true(entry_func_indices[24u64] == 23u64);
+
+    // Duplicate boundary_id is idempotent.
+    require_true(|wasm_mod|::import_plan_push_slice(
+        @mutable by_boundary_entries[..],
+        @mutable by_boundary_count,
+        @mutable by_module_name[..],
+        @mutable unique_import_count,
+        @mutable entry_func_indices[..],
+        @mutable entry_count,
+        901u64,
+        |wasm_mod|::WASI_UNSTABLE_MODULE_ID,
+        |wasm_mod|::WASI_PROC_EXIT_NAME_ID
+    ));
+    require_true(entry_count == 25u64 && by_boundary_count == 25u64);
+
+    // Fail-closed twin: 25th unique (module, name) fails cleanly without mutating any count.
+    require_true(!|wasm_mod|::import_plan_push_slice(
+        @mutable by_boundary_entries[..],
+        @mutable by_boundary_count,
+        @mutable by_module_name[..],
+        @mutable unique_import_count,
+        @mutable entry_func_indices[..],
+        @mutable entry_count,
+        902u64,
+        7777u64,
+        8888u64
+    ));
+    let final_unique_count: u64 = unique_import_count;
+    require_true(final_unique_count == 24u64 && entry_count == 25u64 && by_boundary_count == 25u64);
+
+    mutable found_exit: bool = false;
+    mutable exit_func: u64 = 0u64;
+    |wasm_mod|::import_plan_proc_exit_func_slice(@by_module_name[..], @mutable found_exit, @mutable exit_func);
+    require_true(found_exit && exit_func == 23u64);
+
+    // 3. Boundary signature slice beyond MAX_SIG_PARAMS = 16 (24 params + sret = 25 lowered wasm64 params).
+    mutable params: [|wasm_mod|::BoundaryParamSpec; 24];
+    fill_boundary_params(@mutable params[..], 0u64);
+    mutable lowered_param_types: [u64; 25];
+    mutable header: |wasm_mod|::LoweredBoundarySignatureHeader;
+    |wasm_mod|::plan_boundary_func_signature_slice(
+        @params[..],
+        |wasm_mod|::RESULT_KIND_STRUCTURAL,
+        |wasm_mod|::VAL_TYPE_I32,
+        false,
+        true,
+        @mutable lowered_param_types[..],
+        @mutable header
+    );
+    require_true(header.ok && header.param_count == 25u64 && !header.has_result);
+    require_true(lowered_param_types[0u64] == |wasm_mod|::VAL_TYPE_I32);
+    require_true(lowered_param_types[1u64] == |wasm_mod|::VAL_TYPE_I64);
+    require_true(lowered_param_types[23u64] == |wasm_mod|::VAL_TYPE_I64);
+    require_true(lowered_param_types[24u64] == |wasm_mod|::VAL_TYPE_I64);
+
+    // Fail-closed twin: 24-element output slice cannot fit 24 params + sret pointer.
+    |wasm_mod|::plan_boundary_func_signature_slice(
+        @params[..],
+        |wasm_mod|::RESULT_KIND_STRUCTURAL,
+        |wasm_mod|::VAL_TYPE_I32,
+        false,
+        true,
+        @mutable lowered_param_types[0u64..24u64],
+        @mutable header
+    );
+    require_true(!header.ok && header.param_count == 0u64 && !header.has_result);
+
+    // Fail-closed twin: invalid param kind at index 23 resets param_count to 0.
+    params[23u64] = |wasm_mod|::BoundaryParamSpec { param_kind: 99u64, scalar_val_type: |wasm_mod|::VAL_TYPE_I32 };
+    |wasm_mod|::plan_boundary_func_signature_slice(
+        @params[..],
+        |wasm_mod|::RESULT_KIND_UNIT,
+        |wasm_mod|::VAL_TYPE_I32,
+        false,
+        true,
+        @mutable lowered_param_types[..],
+        @mutable header
+    );
+    require_true(!header.ok && header.param_count == 0u64);
+
+    machine insert_set_reverse(
+        items: @mutable [u64],
+        count: @mutable u64,
+        remaining: u64
+    )
+        crashes? Trap
+        requires remaining <= 48u64
+        terminates by remaining
+    {
+        match remaining == 0u64 {
+            true -> {},
+            false -> {
+                let idx: u64 = remaining - 1u64;
+                require_true(|wasm_mod|::flat_set_insert_slice(items, count, idx * 10u64));
+                insert_set_reverse(items, count, idx)
+            }
+        }
+    }
+
+    machine verify_set_sorted(
+        items: @[u64],
+        idx: u64
+    )
+        crashes? Trap
+        requires idx <= items.length && items.length <= 48u64
+        terminates by items.length - idx
+    {
+        match idx == items.length {
+            true -> {},
+            false -> {
+                require_true(items[idx] == idx * 10u64);
+                verify_set_sorted(items, idx + 1u64)
+            }
+        }
+    }
+
+    machine push_unique_imports_reverse(
+        by_boundary_entries: @mutable [|wasm_mod|::FlatIdEntry],
+        by_boundary_count: @mutable u64,
+        by_module_name: @mutable [|wasm_mod|::WasmImportKeyEntry],
+        unique_import_count: @mutable u64,
+        entry_func_indices: @mutable [u64],
+        entry_count: @mutable u64,
+        remaining: u64
+    )
+        crashes? Trap
+        requires remaining <= 23u64
+        terminates by remaining
+    {
+        match remaining == 0u64 {
+            true -> {},
+            false -> {
+                let idx: u64 = remaining - 1u64;
+                require_true(|wasm_mod|::import_plan_push_slice(
+                    by_boundary_entries,
+                    by_boundary_count,
+                    by_module_name,
+                    unique_import_count,
+                    entry_func_indices,
+                    entry_count,
+                    100u64 + idx,
+                    500u64 + (idx / 4u64),
+                    10u64 + (idx % 4u64)
+                ));
+                push_unique_imports_reverse(by_boundary_entries, by_boundary_count, by_module_name, unique_import_count, entry_func_indices, entry_count, idx)
+            }
+        }
+    }
+
+    machine fill_boundary_params(
+        params: @mutable [|wasm_mod|::BoundaryParamSpec],
+        idx: u64
+    )
+        reaches none
+        requires idx <= params.length
+        terminates by params.length - idx
+    {
+        match idx == params.length {
+            true -> {},
+            false -> {
+                params[idx] = match idx % 2u64 == 0u64 {
+                    true -> |wasm_mod|::BoundaryParamSpec {
+                            param_kind: |wasm_mod|::PARAM_KIND_SCALAR,
+                            scalar_val_type: (idx / 2u64) % 4u64
+                        },
+                    false -> |wasm_mod|::BoundaryParamSpec {
+                            param_kind: |wasm_mod|::PARAM_KIND_STRUCTURAL,
+                            scalar_val_type: |wasm_mod|::VAL_TYPE_I32
+                        }
+                };
+                fill_boundary_params(params, idx + 1u64)
+            }
+        }
+    }
+}
