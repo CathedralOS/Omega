@@ -8,6 +8,7 @@ public const PERM_ALTERED_DISP: u8 = 2u8;
 public const PERM_MISSING_ACCEPTED: u8 = 3u8;
 public const PERM_UNRETAINED_ACCEPTED: u8 = 4u8;
 public const PERM_DUP_CUSTODY: u8 = 5u8;
+public const PERM_SCRATCH_TOO_SMALL: u8 = 6u8;
 
 public const HANDLE_UNACQUIRED: u8 = 0u8;
 public const HANDLE_PENDING: u8 = 1u8;
@@ -30,6 +31,269 @@ public data HandleState [copy] {
     alias_mask: u64;
     not_zero: bool;
     not_minus_one: bool;
+}
+
+machine compare_perm_coord(
+    a_schema: u64,
+    a_req: u64,
+    b_schema: u64,
+    b_req: u64
+) -> i8 {
+    match a_schema < b_schema {
+        true -> -1i8,
+        false ->
+            match a_schema > b_schema {
+                true -> 1i8,
+                false ->
+                    match a_req < b_req {
+                        true -> -1i8,
+                        false ->
+                            match a_req > b_req {
+                                true -> 1i8,
+                                false -> 0i8
+                            }
+                    }
+            }
+    }
+}
+
+machine is_strictly_sorted_perm_rows(
+    rows: @[PermissionRow],
+    idx: u64
+) -> bool
+    requires idx <= rows.length
+    terminates by rows.length - idx
+{
+    transition idx < rows.length {
+        false -> true,
+        true ->
+            match idx > 0u64 && compare_perm_coord(rows[idx - 1u64].schema_id, rows[idx - 1u64].req_id, rows[idx].schema_id, rows[idx].req_id) >= 0i8 {
+                true -> false,
+                false -> is_strictly_sorted_perm_rows(rows, idx + 1u64)
+            }
+    }
+}
+
+machine lockstep_perm_rows_match(
+    retained: @[PermissionRow],
+    accepted: @[PermissionRow],
+    idx: u64
+) -> bool
+    requires retained.length == accepted.length && idx <= retained.length
+    terminates by retained.length - idx
+{
+    transition idx < retained.length {
+        false -> true,
+        true -> {
+            let r: PermissionRow = retained[idx];
+            let a: PermissionRow = accepted[idx];
+            match r.schema_id == a.schema_id && r.req_id == a.req_id && r.disp_mask == a.disp_mask {
+                false -> false,
+                true -> lockstep_perm_rows_match(retained, accepted, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine binary_search_perm_row(
+    rows: @[PermissionRow],
+    schema_id: u64,
+    req_id: u64,
+    lo: u64,
+    span: u64
+) -> u64
+    requires lo <= rows.length && span <= rows.length - lo
+    ensures result <= rows.length
+    terminates by span
+{
+    transition span == 0u64 {
+        true -> rows.length,
+        false -> {
+            let half: u64 = span / 2u64;
+            match half < span && half <= rows.length - lo {
+                false -> rows.length,
+                true -> {
+                    let mid: u64 = lo + half;
+                    let row: PermissionRow = rows[mid];
+                    let cmp: i8 = compare_perm_coord(row.schema_id, row.req_id, schema_id, req_id);
+                    match cmp == 0i8 {
+                        true -> mid,
+                        false ->
+                            match cmp < 0i8 {
+                                true -> {
+                                    let next_lo: u64 = mid + 1u64;
+                                    let step: u64 = half + 1u64;
+                                    let rem_span: u64 = span - step;
+                                    match next_lo <= rows.length && rem_span <= rows.length - next_lo {
+                                        true -> binary_search_perm_row(rows, schema_id, req_id, next_lo, rem_span),
+                                        false -> rows.length
+                                    }
+                                },
+                                false -> binary_search_perm_row(rows, schema_id, req_id, lo, half)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine copy_perm_rows(
+    src: @[PermissionRow],
+    dst: @mutable [PermissionRow],
+    idx: u64
+)
+    requires src.length <= dst.length && idx <= src.length
+    terminates by src.length - idx
+{
+    transition idx < src.length {
+        false -> done(),
+        true -> {
+            dst[idx] = src[idx];
+            copy_perm_rows(src, dst, idx + 1u64)
+        }
+    }
+
+    machine done() {
+    }
+}
+
+machine sift_down_perm_rows(
+    rows: @mutable [PermissionRow],
+    start: u64,
+    end: u64
+)
+    requires start <= end && end <= rows.length
+    terminates by end - start
+{
+    transition start < end {
+        false -> done(),
+        true ->
+            match start <= 4611686018427387903u64 {
+                false -> done(),
+                true -> {
+                    let rem: u64 = end - 1u64;
+                    let dbl: u64 = start + start;
+                    let left: u64 = dbl + 1u64;
+                    match left < end {
+                        false -> done(),
+                        true -> {
+                            let best_left: u64 = match compare_perm_coord(rows[left].schema_id, rows[left].req_id, rows[start].schema_id, rows[start].req_id) > 0i8 {
+                                true -> left,
+                                false -> start
+                            };
+                            let largest: u64 = match left < rem && best_left < end {
+                                false -> best_left,
+                                true -> {
+                                    let right: u64 = left + 1u64;
+                                    match right < end && compare_perm_coord(
+                                            rows[right].schema_id,
+                                            rows[right].req_id,
+                                            rows[best_left].schema_id,
+                                            rows[best_left].req_id
+                                        ) > 0i8 {
+                                        true -> right,
+                                        false -> best_left
+                                    }
+                                }
+                            };
+                            match largest > start && largest < end && end - largest < end - start {
+                                false -> done(),
+                                true -> {
+                                    let tmp: PermissionRow = rows[start];
+                                    rows[start] = rows[largest];
+                                    rows[largest] = tmp;
+                                    sift_down_perm_rows(rows, largest, end)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+
+    machine done() {
+    }
+}
+
+machine build_heap_perm_rows(
+    rows: @mutable [PermissionRow],
+    count: u64,
+    idx: u64
+)
+    requires count <= rows.length && idx <= count
+    terminates by idx
+{
+    transition idx > 0u64 {
+        false -> done(),
+        true -> {
+            let next: u64 = idx - 1u64;
+            sift_down_perm_rows(rows, next, count);
+            build_heap_perm_rows(rows, count, next)
+        }
+    }
+
+    machine done() {
+    }
+}
+
+machine drain_heap_perm_rows(
+    rows: @mutable [PermissionRow],
+    end: u64
+)
+    requires end <= rows.length
+    terminates by end
+{
+    transition end > 1u64 {
+        false -> done(),
+        true -> {
+            let last: u64 = end - 1u64;
+            let tmp: PermissionRow = rows[0u64];
+            rows[0u64] = rows[last];
+            rows[last] = tmp;
+            sift_down_perm_rows(rows, 0u64, last);
+            drain_heap_perm_rows(rows, last)
+        }
+    }
+
+    machine done() {
+    }
+}
+
+machine sort_perm_rows_in_place(
+    rows: @mutable [PermissionRow],
+    count: u64
+)
+    requires count <= rows.length
+{
+    match count > 1u64 {
+        false -> done(),
+        true -> {
+            build_heap_perm_rows(rows, count, count / 2u64);
+            drain_heap_perm_rows(rows, count)
+        }
+    }
+
+    machine done() {
+    }
+}
+
+machine has_adjacent_dup_perm_rows(
+    rows: @[PermissionRow],
+    count: u64,
+    idx: u64
+) -> bool
+    requires count <= rows.length && idx <= count
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> false,
+        true ->
+            match idx > 0u64 && rows[idx - 1u64].schema_id == rows[idx].schema_id && rows[idx - 1u64].req_id == rows[idx].req_id {
+                true -> true,
+                false -> has_adjacent_dup_perm_rows(rows, count, idx + 1u64)
+            }
+    }
 }
 
 machine find_permission_coord_from(
@@ -75,7 +339,32 @@ machine validate_custody_loop(
 public machine validate_package_permission_custody(
     rows: @[PermissionRow]
 ) -> u8 {
-    validate_custody_loop(rows, 0u64)
+    match is_strictly_sorted_perm_rows(rows, 0u64) {
+        true -> PERM_OK,
+        false -> validate_custody_loop(rows, 0u64)
+    }
+}
+
+// Unbounded O(N log N) custody check using caller-supplied scratch (zero-copy O(N) fast path when strictly sorted).
+public machine validate_package_permission_custody_indexed_into(
+    rows: @[PermissionRow],
+    scratch: @mutable [PermissionRow]
+) -> u8 {
+    match scratch.length < rows.length {
+        true -> PERM_SCRATCH_TOO_SMALL,
+        false ->
+            match is_strictly_sorted_perm_rows(rows, 0u64) {
+                true -> PERM_OK,
+                false -> {
+                    copy_perm_rows(rows, scratch, 0u64);
+                    sort_perm_rows_in_place(scratch, rows.length);
+                    match has_adjacent_dup_perm_rows(@scratch[..], rows.length, 0u64) {
+                        true -> PERM_DUP_CUSTODY,
+                        false -> PERM_OK
+                    }
+                }
+            }
+    }
 }
 
 machine check_retained_rows_loop(
@@ -109,24 +398,69 @@ machine check_retained_rows_loop(
     }
 }
 
-machine check_accepted_retained_loop(
+machine check_retained_against_sorted_accepted_nodup(
     retained: @[PermissionRow],
     accepted: @[PermissionRow],
     i: u64
 ) -> u8
-    requires i <= accepted.length
-    terminates by accepted.length - i
+    requires i <= retained.length
+    terminates by retained.length - i
 {
-    transition i < accepted.length {
+    transition i < retained.length {
         false -> PERM_OK,
-        _ -> {
-            let cur: PermissionRow = accepted[i];
-            let ret_idx: u64 = find_permission_coord_from(retained, 0u64, cur.schema_id, cur.req_id);
-            match ret_idx < retained.length {
-                false -> PERM_UNRETAINED_ACCEPTED,
-                _ -> check_accepted_retained_loop(retained, accepted, i + 1u64)
+        true -> {
+            let cur: PermissionRow = retained[i];
+            let acc_idx: u64 = binary_search_perm_row(accepted, cur.schema_id, cur.req_id, 0u64, accepted.length);
+            match acc_idx < accepted.length {
+                false -> PERM_MISSING_ACCEPTED,
+                true ->
+                    match accepted[acc_idx].disp_mask == cur.disp_mask {
+                        false -> PERM_ALTERED_DISP,
+                        true -> check_retained_against_sorted_accepted_nodup(retained, accepted, i + 1u64)
+                    }
             }
         }
+    }
+}
+
+machine check_retained_against_sorted_accepted_unsorted(
+    retained: @[PermissionRow],
+    accepted: @[PermissionRow],
+    i: u64
+) -> u8
+    requires i <= retained.length
+    terminates by retained.length - i
+{
+    transition i < retained.length {
+        false -> PERM_OK,
+        true -> {
+            let cur: PermissionRow = retained[i];
+            let dup: u64 = find_permission_coord_from(retained, i + 1u64, cur.schema_id, cur.req_id);
+            match dup < retained.length {
+                true -> PERM_DUP_RETAINED,
+                false -> {
+                    let acc_idx: u64 = binary_search_perm_row(accepted, cur.schema_id, cur.req_id, 0u64, accepted.length);
+                    match acc_idx < accepted.length {
+                        false -> PERM_MISSING_ACCEPTED,
+                        true ->
+                            match accepted[acc_idx].disp_mask == cur.disp_mask {
+                                false -> PERM_ALTERED_DISP,
+                                true -> check_retained_against_sorted_accepted_unsorted(retained, accepted, i + 1u64)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine check_coverage_cardinality(
+    retained_len: u64,
+    accepted_len: u64
+) -> u8 {
+    match retained_len == accepted_len {
+        true -> PERM_OK,
+        false -> PERM_UNRETAINED_ACCEPTED
     }
 }
 
@@ -134,16 +468,94 @@ public machine validate_retained_package_permissions(
     retained: @[PermissionRow],
     accepted: @[PermissionRow]
 ) -> u8 {
-    let acc_status: u8 = validate_custody_loop(accepted, 0u64);
-    match acc_status != PERM_OK {
-        true -> acc_status,
-        _ -> {
-            let r1: u8 = check_retained_rows_loop(retained, accepted, 0u64);
-            match r1 != PERM_OK {
-                true -> r1,
-                _ -> check_accepted_retained_loop(retained, accepted, 0u64)
+    match is_strictly_sorted_perm_rows(accepted, 0u64) {
+        true ->
+            match retained.length == accepted.length && lockstep_perm_rows_match(retained, accepted, 0u64) {
+                true -> PERM_OK,
+                false -> {
+                    let r1: u8 = match is_strictly_sorted_perm_rows(retained, 0u64) {
+                        true -> check_retained_against_sorted_accepted_nodup(retained, accepted, 0u64),
+                        false -> check_retained_against_sorted_accepted_unsorted(retained, accepted, 0u64)
+                    };
+                    match r1 != PERM_OK {
+                        true -> r1,
+                        false -> check_coverage_cardinality(retained.length, accepted.length)
+                    }
+                }
+            },
+        false -> {
+            let acc_status: u8 = validate_custody_loop(accepted, 0u64);
+            match acc_status != PERM_OK {
+                true -> acc_status,
+                _ -> {
+                    let r1: u8 = check_retained_rows_loop(retained, accepted, 0u64);
+                    match r1 != PERM_OK {
+                        true -> r1,
+                        _ -> check_coverage_cardinality(retained.length, accepted.length)
+                    }
+                }
             }
         }
+    }
+}
+
+machine validate_retained_against_sorted_accepted_indexed_into(
+    retained: @[PermissionRow],
+    sorted_accepted: @[PermissionRow],
+    ret_scratch: @mutable [PermissionRow]
+) -> u8
+    requires retained.length <= ret_scratch.length
+{
+    match retained.length == sorted_accepted.length && lockstep_perm_rows_match(retained, sorted_accepted, 0u64) {
+        true -> PERM_OK,
+        false -> {
+            let dup_status: u8 = match is_strictly_sorted_perm_rows(retained, 0u64) {
+                true -> PERM_OK,
+                false -> {
+                    copy_perm_rows(retained, ret_scratch, 0u64);
+                    sort_perm_rows_in_place(ret_scratch, retained.length);
+                    match has_adjacent_dup_perm_rows(@ret_scratch[..], retained.length, 0u64) {
+                        true -> PERM_DUP_RETAINED,
+                        false -> PERM_OK
+                    }
+                }
+            };
+            match dup_status != PERM_OK {
+                true -> dup_status,
+                false -> {
+                    let r1: u8 = check_retained_against_sorted_accepted_nodup(retained, sorted_accepted, 0u64);
+                    match r1 != PERM_OK {
+                        true -> r1,
+                        false -> check_coverage_cardinality(retained.length, sorted_accepted.length)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Unbounded O((R + A) log (R + A)) retained permission validation using caller-supplied scratch
+// (zero-copy O(N) lockstep fast path when `accepted` is strictly sorted and `retained` matches 1:1).
+public machine validate_retained_package_permissions_indexed_into(
+    retained: @[PermissionRow],
+    accepted: @[PermissionRow],
+    ret_scratch: @mutable [PermissionRow],
+    acc_scratch: @mutable [PermissionRow]
+) -> u8 {
+    match ret_scratch.length < retained.length || acc_scratch.length < accepted.length {
+        true -> PERM_SCRATCH_TOO_SMALL,
+        false ->
+            match is_strictly_sorted_perm_rows(accepted, 0u64) {
+                true -> validate_retained_against_sorted_accepted_indexed_into(retained, accepted, ret_scratch),
+                false -> {
+                    copy_perm_rows(accepted, acc_scratch, 0u64);
+                    sort_perm_rows_in_place(acc_scratch, accepted.length);
+                    match has_adjacent_dup_perm_rows(@acc_scratch[..], accepted.length, 0u64) {
+                        true -> PERM_DUP_CUSTODY,
+                        false -> validate_retained_against_sorted_accepted_indexed_into(retained, @acc_scratch[0u64..accepted.length], ret_scratch)
+                    }
+                }
+            }
     }
 }
 
