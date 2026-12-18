@@ -9,7 +9,6 @@
 
 use {backend_target}/target_profile.omg;
 use {canonical_native_pipeline}/canonical_native_pipeline.omg as native_driver;
-use {canonical_native_pipeline}/canonical_native_pipeline_entrypoints.omg as native_entry;
 use {canonical_native_pipeline}/psiart_to_canonical_native.omg as psiart_bridge;
 use {compiler_facade}/standalone_request.omg as standalone;
 use {compiler_source_to_psi}/driver/source_batch/multi_file_compile.omg as multi_file;
@@ -1005,7 +1004,7 @@ machine compile_extracted_subject_to_alpha(
             }
         },
         false -> {
-            let native_result: |native_driver|::CanonicalNativeResult = |native_entry|::compile_psiart_v4(
+            let native_result: |native_driver|::CanonicalNativeResult = |native_driver|::compile_psiart_v4(
                 @workspace.psiart_bytes[..psiart_result.written],
                 |target_profile|::PROFILE_ALPHA_BOOTSTRAP,
                 @mutable workspace.backend_workspace,
