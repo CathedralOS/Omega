@@ -1587,3 +1587,210 @@ public machine test_identity_tables_unbounded_slice_laws_and_table()
     require_true(out_ops[1u64].decl.supplier == 2u64);
     require_true(tbl.law_count == 70u64);
 }
+
+machine init_filler_math_machines_step(
+    machines: @mutable [|math|::MathMachineSpec],
+    count: u64,
+    idx: u64
+)
+    requires count <= machines.length
+    requires count <= 1000000u64
+    requires idx <= count
+    terminates by count - idx
+{
+    match idx == count {
+        true -> {},
+        false -> {
+            machines[idx] = |math|::MathMachineSpec {
+                symbol: 1000u64 + idx,
+                source_id: 1u64,
+                is_active_case_visitor: false,
+                is_proof_machine: false,
+                is_generic_template: false,
+                has_instantiation: false,
+                has_conformance: false,
+                conformance_trait: 0u64,
+                conformance_data: 0u64,
+                is_natural_fuel_lemma: false,
+                dep_start: 0u64,
+                dep_count: 0u64
+            };
+            init_filler_math_machines_step(machines, count, idx + 1u64)
+        }
+    }
+}
+
+public machine test_mathematics_unbounded_closure_and_capacity_twins()
+    satisfies Stage05CompilationTests::run
+    crashes? Trap
+{
+    // 72 machines (>64) with source IDs 70 and 75 (>64).
+    mutable machines: [|math|::MathMachineSpec; 72];
+    init_filler_math_machines_step(@mutable machines[..], 72u64, 0u64);
+
+    machines[0u64] = |math|::MathMachineSpec {
+        symbol: 1000u64,
+        source_id: 70u64,
+        is_active_case_visitor: false,
+        is_proof_machine: true,
+        is_generic_template: false,
+        has_instantiation: false,
+        has_conformance: true,
+        conformance_trait: 1u64,
+        conformance_data: 10u64,
+        is_natural_fuel_lemma: false,
+        dep_start: 0u64,
+        dep_count: 0u64
+    };
+    machines[66u64] = |math|::MathMachineSpec {
+        symbol: 1066u64,
+        source_id: 70u64,
+        is_active_case_visitor: false,
+        is_proof_machine: true,
+        is_generic_template: false,
+        has_instantiation: false,
+        has_conformance: true,
+        conformance_trait: 1u64,
+        conformance_data: 10u64,
+        is_natural_fuel_lemma: false,
+        dep_start: 0u64,
+        dep_count: 1u64
+    };
+    machines[68u64] = |math|::MathMachineSpec {
+        symbol: 1068u64,
+        source_id: 75u64,
+        is_active_case_visitor: false,
+        is_proof_machine: true,
+        is_generic_template: false,
+        has_instantiation: false,
+        has_conformance: true,
+        conformance_trait: 2u64,
+        conformance_data: 20u64,
+        is_natural_fuel_lemma: false,
+        dep_start: 0u64,
+        dep_count: 0u64
+    };
+    machines[70u64] = |math|::MathMachineSpec {
+        symbol: 1070u64,
+        source_id: 75u64,
+        is_active_case_visitor: false,
+        is_proof_machine: true,
+        is_generic_template: false,
+        has_instantiation: false,
+        has_conformance: true,
+        conformance_trait: 2u64,
+        conformance_data: 20u64,
+        is_natural_fuel_lemma: false,
+        dep_start: 0u64,
+        dep_count: 0u64
+    };
+    machines[71u64] = |math|::MathMachineSpec {
+        symbol: 1071u64,
+        source_id: 75u64,
+        is_active_case_visitor: false,
+        is_proof_machine: true,
+        is_generic_template: false,
+        has_instantiation: false,
+        has_conformance: false,
+        conformance_trait: 0u64,
+        conformance_data: 0u64,
+        is_natural_fuel_lemma: true,
+        dep_start: 0u64,
+        dep_count: 0u64
+    };
+
+    mutable deps: [u64; 1];
+    deps[0u64] = 1068u64;
+    mutable roots: [u64; 1];
+    roots[0u64] = 1000u64;
+    let empty_u64: @[u64] = @roots[0u64..0u64];
+
+    mutable out_read: [u64; 16];
+    mutable out_confs: [|math|::ConformanceKey; 16];
+    mutable out_lemmas: [u64; 16];
+    mutable visited_80: [bool; 80];
+    mutable missing_80: [u64; 80];
+    mutable used_sources_80: [bool; 80];
+
+    // Pre-dirty boolean slices to confirm entry zeroing.
+    fill_bool_slice_step(@mutable visited_80[..], true, 0u64);
+    fill_bool_slice_step(@mutable used_sources_80[..], true, 0u64);
+
+    // Positive twin: reaches indices 0, 66, 68, 70 and natural-fuel lemma 71 from source 75.
+    let ok_res: |math|::MathClosureResult = |comp_ep|::collect_demanded_mathematics_into(
+        @machines[..],
+        @deps[..],
+        @roots[..],
+        empty_u64,
+        0u64,
+        0u64,
+        @mutable out_read[..],
+        @mutable out_confs[..],
+        @mutable out_lemmas[..],
+        @mutable visited_80[..],
+        @mutable missing_80[..],
+        @mutable used_sources_80[..]
+    );
+    require_true(ok_res.has_signature);
+    require_true(ok_res.capacity_ok);
+    require_true(ok_res.conformance_count == 2u64);
+    require_true(ok_res.lemma_count == 1u64);
+    require_true(ok_res.rounds == 2u64);
+    require_true(ok_res.read_count == 5u64);
+    check_u64_at(@out_lemmas[..], 0u64, 71u64);
+    check_u64_at(@out_read[..], 0u64, 0u64);
+    check_u64_at(@out_read[..], 1u64, 66u64);
+    check_u64_at(@out_read[..], 2u64, 68u64);
+    check_u64_at(@out_read[..], 3u64, 70u64);
+    check_u64_at(@out_read[..], 4u64, 71u64);
+
+    // Negative twin 1: undersized visited scratch fails closed.
+    mutable visited_64: [bool; 64];
+    let short_visited: |math|::MathClosureResult = |comp_ep|::collect_demanded_mathematics_into(
+        @machines[..],
+        @deps[..],
+        @roots[..],
+        empty_u64,
+        0u64,
+        0u64,
+        @mutable out_read[..],
+        @mutable out_confs[..],
+        @mutable out_lemmas[..],
+        @mutable visited_64[..],
+        @mutable missing_80[..],
+        @mutable used_sources_80[..]
+    );
+    require_true(!short_visited.capacity_ok && !short_visited.has_signature);
+
+    // Negative twin 2: undersized used_sources scratch fails closed for source_id 75.
+    mutable used_sources_64: [bool; 64];
+    let short_sources: |math|::MathClosureResult = |comp_ep|::collect_demanded_mathematics_into(
+        @machines[..],
+        @deps[..],
+        @roots[..],
+        empty_u64,
+        0u64,
+        0u64,
+        @mutable out_read[..],
+        @mutable out_confs[..],
+        @mutable out_lemmas[..],
+        @mutable visited_80[..],
+        @mutable missing_80[..],
+        @mutable used_sources_64[..]
+    );
+    require_true(!short_sources.capacity_ok && !short_sources.has_signature);
+
+    // Negative twin 3: legacy 64-entry wrapper fails closed on 72 machines.
+    let legacy_res: |math|::MathClosureResult = |math|::collect_demanded_mathematics(
+        @machines[..],
+        @deps[..],
+        @roots[..],
+        empty_u64,
+        0u64,
+        0u64,
+        @mutable out_read[..],
+        @mutable out_confs[..],
+        @mutable out_lemmas[..]
+    );
+    require_true(!legacy_res.capacity_ok && !legacy_res.has_signature);
+}

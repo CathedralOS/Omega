@@ -35,3 +35,33 @@ public machine compilation_mathematics_bit_mask(
 ) -> u64 {
     |math|::bit_mask(bit)
 }
+
+public machine collect_demanded_mathematics_into(
+    machines: @[|math|::MathMachineSpec],
+    deps: @[u64],
+    root_symbols: @[u64],
+    evidence_symbols: @[u64],
+    data_count: u64,
+    definition_count: u64,
+    out_read_indices: @mutable [u64],
+    out_conformances: @mutable [|math|::ConformanceKey],
+    out_lemma_indices: @mutable [u64],
+    visited: @mutable [bool],
+    missing: @mutable [u64],
+    used_sources: @mutable [bool]
+) -> |math|::MathClosureResult {
+    |math|::collect_demanded_mathematics_into(
+        machines,
+        deps,
+        root_symbols,
+        evidence_symbols,
+        data_count,
+        definition_count,
+        out_read_indices,
+        out_conformances,
+        out_lemma_indices,
+        visited,
+        missing,
+        used_sources
+    )
+}
