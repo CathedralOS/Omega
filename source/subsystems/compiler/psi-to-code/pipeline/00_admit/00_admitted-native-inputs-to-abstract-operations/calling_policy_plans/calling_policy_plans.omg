@@ -1,16 +1,20 @@
-// Parent facade wiring all Stage 00 `calling_policy_plans` modules
-// (`calling_policies`, `build_time_decoding`, `boundary_signatures`,
-// `policy_signature`, `plan_computation`) and child subpackages
-// (`callback-storage-and-signatures`, `calling-policy-selection`) into
-// `admit_calling_policy_plans`.
+// Entry point for Stage 00 calling-policy plans (`admit_calling_policy_plans`).
+//
+// Directory map:
+// - `signatures/`: boundary signatures (`boundary_signatures.omg`), build-time decoding
+//   (`build_time_decoding.omg`), and policy signature validation (`policy_signature.omg`).
+// - `plans/`: calling policy tables (`calling_policies.omg`) and plan computation
+//   (`plan_computation.omg`).
+// - `callback-storage-and-signatures/`, `calling-policy-selection/`: child subpackages.
+// - `calling_policy_plans.omg`: unified package entrypoints.
 
 use {admit_callback_storage_and_signatures}/callback_storage_and_signatures.omg as cbs;
 use {admit_calling_policy_selection}/calling_policy_selection.omg as cps;
-use boundary_signatures.omg as bs;
-use build_time_decoding.omg as btd;
-use calling_policies.omg as cp;
-use plan_computation.omg as pc;
-use policy_signature.omg as ps;
+use plans/calling_policies.omg as cp;
+use plans/plan_computation.omg as pc;
+use signatures/boundary_signatures.omg as bs;
+use signatures/build_time_decoding.omg as btd;
+use signatures/policy_signature.omg as ps;
 
 public machine cpp_validate_repeated_field_bounds(
     byte_offset: u64,

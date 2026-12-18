@@ -1,9 +1,9 @@
-use boundary_signatures.omg as bs;
-use build_time_decoding.omg as btd;
-use calling_policies.omg as cp;
-use calling_policy_entrypoints.omg as cpe;
-use plan_computation.omg as pc;
-use policy_signature.omg as ps;
+use signatures/boundary_signatures.omg as bs;
+use signatures/build_time_decoding.omg as btd;
+use plans/calling_policies.omg as cp;
+use calling_policy_plans.omg as cpe;
+use plans/plan_computation.omg as pc;
+use signatures/policy_signature.omg as ps;
 
 public trait AdmitCallingPolicyPlansTests {
     machine run()

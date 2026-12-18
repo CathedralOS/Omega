@@ -9,8 +9,8 @@
 //    vs semantic ABI shape validation, result ABI shape validation, and nominal callback
 //    binder/demand materialization completeness checks.
 
-use boundary_signatures.omg as bs;
-use build_time_decoding.omg as btd;
+use signatures/boundary_signatures.omg as bs;
+use signatures/build_time_decoding.omg as btd;
 
 public const PS_OK: u8 = 0u8;
 public const PS_REJECTED_OK: u8 = 1u8;

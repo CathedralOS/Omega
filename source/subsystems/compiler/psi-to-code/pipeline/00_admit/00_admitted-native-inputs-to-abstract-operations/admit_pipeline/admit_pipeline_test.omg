@@ -2,7 +2,7 @@ use {native_optimization_unit}/graph/proof_and_graph.omg as proof;
 use {function_identity}/function_identity.omg as fi;
 use {target_vocabulary}/publication.omg;
 use {operation_operands}/integer_arithmetic.omg as integer;
-use {admit_calling_policy_plans}/calling_policies.omg as call_plans;
+use {admit_calling_policy_plans}/plans/calling_policies.omg as call_plans;
 use {admit_machine_and_scalar_lowering}/machine_and_scalar_lowering.omg as scalar_lower;
 use {admit_program_entry}/program_entry.omg as entry_admit;
 use {admit_storage_lowering}/storage_lowering.omg as storage_lower;
