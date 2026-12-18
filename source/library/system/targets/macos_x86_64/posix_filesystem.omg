@@ -1,46 +1,303 @@
+use filesystem_host.omg as paths;
 use families/posix/filesystem_host.omg as posix;
 use targets/macos_arm64/posix_filesystem_native.omg as darwin_ops;
 use targets/macos_x86_64/posix_filesystem_native.omg as x86_byte_view_ops;
+use {omega}/language/core/authority/filesystem_authority.omg as authority;
 
 // The macos_x86_64 raw POSIX service. system's Build selects it for macos_x86_64.
 // Non-byte-view operations share the Darwin libSystem adapters; byte-view operations
 // bind through System V AMD64 byte-view calling.
 public MacosX8664PosixFilesystem satisfies |posix|::PosixFilesystemHost {
-    |posix|::PosixFilesystemHost::open = |darwin_ops|::macos_arm64_posix_open;
-    |posix|::PosixFilesystemHost::open_create = |darwin_ops|::macos_arm64_posix_open_create;
-    |posix|::PosixFilesystemHost::create = |darwin_ops|::macos_arm64_posix_create;
-    |posix|::PosixFilesystemHost::read = |x86_byte_view_ops|::macos_x86_64_posix_read;
-    |posix|::PosixFilesystemHost::write = |x86_byte_view_ops|::macos_x86_64_posix_write;
-    |posix|::PosixFilesystemHost::read_at = |x86_byte_view_ops|::macos_x86_64_posix_read_at;
-    |posix|::PosixFilesystemHost::write_at = |x86_byte_view_ops|::macos_x86_64_posix_write_at;
-    |posix|::PosixFilesystemHost::close = |darwin_ops|::macos_arm64_posix_close;
-    |posix|::PosixFilesystemHost::remove = |darwin_ops|::macos_arm64_posix_remove;
-    |posix|::PosixFilesystemHost::seek = |darwin_ops|::macos_arm64_posix_seek;
-    |posix|::PosixFilesystemHost::create_dir = |darwin_ops|::macos_arm64_posix_create_dir;
-    |posix|::PosixFilesystemHost::remove_dir = |darwin_ops|::macos_arm64_posix_remove_dir;
-    |posix|::PosixFilesystemHost::create_dir_name = |darwin_ops|::macos_arm64_posix_create_dir_name;
-    |posix|::PosixFilesystemHost::open_at = |darwin_ops|::macos_arm64_posix_open_at;
-    |posix|::PosixFilesystemHost::unlink_at = |darwin_ops|::macos_arm64_posix_unlink_at;
-    |posix|::PosixFilesystemHost::set_permissions = |darwin_ops|::macos_arm64_posix_set_permissions;
-    |posix|::PosixFilesystemHost::set_file_permissions = |darwin_ops|::macos_arm64_posix_set_file_permissions;
-    |posix|::PosixFilesystemHost::rename = |darwin_ops|::macos_arm64_posix_rename;
-    |posix|::PosixFilesystemHost::hard_link = |darwin_ops|::macos_arm64_posix_hard_link;
-    |posix|::PosixFilesystemHost::symlink = |darwin_ops|::macos_arm64_posix_symlink;
-    |posix|::PosixFilesystemHost::read_link = |x86_byte_view_ops|::macos_x86_64_posix_read_link;
-    |posix|::PosixFilesystemHost::read_dir = |x86_byte_view_ops|::macos_x86_64_posix_read_dir;
-    |posix|::PosixFilesystemHost::remove_name = |darwin_ops|::macos_arm64_posix_remove_name;
-    |posix|::PosixFilesystemHost::remove_dir_name = |darwin_ops|::macos_arm64_posix_remove_dir_name;
-    |posix|::PosixFilesystemHost::read_metadata = |darwin_ops|::macos_arm64_posix_read_metadata;
-    |posix|::PosixFilesystemHost::read_file_metadata = |darwin_ops|::macos_arm64_posix_read_file_metadata;
-    |posix|::PosixFilesystemHost::read_symlink_metadata = |darwin_ops|::macos_arm64_posix_read_symlink_metadata;
-    |posix|::PosixFilesystemHost::read_metadata_at = |darwin_ops|::macos_arm64_posix_read_metadata_at;
-    |posix|::PosixFilesystemHost::set_len = |darwin_ops|::macos_arm64_posix_set_len;
-    |posix|::PosixFilesystemHost::set_file_times = |darwin_ops|::macos_arm64_posix_set_file_times;
-    |posix|::PosixFilesystemHost::sync = |darwin_ops|::macos_arm64_posix_sync;
-    |posix|::PosixFilesystemHost::sync_data = |darwin_ops|::macos_arm64_posix_sync_data;
-    |posix|::PosixFilesystemHost::duplicate = |darwin_ops|::macos_arm64_posix_duplicate;
-    |posix|::PosixFilesystemHost::lock_file = |darwin_ops|::macos_arm64_posix_lock_file;
-    |posix|::PosixFilesystemHost::change_owner = |darwin_ops|::macos_arm64_posix_change_owner;
-    |posix|::PosixFilesystemHost::change_owner_no_follow = |darwin_ops|::macos_arm64_posix_change_owner_no_follow;
-    |posix|::PosixFilesystemHost::change_file_owner = |darwin_ops|::macos_arm64_posix_change_file_owner;
+    machine open(
+        path: @[u8] in |paths|::Path,
+        flags: i32
+    ) -> i32
+        reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
+    {
+        |darwin_ops|::macos_arm64_posix_open(path, flags)
+    }
+    machine open_create(
+        path: @[u8] in |paths|::Path,
+        flags: i32,
+        mode: i32
+    ) -> i32
+        reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
+    {
+        |darwin_ops|::macos_arm64_posix_open_create(path, flags, mode)
+    }
+    machine create(
+        path: @[u8] in |paths|::Path,
+        mode: i32
+    ) -> i32
+        reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
+    {
+        |darwin_ops|::macos_arm64_posix_create(path, mode)
+    }
+    machine read(
+        fd: i32,
+        buffer: @mutable [u8],
+        count: u64
+    ) -> i64
+        reaches |authority|::FilesystemContentRead
+    {
+        |x86_byte_view_ops|::macos_x86_64_posix_read(fd, buffer, count)
+    }
+    machine write(
+        fd: i32,
+        bytes: @[u8]
+    ) -> i64
+        reaches |authority|::FilesystemContentWrite
+    {
+        |x86_byte_view_ops|::macos_x86_64_posix_write(fd, bytes)
+    }
+    machine read_at(
+        fd: i32,
+        buffer: @mutable [u8],
+        count: u64,
+        offset: i64
+    ) -> i64
+        reaches |authority|::FilesystemContentRead
+    {
+        |x86_byte_view_ops|::macos_x86_64_posix_read_at(fd, buffer, count, offset)
+    }
+    machine write_at(
+        fd: i32,
+        bytes: @[u8],
+        offset: i64
+    ) -> i64
+        reaches |authority|::FilesystemContentWrite
+    {
+        |x86_byte_view_ops|::macos_x86_64_posix_write_at(fd, bytes, offset)
+    }
+    machine close(
+        fd: i32
+    ) -> i32 {
+        |darwin_ops|::macos_arm64_posix_close(fd)
+    }
+    machine remove(
+        path: @[u8] in |paths|::Path
+    ) -> i32
+        reaches |authority|::FilesystemNamespaceMutation
+    {
+        |darwin_ops|::macos_arm64_posix_remove(path)
+    }
+    machine seek(
+        fd: i32,
+        offset: i64,
+        whence: i32
+    ) -> i64 {
+        |darwin_ops|::macos_arm64_posix_seek(fd, offset, whence)
+    }
+    machine create_dir(
+        path: @[u8] in |paths|::Path,
+        mode: i32
+    ) -> i32
+        reaches |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
+    {
+        |darwin_ops|::macos_arm64_posix_create_dir(path, mode)
+    }
+    machine remove_dir(
+        path: @[u8] in |paths|::Path
+    ) -> i32
+        reaches |authority|::FilesystemNamespaceMutation
+    {
+        |darwin_ops|::macos_arm64_posix_remove_dir(path)
+    }
+    machine create_dir_name(
+        name: @[u8],
+        mode: i32
+    ) -> i32
+        reaches |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
+    {
+        |darwin_ops|::macos_arm64_posix_create_dir_name(name, mode)
+    }
+    machine open_at(
+        dirfd: i32,
+        name: @[u8],
+        flags: i32
+    ) -> i32
+        reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
+    {
+        |darwin_ops|::macos_arm64_posix_open_at(dirfd, name, flags)
+    }
+    machine unlink_at(
+        dirfd: i32,
+        name: @[u8],
+        flags: i32
+    ) -> i32
+        reaches |authority|::FilesystemNamespaceMutation
+    {
+        |darwin_ops|::macos_arm64_posix_unlink_at(dirfd, name, flags)
+    }
+    machine set_permissions(
+        path: @[u8] in |paths|::Path,
+        mode: u32
+    ) -> i32
+        reaches |authority|::FilesystemMetadataMutation
+    {
+        |darwin_ops|::macos_arm64_posix_set_permissions(path, mode)
+    }
+    machine set_file_permissions(
+        fd: i32,
+        mode: u32
+    ) -> i32
+        reaches |authority|::FilesystemMetadataMutation
+    {
+        |darwin_ops|::macos_arm64_posix_set_file_permissions(fd, mode)
+    }
+    machine rename(
+        from: @[u8] in |paths|::Path,
+        to: @[u8] in |paths|::Path
+    ) -> i32
+        reaches |authority|::FilesystemNamespaceMutation
+    {
+        |darwin_ops|::macos_arm64_posix_rename(from, to)
+    }
+    machine hard_link(
+        original: @[u8] in |paths|::Path,
+        link: @[u8] in |paths|::Path
+    ) -> i32
+        reaches |authority|::FilesystemNamespaceMutation
+    {
+        |darwin_ops|::macos_arm64_posix_hard_link(original, link)
+    }
+    machine symlink(
+        target: @[u8] in |paths|::Path,
+        link: @[u8] in |paths|::Path
+    ) -> i32
+        reaches |authority|::FilesystemNamespaceMutation
+    {
+        |darwin_ops|::macos_arm64_posix_symlink(target, link)
+    }
+    machine read_link(
+        path: @[u8] in |paths|::Path,
+        buffer: @mutable [u8],
+        count: u64
+    ) -> i64
+        reaches |authority|::FilesystemMetadataQuery
+    {
+        |x86_byte_view_ops|::macos_x86_64_posix_read_link(path, buffer, count)
+    }
+    machine read_dir(
+        fd: i32,
+        buffer: @mutable [u8],
+        count: u64,
+        position: @mutable i64
+    ) -> i64
+        reaches |authority|::DirectoryEnumeration
+    {
+        |x86_byte_view_ops|::macos_x86_64_posix_read_dir(fd, buffer, count, position)
+    }
+    machine remove_name(
+        path: @[u8]
+    ) -> i32
+        reaches |authority|::FilesystemNamespaceMutation
+    {
+        |darwin_ops|::macos_arm64_posix_remove_name(path)
+    }
+    machine remove_dir_name(
+        path: @[u8]
+    ) -> i32
+        reaches |authority|::FilesystemNamespaceMutation
+    {
+        |darwin_ops|::macos_arm64_posix_remove_dir_name(path)
+    }
+    machine read_metadata(
+        path: @[u8] in |paths|::Path,
+        buffer: @mutable [u8; 144]
+    ) -> i32
+        reaches |authority|::FilesystemMetadataQuery
+    {
+        |darwin_ops|::macos_arm64_posix_read_metadata(path, buffer)
+    }
+    machine read_file_metadata(
+        fd: i32,
+        buffer: @mutable [u8; 144]
+    ) -> i32
+        reaches |authority|::FilesystemMetadataQuery
+    {
+        |darwin_ops|::macos_arm64_posix_read_file_metadata(fd, buffer)
+    }
+    machine read_symlink_metadata(
+        path: @[u8] in |paths|::Path,
+        buffer: @mutable [u8; 144]
+    ) -> i32
+        reaches |authority|::FilesystemMetadataQuery
+    {
+        |darwin_ops|::macos_arm64_posix_read_symlink_metadata(path, buffer)
+    }
+    machine read_metadata_at(
+        directory_descriptor: i32,
+        name: @[u8],
+        buffer: @mutable [u8; 144],
+        flags: i32
+    ) -> i32
+        reaches |authority|::FilesystemMetadataQuery
+    {
+        |darwin_ops|::macos_arm64_posix_read_metadata_at(directory_descriptor, name, buffer, flags)
+    }
+    machine set_len(
+        fd: i32,
+        length: i64
+    ) -> i32
+        reaches |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation
+    {
+        |darwin_ops|::macos_arm64_posix_set_len(fd, length)
+    }
+    machine set_file_times(
+        fd: i32,
+        times: @[u8; 32]
+    ) -> i32
+        reaches |authority|::FilesystemMetadataMutation
+    {
+        |darwin_ops|::macos_arm64_posix_set_file_times(fd, times)
+    }
+    machine sync(
+        fd: i32
+    ) -> i32 {
+        |darwin_ops|::macos_arm64_posix_sync(fd)
+    }
+    machine sync_data(
+        fd: i32
+    ) -> i32 {
+        |darwin_ops|::macos_arm64_posix_sync_data(fd)
+    }
+    machine duplicate(
+        fd: i32
+    ) -> i32 {
+        |darwin_ops|::macos_arm64_posix_duplicate(fd)
+    }
+    machine lock_file(
+        fd: i32,
+        operation: i32
+    ) -> i32 {
+        |darwin_ops|::macos_arm64_posix_lock_file(fd, operation)
+    }
+    machine change_owner(
+        path: @[u8] in |paths|::Path,
+        uid: i32,
+        gid: i32
+    ) -> i32
+        reaches |authority|::FilesystemMetadataMutation
+    {
+        |darwin_ops|::macos_arm64_posix_change_owner(path, uid, gid)
+    }
+    machine change_owner_no_follow(
+        path: @[u8] in |paths|::Path,
+        uid: i32,
+        gid: i32
+    ) -> i32
+        reaches |authority|::FilesystemMetadataMutation
+    {
+        |darwin_ops|::macos_arm64_posix_change_owner_no_follow(path, uid, gid)
+    }
+    machine change_file_owner(
+        fd: i32,
+        uid: i32,
+        gid: i32
+    ) -> i32
+        reaches |authority|::FilesystemMetadataMutation
+    {
+        |darwin_ops|::macos_arm64_posix_change_file_owner(fd, uid, gid)
+    }
 }
