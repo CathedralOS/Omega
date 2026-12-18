@@ -149,3 +149,147 @@ public machine test_input_refinement_entailment()
         @declared_scalars[..]
     ));
 }
+
+public machine test_membership_inputs_unbounded_slices()
+    satisfies MembershipInputsTests::run
+    crashes? Trap
+{
+    // 1. Caller-parameterized selected_alternative_span_with_limit + fail-closed expand_selected_alternatives_into
+    //    exceeding the default MAX_SELECTED_ALTERNATIVES = 64 cap (80 elements).
+    let formal_places: [u64; 2] = [100u64, 200u64];
+    let p_row: |mi|::MembershipRow = |mi|::MembershipRow {
+        is_scalar_value: false,
+        formal_id: 200u64,
+        domain_kind: |mi|::DOM_STRUCTURAL,
+        domain_id: 1080u64,
+        has_case_projection: false
+    };
+    mutable arg_path: [|mi|::ArgPathSeg; 2] = [
+        |mi|::ArgPathSeg { kind: |mi|::SEG_FIELD, value: 7u64 },
+        |mi|::ArgPathSeg { kind: |mi|::SEG_RUNTIME_INDEX, value: 99u64 }
+    ];
+    let span80: |mi|::SelectedSpan = |mi|::selected_alternative_span_with_limit(@formal_places[..], p_row, @arg_path[..], true, 80u64, 128u64);
+    require_true(span80.found && span80.param_index == 1u64 && span80.split_pos == 1u64 && span80.array_len == 80u64);
+    require_true(!|mi|::selected_alternative_span_with_limit(@formal_places[..], p_row, @arg_path[..], true, 80u64, 79u64).found);
+
+    // Undersized out_indices (79 < 80) fails closed.
+    mutable emitted_small: [u64; 79] = zero_value::<[u64; 79]>();
+    let fail_exp: |mi|::ExpandAlternativesResult = |mi|::expand_selected_alternatives_into(span80, @mutable arg_path[..], @mutable emitted_small[..]);
+    require_true(!fail_exp.ok && fail_exp.count == 0u64);
+
+    // Exact-sized out_indices (80) succeeds and records 0..79.
+    mutable emitted80: [u64; 80] = zero_value::<[u64; 80]>();
+    let ok_exp: |mi|::ExpandAlternativesResult = |mi|::expand_selected_alternatives_into(span80, @mutable arg_path[..], @mutable emitted80[..]);
+    require_true(ok_exp.ok && ok_exp.count == 80u64 && emitted80[0u64] == 0u64 && emitted80[79u64] == 79u64);
+
+    // 2. Build an 80-hop transitive domain chain over arbitrary u64 IDs 1000..1080
+    //    (far beyond the old 64-bit bitmask ceiling) plus a cycle back-edge 1080 -> 1000.
+    mutable edges: [|mi|::DomainEdge; 81] = zero_value::<[|mi|::DomainEdge; 81]>();
+    fill_chain(@mutable edges[..], 0u64);
+    edges[80u64] = |mi|::DomainEdge {
+        domain_kind: |mi|::DOM_SCALAR,
+        from_id: 1080u64,
+        req_id: 1000u64
+    };
+
+    mutable visited96: [u64; 96] = zero_value::<[u64; 96]>();
+    let sup_hit: |mi|::DomainSupplyResult = |mi|::domain_supplies_into(@edges[..], |mi|::DOM_SCALAR, 1000u64, 1080u64, @mutable visited96[..]);
+    require_true(sup_hit.ok && sup_hit.supplies);
+
+    // Unreachable target with cyclic graph terminates cleanly and reuses dirty visited96.
+    let sup_miss: |mi|::DomainSupplyResult = |mi|::domain_supplies_into(@edges[..], |mi|::DOM_SCALAR, 1000u64, 9999u64, @mutable visited96[..]);
+    require_true(sup_miss.ok && !sup_miss.supplies);
+
+    // Wrong domain kind does not match.
+    let sup_kind: |mi|::DomainSupplyResult = |mi|::domain_supplies_into(@edges[..], |mi|::DOM_STRUCTURAL, 1000u64, 1080u64, @mutable visited96[..]);
+    require_true(sup_kind.ok && !sup_kind.supplies);
+
+    // Undersized visited scratch (40 < 80) fails closed.
+    mutable visited40: [u64; 40] = zero_value::<[u64; 40]>();
+    let sup_oom: |mi|::DomainSupplyResult = |mi|::domain_supplies_into(@edges[..], |mi|::DOM_SCALAR, 1000u64, 1080u64, @mutable visited40[..]);
+    require_true(!sup_oom.ok && !sup_oom.supplies);
+
+    // 3. check_input_entailment_into over 80-hop chain 1000..1080 via provided and declared_scalars.
+    let req_vals: [u64; 2] = [1u64, 2u64];
+    let req_places: [u64; 2] = [10u64, 20u64];
+    let sel_vals: [u64; 2] = [7u64, 8u64];
+    let sel_places: [u64; 2] = [70u64, 80u64];
+    let provided: [|mi|::ProvidedFact; 1] = [|mi|::ProvidedFact { param_kind: |mi|::PARAM_SCALAR, actual_id: 2u64, domain_kind: |mi|::DOM_SCALAR, domain_id: 1000u64 }];
+    let declared_scalars: [|mi|::DeclaredScalarDomain; 1] = [|mi|::DeclaredScalarDomain { place_id: 10u64, domain_id: 1000u64 }];
+    let sel_rows: [|mi|::MembershipRow; 2] = [
+        |mi|::MembershipRow {
+            is_scalar_value: true,
+            formal_id: 8u64,
+            domain_kind: |mi|::DOM_SCALAR,
+            domain_id: 1080u64,
+            has_case_projection: false
+        },
+        |mi|::MembershipRow {
+            is_scalar_value: false,
+            formal_id: 70u64,
+            domain_kind: |mi|::DOM_SCALAR,
+            domain_id: 1080u64,
+            has_case_projection: false
+        }
+    ];
+    let ent_ok: |mi|::InputEntailmentResult = |mi|::check_input_entailment_into(
+        @req_vals[..],
+        @req_places[..],
+        @sel_vals[..],
+        @sel_places[..],
+        @sel_rows[..],
+        @provided[..],
+        @edges[..],
+        @declared_scalars[..],
+        @mutable visited96[..]
+    );
+    require_true(ent_ok.ok && ent_ok.entails);
+
+    // Undersized visited40 fails closed on entailment too.
+    let ent_oom: |mi|::InputEntailmentResult = |mi|::check_input_entailment_into(
+        @req_vals[..],
+        @req_places[..],
+        @sel_vals[..],
+        @sel_places[..],
+        @sel_rows[..],
+        @provided[..],
+        @edges[..],
+        @declared_scalars[..],
+        @mutable visited40[..]
+    );
+    require_true(!ent_oom.ok && !ent_oom.entails);
+
+    // Legacy check_input_entailment also handles domain IDs >= 64 up to 64 hops (1000 -> 1010).
+    let sel_short_hi: [|mi|::MembershipRow; 1] = [|mi|::MembershipRow { is_scalar_value: true, formal_id: 8u64, domain_kind: |mi|::DOM_SCALAR, domain_id: 1010u64, has_case_projection: false }];
+    require_true(|mi|::check_input_entailment(
+        @req_vals[..],
+        @req_places[..],
+        @sel_vals[..],
+        @sel_places[..],
+        @sel_short_hi[..],
+        @provided[..],
+        @edges[..],
+        @declared_scalars[..]
+    ));
+
+    machine fill_chain(
+        edges: @mutable [|mi|::DomainEdge],
+        idx: u64
+    )
+        requires edges.length >= 80u64
+        requires idx <= 80u64
+        terminates by 80u64 - idx
+    {
+        transition idx < 80u64 {
+            false -> {},
+            true -> {
+                edges[idx] = |mi|::DomainEdge {
+                    domain_kind: |mi|::DOM_SCALAR,
+                    from_id: 1000u64 + idx,
+                    req_id: 1001u64 + idx
+                };
+                fill_chain(edges, idx + 1u64)
+            }
+        }
+    }
+}
