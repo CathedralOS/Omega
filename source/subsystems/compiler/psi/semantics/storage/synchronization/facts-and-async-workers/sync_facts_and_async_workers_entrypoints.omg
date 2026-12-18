@@ -41,3 +41,57 @@ public machine sync_facts_compute_block_reach_states_unbounded(
 ) -> bool {
     |async_mutations|::compute_block_reach_states_unbounded(blocks, entry_slot, caller_state, states_out, stack_buf)
 }
+
+public machine sync_facts_get_slice(
+    keys: @[u64],
+    vals: @[u64],
+    len: u64,
+    key: u64
+) -> |branch_facts|::FactLookup {
+    |branch_facts|::facts_get_slice(keys, vals, len, key)
+}
+
+public machine sync_facts_insert_into(
+    keys: @mutable [u64],
+    vals: @mutable [u64],
+    len: u64,
+    key: u64,
+    value: u64
+) -> |branch_facts|::FactSliceResult {
+    |branch_facts|::facts_insert_into(keys, vals, len, key, value)
+}
+
+public machine sync_facts_remove_into(
+    keys: @mutable [u64],
+    vals: @mutable [u64],
+    len: u64,
+    key: u64
+) -> |branch_facts|::FactSliceResult {
+    |branch_facts|::facts_remove_into(keys, vals, len, key)
+}
+
+public machine sync_facts_merge_intersect_into(
+    l_keys: @[u64],
+    l_vals: @[u64],
+    l_len: u64,
+    r_keys: @[u64],
+    r_vals: @[u64],
+    r_len: u64,
+    out_keys: @mutable [u64],
+    out_vals: @mutable [u64]
+) -> |branch_facts|::FactSliceResult {
+    |branch_facts|::facts_merge_intersect_into(l_keys, l_vals, l_len, r_keys, r_vals, r_len, out_keys, out_vals)
+}
+
+public machine sync_facts_merge_union_into(
+    l_keys: @[u64],
+    l_vals: @[u64],
+    l_len: u64,
+    r_keys: @[u64],
+    r_vals: @[u64],
+    r_len: u64,
+    out_keys: @mutable [u64],
+    out_vals: @mutable [u64]
+) -> |branch_facts|::FactSliceResult {
+    |branch_facts|::facts_merge_union_into(l_keys, l_vals, l_len, r_keys, r_vals, r_len, out_keys, out_vals)
+}
