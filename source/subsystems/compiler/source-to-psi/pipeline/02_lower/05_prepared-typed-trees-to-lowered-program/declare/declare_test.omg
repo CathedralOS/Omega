@@ -987,3 +987,194 @@ public machine test_targets_referenced_outside_into_unbounded()
         }
     }
 }
+
+public machine test_specializations_300_owners_and_commitment_fail_closed()
+    satisfies Stage05DeclareTests::run
+    crashes? Trap
+{
+    // 300-owner call chain (> legacy 256 cap): owner i calls owner i + 1; owner 299 seeds reach=5, ops=3.
+    mutable specs: [|spec|::StagedOwnerSpec; 300];
+    mutable forwarded: [|spec|::ForwardedCallSpec; 299];
+    mutable rev_offsets: [u32; 301];
+    mutable rev_callers: [u32; 299];
+    mutable rows: [|spec|::StagedDependencyRow; 300];
+    mutable in_wl: [bool; 300];
+    mutable wl: [u32; 300];
+    init_300_chain(@mutable specs[..], @mutable forwarded[..], @mutable rev_offsets[..], @mutable rev_callers[..], @mutable rows[..], 0u64);
+    rev_offsets[300u64] = 299u32;
+
+    let rc_ok: u64 = |decl_ep|::declare_propagate_closed_specializations_worklist(
+        300u64,
+        false,
+        @specs[..],
+        @forwarded[..],
+        @rev_offsets[..],
+        @rev_callers[..],
+        @mutable rows[..],
+        @mutable in_wl[..],
+        @mutable wl[..]
+    );
+    require_true(rc_ok == 0u64);
+    require_true(rows[0u64].reach_concrete_mask == 5u64 && rows[0u64].ops_concrete_mask == 3u8);
+    require_true(rows[150u64].reach_concrete_mask == 5u64 && rows[299u64].ops_concrete_mask == 3u8);
+
+    // Negative twin on 300-owner chain: malformed reverse_offsets fails closed (non-zero).
+    rows[299u64] = |spec|::StagedDependencyRow { .. };
+    rev_offsets[300u64] = 500u32;
+    let rc_bad: u64 = |decl_ep|::declare_propagate_closed_specializations_worklist(
+        300u64,
+        false,
+        @specs[..],
+        @forwarded[..],
+        @rev_offsets[..],
+        @rev_callers[..],
+        @mutable rows[..],
+        @mutable in_wl[..],
+        @mutable wl[..]
+    );
+    require_true(rc_bad != 0u64);
+
+    // TemplateCommitmentTable fail-closed spill + full-table checks.
+    mutable table: |spec|::TemplateCommitmentTable = |decl_ep|::declare_new_template_commitment_table();
+    mutable entries: [|spec|::TemplateCommitmentEntry; 20];
+    mutable small_slots: [u64; 16];
+    mutable good_slots: [u64; 32];
+    insert_inline_16(@mutable table, @mutable entries[..], @mutable small_slots[..], 0u64);
+    require_true(table.entry_count == 16u64 && !table.using_open_slots);
+
+    // 17th entry spilling into undersized 16-slot open table must fail closed without mutating table.
+    let key17: |spec|::TemplateCommitmentKey = |spec|::TemplateCommitmentKey { arena_index: 16u32, generation: 1u32 };
+    let entry17: |spec|::TemplateCommitmentEntry = |spec|::TemplateCommitmentEntry {
+        template_key: key17,
+        status: |spec|::TEMPLATE_COMMITMENT_STATUS_DIGEST,
+        digest_tag: 1016u64
+    };
+    require_true(!|decl_ep|::declare_template_commitment_insert(@mutable table, @mutable entries[..], @mutable small_slots[..], entry17));
+    require_true(table.entry_count == 16u64 && !table.using_open_slots);
+
+    // Same 17th entry succeeds with 32-slot open table and spills cleanly.
+    require_true(|decl_ep|::declare_template_commitment_insert(@mutable table, @mutable entries[..], @mutable good_slots[..], entry17));
+    require_true(table.entry_count == 17u64 && table.using_open_slots);
+
+    // Fill remaining 3 entries (indices 17, 18, 19) to reach entries.length == 20.
+    let e18: |spec|::TemplateCommitmentEntry = |spec|::TemplateCommitmentEntry {
+        template_key: |spec|::TemplateCommitmentKey { arena_index: 17u32, generation: 1u32 },
+        status: |spec|::TEMPLATE_COMMITMENT_STATUS_DIGEST,
+        digest_tag: 1017u64
+    };
+    let e19: |spec|::TemplateCommitmentEntry = |spec|::TemplateCommitmentEntry {
+        template_key: |spec|::TemplateCommitmentKey { arena_index: 18u32, generation: 1u32 },
+        status: |spec|::TEMPLATE_COMMITMENT_STATUS_DIGEST,
+        digest_tag: 1018u64
+    };
+    let e20: |spec|::TemplateCommitmentEntry = |spec|::TemplateCommitmentEntry {
+        template_key: |spec|::TemplateCommitmentKey { arena_index: 19u32, generation: 1u32 },
+        status: |spec|::TEMPLATE_COMMITMENT_STATUS_DIGEST,
+        digest_tag: 1019u64
+    };
+    require_true(|decl_ep|::declare_template_commitment_insert(@mutable table, @mutable entries[..], @mutable good_slots[..], e18));
+    require_true(|decl_ep|::declare_template_commitment_insert(@mutable table, @mutable entries[..], @mutable good_slots[..], e19));
+    require_true(|decl_ep|::declare_template_commitment_insert(@mutable table, @mutable entries[..], @mutable good_slots[..], e20));
+    require_true(table.entry_count == 20u64);
+
+    // 21st distinct key into full entries buffer must fail closed (`false`).
+    let e21: |spec|::TemplateCommitmentEntry = |spec|::TemplateCommitmentEntry {
+        template_key: |spec|::TemplateCommitmentKey { arena_index: 20u32, generation: 1u32 },
+        status: |spec|::TEMPLATE_COMMITMENT_STATUS_DIGEST,
+        digest_tag: 1020u64
+    };
+    require_true(!|decl_ep|::declare_template_commitment_insert(@mutable table, @mutable entries[..], @mutable good_slots[..], e21));
+    require_true(table.entry_count == 20u64);
+    let missing21: |spec|::TemplateCommitmentLookup = |decl_ep|::declare_template_commitment_lookup(table, @entries[..], @good_slots[..], e21.template_key);
+    require_true(!missing21.found);
+
+    // Overwriting an existing key in a full table still succeeds and updates its digest_tag.
+    let overwrite17: |spec|::TemplateCommitmentEntry = |spec|::TemplateCommitmentEntry {
+        template_key: key17,
+        status: |spec|::TEMPLATE_COMMITMENT_STATUS_DIGEST,
+        digest_tag: 7777u64
+    };
+    require_true(|decl_ep|::declare_template_commitment_insert(@mutable table, @mutable entries[..], @mutable good_slots[..], overwrite17));
+    let found17: |spec|::TemplateCommitmentLookup = |decl_ep|::declare_template_commitment_lookup(table, @entries[..], @good_slots[..], key17);
+    require_true(found17.found && found17.digest_tag == 7777u64);
+
+    machine init_300_chain(
+        specs_out: @mutable [|spec|::StagedOwnerSpec],
+        fwd_out: @mutable [|spec|::ForwardedCallSpec],
+        rev_off_out: @mutable [u32],
+        rev_cal_out: @mutable [u32],
+        rows_out: @mutable [|spec|::StagedDependencyRow],
+        idx: u64
+    )
+        requires specs_out.length == 300u64
+        requires fwd_out.length == 299u64
+        requires rev_off_out.length == 301u64
+        requires rev_cal_out.length == 299u64
+        requires rows_out.length == 300u64
+        requires idx <= 300u64
+        terminates by 300u64 - idx
+    {
+        transition idx == 300u64 {
+            true -> {},
+            false -> {
+                rows_out[idx] = |spec|::StagedDependencyRow { .. };
+                match idx == 0u64 {
+                    true -> {
+                        rev_off_out[0u64] = 0u32;
+                    },
+                    false -> {
+                        rev_off_out[idx] = (idx - 1u64) as u32;
+                        rev_cal_out[idx - 1u64] = (idx - 1u64) as u32;
+                    }
+                };
+                match idx < 299u64 {
+                    true -> {
+                        specs_out[idx] = |spec|::StagedOwnerSpec {
+                            authored_terminates: true,
+                            forwarded_start: idx as u32,
+                            forwarded_end: (idx + 1u64) as u32,
+                            ..
+                        };
+                        fwd_out[idx] = |spec|::ForwardedCallSpec { callee_index: (idx + 1u64) as u32, .. };
+                    },
+                    false -> {
+                        specs_out[idx] = |spec|::StagedOwnerSpec {
+                            authored_terminates: true,
+                            fixed_reach_mask: 5u64,
+                            fixed_ops_mask: 3u8,
+                            forwarded_start: 299u32,
+                            forwarded_end: 299u32,
+                            ..
+                        };
+                    }
+                };
+                init_300_chain(specs_out, fwd_out, rev_off_out, rev_cal_out, rows_out, idx + 1u64)
+            }
+        }
+    }
+
+    machine insert_inline_16(
+        tbl: @mutable |spec|::TemplateCommitmentTable,
+        ents: @mutable [|spec|::TemplateCommitmentEntry],
+        sl: @mutable [u64],
+        idx: u64
+    )
+        requires sl.length > 0u64
+        requires idx <= 16u64
+        crashes? Trap
+        terminates by 16u64 - idx
+    {
+        transition idx == 16u64 {
+            true -> {},
+            false -> {
+                let entry: |spec|::TemplateCommitmentEntry = |spec|::TemplateCommitmentEntry {
+                    template_key: |spec|::TemplateCommitmentKey { arena_index: idx as u32, generation: 1u32 },
+                    status: |spec|::TEMPLATE_COMMITMENT_STATUS_DIGEST,
+                    digest_tag: 1000u64 + idx
+                };
+                require_true(|decl_ep|::declare_template_commitment_insert(tbl, ents, sl, entry));
+                insert_inline_16(tbl, ents, sl, idx + 1u64)
+            }
+        }
+    }
+}

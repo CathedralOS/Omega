@@ -142,3 +142,56 @@ public machine declare_new_template_commitment_table(
 ) -> |spec|::TemplateCommitmentTable {
     |spec|::new_template_commitment_table()
 }
+
+public machine declare_propagate_closed_specializations_worklist(
+    owner_count: u64,
+    apply_conservative: bool,
+    specs: @[|spec|::StagedOwnerSpec],
+    forwarded_calls: @[|spec|::ForwardedCallSpec],
+    reverse_offsets: @[u32],
+    reverse_callers: @[u32],
+    rows: @mutable [|spec|::StagedDependencyRow],
+    in_worklist: @mutable [bool],
+    worklist: @mutable [u32]
+) -> u64
+    requires owner_count <= |spec|::MAX_SPECIALIZATION_OWNERS
+    requires owner_count <= specs.length
+    requires owner_count + 1u64 <= reverse_offsets.length
+    requires owner_count <= rows.length
+    requires owner_count <= in_worklist.length
+    requires owner_count <= worklist.length
+{
+    |spec|::propagate_closed_specializations_worklist(
+        owner_count,
+        apply_conservative,
+        specs,
+        forwarded_calls,
+        reverse_offsets,
+        reverse_callers,
+        rows,
+        in_worklist,
+        worklist
+    )
+}
+
+public machine declare_template_commitment_insert(
+    table: @mutable |spec|::TemplateCommitmentTable,
+    entries: @mutable [|spec|::TemplateCommitmentEntry],
+    slots: @mutable [u64],
+    incoming: |spec|::TemplateCommitmentEntry
+) -> bool
+    requires slots.length > 0u64
+{
+    |spec|::template_commitment_insert(table, entries, slots, incoming)
+}
+
+public machine declare_template_commitment_lookup(
+    table: |spec|::TemplateCommitmentTable,
+    entries: @[|spec|::TemplateCommitmentEntry],
+    slots: @[u64],
+    template_key: |spec|::TemplateCommitmentKey
+) -> |spec|::TemplateCommitmentLookup
+    requires slots.length > 0u64
+{
+    |spec|::template_commitment_lookup(table, entries, slots, template_key)
+}
