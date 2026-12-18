@@ -621,66 +621,113 @@ machine sort_and_dedup_u32_slice(
     values: @mutable [u32],
     item_count: u64
 ) -> u64 {
-    match values.length > 1u64 {
+    let count: u64 = match item_count <= values.length {
+        true -> item_count,
+        false -> values.length
+    };
+    match count > 1u64 && !is_sorted(values, count, 1u64) {
         true -> {
-            sort_outer(values, item_count, 1u64);
+            heapify(values, count / 2u64, count);
+            extract(values, count);
         },
         false -> {}
     };
-    dedup_loop(values, item_count, 0u64, 0u64)
+    dedup_loop(values, count, 0u64, 0u64)
 
-    machine shift_down(
-        slots: @mutable [u32],
-        insert_slot: u64,
-        candidate_value: u32
-    )
-        terminates by insert_slot
+    machine is_sorted(
+        slots: @[u32],
+        limit: u64,
+        idx: u64
+    ) -> bool
+        requires limit <= slots.length && idx <= limit
+        terminates by limit - idx
     {
-        transition insert_slot == 0u64 {
+        transition idx >= limit {
+            true -> true,
+            false ->
+                match idx > 0u64 && slots[idx] < slots[idx - 1u64] {
+                    true -> false,
+                    false -> is_sorted(slots, limit, idx + 1u64)
+                }
+        }
+    }
+
+    machine sift_down(
+        slots: @mutable [u32],
+        root: u64,
+        heap_len: u64,
+        steps_remaining: u64
+    )
+        requires heap_len <= slots.length && root < heap_len
+        terminates by steps_remaining
+    {
+        transition steps_remaining > 0u64 && root < 4611686018427387903u64 {
             true -> {
-                transition 0u64 < slots.length {
+                let left: u64 = root * 2u64 + 1u64;
+                let right: u64 = left + 1u64;
+                let best_left: u64 = match left < heap_len {
+                    true -> match slots[root] < slots[left] {
+                        true -> left,
+                        false -> root
+                    },
+                    false -> root
+                };
+                let best: u64 = match right < heap_len {
+                    true -> match slots[best_left] < slots[right] {
+                        true -> right,
+                        false -> best_left
+                    },
+                    false -> best_left
+                };
+                match best != root {
                     true -> {
-                        slots[0u64] = candidate_value;
+                        let tmp: u32 = slots[root];
+                        slots[root] = slots[best];
+                        slots[best] = tmp;
+                        sift_down(slots, best, heap_len, steps_remaining - 1u64)
                     },
                     false -> {}
                 }
             },
-            false -> {
-                let previous_slot: u64 = insert_slot - 1u64;
-                transition previous_slot < slots.length && insert_slot < slots.length {
-                    false -> {},
-                    true -> {
-                        let previous_value: u32 = slots[previous_slot];
-                        transition previous_value > candidate_value {
-                            true -> {
-                                slots[insert_slot] = previous_value;
-                                shift_down(slots, previous_slot, candidate_value)
-                            },
-                            false -> {
-                                slots[insert_slot] = candidate_value;
-                            }
-                        }
-                    }
-                }
-            }
+            false -> {}
         }
     }
 
-    machine sort_outer(
+    machine heapify(
         slots: @mutable [u32],
-        limit: u64,
-        sort_index: u64
+        idx: u64,
+        limit: u64
     )
-        requires sort_index <= slots.length
-        terminates by slots.length - sort_index
+        requires limit <= slots.length && idx <= limit
+        terminates by idx
     {
-        transition sort_index >= limit || sort_index >= slots.length {
-            true -> {},
-            false -> {
-                let candidate_value: u32 = slots[sort_index];
-                shift_down(slots, sort_index, candidate_value);
-                sort_outer(slots, limit, sort_index + 1u64)
-            }
+        transition idx > 0u64 {
+            true -> {
+                let parent: u64 = idx - 1u64;
+                sift_down(slots, parent, limit, 64u64);
+                heapify(slots, parent, limit)
+            },
+            false -> {}
+        }
+    }
+
+    machine extract(
+        slots: @mutable [u32],
+        end: u64
+    )
+        requires end <= slots.length
+        terminates by end
+    {
+        transition end > 1u64 {
+            true -> {
+                let last: u64 = end - 1u64;
+                let tmp: u32 = slots[0u64];
+                slots[0u64] = slots[last];
+                slots[last] = tmp;
+                sift_down(slots, 0u64, last, 64u64);
+                extract(slots, last)
+            },
+            false -> {}
         }
     }
 

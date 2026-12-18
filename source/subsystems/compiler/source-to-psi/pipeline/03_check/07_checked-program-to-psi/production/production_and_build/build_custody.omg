@@ -350,63 +350,112 @@ machine sort_companion_sites(
     sites: @mutable [BuildCompanionSite],
     site_count: u64
 ) {
-    transition sites.length <= 1u64 {
-        true -> {},
-        false -> sort_outer(sites, site_count, 1u64)
+    let count: u64 = match site_count <= sites.length {
+        true -> site_count,
+        false -> sites.length
+    };
+    match count > 1u64 && !is_sorted(sites, count, 1u64) {
+        true -> {
+            heapify(sites, count / 2u64, count);
+            extract(sites, count);
+        },
+        false -> {}
     }
 
-    machine shift_down(
-        buffer: @mutable [BuildCompanionSite],
-        insert_slot: u64,
-        candidate: BuildCompanionSite
-    )
-        terminates by insert_slot
+    machine is_sorted(
+        buffer: @[BuildCompanionSite],
+        limit: u64,
+        idx: u64
+    ) -> bool
+        requires limit <= buffer.length && idx <= limit
+        terminates by limit - idx
     {
-        transition insert_slot == 0u64 {
+        transition idx >= limit {
+            true -> true,
+            false ->
+                match idx > 0u64 && companion_site_is_less(buffer[idx], buffer[idx - 1u64]) {
+                    true -> false,
+                    false -> is_sorted(buffer, limit, idx + 1u64)
+                }
+        }
+    }
+
+    machine sift_down(
+        buffer: @mutable [BuildCompanionSite],
+        root: u64,
+        heap_len: u64,
+        steps_remaining: u64
+    )
+        requires heap_len <= buffer.length && root < heap_len
+        terminates by steps_remaining
+    {
+        transition steps_remaining > 0u64 && root < 4611686018427387903u64 {
             true -> {
-                transition 0u64 < buffer.length {
+                let left: u64 = root * 2u64 + 1u64;
+                let right: u64 = left + 1u64;
+                let best_left: u64 = match left < heap_len {
+                    true -> match companion_site_is_less(buffer[root], buffer[left]) {
+                        true -> left,
+                        false -> root
+                    },
+                    false -> root
+                };
+                let best: u64 = match right < heap_len {
+                    true -> match companion_site_is_less(buffer[best_left], buffer[right]) {
+                        true -> right,
+                        false -> best_left
+                    },
+                    false -> best_left
+                };
+                match best != root {
                     true -> {
-                        buffer[0u64] = candidate;
+                        let tmp: BuildCompanionSite = buffer[root];
+                        buffer[root] = buffer[best];
+                        buffer[best] = tmp;
+                        sift_down(buffer, best, heap_len, steps_remaining - 1u64)
                     },
                     false -> {}
                 }
             },
-            false -> {
-                let previous_slot: u64 = insert_slot - 1u64;
-                transition previous_slot < buffer.length && insert_slot < buffer.length {
-                    false -> {},
-                    true -> {
-                        let previous: BuildCompanionSite = buffer[previous_slot];
-                        transition companion_site_is_less(candidate, previous) {
-                            true -> {
-                                buffer[insert_slot] = previous;
-                                shift_down(buffer, previous_slot, candidate)
-                            },
-                            false -> {
-                                buffer[insert_slot] = candidate;
-                            }
-                        }
-                    }
-                }
-            }
+            false -> {}
         }
     }
 
-    machine sort_outer(
+    machine heapify(
         buffer: @mutable [BuildCompanionSite],
-        limit: u64,
-        sort_index: u64
+        idx: u64,
+        limit: u64
     )
-        requires sort_index <= buffer.length
-        terminates by buffer.length - sort_index
+        requires limit <= buffer.length && idx <= limit
+        terminates by idx
     {
-        transition sort_index >= limit || sort_index >= buffer.length {
-            true -> {},
-            false -> {
-                let candidate: BuildCompanionSite = buffer[sort_index];
-                shift_down(buffer, sort_index, candidate);
-                sort_outer(buffer, limit, sort_index + 1u64)
-            }
+        transition idx > 0u64 {
+            true -> {
+                let parent: u64 = idx - 1u64;
+                sift_down(buffer, parent, limit, 64u64);
+                heapify(buffer, parent, limit)
+            },
+            false -> {}
+        }
+    }
+
+    machine extract(
+        buffer: @mutable [BuildCompanionSite],
+        end: u64
+    )
+        requires end <= buffer.length
+        terminates by end
+    {
+        transition end > 1u64 {
+            true -> {
+                let last: u64 = end - 1u64;
+                let tmp: BuildCompanionSite = buffer[0u64];
+                buffer[0u64] = buffer[last];
+                buffer[last] = tmp;
+                sift_down(buffer, 0u64, last, 64u64);
+                extract(buffer, last)
+            },
+            false -> {}
         }
     }
 }
