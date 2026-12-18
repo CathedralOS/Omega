@@ -350,13 +350,14 @@ machine match_segments_forward(
     pool: @|resolved_table|::NamePool,
     segments: @[u32],
     remaining: u64,
-    rest: @[u8]
+    requested: @[u8],
+    offset: u64
 ) -> bool
-    requires remaining <= segments.length
+    requires remaining <= segments.length, offset <= requested.length
     terminates by remaining
 {
     transition remaining == 0u64 {
-        true -> rest.length == 0u64,
+        true -> offset == requested.length,
         false -> {
             let name_id: u32 = segments[remaining - 1u64];
             transition name_id == 0u32 {
@@ -367,15 +368,21 @@ machine match_segments_forward(
                         true -> false,
                         false -> {
                             let segment_length: u64 = pool.lengths[name_slot] as u64;
-                            transition segment_length <= rest.length && |resolved_table|::name_equals(pool, name_id, @rest[0u64..segment_length]) {
+                            let remaining_bytes: u64 = requested.length - offset;
+                            transition segment_length <= remaining_bytes && |resolved_table|::name_equals(
+                                    pool,
+                                    name_id,
+                                    @requested[offset..(offset + segment_length)]
+                                ) {
                                 false -> false,
                                 true -> {
-                                    let tail: @[u8] = @rest[segment_length..];
+                                    let after_segment: u64 = offset + segment_length;
+                                    let tail_length: u64 = requested.length - after_segment;
                                     transition {
-                                        remaining == 1u64 -> tail.length == 0u64,
-                                        tail.length >= 2u64 -> {
-                                            transition tail[0u64] == 58u8 && tail[1u64] == 58u8 {
-                                                true -> match_segments_forward(pool, segments, remaining - 1u64, @tail[2u64..]),
+                                        remaining == 1u64 -> tail_length == 0u64,
+                                        tail_length >= 2u64 -> {
+                                            transition requested[after_segment] == 58u8 && requested[after_segment + 1u64] == 58u8 {
+                                                true -> match_segments_forward(pool, segments, remaining - 1u64, requested, after_segment + 2u64),
                                                 false -> false
                                             }
                                         },
@@ -399,7 +406,7 @@ machine display_path_matches(
     mutable segments: [u32; 16];
     let count: u64 = collect_display_segments(resolved, symbol, |resolved_table|::MAX_WALK_DEPTH, @mutable segments[..], 0u64);
     transition count > 0u64 && count <= segments.length {
-        true -> match_segments_forward(@resolved.names, @segments[..], count, requested),
+        true -> match_segments_forward(@resolved.names, @segments[..], count, requested, 0u64),
         false -> false
     }
 }
@@ -1211,7 +1218,7 @@ machine compile_and_analyze_path(
                                             let prefix: @[u8] = @resolved_path[..name_start];
                                             let root: @[u8] = @resolved_path[..root_end];
                                             let source: @[u8] = @storage[..length];
-                                            transition !|project|::parse_source(
+                                            match !|project|::parse_source(
                                                     command,
                                                     display_path,
                                                     source,
@@ -1228,13 +1235,13 @@ machine compile_and_analyze_path(
                                                         |targets|::profile_target_name(target),
                                                         plan_request
                                                     );
-                                                    transition {
+                                                    match {
                                                         plan.status != |planner|::PLAN_OK -> {
                                                             |diagnostics|::report_error(|planner|::plan_status_message(plan.status), request.verbose);
                                                             fail_analysis()
                                                         },
                                                         plan.stage_selection.has_build_root -> {
-                                                            transition blocks? |project|::retain_build(
+                                                            match blocks? |project|::retain_build(
                                                                     command,
                                                                     display_path,
                                                                     source,
@@ -1280,7 +1287,7 @@ machine compile_and_analyze_path(
                                                                         @mutable ws.child,
                                                                         @mutable ws.bound
                                                                     );
-                                                                    transition ready {
+                                                                    match ready {
                                                                         false -> fail_analysis(),
                                                                         true ->
                                                                             analyze_checked_workspace(
@@ -1305,7 +1312,7 @@ machine compile_and_analyze_path(
                                                                 @mutable ws.build_inputs,
                                                                 @mutable ws.frontend_workspace
                                                             );
-                                                            transition !|project|::accepted(check) {
+                                                            match !|project|::accepted(check) {
                                                                 true -> {
                                                                     report_check_refusal(check, display_path, @ws.frontend_workspace, request.verbose);
                                                                     fail_analysis()

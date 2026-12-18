@@ -876,7 +876,7 @@ machine execute_rewrite_in_workspace(
                                                                             let prefix: @[u8] = @resolved_path[..name_start];
                                                                             let root: @[u8] = @resolved_path[..root_end];
                                                                             let source: @[u8] = @storage[..byte_len];
-                                                                            transition !|project|::parse_source(
+                                                                            match !|project|::parse_source(
                                                                                     command,
                                                                                     display_path,
                                                                                     source,
@@ -893,7 +893,7 @@ machine execute_rewrite_in_workspace(
                                                                                         |targets|::profile_target_name(target),
                                                                                         plan_request
                                                                                     );
-                                                                                    transition {
+                                                                                    match {
                                                                                         plan.status != |planner|::PLAN_OK -> {
                                                                                             |diagnostics|::report_error(
                                                                                                 |planner|::plan_status_message(plan.status),
@@ -902,7 +902,7 @@ machine execute_rewrite_in_workspace(
                                                                                             |cmd_policies|::rewrite_compiler_failure_exit(1i32)
                                                                                         },
                                                                                         plan.stage_selection.has_build_root -> {
-                                                                                            transition blocks? |project|::retain_build(
+                                                                                            match blocks? |project|::retain_build(
                                                                                                     command,
                                                                                                     display_path,
                                                                                                     source,
@@ -948,7 +948,7 @@ machine execute_rewrite_in_workspace(
                                                                                                         @mutable ws.child,
                                                                                                         @mutable ws.bound
                                                                                                     );
-                                                                                                    transition ready {
+                                                                                                    match ready {
                                                                                                         false ->
                                                                                                             |cmd_policies|::rewrite_compiler_failure_exit(1i32),
                                                                                                         true ->
@@ -976,7 +976,7 @@ machine execute_rewrite_in_workspace(
                                                                                                 @mutable ws.build_inputs,
                                                                                                 @mutable ws.frontend_workspace
                                                                                             );
-                                                                                            transition !|project|::accepted(check) {
+                                                                                            match !|project|::accepted(check) {
                                                                                                 true -> {
                                                                                                     report_check_refusal(
                                                                                                         check,

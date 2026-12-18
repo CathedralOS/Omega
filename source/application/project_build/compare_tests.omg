@@ -220,7 +220,7 @@ machine emit_and_execute_native(
                     let result: NativeRunResult = match emitted {
                         |executable|::Outcome::Ready { length, wit_length as _ } -> {
                             let bytes: @[u8] = |run|::Run::as_slice::<u8 in |input|::Placement, u8>(@buffer.storage);
-                            transition length > 0 && length <= bytes.length {
+                            match length > 0 && length <= bytes.length {
                                 false -> NativeRunResult::EmissionFailed,
                                 true -> blocks? stage_and_run_native(directory, target, @bytes[..length], native_stdout, native_stderr)
                             }
@@ -252,13 +252,13 @@ machine stage_and_run_native(
         false -> NativeRunResult::StageFailed,
         true -> {
             let executable_path: @[u8] = @staged_storage[..staged.len];
-            let working_directory: @[u8] = match directory.destination {
+            let dir_len: u64 = match directory.destination {
                 |output|::Destination::Native { file as _, directory_end, marker_end as _ } ->
                     match directory_end <= directory.storage.length {
-                        true -> @directory.storage[..directory_end],
-                        false -> ""
+                        true -> directory_end,
+                        false -> 0u64
                     },
-                _ -> ""
+                _ -> 0u64
             };
             let empty_args: [@[u8]; 0] = [];
             let empty_env: [@[u8]; 0] = [];
@@ -270,7 +270,7 @@ machine stage_and_run_native(
             let outcome: NativeRunResult = match blocks? |cp|::ConsoleProcessService::spawn(
                     executable_path,
                     @empty_args[..],
-                    working_directory,
+                    @directory.storage[..dir_len],
                     @empty_env[..],
                     stdio
                 ) {
@@ -288,7 +288,7 @@ machine stage_and_run_native(
                     _ = |cp|::ConsoleProcessService::close_reader(move child_stdout);
                     _ = |cp|::ConsoleProcessService::close_reader(move child_stderr);
                     let waited: |cp|::WaitOutcome = blocks? |cp|::ConsoleProcessService::wait(move child_proc);
-                    transition out_drain.overflow || err_drain.overflow || out_drain.io_error || err_drain.io_error {
+                    match out_drain.overflow || err_drain.overflow || out_drain.io_error || err_drain.io_error {
                         true -> NativeRunResult::Incomplete,
                         false ->
                             match waited {
