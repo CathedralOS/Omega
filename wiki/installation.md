@@ -4,7 +4,7 @@ Omega's compiler is experimental. A working installation is not a claim that
 every language feature or every program in the repository is implemented.
 
 Use the [GitHub releases page](https://github.com/CathedralOS/Omega/releases)
-for published prereleases. Windows x64, Apple Silicon macOS, and Linux x64/ARM64
+for published prereleases. Windows x64, Intel and Apple Silicon macOS, and Linux x64/ARM64
 bundles are available. These initial releases are unsigned and experimental.
 
 ## Homebrew
@@ -60,6 +60,7 @@ Choose your host, not the target you eventually want to compile for:
 | --- | --- | --- |
 | Windows x64 | `x86_64-pc-windows-msvc.zip` | `windows_x86_64` |
 | Apple Silicon macOS | `aarch64-apple-darwin.tar.gz` | `macos_arm64` |
+| Intel macOS | `x86_64-apple-darwin.tar.gz` | `macos_x86_64` |
 | Linux x64 | `x86_64-unknown-linux-gnu.tar.gz` | `linux_x86_64` |
 | Linux ARM64 | `aarch64-unknown-linux-gnu.tar.gz` | `linux_arm64` |
 
