@@ -110,14 +110,22 @@ machine collect(
     require_ok(|children|::retain(1, buffers.host.issued[1].marker, next, 0, second, @mutable buffers.work) in |children|::Result::Retained);
 }
 
+public machine collect_bundles(
+    buffers: @mutable Buffers
+)
+    crashes? Trap
+{
+    issue(@mutable buffers.host);
+    collect(buffers, "system");
+}
+
 public machine test_child_names_follow_the_issued_alias_and_the_returned_product(
     buffers: @mutable Buffers
 )
     satisfies StagedChildrenTests::run
     crashes? Trap
 {
-    issue(@mutable buffers.host);
-    collect(buffers, "system");
+    collect_bundles(buffers);
     match |children|::check(@buffers.host, @mutable buffers.work) {
         |children|::Result::Checked { count } -> require_ok(count == 2),
         _ -> {

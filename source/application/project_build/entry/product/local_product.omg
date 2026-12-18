@@ -11,6 +11,11 @@ use {syntax_trees_text}/expressions/values.omg;
 use {syntax_trees_text}/storage/relocation.omg as rel;
 use product/imported_member.omg as imported;
 use host/installed_requests.omg as installed;
+use host/dependency_requests.omg as requests;
+use host/staged_children.omg as children;
+use host/planned_children.omg as planned;
+use activation/returned_providers.omg as providers;
+use {compiler_foundation}/semantic-records/source/source_selections.omg as catalog;
 use {checked_program_to_psi}/production/build_requests.omg as sites;
 use activation/receiver_inputs.omg as receiver;
 use activation/returned_product.omg as product;
@@ -338,16 +343,21 @@ machine find(
 // reuses the Build publication workspace.
 public data SelectedRoots = |executed|::Executed;
 
-// This path checks a local Application with the ordinary proof policy.
-// Leave child acquisition, pending successors and non-default proof settings
-// to their own coordinators. Never publish a partial dependency closure.
+// Authenticate the returned Application before acquiring children. Running
+// a child advances the command's activation counter, but the original issuer
+// still owns the root paths, dependency markers and provider selections.
 public machine accepts(
     invocation: |receiver|::Invocation,
     session: @|installed|::Session,
     text: @[u8],
     companion: @|sites|::Companions,
+    target: u8,
+    policy: @mutable |providers|::Targeted,
     selected: @mutable SelectedRoots
 ) -> bool {
+    policy.target = |catalog|::TARGET_NONE;
+    policy.original = |tickets|::Receiver { .. };
+    |providers|::clear(@mutable policy.selections);
     selected.count = 0;
     selected.names.byte_len = 0;
     selected.names.count = 0;
@@ -366,12 +376,18 @@ public machine accepts(
                 invocation: session.last_activation,
                 fingerprint: companion.fingerprint
             };
-            ordinary && named && receiver_type != 0 && root_id != 0 && session.host.roots.returned && !session.host.roots.active && session.host.roots.original.root == root_id
-                && session.host.roots.original.record_type == receiver_type && session.last_activation != 0 && session.host.roots.owner.invocation == session.last_activation
-                && session.host.registrations.count == 0 && session.host.roots.service_count == 0 && session.host.roots.provider_count == 0 && session.host.roots.group_count == 0
-                && session.host.roots.deferred_count == 0 && session.host.roots.option_count == 0 && session.host.roots.enabled_unsafe_atoms.bits == 0
-                && session.host.roots.issued == session.host.roots.consumed && session.host.roots.consumed == session.host.roots.committed && session.host.roots.committed != 0
-                && session.host.roots.root_count == companion.roots.count && |executed|::retain(@session.host.roots, owner, @companion.roots.names, selected)
+            transition {
+                !ordinary || !named || receiver_type == 0 || root_id == 0 || session.last_activation == 0 -> false,
+                session.host.roots.original.root != root_id || session.host.roots.original.record_type != receiver_type -> false,
+                session.host.roots.root_count != companion.roots.count || session.host.roots.committed == 0 -> false,
+                session.host.roots.group_count != 0 || session.host.roots.native_count != 0 || session.host.roots.enabled_unsafe_atoms.bits != 0 -> false,
+                !|tickets|::returned_to(@session.host.roots, owner) -> false,
+                |installed|::pending(session) == 0 && (session.host.roots.service_count != 0 || session.host.roots.provider_count != 0 || session.host.roots.deferred_count != 0 || session.host.roots.option_count != 0 || session.host.roots.consumed != session.host.roots.committed) ->
+                    false,
+                |installed|::pending(session) != 0 && !|providers|::for_target(companion, @session.host, session.last_activation, session.host.roots.original, @session.providers, |catalog|::product_target_from_canonical_name(|targets|::profile_target_name(target)), policy) ->
+                    false,
+                _ -> |executed|::retain(@session.host.roots, owner, @companion.roots.names, selected)
+            }
         },
         _ -> false
     }
@@ -381,12 +397,15 @@ public machine accepts(
 // a different symbol table. Join the two by executed row, never by name
 // alone, and keep both large planning tables in the command workspace.
 public data Planning {
+    providers: |providers|::Targeted;
     manifest: |planner|::ParsedBuildManifest;
     validated: |planner|::ValidatedBuildPlan;
 }
 
 public data PlanResult [copy] {
     case Planned;
+    case NeedsPackages;
+    case InvalidDependencies(reason: |children|::Result);
     case InvalidCount;
     case Invalid(status: u8);
     case Refused;
@@ -401,8 +420,11 @@ public machine plan(
     text: @[u8],
     roots: @|executed|::Executed,
     expressions: @|values|::ExpressionTable,
+    host: @|requests|::Host,
+    candidates: @mutable |children|::Workspace,
     planning: @mutable Planning
 ) -> PlanResult {
+    planning.validated.status = |planner|::PLAN_ERR_INVALID_DEPENDENCY_SOURCE;
     |planner|::manifest_init(@mutable planning.manifest);
     planning.manifest.free_build_machine_count = entries.free_build_machine_count;
     planning.manifest.free_main_machine_count = entries.free_main_machine_count;
@@ -416,30 +438,50 @@ public machine plan(
         roots.count == 0 || roots.count > roots.rows.length || roots.count > planning.manifest.authored_bindings.length -> PlanResult::Refused,
         !bind(roots, expressions, @mutable planning.manifest, 0) -> PlanResult::Refused,
         _ -> {
-            |planner|::plan_build_manifest(@planning.manifest, logical_path, |targets|::profile_target_name(target), request, @mutable planning.validated);
-            let bit: u16 = |checked|::target_profile_bit(target);
-            let primary: |targets|::EntrySlotInfo = |targets|::profile_program_entry_slot(target);
+            let joined: |children|::Result = match host.registrations.count == 0 {
+                true -> |children|::Result::Checked { count: 0 },
+                false -> |planned|::apply(host, candidates, @mutable planning.manifest)
+            };
+            transition joined {
+                |children|::Result::Checked { count } -> validate_application(logical_path, request, target, roots, count, planning),
+                _ -> PlanResult::InvalidDependencies { reason: joined }
+            }
+        }
+    }
+}
+
+machine validate_application(
+    logical_path: @[u8],
+    request: |planner|::BuildPlanRequest,
+    target: u8,
+    roots: @|executed|::Executed,
+    count: u64,
+    planning: @mutable Planning
+) -> PlanResult {
+    |planner|::plan_build_manifest(@planning.manifest, logical_path, |targets|::profile_target_name(target), request, @mutable planning.validated);
+    let bit: u16 = |checked|::target_profile_bit(target);
+    let primary: |targets|::EntrySlotInfo = |targets|::profile_program_entry_slot(target);
+    transition {
+        planning.validated.status != |planner|::PLAN_OK -> PlanResult::Invalid { status: planning.validated.status },
+        planning.validated.product_kind != |planner|::PRODUCT_KIND_APPLICATION || planning.validated.dependency_count != count -> PlanResult::Refused,
+        planning.validated.selected_target_profile != target || planning.validated.default_main_slot.exists -> PlanResult::Refused,
+        planning.validated.evaluated_settings.proof_index_expansion_terms != |settings|::DEFAULT_PROOF_INDEX_EXPANSION_TERMS -> PlanResult::Refused,
+        planning.validated.target_check_plan.status != |checked|::CHECKED_OK || bit == 0 || planning.validated.target_check_plan.realization_targets_mask != bit ->
+            PlanResult::Refused,
+        planning.validated.binding_count != 1 -> PlanResult::InvalidCount,
+        !primary.exists || planning.manifest.authored_binding_count != roots.count -> PlanResult::Refused,
+        _ -> {
+            let index: u64 = planning.validated.binding_indices[0];
+            // Checking and publication both retain the selected
+            // contract. The caller separately checks launch support.
+            let alternate: |targets|::EntrySlotInfo = |targets|::profile_alternate_entry_slot(target);
             transition {
-                planning.validated.status != |planner|::PLAN_OK -> PlanResult::Invalid { status: planning.validated.status },
-                planning.validated.product_kind != |planner|::PRODUCT_KIND_APPLICATION -> PlanResult::Refused,
-                planning.validated.selected_target_profile != target || planning.validated.default_main_slot.exists -> PlanResult::Refused,
-                planning.validated.evaluated_settings.proof_index_expansion_terms != |settings|::DEFAULT_PROOF_INDEX_EXPANSION_TERMS -> PlanResult::Refused,
-                planning.validated.target_check_plan.status != |checked|::CHECKED_OK || bit == 0 || planning.validated.target_check_plan.realization_targets_mask != bit ->
+                index >= roots.count || index >= planning.manifest.authored_bindings.length -> PlanResult::Refused,
+                !|targets|::entry_slot_eq(planning.manifest.authored_bindings[index].slot, primary) && !(alternate.exists && |targets|::entry_slot_eq(planning.manifest.authored_bindings[index].slot, alternate)) ->
                     PlanResult::Refused,
-                planning.validated.binding_count != 1 -> PlanResult::InvalidCount,
-                !primary.exists || planning.manifest.authored_binding_count != roots.count -> PlanResult::Refused,
-                _ -> {
-                    let index: u64 = planning.validated.binding_indices[0];
-                    // Checking and publication both retain the selected
-                    // contract. The caller separately checks launch support.
-                    let alternate: |targets|::EntrySlotInfo = |targets|::profile_alternate_entry_slot(target);
-                    transition {
-                        index >= roots.count || index >= planning.manifest.authored_bindings.length -> PlanResult::Refused,
-                        |targets|::entry_slot_eq(planning.manifest.authored_bindings[index].slot, primary) -> PlanResult::Planned,
-                        alternate.exists && |targets|::entry_slot_eq(planning.manifest.authored_bindings[index].slot, alternate) -> PlanResult::Planned,
-                        _ -> PlanResult::Refused
-                    }
-                }
+                // A normalized dependency is not yet a checked package.
+                count != 0 -> PlanResult::NeedsPackages,
+                _ -> PlanResult::Planned
             }
         }
     }

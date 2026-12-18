@@ -15,6 +15,10 @@ use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {backend_target}/target_profile.omg as targets;
 
 use activation/receiver_inputs_test.omg as buffers;
+use activation/returned_providers.omg as providers;
+use {compiler_foundation}/semantic-records/source/source_selections.omg as catalog;
+use {build_host_requests}/registrations.omg;
+use host/staged_children_test.omg as staged;
 use host/binding_requests_test.omg as binding;
 use host/dependency_requests.omg as adapter;
 use {omega_interpreter}/engine.omg;
@@ -36,6 +40,7 @@ public machine test_executed_paths_survive_publication_reuse_only_for_the_return
     crashes? Trap
 {
     mutable selected: |local|::SelectedRoots;
+    mutable policy: |providers|::Targeted;
     |binding|::pair(@mutable storage.companion.roots);
     |binding|::stage(@mutable storage.session.host, @mutable storage.vm);
     storage.session.last_activation = storage.session.host.registrations.owner.activation_id;
@@ -46,21 +51,32 @@ public machine test_executed_paths_survive_publication_reuse_only_for_the_return
         destination: |product|::Destination::Named { variant: |role|::PRODUCT_VARIANT_APPLICATION, length: 4 },
         tests_disabled: true
     };
-    |fixture|::check(!|local|::accepts(result, @storage.session, "demo", @storage.companion, @mutable selected));
+    |fixture|::check(!|local|::accepts(result, @storage.session, "demo", @storage.companion, |targets|::PROFILE_LINUX_X64, @mutable policy, @mutable selected));
     |binding|::prepare(@mutable storage.session.host, @mutable storage.vm);
     |fixture|::check(|adapter|::response(@mutable storage.session.host, "", @storage.vm) in |requests|::Response::Unit);
     let returned: |engine|::RecordInvocation = |engine|::RecordInvocation { event: |engine|::RunEvent::CompleteUnit, root_id: 41 };
     |fixture|::check(|adapter|::complete(@mutable storage.session.host, returned).event in |engine|::RunEvent::CompleteUnit);
-    |fixture|::check(|local|::accepts(result, @storage.session, "demo", @storage.companion, @mutable selected));
+    |fixture|::check(|local|::accepts(result, @storage.session, "demo", @storage.companion, |targets|::PROFILE_LINUX_X64, @mutable policy, @mutable selected));
+    |fixture|::check(policy.target == |catalog|::TARGET_NONE);
+    // A dependency registration belongs to the same receiver as the entry.
+    // Target profile numbers and Product target codes have different orders.
+    _ = |registrations|::issue(@mutable storage.session.host.registrations, @mutable storage.session.host.issued[..], |registrations|::Purpose::Product, 8);
+    |fixture|::check(storage.session.host.registrations.count == 1);
+    storage.session.host.registrations.owner.activation_id = 6;
+    |fixture|::check(!|local|::accepts(result, @storage.session, "demo", @storage.companion, |targets|::PROFILE_LINUX_X64, @mutable policy, @mutable selected));
+    |fixture|::check(selected.count == 0 && policy.target == |catalog|::TARGET_NONE);
+    storage.session.host.registrations.owner.activation_id = storage.session.last_activation;
+    |fixture|::check(|local|::accepts(result, @storage.session, "demo", @storage.companion, |targets|::PROFILE_LINUX_X64, @mutable policy, @mutable selected));
+    |fixture|::check(policy.target == |catalog|::TARGET_LINUX_X86_64 && policy.original.root == 41);
     storage.companion.roots.names.bytes[1] = 67;
     let name: @[u8] = |local|::implementation(@selected, 0);
     |fixture|::check(selected.count == 1 && name.length == 1 && name[0] == 66);
     storage.companion.fingerprint[0] = 1;
-    |fixture|::check(!|local|::accepts(result, @storage.session, "demo", @storage.companion, @mutable selected));
+    |fixture|::check(!|local|::accepts(result, @storage.session, "demo", @storage.companion, |targets|::PROFILE_LINUX_X64, @mutable policy, @mutable selected));
     |fixture|::check(selected.count == 0 && selected.names.byte_len == 0);
     storage.companion.fingerprint[0] = 0;
     storage.session.last_activation = 6;
-    |fixture|::check(!|local|::accepts(result, @storage.session, "demo", @storage.companion, @mutable selected));
+    |fixture|::check(!|local|::accepts(result, @storage.session, "demo", @storage.companion, |targets|::PROFILE_LINUX_X64, @mutable policy, @mutable selected));
     |fixture|::check(selected.count == 0);
 }
 
@@ -271,16 +287,20 @@ public trait LocalPlanTests {
         crashes? Trap;
 }
 
-public machine test_plan_requires_the_executed_build_operand()
-    satisfies LocalPlanTests::run
-    crashes? Trap
-{
-    mutable expressions: |values|::ExpressionTable;
-    mutable planning: |local|::Planning;
-    mutable roots: |executed|::Executed;
-    |fixture|::plan(@mutable roots, "|app|::start");
-    let entry: |planner|::EntryDeclarations = |planner|::EntryDeclarations { free_build_machine_count: 1, .. };
-    let request: |planner|::BuildPlanRequest = |planner|::default_plan_request();
+data ApplicationPlan {
+    children: |staged|::Buffers;
+    product: |local|::Planning;
+}
+
+machine plan(
+    entry: |planner|::EntryDeclarations,
+    path: @[u8],
+    request: |planner|::BuildPlanRequest,
+    target: u8,
+    roots: @|executed|::Executed,
+    expressions: @|values|::ExpressionTable,
+    test: @mutable ApplicationPlan
+) -> |local|::PlanResult {
     let invocation: |receiver|::Invocation = |receiver|::Invocation::Completed {
         receiver_type: 3,
         root_id: 1,
@@ -288,6 +308,19 @@ public machine test_plan_requires_the_executed_build_operand()
         destination: |product|::Destination::Named { variant: |role|::PRODUCT_VARIANT_APPLICATION, length: 4 },
         tests_disabled: true
     };
+    |local|::plan(entry, path, request, target, invocation, "tiny", roots, expressions, @test.children.host, @mutable test.children.work, @mutable test.product)
+}
+
+public machine test_plan_requires_the_executed_build_operand()
+    satisfies LocalPlanTests::run
+    crashes? Trap
+{
+    mutable expressions: |values|::ExpressionTable;
+    mutable test: ApplicationPlan;
+    mutable roots: |executed|::Executed;
+    |fixture|::plan(@mutable roots, "|app|::start");
+    let entry: |planner|::EntryDeclarations = |planner|::EntryDeclarations { free_build_machine_count: 1, .. };
+    let request: |planner|::BuildPlanRequest = |planner|::default_plan_request();
     mutable call: |values|::TableCallExpression = |values|::TableCallExpression { .. };
     call.target.source_span.span.start = 8;
     call.target.source_span.span.end = 12;
@@ -304,20 +337,20 @@ public machine test_plan_requires_the_executed_build_operand()
     expressions.expression_handles[1] = |rel|::PageHandle { arena_index: 3, generation: 1 };
     expressions.expression_handles[2] = |rel|::PageHandle { arena_index: 4, generation: 1 };
     let target: u8 = |targets|::PROFILE_LINUX_X64;
-    |fixture|::check(|local|::plan(entry, "build.omg", request, target, invocation, "tiny", @roots, @expressions, @mutable planning) in |local|::PlanResult::Planned);
-    |fixture|::check(planning.validated.evaluated_settings.tests_disabled);
-    |fixture|::check(planning.manifest.authored_bindings[0].implementation_index == 4 && planning.manifest.authored_bindings[0].implementation_generation == 1);
+    |fixture|::check(plan(entry, "build.omg", request, target, @roots, @expressions, @mutable test) in |local|::PlanResult::Planned);
+    |fixture|::check(test.product.validated.evaluated_settings.tests_disabled);
+    |fixture|::check(test.product.manifest.authored_bindings[0].implementation_index == 4 && test.product.manifest.authored_bindings[0].implementation_generation == 1);
     // A returned successor owns its Build declaration and operand table.
     // It cannot fall back to main when its own declaration is absent.
     mutable successor: |planner|::BuildPlanRequest = request;
     successor.is_successor = true;
-    |fixture|::check(|local|::plan(entry, "product.omg", successor, target, invocation, "tiny", @roots, @expressions, @mutable planning) in |local|::PlanResult::Planned);
+    |fixture|::check(plan(entry, "product.omg", successor, target, @roots, @expressions, @mutable test) in |local|::PlanResult::Planned);
     let absent: |planner|::EntryDeclarations = |planner|::EntryDeclarations { free_main_machine_count: 1, .. };
-    |fixture|::check(|local|::plan(absent, "product.omg", successor, target, invocation, "tiny", @roots, @expressions, @mutable planning) in |local|::PlanResult::Refused);
+    |fixture|::check(plan(absent, "product.omg", successor, target, @roots, @expressions, @mutable test) in |local|::PlanResult::Refused);
     successor.run_tests = true;
-    |fixture|::check(|local|::plan(entry, "product.omg", successor, target, invocation, "tiny", @roots, @expressions, @mutable planning) in |local|::PlanResult::Refused);
-    |fixture|::check(|local|::plan(entry, "build.omg", request, |targets|::PROFILE_MACOS_ARM64, invocation, "tiny", @roots, @expressions, @mutable planning) in |local|::PlanResult::InvalidCount);
-    check_message(@planning, @roots, false, "selected target `macos_arm64` has no bound required root slot `macos_arm64::ProgramEntry`");
+    |fixture|::check(plan(entry, "product.omg", successor, target, @roots, @expressions, @mutable test) in |local|::PlanResult::Refused);
+    |fixture|::check(plan(entry, "build.omg", request, |targets|::PROFILE_MACOS_ARM64, @roots, @expressions, @mutable test) in |local|::PlanResult::InvalidCount);
+    check_message(@test.product, @roots, false, "selected target `macos_arm64` has no bound required root slot `macos_arm64::ProgramEntry`");
     roots.rows[1] = roots.rows[0];
     roots.rows[1].implementation = |symbols|::intern_name(@mutable roots.names, "|app|::main");
     roots.rows[1].start = 24;
@@ -327,12 +360,12 @@ public machine test_plan_requires_the_executed_build_operand()
     expressions.nodes[4] = |values|::ExpressionNode::Call { value: call };
     expressions.count = 5;
     roots.count = 2;
-    |fixture|::check(|local|::plan(entry, "build.omg", request, target, invocation, "tiny", @roots, @expressions, @mutable planning) in |local|::PlanResult::InvalidCount);
-    check_message(@planning, @roots, true, "root slot `linux_x86_64::ProgramEntry` is already bound to `|app|::start`; it cannot also bind `|app|::main`");
+    |fixture|::check(plan(entry, "build.omg", request, target, @roots, @expressions, @mutable test) in |local|::PlanResult::InvalidCount);
+    check_message(@test.product, @roots, true, "root slot `linux_x86_64::ProgramEntry` is already bound to `|app|::start`; it cannot also bind `|app|::main`");
     roots.rows[1].slot = |symbols|::intern_name(@mutable roots.names, "linux_x86_64::CliEntry");
-    |fixture|::check(|local|::plan(entry, "build.omg", request, target, invocation, "tiny", @roots, @expressions, @mutable planning) in |local|::PlanResult::InvalidCount);
+    |fixture|::check(plan(entry, "build.omg", request, target, @roots, @expressions, @mutable test) in |local|::PlanResult::InvalidCount);
     check_message(
-        @planning,
+        @test.product,
         @roots,
         false,
         "selected target `linux_x86_64` binds mutually exclusive entry root slots (`linux_x86_64::ProgramEntry`, `linux_x86_64::CliEntry`)"
@@ -340,25 +373,32 @@ public machine test_plan_requires_the_executed_build_operand()
     let primary: u32 = roots.rows[0].slot;
     roots.rows[0].slot = roots.rows[1].slot;
     roots.rows[1].slot = primary;
-    |fixture|::check(|local|::plan(entry, "build.omg", request, target, invocation, "tiny", @roots, @expressions, @mutable planning) in |local|::PlanResult::InvalidCount);
+    |fixture|::check(plan(entry, "build.omg", request, target, @roots, @expressions, @mutable test) in |local|::PlanResult::InvalidCount);
     check_message(
-        @planning,
+        @test.product,
         @roots,
         false,
         "selected target `linux_x86_64` binds mutually exclusive entry root slots (`linux_x86_64::CliEntry`, `linux_x86_64::ProgramEntry`)"
     );
     roots.count = 1;
-    |fixture|::check(|local|::plan(entry, "build.omg", request, target, invocation, "tiny", @roots, @expressions, @mutable planning) in |local|::PlanResult::Planned);
+    |fixture|::check(plan(entry, "build.omg", request, target, @roots, @expressions, @mutable test) in |local|::PlanResult::Planned);
     roots.rows[0].slot = primary;
     roots.rows[0].end = 11;
-    |fixture|::check(|local|::plan(entry, "build.omg", request, target, invocation, "tiny", @roots, @expressions, @mutable planning) in |local|::PlanResult::Refused);
+    |fixture|::check(plan(entry, "build.omg", request, target, @roots, @expressions, @mutable test) in |local|::PlanResult::Refused);
     roots.rows[0].end = 12;
     expressions.expression_handles[2].generation = 2;
-    |fixture|::check(|local|::plan(entry, "build.omg", request, target, invocation, "tiny", @roots, @expressions, @mutable planning) in |local|::PlanResult::Refused);
+    |fixture|::check(plan(entry, "build.omg", request, target, @roots, @expressions, @mutable test) in |local|::PlanResult::Refused);
     expressions.expression_handles[2].generation = 1;
-    |fixture|::check(|local|::plan(entry, "build.omg", request, target, invocation, "tiny", @roots, @expressions, @mutable planning) in |local|::PlanResult::Planned);
+    |fixture|::check(plan(entry, "build.omg", request, target, @roots, @expressions, @mutable test) in |local|::PlanResult::Planned);
     expressions.nodes[1] = expressions.nodes[0];
-    |fixture|::check(|local|::plan(entry, "build.omg", request, target, invocation, "tiny", @roots, @expressions, @mutable planning) in |local|::PlanResult::Refused);
+    |fixture|::check(plan(entry, "build.omg", request, target, @roots, @expressions, @mutable test) in |local|::PlanResult::Refused);
+    expressions.nodes[1] = |values|::ExpressionNode::Name { .. };
+    |staged|::collect_bundles(@mutable test.children);
+    |fixture|::check(plan(entry, "build.omg", request, target, @roots, @expressions, @mutable test) in |local|::PlanResult::NeedsPackages);
+    |fixture|::check(test.product.validated.status == |planner|::PLAN_OK && test.product.validated.binding_count == 1 && test.product.validated.bundled_dependency_count == 2);
+    test.children.work.pending = 1;
+    |fixture|::check(plan(entry, "build.omg", request, target, @roots, @expressions, @mutable test) in |local|::PlanResult::InvalidDependencies);
+    |fixture|::check(!test.children.work.checked && test.product.validated.status != |planner|::PLAN_OK);
 }
 
 machine check_message(
