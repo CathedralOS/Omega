@@ -1,5 +1,5 @@
 use host_imports_dispatch.omg as hid;
-use host_imports_entrypoints.omg as hie;
+use host_imports.omg as hie;
 use io/numerics_and_io.omg as nio;
 use native_provider/native_provider_codecs.omg as npc;
 use native_provider/native_provider_original_homes.omg as npoh;

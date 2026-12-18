@@ -1,6 +1,11 @@
-// Package facade wiring all 5 canonical `storage_allocation` modules:
-// `allocation_admission`, `allocation_ledger`, `borrowed_geometry`,
-// `borrowed_storage_and_vm`, and `clock_admission`.
+// Package entry point for `storage_allocation`.
+//
+// Directory map:
+// - `allocation_admission.omg`: allocation word envelope and admission checks.
+// - `allocation_ledger.omg`: invocation-owned virtual allocation ledger.
+// - `borrowed_geometry.omg`: in-place borrowed storage geometry checks.
+// - `borrowed_storage_and_vm.omg`: borrowed storage and VM address-space mapping.
+// - `clock_admission.omg`: host clock import admission checks.
 
 use allocation_admission.omg as aa;
 use allocation_ledger.omg as al;

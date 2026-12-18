@@ -1,12 +1,13 @@
-// Package facade wiring all 20 canonical `interpreter_host_imports` modules:
-// - `host_imports_dispatch`, `hosted_entry_and_execution`, `serial_synchronization`
-// - `io/*` (8): `descriptor_io_and_process`, `filesystem_and_stdio`, `macos_gui`,
-//   `numerics_and_io`, `program_launch_policy`, `scalar_record_and_network_address`,
-//   `windows_filesystem_handles`, `windows_network_and_gui`
-// - `native_provider/*` (5): `linux_static_args_and_owned_provider`, `native_provider_codecs`,
-//   `native_provider_original_homes`, `native_provider_reference_outputs`, `native_provider_shapes`
-// - `wasm/*` (4): `clock_and_wasm_host`, `topology_and_wasm_intrinsics`,
-//   `wasi_filesystem_and_preview1`, `wasi_preview2_codecs`
+// Package entry point for `interpreter_host_imports`.
+//
+// Directory map:
+// - root: `host_imports_dispatch.omg`, `hosted_entry_and_execution.omg`,
+//   `serial_synchronization.omg`.
+// - `io/`: descriptor/process I/O, filesystem/stdio, macOS/Windows GUI and
+//   network adapters, numerics I/O, launch policy, and Windows handles.
+// - `native_provider/`: native provider codecs, original homes, reference
+//   outputs, shapes, and Linux static args.
+// - `wasm/`: WASI preview1/preview2, clocks, topology, and Wasm intrinsics.
 
 use host_imports_dispatch.omg as hid;
 use hosted_entry_and_execution.omg as hee;

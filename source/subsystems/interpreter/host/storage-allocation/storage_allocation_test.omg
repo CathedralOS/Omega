@@ -6,7 +6,7 @@ use allocation_admission.omg as aa;
 use borrowed_geometry.omg as bg;
 use borrowed_storage_and_vm.omg as bsv;
 use clock_admission.omg as ca;
-use storage_allocation_entrypoints.omg as sa_ep;
+use storage_allocation.omg as sa_ep;
 
 public trait StorageAllocationTests {
     machine run()
