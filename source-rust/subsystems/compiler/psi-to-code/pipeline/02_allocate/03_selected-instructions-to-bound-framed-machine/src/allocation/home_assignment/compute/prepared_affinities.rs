@@ -149,6 +149,7 @@ impl PreparedAffinities {
             };
             let source = source as usize;
             if source >= domains.len()
+                || view.0 >= 128
                 || target_aarch64::Aarch64RegisterBank::X
                     .encoding(physical, view)
                     .is_none()
@@ -156,11 +157,19 @@ impl PreparedAffinities {
                 continue;
             }
             let bit = 1u128 << view.0;
-            self.entry_masks.resize(domains.len(), 0);
-            if domains[source].candidates_mask & bit == 0 || self.entry_masks[source] & bit != 0 {
+            if domains[source].candidates_mask & bit == 0 {
+                continue;
+            }
+            if self.entry_masks.is_empty() {
+                self.entry_masks.resize(domains.len(), 0);
+            }
+            if self.entry_masks[source] & bit != 0 {
                 continue;
             }
             self.entry_masks[source] |= bit;
+            if self.offsets[source] == self.offsets[source + 1] {
+                continue;
+            }
             self.pending.push(source);
             while let Some(current) = self.pending.pop() {
                 let start = self.offsets[current] as usize;
@@ -200,5 +209,55 @@ impl PreparedAffinities {
         let start = self.offsets[domain] as usize;
         let end = self.offsets[domain + 1] as usize;
         &self.entries[start..end]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use selected_instructions::{SelectedBlockId, SelectedInstructionId};
+
+    #[test]
+    fn reset_weighted_sets_directional_forward_flags_and_entry_view_uniqueness() {
+        let domain_of = [0u32, 1, 2];
+        let affinities = [
+            CopyAffinity {
+                block: SelectedBlockId(0),
+                instruction: SelectedInstructionId(0),
+                source: VirtualRegisterId(0),
+                destination: VirtualRegisterId(1),
+            },
+            CopyAffinity {
+                block: SelectedBlockId(1),
+                instruction: SelectedInstructionId(1),
+                source: VirtualRegisterId(1),
+                destination: VirtualRegisterId(2),
+            },
+        ];
+        let depths = [0u32, 2];
+        let mut prepared = PreparedAffinities::new_weighted(3, &domain_of, &affinities, &depths);
+
+        // Domain 0 has a single forward link to 1 (weight 1).
+        let d0 = prepared.get_domain_affinities(0);
+        assert_eq!(d0.len(), 1);
+        assert_eq!(d0[0].partner_domain, 1);
+        assert_eq!(d0[0].weight, 1);
+        assert!(d0[0].forward);
+
+        // Domain 1 has a reverse link to 0 (weight 1) and a forward link to 2 (weight 4).
+        let d1 = prepared.get_domain_affinities(1);
+        assert_eq!(d1.len(), 2);
+        assert_eq!(d1[0].partner_domain, 0);
+        assert!(!d1[0].forward);
+        assert_eq!(d1[1].partner_domain, 2);
+        assert_eq!(d1[1].weight, 4);
+        assert!(d1[1].forward);
+
+        // `entry_view` yields Some only for single-bit masks and None for 0 or multi-bit joins.
+        assert_eq!(prepared.entry_view(0), None);
+        prepared.entry_masks = vec![1u128 << 3, (1u128 << 3) | (1u128 << 5), 0];
+        assert_eq!(prepared.entry_view(0), Some(RegisterViewId(3)));
+        assert_eq!(prepared.entry_view(1), None);
+        assert_eq!(prepared.entry_view(2), None);
     }
 }

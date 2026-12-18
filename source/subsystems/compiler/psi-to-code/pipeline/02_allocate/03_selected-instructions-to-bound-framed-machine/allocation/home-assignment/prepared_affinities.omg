@@ -3,6 +3,7 @@
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/src/allocation/home_assignment/compute/prepared_affinities.rs` 1:1.
 
 public const DOMAIN_NONE: u32 = 4294967295u32;
+public const ENTRY_VIEW_NONE: u16 = 65535u16;
 
 public data CopyAffinityDesc [copy] {
     source: u32;
@@ -14,6 +15,12 @@ public data DomainAffinity [copy] {
     partner: u32;
     partner_domain: u32;
     weight: u16;
+    forward: bool;
+}
+
+public data EntryArgSeed [copy] {
+    source_domain: u32;
+    view_id: u16;
 }
 
 public data AffinityRange [copy] {
@@ -23,7 +30,12 @@ public data AffinityRange [copy] {
 
 public machine empty_affinity(
 ) -> DomainAffinity {
-    DomainAffinity { partner: 0u32, partner_domain: DOMAIN_NONE, weight: 1u16 }
+    DomainAffinity {
+        partner: 0u32,
+        partner_domain: DOMAIN_NONE,
+        weight: 1u16,
+        forward: false
+    }
 }
 
 public machine affinity_has_partner_domain(
@@ -176,7 +188,8 @@ machine maybe_scatter_entry(
     d: u32,
     partner: u32,
     partner_domain: u32,
-    weight: u16
+    weight: u16,
+    forward: bool
 )
     requires offsets.length > domain_count
 {
@@ -190,7 +203,8 @@ machine maybe_scatter_entry(
                     entries[wpos64] = DomainAffinity {
                         partner: partner,
                         partner_domain: partner_domain,
-                        weight: weight
+                        weight: weight,
+                        forward: forward
                     };
                     offsets[d64] = wpos + 1u32;
                 },
@@ -219,12 +233,12 @@ machine scatter_affinities_loop(
             let sd: u32 = lookup_domain(domain_of, domain_count, aff.source);
             let dd: u32 = lookup_domain(domain_of, domain_count, aff.destination);
             let weight: u16 = affinity_weight_for_block(block_depths, aff.block_index);
-            maybe_scatter_entry(offsets, entries, domain_count, sd, aff.destination, dd, weight);
+            maybe_scatter_entry(offsets, entries, domain_count, sd, aff.destination, dd, weight, true);
             let dd_distinct: u32 = match dd != sd {
                 true -> dd,
                 _ -> DOMAIN_NONE
             };
-            maybe_scatter_entry(offsets, entries, domain_count, dd_distinct, aff.source, sd, weight);
+            maybe_scatter_entry(offsets, entries, domain_count, dd_distinct, aff.source, sd, weight, false);
             scatter_affinities_loop(affinities, domain_of, block_depths, domain_count, idx + 1u64, offsets, entries)
         },
         _ -> {}
@@ -309,5 +323,434 @@ public machine get_domain_affinity_range(
                 start: offsets[domain] as u64,
                 end: offsets[domain + 1u64] as u64
             }
+    }
+}
+
+machine zero_u64_loop(
+    buf: @mutable [u64],
+    count: u64,
+    idx: u64
+)
+    requires count <= buf.length && idx <= count
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> {},
+        true -> {
+            buf[idx] = 0u64;
+            zero_u64_loop(buf, count, idx + 1u64)
+        }
+    }
+}
+
+machine csr_contains_u32_loop(
+    neighbors: @[u32],
+    cursor: u64,
+    end: u64,
+    target: u32
+) -> bool
+    requires cursor <= end && end <= neighbors.length
+    terminates by end - cursor
+{
+    transition cursor < end {
+        false -> false,
+        true ->
+            match neighbors[cursor] == target {
+                true -> true,
+                false -> csr_contains_u32_loop(neighbors, cursor + 1u64, end, target)
+            }
+    }
+}
+
+machine domains_conflict_csr(
+    conflict_offsets: @[u32],
+    conflict_neighbors: @[u32],
+    domain: u64,
+    partner: u32
+) -> bool {
+    match domain < conflict_offsets.length && domain + 1u64 < conflict_offsets.length {
+        false -> false,
+        true -> {
+            let start: u64 = conflict_offsets[domain] as u64;
+            let end: u64 = conflict_offsets[domain + 1u64] as u64;
+            match start <= end && end <= conflict_neighbors.length {
+                false -> false,
+                true -> csr_contains_u32_loop(conflict_neighbors, start, end, partner)
+            }
+        }
+    }
+}
+
+data ExpandSeedOutcome [copy] {
+    stack_len: u64;
+    marks_added: u64;
+}
+
+// 1:1 port of `PreparedAffinities::prefer_aarch64_arguments`:
+// follows forward copy-affinity edges from entry argument seeds while avoiding
+// conflicts and requiring `candidates_masks[next] & bit != 0`.
+public machine propagate_entry_arg_views_csr(
+    domain_count: u64,
+    affinity_offsets: @[u32],
+    affinity_entries: @[DomainAffinity],
+    conflict_offsets: @[u32],
+    conflict_neighbors: @[u32],
+    candidates_masks: @[u64],
+    seeds: @[EntryArgSeed],
+    entry_masks_out: @mutable [u64],
+    pending_scratch: @mutable [u32]
+) -> u64
+    requires domain_count <= 4294967295u64
+    requires domain_count < affinity_offsets.length
+    requires domain_count <= candidates_masks.length
+    requires domain_count <= entry_masks_out.length
+    requires domain_count <= pending_scratch.length
+{
+    zero_u64_loop(entry_masks_out, domain_count, 0u64);
+    match domain_count == 0u64 || affinity_entries.length == 0u64 || seeds.length == 0u64 {
+        true -> 0u64,
+        false ->
+            run_seeds_loop(
+                domain_count,
+                affinity_offsets,
+                affinity_entries,
+                conflict_offsets,
+                conflict_neighbors,
+                candidates_masks,
+                seeds,
+                entry_masks_out,
+                pending_scratch,
+                0u64,
+                0u64
+            )
+    }
+
+    machine expand_forward_edges(
+        domain_count: u64,
+        affinity_entries: @[DomainAffinity],
+        conflict_offsets: @[u32],
+        conflict_neighbors: @[u32],
+        candidates_masks: @[u64],
+        entry_masks_out: @mutable [u64],
+        pending_scratch: @mutable [u32],
+        current_domain: u64,
+        bit: u64,
+        edge_cursor: u64,
+        edge_end: u64,
+        stack_len: u64,
+        marks_added: u64
+    ) -> ExpandSeedOutcome
+        requires domain_count <= 4294967295u64
+        requires domain_count <= candidates_masks.length
+        requires domain_count <= entry_masks_out.length
+        requires domain_count <= pending_scratch.length
+        requires edge_cursor <= edge_end && edge_end <= affinity_entries.length
+        requires stack_len <= pending_scratch.length
+        ensures result.stack_len <= pending_scratch.length
+        terminates by edge_end - edge_cursor
+    {
+        transition edge_cursor < edge_end {
+            false -> ExpandSeedOutcome { stack_len: stack_len, marks_added: marks_added },
+            true -> {
+                let edge: DomainAffinity = affinity_entries[edge_cursor];
+                let next_dom: u64 = edge.partner_domain as u64;
+                let can_flow: bool = edge.forward && edge.partner_domain != DOMAIN_NONE && next_dom < domain_count && (entry_masks_out[next_dom] & bit) == 0u64
+                    && (candidates_masks[next_dom] & bit) != 0u64 && !domains_conflict_csr(
+                    conflict_offsets,
+                    conflict_neighbors,
+                    current_domain,
+                    edge.partner_domain
+                );
+                match can_flow {
+                    false ->
+                        expand_forward_edges(
+                            domain_count,
+                            affinity_entries,
+                            conflict_offsets,
+                            conflict_neighbors,
+                            candidates_masks,
+                            entry_masks_out,
+                            pending_scratch,
+                            current_domain,
+                            bit,
+                            edge_cursor + 1u64,
+                            edge_end,
+                            stack_len,
+                            marks_added
+                        ),
+                    true -> {
+                        entry_masks_out[next_dom] = entry_masks_out[next_dom] | bit;
+                        let next_marks: u64 = match marks_added < 18446744073709551615u64 {
+                            true -> marks_added + 1u64,
+                            false -> marks_added
+                        };
+                        let next_stack: u64 = match stack_len < pending_scratch.length {
+                            true -> {
+                                pending_scratch[stack_len] = edge.partner_domain;
+                                stack_len + 1u64
+                            },
+                            false -> stack_len
+                        };
+                        expand_forward_edges(
+                            domain_count,
+                            affinity_entries,
+                            conflict_offsets,
+                            conflict_neighbors,
+                            candidates_masks,
+                            entry_masks_out,
+                            pending_scratch,
+                            current_domain,
+                            bit,
+                            edge_cursor + 1u64,
+                            edge_end,
+                            next_stack,
+                            next_marks
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    machine dfs_seed_loop(
+        domain_count: u64,
+        affinity_offsets: @[u32],
+        affinity_entries: @[DomainAffinity],
+        conflict_offsets: @[u32],
+        conflict_neighbors: @[u32],
+        candidates_masks: @[u64],
+        entry_masks_out: @mutable [u64],
+        pending_scratch: @mutable [u32],
+        bit: u64,
+        stack_len: u64,
+        marks_added: u64,
+        remaining_pops: u64
+    ) -> u64
+        requires domain_count <= 4294967295u64
+        requires domain_count < affinity_offsets.length
+        requires domain_count <= candidates_masks.length
+        requires domain_count <= entry_masks_out.length
+        requires domain_count <= pending_scratch.length
+        requires stack_len <= pending_scratch.length
+        terminates by remaining_pops
+    {
+        transition remaining_pops == 0u64 || stack_len == 0u64 {
+            true -> marks_added,
+            false -> {
+                let top_idx: u64 = stack_len - 1u64;
+                let cur: u64 = pending_scratch[top_idx] as u64;
+                match cur < domain_count {
+                    false ->
+                        dfs_seed_loop(
+                            domain_count,
+                            affinity_offsets,
+                            affinity_entries,
+                            conflict_offsets,
+                            conflict_neighbors,
+                            candidates_masks,
+                            entry_masks_out,
+                            pending_scratch,
+                            bit,
+                            top_idx,
+                            marks_added,
+                            remaining_pops - 1u64
+                        ),
+                    true -> {
+                        let start: u64 = affinity_offsets[cur] as u64;
+                        let end: u64 = affinity_offsets[cur + 1u64] as u64;
+                        match start <= end && end <= affinity_entries.length {
+                            false ->
+                                dfs_seed_loop(
+                                    domain_count,
+                                    affinity_offsets,
+                                    affinity_entries,
+                                    conflict_offsets,
+                                    conflict_neighbors,
+                                    candidates_masks,
+                                    entry_masks_out,
+                                    pending_scratch,
+                                    bit,
+                                    top_idx,
+                                    marks_added,
+                                    remaining_pops - 1u64
+                                ),
+                            true -> {
+                                let out: ExpandSeedOutcome = expand_forward_edges(
+                                    domain_count,
+                                    affinity_entries,
+                                    conflict_offsets,
+                                    conflict_neighbors,
+                                    candidates_masks,
+                                    entry_masks_out,
+                                    pending_scratch,
+                                    cur,
+                                    bit,
+                                    start,
+                                    end,
+                                    top_idx,
+                                    marks_added
+                                );
+                                dfs_seed_loop(
+                                    domain_count,
+                                    affinity_offsets,
+                                    affinity_entries,
+                                    conflict_offsets,
+                                    conflict_neighbors,
+                                    candidates_masks,
+                                    entry_masks_out,
+                                    pending_scratch,
+                                    bit,
+                                    out.stack_len,
+                                    out.marks_added,
+                                    remaining_pops - 1u64
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine run_seeds_loop(
+        domain_count: u64,
+        affinity_offsets: @[u32],
+        affinity_entries: @[DomainAffinity],
+        conflict_offsets: @[u32],
+        conflict_neighbors: @[u32],
+        candidates_masks: @[u64],
+        seeds: @[EntryArgSeed],
+        entry_masks_out: @mutable [u64],
+        pending_scratch: @mutable [u32],
+        seed_idx: u64,
+        total_marks: u64
+    ) -> u64
+        requires domain_count <= 4294967295u64
+        requires domain_count < affinity_offsets.length
+        requires domain_count <= candidates_masks.length
+        requires domain_count <= entry_masks_out.length
+        requires domain_count <= pending_scratch.length
+        requires seed_idx <= seeds.length
+        terminates by seeds.length - seed_idx
+    {
+        transition seed_idx < seeds.length {
+            false -> total_marks,
+            true -> {
+                let seed: EntryArgSeed = seeds[seed_idx];
+                let src: u64 = seed.source_domain as u64;
+                let view64: u64 = seed.view_id as u64;
+                match src < domain_count && view64 < 64u64 {
+                    false ->
+                        run_seeds_loop(
+                            domain_count,
+                            affinity_offsets,
+                            affinity_entries,
+                            conflict_offsets,
+                            conflict_neighbors,
+                            candidates_masks,
+                            seeds,
+                            entry_masks_out,
+                            pending_scratch,
+                            seed_idx + 1u64,
+                            total_marks
+                        ),
+                    true -> {
+                        let bit: u64 = 1u64 <<% view64;
+                        match (candidates_masks[src] & bit) == 0u64 || (entry_masks_out[src] & bit) != 0u64 {
+                            true ->
+                                run_seeds_loop(
+                                    domain_count,
+                                    affinity_offsets,
+                                    affinity_entries,
+                                    conflict_offsets,
+                                    conflict_neighbors,
+                                    candidates_masks,
+                                    seeds,
+                                    entry_masks_out,
+                                    pending_scratch,
+                                    seed_idx + 1u64,
+                                    total_marks
+                                ),
+                            false -> {
+                                entry_masks_out[src] = entry_masks_out[src] | bit;
+                                let after_seed: u64 = match total_marks < 18446744073709551615u64 {
+                                    true -> total_marks + 1u64,
+                                    false -> total_marks
+                                };
+                                let next_total: u64 = match affinity_offsets[src] == affinity_offsets[src + 1u64] {
+                                    true -> after_seed,
+                                    false -> {
+                                        pending_scratch[0u64] = seed.source_domain;
+                                        dfs_seed_loop(
+                                            domain_count,
+                                            affinity_offsets,
+                                            affinity_entries,
+                                            conflict_offsets,
+                                            conflict_neighbors,
+                                            candidates_masks,
+                                            entry_masks_out,
+                                            pending_scratch,
+                                            bit,
+                                            1u64,
+                                            after_seed,
+                                            domain_count
+                                        )
+                                    }
+                                };
+                                run_seeds_loop(
+                                    domain_count,
+                                    affinity_offsets,
+                                    affinity_entries,
+                                    conflict_offsets,
+                                    conflict_neighbors,
+                                    candidates_masks,
+                                    seeds,
+                                    entry_masks_out,
+                                    pending_scratch,
+                                    seed_idx + 1u64,
+                                    next_total
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine trailing_zeros_single_bit_u64(
+    mask: u64,
+    bit_idx: u64
+) -> u16
+    requires bit_idx <= 64u64
+    terminates by 64u64 - bit_idx
+{
+    transition bit_idx < 64u64 {
+        false -> ENTRY_VIEW_NONE,
+        true ->
+            match (mask & (1u64 <<% bit_idx)) != 0u64 {
+                true -> bit_idx as u16,
+                false -> trailing_zeros_single_bit_u64(mask, bit_idx + 1u64)
+            }
+    }
+}
+
+// 1:1 port of `PreparedAffinities::entry_view`: returns the unique incoming
+// entry register view when `entry_masks[domain]` is a power of two, or
+// `ENTRY_VIEW_NONE` when 0 or ambiguous across multiple incoming registers.
+public machine unique_entry_view(
+    entry_masks: @[u64],
+    domain: u64
+) -> u16 {
+    match domain < entry_masks.length {
+        false -> ENTRY_VIEW_NONE,
+        true -> {
+            let mask: u64 = entry_masks[domain];
+            match mask != 0u64 && (mask & (mask - 1u64)) == 0u64 {
+                false -> ENTRY_VIEW_NONE,
+                true -> trailing_zeros_single_bit_u64(mask, 0u64)
+            }
+        }
     }
 }

@@ -3330,3 +3330,75 @@ public machine test_unbounded_placement_csr_and_two_address_into()
     require_ok(edges_out[1u64].source_domain == 68u32 && edges_out[1u64].destination_domain == 79u32 && edges_out[1u64].weight == 1u32);
     require_ok(edges_out[2u64].source_domain == 75u32 && edges_out[2u64].destination_domain == 79u32 && edges_out[2u64].weight == 1u32);
 }
+
+public machine test_prepared_affinities_forward_entry_arg_propagation_and_joins()
+    satisfies HomeAssignmentTests::run
+    crashes? Trap
+{
+    // 9 domains (1:1 with vregs 0..8):
+    // - Forward chain with backedge: 0 -> 1 -> 2 -> 3 -> 1 (seed x0 on d0 flows to d0..d3)
+    // - Reverse-only link: 4 -> 0 (d0 has reverse edge to d4 -> x0 must NOT flow backward into d4)
+    // - Conflicting link: 2 -> 5 with conflict(2, 5) (x0 must NOT flow into d5)
+    // - Candidate-blocked link: 2 -> 6 where d6 excludes bit 0 (x0 must NOT flow into d6)
+    // - Ambiguous join: 0 -> 7 and 8 -> 7 (seed x0 on d0 + seed x1 on d8 -> d7 gets mask 3 -> ENTRY_VIEW_NONE)
+    let domain_of: [u32; 9] = [0u32, 1u32, 2u32, 3u32, 4u32, 5u32, 6u32, 7u32, 8u32];
+    let affinities: [|pa|::CopyAffinityDesc; 9] = [
+        |pa|::CopyAffinityDesc { source: 0u32, destination: 1u32, block_index: 0u32 },
+        |pa|::CopyAffinityDesc { source: 1u32, destination: 2u32, block_index: 0u32 },
+        |pa|::CopyAffinityDesc { source: 2u32, destination: 3u32, block_index: 1u32 },
+        |pa|::CopyAffinityDesc { source: 3u32, destination: 1u32, block_index: 1u32 },
+        |pa|::CopyAffinityDesc { source: 4u32, destination: 0u32, block_index: 0u32 },
+        |pa|::CopyAffinityDesc { source: 2u32, destination: 5u32, block_index: 0u32 },
+        |pa|::CopyAffinityDesc { source: 2u32, destination: 6u32, block_index: 0u32 },
+        |pa|::CopyAffinityDesc { source: 0u32, destination: 7u32, block_index: 0u32 },
+        |pa|::CopyAffinityDesc { source: 8u32, destination: 7u32, block_index: 0u32 }
+    ];
+    let block_depths: [u32; 2] = [0u32, 2u32];
+    mutable aff_offsets: [u32; 10];
+    let z: |pa|::DomainAffinity = |pa|::empty_affinity();
+    mutable aff_entries: [|pa|::DomainAffinity; 18] = [z, z, z, z, z, z, z, z, z, z, z, z, z, z, z, z, z, z];
+    let total: u64 = |hae|::ha_build_prepared_affinities_weighted(
+        9u64,
+        @domain_of[..],
+        @affinities[..],
+        @block_depths[..],
+        @mutable aff_offsets[..],
+        @mutable aff_entries[..]
+    );
+    require_ok(total == 18u64);
+
+    // Symmetric conflict between domain 2 and domain 5.
+    let conflict_offsets: [u32; 10] = [0u32, 0u32, 0u32, 1u32, 1u32, 1u32, 2u32, 2u32, 2u32, 2u32];
+    let conflict_neighbors: [u32; 2] = [5u32, 2u32];
+    // Candidate masks: all admit x0 (bit 0) and x1 (bit 1), except d6 excludes bit 0.
+    let cand_masks: [u64; 9] = [3u64, 3u64, 3u64, 3u64, 3u64, 3u64, 2u64, 3u64, 3u64];
+    let seeds: [|pa|::EntryArgSeed; 2] = [
+        |pa|::EntryArgSeed { source_domain: 0u32, view_id: 0u16 },
+        |pa|::EntryArgSeed { source_domain: 8u32, view_id: 1u16 }
+    ];
+    mutable entry_masks: [u64; 9];
+    mutable pending: [u32; 9];
+
+    let marks: u64 = |hae|::ha_propagate_entry_arg_views_csr(
+        9u64,
+        @aff_offsets[..],
+        @aff_entries[..],
+        @conflict_offsets[..],
+        @conflict_neighbors[..],
+        @cand_masks[..],
+        @seeds[..],
+        @mutable entry_masks[..],
+        @mutable pending[..]
+    );
+    // d0..d3 + d7 get bit 0 (5 marks); d8 + d7 get bit 1 (2 marks) => 7 total marks.
+    require_ok(marks == 7u64);
+    require_ok(|hae|::ha_unique_entry_view(@entry_masks[..], 0u64) == 0u16);
+    require_ok(|hae|::ha_unique_entry_view(@entry_masks[..], 1u64) == 0u16);
+    require_ok(|hae|::ha_unique_entry_view(@entry_masks[..], 2u64) == 0u16);
+    require_ok(|hae|::ha_unique_entry_view(@entry_masks[..], 3u64) == 0u16);
+    require_ok(|hae|::ha_unique_entry_view(@entry_masks[..], 4u64) == |pa|::ENTRY_VIEW_NONE);
+    require_ok(|hae|::ha_unique_entry_view(@entry_masks[..], 5u64) == |pa|::ENTRY_VIEW_NONE);
+    require_ok(|hae|::ha_unique_entry_view(@entry_masks[..], 6u64) == |pa|::ENTRY_VIEW_NONE);
+    require_ok(entry_masks[7u64] == 3u64 && |hae|::ha_unique_entry_view(@entry_masks[..], 7u64) == |pa|::ENTRY_VIEW_NONE);
+    require_ok(|hae|::ha_unique_entry_view(@entry_masks[..], 8u64) == 1u16);
+}
