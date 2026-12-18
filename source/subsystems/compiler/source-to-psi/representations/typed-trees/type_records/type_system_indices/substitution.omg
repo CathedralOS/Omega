@@ -8,16 +8,24 @@ public machine instantiate(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     receiver: u32,
     declared: u32,
-    pool: @mutable |types|::TypePool
+    typed: @mutable |types|::TypedSyntaxSideTable
 ) -> u32 {
     let root: u64 = declared as u64;
     transition {
-        |types|::type_kind(pool, receiver) != |types|::TY_KIND_GENERIC_INSTANCE -> declared,
-        root == 0 || root >(pool.count as u64) || root > |types|::MAX_TYPES -> |types|::TYPE_NONE,
+        |types|::type_kind(@typed.pool, receiver) != |types|::TY_KIND_GENERIC_INSTANCE -> declared,
+        root == 0 || root >(typed.pool.count as u64) || root > |types|::MAX_TYPES -> |types|::TYPE_NONE,
         _ -> {
             mutable ids: [u32; |types|::MAX_TYPES] = zero_value::<[u32; |types|::MAX_TYPES]>();
             ids[root - 1] = declared;
-            transition walk(resolved, receiver, pool, @mutable ids[..], root, root, true) && walk(resolved, receiver, pool, @mutable ids[..], root, root, false) {
+            transition walk(resolved, receiver, typed, @mutable ids[..], root, root, true) && walk(
+                    resolved,
+                    receiver,
+                    typed,
+                    @mutable ids[..],
+                    root,
+                    root,
+                    false
+                ) {
                 true -> ids[root - 1],
                 false -> |types|::TYPE_NONE
             }
@@ -28,7 +36,7 @@ public machine instantiate(
 machine walk(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     receiver: u32,
-    pool: @mutable |types|::TypePool,
+    typed: @mutable |types|::TypedSyntaxSideTable,
     ids: @mutable [u32],
     limit: u64,
     remaining: u64,
@@ -46,8 +54,8 @@ machine walk(
             };
             transition {
                 slot >= ids.length || slot >= |types|::MAX_TYPES -> false,
-                ids[slot] != 0 && !visit(resolved, receiver, pool, ids, slot, mark) -> false,
-                _ -> walk(resolved, receiver, pool, ids, limit, remaining - 1, mark)
+                ids[slot] != 0 && !visit(resolved, receiver, typed, ids, slot, mark) -> false,
+                _ -> walk(resolved, receiver, typed, ids, limit, remaining - 1, mark)
             }
         }
     }
@@ -131,27 +139,27 @@ machine substitute_array(
 machine visit(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     receiver: u32,
-    pool: @mutable |types|::TypePool,
+    typed: @mutable |types|::TypedSyntaxSideTable,
     ids: @mutable [u32],
     slot: u64,
     mark: bool
 ) -> bool
     requires slot < ids.length && slot < |types|::MAX_TYPES
 {
-    let kind: u8 = pool.kind[slot];
-    let a: u32 = pool.data_a[slot];
-    let b: u32 = pool.data_b[slot];
-    let c: u32 = pool.data_c[slot];
+    let kind: u8 = typed.pool.kind[slot];
+    let a: u32 = typed.pool.data_a[slot];
+    let b: u32 = typed.pool.data_b[slot];
+    let c: u32 = typed.pool.data_c[slot];
     let original: u32 = ids[slot];
     let result: u32 = match {
-        kind == |types|::TY_KIND_GENERIC_PARAM && !mark -> parameter(resolved, pool, receiver, a, original),
+        kind == |types|::TY_KIND_GENERIC_PARAM && !mark -> parameter(resolved, @typed.pool, receiver, a, original),
         kind == |types|::TY_KIND_REFERENCE || kind == |types|::TY_KIND_SLICE || kind == |types|::TY_KIND_ARRAY -> {
             let inner: u32 = child(ids, slot, a, mark);
             match {
                 inner == 0 -> |types|::TYPE_NONE,
-                kind == |types|::TY_KIND_ARRAY && !mark -> substitute_array(resolved, receiver, pool, original, inner),
+                kind == |types|::TY_KIND_ARRAY && !mark -> substitute_array(resolved, receiver, @mutable typed.pool, original, inner),
                 inner == a -> original,
-                _ -> |types|::intern_type(pool, kind, inner, b, c)
+                _ -> |types|::intern_type(@mutable typed.pool, kind, inner, b, c)
             }
         },
         kind == |types|::TY_KIND_GENERIC_INSTANCE || kind == |types|::TY_KIND_MACHINE -> {
@@ -168,19 +176,21 @@ machine visit(
                 true -> child(ids, slot, c, mark),
                 false -> a
             };
-            let start: u32 = pool.args_count;
-            let before: u32 = pool.count;
-            let ok: bool = result_type != 0 && arguments(pool, ids, slot, mark, base as u64, count as u64);
+            let start: u32 = typed.pool.args_count;
+            let before: u32 = typed.pool.count;
+            let ok: bool = result_type != 0 && arguments(@mutable typed.pool, ids, slot, mark, base as u64, count as u64);
             let instance: u32 = match {
                 !ok -> |types|::TYPE_NONE,
                 mark -> original,
-                callable -> |types|::intern_type(pool, kind, start, count, result_type),
-                _ -> |types|::intern_type(pool, kind, result_type, start, count)
+                !callable && count == 1 && array_alias(resolved, typed, result_type) -> expand_array_argument(typed, result_type, start),
+                callable -> |types|::intern_type(@mutable typed.pool, kind, start, count, result_type),
+                _ -> |types|::intern_type(@mutable typed.pool, kind, result_type, start, count)
             };
-            // Existing instances own their own argument spans.
-            match before == pool.count {
+            // An expansion consumes the argument. Only a newly interned
+            // application or signature owns the staged argument span.
+            match before == typed.pool.count || |types|::type_kind(@typed.pool, instance) == |types|::TY_KIND_ARRAY {
                 true -> {
-                    pool.args_count = start;
+                    typed.pool.args_count = start;
                 },
                 false -> {}
             };
@@ -211,6 +221,61 @@ machine arguments(
                 true -> arguments(pool, ids, parent, mark, at + 1, remaining - 1),
                 false -> false
             }
+        }
+    }
+}
+
+// The declaration page has already evaluated the closed part of the
+// extent. Resolve the remaining parameter by identity, never by spelling.
+machine array_alias(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    symbol: u32
+) -> bool {
+    let id: u64 = symbol as u64;
+    id > 0 && id <= resolved.symbol_kind.length && resolved.symbol_kind[id - 1] == |symbols|::KIND_TYPE_ALIAS && id <= typed.index_values.length
+        && typed.index_values[id - 1] in |types|::IndexValue::Literal
+}
+
+machine expand_array_argument(
+    typed: @mutable |types|::TypedSyntaxSideTable,
+    alias: u32,
+    start: u32
+) -> u32 {
+    let id: u64 = alias as u64;
+    let slot: u64 = start as u64;
+    transition {
+        id == 0 || id > typed.index_values.length || slot >= typed.pool.args.length || slot >= (typed.pool.args_count as u64) -> |types|::TYPE_NONE,
+        _ -> {
+            let argument: u32 = typed.pool.args[slot];
+            let extent: |types|::FixedArrayLength = |types|::argument_extent(@typed.pool, argument);
+            match (extent, typed.index_values[id - 1]) {
+                (|types|::FixedArrayLength::Literal { value }, |types|::IndexValue::Literal { value as offset }) ->
+                    close_array_alias(typed, alias, value, offset),
+                _ if |types|::type_kind(@typed.pool, argument) == |types|::TY_KIND_GENERIC_PARAM ->
+                    |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_GENERIC_INSTANCE, alias, start, 1),
+                _ -> |types|::TYPE_NONE
+            }
+        }
+    }
+}
+
+public machine close_array_alias(
+    typed: @mutable |types|::TypedSyntaxSideTable,
+    alias: u32,
+    value: u64,
+    offset: u64
+) -> u32 {
+    let id: u64 = alias as u64;
+    transition {
+        id == 0 || id > typed.sym_types.length || |types|::type_kind(@typed.pool, typed.sym_types[id - 1]) != |types|::TY_KIND_ARRAY -> |types|::TYPE_NONE,
+        value > 18446744073709551615u64 - offset -> {
+            |types|::record_refusal(typed, |types|::TYPE_REFUSAL_INVALID_ARRAY_EXTENT, 0, 0, alias, 0);
+            |types|::TYPE_NONE
+        },
+        _ -> {
+            let element: u32 = |types|::type_data_a(@typed.pool, typed.sym_types[id - 1]);
+            |types|::intern_array(@mutable typed.pool, element, |types|::FixedArrayLength::Literal { value: value + offset })
         }
     }
 }

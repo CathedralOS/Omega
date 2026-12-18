@@ -557,7 +557,7 @@ machine resolve_callable_type(
             let target: u32 = |type_declarations|::get_sym_type(typed, sym);
             match |tside|::type_kind(@typed.pool, target) == |tside|::TY_KIND_MACHINE {
                 true -> {
-                    let inst: u32 = |substitution|::instantiate(resolved, candidate, target, @mutable typed.pool);
+                    let inst: u32 = |substitution|::instantiate(resolved, candidate, target, typed);
                     match |tside|::type_kind(@typed.pool, inst) == |tside|::TY_KIND_MACHINE {
                         true -> inst,
                         false -> target
@@ -2675,7 +2675,7 @@ machine direct_signature(
                         true -> |type_declarations|::check_type_bounds(resolved, symbol, parameters, receiver, 0, typed),
                         false -> {}
                     };
-                    let applied: u32 = |substitution|::instantiate(resolved, receiver, raw, @mutable typed.pool);
+                    let applied: u32 = |substitution|::instantiate(resolved, receiver, raw, typed);
                     let signature: u32 = close_widths(resolved, applied, typed);
                     match |tside|::is_ok(typed) && signature != |tside|::TYPE_NONE {
                         true -> {
@@ -3087,7 +3087,7 @@ machine field_type(
         true -> existing,
         false -> {
             let declared: u32 = |type_declarations|::get_sym_type(typed, field);
-            let result: u32 = |substitution|::instantiate(resolved, receiver, declared, @mutable typed.pool);
+            let result: u32 = |substitution|::instantiate(resolved, receiver, declared, typed);
             let slot: u64 = typed.field_application_count;
             match {
                 result == |tside|::TYPE_NONE -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_UNRESOLVED_SYMBOL, 0, 0, field, receiver),
@@ -4121,7 +4121,7 @@ machine type_build_selection(
                             |inferred_call_types|::complete_arguments(tables, resolved, commit, resolved.type_parameters[member - 1], call, 0, 0, args, typed),
                         false -> 0
                     };
-                    let signature: u32 = |substitution|::instantiate(resolved, applied, call, @mutable typed.pool);
+                    let signature: u32 = |substitution|::instantiate(resolved, applied, call, typed);
                     let committed: u32 = |tside|::retain_boundary_application(typed, commit, 0, applied, signature, start, end);
                     match preparation == 0 || committed == 0 || signature == |tside|::TYPE_NONE || (member > 0 && member <= resolved.type_parameters.length
                             && resolved.type_parameters[member - 1].count > 0 && applied == 0) {
@@ -5289,7 +5289,7 @@ machine finish_expression_type(
                                                     match |tside|::type_kind(@typed.pool, receiver) == |tside|::TY_KIND_GENERIC_INSTANCE && callee_sym > 0
                                                             && (callee_sym as u64) <= resolved.symbol_parent.length && resolved.symbol_parent[(callee_sym - 1) as u64] == owner {
                                                         true -> {
-                                                            let inst: u32 = |substitution|::instantiate(resolved, receiver, signature, @mutable typed.pool);
+                                                            let inst: u32 = |substitution|::instantiate(resolved, receiver, signature, typed);
                                                             match inst != |tside|::TYPE_NONE {
                                                                 true -> inst,
                                                                 false -> signature
@@ -6286,7 +6286,7 @@ machine erased_application(
                                         value.machine_arguments,
                                         typed
                                     );
-                                    let applied: u32 = |substitution|::instantiate(resolved, instance, result, @mutable typed.pool);
+                                    let applied: u32 = |substitution|::instantiate(resolved, instance, result, typed);
                                     match applied != 0 && closed_indices(resolved, typed, symbol, parameters, instance, parameters.count) && row <= typed.expr_types.length
                                             && row <= typed.call_targets.length {
                                         false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_TYPE_MISMATCH, start, end, result, applied),
@@ -6361,7 +6361,7 @@ machine erased_application(
             _ -> {
                 let argument: |rel|::PageHandle = tables.expressions.expression_handles[at];
                 let declared: u32 = |type_declarations|::get_sym_type(typed, parameter);
-                let expected: u32 = |substitution|::instantiate(resolved, instance, declared, @mutable typed.pool);
+                let expected: u32 = |substitution|::instantiate(resolved, instance, declared, typed);
                 push_expr_work(stack, WORK_CHECK_ERASED_INPUT, argument, expected, 0, typed);
                 push_expr_work(stack, WORK_EXPR_EXPAND, argument, expected, 0, typed);
                 inputs(tables, resolved, symbol, instance, arguments, start, end, offset + 1, stack, typed)

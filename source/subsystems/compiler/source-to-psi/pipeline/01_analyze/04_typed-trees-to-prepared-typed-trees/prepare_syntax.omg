@@ -6030,8 +6030,8 @@ machine close_boundary(
             transition caller == |tside|::TYPE_NONE {
                 true -> |pside|::CallTarget::Missing,
                 false -> {
-                    let receiver: u32 = |substitution|::instantiate(resolved, caller, row.receiver, @mutable typed.pool);
-                    let signature: u32 = |substitution|::instantiate(resolved, caller, row.signature, @mutable typed.pool);
+                    let receiver: u32 = |substitution|::instantiate(resolved, caller, row.receiver, typed);
+                    let signature: u32 = |substitution|::instantiate(resolved, caller, row.signature, typed);
                     transition !|tside|::portable_boundary_receiver(resolved, @typed.pool, receiver) || signature == |tside|::TYPE_NONE {
                         true -> |pside|::CallTarget::Missing,
                         false -> {
@@ -6311,12 +6311,12 @@ machine close_machine(
                         // Close the callback and the alias in their own scopes.
                         // Only compare the signatures after both substitutions.
                         let subject: u32 = caller_type(resolved, specs, slot, 0, 0, typed);
-                        let provided: u32 = |substitution|::instantiate(resolved, subject, typed.sym_types[supplied], @mutable typed.pool);
+                        let provided: u32 = |substitution|::instantiate(resolved, subject, typed.sym_types[supplied], typed);
                         let declared: u32 = typed.sym_types[expected];
                         let receiver: u32 = caller_type(resolved, specs, cursor, |pside|::callback_argument(applied), provided, typed);
-                        let alias: u32 = |substitution|::instantiate(resolved, receiver, declared, @mutable typed.pool);
+                        let alias: u32 = |substitution|::instantiate(resolved, receiver, declared, typed);
                         let raw: u32 = resolve_callable_machine_type(typed, alias, 8);
-                        let signature: u32 = |substitution|::instantiate(resolved, alias, raw, @mutable typed.pool);
+                        let signature: u32 = |substitution|::instantiate(resolved, alias, raw, typed);
                         match subject != 0 && receiver != 0 && signature != 0 && provided == signature && effects.suspend_modality == contract.suspend_modality
                                 && effects.block_modality == contract.block_modality {
                             true -> applied,
@@ -6397,7 +6397,7 @@ machine close_machine(
                         let instance: u32 = caller_type(resolved, @prepared.specs, cursor, 0, 0, typed);
                         let applied: u32 = match instance == |tside|::TYPE_NONE {
                             true -> |tside|::TYPE_NONE,
-                            false -> |substitution|::instantiate(resolved, instance, type_id, @mutable typed.pool)
+                            false -> |substitution|::instantiate(resolved, instance, type_id, typed)
                         };
                         ClosedArgument {
                             structure: |tside|::structured_argument(resolved, @typed.pool, applied),
