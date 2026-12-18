@@ -681,7 +681,6 @@ impl TerminalExecution<'_> {
         Ok((start, total, leaf_scalar, elem_bytes as usize))
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn read_scalar_array_range(
         &self,
         depth: usize,
@@ -721,7 +720,6 @@ impl TerminalExecution<'_> {
         Ok(())
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn write_scalar_array_range(
         &mut self,
         depth: usize,

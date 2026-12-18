@@ -193,7 +193,6 @@ impl<'input> WindowsStdIoImport<'input> {
         self.operation.uses_host_descriptor(&self.output)
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(in crate::execution::host_imports) fn admit(
         program: &TerminalProgram,
         declaration: &BoundaryMachineDeclaration,

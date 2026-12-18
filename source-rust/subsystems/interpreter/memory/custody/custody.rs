@@ -628,7 +628,6 @@ pub(crate) fn retiring_structural_home(
 /// Decomposition changes custody, never the allocation or its payload bytes.
 /// The exact intrinsic claim or affine wrapper entry ends here. Each component
 /// keeps its own claims and is consumed through the ordinary projection machinery.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn decompose_owned_subject(
     types: &crate::embedding::program::ProgramDeclarations<'_, StructuralTypeDeclaration>,
     values: &RuntimeRows<PlaceId, TerminalStructuralValue>,
@@ -981,7 +980,6 @@ pub(crate) fn direct_scalar_field_type(
     })
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn transfer_claims(
     structural_types: &crate::embedding::program::ProgramDeclarations<
         '_,

@@ -16,7 +16,6 @@ pub(crate) fn container_range(
     Ok(start..end)
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn apply_fragment(
     bytes: &mut [u8],
     byte_order: ByteOrder,
