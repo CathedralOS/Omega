@@ -2238,3 +2238,288 @@ public machine test_wired_lockfile_entrypoints()
     };
     require_true(is_unk);
 }
+
+machine fill_lock_u64_range(
+    out: @mutable [u64],
+    idx: u64,
+    count: u64,
+    base: u64
+)
+    requires count <= out.length && count <= 64u64 && base <= 100000u64 && idx <= count
+    terminates by count - idx
+{
+    transition idx < count {
+        true -> {
+            out[idx] = base + idx;
+            fill_lock_u64_range(out, idx + 1u64, count, base)
+        },
+        false -> {}
+    }
+}
+
+machine fill_lock_occurrences_product_only(
+    out: @mutable [|oros|::LockOccurrenceRow],
+    idx: u64,
+    count: u64,
+    base_ident: u64,
+    target_profile: u64,
+    exec_profile: u64
+)
+    requires count <= out.length && count <= 64u64 && base_ident <= 100000u64 && idx <= count
+    terminates by count - idx
+{
+    transition idx < count {
+        true -> {
+            out[idx] = |oros|::LockOccurrenceRow {
+                package_identity: base_ident + idx,
+                purpose: |oros|::PURPOSE_PRODUCT,
+                target_profile: target_profile,
+                has_build_execution_profile: true,
+                build_execution_profile: exec_profile,
+                has_semantic_binding: idx > 0u64,
+                bound_package_identity: base_ident
+            };
+            fill_lock_occurrences_product_only(out, idx + 1u64, count, base_ident, target_profile, exec_profile)
+        },
+        false -> {}
+    }
+}
+
+public machine test_unbounded_lock_target_occurrences_csr_and_fail_closed_validation()
+    satisfies LockfilePrimitivesTests::run
+    crashes? Trap
+{
+    // 24 packages (> MAX_LOCK_PACKAGES = 16) in a chain 100..123 with a build edge 100 -> 120,
+    // so packages 0..20 have Product (20 rows) and packages 20..24 have Product+Build (8 rows) = 28 occurrences.
+    mutable pkg_keys: [u64; 24];
+    mutable pkg_idents: [u64; 24];
+    fill_lock_u64_range(@mutable pkg_keys[..], 0u64, 24u64, 100u64);
+    fill_lock_u64_range(@mutable pkg_idents[..], 0u64, 24u64, 1000u64);
+
+    mutable reqs: [|oros|::DependencyRequestEdge; 24];
+    reqs[0u64] = |oros|::DependencyRequestEdge {
+        requester_key_id: 100u64,
+        purpose: |oros|::PURPOSE_PRODUCT,
+        selected_key_id: 101u64
+    };
+    reqs[1u64] = |oros|::DependencyRequestEdge {
+        requester_key_id: 100u64,
+        purpose: |oros|::PURPOSE_BUILD,
+        selected_key_id: 120u64
+    };
+    init_chain_requests_step(1u64, 23u64, @mutable reqs[1u64..24u64]);
+
+    mutable occurrences: [|oros|::LockOccurrenceRow; 28];
+    fill_lock_occurrences_product_only(@mutable occurrences[..], 0u64, 20u64, 1000u64, 77u64, 55u64);
+    // Packages 20..24 each have Product followed by Build.
+    occurrences[20u64] = |oros|::LockOccurrenceRow {
+        package_identity: 1020u64,
+        purpose: |oros|::PURPOSE_PRODUCT,
+        target_profile: 77u64,
+        has_build_execution_profile: true,
+        build_execution_profile: 55u64,
+        has_semantic_binding: false,
+        bound_package_identity: 0u64
+    };
+    occurrences[21u64] = |oros|::LockOccurrenceRow {
+        package_identity: 1020u64,
+        purpose: |oros|::PURPOSE_BUILD,
+        target_profile: 0u64,
+        has_build_execution_profile: true,
+        build_execution_profile: 55u64,
+        has_semantic_binding: false,
+        bound_package_identity: 0u64
+    };
+    occurrences[22u64] = |oros|::LockOccurrenceRow {
+        package_identity: 1021u64,
+        purpose: |oros|::PURPOSE_PRODUCT,
+        target_profile: 77u64,
+        has_build_execution_profile: true,
+        build_execution_profile: 55u64,
+        has_semantic_binding: false,
+        bound_package_identity: 0u64
+    };
+    occurrences[23u64] = |oros|::LockOccurrenceRow {
+        package_identity: 1021u64,
+        purpose: |oros|::PURPOSE_BUILD,
+        target_profile: 0u64,
+        has_build_execution_profile: true,
+        build_execution_profile: 55u64,
+        has_semantic_binding: false,
+        bound_package_identity: 0u64
+    };
+    occurrences[24u64] = |oros|::LockOccurrenceRow {
+        package_identity: 1022u64,
+        purpose: |oros|::PURPOSE_PRODUCT,
+        target_profile: 77u64,
+        has_build_execution_profile: true,
+        build_execution_profile: 55u64,
+        has_semantic_binding: false,
+        bound_package_identity: 0u64
+    };
+    occurrences[25u64] = |oros|::LockOccurrenceRow {
+        package_identity: 1022u64,
+        purpose: |oros|::PURPOSE_BUILD,
+        target_profile: 0u64,
+        has_build_execution_profile: true,
+        build_execution_profile: 55u64,
+        has_semantic_binding: false,
+        bound_package_identity: 0u64
+    };
+    occurrences[26u64] = |oros|::LockOccurrenceRow {
+        package_identity: 1023u64,
+        purpose: |oros|::PURPOSE_PRODUCT,
+        target_profile: 77u64,
+        has_build_execution_profile: true,
+        build_execution_profile: 55u64,
+        has_semantic_binding: true,
+        bound_package_identity: 1000u64
+    };
+    occurrences[27u64] = |oros|::LockOccurrenceRow {
+        package_identity: 1023u64,
+        purpose: |oros|::PURPOSE_BUILD,
+        target_profile: 0u64,
+        has_build_execution_profile: true,
+        build_execution_profile: 55u64,
+        has_semantic_binding: false,
+        bound_package_identity: 0u64
+    };
+
+    mutable edge_starts: [u32; 24];
+    mutable edge_ends: [u32; 24];
+    mutable edge_targets: [u32; 24];
+    mutable pending: [u32; 24];
+    mutable purpose_masks: [u8; 24];
+
+    // Positive: 24-package / 28-occurrence target validates through unified entrypoint.
+    let valid_v: |oros|::LockTargetVerdict = |ep|::lockfile_validate_lock_target_occurrences_csr(
+        false,
+        false,
+        @pkg_keys[..],
+        @pkg_idents[..],
+        @pkg_idents[..],
+        24u64,
+        100u64,
+        @reqs[..],
+        24u64,
+        @occurrences[..],
+        28u64,
+        77u64,
+        9001u64,
+        9001u64,
+        @mutable edge_starts[..],
+        @mutable edge_ends[..],
+        @mutable edge_targets[..],
+        @mutable pending[..],
+        @mutable purpose_masks[..]
+    );
+    require_true(
+        match valid_v {
+            |oros|::LockTargetVerdict::Valid -> true,
+            _ -> false
+        }
+    );
+
+    // Negative twin 1: unsorted package keys fail closed in CSR roster solver and clear masks.
+    mutable unsorted_keys: [u64; 24] = pkg_keys;
+    unsorted_keys[0u64] = 105u64;
+    let unsorted_v: |oros|::OccurrenceRosterVerdict = |ep|::lockfile_derive_occurrence_purpose_masks_csr(
+        @unsorted_keys[..],
+        24u64,
+        105u64,
+        @reqs[..],
+        24u64,
+        @mutable edge_starts[..],
+        @mutable edge_ends[..],
+        @mutable edge_targets[..],
+        @mutable pending[..],
+        @mutable purpose_masks[..]
+    );
+    require_true(
+        match unsorted_v {
+            |oros|::OccurrenceRosterVerdict::UnknownPackage -> true,
+            _ -> false
+        }
+    );
+    require_true(purpose_masks[0u64] == 0u8);
+
+    // Negative twin 2: unknown request purpose tag fails closed in CSR roster solver.
+    mutable bad_purpose_reqs: [|oros|::DependencyRequestEdge; 24] = reqs;
+    bad_purpose_reqs[1u64].purpose = 9u8;
+    let bad_purpose_v: |oros|::OccurrenceRosterVerdict = |ep|::lockfile_derive_occurrence_purpose_masks_csr(
+        @pkg_keys[..],
+        24u64,
+        100u64,
+        @bad_purpose_reqs[..],
+        24u64,
+        @mutable edge_starts[..],
+        @mutable edge_ends[..],
+        @mutable edge_targets[..],
+        @mutable pending[..],
+        @mutable purpose_masks[..]
+    );
+    require_true(
+        match bad_purpose_v {
+            |oros|::OccurrenceRosterVerdict::UnknownPackage -> true,
+            _ -> false
+        }
+    );
+
+    // Negative twin 3: missing final occurrence row fails closed with OccurrenceCoverage.
+    let short_occ_v: |oros|::LockTargetVerdict = |ep|::lockfile_validate_lock_target_occurrences_csr(
+        false,
+        false,
+        @pkg_keys[..],
+        @pkg_idents[..],
+        @pkg_idents[..],
+        24u64,
+        100u64,
+        @reqs[..],
+        24u64,
+        @occurrences[..],
+        27u64,
+        77u64,
+        9001u64,
+        9001u64,
+        @mutable edge_starts[..],
+        @mutable edge_ends[..],
+        @mutable edge_targets[..],
+        @mutable pending[..],
+        @mutable purpose_masks[..]
+    );
+    require_true(
+        match short_occ_v {
+            |oros|::LockTargetVerdict::OccurrenceCoverage -> true,
+            _ -> false
+        }
+    );
+
+    // Negative twin 4: mismatched decision subject digest fails closed with DecisionSourceMismatch.
+    let digest_err_v: |oros|::LockTargetVerdict = |ep|::lockfile_validate_lock_target_occurrences_csr(
+        false,
+        false,
+        @pkg_keys[..],
+        @pkg_idents[..],
+        @pkg_idents[..],
+        24u64,
+        100u64,
+        @reqs[..],
+        24u64,
+        @occurrences[..],
+        28u64,
+        77u64,
+        9001u64,
+        9002u64,
+        @mutable edge_starts[..],
+        @mutable edge_ends[..],
+        @mutable edge_targets[..],
+        @mutable pending[..],
+        @mutable purpose_masks[..]
+    );
+    require_true(
+        match digest_err_v {
+            |oros|::LockTargetVerdict::DecisionSourceMismatch -> true,
+            _ -> false
+        }
+    );
+}
