@@ -3,7 +3,7 @@
 //   - `{pm_transaction_planning_and_proposal}/command_lifecycle.omg`
 //   - `{package_manager_transaction_review_and_state}/change_decisions_render.omg`
 //   - `{package_manager_transaction_review_and_state}/transaction_review_and_state.omg`
-//   - `{package_manager_lockfile_primitives}/lockfile_wire.omg`
+//   - `{package_manager_lockfile_primitives}/wire/lockfile_wire.omg`
 //   - `driver/driver.omg`, `driver/proposal_recovery.omg`, `driver/publication_lifecycle.omg`
 //
 // Pure, deterministic, and bounded (zero `terminates?`): every loop proves
@@ -12,7 +12,7 @@
 use driver/driver.omg as pm_driver;
 use driver/transactions/proposal_recovery.omg as proposal_codec;
 use driver/transactions/publication_lifecycle.omg as pub_lifecycle;
-use {package_manager_lockfile_primitives}/lockfile_wire.omg as lfw;
+use {package_manager_lockfile_primitives}/wire/lockfile_wire.omg as lfw;
 use {package_manager_review_inspect}/reports/rendering.omg as review_render;
 use {package_manager_transaction_primitives}/proposal_encode.omg as prop_encode;
 use {package_manager_transaction_primitives}/proposal_validation.omg as prop_val;

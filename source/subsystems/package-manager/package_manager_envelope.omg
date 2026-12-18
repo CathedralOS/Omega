@@ -26,7 +26,7 @@ use {package_manager_local_capture_policy_and_identity}/local_capture_policy_and
 use {package_manager_local_recovery_and_staging}/local_recovery_and_staging.omg as pm_sub_25;
 use {package_manager_local_snapshot_publication}/local_snapshot_publication.omg as pm_sub_26;
 use {package_manager_local_tree_capture_and_observation}/local_tree_capture_and_observation.omg as pm_sub_27;
-use {package_manager_lockfile_primitives}/occurrence_roster.omg as pm_sub_28;
+use {package_manager_lockfile_primitives}/roster/occurrence_roster.omg as pm_sub_28;
 use {package_manager_review_audit}/audit.omg as pm_sub_29;
 use {package_manager_review_build_session}/order.omg as pm_sub_30;
 use {package_manager_review_candidate}/records/occurrences.omg as pm_sub_31;

@@ -8,12 +8,11 @@ use {pm_publication_transaction}/publication_transaction.omg as pubtx;
 use {pm_lockfile_target_and_acceptance}/lockfile_target_validation.omg as ltv;
 use {pm_lockfile_text_and_framing}/acceptance_wire.omg as aw;
 use {pm_lockfile_text_and_framing}/lock_acceptance_and_budget.omg as lab;
-use hex_and_canonical.omg as hc;
+use wire/hex_and_canonical.omg as hc;
 use lockfile.omg as lf;
-use lockfile_wire.omg as lfw;
-use occurrence_roster.omg as oros;
-use policy_membership.omg as pm;
-use lockfile_entrypoints.omg as ep;
+use wire/lockfile_wire.omg as lfw;
+use roster/occurrence_roster.omg as oros;
+use roster/policy_membership.omg as pm;
 
 public trait LockfilePrimitivesTests {
     machine run()
@@ -2198,33 +2197,33 @@ public machine test_wired_lockfile_entrypoints()
     satisfies LockfilePrimitivesTests::run
     crashes? Trap
 {
-    require_true(|ep|::lockfile_decode_lower_hex_nibble(97u8) == 10u8);
-    require_true(|ep|::lockfile_decode_lower_hex_nibble(65u8) > 15u8);
+    require_true(|lf|::lockfile_decode_lower_hex_nibble(97u8) == 10u8);
+    require_true(|lf|::lockfile_decode_lower_hex_nibble(65u8) > 15u8);
 
-    require_true(|ep|::lockfile_parse_purpose_name("product") == |lfw|::PURPOSE_PRODUCT);
-    require_true(|ep|::lockfile_parse_purpose_name("build") == |lfw|::PURPOSE_BUILD);
-    require_true(|ep|::lockfile_parse_purpose_name("bogus") > |lfw|::PURPOSE_BUILD);
+    require_true(|lf|::lockfile_parse_purpose_name("product") == |lfw|::PURPOSE_PRODUCT);
+    require_true(|lf|::lockfile_parse_purpose_name("build") == |lfw|::PURPOSE_BUILD);
+    require_true(|lf|::lockfile_parse_purpose_name("bogus") > |lfw|::PURPOSE_BUILD);
 
     mutable targets: [|lfw|::LockTargetWireRecord; 1];
     targets[0u64].source_offset = 0u64;
     targets[0u64].source_length = 3u64;
-    require_true(|ep|::lockfile_entrypoints_verify_targets_same_source_graph("abc", @targets[..], 1u64) == |lfw|::LOCK_WIRE_OK);
-    require_true(|ep|::lockfile_entrypoints_verify_targets_same_source_graph("", @targets[..], 0u64) == |lfw|::LOCK_WIRE_ERR_EMPTY_TARGETS);
+    require_true(|lf|::lockfile_entrypoints_verify_targets_same_source_graph("abc", @targets[..], 1u64) == |lfw|::LOCK_WIRE_OK);
+    require_true(|lf|::lockfile_entrypoints_verify_targets_same_source_graph("", @targets[..], 0u64) == |lfw|::LOCK_WIRE_ERR_EMPTY_TARGETS);
 
     let sorted_ids: [u64; 3] = [10u64, 20u64, 30u64];
-    require_true(|ep|::lockfile_binary_search_u64(@sorted_ids[..], 3u64, 20u64));
-    require_true(!|ep|::lockfile_binary_search_u64(@sorted_ids[..], 3u64, 25u64));
+    require_true(|lf|::lockfile_binary_search_u64(@sorted_ids[..], 3u64, 20u64));
+    require_true(!|lf|::lockfile_binary_search_u64(@sorted_ids[..], 3u64, 25u64));
 
     let pkg_ids: [u64; 1] = [10u64];
     mutable reqs: [|oros|::DependencyRequestEdge; 1];
     mutable masks: [u8; 16];
-    let verdict: |oros|::OccurrenceRosterVerdict = |ep|::lockfile_derive_occurrence_purpose_masks(@pkg_ids[..], 1u64, 10u64, @reqs[..], 0u64, @mutable masks);
+    let verdict: |oros|::OccurrenceRosterVerdict = |lf|::lockfile_derive_occurrence_purpose_masks(@pkg_ids[..], 1u64, 10u64, @reqs[..], 0u64, @mutable masks);
     let is_ok: bool = match verdict {
         |oros|::OccurrenceRosterVerdict::Ok -> true,
         _ -> false
     };
     require_true(is_ok);
-    let bad_verdict: |oros|::OccurrenceRosterVerdict = |ep|::lockfile_derive_occurrence_purpose_masks(
+    let bad_verdict: |oros|::OccurrenceRosterVerdict = |lf|::lockfile_derive_occurrence_purpose_masks(
         @pkg_ids[..],
         1u64,
         99u64,
@@ -2392,7 +2391,7 @@ public machine test_unbounded_lock_target_occurrences_csr_and_fail_closed_valida
     mutable purpose_masks: [u8; 24];
 
     // Positive: 24-package / 28-occurrence target validates through unified entrypoint.
-    let valid_v: |oros|::LockTargetVerdict = |ep|::lockfile_validate_lock_target_occurrences_csr(
+    let valid_v: |oros|::LockTargetVerdict = |lf|::lockfile_validate_lock_target_occurrences_csr(
         false,
         false,
         @pkg_keys[..],
@@ -2423,7 +2422,7 @@ public machine test_unbounded_lock_target_occurrences_csr_and_fail_closed_valida
     // Negative twin 1: unsorted package keys fail closed in CSR roster solver and clear masks.
     mutable unsorted_keys: [u64; 24] = pkg_keys;
     unsorted_keys[0u64] = 105u64;
-    let unsorted_v: |oros|::OccurrenceRosterVerdict = |ep|::lockfile_derive_occurrence_purpose_masks_csr(
+    let unsorted_v: |oros|::OccurrenceRosterVerdict = |lf|::lockfile_derive_occurrence_purpose_masks_csr(
         @unsorted_keys[..],
         24u64,
         105u64,
@@ -2446,7 +2445,7 @@ public machine test_unbounded_lock_target_occurrences_csr_and_fail_closed_valida
     // Negative twin 2: unknown request purpose tag fails closed in CSR roster solver.
     mutable bad_purpose_reqs: [|oros|::DependencyRequestEdge; 24] = reqs;
     bad_purpose_reqs[1u64].purpose = 9u8;
-    let bad_purpose_v: |oros|::OccurrenceRosterVerdict = |ep|::lockfile_derive_occurrence_purpose_masks_csr(
+    let bad_purpose_v: |oros|::OccurrenceRosterVerdict = |lf|::lockfile_derive_occurrence_purpose_masks_csr(
         @pkg_keys[..],
         24u64,
         100u64,
@@ -2466,7 +2465,7 @@ public machine test_unbounded_lock_target_occurrences_csr_and_fail_closed_valida
     );
 
     // Negative twin 3: missing final occurrence row fails closed with OccurrenceCoverage.
-    let short_occ_v: |oros|::LockTargetVerdict = |ep|::lockfile_validate_lock_target_occurrences_csr(
+    let short_occ_v: |oros|::LockTargetVerdict = |lf|::lockfile_validate_lock_target_occurrences_csr(
         false,
         false,
         @pkg_keys[..],
@@ -2495,7 +2494,7 @@ public machine test_unbounded_lock_target_occurrences_csr_and_fail_closed_valida
     );
 
     // Negative twin 4: mismatched decision subject digest fails closed with DecisionSourceMismatch.
-    let digest_err_v: |oros|::LockTargetVerdict = |ep|::lockfile_validate_lock_target_occurrences_csr(
+    let digest_err_v: |oros|::LockTargetVerdict = |lf|::lockfile_validate_lock_target_occurrences_csr(
         false,
         false,
         @pkg_keys[..],
