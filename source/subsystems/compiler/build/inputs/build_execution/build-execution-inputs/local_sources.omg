@@ -176,7 +176,7 @@ public machine assemble_package(
     output: @mutable |prelude|::PreparedSources
 ) -> bool {
     mutable empty: [|graph|::PackageKeyDigest; 1];
-    assemble_product(key, @empty[..0], requests, files, count, bytes, used, output)
+    assemble_product(key, @empty[..0], 0, requests, files, count, bytes, used, output)
 }
 
 // The reader supplies the closed package set independently of captured
@@ -210,6 +210,7 @@ public machine assemble_product_slices(
             collect_core(
                 Owner::Package { key: root },
                 packages,
+                0,
                 requests,
                 request_edges,
                 request_local_paths,
@@ -234,6 +235,7 @@ public machine assemble_product_slices(
 public machine assemble_product(
     root: |provenance|::PackageKeyIdentity,
     packages: @[|graph|::PackageKeyDigest],
+    private_count: u64,
     requests: @|authored|::EntryImports,
     files: @mutable [|custody|::SourceFile],
     count: u64,
@@ -247,7 +249,7 @@ public machine assemble_product(
             clear(output);
             false
         },
-        false -> collect(Owner::Package { key: root }, packages, requests, files, count, bytes, used, output)
+        false -> collect(Owner::Package { key: root }, packages, private_count, requests, files, count, bytes, used, output)
     }
 }
 
@@ -272,6 +274,7 @@ public machine assemble_slices(
     collect_core(
         Owner::Standalone,
         @empty[..],
+        0,
         requests,
         request_edges,
         request_local_paths,
@@ -301,7 +304,7 @@ public machine assemble(
     output: @mutable |prelude|::PreparedSources
 ) -> bool {
     mutable empty: [|graph|::PackageKeyDigest; 1];
-    collect(Owner::Standalone, @empty[..0], requests, files, count, bytes, used, output)
+    collect(Owner::Standalone, @empty[..0], 0, requests, files, count, bytes, used, output)
 }
 
 machine installed_only(
@@ -355,6 +358,7 @@ public machine assemble_member_slices(
             collect_core(
                 owner,
                 @empty[..],
+                0,
                 requests,
                 request_edges,
                 request_local_paths,
@@ -395,7 +399,7 @@ public machine assemble_member(
                 false -> Owner::Standalone
             };
             mutable empty: [|graph|::PackageKeyDigest; 1];
-            collect(owner, @empty[..0], requests, files, 1, bytes, used, output)
+            collect(owner, @empty[..0], 0, requests, files, 1, bytes, used, output)
         }
     }
 }
@@ -406,6 +410,7 @@ public machine assemble_member(
 machine collect_core(
     owner: Owner,
     packages: @[|graph|::PackageKeyDigest],
+    private_count: u64,
     requests: |authored|::EntryImportsHeader,
     request_edges: @[|authored|::Occurrence],
     request_local_paths: @[|custody|::TextSpan],
@@ -431,7 +436,8 @@ machine collect_core(
     pages.used = used;
     transition {
         count == 0 || count > files.length || count > max_files || used > bytes.length -> false,
-        requests.local_count != count - 1 || requests.local_count > request_local_paths.length || requests.used > request_paths.length -> false,
+        private_count > requests.local_count || requests.local_count != count - 1 || requests.local_count > request_local_paths.length || requests.used > request_paths.length ->
+            false,
         !admitted_slices(owner, packages, requests, request_local_paths, request_owners, request_paths, @files[..count], @bytes[..used], 0) -> false,
         !|authored|::closure_slices(requests, request_edges, request_package_capacity, @mutable chosen, selection_active, selection_edges, expanded, true) ->
             false,
@@ -441,10 +447,13 @@ machine collect_core(
             let edges: @[|authored|::Occurrence] = @selection_edges[..chosen.count];
             transition {
                 !append(edges, files, bytes, @mutable pages, 0) -> false,
-                !bind_slices(edges, @mutable imports_out[..chosen.count], requests.local_count, requests.count, requests.entry_length > 0, @pages, max_files, max_ordinal, 0, 0) ->
+                // Build-selected declaration pages precede local imports. They
+                // already own slots but have no authored use in the entry.
+                !bind_slices(edges, @mutable imports_out[..chosen.count], requests.local_count, requests.count, requests.entry_length > 0, @pages, max_files, max_ordinal, private_count, 0) ->
                     false,
                 _ -> {
-                    match pages.count > count {
+                    output.roots.private_count = private_count;
+                    match pages.count > count || private_count > 0 {
                         true -> {
                             output.roots.deferred_bodies = |sources|::DeferredBodies::Installed;
                         },
@@ -463,6 +472,7 @@ machine collect_core(
 machine collect(
     owner: Owner,
     packages: @[|graph|::PackageKeyDigest],
+    private_count: u64,
     requests: @|authored|::EntryImports,
     files: @mutable [|custody|::SourceFile],
     count: u64,
@@ -477,6 +487,7 @@ machine collect(
     let ok: bool = collect_core(
         owner,
         packages,
+        private_count,
         header_of_imports(requests),
         @requests.edges[..],
         @requests.local_paths[..],

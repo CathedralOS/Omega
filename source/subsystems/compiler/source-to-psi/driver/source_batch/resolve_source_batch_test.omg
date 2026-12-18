@@ -613,6 +613,69 @@ public machine test_ranking_view_stops_at_the_nearest_machine_scope()
     check(ranking_of(@symbols, overloaded) in |side|::RankingViewSelection::Unresolved);
 }
 
+public machine test_private_roots_select_declarations_without_import_aliases()
+    satisfies ResolveSourceBatchTests::run
+    crashes? Trap
+{
+    let bytes: @[u8] = "machine start() {}public boundary trait TimeHost {}machine unrelated() {}";
+    let files: [|custody|::SourceFile; 2] = [file(0, 0, 18), file(1, 18, 55)];
+    let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
+    let imports: [|sources|::SourceImportBinding; 0] = [];
+    mutable pages: [|batch|::ParsedSource; 2];
+    mutable bindings: [|resolve_batch|::ResolvedPage; 1];
+    mutable first: |resolve_batch|::ResolvedPage;
+    mutable symbols: |side|::ResolvedSyntaxSideTable;
+    check(|batch|::parse_selected(@files[..], bytes, @all, 7, @mutable pages[..]) in |batch|::BatchResult::Complete);
+    check(|resolve_batch|::resolve_imported_with_entry(
+        @bytes[..18],
+        files[0],
+        @pages[0].parsed.roots,
+        bytes,
+        @pages[1..],
+        |sources|::SourceRoots { .. },
+        @imports[..],
+        @mutable first,
+        @mutable bindings[..],
+        @mutable symbols
+    ) in |resolve_batch|::ModuleResult::Complete);
+    check(bindings[0].module_scope == |side|::SYMBOL_NONE);
+    check(|resolve_batch|::resolve_imported_with_entry(
+        @bytes[..18],
+        files[0],
+        @pages[0].parsed.roots,
+        bytes,
+        @pages[1..],
+        |sources|::SourceRoots {
+            private_count: 1,
+            deferred_bodies: |sources|::DeferredBodies::Installed,
+            ..
+        },
+        @imports[..],
+        @mutable first,
+        @mutable bindings[..],
+        @mutable symbols
+    ) in |resolve_batch|::ModuleResult::Complete);
+    let scope: u32 = bindings[0].module_scope;
+    check(scope > |side|::ROOT_SYMBOL);
+    let name: u32 = |side|::lookup_name_id(@symbols.names, "TimeHost");
+    let service: u32 = |side|::find_child_by_name_and_kind(@symbols, scope, name, |side|::KIND_TRAIT);
+    check(|side|::body_deferred(@symbols, bindings[0].root_syms[1]));
+    check(service != |side|::SYMBOL_NONE && service == bindings[0].root_syms[0]);
+    check(|side|::find_child_by_name_and_kind(@symbols, |side|::ROOT_SYMBOL, name, |side|::KIND_TRAIT) == |side|::SYMBOL_NONE);
+    check(|resolve_batch|::resolve_imported_with_entry(
+        @bytes[..18],
+        files[0],
+        @pages[0].parsed.roots,
+        bytes,
+        @pages[1..],
+        |sources|::SourceRoots { private_count: 2, .. },
+        @imports[..],
+        @mutable first,
+        @mutable bindings[..],
+        @mutable symbols
+    ) in |resolve_batch|::ModuleResult::InvalidPage);
+}
+
 public machine test_ranking_views_use_only_visible_imported_declarations()
     satisfies ResolveSourceBatchTests::run
     crashes? Trap
@@ -638,6 +701,24 @@ public machine test_ranking_views_use_only_visible_imported_declarations()
         @mutable bindings[..],
         @mutable symbols
     ) in |resolve_batch|::ModuleResult::Complete);
+    // A real import of an independently selected page still checks its bodies.
+    check(|resolve_batch|::resolve_imported_with_entry(
+        @bytes[..225],
+        files[0],
+        @pages[0].parsed.roots,
+        bytes,
+        @pages[1..],
+        |sources|::SourceRoots {
+            private_count: 1,
+            deferred_bodies: |sources|::DeferredBodies::Installed,
+            ..
+        },
+        @imports[..],
+        @mutable first,
+        @mutable bindings[..],
+        @mutable symbols
+    ) in |resolve_batch|::ModuleResult::Complete);
+    check(!|side|::body_deferred(@symbols, bindings[0].root_syms[1]));
     // The import occupies the first root and has no declaration symbol.
     check(first.root_syms[0] == |side|::SYMBOL_NONE);
     selected_declaration(@symbols, first.root_syms[1], bindings[0].root_syms[0]);

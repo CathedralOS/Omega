@@ -1,3 +1,10 @@
+use host/package_closure.omg as packages;
+use host/dependency_ceilings.omg as ceilings;
+use product/service_declarations.omg as services;
+use {build_inputs}/dependency_graph.omg as graph;
+use {build_inputs_build_execution_inputs}/local_sources.omg as local;
+use {wire}/codec_bytes.omg as codec;
+use {wire}/record_views.omg as views;
 use product/provider_declarations.omg as providers;
 use {source_admission}/custody.omg;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
@@ -283,4 +290,74 @@ public machine test_child_uses_installed_path_from_the_issuing_import()
     check(|product|::request_operand(source, 0, 1, @items[..], @members[..], "|old|::Ops::run", true, @mutable output));
     check(output.local_count == 1 && output.count == 1 && output.edges[0].ordinal == 0);
     check(|bytes|::bytes_equal(|product|::selected_path(@output), "old.omg"));
+}
+
+public machine test_service_import_belongs_to_the_returning_build()
+    satisfies ProductImportTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "use {sys}/clock.omg as s;";
+    let members: [|ids|::Identifier; 1] = [name(10, 15)];
+    mutable items: [|imports|::UseItem; 1];
+    items[0] = |imports|::UseItem {
+        root: name(5, 8),
+        components: |rel|::page_handle_span(0, 1, 1),
+        alias: name(23, 24),
+        span: span(0, 24),
+        ..
+    };
+    mutable closure: |packages|::Closure;
+    closure.count = 4;
+    closure.packages[0].bytes[31] = 1;
+    closure.packages[1].bytes[31] = 2;
+    closure.packages[2].bytes[31] = 3;
+    closure.packages[3].bytes[31] = 4;
+    closure.root = closure.packages[0];
+    closure.length = 2;
+    closure.used = 6;
+    check(|codec|::patch_bytes(@mutable closure.aliases[..], 0, "syssys"));
+    closure.edges[0] = |graph|::PackageDependencyEdge {
+        requester: closure.root,
+        target: closure.packages[2],
+        purpose: |graph|::PURPOSE_PRODUCT,
+        alias_offset: 3,
+        alias_len: 3
+    };
+    closure.edges[1] = |graph|::PackageDependencyEdge {
+        requester: closure.packages[1],
+        target: closure.packages[3],
+        purpose: |graph|::PURPOSE_PRODUCT,
+        alias_offset: 0,
+        alias_len: 3
+    };
+    closure.ceilings.count = 1;
+    closure.ceilings.used = 9;
+    check(|codec|::patch_bytes(@mutable closure.ceilings.names[..], 0, "|s|::Time"));
+    closure.ceilings.services[0] = |ceilings|::Service {
+        identity: |ceilings|::Identity::Deferred,
+        name: |views|::FieldSpan { offset: 0, length: 9 },
+        ..
+    };
+    check(!|services|::capture(source, @items[..0], @members[..], @mutable closure.ceilings, 0));
+    check(|services|::capture(source, @items[..], @members[..], @mutable closure.ceilings, 0));
+    // The child returns before the root, and reuses the same qualifier.
+    closure.ceilings.services[0].bound = true;
+    closure.ceilings.services[1] = closure.ceilings.services[0];
+    closure.ceilings.services[1].alias_offset = 3;
+    closure.ceilings.services[1].identity = |ceilings|::Identity::Deferred;
+    closure.ceilings.count = 2;
+    closure.ceilings.bound = 2;
+    check(|services|::capture(source, @items[..], @members[..], @mutable closure.ceilings, 1));
+    closure.status = |packages|::Status::Closed;
+    mutable files: |authored|::EntryImports;
+    check(|local|::begin("main.omg", @mutable files));
+    check(|services|::reserve(@mutable closure, @mutable files));
+    check(files.count == 0 && files.local_count == 2);
+    check(files.owners[0] == 4 && files.owners[1] == 3);
+    check(
+        match closure.ceilings.services[0].identity {
+            |ceilings|::Identity::Selected { page, member } -> page == 1 && |views|::view_bytes_equal(@closure.ceilings.names[..], member, "Time"),
+            _ -> false
+        }
+    );
 }

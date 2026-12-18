@@ -123,6 +123,7 @@ public data Preparation [copy] {
     case InvalidParameters;
     case CheckFailed(outcome: |frontend|::ParseThroughCheckResult);
     case InvalidSources;
+    case InvalidService(index: u64);
     case ParseFailed;
     case InvalidEncoding;
     case InvalidSource;
@@ -149,6 +150,7 @@ public machine preparation_message(
         Preparation::WrongType -> "invalid entry parameter type",
         Preparation::InvalidParameters -> "invalid Product parameters",
         Preparation::CheckFailed { .. } -> "could not check Product source",
+        Preparation::InvalidService { .. } -> "invalid dependency service declaration",
         Preparation::InvalidSources -> "cannot resolve the selected local Product sources",
         Preparation::ParseFailed -> "could not parse Product source",
         Preparation::InvalidEncoding -> "invalid UTF-8 in Product source",

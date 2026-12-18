@@ -1,3 +1,10 @@
+use {build_inputs_build_execution_inputs}/local_sources.omg;
+use product/service_declarations.omg as services;
+use {build_inputs_build_execution_inputs}/build_imports.omg as authored;
+use {stage01_data_and_domain_declarations}/imports.omg;
+use {syntax_trees_text}/names/identifiers.omg as ids;
+use {syntax_trees_text}/storage/relocation.omg as rel;
+use host/dependency_ceilings.omg as ceilings;
 use product/dependency_reach.omg as reach;
 use host/package_closure.omg as packages;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
@@ -98,6 +105,14 @@ public machine test_only_reached_crossings_must_satisfy_each_registered_ceiling(
     expect(|reach|::check(@graph, true, @resolved, @typed, @program, @verdict, 1, @mutable scratch) in |reach|::Result::Exceeded);
     expect(|bytes|::patch_bytes(@mutable graph.ceilings.names[..], 0, "root::Exit"));
     expect(|reach|::check(@graph, true, @resolved, @typed, @program, @verdict, 1, @mutable scratch) in |reach|::Result::Admitted);
+    // Even identical bytes must not satisfy a pending Product service.
+    graph.ceilings.services[0].identity = |ceilings|::Identity::Deferred;
+    expect(|reach|::check(@graph, true, @resolved, @typed, @program, @verdict, 1, @mutable scratch) in |reach|::Result::Unresolved);
+    graph.ceilings.services[0].identity = |ceilings|::Identity::Resolved { symbol: program.machines[1].sym_id };
+    expect(|reach|::check(@graph, true, @resolved, @typed, @program, @verdict, 1, @mutable scratch) in |reach|::Result::Exceeded);
+    graph.ceilings.services[0].identity = |ceilings|::Identity::Resolved { symbol: service };
+    expect(|reach|::check(@graph, true, @resolved, @typed, @program, @verdict, 1, @mutable scratch) in |reach|::Result::Admitted);
+    graph.ceilings.services[0].identity = |ceilings|::Identity::Reflected;
     graph.edges[1] = graph.edges[0];
     graph.edges[1].alias_offset = 4;
     graph.length = 2;
@@ -106,9 +121,6 @@ public machine test_only_reached_crossings_must_satisfy_each_registered_ceiling(
     graph.ceilings.services[1].alias_offset = 4;
     graph.ceilings.count = 2;
     graph.ceilings.bound = 2;
-    graph.ceilings.deferred_count = 1;
-    expect(|reach|::check(@graph, true, @resolved, @typed, @program, @verdict, 1, @mutable scratch) in |reach|::Result::Unresolved);
-    graph.ceilings.deferred_count = 0;
     expect(|reach|::check(@graph, true, @resolved, @typed, @program, @verdict, 1, @mutable scratch) in |reach|::Result::Admitted);
     // Only a reached body needs a backing. The checked graph already
     // contains the selected body edge, including its service use.
@@ -158,4 +170,85 @@ public machine test_only_reached_crossings_must_satisfy_each_registered_ceiling(
     };
     verdict.calls.edges[0].callee_slot = 3;
     expect(|reach|::check(@graph, true, @resolved, @typed, @program, @verdict, 1, @mutable scratch) in |reach|::Result::Unresolved);
+}
+
+public machine test_deferred_service_uses_the_issuing_import_and_dependency_owner()
+    satisfies DependencyReachTests::run
+    crashes? Trap
+{
+    mutable graph: |packages|::Closure;
+    graph.root.bytes[0] = 1;
+    graph.packages[0] = graph.root;
+    graph.packages[1].bytes[0] = 2;
+    graph.count = 2;
+    graph.status = |packages|::Status::Closed;
+    graph.length = 1;
+    graph.edges[0].requester = graph.root;
+    graph.edges[0].target = graph.packages[1];
+    graph.edges[0].alias_len = 4;
+    graph.used = 4;
+    expect(|bytes|::patch_bytes(@mutable graph.aliases[..], 0, "leaf"));
+    graph.ceilings.count = 1;
+    graph.ceilings.bound = 1;
+    graph.ceilings.used = 9;
+    graph.ceilings.services[0].bound = true;
+    graph.ceilings.services[0].name.length = 9;
+    graph.ceilings.services[0].identity = |ceilings|::Identity::Deferred;
+    expect(|bytes|::patch_bytes(@mutable graph.ceilings.names[..], 0, "|t|::Time"));
+    let source: @[u8] = "use {leaf}/clock.omg as t;";
+    mutable items: [|imports|::UseItem; 1];
+    mutable members: [|ids|::Identifier; 1] = [name(11, 16)];
+    items[0] = |imports|::UseItem {
+        root: name(5, 9),
+        components: |rel|::page_handle_span(0, 1, 1),
+        alias: name(24, 25),
+        span: span(0, 25),
+        ..
+    };
+    mutable files: |authored|::EntryImports;
+    expect(|local_sources|::begin("main.omg", @mutable files));
+    expect(|services|::capture(source, @items[..], @members[..], @mutable graph.ceilings, 0));
+    expect(|services|::reserve(@mutable graph, @mutable files));
+    expect(files.count == 0 && files.local_count == 1 && files.owners[0] == 2);
+    match graph.ceilings.services[0].identity {
+        |ceilings|::Identity::Selected { page, member } -> {
+            expect(page == 1);
+            mutable resolved: |symbols|::ResolvedSyntaxSideTable;
+            let scope: u32 = declare(@mutable resolved, 0, |symbols|::KIND_MODULE, "clock");
+            let service: u32 = declare(@mutable resolved, scope, |symbols|::KIND_TRAIT, "Time");
+            expect(|services|::resolve(@resolved, scope, @graph.ceilings.names[..], member) == 0);
+            match service > 0 && (service as u64) <= resolved.symbol_is_boundary_trait.length {
+                false -> {
+                    crash Trap;
+                },
+                true -> {
+                    resolved.symbol_is_boundary_trait[(service as u64) - 1] = true;
+                    expect(|services|::resolve(@resolved, scope, @graph.ceilings.names[..], member) == service);
+                }
+            }
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    graph.ceilings.services[0].identity = |ceilings|::Identity::Deferred;
+    members[0].source_gen = 2;
+    expect(!|services|::capture(source, @items[..], @members[..], @mutable graph.ceilings, 0));
+
+    machine span(
+        start: u64,
+        end: u64
+    ) -> |rel|::SyntaxSourceSpan {
+        |rel|::SyntaxSourceSpan {
+            source_id: 0,
+            span: |rel|::SyntaxSpan { start: start, end: end }
+        }
+    }
+
+    machine name(
+        start: u64,
+        end: u64
+    ) -> |ids|::Identifier {
+        |ids|::ident_source_backed(1, span(start, end))
+    }
 }
