@@ -19,6 +19,25 @@ public machine spin_predicates_guard_eq(
     |opd|::guard_eq(a, b)
 }
 
+public machine spin_predicates_reduce_predicate_dag_slice(
+    nodes: @[|opd|::PredNode],
+    retry: |opd|::Guard,
+    answers: @mutable [u64]
+) -> |opd|::PredEvalResult {
+    |opd|::reduce_predicate_dag_slice(nodes, retry, answers)
+}
+
+public machine spin_predicates_decide_stable_word_slice(
+    nodes: @[|opd|::PredNode],
+    retry: |opd|::Guard,
+    tests: @[|opd|::StableTest],
+    min_val: u64,
+    max_val: u64,
+    answers: @mutable [u64]
+) -> |opd|::PredEvalResult {
+    |opd|::decide_stable_word_slice(nodes, retry, tests, min_val, max_val, answers)
+}
+
 public machine spin_predicates_slot_same_location(
     a: |rc|::ResidentSlot,
     b: |rc|::ResidentSlot
