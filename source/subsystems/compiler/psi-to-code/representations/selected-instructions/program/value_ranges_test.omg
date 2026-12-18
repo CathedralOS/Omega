@@ -284,6 +284,10 @@ public machine test_selected_value_ranges_unbounded_slices_above_caps(
     ) == |vr|::SVR_OK);
 
     // Direct-index hit + intersection + disjoint refinement fallback on block 39.
+    let blk39_span: |vr|::BlockRangeSpan = |prog_ep|::prog_value_ranges_block_refinements_slices(@block_offsets[..], 41u64, 80u64, 39u32);
+    require_true(blk39_span.start == 78u64 && blk39_span.end == 80u64);
+    let blk_oob_span: |vr|::BlockRangeSpan = |prog_ep|::prog_value_ranges_block_refinements_slices(@block_offsets[..], 41u64, 80u64, 40u32);
+    require_true(blk_oob_span.start == 0u64 && blk_oob_span.end == 0u64);
     let at_78: |vr|::OptValueRange = |prog_ep|::prog_value_ranges_range_at_block_slices(
         @reg_ranges[..],
         80u64,
@@ -324,8 +328,8 @@ public machine test_selected_value_ranges_unbounded_slices_above_caps(
         @block_ids[..],
         40u64
     ) == |vr|::SVR_OK);
-    let sparse_hit: |vr|::OptValueRange = |vr|::register_range_slice(@reg_ranges[..], 80u64, 159u32);
-    let sparse_miss: |vr|::OptValueRange = |vr|::register_range_slice(@reg_ranges[..], 80u64, 158u32);
+    let sparse_hit: |vr|::OptValueRange = |prog_ep|::prog_value_ranges_register_range_slice(@reg_ranges[..], 80u64, 159u32);
+    let sparse_miss: |vr|::OptValueRange = |prog_ep|::prog_value_ranges_register_range_slice(@reg_ranges[..], 80u64, 158u32);
     require_true(sparse_hit.some && |vr|::value_range_eq(sparse_hit.value, make_range(0i64, 100i64)) && !sparse_miss.some);
 
     fill_sparse_vregs_and_ranges(@mutable reg_ranges[..], @mutable vreg_ids[..], 0u64, 80u64, true);

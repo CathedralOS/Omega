@@ -292,3 +292,82 @@ public machine prog_value_ranges_range_at_block_slices(
         block_id
     )
 }
+
+public machine prog_contracts_seal_slice(
+    header: @|sp_pc|::ProgramContractHeader,
+    function_abis: @[|sp_pc|::FunctionAbiContractRow],
+    publication_machines: @[u64],
+    out_header: @mutable |sp_pc|::SealedProgramContractsHeader,
+    out_function_abis: @mutable [|sp_pc|::FunctionAbiContractRow]
+) -> u8 {
+    |sp_pc|::contracts_seal_slice(header, function_abis, publication_machines, out_header, out_function_abis)
+}
+
+public machine prog_contracts_find_function_abi_slice(
+    function_abis: @[|sp_pc|::FunctionAbiContractRow],
+    machine_id: u64
+) -> u64
+    ensures result <= function_abis.length
+{
+    |sp_pc|::contracts_find_function_abi_slice(function_abis, machine_id)
+}
+
+public machine prog_contracts_record_inlined_callee_slice(
+    inlined_callees: @mutable [|sp_pc|::InlinedCalleeRecord],
+    count: @mutable u64,
+    record: |sp_pc|::InlinedCalleeRecord
+) -> bool {
+    |sp_pc|::contracts_record_inlined_callee_slice(inlined_callees, count, record)
+}
+
+public machine prog_contracts_contains_inlined_callee_slice(
+    inlined_callees: @[|sp_pc|::InlinedCalleeRecord],
+    count: u64,
+    record: |sp_pc|::InlinedCalleeRecord
+) -> bool {
+    |sp_pc|::contracts_contains_inlined_callee_slice(inlined_callees, count, record)
+}
+
+public machine prog_provenance_push_inlined_obligation_slice(
+    target_inlined: @mutable [|sp_prov|::InlinedObligation],
+    count: u64,
+    machine_id: u64,
+    obligation_id: u32
+) -> |sp_prov|::AttachInlinedResult
+    ensures result.count <= target_inlined.length
+{
+    |sp_prov|::prov_push_inlined_obligation_slice(target_inlined, count, machine_id, obligation_id)
+}
+
+public machine prog_provenance_attach_inlined_slices(
+    target_inlined: @mutable [|sp_prov|::InlinedObligation],
+    target_count: u64,
+    callee_obligations: @[u32],
+    callee_nested: @[|sp_prov|::InlinedObligation],
+    callee_machine_id: u64
+) -> |sp_prov|::AttachInlinedResult
+    ensures result.count <= target_inlined.length
+{
+    |sp_prov|::prov_attach_inlined_slices(target_inlined, target_count, callee_obligations, callee_nested, callee_machine_id)
+}
+
+public machine prog_value_ranges_register_range_slice(
+    entries: @[|sp_vr|::RegisterRangeEntry],
+    count: u64,
+    register: u32
+) -> |sp_vr|::OptValueRange
+    requires count <= entries.length
+{
+    |sp_vr|::register_range_slice(entries, count, register)
+}
+
+public machine prog_value_ranges_block_refinements_slices(
+    block_offsets: @[u32],
+    block_offset_count: u64,
+    block_entry_count: u64,
+    block_id: u32
+) -> |sp_vr|::BlockRangeSpan
+    requires block_offset_count <= block_offsets.length
+{
+    |sp_vr|::block_refinements_slices(block_offsets, block_offset_count, block_entry_count, block_id)
+}
