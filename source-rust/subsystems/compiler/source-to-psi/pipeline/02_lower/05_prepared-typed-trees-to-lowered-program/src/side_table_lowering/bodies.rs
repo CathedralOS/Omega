@@ -829,7 +829,10 @@ fn lower_single_machine(
         .items
         .type_parameters(machine_decl.type_parameters)
         .iter()
-        .filter(|tp| matches!(tp.kind, syntax_trees::item::TypeParameterKind::Value { .. }))
+        .filter(|tp| {
+            matches!(tp.kind, syntax_trees::item::TypeParameterKind::Value { .. })
+                && !super::contracts::is_theorem_type_parameter(context, tp)
+        })
         .map(|tp| tp.name.as_str(context.syntax).to_owned())
         .collect();
     if !value_tparams.is_empty() && signature.parameters.len() >= value_tparams.len() {
@@ -5201,6 +5204,14 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     return self.recast_reference(cast.value, result_type, access, source);
                 }
                 let mut operand = self.lower_expression(cast.value)?;
+                if !matches!(cast.form, language_core::cast_form::CastForm::Entry(_))
+                    && cast.semantic_domain.is_empty()
+                    && let Some(ValueType::Record(operand_record, _, _)) = operand.result
+                    && let Some(ValueType::Record(target_record, _, _)) = result_type
+                    && operand_record == target_record
+                {
+                    return Ok(operand);
+                }
                 if let language_core::cast_form::CastForm::Entry(entry) = cast.form
                     && let Some(ValueType::Record(carrier, mut qualification, regions)) =
                         operand.result
@@ -5887,6 +5898,14 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 })
             }
             ExpressionNode::Call(call) => {
+                if let Some(theorem_expr) = self.try_lower_theorem_param_call(&call, source)? {
+                    return Ok(theorem_expr);
+                }
+                if let Some(quotient_expr) =
+                    self.try_lower_quotient_lift_call(&call, result_type, source)?
+                {
+                    return Ok(quotient_expr);
+                }
                 if let Some(operation) =
                     self.context
                         .core_observation(self.machine_id, handle, &call)?
@@ -6666,6 +6685,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         arguments.push(lowered_val);
                     }
                 }
+                let mut proof_arguments: Vec<crate::body::ProofSupply> = Vec::new();
                 if let CallTarget::Machine(target_id) = callee
                     && let Some(target_plan) = self
                         .context
@@ -6699,9 +6719,6 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         ) {
                             continue;
                         }
-                        let expected_ty = callee_sig_info
-                            .as_ref()
-                            .and_then(|(params, _)| params.get(arguments.len()).copied());
                         let Some(static_arg) = static_args.get(tp_index) else {
                             return Err(refuse(
                                 self.machine_id,
@@ -6709,6 +6726,17 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                 Unserved::Call("missing runtime value generic argument at call"),
                             ));
                         };
+                        if super::contracts::is_theorem_type_parameter(self.context, tparam) {
+                            let proof_source = self.resolve_theorem_static_arg(static_arg)?;
+                            proof_arguments.push(crate::body::ProofSupply {
+                                source: proof_source,
+                                instantiation: Vec::new(),
+                            });
+                            continue;
+                        }
+                        let expected_ty = callee_sig_info
+                            .as_ref()
+                            .and_then(|(params, _)| params.get(arguments.len()).copied());
                         let lowered_val =
                             self.lower_runtime_value_static_arg(static_arg, expected_ty, source)?;
                         call_arg_texts.push(self.static_argument_display_name(static_arg));
@@ -6747,7 +6775,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         static_reach_binding: None,
                         static_reach_arguments: Vec::new(),
                         forwarded_binders: Vec::new(),
-                        proof_arguments: Vec::new(),
+                        proof_arguments,
                         arguments,
                         designated: None,
                     },
@@ -7475,18 +7503,23 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             .map(|member| member.as_str(syntax))
             .collect::<Vec<_>>()
             .join("::");
-        if let Some(ValueType::Record(record, _, _)) = subject.result
-            && let Some(case) = self.context.case_index(record, symbol, &path)
-        {
-            return Ok(Expression {
-                call_context: None,
-                kind: ExpressionKind::IsCase {
-                    subject: Box::new(subject),
-                    case,
-                },
-                result: Some(ValueType::plain(ScalarType::Boolean)),
-                source,
-            });
+        if let Some(ValueType::Record(record, _, _)) = subject.result {
+            let target_record = match self.context.records.get(record).map(|entry| &entry.shape) {
+                Some(StorageShape::Reference { referent, .. }) => *referent,
+                _ => record,
+            };
+            if let Some(case) = self.context.case_index(target_record, symbol, &path) {
+                let (projected_subject, _) = self.project_record(subject, record);
+                return Ok(Expression {
+                    call_context: None,
+                    kind: ExpressionKind::IsCase {
+                        subject: Box::new(projected_subject),
+                        case,
+                    },
+                    result: Some(ValueType::plain(ScalarType::Boolean)),
+                    source,
+                });
+            }
         }
         if let Some(predicate) = self.lower_domain_membership_predicate(subject, &path, source)? {
             return Ok(predicate);
@@ -8912,6 +8945,252 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             .map(|ident| ident.as_str(syntax))
             .collect::<Vec<_>>()
             .join(".")
+    }
+
+    fn try_lower_quotient_lift_call(
+        &mut self,
+        call: &syntax_trees::expression::TableCallExpression,
+        result_type: Option<ValueType>,
+        source: SourceOrigin,
+    ) -> Checked<Option<Expression>> {
+        let target_spelling = call.target.as_str(self.context.syntax);
+        let is_quotient = matches!(target_spelling, "Quotient::lift" | "Quotient::define")
+            || (call.callee.is_valid()
+                && matches!(
+                    self.context.syntax.expressions.expression(call.callee),
+                    ExpressionNode::Name { members, .. }
+                        if {
+                            let idents = self
+                                .context
+                                .syntax
+                                .expressions
+                                .identifier_path_members(*members);
+                            idents.len() >= 2
+                                && idents[idents.len() - 2].as_str(self.context.syntax)
+                                    == "Quotient"
+                                && matches!(
+                                    idents[idents.len() - 1].as_str(self.context.syntax),
+                                    "lift" | "define"
+                                )
+                        }
+                ));
+        if !is_quotient {
+            return Ok(None);
+        }
+        let static_args: Vec<syntax_trees::expression::StaticMachineArgument> =
+            if !call.machine_arguments.is_empty() {
+                call.machine_arguments.to_vec()
+            } else if call.callee.is_valid()
+                && let ExpressionNode::Name {
+                    application: Some(application),
+                    ..
+                } = self.context.syntax.expressions.expression(call.callee)
+            {
+                application.arguments.to_vec()
+            } else {
+                Vec::new()
+            };
+        let Some(op_arg) = static_args.first() else {
+            return Err(refuse(
+                self.machine_id,
+                Construct::Machine,
+                Unserved::Call("Quotient::lift missing operation argument"),
+            ));
+        };
+        let Some(respects_arg) = static_args.get(1) else {
+            return Err(refuse(
+                self.machine_id,
+                Construct::Machine,
+                Unserved::Call("Quotient::lift missing respects proof argument"),
+            ));
+        };
+        let op_name = op_arg
+            .selected_members(self.context.syntax)
+            .last()
+            .map(|ident| ident.as_str(self.context.syntax))
+            .unwrap_or_default();
+        let respects_name = respects_arg
+            .selected_members(self.context.syntax)
+            .last()
+            .map(|ident| ident.as_str(self.context.syntax))
+            .unwrap_or_default();
+        let Some(op_plan) = self.context.machine_plans.iter().find(|plan| {
+            self.context
+                .machine_decl(plan.source)
+                .is_some_and(|decl| decl.name.as_str(self.context.syntax) == op_name)
+        }) else {
+            return Err(refuse(
+                self.machine_id,
+                Construct::Machine,
+                Unserved::Call("Quotient::lift unresolved operation machine"),
+            ));
+        };
+        let respects_exists = self.context.syntax.root_items().any(|item| {
+            matches!(
+                item,
+                syntax_trees::item::Item::Machine(decl)
+                    if decl.name.as_str(self.context.syntax) == respects_name
+            )
+        });
+        if !respects_exists {
+            return Err(refuse(
+                self.machine_id,
+                Construct::Machine,
+                Unserved::Call("Quotient::lift unresolved respects proof machine"),
+            ));
+        }
+        let op_machine_id = op_plan.machine_id;
+        let op_sig_info = self
+            .signatures
+            .get(op_machine_id)
+            .map(|sig| (sig.parameters.clone(), sig.result));
+        let arg_handles: Vec<ExpressionHandle> = self
+            .context
+            .syntax
+            .expressions
+            .expression_handles(call.arguments)
+            .to_vec();
+        let mut arguments = Vec::with_capacity(arg_handles.len());
+        for (arg_index, arg_handle) in arg_handles.into_iter().enumerate() {
+            let mut arg_expr = self.lower_expression(arg_handle)?;
+            if let Some(expected_ty) = op_sig_info
+                .as_ref()
+                .and_then(|(params, _)| params.get(arg_index).copied())
+            {
+                self.coerce_literal_expression(arg_handle, &mut arg_expr, expected_ty);
+            }
+            arguments.push(arg_expr);
+        }
+        let mut expression = Expression {
+            call_context: None,
+            kind: ExpressionKind::Call {
+                callee: CallTarget::Machine(op_machine_id),
+                required_contract: None,
+                static_reach_binding: None,
+                static_reach_arguments: Vec::new(),
+                forwarded_binders: Vec::new(),
+                proof_arguments: Vec::new(),
+                arguments,
+                designated: None,
+            },
+            result: op_sig_info.and_then(|(_, res)| res).or(result_type),
+            source,
+        };
+        crate::lower::operational::retain(&mut expression, call.operational_acknowledgement, true);
+        Ok(Some(expression))
+    }
+
+    fn resolve_theorem_static_arg(
+        &self,
+        static_arg: &syntax_trees::expression::StaticMachineArgument,
+    ) -> Checked<terminal_psi::TheoremSource> {
+        let members: Vec<String> = static_arg
+            .selected_members(self.context.syntax)
+            .map(|ident| ident.as_str(self.context.syntax).to_owned())
+            .collect();
+        let leaf = members.last().map(String::as_str).unwrap_or_default();
+        if members.len() == 1
+            && let Some((_, _, _, proof_position)) = self
+                .context
+                .theorem_param_bindings
+                .iter()
+                .find(|(machine_id, _, name, _)| *machine_id == self.machine_id && name == leaf)
+        {
+            return Ok(terminal_psi::TheoremSource::Formal(*proof_position));
+        }
+        if let Some(plan) = self.context.machine_plans.iter().find(|plan| {
+            self.context
+                .machine_decl(plan.source)
+                .is_some_and(|decl| decl.name.as_str(self.context.syntax) == leaf)
+        }) {
+            return Ok(terminal_psi::TheoremSource::Named(plan.machine_id));
+        }
+        Err(refuse(
+            self.machine_id,
+            Construct::Machine,
+            Unserved::Expression("unresolved theorem argument at call"),
+        ))
+    }
+
+    fn try_lower_theorem_param_call(
+        &mut self,
+        call: &syntax_trees::expression::TableCallExpression,
+        source: SourceOrigin,
+    ) -> Checked<Option<Expression>> {
+        if !call.callee.is_valid() {
+            return Ok(None);
+        }
+        let ExpressionNode::Name { members, .. } =
+            self.context.syntax.expressions.expression(call.callee)
+        else {
+            return Ok(None);
+        };
+        let idents = self
+            .context
+            .syntax
+            .expressions
+            .identifier_path_members(*members);
+        if idents.len() != 1 {
+            return Ok(None);
+        }
+        let callee_name = idents[0].as_str(self.context.syntax);
+        let Some(&(_, _, _, proof_position)) =
+            self.context
+                .theorem_param_bindings
+                .iter()
+                .find(|(machine_id, _, param_name, _)| {
+                    *machine_id == self.machine_id && param_name == callee_name
+                })
+        else {
+            return Ok(None);
+        };
+        let param_scalar_types: Vec<ScalarType> = self
+            .context
+            .theorem_parameters
+            .iter()
+            .find(|param| {
+                param.machine == self.machine_id && param.proof_position == proof_position
+            })
+            .map(|param| {
+                param
+                    .contract
+                    .parameters
+                    .iter()
+                    .map(|decl| decl.scalar_type)
+                    .collect()
+            })
+            .unwrap_or_default();
+        let arg_handles: Vec<ExpressionHandle> = self
+            .context
+            .syntax
+            .expressions
+            .expression_handles(call.arguments)
+            .to_vec();
+        let mut arguments = Vec::with_capacity(arg_handles.len());
+        for (arg_index, arg_handle) in arg_handles.into_iter().enumerate() {
+            let mut arg_expr = self.lower_expression(arg_handle)?;
+            if let Some(&scalar_ty) = param_scalar_types.get(arg_index) {
+                self.coerce_literal_expression(
+                    arg_handle,
+                    &mut arg_expr,
+                    ValueType::plain(scalar_ty),
+                );
+            }
+            arguments.push(arg_expr);
+        }
+        let fields = vec![Vec::new(); arguments.len()];
+        Ok(Some(Expression {
+            call_context: None,
+            kind: ExpressionKind::TheoremApplication {
+                source: terminal_psi::TheoremSource::Formal(proof_position),
+                arguments,
+                fields,
+                sums: Vec::new(),
+                instantiation: Vec::new(),
+            },
+            result: None,
+            source,
+        }))
     }
 
     fn lower_runtime_value_static_arg(

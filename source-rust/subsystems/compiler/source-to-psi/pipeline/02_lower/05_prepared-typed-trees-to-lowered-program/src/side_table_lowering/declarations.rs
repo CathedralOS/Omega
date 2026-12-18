@@ -1321,6 +1321,9 @@ fn lower_monomorphic_data_topological(
     // Collect referenced monomorphic Data symbols from fields/variants and lower them first
     // so every field/array/element type has a strictly smaller StructuralTypeId than this record.
     let mut dep_symbols: Vec<u32> = Vec::new();
+    if let Some(quotient) = &definition.quotient {
+        collect_data_dep_symbols_in_type_ref(context, quotient.carrier, &mut dep_symbols);
+    }
     let members = context.syntax.items.data_members(definition.members);
     for member in members {
         match member {
@@ -1361,6 +1364,20 @@ fn lower_monomorphic_data_topological(
         }
     }
 
+    if let Some(quotient) = &definition.quotient {
+        if let Some(carrier_sym) = context
+            .resolved
+            .type_symbol(context.dense_index, quotient.carrier)
+            && let Some(carrier_record_id) = context.record_for_symbol(carrier_sym.raw())
+        {
+            context.bind_symbol_record(symbol_id, carrier_record_id);
+            visiting.pop();
+            lowered.push((symbol_id, item_handle));
+            return Ok(());
+        }
+        visiting.pop();
+        return Ok(());
+    }
     let record_id =
         context.declare_data_record(bootstrap_machine, symbol_id, definition, &[], &[])?;
     context.bind_symbol_record(symbol_id, record_id);
@@ -1691,6 +1708,104 @@ pub(super) fn qualify_cleanup_owners(
     Ok(())
 }
 
+fn is_mathematical_proof_only_machine(
+    context: &SideTableContext<'_>,
+    machine_decl: &syntax_trees::item::Machine,
+) -> bool {
+    if machine_decl.is_public
+        || !machine_decl.type_parameters.is_empty()
+        || !machine_decl.nested_machines.is_empty()
+    {
+        return false;
+    }
+    let syntax = context.syntax;
+    let &[state_handle] = syntax.items.state_handles(machine_decl.states) else {
+        return false;
+    };
+    let state = syntax.items.state(state_handle);
+    let returns_unit = !state.return_type.is_valid()
+        || matches!(
+            syntax.type_references.type_reference(state.return_type),
+            syntax_trees::types::TypeReferenceNode::Unit
+        );
+    if !returns_unit {
+        return false;
+    }
+    let statements = syntax.items.statements(state.statements);
+    let only_proof_calls =
+        statements
+            .iter()
+            .all(|&stmt_h| match syntax.statements.statement(stmt_h) {
+                syntax_trees::statement::StatementNode::Call(_) => true,
+                syntax_trees::statement::StatementNode::Transition(transfer)
+                    if matches!(
+                        transfer.guard,
+                        syntax_trees::statement::TransitionGuardNode::Always
+                    ) && transfer.patterns.is_empty() =>
+                {
+                    syntax
+                        .statements
+                        .transition_target(transfer.target)
+                        .expression()
+                        .is_some_and(|expr_h| {
+                            matches!(
+                                syntax.expressions.expression(expr_h),
+                                syntax_trees::expression::ExpressionNode::Call(_)
+                            )
+                        })
+                }
+                _ => false,
+            });
+    if !only_proof_calls {
+        return false;
+    }
+    let has_math_contract = syntax
+        .items
+        .capability_contracts(machine_decl.contracts)
+        .iter()
+        .chain(syntax.items.capability_contracts(state.contracts).iter())
+        .any(|contract| {
+            matches!(
+                contract.kind,
+                syntax_trees::item::CapabilityContractKind::Requires
+                    | syntax_trees::item::CapabilityContractKind::Ensures
+            ) && syntax.items.proof_facts(contract.facts).iter().any(|fact| {
+                let syntax_trees::item::ProofFact::Expression(expr_h) = fact else {
+                    return false;
+                };
+                match syntax.expressions.expression(*expr_h) {
+                    syntax_trees::expression::ExpressionNode::Call(call) => {
+                        let target = call.target.as_str(syntax);
+                        let leaf = if !target.is_empty() {
+                            target.rsplit("::").next().unwrap_or(target)
+                        } else if call.callee.is_valid()
+                            && let syntax_trees::expression::ExpressionNode::Name {
+                                members, ..
+                            } = syntax.expressions.expression(call.callee)
+                        {
+                            syntax
+                                .expressions
+                                .identifier_path_members(*members)
+                                .last()
+                                .map(|ident| ident.as_str(syntax))
+                                .unwrap_or("")
+                        } else {
+                            ""
+                        };
+                        leaf == "Identity"
+                            || leaf == "IsMere"
+                            || syntax.roots.mathematical_definitions.iter().any(|&h| {
+                                syntax.root_mathematical_definition(h).name.as_str(syntax) == leaf
+                            })
+                    }
+                    _ => false,
+                }
+            })
+        });
+    has_math_contract
+}
+
+#[allow(clippy::too_many_arguments)]
 fn plan_machine_states(
     context: &mut SideTableContext<'_>,
     signatures: &mut IdTable<MachineId, Signature>,
@@ -1719,6 +1834,9 @@ fn plan_machine_states(
         declaration_symbol_id,
         MachineId::new((signatures.len() + 1) as u64).expect("nonzero machine id"),
     )? {
+        return Ok(());
+    }
+    if is_mathematical_proof_only_machine(context, machine_decl) {
         return Ok(());
     }
     let state_count = states.len().max(1);
@@ -2090,6 +2208,9 @@ fn lower_machine_signature_inner(
             else {
                 continue;
             };
+            if super::contracts::is_theorem_type_parameter(context, type_param) {
+                continue;
+            }
             let raw_type_id = context.type_reference_type(type_reference).ok_or_else(|| {
                 refuse(
                     machine_id,

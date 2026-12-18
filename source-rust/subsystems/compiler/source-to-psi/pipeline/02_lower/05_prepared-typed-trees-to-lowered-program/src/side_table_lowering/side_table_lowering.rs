@@ -2048,6 +2048,7 @@ fn lower_from_side_tables_internal(
         matches!(scope, EntryScope::PrimaryFile),
     )?;
     contracts::propagate_conformance_trait_bound_contracts(&context, &mut signatures)?;
+    contracts::collect_theorem_parameters(&mut context)?;
     if context.machine_plans.is_empty() {
         return Err(refuse(
             entry_fallback,
@@ -2285,6 +2286,7 @@ fn lower_from_side_tables_internal(
         &context.scalar_applications,
         &bodies,
         &signatures,
+        &context.theorem_parameters,
         &context.records,
         &context.callables,
         &context.boundaries,
@@ -4717,6 +4719,7 @@ pub fn lower_side_table_declaration_forms(
                 &[],
                 &bodies,
                 &signatures,
+                &[],
                 &empty_records,
                 &empty_callables,
                 &empty_boundaries,
@@ -4878,6 +4881,7 @@ pub fn lower_side_table_declaration_forms(
                     &[],
                     &check_bodies,
                     &signatures,
+                    &[],
                     &context.records,
                     &empty_callables,
                     &empty_boundaries,

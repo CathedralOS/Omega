@@ -35,6 +35,7 @@ pub(crate) fn lower_side_table_program(
     domains: &[qualifications::ScalarApplication],
     bodies: &IdTable<MachineId, Body>,
     signatures: &IdTable<MachineId, Signature>,
+    theorems: &[terminal_psi::TheoremParameter],
     records: &IdTable<StructuralTypeId, RecordType>,
     callables: &callables::CallableNamespace,
     boundaries: &declare::boundaries::BoundaryNamespace,
@@ -50,14 +51,14 @@ pub(crate) fn lower_side_table_program(
     let components = prepare_call_components(
         bodies,
         &mut machine_signatures,
-        &[],
+        theorems,
         std::iter::empty(),
         publication,
         entry,
         &|_| None,
     )?;
     let sigs = body::Signatures {
-        theorems: &[],
+        theorems,
         declarations: &IdTable::default(),
         declaration_aliases: None,
         binder_crash_relaxations: None,
@@ -664,6 +665,75 @@ pub(super) fn lower_program_with_parallel(
     }
     {}
     qualifications.mirror_policy_primitive_domains(diagnostic, records)?;
+    if !signatures.theorems.is_empty() {
+        module
+            .proofs
+            .theorem_parameters
+            .extend_from_slice(signatures.theorems);
+        module
+            .proofs
+            .theorem_parameters
+            .sort_by_key(|row| (row.machine, row.proof_position));
+        let mut prepared_carriers = Vec::with_capacity(module.proofs.theorem_parameters.len());
+        {
+            let sums = terminal_semantics::theorems::module_sums(&module);
+            for parameter in &module.proofs.theorem_parameters {
+                let expected = terminal_semantics::theorems::contract_type(
+                    &parameter.contract,
+                    &sums,
+                    &mut mathematical_kernel::Budget::default(),
+                )
+                .map_err(|detail| foreign(parameter.machine, detail))?;
+                let carrier_key = terminal_codec::theorem_implication_key(
+                    &expected.arena,
+                    &mathematical_kernel::MathematicalProofEvidence {
+                        signature: expected.signature,
+                        level_arity: 0,
+                        context: Vec::new(),
+                        term: expected.ty,
+                        expected: expected.ty,
+                    },
+                )
+                .map_err(|_| {
+                    foreign(
+                        parameter.machine,
+                        "logical parameter has no canonical mathematical type",
+                    )
+                })?;
+                prepared_carriers.push((parameter.machine, parameter.proof_position, carrier_key));
+            }
+        }
+        for (machine_id, proof_position, carrier_key) in prepared_carriers {
+            let identity_name = format!("theorem::{}::{}", machine_id.get(), proof_position);
+            let type_identity = qualifications.identities.intern(&identity_name);
+            if !module
+                .types
+                .mathematical_carriers
+                .iter()
+                .any(|row| row.type_identity == type_identity)
+            {
+                module.types.mathematical_carriers.push(
+                    terminal_psi::TerminalMathematicalCarrier {
+                        type_identity,
+                        carrier_key,
+                    },
+                );
+            }
+            if let Some(machine) = module
+                .machines
+                .iter_mut()
+                .find(|machine| machine.id == machine_id)
+            {
+                machine
+                    .contract
+                    .erased_proof_formals
+                    .push(terminal_psi::ErasedProofFormal {
+                        source: terminal_psi::ProofFormalSource::GenericParameter(proof_position),
+                        type_identity,
+                    });
+            }
+        }
+    }
     module.identities = std::mem::take(&mut qualifications.identities).build();
     module.types.scalar_qualifications = qualifications.catalog.clone();
     boundaries.publish(

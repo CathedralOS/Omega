@@ -219,7 +219,9 @@ impl<'a> ClauseScope<'a> {
             .items
             .type_parameters(state_signature.type_parameters)
         {
-            if matches!(parameter.kind, TypeParameterKind::Value { .. }) {
+            if matches!(parameter.kind, TypeParameterKind::Value { .. })
+                && !is_theorem_type_parameter(context, parameter)
+            {
                 scope
                     .formal_names
                     .push(parameter.name.as_str(context.syntax).to_owned());
@@ -605,6 +607,262 @@ fn bind_value_indices(
     Ok(())
 }
 
+pub(crate) fn resolve_theorem_contract_signature(
+    context: &SideTableContext<'_>,
+    type_reference: syntax_trees::types::TypeReferenceHandle,
+) -> Option<StateSignatureHandle> {
+    if !type_reference.is_valid() {
+        return None;
+    }
+    match context
+        .syntax
+        .type_references
+        .type_reference(type_reference)
+    {
+        syntax_trees::types::TypeReferenceNode::Callable { signature } => {
+            let state_sig = context.syntax.items.state_signature(*signature);
+            let is_unit_return = !state_sig.return_type.is_valid()
+                || matches!(
+                    context
+                        .syntax
+                        .type_references
+                        .type_reference(state_sig.return_type),
+                    syntax_trees::types::TypeReferenceNode::Unit
+                );
+            is_unit_return.then_some(*signature)
+        }
+        syntax_trees::types::TypeReferenceNode::Named(ident) => {
+            let target_name = ident.as_str(context.syntax);
+            let leaf = target_name.rsplit("::").next().unwrap_or(target_name);
+            for item in context.syntax.root_items() {
+                if let syntax_trees::item::Item::TypeAlias(alias) = item
+                    && alias.name.as_str(context.syntax) == leaf
+                {
+                    let target = if alias.authored_expansion.is_valid() {
+                        alias.authored_expansion
+                    } else {
+                        alias.expansion
+                    };
+                    return resolve_theorem_contract_signature(context, target);
+                }
+            }
+            None
+        }
+        _ => None,
+    }
+}
+
+pub(crate) fn is_theorem_type_parameter(
+    context: &SideTableContext<'_>,
+    type_param: &syntax_trees::item::TypeParameter,
+) -> bool {
+    let TypeParameterKind::Value { type_reference } = type_param.kind else {
+        return false;
+    };
+    resolve_theorem_contract_signature(context, type_reference).is_some()
+}
+
+pub(crate) fn collect_theorem_parameters(context: &mut SideTableContext<'_>) -> Checked<()> {
+    let plans: Vec<(MachineId, super::context::MachineSource, Vec<u32>)> = context
+        .machine_plans
+        .iter()
+        .map(|plan| {
+            let type_args = plan
+                .spec_id
+                .map(|spec_id| context.prepared.specialization_type_args(spec_id).to_vec())
+                .unwrap_or_default();
+            (plan.machine_id, plan.source, type_args)
+        })
+        .collect();
+    for (machine_id, source, spec_type_args) in plans {
+        let Some(machine_decl) = context.machine_decl(source) else {
+            continue;
+        };
+        let type_params: Vec<(usize, String, Option<StateSignatureHandle>)> = context
+            .syntax
+            .items
+            .type_parameters(machine_decl.type_parameters)
+            .iter()
+            .enumerate()
+            .filter_map(|(tp_index, type_param)| {
+                let TypeParameterKind::Value { type_reference } = type_param.kind else {
+                    return None;
+                };
+                let sig_handle = resolve_theorem_contract_signature(context, type_reference)?;
+                Some((
+                    tp_index,
+                    type_param.name.as_str(context.syntax).to_owned(),
+                    Some(sig_handle),
+                ))
+            })
+            .collect();
+        let mut proof_position: u32 = 0;
+        for (tp_index, param_name, sig_handle_opt) in type_params {
+            let Some(sig_handle) = sig_handle_opt else {
+                continue;
+            };
+            let state_sig = context.syntax.items.state_signature(sig_handle);
+            let param_handles: Vec<syntax_trees::item::StateParameterHandle> = context
+                .syntax
+                .items
+                .state_parameters(state_sig.parameters)
+                .to_vec();
+            let mut parameters = Vec::with_capacity(param_handles.len());
+            let mut value_decls = Vec::new();
+            let mut data_subjects = Vec::new();
+            for param_handle in param_handles {
+                let param = context.syntax.items.state_parameter(param_handle);
+                let Some(raw_ty) = context.type_reference_type(param.type_reference) else {
+                    return Err(refuse(
+                        machine_id,
+                        Construct::Machine,
+                        Unserved::Contract("theorem contract parameter missing type"),
+                    ));
+                };
+                let Some(value_type) = context.lower_type_for_reference(
+                    machine_id,
+                    param.type_reference,
+                    raw_ty,
+                    &spec_type_args,
+                )?
+                else {
+                    continue;
+                };
+                match value_type {
+                    ValueType::Scalar(scalar_type, _) => {
+                        let next_id =
+                            ValueId::new((value_decls.len() + 1) as u64).ok_or_else(|| {
+                                refuse(
+                                    machine_id,
+                                    Construct::Machine,
+                                    Unserved::Contract("theorem contract parameter count overflow"),
+                                )
+                            })?;
+                        value_decls.push(terminal_psi::ValueDeclaration {
+                            id: next_id,
+                            scalar_type,
+                            qualifications: semantic_vocabulary::ScalarQualificationSetId::default(
+                            ),
+                        });
+                    }
+                    ValueType::Record(structural_type, _, _) => {
+                        let next_place = PlaceId::new((data_subjects.len() + 1) as u64)
+                            .ok_or_else(|| {
+                                refuse(
+                                    machine_id,
+                                    Construct::Machine,
+                                    Unserved::Contract(
+                                        "theorem contract sum subject count overflow",
+                                    ),
+                                )
+                            })?;
+                        data_subjects.push(terminal_psi::TheoremDataSubject {
+                            place: next_place,
+                            structural_type,
+                        });
+                    }
+                    ValueType::Rigid(_) => {}
+                }
+                parameters.push(value_type);
+            }
+            let contract_sig = Signature {
+                operational: crate::body::OperationalCeilings::default(),
+                parameters,
+                erased: Vec::new(),
+                borrowed: Vec::new(),
+                result: None,
+                membership_requires: Vec::new(),
+                membership_ensures: Vec::new(),
+                termination_premises: Vec::new(),
+                content_ensures: Vec::new(),
+                requires: Vec::new(),
+                ensures: Vec::new(),
+                crashes: crate::body::CrashCeiling::Inferred,
+                reaches: crate::body::Ceiling::Inferred,
+                invokes: crate::body::Ceiling::Inferred,
+                termination: crate::body::Termination::Silent,
+                ranking: None,
+            };
+            let state_sig = context.syntax.items.state_signature(sig_handle);
+            let contracts: Vec<CapabilityContract> = context
+                .syntax
+                .items
+                .capability_contracts(state_sig.contracts)
+                .to_vec();
+            let requires_scope = ClauseScope::from_state_signature(
+                context,
+                machine_id,
+                &spec_type_args,
+                state_sig,
+                &contract_sig,
+                false,
+            );
+            let ensures_scope = ClauseScope::from_state_signature(
+                context,
+                machine_id,
+                &spec_type_args,
+                state_sig,
+                &contract_sig,
+                true,
+            );
+            let mut requires_clauses = Vec::new();
+            let mut ensures_clauses = Vec::new();
+            for contract in contracts {
+                let facts: Vec<ProofFact> =
+                    context.syntax.items.proof_facts(contract.facts).to_vec();
+                match contract.kind {
+                    CapabilityContractKind::Requires => {
+                        for fact in facts {
+                            match fact {
+                                ProofFact::Expression(expr_handle) => {
+                                    let prop =
+                                        lower_proposition(context, &requires_scope, expr_handle)?;
+                                    if !matches!(prop, Proposition::Truth) {
+                                        requires_clauses.push(prop);
+                                    }
+                                }
+                                ProofFact::Membership(_) => {
+                                    lower_proof_fact(
+                                        context,
+                                        &requires_scope,
+                                        fact,
+                                        &mut requires_clauses,
+                                    )?;
+                                }
+                            }
+                        }
+                    }
+                    CapabilityContractKind::Ensures => {
+                        for fact in facts {
+                            lower_proof_fact(context, &ensures_scope, fact, &mut ensures_clauses)?;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            let contract = terminal_psi::TheoremContract {
+                parameters: value_decls,
+                data_subjects,
+                requires: requires_clauses,
+                ensures: ensures_clauses,
+                proof_parameters: Vec::new(),
+            };
+            context
+                .theorem_parameters
+                .push(terminal_psi::TheoremParameter {
+                    machine: machine_id,
+                    proof_position,
+                    contract,
+                });
+            context
+                .theorem_param_bindings
+                .push((machine_id, tp_index, param_name, proof_position));
+            proof_position = proof_position.saturating_add(1);
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn lower_machine_contracts(
     context: &mut SideTableContext<'_>,
     machine_id: MachineId,
@@ -677,7 +935,9 @@ pub(crate) fn lower_machine_contracts(
             .items
             .type_parameters(machine_decl.type_parameters)
         {
-            if matches!(type_param.kind, TypeParameterKind::Value { .. }) {
+            if matches!(type_param.kind, TypeParameterKind::Value { .. })
+                && !is_theorem_type_parameter(context, type_param)
+            {
                 let name = type_param.name.as_str(context.syntax).to_owned();
                 requires_scope.formal_names.push(name.clone());
                 ensures_scope.formal_names.push(name);
