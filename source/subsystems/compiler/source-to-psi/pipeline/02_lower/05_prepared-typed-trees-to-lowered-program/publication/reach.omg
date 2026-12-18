@@ -159,6 +159,143 @@ machine lower_bound_u64_loop(
     }
 }
 
+machine reach_sift_down_u64(
+    arr: @mutable [u64],
+    root: u64,
+    heap_len: u64,
+    fuel: u64
+)
+    requires heap_len <= arr.length && root < heap_len
+    terminates by fuel
+{
+    transition fuel == 0u64 {
+        true -> {},
+        false -> {
+            transition root < 9223372036854775807u64 {
+                true -> {
+                    let left: u64 = (root * 2u64) + 1u64;
+                    transition left < heap_len {
+                        true -> {
+                            let right: u64 = left + 1u64;
+                            let best_child: u64 = match right < heap_len {
+                                true ->
+                                    match arr[left] < arr[right] {
+                                        true -> right,
+                                        false -> left
+                                    },
+                                false -> left
+                            };
+                            transition best_child < heap_len && arr[root] < arr[best_child] {
+                                true -> {
+                                    let tmp: u64 = arr[root];
+                                    arr[root] = arr[best_child];
+                                    arr[best_child] = tmp;
+                                    reach_sift_down_u64(arr, best_child, heap_len, fuel - 1u64)
+                                },
+                                _ -> {}
+                            }
+                        },
+                        _ -> {}
+                    }
+                },
+                _ -> {}
+            }
+        }
+    }
+}
+
+machine reach_heapify_u64(
+    arr: @mutable [u64],
+    idx: u64,
+    len: u64
+)
+    requires len <= arr.length && idx <= len
+    terminates by idx
+{
+    transition idx == 0u64 {
+        true -> {},
+        false -> {
+            let root: u64 = idx - 1u64;
+            reach_sift_down_u64(arr, root, len, 64u64);
+            reach_heapify_u64(arr, root, len)
+        }
+    }
+}
+
+machine reach_drain_heap_u64(
+    arr: @mutable [u64],
+    end: u64
+)
+    requires end <= arr.length
+    terminates by end
+{
+    transition end <= 1u64 {
+        true -> {},
+        false -> {
+            let last: u64 = end - 1u64;
+            let top: u64 = arr[0u64];
+            arr[0u64] = arr[last];
+            arr[last] = top;
+            reach_sift_down_u64(arr, 0u64, last, 64u64);
+            reach_drain_heap_u64(arr, last)
+        }
+    }
+}
+
+machine reach_dedup_sorted_u64(
+    arr: @mutable [u64],
+    read_idx: u64,
+    write_idx: u64,
+    len: u64
+) -> u64
+    requires len <= arr.length && len > 0u64 && read_idx <= len && write_idx < read_idx
+    ensures result <= len
+    terminates by len - read_idx
+{
+    transition read_idx < len {
+        false -> write_idx + 1u64,
+        true -> {
+            let cur: u64 = arr[read_idx];
+            transition cur == arr[write_idx] {
+                true -> reach_dedup_sorted_u64(arr, read_idx + 1u64, write_idx, len),
+                false -> {
+                    let next_w: u64 = write_idx + 1u64;
+                    arr[next_w] = cur;
+                    reach_dedup_sorted_u64(arr, read_idx + 1u64, next_w, len)
+                }
+            }
+        }
+    }
+}
+
+machine reach_compact_sorted_u64(
+    arr: @mutable [u64],
+    len: u64
+) -> u64
+    requires len <= arr.length
+    ensures result <= len
+{
+    transition len <= 1u64 {
+        true -> len,
+        false -> {
+            reach_heapify_u64(arr, len / 2u64, len);
+            reach_drain_heap_u64(arr, len);
+            reach_dedup_sorted_u64(arr, 1u64, 0u64, len)
+        }
+    }
+}
+
+machine reach_sorted_contains_u64(
+    sorted: @[u64],
+    len: u64,
+    target: u64
+) -> bool
+    requires len <= sorted.length
+{
+    let pos: u64 = lower_bound_u64_loop(sorted, 0u64, len, target);
+    pos < len && sorted[pos] == target
+}
+
 machine shift_right_u64_loop(
     buf: @mutable [u64],
     insert_at: u64,
@@ -178,7 +315,8 @@ machine shift_right_u64_loop(
     }
 }
 
-// Insert a single element into a sorted, deduplicated buffer without sorting.
+// Insert a single element into a sorted, deduplicated buffer without sorting,
+// using an O(1) monotonic-tail fast path before binary search and shifting.
 public machine sorted_insert_one_u64(
     to: @mutable [u64],
     to_count: u64,
@@ -187,26 +325,55 @@ public machine sorted_insert_one_u64(
     requires to_count <= to.length
     ensures result <= to.length
 {
-    let raw_pos: u64 = lower_bound_u64_loop(to, 0u64, to_count, value);
-    let pos: u64 = match raw_pos <= to_count {
-        true -> raw_pos,
-        false -> to_count
-    };
-    let exists: bool = match pos < to_count {
-        true -> to[pos] == value,
-        false -> false
-    };
-    match exists {
-        true -> to_count,
-        false ->
+    match to_count == 0u64 {
+        true ->
             match to_count < to.length {
-                false -> to_count,
                 true -> {
-                    shift_right_u64_loop(to, pos, to_count);
-                    to[pos] = value;
-                    to_count + 1u64
-                }
+                    to[0u64] = value;
+                    1u64
+                },
+                false -> 0u64
+            },
+        false -> {
+            let last: u64 = to[to_count - 1u64];
+            match last < value {
+                true ->
+                    match to_count < to.length {
+                        true -> {
+                            to[to_count] = value;
+                            to_count + 1u64
+                        },
+                        false -> to_count
+                    },
+                false ->
+                    match last == value {
+                        true -> to_count,
+                        false -> {
+                            let raw_pos: u64 = lower_bound_u64_loop(to, 0u64, to_count, value);
+                            let pos: u64 = match raw_pos <= to_count {
+                                true -> raw_pos,
+                                false -> to_count
+                            };
+                            let exists: bool = match pos < to_count {
+                                true -> to[pos] == value,
+                                false -> false
+                            };
+                            match exists {
+                                true -> to_count,
+                                false ->
+                                    match to_count < to.length {
+                                        false -> to_count,
+                                        true -> {
+                                            shift_right_u64_loop(to, pos, to_count);
+                                            to[pos] = value;
+                                            to_count + 1u64
+                                        }
+                                    }
+                            }
+                        }
+                    }
             }
+        }
     }
 }
 
@@ -217,6 +384,68 @@ public const REACH_CAPACITY: u64 = 2u64;
 public data UnionResult [copy] {
     status: u64;
     count: u64;
+}
+
+machine sorted_union_u64_loop(
+    to: @mutable [u64],
+    sorted_end: u64,
+    end: u64,
+    from: @[u64],
+    from_start: u64,
+    from_count: u64
+) -> UnionResult
+    requires sorted_end <= end && end <= to.length
+    ensures result.count <= to.length
+    terminates by from_count
+{
+    transition {
+        from_count == 0u64 -> {
+            let final_count: u64 = match end == sorted_end {
+                true -> sorted_end,
+                false -> reach_compact_sorted_u64(to, end)
+            };
+            UnionResult { status: REACH_OK, count: final_count }
+        },
+        from_start >= from.length -> {
+            let final_count: u64 = match end == sorted_end {
+                true -> sorted_end,
+                false -> reach_compact_sorted_u64(to, end)
+            };
+            UnionResult { status: REACH_INVALID, count: final_count }
+        },
+        _ -> {
+            let value: u64 = from[from_start];
+            transition reach_sorted_contains_u64(@to[..], sorted_end, value) {
+                true -> sorted_union_u64_loop(to, sorted_end, end, from, from_start + 1u64, from_count - 1u64),
+                false -> {
+                    transition end < to.length {
+                        true -> {
+                            to[end] = value;
+                            sorted_union_u64_loop(to, sorted_end, end + 1u64, from, from_start + 1u64, from_count - 1u64)
+                        },
+                        false -> {
+                            let compacted: u64 = match end == sorted_end {
+                                true -> sorted_end,
+                                false -> reach_compact_sorted_u64(to, end)
+                            };
+                            transition reach_sorted_contains_u64(@to[..], compacted, value) {
+                                true -> sorted_union_u64_loop(to, compacted, compacted, from, from_start + 1u64, from_count - 1u64),
+                                false -> {
+                                    transition compacted < to.length {
+                                        true -> {
+                                            to[compacted] = value;
+                                            sorted_union_u64_loop(to, compacted, compacted + 1u64, from, from_start + 1u64, from_count - 1u64)
+                                        },
+                                        false -> UnionResult { status: REACH_CAPACITY, count: compacted }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 // The destination stays sorted even on failure. A full row can still
@@ -230,35 +459,8 @@ public machine sorted_union_u64(
 ) -> UnionResult
     requires to_count <= to.length
     ensures result.count <= to.length
-    terminates by from_count
 {
-    transition {
-        from_count == 0u64 -> UnionResult { status: REACH_OK, count: to_count },
-        from_start >= from.length -> UnionResult { status: REACH_INVALID, count: to_count },
-        _ -> {
-            let value: u64 = from[from_start];
-            let missing: bool = match to_count == to.length {
-                false -> false,
-                true -> {
-                    let pos: u64 = lower_bound_u64_loop(to, 0u64, to_count, value);
-                    match pos < to_count {
-                        true -> to[pos] != value,
-                        false -> true
-                    }
-                }
-            };
-            transition missing {
-                true -> UnionResult { status: REACH_CAPACITY, count: to_count },
-                false -> {
-                    let count: u64 = match to_count < to.length {
-                        true -> sorted_insert_one_u64(to, to_count, value),
-                        false -> to_count
-                    };
-                    sorted_union_u64(to, count, from, from_start + 1u64, from_count - 1u64)
-                }
-            }
-        }
-    }
+    sorted_union_u64_loop(to, to_count, to_count, from, from_start, from_count)
 }
 
 machine find_service_def_loop(
@@ -430,6 +632,57 @@ machine walk_closure(
     }
 }
 
+machine publish_closure_loop(
+    defs: @[ServiceNodeDef],
+    slots: @[ClosureSlot],
+    index: u64,
+    output: @mutable [u64],
+    written: u64,
+    ordered: bool
+) -> u64
+    requires defs.length <= slots.length && index <= defs.length
+    requires written <= output.length
+    ensures result <= output.length
+    terminates by defs.length - index
+{
+    transition index < defs.length {
+        false ->
+            match ordered {
+                true -> written,
+                false -> reach_compact_sorted_u64(output, written)
+            },
+        true -> {
+            let service: u64 = defs[index].id;
+            transition slots[index].visit == COMPLETE {
+                false -> publish_closure_loop(defs, slots, index + 1u64, output, written, ordered),
+                true -> {
+                    transition written < output.length {
+                        true -> {
+                            let still_ordered: bool = ordered && (written == 0u64 || output[written - 1u64] < service);
+                            output[written] = service;
+                            publish_closure_loop(defs, slots, index + 1u64, output, written + 1u64, still_ordered)
+                        },
+                        false -> {
+                            let compacted: u64 = match ordered {
+                                true -> written,
+                                false -> reach_compact_sorted_u64(output, written)
+                            };
+                            transition compacted < output.length {
+                                true -> {
+                                    let still_ordered: bool = compacted == 0u64 || output[compacted - 1u64] < service;
+                                    output[compacted] = service;
+                                    publish_closure_loop(defs, slots, index + 1u64, output, compacted + 1u64, still_ordered)
+                                },
+                                false -> publish_closure_loop(defs, slots, index + 1u64, output, compacted, true)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine publish_closure(
     defs: @[ServiceNodeDef],
     slots: @[ClosureSlot],
@@ -440,27 +693,8 @@ machine publish_closure(
     requires defs.length <= slots.length && index <= defs.length
     requires written <= output.length
     ensures result <= output.length
-    terminates by defs.length - index
 {
-    transition index < defs.length {
-        false -> written,
-        true -> {
-            let service: u64 = defs[index].id;
-            let next: u64 = match slots[index].visit == COMPLETE {
-                false -> written,
-                true -> {
-                    match written < output.length && (written == 0u64 || output[written - 1u64] < service) {
-                        true -> {
-                            output[written] = service;
-                            written + 1u64
-                        },
-                        false -> sorted_insert_one_u64(output, written, service)
-                    }
-                }
-            };
-            publish_closure(defs, slots, index + 1u64, output, next)
-        }
-    }
+    publish_closure_loop(defs, slots, index, output, written, true)
 }
 
 // Validate the entire reachable graph and its output size before publishing.
@@ -1561,15 +1795,29 @@ public machine policy_sig_bucket_collect_sorted_dedup(
         terminates by budget
     {
         transition cursor == POLICY_SIG_BUCKET_EMPTY || budget == 0u64 {
-            true -> out_len,
+            true -> reach_compact_sorted_u64(out_buf, out_len),
             false -> {
                 let idx: u64 = cursor as u64;
                 transition idx < node_len {
-                    false -> out_len,
+                    false -> reach_compact_sorted_u64(out_buf, out_len),
                     true -> {
                         let node: PolicySigNode = nodes[idx];
-                        let next_out: u64 = sorted_insert_one_u64(out_buf, out_len, node.abi_id);
-                        walk(nodes, node_len, node.next, out_buf, next_out, budget - 1u64)
+                        transition out_len < out_buf.length {
+                            true -> {
+                                out_buf[out_len] = node.abi_id;
+                                walk(nodes, node_len, node.next, out_buf, out_len + 1u64, budget - 1u64)
+                            },
+                            false -> {
+                                let compacted: u64 = reach_compact_sorted_u64(out_buf, out_len);
+                                transition compacted < out_buf.length {
+                                    true -> {
+                                        out_buf[compacted] = node.abi_id;
+                                        walk(nodes, node_len, node.next, out_buf, compacted + 1u64, budget - 1u64)
+                                    },
+                                    false -> walk(nodes, node_len, node.next, out_buf, compacted, budget - 1u64)
+                                }
+                            }
+                        }
                     }
                 }
             }

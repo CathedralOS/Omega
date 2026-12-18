@@ -2120,11 +2120,10 @@ machine fill_provenance_chain(
         false -> {},
         true -> {
             let is_root: bool = idx == 0u64;
-            let parent: u32 =
-                match is_root {
-                    true -> 0u32,
-                    false -> (idx - 1u64) as u32
-                };
+            let parent: u32 = match is_root {
+                true -> 0u32,
+                false -> (idx - 1u64) as u32
+            };
             nodes[idx] = |psc|::ProvenanceNode {
                 valid: true,
                 has_authored_row: is_root,
@@ -2215,3 +2214,147 @@ public machine test_unbounded_claim_bfs_csr_and_ceiling_owner_indexed()
     fail_if(owner_small.status != |psc|::CEILING_ERR_CYCLE_OR_STALE);
 }
 
+public machine test_reach_heapsort_union_unsorted_closure_and_policy_sig_compaction()
+    satisfies Stage05PublicationTests::run
+    crashes? Trap
+{
+    // 1. sorted_union_u64 with 40 reverse-ordered unique items + duplicates inside an exact 40-slot destination.
+    mutable dst: [u64; 40] = zero_value::<[u64; 40]>();
+    mutable src: [u64; 80] = zero_value::<[u64; 80]>();
+    seed_reverse_dup_u64(@mutable src[..], 0u64, 40u64);
+    let u_ok: |rch|::UnionResult = |rch|::sorted_union_u64(@mutable dst[..], 0u64, @src[..], 0u64, 80u64);
+    fail_if(u_ok.status != |rch|::REACH_OK || u_ok.count != 40u64);
+    check_seq_from_100(@dst[..], 0u64, 40u64);
+
+    // Absorbing duplicates into a full buffer succeeds, while a genuinely missing item fails closed with REACH_CAPACITY and leaves dst sorted.
+    let dup_only: [u64; 2] = [100u64, 139u64];
+    let u_dup: |rch|::UnionResult = |rch|::sorted_union_u64(@mutable dst[..], 40u64, @dup_only[..], 0u64, 2u64);
+    fail_if(u_dup.status != |rch|::REACH_OK || u_dup.count != 40u64);
+    let extra_one: [u64; 2] = [120u64, 999u64];
+    let u_cap: |rch|::UnionResult = |rch|::sorted_union_u64(@mutable dst[..], 40u64, @extra_one[..], 0u64, 2u64);
+    fail_if(u_cap.status != |rch|::REACH_CAPACITY || u_cap.count != 40u64);
+    check_seq_from_100(@dst[..], 0u64, 40u64);
+
+    // 2. compute_source_closure with 32 reverse-ordered ServiceNodeDefs -> published strictly ascending.
+    mutable defs: [|rch|::ServiceNodeDef; 32] = zero_value::<[|rch|::ServiceNodeDef; 32]>();
+    mutable parents: [u64; 32] = zero_value::<[u64; 32]>();
+    mutable slots: [|rch|::ClosureSlot; 32] = zero_value::<[|rch|::ClosureSlot; 32]>();
+    mutable closed_out: [u64; 32] = zero_value::<[u64; 32]>();
+    seed_reverse_service_chain(@mutable defs[..], @mutable parents[..], 0u64, 32u64);
+    let root_arr: [u64; 1] = [131u64];
+    let closed: |rch|::ClosureOut = |rch|::compute_source_closure(
+        @defs[..],
+        32u64,
+        @parents[..],
+        @root_arr[..],
+        1u64,
+        @mutable slots[..],
+        @mutable closed_out[..]
+    );
+    fail_if(closed.status != |rch|::CLOSURE_OK || closed.count != 32u64);
+    check_seq_from_100(@closed_out[..], 0u64, 32u64);
+
+    // 3. policy_sig_bucket_collect_sorted_dedup with 40 reverse-ordered + duplicate nodes into an exact 20-slot output slice.
+    mutable heads: [u32; 2] = [|rch|::POLICY_SIG_BUCKET_EMPTY, |rch|::POLICY_SIG_BUCKET_EMPTY];
+    mutable pnodes: [|rch|::PolicySigNode; 40] = zero_value::<[|rch|::PolicySigNode; 40]>();
+    let pcount: u64 = push_reverse_dup_policy_sigs(@mutable heads[..], @mutable pnodes[..], 0u64, 0u64, 20u64);
+    fail_if(pcount != 40u64);
+    mutable sig_out: [u64; 20] = zero_value::<[u64; 20]>();
+    let sig_len: u64 = |rch|::policy_sig_bucket_collect_sorted_dedup(@heads[..], @pnodes[..], pcount, 0u64, @mutable sig_out[..]);
+    fail_if(sig_len != 20u64);
+    check_seq_from_100(@sig_out[..], 0u64, 20u64);
+
+    machine seed_reverse_dup_u64(
+        buf: @mutable [u64],
+        i: u64,
+        n: u64
+    )
+        requires n <= 40u64 && i <= n && buf.length >= 80u64
+        terminates by n - i
+    {
+        transition i < n {
+            false -> {},
+            true -> {
+                let v: u64 = 139u64 - i;
+                buf[i * 2u64] = v;
+                buf[i * 2u64 + 1u64] = v;
+                seed_reverse_dup_u64(buf, i + 1u64, n)
+            }
+        }
+    }
+
+    machine check_seq_from_100(
+        buf: @[u64],
+        i: u64,
+        n: u64
+    )
+        requires n <= buf.length && n <= 40u64 && i <= n
+        crashes? Trap
+        terminates by n - i
+    {
+        transition i < n {
+            false -> {},
+            true -> {
+                fail_if(buf[i] != 100u64 + i);
+                check_seq_from_100(buf, i + 1u64, n)
+            }
+        }
+    }
+
+    machine seed_reverse_service_chain(
+        defs_buf: @mutable [|rch|::ServiceNodeDef],
+        parents_buf: @mutable [u64],
+        i: u64,
+        n: u64
+    )
+        requires n <= 32u64 && i <= n && defs_buf.length >= 32u64 && parents_buf.length >= 32u64
+        terminates by n - i
+    {
+        transition i < n {
+            false -> {},
+            true -> {
+                // Service IDs stored in reverse order 131, 130, ..., 100; each points to id - 1 except 100.
+                let id: u64 = 131u64 - i;
+                let has_parent: bool = id > 100u64;
+                parents_buf[i] = match has_parent {
+                    true -> id - 1u64,
+                    false -> 0u64
+                };
+                defs_buf[i] = |rch|::ServiceNodeDef {
+                    id: id,
+                    parent_start: i,
+                    parent_count: match has_parent {
+                        true -> 1u64,
+                        false -> 0u64
+                    }
+                };
+                seed_reverse_service_chain(defs_buf, parents_buf, i + 1u64, n)
+            }
+        }
+    }
+
+    machine push_reverse_dup_policy_sigs(
+        heads_buf: @mutable [u32],
+        nodes_buf: @mutable [|rch|::PolicySigNode],
+        cur: u64,
+        i: u64,
+        n: u64
+    ) -> u64
+        requires n <= 20u64 && i <= n && heads_buf.length >= 1u64 && nodes_buf.length >= 40u64 && cur <= nodes_buf.length
+        ensures result <= nodes_buf.length
+        crashes? Trap
+        terminates by n - i
+    {
+        transition i < n {
+            false -> cur,
+            true -> {
+                let id: u64 = 119u64 - i;
+                let r1: |rch|::PolicySigPushOut = |rch|::policy_sig_bucket_push(heads_buf, nodes_buf, cur, 0u64, id);
+                fail_if(!r1.ok);
+                let r2: |rch|::PolicySigPushOut = |rch|::policy_sig_bucket_push(heads_buf, nodes_buf, r1.next_len, 0u64, id);
+                fail_if(!r2.ok);
+                push_reverse_dup_policy_sigs(heads_buf, nodes_buf, r2.next_len, i + 1u64, n)
+            }
+        }
+    }
+}
