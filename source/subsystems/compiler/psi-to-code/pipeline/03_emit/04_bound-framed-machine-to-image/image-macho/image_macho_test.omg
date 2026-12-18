@@ -2338,6 +2338,102 @@ public machine test_wired_all_image_macho_entrypoints(
     ) != |mmap|::MAP_OK);
 }
 
+public machine test_macho_large_rebase_and_export_heapsorts(
+    bufs: @mutable MachoTestBufs
+)
+    satisfies ImageMachoTests::run
+    crashes? Trap
+{
+    // 1. 48 reverse-ordered Mach-O Absolute64 relocations -> heapsorted ascending.
+    mutable relocs48: [|mreb|::RelocationInput; 48];
+    mutable sites48: [|mreb|::MachoRebaseSite; 48];
+    mutable rebase_out: [u8; 512];
+    fill_rev_relocs(@mutable relocs48[..], 0u64);
+    let r_rev: |mreb|::MachoRebaseResult = |mreb|::build_macho_rebase_info(@relocs48[..], 48u64 * 8u64, 2u8, @mutable sites48[..], @mutable rebase_out[..]);
+    assert_true(r_rev.status == |mreb|::REBASE_OK && r_rev.site_count == 48u64 && r_rev.byte_len > 2u64);
+    verify_sorted_sites(@sites48[..], 0u64);
+
+    // Duplicate offset in unsorted input fails closed after heapsort.
+    relocs48[10u64].offset = relocs48[30u64].offset;
+    let r_dup: |mreb|::MachoRebaseResult = |mreb|::build_macho_rebase_info(@relocs48[..], 48u64 * 8u64, 2u8, @mutable sites48[..], @mutable rebase_out[..]);
+    assert_true(r_dup.status == |mreb|::REBASE_ERR_DUPLICATE_SITE);
+
+    // 2. 48 single-byte exports in reverse ASCII order -> root node has 48 children heapsorted ascending.
+    mutable exp_pool: [u8; 64];
+    mutable exp_entries: [|mexp|::ExportEntry; 48];
+    fill_rev_exports(@mutable exp_pool[..], @mutable exp_entries[..], 0u64);
+    let enc48: |mexp|::ExportEncodeResult = |mexp|::encode_export_trie(@exp_pool[..], @exp_entries[..], @mutable bufs.trie_scratch, @mutable bufs.trie_buf[..]);
+    assert_true(enc48.status == |mexp|::EXPORT_OK && enc48.bytes_written > 0u64);
+    let val48: |mexp|::ExportValidateResult = |mexp|::validate_export_trie_structure(@bufs.trie_buf[0u64..enc48.bytes_written], @mutable bufs.val_scratch);
+    assert_true(val48.status == |mexp|::EXPORT_OK && val48.terminal_count == 48u64);
+
+    machine fill_rev_relocs(
+        dst: @mutable [|mreb|::RelocationInput],
+        idx: u64
+    )
+        requires dst.length == 48u64 && idx <= 48u64
+        terminates by 48u64 - idx
+    {
+        match idx < 48u64 {
+            true -> {
+                let rev: u64 = 47u64 - idx;
+                dst[idx] = |mreb|::RelocationInput {
+                    kind: |mreb|::RELOC_ABSOLUTE64,
+                    section: |mreb|::SECTION_DATA,
+                    offset: rev * 8u64,
+                    byte_width: 8u64,
+                    symbol_valid: true,
+                    symbol_section: |mreb|::SECTION_TEXT,
+                    symbol_offset: 4u64,
+                    addend: 0i64
+                };
+                fill_rev_relocs(dst, idx + 1u64)
+            },
+            false -> {}
+        }
+    }
+
+    machine verify_sorted_sites(
+        src: @[|mreb|::MachoRebaseSite],
+        idx: u64
+    )
+        requires src.length == 48u64 && idx <= 48u64
+        terminates by 48u64 - idx
+        crashes? Trap
+    {
+        match idx < 48u64 {
+            true -> {
+                assert_true(src[idx].offset == idx * 8u64);
+                verify_sorted_sites(src, idx + 1u64)
+            },
+            false -> {}
+        }
+    }
+
+    machine fill_rev_exports(
+        pool: @mutable [u8],
+        dst: @mutable [|mexp|::ExportEntry],
+        idx: u64
+    )
+        requires pool.length == 64u64 && dst.length == 48u64 && idx <= 48u64
+        terminates by 48u64 - idx
+    {
+        match idx < 48u64 {
+            true -> {
+                let rev: u64 = 47u64 - idx;
+                pool[idx] = (65u64 + rev) as u8;
+                dst[idx] = |mexp|::ExportEntry {
+                    name_start: idx,
+                    name_len: 1u64,
+                    address: 0x1000u64 + rev * 8u64
+                };
+                fill_rev_exports(pool, dst, idx + 1u64)
+            },
+            false -> {}
+        }
+    }
+}
+
 // Compile the group once. Each case still starts with fresh local storage.
 public machine test_image_macho_cases(
     bufs: @mutable MachoTestBufs

@@ -125,7 +125,7 @@ public machine build_macho_rebase_info(
                             let duplicate: bool = match collected.strictly_increasing {
                                 true -> false,
                                 false -> {
-                                    sort_sites(@mutable sites_out[0..n], 1u64);
+                                    heapsort_sites(@mutable sites_out[0..n], n);
                                     has_duplicate(@sites_out[0..n], 1u64)
                                 }
                             };
@@ -253,53 +253,97 @@ public machine build_macho_rebase_info(
         }
     }
 
-    machine shift_down(
+    machine sift_down_sites(
         sites: @mutable [MachoRebaseSite],
-        hole_index: u64,
-        candidate: MachoRebaseSite
-    ) -> u64
-        requires hole_index < sites.length
-        ensures result <= hole_index
+        root: u64,
+        heap_len: u64,
+        fuel: u64
+    )
+        requires heap_len <= sites.length && root < heap_len
         reaches none
-        terminates by hole_index
+        terminates by fuel
     {
-        transition hole_index > 0u64 {
+        match fuel > 0u64 && root <= 4611686018427387903u64 {
             true -> {
-                let previous_index: u64 = hole_index - 1u64;
-                let previous_site: MachoRebaseSite = sites[previous_index];
-                match previous_site.offset > candidate.offset {
+                let doubled: u64 = root + root;
+                let left: u64 = doubled + 1u64;
+                match left < heap_len {
                     true -> {
-                        sites[hole_index] = previous_site;
-                        shift_down(sites, previous_index, candidate)
+                        let right: u64 = left + 1u64;
+                        let largest: u64 = match right < heap_len && sites[right].offset > sites[left].offset {
+                            true -> right,
+                            false -> left
+                        };
+                        match sites[largest].offset > sites[root].offset {
+                            true -> {
+                                let tmp: MachoRebaseSite = sites[root];
+                                sites[root] = sites[largest];
+                                sites[largest] = tmp;
+                                sift_down_sites(sites, largest, heap_len, fuel - 1u64)
+                            },
+                            false -> {}
+                        }
                     },
-                    _ -> hole_index
+                    false -> {}
                 }
             },
-            _ -> 0u64
+            false -> {}
         }
     }
 
-    machine sort_sites(
+    machine heapify_sites(
         sites: @mutable [MachoRebaseSite],
-        site_index: u64
+        count: u64,
+        remaining: u64
     )
-        requires site_index <= sites.length
+        requires count <= sites.length && remaining <= count
         reaches none
-        terminates by sites.length - site_index
+        terminates by remaining
     {
-        transition site_index < sites.length {
-            true -> {
-                let candidate: MachoRebaseSite = sites[site_index];
-                match site_index > 0u64 && sites[site_index - 1u64].offset > candidate.offset {
-                    true -> {
-                        let destination_index: u64 = shift_down(sites, site_index, candidate);
-                        sites[destination_index] = candidate;
-                    },
-                    _ -> {}
-                };
-                sort_sites(sites, site_index + 1u64)
-            },
-            _ -> {}
+        match remaining == 0u64 {
+            true -> {},
+            false -> {
+                let root: u64 = remaining - 1u64;
+                sift_down_sites(sites, root, count, 64u64);
+                heapify_sites(sites, count, root)
+            }
+        }
+    }
+
+    machine drain_heap_sites(
+        sites: @mutable [MachoRebaseSite],
+        heap_len: u64
+    )
+        requires heap_len <= sites.length
+        reaches none
+        terminates by heap_len
+    {
+        match heap_len <= 1u64 {
+            true -> {},
+            false -> {
+                let last: u64 = heap_len - 1u64;
+                let max_elem: MachoRebaseSite = sites[0u64];
+                sites[0u64] = sites[last];
+                sites[last] = max_elem;
+                sift_down_sites(sites, 0u64, last, 64u64);
+                drain_heap_sites(sites, last)
+            }
+        }
+    }
+
+    machine heapsort_sites(
+        sites: @mutable [MachoRebaseSite],
+        count: u64
+    )
+        requires count <= sites.length
+        reaches none
+    {
+        match count <= 1u64 {
+            true -> {},
+            false -> {
+                heapify_sites(sites, count, count / 2u64);
+                drain_heap_sites(sites, count)
+            }
         }
     }
 

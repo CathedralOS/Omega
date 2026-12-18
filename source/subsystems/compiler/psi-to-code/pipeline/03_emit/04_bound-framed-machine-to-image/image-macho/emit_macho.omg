@@ -393,8 +393,13 @@ machine append_name(
                 true -> 0u64,
                 false -> {
                     let end: u64 = copy_slice_at(name, table, pos);
-                    table[end] = 0u8;
-                    end + 1u64
+                    match end < table.length {
+                        true -> {
+                            table[end] = 0u8;
+                            end + 1u64
+                        },
+                        false -> 0u64
+                    }
                 }
             }
         }
