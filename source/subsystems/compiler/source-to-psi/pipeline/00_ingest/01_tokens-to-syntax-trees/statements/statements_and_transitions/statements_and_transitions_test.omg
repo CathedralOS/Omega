@@ -744,3 +744,48 @@ public machine test_statements_and_transitions_entrypoints_wiring()
     mutable type_stack: |refs|::Stack;
     assert_true(!(|entry|::parse_transition_block(source, @stream, close_cursor, 1u32, @mutable tables, @mutable pending, @mutable type_stack) in |tblocks|::Result::Parsed));
 }
+
+machine fill_135_member_chain(
+    nodes: @mutable [|values|::ExpressionNode],
+    index: u64
+)
+    requires nodes.length >= 136u64 && index <= 135u64
+    terminates by 135u64 - index
+{
+    transition index < 135u64 {
+        true -> {
+            nodes[index + 1u64] = |values|::ExpressionNode::Member {
+                value: |values|::TableMemberExpression {
+                    receiver: |relocation|::PageHandle { arena_index: (index + 1u64) as u32, generation: 1u32 },
+                    ..
+                }
+            };
+            fill_135_member_chain(nodes, index + 1u64)
+        },
+        false -> {}
+    }
+}
+
+public machine test_copy_target_with_scratch_above_128_depth()
+    satisfies Stage01StatementsAndTransitionsTests::run
+    crashes? Trap
+{
+    mutable exprs: |values|::ExpressionTable;
+    exprs.nodes[0u64] = |values|::ExpressionNode::Name { .. };
+    fill_135_member_chain(@mutable exprs.nodes[..], 0u64);
+    exprs.count = 136u64;
+    let target: |relocation|::PageHandle = |relocation|::PageHandle { arena_index: 136u32, generation: 1u32 };
+
+    // Legacy 128-frame wrapper fails closed and rolls back table.count on a 135-deep member chain.
+    assert_true(|compound|::copy_target(@mutable exprs, target) in |compound|::CopyResult::NotPlace);
+    assert_true(exprs.count == 136u64);
+
+    // Empty stack fails closed and rolls back table.count.
+    mutable stack: [|compound|::Frame; 140];
+    assert_true(|compound|::copy_target_with_scratch(@mutable exprs, target, @mutable stack[0u64..0u64]) in |compound|::CopyResult::NotPlace);
+    assert_true(exprs.count == 136u64);
+
+    // Caller-supplied 140-frame stack copies the 135-deep member chain cleanly.
+    assert_true(|compound|::copy_target_with_scratch(@mutable exprs, target, @mutable stack[..]) in |compound|::CopyResult::Copied);
+    assert_true(exprs.count == 272u64);
+}

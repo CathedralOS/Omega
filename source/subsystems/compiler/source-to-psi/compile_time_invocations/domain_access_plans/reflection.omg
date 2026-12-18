@@ -888,9 +888,40 @@ public machine values_equal(
 {
     mutable left_stack: [u32; 64];
     mutable right_stack: [u32; 64];
-    left_stack[0u64] = left_node_index;
-    right_stack[0u64] = right_node_index;
-    values_equal_worklist_loop(nodes, fields, array_elements, byte_pool, @mutable left_stack[..], @mutable right_stack[..], 1u64, remaining_steps)
+    values_equal_with_scratch(
+        nodes,
+        fields,
+        array_elements,
+        byte_pool,
+        left_node_index,
+        right_node_index,
+        @mutable left_stack[..],
+        @mutable right_stack[..],
+        remaining_steps
+    )
+}
+
+public machine values_equal_with_scratch(
+    nodes: @[ValueNode],
+    fields: @[NamedFieldSlot],
+    array_elements: @[u32],
+    byte_pool: @[u8],
+    left_node_index: u32,
+    right_node_index: u32,
+    left_stack: @mutable [u32],
+    right_stack: @mutable [u32],
+    remaining_steps: u64
+) -> bool
+    reaches none
+{
+    transition left_stack.length == 0u64 || right_stack.length == 0u64 {
+        true -> false,
+        false -> {
+            left_stack[0u64] = left_node_index;
+            right_stack[0u64] = right_node_index;
+            values_equal_worklist_loop(nodes, fields, array_elements, byte_pool, left_stack, right_stack, 1u64, remaining_steps)
+        }
+    }
 }
 
 // Mirrors `reflection.rs::core_reflection_data`.
