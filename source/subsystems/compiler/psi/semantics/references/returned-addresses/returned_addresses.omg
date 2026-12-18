@@ -1431,30 +1431,79 @@ public machine resolve_returned_actuals_slice(
             @mutable overflowed
         );
         let ac: u64 = clamp_u64(active_count, bc);
+        let ec_raw: u64 = clamp_u64(edge_count, edges.length);
         match !overflowed && ac > 0u64 {
             true ->
-                match ac <= queue.length {
-                    true -> {
-                        init_work_slice(queue, in_work, ac, 0u64);
-                        fixpoint_loop_slice(
-                            summary_header,
-                            summaries,
-                            slots,
-                            bodies,
-                            @active_slots[..],
-                            ac,
-                            @edges[..],
-                            clamp_u64(edge_count, edges.length),
-                            queue,
-                            0u64,
-                            ac,
-                            in_work,
-                            @mutable overflowed
-                        );
-                    },
-                    false -> {
-                        overflowed = true;
-                    }
+                match ec_raw == 0u64 {
+                    true -> leaf_pass_slice(summary_header, summaries, slots, bodies, @active_slots[..], ac, 0u64, @mutable overflowed),
+                    false ->
+                        match ac == 1u64 {
+                            true -> {
+                                let cslot: u64 = active_slots[0u64];
+                                match cslot < bodies.length {
+                                    true -> {
+                                        let mid: u64 = bodies[cslot].machine_id;
+                                        match has_self_edge_slice(@edges[..], ec_raw, mid, 0u64) {
+                                            true ->
+                                                self_recursive_fixpoint_slice(
+                                                    summary_header,
+                                                    summaries,
+                                                    slots,
+                                                    @bodies[cslot],
+                                                    mid,
+                                                    queue.length,
+                                                    0u64,
+                                                    @mutable overflowed
+                                                ),
+                                            false ->
+                                                leaf_pass_slice(summary_header, summaries, slots, bodies, @active_slots[..], 1u64, 0u64, @mutable overflowed)
+                                        }
+                                    },
+                                    false -> {}
+                                }
+                            },
+                            false -> {
+                                let resolved_ec: u64 = resolve_edges_in_place_slice(bodies, @active_slots[..], ac, edges, ec_raw, 0u64, 0u64);
+                                match resolved_ec == 0u64 {
+                                    true -> leaf_pass_slice(summary_header, summaries, slots, bodies, @active_slots[..], ac, 0u64, @mutable overflowed),
+                                    false ->
+                                        match ac <= queue.length {
+                                            true -> {
+                                                let use_mask: bool = ac <= 64u64;
+                                                init_work_slice(queue, in_work, use_mask, ac, 0u64);
+                                                let init_mask: u64 = match use_mask {
+                                                    true ->
+                                                        match ac == 64u64 {
+                                                            true -> 18446744073709551615u64,
+                                                            false -> (1u64 << ac) - 1u64
+                                                        },
+                                                    false -> 0u64
+                                                };
+                                                fixpoint_loop_slice(
+                                                    summary_header,
+                                                    summaries,
+                                                    slots,
+                                                    bodies,
+                                                    @active_slots[..],
+                                                    ac,
+                                                    @edges[..],
+                                                    resolved_ec,
+                                                    queue,
+                                                    0u64,
+                                                    ac,
+                                                    use_mask,
+                                                    init_mask,
+                                                    in_work,
+                                                    @mutable overflowed
+                                                );
+                                            },
+                                            false -> {
+                                                overflowed = true;
+                                            }
+                                        }
+                                }
+                            }
+                        }
                 },
             _ -> {}
         };
@@ -1621,9 +1670,105 @@ public machine resolve_returned_actuals_slice(
             }
         }
 
+        machine leaf_pass_slice(
+            summary_header: @mutable SummaryTableHeader,
+            summaries: @mutable [SummaryEntry],
+            slots: @mutable [u64],
+            bodies: @[AddressReturnBody],
+            active_slots: @[u64],
+            ac: u64,
+            i: u64,
+            overflowed: @mutable bool
+        )
+            requires ac <= active_slots.length, i <= ac
+            terminates by ac - i
+        {
+            transition !$overflowed && i < ac {
+                true -> {
+                    let cslot: u64 = active_slots[i];
+                    match cslot < bodies.length {
+                        true -> {
+                            let mid: u64 = bodies[cslot].machine_id;
+                            let summary: ReturnInputs = compute_body_inputs(@bodies[cslot], summary_header, @summaries[..], @slots[..]);
+                            _ = upsert_summary_slice(summary_header, summaries, slots, mid, summary);
+                            match find_summary_slot_slice(summary_header, @summaries[..], @slots[..], mid) >= summaries.length {
+                                true -> {
+                                    $overflowed = true;
+                                },
+                                _ -> {}
+                            }
+                        },
+                        _ -> {}
+                    };
+                    leaf_pass_slice(summary_header, summaries, slots, bodies, active_slots, ac, i + 1u64, overflowed)
+                },
+                _ -> {}
+            }
+        }
+
+        machine has_self_edge_slice(
+            edges: @[AddressCallEdge],
+            ec: u64,
+            mid: u64,
+            i: u64
+        ) -> bool
+            requires ec <= edges.length, i <= ec
+            terminates by ec - i
+        {
+            transition i < ec {
+                false -> false,
+                true -> {
+                    let edge: AddressCallEdge = edges[i];
+                    match edge.callee_id == mid && edge.caller_id == mid {
+                        true -> true,
+                        false -> has_self_edge_slice(edges, ec, mid, i + 1u64)
+                    }
+                }
+            }
+        }
+
+        machine self_recursive_fixpoint_slice(
+            summary_header: @mutable SummaryTableHeader,
+            summaries: @mutable [SummaryEntry],
+            slots: @mutable [u64],
+            body: @AddressReturnBody,
+            mid: u64,
+            max_steps: u64,
+            steps: u64,
+            overflowed: @mutable bool
+        )
+            requires steps <= max_steps
+            terminates by max_steps - steps
+        {
+            transition !$overflowed && steps < max_steps {
+                true -> {
+                    let summary: ReturnInputs = compute_body_inputs(body, summary_header, @summaries[..], @slots[..]);
+                    let changed: bool = upsert_summary_slice(summary_header, summaries, slots, mid, summary);
+                    match find_summary_slot_slice(summary_header, @summaries[..], @slots[..], mid) >= summaries.length {
+                        true -> {
+                            $overflowed = true;
+                        },
+                        false ->
+                            match changed {
+                                true ->
+                                    match steps + 1u64 < max_steps {
+                                        true -> self_recursive_fixpoint_slice(summary_header, summaries, slots, body, mid, max_steps, steps + 1u64, overflowed),
+                                        false -> {
+                                            $overflowed = true;
+                                        }
+                                    },
+                                false -> {}
+                            }
+                    }
+                },
+                _ -> {}
+            }
+        }
+
         machine init_work_slice(
             queue: @mutable [u64],
             in_work: @mutable [bool],
+            use_mask: bool,
             ac: u64,
             i: u64
         )
@@ -1633,8 +1778,13 @@ public machine resolve_returned_actuals_slice(
             transition i < ac {
                 true -> {
                     queue[i] = i;
-                    in_work[i] = true;
-                    init_work_slice(queue, in_work, ac, i + 1u64)
+                    match !use_mask {
+                        true -> {
+                            in_work[i] = true;
+                        },
+                        false -> {}
+                    };
+                    init_work_slice(queue, in_work, use_mask, ac, i + 1u64)
                 },
                 _ -> {}
             }
@@ -1663,34 +1813,81 @@ public machine resolve_returned_actuals_slice(
             }
         }
 
-        machine enqueue_callers_slice(
+        // Pre-resolve `(callee_id, caller_id)` edges in place into `(callee_row, caller_row)`
+        // once before the fixpoint loop so caller enqueuing is O(1) per edge without
+        // scanning `bodies[cslot].machine_id` on every iteration.
+        machine resolve_edges_in_place_slice(
             bodies: @[AddressReturnBody],
             active_slots: @[u64],
             ac: u64,
+            edges: @mutable [AddressCallEdge],
+            ec: u64,
+            read_idx: u64,
+            write_idx: u64
+        ) -> u64
+            requires ac <= active_slots.length, ec <= edges.length, read_idx <= ec, write_idx <= read_idx
+            ensures result <= ec
+            terminates by ec - read_idx
+        {
+            transition read_idx < ec {
+                false -> write_idx,
+                true -> {
+                    let edge: AddressCallEdge = edges[read_idx];
+                    let target_row: u64 = find_active_row_slice(bodies, active_slots, ac, edge.callee_id, 0u64);
+                    let caller_row: u64 = match target_row < ac {
+                        true -> find_active_row_slice(bodies, active_slots, ac, edge.caller_id, 0u64),
+                        false -> ac
+                    };
+                    match target_row < ac && caller_row < ac {
+                        true -> {
+                            edges[write_idx] = AddressCallEdge { callee_id: target_row, caller_id: caller_row };
+                            resolve_edges_in_place_slice(bodies, active_slots, ac, edges, ec, read_idx + 1u64, write_idx + 1u64)
+                        },
+                        false -> resolve_edges_in_place_slice(bodies, active_slots, ac, edges, ec, read_idx + 1u64, write_idx)
+                    }
+                }
+            }
+        }
+
+        machine enqueue_callers_resolved_slice(
+            ac: u64,
             edges: @[AddressCallEdge],
             ec: u64,
-            target_id: u64,
+            target_row: u64,
             i: u64,
             queue: @mutable [u64],
             qtail: @mutable u64,
+            use_mask: bool,
+            in_work_mask: @mutable u64,
             in_work: @mutable [bool],
             overflowed: @mutable bool
         )
-            requires ac <= active_slots.length, ac <= in_work.length, ec <= edges.length, i <= ec
+            requires ac <= in_work.length, ec <= edges.length, i <= ec, !use_mask || ac <= 64u64
             terminates by ec - i
         {
             transition i < ec {
                 true -> {
                     let edge: AddressCallEdge = edges[i];
-                    match edge.callee_id == target_id {
+                    match edge.callee_id == target_row && edge.caller_id < ac {
                         true -> {
-                            let row: u64 = find_active_row_slice(bodies, active_slots, ac, edge.caller_id, 0u64);
+                            let row: u64 = edge.caller_id;
+                            let already_queued: bool = match use_mask && row < 64u64 {
+                                true -> ($in_work_mask & (1u64 << row)) != 0u64,
+                                false -> in_work[row]
+                            };
                             let qt: u64 = $qtail;
-                            match row < ac && !in_work[row] {
+                            match !already_queued {
                                 true ->
                                     match qt < queue.length {
                                         true -> {
-                                            in_work[row] = true;
+                                            match use_mask && row < 64u64 {
+                                                true -> {
+                                                    $in_work_mask = $in_work_mask | (1u64 << row);
+                                                },
+                                                false -> {
+                                                    in_work[row] = true;
+                                                }
+                                            };
                                             queue[qt] = row;
                                             $qtail = qt + 1u64;
                                         },
@@ -1703,7 +1900,7 @@ public machine resolve_returned_actuals_slice(
                         },
                         _ -> {}
                     };
-                    enqueue_callers_slice(bodies, active_slots, ac, edges, ec, target_id, i + 1u64, queue, qtail, in_work, overflowed)
+                    enqueue_callers_resolved_slice(ac, edges, ec, target_row, i + 1u64, queue, qtail, use_mask, in_work_mask, in_work, overflowed)
                 },
                 _ -> {}
             }
@@ -1721,19 +1918,30 @@ public machine resolve_returned_actuals_slice(
             queue: @mutable [u64],
             qhead: u64,
             qtail_in: u64,
+            use_mask: bool,
+            in_work_mask_in: u64,
             in_work: @mutable [bool],
             overflowed: @mutable bool
         )
-            requires ac <= active_slots.length, ac <= in_work.length, ec <= edges.length, qhead <= queue.length, qtail_in <= queue.length
+            requires ac <= active_slots.length, ac <= in_work.length, ec <= edges.length, qhead <= queue.length, qtail_in <= queue.length, !use_mask
+                || ac <= 64u64
             terminates by queue.length - qhead
         {
             transition !$overflowed && qhead < qtail_in && qhead < queue.length {
                 true -> {
                     let row: u64 = queue[qhead];
                     mutable qtail: u64 = qtail_in;
+                    mutable mask: u64 = in_work_mask_in;
                     match row < ac {
                         true -> {
-                            in_work[row] = false;
+                            match use_mask && row < 64u64 {
+                                true -> {
+                                    mask = mask & (18446744073709551615u64 - (1u64 << row));
+                                },
+                                false -> {
+                                    in_work[row] = false;
+                                }
+                            };
                             let cslot: u64 = active_slots[row];
                             match cslot < bodies.length {
                                 true -> {
@@ -1747,16 +1955,16 @@ public machine resolve_returned_actuals_slice(
                                         _ ->
                                             match changed && ec > 0u64 {
                                                 true ->
-                                                    enqueue_callers_slice(
-                                                        bodies,
-                                                        active_slots,
+                                                    enqueue_callers_resolved_slice(
                                                         ac,
                                                         edges,
                                                         ec,
-                                                        mid,
+                                                        row,
                                                         0u64,
                                                         queue,
                                                         @mutable qtail,
+                                                        use_mask,
+                                                        @mutable mask,
                                                         in_work,
                                                         overflowed
                                                     ),
@@ -1782,6 +1990,8 @@ public machine resolve_returned_actuals_slice(
                         queue,
                         qhead + 1u64,
                         next_qtail,
+                        use_mask,
+                        mask,
                         in_work,
                         overflowed
                     )

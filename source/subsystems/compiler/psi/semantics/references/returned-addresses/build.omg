@@ -4,5 +4,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "psi_semantics_returned_addresses" };
-    _ = builder.tests.group::<|ratest|::ReturnedAddressesTests::run>();
+    _ = builder.tests.group::<|ratest|::ReturnedAddressesTests::run, |ratest|::run_returned_addresses_test>();
 }

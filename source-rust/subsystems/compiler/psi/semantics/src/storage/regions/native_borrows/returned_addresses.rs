@@ -289,7 +289,60 @@ impl ReturnSources {
         self.index_new_summary(row_position);
         true
     }
+}
 
+enum InWorkSet {
+    Inline(u128),
+    Heap(Vec<bool>),
+}
+
+impl InWorkSet {
+    fn all_set(len: usize) -> Self {
+        if len <= 128 {
+            let mask = if len == 128 {
+                u128::MAX
+            } else {
+                (1u128 << len) - 1
+            };
+            Self::Inline(mask)
+        } else {
+            Self::Heap(vec![true; len])
+        }
+    }
+
+    #[inline]
+    fn clear(&mut self, index: usize) {
+        match self {
+            Self::Inline(bits) => *bits &= !(1u128 << index),
+            Self::Heap(flags) => flags[index] = false,
+        }
+    }
+
+    #[inline]
+    fn mark_if_absent(&mut self, index: usize) -> bool {
+        match self {
+            Self::Inline(bits) => {
+                let bit = 1u128 << index;
+                if (*bits & bit) != 0 {
+                    false
+                } else {
+                    *bits |= bit;
+                    true
+                }
+            }
+            Self::Heap(flags) => {
+                if flags[index] {
+                    false
+                } else {
+                    flags[index] = true;
+                    true
+                }
+            }
+        }
+    }
+}
+
+impl ReturnSources {
     pub(super) fn actuals(
         &mut self,
         call: &AddressCall<StructuralArgument>,
@@ -316,55 +369,92 @@ impl ReturnSources {
                 }
                 bodies.push((id, machine));
             }
-            if bodies.len() > 1 && !bodies.is_sorted_by_key(|&(id, _)| id) {
-                bodies.sort_unstable_by_key(|&(id, _)| id);
-            }
-            if edges.len() > 1 && !edges.windows(2).all(|pair| pair[0] < pair[1]) {
-                edges.sort_unstable();
-                edges.dedup();
-            }
-            // Pre-index caller body rows per callee body row in a flat CSR so
-            // fixpoint propagation avoids binary searching `bodies` on each revisit.
             let body_count = bodies.len();
-            let mut caller_offsets = vec![0usize; body_count + 1];
-            let mut resolved_edges = Vec::with_capacity(edges.len());
-            for &(target_id, caller_id) in &edges {
-                if let (Ok(target_row), Ok(caller_row)) = (
-                    bodies.binary_search_by_key(&target_id, |&(key, _)| key),
-                    bodies.binary_search_by_key(&caller_id, |&(key, _)| key),
-                ) {
-                    caller_offsets[target_row + 1] += 1;
-                    resolved_edges.push((target_row, caller_row));
+            if body_count == 0 {
+                // No newly discovered bodies to summarize.
+            } else if edges.is_empty() {
+                // Leaf / acyclic batch: one pass with zero graph or queue allocations.
+                for (id, machine) in &bodies {
+                    let summary = machine.inputs(self);
+                    self.upsert_summary(*id, summary);
                 }
-            }
-            for row_index in 0..body_count {
-                caller_offsets[row_index + 1] += caller_offsets[row_index];
-            }
-            let mut caller_rows = vec![0usize; resolved_edges.len()];
-            let mut write_cursors = caller_offsets[..body_count].to_vec();
-            for (target_row, caller_row) in resolved_edges {
-                let write_index = write_cursors[target_row];
-                caller_rows[write_index] = caller_row;
-                write_cursors[target_row] = write_index + 1;
-            }
-            // Revisit callers when a return reveals another formal. Recursive
-            // components start with an opaque alternative and retain every
-            // known input they can contribute, including permuted arguments.
-            let mut work: VecDeque<_> = (0..body_count).collect();
-            let mut in_work = vec![true; body_count];
-            while let Some(row) = work.pop_front() {
-                in_work[row] = false;
-                let (id, machine) = &bodies[row];
-                let summary = machine.inputs(self);
-                if !self.upsert_summary(*id, summary) {
-                    continue;
+            } else if body_count == 1 {
+                // Single-body fast path: iterate directly on self-recursion without CSR/queue.
+                let (id, machine) = &bodies[0];
+                let self_recursive = edges
+                    .iter()
+                    .any(|&(target, caller)| target == *id && caller == *id);
+                if self_recursive {
+                    loop {
+                        let summary = machine.inputs(self);
+                        if !self.upsert_summary(*id, summary) {
+                            break;
+                        }
+                    }
+                } else {
+                    let summary = machine.inputs(self);
+                    self.upsert_summary(*id, summary);
                 }
-                let start = caller_offsets[row];
-                let end = caller_offsets[row + 1];
-                for &caller_row in &caller_rows[start..end] {
-                    if !in_work[caller_row] {
-                        in_work[caller_row] = true;
-                        work.push_back(caller_row);
+            } else {
+                if !bodies.is_sorted_by_key(|&(id, _)| id) {
+                    bodies.sort_unstable_by_key(|&(id, _)| id);
+                }
+                if edges.len() > 1 && !edges.windows(2).all(|pair| pair[0] < pair[1]) {
+                    edges.sort_unstable();
+                    edges.dedup();
+                }
+                // Pre-index caller body rows per callee body row in a flat CSR so
+                // fixpoint propagation avoids binary searching `bodies` on each revisit.
+                let mut caller_offsets = vec![0usize; body_count + 1];
+                let mut resolved_edges = Vec::with_capacity(edges.len());
+                for &(target_id, caller_id) in &edges {
+                    if let (Ok(target_row), Ok(caller_row)) = (
+                        bodies.binary_search_by_key(&target_id, |&(key, _)| key),
+                        bodies.binary_search_by_key(&caller_id, |&(key, _)| key),
+                    ) {
+                        caller_offsets[target_row + 1] += 1;
+                        resolved_edges.push((target_row, caller_row));
+                    }
+                }
+                if resolved_edges.is_empty() {
+                    for (id, machine) in &bodies {
+                        let summary = machine.inputs(self);
+                        self.upsert_summary(*id, summary);
+                    }
+                } else {
+                    for row_index in 0..body_count {
+                        caller_offsets[row_index + 1] += caller_offsets[row_index];
+                    }
+                    // Zero-scratch in-place CSR scatter: advance `caller_offsets[target_row]`
+                    // as write cursor, then shift right by 1 to restore exclusive prefix sums.
+                    let mut caller_rows = vec![0usize; resolved_edges.len()];
+                    for (target_row, caller_row) in resolved_edges {
+                        let write_index = caller_offsets[target_row];
+                        caller_rows[write_index] = caller_row;
+                        caller_offsets[target_row] = write_index + 1;
+                    }
+                    caller_offsets.copy_within(0..body_count, 1);
+                    caller_offsets[0] = 0;
+
+                    // Revisit callers when a return reveals another formal. Recursive
+                    // components start with an opaque alternative and retain every
+                    // known input they can contribute, including permuted arguments.
+                    let mut work: VecDeque<_> = (0..body_count).collect();
+                    let mut in_work = InWorkSet::all_set(body_count);
+                    while let Some(row) = work.pop_front() {
+                        in_work.clear(row);
+                        let (id, machine) = &bodies[row];
+                        let summary = machine.inputs(self);
+                        if !self.upsert_summary(*id, summary) {
+                            continue;
+                        }
+                        let start = caller_offsets[row];
+                        let end = caller_offsets[row + 1];
+                        for &caller_row in &caller_rows[start..end] {
+                            if in_work.mark_if_absent(caller_row) {
+                                work.push_back(caller_row);
+                            }
+                        }
                     }
                 }
             }
@@ -452,5 +542,96 @@ mod tests {
         assert!(found_target.expired);
         assert_eq!(found_target.parameters, vec![77]);
         assert!(sources.summary(MachineId::new(99).unwrap()).is_none());
+    }
+
+    #[test]
+    fn leaf_and_mutual_recursion_csr_fixpoint_and_in_work_set() {
+        let a = ValueId::FIRST;
+        let b = ValueId::new(2).unwrap();
+        let c = ValueId::new(3).unwrap();
+        let ret = ValueId::new(4).unwrap();
+        let at = (semantic_vocabulary::BlockId::new(1).unwrap(), 0);
+
+        // 1. Leaf single-body fast path (`edges.is_empty()`).
+        let m_leaf = MachineId::new(10).unwrap();
+        let mut sources = ReturnSources::default();
+        let leaf_call = AddressCall {
+            callee: m_leaf,
+            scalars: vec![a, b],
+            storage: Vec::new(),
+            at,
+        };
+        let leaf_actuals = sources.actuals(&leaf_call, &mut |id| {
+            assert_eq!(id, m_leaf);
+            Some(AddressReturnBody::new(
+                vec![a, b],
+                vec![ret],
+                |value| {
+                    if value == ret {
+                        AddressDefinition::Forward(b)
+                    } else {
+                        AddressDefinition::Parameter
+                    }
+                },
+                |_, _| ReturnedStorage::Opaque,
+            ))
+        });
+        assert_eq!(leaf_actuals.values, [b]);
+        assert!(leaf_actuals.exact);
+
+        // 2. 3-body mutual recursion cycle (m1 -> m2 -> m3 -> m1) permuting 3 formals
+        // exercises zero-scratch CSR scatter and inline u128 `InWorkSet`.
+        let m1 = MachineId::new(30).unwrap();
+        let m2 = MachineId::new(20).unwrap();
+        let m3 = MachineId::new(15).unwrap();
+        let mut mutual = ReturnSources::default();
+        let call_of = |callee, scalars| AddressCall {
+            callee,
+            scalars,
+            storage: Vec::new(),
+            at,
+        };
+        let reached = mutual.actuals(&call_of(m1, vec![a, b, c]), &mut |id| {
+            let (base, next) = if id == m1 {
+                (a, m2)
+            } else if id == m2 {
+                (b, m3)
+            } else if id == m3 {
+                (c, m1)
+            } else {
+                return None;
+            };
+            let call_val = ValueId::new(5).unwrap();
+            Some(AddressReturnBody::new(
+                vec![a, b, c],
+                vec![ret],
+                move |value| {
+                    if value == ret {
+                        AddressDefinition::Incoming(vec![Some(base), Some(call_val)])
+                    } else if value == call_val {
+                        // Rotate arguments `(b, c, a)` around the 3-cycle.
+                        AddressDefinition::Call(call_of(next, vec![b, c, a]))
+                    } else {
+                        AddressDefinition::Parameter
+                    }
+                },
+                |_, _| ReturnedStorage::Opaque,
+            ))
+        });
+        assert_eq!(reached.values, [a, b, c]);
+        assert!(!reached.exact);
+
+        // 3. Direct unit coverage of `InWorkSet` inline (<= 128) and heap (> 128) modes.
+        let mut inline_set = InWorkSet::all_set(4);
+        assert!(!inline_set.mark_if_absent(2));
+        inline_set.clear(2);
+        assert!(inline_set.mark_if_absent(2));
+        assert!(!inline_set.mark_if_absent(2));
+
+        let mut heap_set = InWorkSet::all_set(130);
+        assert!(!heap_set.mark_if_absent(129));
+        heap_set.clear(129);
+        assert!(heap_set.mark_if_absent(129));
+        assert!(!heap_set.mark_if_absent(129));
     }
 }
