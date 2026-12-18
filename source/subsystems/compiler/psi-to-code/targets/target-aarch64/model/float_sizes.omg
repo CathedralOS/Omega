@@ -89,19 +89,13 @@ public machine ieee_float_arithmetic_size(
         10u8 -> trunc_size(is_f32, int_carrier, trunc_domain),
         11u8 -> 24u16,
         12u8 -> 20u16,
-        13u8 -> 80u16,
-        14u8 -> 80u16,
-        15u8 -> 80u16,
-        16u8 -> 80u16,
-        17u8 -> 80u16,
+        13u8 -> 16u16,
+        14u8 -> 28u16,
+        15u8 -> 16u16,
+        16u8 -> 20u16,
+        17u8 -> 28u16,
         18u8 -> 112u16,
-        19u8 ->
-            match cmp_op {
-                0u8 -> 20u16,
-                2u8 -> 20u16,
-                4u8 -> 20u16,
-                _ -> 28u16
-            },
+        19u8 -> 20u16,
         20u8 -> 40u16,
         21u8 -> 36u16,
         _ -> 44u16

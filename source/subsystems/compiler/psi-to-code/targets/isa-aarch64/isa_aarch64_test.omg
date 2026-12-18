@@ -1052,9 +1052,62 @@ public machine test_ieee_float_arithmetic(
     );
     assert_true(dsqrt.ok && dsqrt.next_len == 36u64);
 
-    // Classification & predicates: IsNan (80B), Classify (112B), Compare EQ (20B) & NE (28B).
+    // Classification & predicates: IsNan (16B), IsFinite (16B), IsNormal (20B),
+    // IsInfinite (28B), IsSubnormal (28B), Classify (112B), Compare EQ/NE/LE/GE (20B).
     let isn: |io|::AppendBytesResult = |blf|::encode_ieee_float_arithmetic(|blf|::IEEE_IS_NAN, true, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 1u8, @mutable bufs.buf_a[..]);
-    assert_true(isn.ok && isn.next_len == 80u64);
+    assert_true(isn.ok && isn.next_len == 16u64);
+    let isf: |io|::AppendBytesResult = |blf|::encode_ieee_float_arithmetic(
+        |blf|::IEEE_IS_FINITE,
+        false,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        1u8,
+        @mutable bufs.buf_a[..]
+    );
+    assert_true(isf.ok && isf.next_len == 16u64);
+    let isnorm: |io|::AppendBytesResult = |blf|::encode_ieee_float_arithmetic(
+        |blf|::IEEE_IS_NORMAL,
+        true,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        1u8,
+        @mutable bufs.buf_a[..]
+    );
+    assert_true(isnorm.ok && isnorm.next_len == 20u64);
+    let isinf: |io|::AppendBytesResult = |blf|::encode_ieee_float_arithmetic(
+        |blf|::IEEE_IS_INFINITE,
+        true,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        1u8,
+        @mutable bufs.buf_a[..]
+    );
+    assert_true(isinf.ok && isinf.next_len == 28u64);
+    let issub: |io|::AppendBytesResult = |blf|::encode_ieee_float_arithmetic(
+        |blf|::IEEE_IS_SUBNORMAL,
+        false,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        1u8,
+        @mutable bufs.buf_a[..]
+    );
+    assert_true(issub.ok && issub.next_len == 28u64);
     let cls: |io|::AppendBytesResult = |blf|::encode_ieee_float_arithmetic(
         |blf|::IEEE_CLASSIFY,
         false,
@@ -1093,7 +1146,20 @@ public machine test_ieee_float_arithmetic(
         2u8,
         @mutable bufs.buf_a[..]
     );
-    assert_true(cne.ok && cne.next_len == 28u64);
+    assert_true(cne.ok && cne.next_len == 20u64);
+    let cle: |io|::AppendBytesResult = |blf|::encode_ieee_float_arithmetic(
+        |blf|::IEEE_COMPARE,
+        false,
+        0u8,
+        |sfs|::FLOAT_REL_LE,
+        0u8,
+        0u8,
+        1u8,
+        0u8,
+        2u8,
+        @mutable bufs.buf_a[..]
+    );
+    assert_true(cle.ok && cle.next_len == 20u64);
 
     // FMA (20B), Directed FMA (44B), MulThenAdd (24B), Min/Max (20B), Negate/Sqrt/ConvertFormat (12B).
     let fma: |io|::AppendBytesResult = |blf|::encode_ieee_float_arithmetic(|blf|::IEEE_FMA, true, 0u8, 0u8, 0u8, 0u8, 1u8, 2u8, 3u8, @mutable bufs.buf_a[..]);
