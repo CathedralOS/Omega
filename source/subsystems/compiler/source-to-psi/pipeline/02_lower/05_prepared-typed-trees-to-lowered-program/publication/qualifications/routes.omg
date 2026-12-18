@@ -19,6 +19,7 @@ public const ISSUANCE_ONLY: u64 = 2u64;
 public const ROUTE_KIND_EXACT_MACHINE: u64 = 1u64;
 public const ROUTE_KIND_CHECKED_REQUIREMENT: u64 = 2u64;
 public const ROUTE_KIND_BOUNDARY_REQUIREMENT: u64 = 3u64;
+public const ROUTE_KIND_BOUNDARY: u64 = 4u64;
 
 public data EstablishmentRouteRow [copy] {
     kind: u64;
@@ -360,5 +361,49 @@ public machine finalize_establishment_routes(
                             }
                     }
             }
+    }
+}
+
+// Mirrors PR #21433 `side_table_lowering/access.rs::issuer` and `publication/qualifications.rs`:
+// classifies an `Issuance::Only` route as a checked/boundary requirement, a boundary/bodyless
+// machine (`RouteKind::Boundary`), or an ordinary exact machine (`RouteKind::Exact`).
+public machine classify_issuer_route_kind(
+    is_requirement: bool,
+    is_boundary_requirement: bool,
+    is_boundary_machine: bool,
+    is_bodyless_machine: bool
+) -> u64 {
+    match is_requirement {
+        true ->
+            match is_boundary_requirement {
+                true -> ROUTE_KIND_BOUNDARY_REQUIREMENT,
+                false -> ROUTE_KIND_CHECKED_REQUIREMENT
+            },
+        false ->
+            match is_boundary_machine || is_bodyless_machine {
+                true -> ROUTE_KIND_BOUNDARY,
+                false -> ROUTE_KIND_EXACT_MACHINE
+            }
+    }
+}
+
+// Mirrors `publication/qualifications.rs`: only requirement routes can bind a
+// provider-selected issuer; `RouteKind::Exact` and `RouteKind::Boundary` fail closed.
+public machine issuer_route_permits_bound_provider(
+    route_kind: u64
+) -> bool {
+    route_kind == ROUTE_KIND_CHECKED_REQUIREMENT || route_kind == ROUTE_KIND_BOUNDARY_REQUIREMENT
+}
+
+// Mirrors `publication/qualifications.rs` + `elaboration/program.rs`: prefers a
+// canonical `toolchain::<DataName>` declaration identity stamped on the structural
+// carrier over the local record identity fallback.
+public machine resolve_canonical_declaration_identity(
+    carrier_declaration_identity: u64,
+    fallback_record_identity: u64
+) -> u64 {
+    match carrier_declaration_identity != 0u64 {
+        true -> carrier_declaration_identity,
+        false -> fallback_record_identity
     }
 }

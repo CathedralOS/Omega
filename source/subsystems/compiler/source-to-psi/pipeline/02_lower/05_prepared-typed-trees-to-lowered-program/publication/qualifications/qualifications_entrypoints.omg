@@ -42,3 +42,25 @@ public machine finalize_establishment_routes(
 {
     |r|::finalize_establishment_routes(issuance_kind, routes, route_count, issuers, issuer_count, remap_scratch)
 }
+
+public machine classify_issuer_route_kind(
+    is_requirement: bool,
+    is_boundary_requirement: bool,
+    is_boundary_machine: bool,
+    is_bodyless_machine: bool
+) -> u64 {
+    |r|::classify_issuer_route_kind(is_requirement, is_boundary_requirement, is_boundary_machine, is_bodyless_machine)
+}
+
+public machine issuer_route_permits_bound_provider(
+    route_kind: u64
+) -> bool {
+    |r|::issuer_route_permits_bound_provider(route_kind)
+}
+
+public machine resolve_canonical_declaration_identity(
+    carrier_declaration_identity: u64,
+    fallback_record_identity: u64
+) -> u64 {
+    |r|::resolve_canonical_declaration_identity(carrier_declaration_identity, fallback_record_identity)
+}

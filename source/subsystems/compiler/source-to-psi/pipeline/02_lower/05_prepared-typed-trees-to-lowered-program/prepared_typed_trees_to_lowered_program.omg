@@ -12,6 +12,7 @@ use {stage05_call_rigid_and_signatures}/rigid.omg as s5_10;
 use {stage05_call_statements_and_selection}/selection.omg as s5_11;
 use {stage05_callables}/callable_namespace.omg as s5_12;
 use {stage05_callables_and_abis}/callables.omg as s5_13;
+use {stage05_callables_and_abis}/calling_abis.omg as s5_13_abi;
 use {stage05_calling_and_operators}/calling.omg as s5_14;
 use {stage05_canonical_packages_and_views}/canonical.omg as s5_15;
 use {stage05_clause_operands_and_logical_inputs}/inputs.omg as s5_16;
@@ -49,6 +50,7 @@ use {stage05_projections_and_identity}/identity.omg as s5_47;
 use {stage05_publication}/proof_scope.omg as s5_48;
 use {stage05_publication}/reach.omg as s5_48_reach;
 use {stage05_qualifications}/catalog.omg as s5_49;
+use {stage05_qualifications}/routes.omg as s5_49_routes;
 use {stage05_rankings_and_theorems}/rankings.omg as s5_50;
 use {stage05_references}/ends.omg as s5_51;
 use {stage05_requirement_applications_and_policy}/policy.omg as s5_52;
@@ -71,8 +73,10 @@ use {stage05_storage_shapes_and_witness_stubs}/shapes.omg as s5_66;
 use {stage05_storage_views_and_paths}/storage_metadata_and_paths.omg as s5_67;
 use {stage05_sum_disposal_and_selections}/provider_selection_validation.omg as s5_68;
 use {stage05_supply_authority_and_boundaries}/authority.omg as s5_69;
+use {stage05_supply_authority_and_boundaries}/boundaries.omg as s5_69_bnd;
 use {stage05_supply_packages_and_providers}/packages.omg as s5_70;
 use {stage05_supply_services}/policies.omg as s5_71;
+use {stage05_supply_services}/service_memberships.omg as s5_71_mem;
 use {stage05_supply_subjects_and_families}/domain_declarations.omg as s5_72;
 use {stage05_typing_carriers}/carriers.omg as s5_73;
 use {stage05_typing_conversions}/casts.omg as s5_74;
@@ -291,11 +295,27 @@ public machine verify_phase2_calls_and_boundaries(
     let ord_local: u64 = |s5_39|::outcome_local_only();
     let pub_gate: u32 = |s5_46|::classify_boundary_publish_gate(existing_published_boundaries, pending_boundary_rows);
     let copied_req: bool = |s5_47|::needs_copied_requirement_check(false, false, true, true, false);
+    let zeroed_exec: |s5_69_bnd|::BoundaryExecutionResult = |s5_69_bnd|::classify_sealed_boundary_execution(
+        |s5_69_bnd|::SEALED_INTRINSIC_ZEROED_RUN,
+        true,
+        7u64
+    );
+    let boundary_route_kind: u64 = |s5_49_routes|::classify_issuer_route_kind(false, false, true, false);
+    let calling_policy_ok: u64 = |s5_13_abi|::validate_generic_calling_policy_args(2u64, true, 2u64, true, false);
+    let empty_clauses: [|s5_71_mem|::AuthoredMembershipClauseRow; 0] = [];
+    mutable membership_scratch: [|s5_71_mem|::ServiceDomainMembershipRow; 1] = [|s5_71_mem|::ServiceDomainMembershipRow { subject_kind: 0u64, formal_position: 0u32, projection_path_hash: 0u64, domain_identity: 0u64 }];
+    let membership_res: |s5_71_mem|::CollectMembershipsResult = |s5_71_mem|::collect_authored_service_memberships(
+        @empty_clauses[..],
+        @mutable membership_scratch[..]
+    );
 
     stub_cls == |s5_02|::ASM_NOT_STUB && sel_inv != sel_conf && prim_arity == 1u64 && rigid_inv != rigid_expr && !desig_res.awaits_readiness && sum_ok.ok
         && sum_ok.value == 7u64 && closed_cb == |s5_13|::CB_OK && purpose == |s5_14|::SCOPE_PRODUCT && !call_arg.is_slot && run_cycle && wrap_suffix == |s5_24|::SUFFIX_TOTAL_WRAPPING
         && cb_owner.owner_symbol == 10u64 && ext_emit.error_code == 0u64 && ext_emit.edge_id == 7u64 && tgt_machine != tgt_boundary && !inv_unchanged
-        && inv_affects && ord_unchanged != ord_local && pub_gate == |s5_46|::BOUNDARY_GATE_PUBLISH && !copied_req
+        && inv_affects && ord_unchanged != ord_local && pub_gate == |s5_46|::BOUNDARY_GATE_PUBLISH && !copied_req && zeroed_exec.present && zeroed_exec.execution_kind == |s5_69_bnd|::BOUNDARY_EXEC_ZEROED_RUN
+        && |s5_69_bnd|::boundary_execution_suppresses_reference_outputs(zeroed_exec.execution_kind) && boundary_route_kind == |s5_49_routes|::ROUTE_KIND_BOUNDARY
+        && !|s5_49_routes|::issuer_route_permits_bound_provider(boundary_route_kind) && calling_policy_ok == |s5_13_abi|::ABI_OK && membership_res.status == |s5_71_mem|::MEMBERSHIP_OK
+        && membership_res.count == 0u64
 }
 
 // Phase 3: Machine Shapes, Contracts, Declarations & Publication (16 subpackages:
