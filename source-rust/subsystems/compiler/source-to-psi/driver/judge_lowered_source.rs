@@ -497,7 +497,7 @@ fn recursive_runtime_parameter_still_requires_finite_storage() {
     );
     use terminal_check_tables::{Construct, RefusalReason, RefusalSite};
     let typed = &source.typed;
-    let refusal =
+    let Err(refusal) =
         prepared_typed_trees_to_lowered_program::side_table_lowering::lower_with_mathematics(
             prepared_typed_trees_to_lowered_program::SideTableLoweringInput {
                 syntax: &typed.ast,
@@ -508,11 +508,40 @@ fn recursive_runtime_parameter_still_requires_finite_storage() {
                 entry_specialization: None,
             },
         )
-        .err()
-        .expect("a recursive runtime parameter cannot have a finite layout");
+    else {
+        panic!("a recursive runtime parameter cannot have a finite layout")
+    };
     assert_eq!(refusal.reason, RefusalReason::Unsupported);
     assert!(matches!(
         refusal.site,
         RefusalSite::Machine(_, Construct::Machine)
     ));
+}
+
+#[test]
+fn conditional_boundary_is_not_an_unconditional_inductive_axiom() {
+    let source = prepare_test_source(
+        "data Count { case Zero; case Next(previous: Count); }
+         boundary machine conditional(first: Count, second: Count) -> Count
+         reaches none requires first == second ensures first == second;
+         machine lemma(first: Count, second: Count) -> Count
+         ensures first == second {
+             conditional(first, second);
+             transition { _ -> Count::Zero }
+         }
+         machine main() -> u64 { 0u64 }",
+    );
+    let failure = SourcePublication::judge_prepared_side_table_with_timings(
+        source,
+        None,
+        ProofWorkPolicy::default(),
+        &mut CompileTimings::default(),
+    )
+    .expect_err("the citation has no evidence for its precondition");
+    assert!(
+        failure
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.stage == Some(DiagnosticStage::Lowering))
+    );
 }
