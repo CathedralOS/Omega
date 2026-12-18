@@ -714,7 +714,6 @@ fn invocation(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 pub fn project_callable_invocation(
     types: &[StructuralTypeDeclaration],
     flow: &DescriptorMachine,
@@ -738,7 +737,6 @@ pub fn project_callable_invocation(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 fn project_callable_invocation_indexed(
     types: &[StructuralTypeDeclaration],
     type_index: &crate::descriptor_lifetimes::StructuralTypeIndex<'_>,
@@ -763,7 +761,6 @@ fn project_callable_invocation_indexed(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 fn project_callable_invocation_with(
     types: &[StructuralTypeDeclaration],
     type_index: Option<&crate::descriptor_lifetimes::StructuralTypeIndex<'_>>,
@@ -822,7 +819,6 @@ fn project_callable_invocation_with(
 /// Project the exact ordinary owned call already retained by the descriptor
 /// graph. Its producer validates carrier selection, formal ownership and the
 /// source actual; this query does not manufacture a special cleanup signature.
-#[allow(clippy::too_many_arguments)]
 pub fn project_owned_cleanup_invocation(
     types: &[StructuralTypeDeclaration],
     flow: &DescriptorMachine,
@@ -844,7 +840,6 @@ pub fn project_owned_cleanup_invocation(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 fn project_owned_cleanup_invocation_indexed(
     types: &[StructuralTypeDeclaration],
     type_index: &crate::descriptor_lifetimes::StructuralTypeIndex<'_>,
@@ -867,7 +862,6 @@ fn project_owned_cleanup_invocation_indexed(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 fn project_owned_cleanup_invocation_with(
     types: &[StructuralTypeDeclaration],
     type_index: Option<&crate::descriptor_lifetimes::StructuralTypeIndex<'_>>,
