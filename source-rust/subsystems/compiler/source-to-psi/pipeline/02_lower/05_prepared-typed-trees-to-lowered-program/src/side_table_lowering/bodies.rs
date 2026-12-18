@@ -6215,9 +6215,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     }
                     arguments.push(adapted);
                 }
-                if !call_arg_texts.is_empty() {
-                    self.names.push_call(call_span, &call_arg_texts);
-                }
+                // Runtime value-generic arguments are appended below before recording call names.
                 if let Some((parameters, _)) = &callee_sig_info {
                     for (argument, parameter) in arguments.iter().zip(parameters) {
                         if let (
@@ -6277,6 +6275,57 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             .and_then(|(params, _)| params.get(arguments.len()).copied());
                         let lowered_val =
                             self.lower_runtime_value_static_arg(static_arg, expected_ty, source)?;
+                        call_arg_texts.push(self.static_argument_display_name(static_arg));
+                        arguments.push(lowered_val);
+                    }
+                }
+                if let CallTarget::Boundary { boundary, .. } = callee
+                    && let Some(sig_handle) = self
+                        .context
+                        .lowered_requirements
+                        .iter()
+                        .find(|row| row.boundary == boundary)
+                        .map(|row| row.requirement.signature)
+                {
+                    let state_sig = self.context.syntax.items.state_signature(sig_handle);
+                    let target_tparams = self
+                        .context
+                        .syntax
+                        .items
+                        .type_parameters(state_sig.type_parameters);
+                    let static_args: Vec<syntax_trees::expression::StaticMachineArgument> =
+                        if !call.machine_arguments.is_empty() {
+                            call.machine_arguments.to_vec()
+                        } else if call.callee.is_valid()
+                            && let ExpressionNode::Name {
+                                application: Some(application),
+                                ..
+                            } = self.context.syntax.expressions.expression(call.callee)
+                        {
+                            application.arguments.to_vec()
+                        } else {
+                            Vec::new()
+                        };
+                    for (tp_index, tparam) in target_tparams.iter().enumerate() {
+                        if !matches!(
+                            tparam.kind,
+                            syntax_trees::item::TypeParameterKind::Value { .. }
+                        ) {
+                            continue;
+                        }
+                        let expected_ty = callee_sig_info
+                            .as_ref()
+                            .and_then(|(params, _)| params.get(arguments.len()).copied());
+                        let Some(static_arg) = static_args.get(tp_index) else {
+                            return Err(refuse(
+                                self.machine_id,
+                                Construct::Machine,
+                                Unserved::Call("missing runtime value generic argument at call"),
+                            ));
+                        };
+                        let lowered_val =
+                            self.lower_runtime_value_static_arg(static_arg, expected_ty, source)?;
+                        call_arg_texts.push(self.static_argument_display_name(static_arg));
                         arguments.push(lowered_val);
                     }
                 }
@@ -6325,8 +6374,12 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         };
                         let lowered_val =
                             self.lower_runtime_value_static_arg(static_arg, expected_ty, source)?;
+                        call_arg_texts.push(self.static_argument_display_name(static_arg));
                         arguments.push(lowered_val);
                     }
+                }
+                if !call_arg_texts.is_empty() {
+                    self.names.push_call(call_span, &call_arg_texts);
                 }
                 if let CallTarget::Machine(target) = callee
                     && self
@@ -8488,6 +8541,40 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             witnesses.push((id, value));
         }
         Ok(witnesses)
+    }
+
+    fn static_argument_display_name(
+        &self,
+        static_arg: &syntax_trees::expression::StaticMachineArgument,
+    ) -> String {
+        let syntax = self.context.syntax;
+        if let Some(const_lit) = &static_arg.const_literal
+            && let Some(value) = const_lit.value_bignum()
+        {
+            return value.to_string();
+        }
+        if static_arg.type_reference.is_valid()
+            && let syntax_trees::types::TypeReferenceNode::ConstExpression(expr_handle) = syntax
+                .type_references
+                .type_reference(static_arg.type_reference)
+        {
+            return syntax
+                .expressions
+                .expression(*expr_handle)
+                .display_name(syntax);
+        }
+        if let Some(proj) = &static_arg.evidence_projection {
+            return format!(
+                "{}.{}",
+                proj.term.as_str(syntax),
+                proj.member.as_str(syntax)
+            );
+        }
+        static_arg
+            .selected_members(syntax)
+            .map(|ident| ident.as_str(syntax))
+            .collect::<Vec<_>>()
+            .join(".")
     }
 
     fn lower_runtime_value_static_arg(

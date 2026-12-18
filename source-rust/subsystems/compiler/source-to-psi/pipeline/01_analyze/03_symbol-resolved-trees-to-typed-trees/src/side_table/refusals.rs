@@ -371,6 +371,19 @@ impl SideTableTyper<'_> {
                         "this value has scalar carrier `{actual}` but {place} requires `{required}` (TypeMismatch)"
                     );
                 }
+                if pool.kind(expected_carrier) == Some(TypeKind::Array)
+                    && pool.kind(found_carrier) == Some(TypeKind::Array)
+                {
+                    let receiving = match destination {
+                        Destination::Local(_) => "the local it initializes",
+                        Destination::Argument => "the parameter it is passed for",
+                        Destination::ArrayElement => "the array element it initializes",
+                        _ => place,
+                    };
+                    return format!(
+                        "{receiving} requires the array carrier `{required}` but the supplied array has carrier `{actual}` (TypeMismatch)"
+                    );
+                }
                 if let (Some(expected_row), Some(found_row)) = (pool.row(expected), pool.row(found))
                     && expected_row.kind == TypeKind::Data
                     && found_row.kind == TypeKind::Data
