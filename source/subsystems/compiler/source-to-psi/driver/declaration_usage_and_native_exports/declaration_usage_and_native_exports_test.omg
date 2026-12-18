@@ -408,23 +408,20 @@ public machine test_declaration_usage_merge_and_count_into_exceed_legacy_32_cap(
     fill_usage_rows(@mutable right_rows[..], 0u64, 16u64, true);
 
     mutable out_rows: [|usage|::UsageAdvisoryRow; 40];
-    let ok_outcome: |usage|::MergedUsageOutcome = |usage|::merge_sorted_usage_advisories_into(@left_rows[..], @right_rows[..], @mutable out_rows[..]);
+    let ok_outcome: |usage|::MergedUsageOutcome = |ep|::merge_sorted_usage_advisories_into(@left_rows[..], @right_rows[..], @mutable out_rows[..]);
     require_true(!ok_outcome.overflowed && ok_outcome.count == 40u64);
     require_true(out_rows[0u64].key.path_id == 0u64 && !out_rows[0u64].is_used);
     require_true(out_rows[16u64].key.path_id == 16u64 && out_rows[16u64].is_used);
     require_true(out_rows[39u64].key.path_id == 39u64 && out_rows[39u64].is_used);
-    require_true(|usage|::count_unused_warnings_in_slice(@out_rows[..], 40u64) == 16u64);
+    require_true(|ep|::count_unused_warnings_in_slice(@out_rows[..], 40u64) == 16u64);
+    require_true(|ep|::count_unused_warnings_in_slice(@out_rows[..], 0u64) == 0u64);
 
     // Undersized 39-row slice and legacy fixed-32 wrapper both fail closed.
-    let short_outcome: |usage|::MergedUsageOutcome = |usage|::merge_sorted_usage_advisories_into(
-        @left_rows[..],
-        @right_rows[..],
-        @mutable out_rows[0u64..39u64]
-    );
+    let short_outcome: |usage|::MergedUsageOutcome = |ep|::merge_sorted_usage_advisories_into(@left_rows[..], @right_rows[..], @mutable out_rows[0u64..39u64]);
     require_true(short_outcome.overflowed && short_outcome.count == 39u64);
 
     mutable legacy_table: |usage|::MergedUsageTable;
-    require_true(!|usage|::merge_sorted_usage_advisories(@left_rows[..], @right_rows[..], @mutable legacy_table));
+    require_true(!|ep|::merge_sorted_usage_advisories(@left_rows[..], @right_rows[..], @mutable legacy_table));
     require_true(legacy_table.overflowed && legacy_table.count == 32u64);
 
     machine fill_usage_rows(
