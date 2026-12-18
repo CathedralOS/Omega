@@ -491,6 +491,7 @@ pub enum IntrinsicDeclaration {
     Accessor,
     LayoutStorage,
     CodeLayout,
+    CodeLayoutRecord,
     Predicate,
     Snapshot,
     Residual,

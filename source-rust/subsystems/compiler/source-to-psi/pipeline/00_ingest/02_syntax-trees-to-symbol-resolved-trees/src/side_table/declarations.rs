@@ -122,6 +122,14 @@ pub(crate) fn index_file_aliases(
                         let module = symbols.ensure_source_module(file.source_id);
                         symbols.layout_modules.push(module);
                     }
+                    BundledFile::CoreCodeLayout
+                        if source_map.source_is_selected(file.source_id)
+                            && crate::source_symbols::recognize_bundled_core_file(file)
+                                == Some(BundledFile::CoreCodeLayout) =>
+                    {
+                        let module = symbols.ensure_source_module(file.source_id);
+                        symbols.code_layout_modules.push(module);
+                    }
                     BundledFile::CoreExternalBinding
                         if source_map.source_is_selected(file.source_id)
                             && crate::source_symbols::recognize_bundled_core_file(file)

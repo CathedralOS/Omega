@@ -17,6 +17,116 @@ use terminal_check_tables::{Checked, Construct, Refusal};
 use terminal_psi::ArrayExtent;
 
 impl BodyLowerer<'_, '_> {
+    /// Lowers `code_layout::<SelectedMachine<Args>>()` into `ExpressionKind::NativeCodeLayout`.
+    pub(super) fn try_lower_native_code_layout_query(
+        &mut self,
+        handle: ExpressionHandle,
+        call: &TableCallExpression,
+        result_type: Option<ValueType>,
+        expected: Option<ValueType>,
+        source: SourceOrigin,
+    ) -> Checked<Option<Expression>> {
+        use prepared_source::side_table::PreparedCallTarget;
+        use symbol_resolved_trees::side_table::IntrinsicDeclaration;
+        use syntax_trees::expression::ExpressionNode;
+
+        let target_symbol = self
+            .context
+            .effective_expression_symbol(self.active_spec, handle)
+            .or_else(|| {
+                call.callee
+                    .is_valid()
+                    .then(|| {
+                        self.context
+                            .effective_expression_symbol(self.active_spec, call.callee)
+                    })
+                    .flatten()
+            });
+        if target_symbol.and_then(|sym| self.context.resolved.intrinsic(sym.raw()))
+            != Some(IntrinsicDeclaration::CodeLayout)
+        {
+            return Ok(None);
+        }
+        let syntax = self.context.syntax;
+        if !syntax
+            .expressions
+            .expression_handles(call.arguments)
+            .is_empty()
+            || !call.evidence_arguments.is_empty()
+            || call.receiver.is_valid()
+        {
+            return Err(crate::reject(
+                self.machine_id,
+                source,
+                "`code_layout` requires no value, receiver, or evidence arguments",
+            ));
+        }
+        let machine = self
+            .context
+            .dense_index
+            .expression_slot(handle)
+            .and_then(|slot| {
+                let spec_id = self.active_spec?;
+                let local_index = self.context.prepared.local_expression_index(spec_id, slot)?;
+                match self.context.prepared.closed_call_target(spec_id, local_index)? {
+                    PreparedCallTarget::Machine { spec_id: target } => {
+                        self.context.machine_for_spec(target)
+                    }
+                    _ => None,
+                }
+            })
+            .or_else(|| {
+                let args = if !call.machine_arguments.is_empty() {
+                    &call.machine_arguments[..]
+                } else if call.callee.is_valid()
+                    && let ExpressionNode::Name {
+                        application: Some(application),
+                        ..
+                    } = syntax.expressions.expression(call.callee)
+                {
+                    &application.arguments[..]
+                } else {
+                    &[]
+                };
+                let [operand] = args else {
+                    return None;
+                };
+                let symbol = self
+                    .context
+                    .resolved
+                    .static_argument_symbol(self.context.dense_index, operand)?;
+                self.context.machine_for_symbol(symbol.raw())
+            })
+            .ok_or_else(|| {
+                crate::reject(
+                    self.machine_id,
+                    source,
+                    "`code_layout` requires one exact executable machine application; data and proof-only declarations have no native realization",
+                )
+            })?;
+        let resolved_result = match result_type {
+            Some(ValueType::Record(record, qualification, regions)) => {
+                let regions = if let Some(ValueType::Record(expected_record, _, expected_regions)) =
+                    expected
+                    && expected_record == record
+                    && expected_regions != crate::body::Regions::NONE
+                {
+                    expected_regions
+                } else {
+                    regions
+                };
+                Some(ValueType::Record(record, qualification, regions))
+            }
+            other => other,
+        };
+        Ok(Some(Expression {
+            call_context: None,
+            kind: ExpressionKind::NativeCodeLayout { machine },
+            result: resolved_result,
+            source,
+        }))
+    }
+
     /// Lowers zero-argument `size_of::<T>()` and `align_of::<T>()` calls that
     /// were deferred past Stage 04 into `ScalarApplication::LayoutObservation`.
     pub(super) fn try_lower_data_layout_query(

@@ -5411,6 +5411,15 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 {
                     return Ok(layout_expr);
                 }
+                if let Some(code_layout_expr) = self.try_lower_native_code_layout_query(
+                    handle,
+                    &call,
+                    result_type,
+                    expected,
+                    source,
+                )? {
+                    return Ok(code_layout_expr);
+                }
                 if let Some(feature) =
                     self.context
                         .cpu_feature_query(self.machine_id, handle, &call)?

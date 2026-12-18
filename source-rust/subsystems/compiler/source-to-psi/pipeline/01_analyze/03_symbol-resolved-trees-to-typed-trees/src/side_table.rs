@@ -8955,8 +8955,36 @@ impl<'input> SideTableTyper<'input> {
                 }
                 return match self.resolved.intrinsic(target.raw()) {
                     Some(IntrinsicDeclaration::CodeLayout) => {
-                        let layout_ty = self
-                            .lookup_data_symbol_by_name_in("CodeLayout", span.source_id)
+                        if call.callee.is_valid()
+                            && let ExpressionNode::Name {
+                                application: Some(application),
+                                ..
+                            } = self.ast.expressions.expression(call.callee)
+                        {
+                            for static_arg in &application.arguments {
+                                if static_arg.type_reference.is_valid() {
+                                    let _ =
+                                        self.lower_type_reference(static_arg.type_reference, span);
+                                }
+                            }
+                        }
+                        for static_arg in &call.machine_arguments {
+                            if static_arg.type_reference.is_valid() {
+                                let _ = self.lower_type_reference(static_arg.type_reference, span);
+                            }
+                        }
+                        let layout_symbol = self
+                            .resolved
+                            .intrinsics
+                            .iter()
+                            .find_map(|&(sym, kind)| {
+                                (kind == IntrinsicDeclaration::CodeLayoutRecord)
+                                    .then_some(sym.raw())
+                            })
+                            .or_else(|| {
+                                self.lookup_data_symbol_by_name_in("CodeLayout", span.source_id)
+                            });
+                        let layout_ty = layout_symbol
                             .map(|sym| self.typed.type_pool.intern_data(sym))
                             .unwrap_or(TypeId::UNIT);
                         Some(layout_ty)

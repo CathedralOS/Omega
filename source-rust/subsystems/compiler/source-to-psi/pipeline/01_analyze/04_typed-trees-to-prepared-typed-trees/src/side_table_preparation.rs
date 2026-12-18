@@ -4587,6 +4587,46 @@ fn close_specializations(
                     }
                 }
 
+                if resolved.intrinsic(callee_symbol_id)
+                    == Some(symbol_resolved_trees::side_table::IntrinsicDeclaration::CodeLayout)
+                    && call_type_args.len() == 1
+                {
+                    let target_spec =
+                        prepared_source::side_table::decode_spec_callable(call_type_args[0])
+                            .or_else(|| {
+                                let symbol = prepared_source::side_table::decode_spec_symbol(
+                                    call_type_args[0],
+                                )?;
+                                let template = index.machine_by_symbol(symbol)?;
+                                if template.is_bodyless || template.generic_param_count != 0 {
+                                    return None;
+                                }
+                                let before = prepared.specialization_count();
+                                let spec = prepared.register_specialization(
+                                    template.symbol_id,
+                                    template.declaration_index,
+                                    template.is_nested,
+                                    &[],
+                                    0,
+                                    0,
+                                )?;
+                                if prepared.specialization_count() > before {
+                                    worklist.push(spec);
+                                }
+                                Some(spec)
+                            });
+                    if let Some(target_spec) = target_spec {
+                        prepared.record_closed_call(
+                            caller_spec,
+                            local_index,
+                            PreparedCallTarget::Machine {
+                                spec_id: target_spec,
+                            },
+                        );
+                        continue;
+                    }
+                }
+
                 if let Some(default) = inherited {
                     let template = index.machine_by_symbol(callee_symbol_id);
                     let application = typed.type_pool.row(default.trait_application);
