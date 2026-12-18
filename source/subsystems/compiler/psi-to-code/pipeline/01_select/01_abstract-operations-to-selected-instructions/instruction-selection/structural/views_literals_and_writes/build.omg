@@ -4,5 +4,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "structural_views_literals_and_writes" };
-    _ = builder.tests.group::<|tests|::StructuralViewsLiteralsAndWritesTests::run>();
+    _ = builder.tests.group::<|tests|::StructuralViewsLiteralsAndWritesTests::run, |tests|::run_structural_views_literals_and_writes_test>();
 }

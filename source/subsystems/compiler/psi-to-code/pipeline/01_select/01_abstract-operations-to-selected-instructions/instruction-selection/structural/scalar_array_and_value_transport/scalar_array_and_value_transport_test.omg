@@ -7,6 +7,14 @@ public trait ScalarArrayAndValueTransportTests {
         crashes? Trap;
 }
 
+public data ScalarArrayAndValueTransportTestFn = machine() crashes? Trap;
+
+public machine run_scalar_array_and_value_transport_test<const Test: ScalarArrayAndValueTransportTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine require_true(
     cond: bool
 )

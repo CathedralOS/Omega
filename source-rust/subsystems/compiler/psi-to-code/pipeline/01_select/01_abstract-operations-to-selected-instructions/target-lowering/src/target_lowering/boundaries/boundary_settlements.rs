@@ -102,13 +102,21 @@ pub(super) fn claim_completion_only_boundary_is_exact(
             })
         })
         .collect();
-    expected.sort_unstable();
-    expected.dedup();
+    if expected.len() > 1 {
+        if !expected.is_sorted() {
+            expected.sort_unstable();
+        }
+        expected.dedup();
+    }
     let mut actual: Vec<_> = completion_receipts
         .iter()
         .map(|receipt| (receipt.argument_index, receipt.claim))
         .collect();
-    actual.sort_unstable();
-    actual.dedup();
+    if actual.len() > 1 {
+        if !actual.is_sorted() {
+            actual.sort_unstable();
+        }
+        actual.dedup();
+    }
     expected == actual && actual.len() == completion_receipts.len()
 }

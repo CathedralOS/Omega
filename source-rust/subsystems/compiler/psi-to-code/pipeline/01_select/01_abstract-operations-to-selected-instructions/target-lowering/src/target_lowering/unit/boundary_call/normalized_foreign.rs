@@ -46,7 +46,9 @@ pub(crate) fn lower_normalized_foreign_structural_arguments(
         .collect::<Result<Vec<_>, _>>()
         .map_err(|_| LoweringError::BoundaryRealizationMismatch(boundary))?;
     let mut sorted_ordinals = callback_ordinals;
-    sorted_ordinals.sort_unstable();
+    if sorted_ordinals.len() > 1 && !sorted_ordinals.is_sorted() {
+        sorted_ordinals.sort_unstable();
+    }
     let positions = operands
         .semantic_positions(&sorted_ordinals)
         .ok_or(LoweringError::BoundaryRealizationMismatch(boundary))?;
@@ -458,7 +460,9 @@ pub(crate) fn lower_normalized_foreign_scalar_arguments_with_result(
         })
         .collect::<Result<Vec<_>, _>>()
         .map_err(|_| LoweringError::BoundaryRealizationMismatch(boundary))?;
-    callback_inserts.sort_by_key(|(ordinal, _)| *ordinal);
+    if callback_inserts.len() > 1 && !callback_inserts.is_sorted_by_key(|(ordinal, _)| *ordinal) {
+        callback_inserts.sort_by_key(|(ordinal, _)| *ordinal);
+    }
     let mut scalar_shapes = scalar_parameter_shapes.iter();
     let mut structural_shapes = structural_parameter_shapes.iter();
     let mut parameter_shapes = declaration

@@ -4,5 +4,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "structural_subslice_and_concat" };
-    _ = builder.tests.group::<|tests|::StructuralSubsliceAndConcatTests::run>();
+    _ = builder.tests.group::<|tests|::StructuralSubsliceAndConcatTests::run, |tests|::run_structural_subslice_and_concat_test>();
 }

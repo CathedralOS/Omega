@@ -2454,11 +2454,11 @@ public machine select_entry_parameters(
                                                                 |sci|::REG_X86_R11
                                                             );
                                                             let v1: u64 = lookup_reg_view_loop(views, 0u64, |sci|::REG_X86_R11);
-                                                            match !f1.found || v1 != f1.fixed_view || st.reg_len >= regs.length {
-                                                                true -> {
+                                                            match f1.found && v1 == f1.fixed_view && st.reg_len < regs.length {
+                                                                false -> {
                                                                     fail_sg(st, SG_ERR_UNSUPPORTED_SHAPE);
                                                                 },
-                                                                false -> {
+                                                                true -> {
                                                                     let id1: u64 = st.reg_len;
                                                                     regs[id1] = SgReg {
                                                                         id: id1,

@@ -4,5 +4,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "selection_constraints_and_inputs" };
-    _ = builder.tests.group::<|tests|::SelectionConstraintsAndInputsTests::run>();
+    _ = builder.tests.group::<|tests|::SelectionConstraintsAndInputsTests::run, |tests|::run_selection_constraints_and_inputs_test>();
 }

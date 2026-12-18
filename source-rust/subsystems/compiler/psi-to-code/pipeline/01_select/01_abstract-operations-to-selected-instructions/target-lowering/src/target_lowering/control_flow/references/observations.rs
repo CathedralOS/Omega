@@ -189,8 +189,12 @@ pub(crate) fn observe(
         if origins.is_empty() {
             return None;
         }
-        origins.sort_unstable();
-        origins.dedup();
+        if origins.len() > 1 {
+            if !origins.is_sorted() {
+                origins.sort_unstable();
+            }
+            origins.dedup();
+        }
         candidates.push(ReferenceStorage {
             root: ReferenceRoot::Alternatives(origins),
             carrier_type,

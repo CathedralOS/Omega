@@ -577,7 +577,11 @@ pub(super) fn combine_candidate_origins(
     for candidate in candidates {
         origins.extend(candidate.origins());
     }
-    origins.sort_unstable();
-    origins.dedup();
+    if origins.len() > 1 {
+        if !origins.is_sorted() {
+            origins.sort_unstable();
+        }
+        origins.dedup();
+    }
     Ok(ReferenceRoot::Alternatives(origins))
 }

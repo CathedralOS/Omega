@@ -11,6 +11,14 @@ public trait StructuralScalarsAndBitfieldsTests {
         crashes? Trap;
 }
 
+public data StructuralScalarsAndBitfieldsTestFn = machine() crashes? Trap;
+
+public machine run_structural_scalars_and_bitfields_test<const Test: StructuralScalarsAndBitfieldsTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine assert_true(
     cond: bool
 )

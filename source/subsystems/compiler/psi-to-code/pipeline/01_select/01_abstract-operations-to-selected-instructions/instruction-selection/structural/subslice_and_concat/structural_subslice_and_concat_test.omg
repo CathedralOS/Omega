@@ -7,6 +7,14 @@ public trait StructuralSubsliceAndConcatTests {
         crashes? Trap;
 }
 
+public data StructuralSubsliceAndConcatTestFn = machine() crashes? Trap;
+
+public machine run_structural_subslice_and_concat_test<const Test: StructuralSubsliceAndConcatTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine assert_true(
     cond: bool
 )

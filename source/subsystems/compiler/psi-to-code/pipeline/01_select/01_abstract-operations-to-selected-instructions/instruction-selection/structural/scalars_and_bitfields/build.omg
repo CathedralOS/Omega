@@ -6,5 +6,5 @@ machine build(
 ) {
     builder.product = BuildProduct::Package { name: "structural_scalars_and_bitfields" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../targets/target" }));
-    _ = builder.tests.group::<|tests|::StructuralScalarsAndBitfieldsTests::run>();
+    _ = builder.tests.group::<|tests|::StructuralScalarsAndBitfieldsTests::run, |tests|::run_structural_scalars_and_bitfields_test>();
 }

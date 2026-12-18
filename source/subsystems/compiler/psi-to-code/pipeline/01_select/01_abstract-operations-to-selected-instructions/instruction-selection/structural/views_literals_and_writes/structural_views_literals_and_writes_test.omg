@@ -8,6 +8,14 @@ public trait StructuralViewsLiteralsAndWritesTests {
         crashes? Trap;
 }
 
+public data StructuralViewsLiteralsAndWritesTestFn = machine() crashes? Trap;
+
+public machine run_structural_views_literals_and_writes_test<const Test: StructuralViewsLiteralsAndWritesTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine assert_true(
     cond: bool
 )

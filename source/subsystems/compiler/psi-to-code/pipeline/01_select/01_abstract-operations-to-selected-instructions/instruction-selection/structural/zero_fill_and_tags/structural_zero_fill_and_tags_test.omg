@@ -7,6 +7,14 @@ public trait StructuralZeroFillAndTagsTests {
         crashes? Trap;
 }
 
+public data StructuralZeroFillAndTagsTestFn = machine() crashes? Trap;
+
+public machine run_structural_zero_fill_and_tags_test<const Test: StructuralZeroFillAndTagsTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine assert_true(
     cond: bool
 )

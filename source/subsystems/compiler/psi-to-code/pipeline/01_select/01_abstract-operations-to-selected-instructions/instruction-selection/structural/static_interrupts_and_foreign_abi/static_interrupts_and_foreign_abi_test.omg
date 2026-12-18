@@ -7,6 +7,14 @@ public trait StaticInterruptsAndForeignAbiTests {
         crashes? Trap;
 }
 
+public data StaticInterruptsAndForeignAbiTestFn = machine() crashes? Trap;
+
+public machine run_static_interrupts_and_foreign_abi_test<const Test: StaticInterruptsAndForeignAbiTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine assert_true(
     cond: bool
 )
