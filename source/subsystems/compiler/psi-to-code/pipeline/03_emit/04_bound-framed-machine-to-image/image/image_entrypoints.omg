@@ -90,6 +90,24 @@ public machine img_relocation_kind_arch_ok(
     |img_rel|::relocation_kind_arch_ok(kind, arch)
 }
 
+public machine img_validate_final_initialized_data_relocation_envelope_with_scratch(
+    encoded: @[u8],
+    final_bytes: @[u8],
+    relocations: @[|img_rel|::RelocationRecord],
+    spans: @mutable [|img_rel|::SpanEntry]
+) -> u8 {
+    |img_rel|::validate_final_initialized_data_relocation_envelope_with_scratch(encoded, final_bytes, relocations, spans)
+}
+
+public machine img_validate_final_text_relocation_envelope_with_scratch(
+    encoded: @[u8],
+    final_bytes: @[u8],
+    relocations: @[|img_rel|::RelocationRecord],
+    spans: @mutable [|img_rel|::SpanEntry]
+) -> u8 {
+    |img_rel|::validate_final_text_relocation_envelope_with_scratch(encoded, final_bytes, relocations, spans)
+}
+
 public machine img_section_size_and_alignment(
     sections: @[|img_sdb|::ObjectSectionRow],
     kind: u8
