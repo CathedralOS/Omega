@@ -3,7 +3,8 @@
 // When a compilation produces multiple diagnostics, we normalize each message
 // into a cause key (`write_cause_of` strips `" while reading ..."` chains,
 // `"; ..."` advice suffixes, backtick-quoted identifiers, and digit runs) and
-// group diagnostics sharing `(stage, build_context, cause)`. Groups are sorted
+// group primary diagnostics sharing `(severity, stage, build_context, cause)`.
+// Each primary carries its following source notes. Groups are sorted
 // by descending count so the largest root cause prints first. Under default
 // output each group prints only its first diagnostic plus an `"and N more with
 // this cause"` trailer; under `--verbose` every member prints in full using a
@@ -15,7 +16,7 @@
 // open-addressed `u32` slot table (`EMPTY_CAUSE_SLOT` sentinel) with FNV-1a
 // hashing. Single diagnostics and `RunningRegisteredTests` batches bypass
 // grouping so each test verdict stays distinct and ordered.
-use diagnostics::{Diagnostic, write_full_diagnostic, write_one_diagnostic};
+use diagnostics::{Diagnostic, DiagnosticSeverity, write_full_diagnostic, write_one_diagnostic};
 use std::fmt;
 
 #[derive(Clone, Copy)]
@@ -132,19 +133,26 @@ fn write_grouped_diagnostics(
     };
     let mut cause_buf = String::new();
     for (position, diagnostic) in diagnostics.iter().enumerate() {
+        // Notes describe the preceding diagnostic, even when two declarations
+        // have identical note text. Keep a leading note if the input starts with one.
+        if position != 0 && diagnostic.severity == DiagnosticSeverity::Note {
+            continue;
+        }
         write_cause_of(&diagnostic.message, &mut cause_buf);
         let cause_hash = fnv1a_cause_hash(
             diagnostic.stage,
             diagnostic.build_context,
             cause_buf.as_str(),
         );
+        let same_cause = |group: &CauseGroup| {
+            group.cause_hash == cause_hash
+                && diagnostics[group.first_position].severity == diagnostic.severity
+                && group.stage == diagnostic.stage
+                && group.build_context == diagnostic.build_context
+                && group.cause == cause_buf
+        };
         let existing_index = if cause_slots.is_empty() {
-            causes.iter().position(|group| {
-                group.cause_hash == cause_hash
-                    && group.stage == diagnostic.stage
-                    && group.build_context == diagnostic.build_context
-                    && group.cause.as_str() == cause_buf.as_str()
-            })
+            causes.iter().position(same_cause)
         } else {
             let mask = cause_slots.len() - 1;
             let mut slot = (cause_hash as usize) & mask;
@@ -154,12 +162,7 @@ fn write_grouped_diagnostics(
                     break None;
                 }
                 let index = raw as usize;
-                let group = &causes[index];
-                if group.cause_hash == cause_hash
-                    && group.stage == diagnostic.stage
-                    && group.build_context == diagnostic.build_context
-                    && group.cause.as_str() == cause_buf.as_str()
-                {
+                if same_cause(&causes[index]) {
                     break Some(index);
                 }
                 slot = (slot + 1) & mask;
@@ -203,25 +206,26 @@ fn write_grouped_diagnostics(
     }
     causes.sort_by_key(|group| std::cmp::Reverse(group.count));
     for group in &causes {
-        if every {
-            let mut position = group.first_position;
-            loop {
-                output.write_row(formatter, &diagnostics[position])?;
-                let next = next_member[position];
-                if next == END_OF_CHAIN {
-                    break;
-                }
-                position = next as usize;
+        let mut position = group.first_position;
+        loop {
+            output.write_row(formatter, &diagnostics[position])?;
+            for note in diagnostics[position + 1..]
+                .iter()
+                .take_while(|row| row.severity == DiagnosticSeverity::Note)
+            {
+                output.write_row(formatter, note)?;
             }
-        } else {
-            output.write_row(formatter, &diagnostics[group.first_position])?;
-            if group.count > 1 {
-                write!(
-                    formatter,
-                    "\n    and {} more with this cause; --verbose lists every one",
-                    group.count - 1
-                )?;
+            if !every || next_member[position] == END_OF_CHAIN {
+                break;
             }
+            position = next_member[position] as usize;
+        }
+        if !every && group.count > 1 {
+            write!(
+                formatter,
+                "\n    and {} more with this cause; --verbose lists every one",
+                group.count - 1
+            )?;
         }
     }
     Ok(())
@@ -311,6 +315,50 @@ mod tests {
              \n  error: cannot own a machine `C::two`\
              \n  error: target selection"
         );
+    }
+
+    #[test]
+    fn a_warning_cannot_summarize_an_error_with_the_same_message() {
+        let rows = [
+            Diagnostic::warning("invalid value `first`"),
+            Diagnostic::error("invalid value `second`"),
+        ];
+        assert_eq!(
+            grouped(&rows, false),
+            "\n  warning: invalid value `first`\n  error: invalid value `second`"
+        );
+    }
+
+    #[test]
+    fn source_notes_follow_their_error_when_causes_are_sorted_and_summarized() {
+        let declaration = |line| {
+            let mut note = Diagnostic::note("declared here");
+            note.resolved_location = Some(diagnostics::ResolvedSourceLocation {
+                package: None,
+                path: "main.omg".into(),
+                line,
+                column: 7,
+            });
+            note
+        };
+        let rows = [
+            Diagnostic::error("unknown name"),
+            declaration(2),
+            Diagnostic::error("unestablished storage `first`"),
+            declaration(4),
+            Diagnostic::note("proof required here"),
+            Diagnostic::error("unestablished storage `second`"),
+            declaration(8),
+        ];
+        let first = "\n  error: unestablished storage `first`\n  note: declared here\n    at main.omg:4:7\n  note: proof required here";
+        let second =
+            "\n  error: unestablished storage `second`\n  note: declared here\n    at main.omg:8:7";
+        let other = "\n  error: unknown name\n  note: declared here\n    at main.omg:2:7";
+        assert_eq!(
+            grouped(&rows, false),
+            format!("{first}\n    and 1 more with this cause; --verbose lists every one{other}")
+        );
+        assert_eq!(grouped(&rows, true), format!("{first}{second}{other}"));
     }
 
     #[test]
