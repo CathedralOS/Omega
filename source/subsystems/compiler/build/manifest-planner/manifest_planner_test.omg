@@ -94,6 +94,24 @@ public machine test_workspace_member_path_components()
     require_true(invalid.status == |planner|::PLAN_ERR_DEPENDENCY_NON_PORTABLE_PATH);
 }
 
+public machine test_external_parent_components_keep_their_identity_and_budget()
+    satisfies ManifestPlannerTests::run
+    crashes? Trap
+{
+    mutable output: [u8; 64];
+    let sibling: |planner|::NormalizePathOutcome = |planner|::normalize_relative_dependency_path("", 1, "../tmp/../lib", @mutable output[..]);
+    require_true(sibling.status == |planner|::PLAN_OK && sibling.normalized_len == 6 && !sibling.is_self_directory);
+    require_true(|target_prof|::bytes_eq(@output[..6], "../lib"));
+    let child: |planner|::NormalizePathOutcome = |planner|::normalize_relative_dependency_path("", 1, "lib", @mutable output[..]);
+    require_true(child.status == |planner|::PLAN_OK && child.normalized_len == 3 && |target_prof|::bytes_eq(@output[..3], "lib"));
+    let nested: |planner|::NormalizePathOutcome = |planner|::normalize_relative_dependency_path("pkg", 2, "../../../lib", @mutable output[..]);
+    require_true(nested.status == |planner|::PLAN_OK && nested.normalized_len == 9 && |target_prof|::bytes_eq(@output[..9], "../../lib"));
+    let denied: |planner|::NormalizePathOutcome = |planner|::normalize_relative_dependency_path("pkg", 1, "../../../lib", @mutable output[..]);
+    require_true(denied.status == |planner|::PLAN_ERR_DEPENDENCY_PATH_ESCAPE);
+    let parent: |planner|::NormalizePathOutcome = |planner|::normalize_relative_dependency_path("", 1, "..", @mutable output[..]);
+    require_true(parent.status == |planner|::PLAN_OK && parent.normalized_len == 2 && !parent.is_self_directory);
+}
+
 public machine test_deep_member_preserves_the_entire_requester()
     satisfies ManifestPlannerTests::run
     crashes? Trap
