@@ -242,9 +242,9 @@ machine failed_upgrade_review_summary(
 }
 
 // Evaluates a canonical upgrade review comparison across baseline and candidate
-// package sets, dependency selections, and acceptance rows using bounded
-// comparison budgets and domain-separated BLAKE3 fingerprints.
-public machine evaluate_upgrade_review_diff(
+// package sets, dependency selections, and acceptance rows using caller-owned
+// scratch slices (lifting the legacy 32-package, 16-replacement, and 32-row caps).
+public machine evaluate_upgrade_review_diff_with_scratch(
     has_baseline: bool,
     accepted_target_tag: u8,
     requested_target_tag: u8,
@@ -262,7 +262,10 @@ public machine evaluate_upgrade_review_diff(
     candidate_context: |compare_merge|::CheckedContextSummary,
     limits: |compare_limits|::PackagePolicyChangeLimits,
     baseline_source_bytes: @[u8],
-    candidate_source_bytes: @[u8]
+    candidate_source_bytes: @[u8],
+    aligned_pairs_scratch: @mutable [|compare_assembly|::AlignedPackagePair],
+    replacement_records_scratch: @mutable [|compare_replacements|::SourceReplacementRecord],
+    row_changes_scratch: @mutable [|compare_merge|::PolicyRowChangeRecord]
 ) -> UpgradeReviewDiffSummary {
     let target_check: u8 = |package_change_gate|::check_review_target_match(has_baseline, accepted_target_tag, requested_target_tag);
     match target_check != |package_change_gate|::CHANGE_OK {
@@ -274,19 +277,18 @@ public machine evaluate_upgrade_review_diff(
             match slot_status != |compare_limits|::CMP_OK {
                 true -> failed_upgrade_review_summary(map_compare_error_status(slot_status)),
                 false -> {
-                    transition union_count > 32u64 {
+                    transition union_count > aligned_pairs_scratch.length {
                         true -> failed_upgrade_review_summary(COMPARISON_STATUS_CAPACITY_EXCEEDED),
                         false -> {
-                            mutable aligned_pairs: [|compare_assembly|::AlignedPackagePair; 32];
                             let aligned_written: u64 = |compare_assembly|::align_sorted_package_union(
                                 baseline_package_digests,
                                 candidate_package_digests,
-                                @mutable aligned_pairs[..]
+                                aligned_pairs_scratch
                             );
-                            transition aligned_written > aligned_pairs.length {
+                            transition aligned_written > aligned_pairs_scratch.length {
                                 true -> failed_upgrade_review_summary(COMPARISON_STATUS_CAPACITY_EXCEEDED),
                                 false -> {
-                                    let counts: AlignmentCounts = tally_aligned_packages_loop(@aligned_pairs[..], aligned_written, 0u64, 0u64, 0u64, 0u64);
+                                    let counts: AlignmentCounts = tally_aligned_packages_loop($aligned_pairs_scratch, aligned_written, 0u64, 0u64, 0u64, 0u64);
                                     mutable encoder: |digest_encoder|::DomainDigestEncoder;
                                     |compare_fingerprints|::init_comparison_context(
                                         @mutable encoder,
@@ -296,7 +298,6 @@ public machine evaluate_upgrade_review_diff(
                                         candidate_source_bytes
                                     );
                                     let comparison_fingerprint: [u8; 32] = |digest_encoder|::dde_finish(@encoder);
-                                    mutable replacement_records: [|compare_replacements|::SourceReplacementRecord; 16];
                                     let replacements_outcome: |compare_replacements|::ReplacementsResult = |compare_replacements|::compare_replacements(
                                         has_baseline,
                                         baseline_root_digest,
@@ -306,12 +307,11 @@ public machine evaluate_upgrade_review_diff(
                                         @comparison_fingerprint,
                                         @mutable budget,
                                         @mutable encoder,
-                                        @mutable replacement_records[..]
+                                        replacement_records_scratch
                                     );
                                     match replacements_outcome.status != |compare_limits|::CMP_OK {
                                         true -> failed_upgrade_review_summary(map_compare_error_status(replacements_outcome.status)),
                                         false -> {
-                                            mutable row_changes: [|compare_merge|::PolicyRowChangeRecord; 32];
                                             let merge_outcome: |compare_merge|::MergeRowsResult = |compare_merge|::append_rows(
                                                 baseline_rows,
                                                 candidate_rows,
@@ -319,10 +319,10 @@ public machine evaluate_upgrade_review_diff(
                                                 baseline_context,
                                                 candidate_context,
                                                 @mutable budget,
-                                                @mutable row_changes[..],
+                                                row_changes_scratch,
                                                 0u64
                                             );
-                                            match merge_outcome.status != |compare_limits|::CMP_OK {
+                                            match merge_outcome.status != |compare_limits|::CMP_OK || merge_outcome.written > row_changes_scratch.length {
                                                 true -> failed_upgrade_review_summary(map_compare_error_status(merge_outcome.status)),
                                                 false -> {
                                                     let context_changed: bool = !|compare_merge|::checked_context_eq(@baseline_context, @candidate_context);
@@ -334,7 +334,7 @@ public machine evaluate_upgrade_review_diff(
                                                         context_changed,
                                                         false,
                                                         candidate_rows,
-                                                        @row_changes[0u64..merge_outcome.written]
+                                                        @row_changes_scratch[0u64..merge_outcome.written]
                                                     );
                                                     let package_fingerprint: [u8; 32] = |compare_fingerprints|::package_change_fingerprint(
                                                         @mutable encoder,
@@ -347,7 +347,7 @@ public machine evaluate_upgrade_review_diff(
                                                     |compare_fingerprints|::stamp_row_change_fingerprints(
                                                         @mutable encoder,
                                                         @package_fingerprint,
-                                                        @mutable row_changes[..],
+                                                        row_changes_scratch,
                                                         merge_outcome.written
                                                     );
                                                     let package_summaries: [|compare_assembly|::PackageChangeSummary; 1] = [package_summary];
@@ -388,6 +388,56 @@ public machine evaluate_upgrade_review_diff(
             }
         }
     }
+}
+
+// Fixed-capacity (32 packages / 16 replacements / 32 row changes) compatibility
+// wrapper over `evaluate_upgrade_review_diff_with_scratch`.
+public machine evaluate_upgrade_review_diff(
+    has_baseline: bool,
+    accepted_target_tag: u8,
+    requested_target_tag: u8,
+    baseline_root_digest: [u8; 32],
+    candidate_root_digest: [u8; 32],
+    baseline_root_role: u8,
+    candidate_root_role: u8,
+    baseline_package_digests: @[[u8; 32]],
+    candidate_package_digests: @[[u8; 32]],
+    baseline_dependencies: @[|compare_replacements|::DependencySelectionRecord],
+    candidate_dependencies: @[|compare_replacements|::DependencySelectionRecord],
+    baseline_rows: @[|compare_merge|::AcceptanceRowRecord],
+    candidate_rows: @[|compare_merge|::AcceptanceRowRecord],
+    baseline_context: |compare_merge|::CheckedContextSummary,
+    candidate_context: |compare_merge|::CheckedContextSummary,
+    limits: |compare_limits|::PackagePolicyChangeLimits,
+    baseline_source_bytes: @[u8],
+    candidate_source_bytes: @[u8]
+) -> UpgradeReviewDiffSummary {
+    mutable aligned_pairs_scratch: [|compare_assembly|::AlignedPackagePair; 32];
+    mutable replacement_records_scratch: [|compare_replacements|::SourceReplacementRecord; 16];
+    mutable row_changes_scratch: [|compare_merge|::PolicyRowChangeRecord; 32];
+    evaluate_upgrade_review_diff_with_scratch(
+        has_baseline,
+        accepted_target_tag,
+        requested_target_tag,
+        baseline_root_digest,
+        candidate_root_digest,
+        baseline_root_role,
+        candidate_root_role,
+        baseline_package_digests,
+        candidate_package_digests,
+        baseline_dependencies,
+        candidate_dependencies,
+        baseline_rows,
+        candidate_rows,
+        baseline_context,
+        candidate_context,
+        limits,
+        baseline_source_bytes,
+        candidate_source_bytes,
+        @mutable aligned_pairs_scratch[..],
+        @mutable replacement_records_scratch[..],
+        @mutable row_changes_scratch[..]
+    )
 }
 
 public machine gate_lock_target_proposal(

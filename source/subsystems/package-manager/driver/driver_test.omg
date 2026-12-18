@@ -3032,3 +3032,152 @@ public machine test_driver_policy_and_publication_unbounded_with_scratch()
     );
     require_condition(short_plan.status == |publication_lifecycle|::PUBLICATION_PLAN_RESUME_MISMATCH);
 }
+
+machine fill_sorted_digests(
+    digests: @mutable [[u8; 32]],
+    base_byte: u64,
+    digest_cursor: u64,
+    digest_count: u64
+)
+    requires digest_count <= digests.length && digest_cursor <= digest_count && base_byte <= 128u64 && digest_count <= 64u64
+    terminates by digest_count - digest_cursor
+{
+    transition digest_cursor < digest_count {
+        false -> {},
+        true -> {
+            digests[digest_cursor] = filled_digest32((base_byte + digest_cursor) as u8);
+            fill_sorted_digests(digests, base_byte, digest_cursor + 1u64, digest_count)
+        }
+    }
+}
+
+machine fill_20_dep_replacements(
+    old_deps: @mutable [|compare_replacements|::DependencySelectionRecord],
+    new_deps: @mutable [|compare_replacements|::DependencySelectionRecord],
+    root_digest: [u8; 32],
+    dep_cursor: u64,
+    dep_count: u64
+)
+    requires dep_count == 20u64 && old_deps.length >= 20u64 && new_deps.length >= 20u64 && dep_cursor <= dep_count
+    terminates by dep_count - dep_cursor
+{
+    transition dep_cursor < dep_count {
+        false -> {},
+        true -> {
+            mutable alias_bytes: [u8; 32];
+            alias_bytes[0u64] = (65u64 + dep_cursor) as u8;
+            old_deps[dep_cursor] = |compare_replacements|::DependencySelectionRecord {
+                requester_digest: root_digest,
+                purpose: |compare_merge|::PURPOSE_PRODUCT,
+                alias_len: 1u64,
+                alias: alias_bytes,
+                selected_digest: filled_digest32((10u64 + dep_cursor) as u8)
+            };
+            new_deps[dep_cursor] = |compare_replacements|::DependencySelectionRecord {
+                requester_digest: root_digest,
+                purpose: |compare_merge|::PURPOSE_PRODUCT,
+                alias_len: 1u64,
+                alias: alias_bytes,
+                selected_digest: filled_digest32((100u64 + dep_cursor) as u8)
+            };
+            fill_20_dep_replacements(old_deps, new_deps, root_digest, dep_cursor + 1u64, dep_count)
+        }
+    }
+}
+
+machine fill_40_acceptance_rows(
+    rows: @mutable [|compare_merge|::AcceptanceRowRecord],
+    content_offset: u64,
+    row_cursor: u64,
+    row_count: u64
+)
+    requires row_count == 40u64 && rows.length >= 40u64 && row_cursor <= row_count && content_offset <= 128u64
+    terminates by row_count - row_cursor
+{
+    transition row_cursor < row_count {
+        false -> {},
+        true -> {
+            rows[row_cursor] = sample_acceptance_row((1u64 + row_cursor) as u8, (content_offset + row_cursor) as u8, true);
+            fill_40_acceptance_rows(rows, content_offset, row_cursor + 1u64, row_count)
+        }
+    }
+}
+
+public machine test_upgrade_review_diff_unbounded_with_scratch()
+    satisfies PackageManagerDriverTests::run
+    crashes? Trap
+{
+    // 40 package union (20 shared + 20 added > legacy 32), 20 replacements (> legacy 16), 40 changed rows (> legacy 32).
+    let root_digest: [u8; 32] = filled_digest32(1u8);
+    mutable baseline_digests: [[u8; 32]; 20];
+    mutable candidate_digests: [[u8; 32]; 40];
+    fill_sorted_digests(@mutable baseline_digests[..], 10u64, 0u64, 20u64);
+    fill_sorted_digests(@mutable candidate_digests[..], 10u64, 0u64, 40u64);
+
+    mutable old_deps: [|compare_replacements|::DependencySelectionRecord; 20];
+    mutable new_deps: [|compare_replacements|::DependencySelectionRecord; 20];
+    fill_20_dep_replacements(@mutable old_deps[..], @mutable new_deps[..], root_digest, 0u64, 20u64);
+
+    mutable baseline_rows: [|compare_merge|::AcceptanceRowRecord; 40];
+    mutable candidate_rows: [|compare_merge|::AcceptanceRowRecord; 40];
+    fill_40_acceptance_rows(@mutable baseline_rows[..], 10u64, 0u64, 40u64);
+    fill_40_acceptance_rows(@mutable candidate_rows[..], 90u64, 0u64, 40u64);
+
+    let checked_context: |compare_merge|::CheckedContextSummary = sample_checked_context(76u8);
+    mutable aligned_scratch: [|compare_assembly|::AlignedPackagePair; 40];
+    mutable replacement_scratch: [|compare_replacements|::SourceReplacementRecord; 20];
+    mutable row_changes_scratch: [|compare_merge|::PolicyRowChangeRecord; 40];
+
+    let wide_diff: |upgrade_compare|::UpgradeReviewDiffSummary = |upgrade_compare|::evaluate_upgrade_review_diff_with_scratch(
+        true,
+        1u8,
+        1u8,
+        root_digest,
+        root_digest,
+        |compare_assembly|::ROLE_PACKAGE,
+        |compare_assembly|::ROLE_PACKAGE,
+        @baseline_digests[..],
+        @candidate_digests[..],
+        @old_deps[..],
+        @new_deps[..],
+        @baseline_rows[..],
+        @candidate_rows[..],
+        checked_context,
+        checked_context,
+        |compare_limits|::default_limits(),
+        "baseline-source",
+        "candidate-source",
+        @mutable aligned_scratch[..],
+        @mutable replacement_scratch[..],
+        @mutable row_changes_scratch[..]
+    );
+    require_condition(wide_diff.status == |upgrade_compare|::COMPARISON_STATUS_OK);
+    require_condition(wide_diff.union_package_count == 40u64 && wide_diff.shared_package_count == 20u64 && wide_diff.added_package_count == 20u64);
+    require_condition(wide_diff.replacement_count == 20u64 && wide_diff.changed_row_count == 40u64);
+
+    // Undersized aligned_pairs_scratch fails closed with COMPARISON_STATUS_CAPACITY_EXCEEDED.
+    let short_align: |upgrade_compare|::UpgradeReviewDiffSummary = |upgrade_compare|::evaluate_upgrade_review_diff_with_scratch(
+        true,
+        1u8,
+        1u8,
+        root_digest,
+        root_digest,
+        |compare_assembly|::ROLE_PACKAGE,
+        |compare_assembly|::ROLE_PACKAGE,
+        @baseline_digests[..],
+        @candidate_digests[..],
+        @old_deps[..],
+        @new_deps[..],
+        @baseline_rows[..],
+        @candidate_rows[..],
+        checked_context,
+        checked_context,
+        |compare_limits|::default_limits(),
+        "baseline-source",
+        "candidate-source",
+        @mutable aligned_scratch[0u64..39u64],
+        @mutable replacement_scratch[..],
+        @mutable row_changes_scratch[..]
+    );
+    require_condition(short_align.status == |upgrade_compare|::COMPARISON_STATUS_CAPACITY_EXCEEDED);
+}
