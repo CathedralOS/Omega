@@ -616,39 +616,36 @@ public machine finalize_caller_edges(
     machine sift_down_edge(
         rows: @mutable [CallTargetOriginEdge],
         heap_count: u64,
-        root_index: u64,
-        steps_remaining: u64
+        root_index: u64
     )
         requires heap_count <= rows.length
         requires root_index < heap_count
-        terminates by steps_remaining
+        terminates by heap_count - root_index
     {
-        match steps_remaining > 0u64 && root_index < 1073741824u64 {
+        let tail_count: u64 = heap_count - root_index;
+        transition tail_count > root_index + 1u64 {
             false -> {},
             true -> {
-                let left_child: u64 = root_index * 2u64 + 1u64;
-                match left_child < heap_count && left_child < rows.length {
-                    false -> {},
+                let rem_after_left: u64 = tail_count - (root_index + 1u64);
+                let left_child: u64 = heap_count - rem_after_left;
+                let best_child: u64 = match rem_after_left > 1u64 {
                     true -> {
-                        let right_child: u64 = left_child + 1u64;
-                        let best_child: u64 = match right_child < heap_count && right_child < rows.length {
-                            true ->
-                                match call_target_origin_gt(rows[right_child], rows[left_child]) {
-                                    true -> right_child,
-                                    false -> left_child
-                                },
+                        let right_child: u64 = heap_count - (rem_after_left - 1u64);
+                        match call_target_origin_gt(rows[right_child], rows[left_child]) {
+                            true -> right_child,
                             false -> left_child
-                        };
-                        match call_target_origin_gt(rows[best_child], rows[root_index]) {
-                            true -> {
-                                let saved: CallTargetOriginEdge = rows[root_index];
-                                rows[root_index] = rows[best_child];
-                                rows[best_child] = saved;
-                                sift_down_edge(rows, heap_count, best_child, steps_remaining - 1u64)
-                            },
-                            false -> {}
                         }
-                    }
+                    },
+                    false -> left_child
+                };
+                match best_child > root_index && heap_count - best_child < heap_count - root_index && call_target_origin_gt(rows[best_child], rows[root_index]) {
+                    true -> {
+                        let saved: CallTargetOriginEdge = rows[root_index];
+                        rows[root_index] = rows[best_child];
+                        rows[best_child] = saved;
+                        sift_down_edge(rows, heap_count, best_child)
+                    },
+                    false -> {}
                 }
             }
         }
@@ -667,7 +664,7 @@ public machine finalize_caller_edges(
             true -> {},
             false -> {
                 let root_index: u64 = next_cursor - 1u64;
-                sift_down_edge(rows, limit, root_index, 64u64);
+                sift_down_edge(rows, limit, root_index);
                 heapify_edges(rows, limit, root_index)
             }
         }
@@ -687,7 +684,7 @@ public machine finalize_caller_edges(
                 let saved: CallTargetOriginEdge = rows[0u64];
                 rows[0u64] = rows[last_index];
                 rows[last_index] = saved;
-                sift_down_edge(rows, last_index, 0u64, 64u64);
+                sift_down_edge(rows, last_index, 0u64);
                 extract_edges(rows, last_index)
             }
         }
@@ -777,39 +774,36 @@ public machine normalize_accessor_boundaries(
     machine sift_down_u32(
         values: @mutable [u32],
         heap_count: u64,
-        root_index: u64,
-        steps_remaining: u64
+        root_index: u64
     )
         requires heap_count <= values.length
         requires root_index < heap_count
-        terminates by steps_remaining
+        terminates by heap_count - root_index
     {
-        match steps_remaining > 0u64 && root_index < 1073741824u64 {
+        let tail_count: u64 = heap_count - root_index;
+        transition tail_count > root_index + 1u64 {
             false -> {},
             true -> {
-                let left_child: u64 = root_index * 2u64 + 1u64;
-                match left_child < heap_count && left_child < values.length {
-                    false -> {},
+                let rem_after_left: u64 = tail_count - (root_index + 1u64);
+                let left_child: u64 = heap_count - rem_after_left;
+                let best_child: u64 = match rem_after_left > 1u64 {
                     true -> {
-                        let right_child: u64 = left_child + 1u64;
-                        let best_child: u64 = match right_child < heap_count && right_child < values.length {
-                            true ->
-                                match values[left_child] < values[right_child] {
-                                    true -> right_child,
-                                    false -> left_child
-                                },
+                        let right_child: u64 = heap_count - (rem_after_left - 1u64);
+                        match values[left_child] < values[right_child] {
+                            true -> right_child,
                             false -> left_child
-                        };
-                        match values[root_index] < values[best_child] {
-                            true -> {
-                                let saved: u32 = values[root_index];
-                                values[root_index] = values[best_child];
-                                values[best_child] = saved;
-                                sift_down_u32(values, heap_count, best_child, steps_remaining - 1u64)
-                            },
-                            false -> {}
                         }
-                    }
+                    },
+                    false -> left_child
+                };
+                match best_child > root_index && heap_count - best_child < heap_count - root_index && values[root_index] < values[best_child] {
+                    true -> {
+                        let saved: u32 = values[root_index];
+                        values[root_index] = values[best_child];
+                        values[best_child] = saved;
+                        sift_down_u32(values, heap_count, best_child)
+                    },
+                    false -> {}
                 }
             }
         }
@@ -828,7 +822,7 @@ public machine normalize_accessor_boundaries(
             true -> {},
             false -> {
                 let root_index: u64 = next_cursor - 1u64;
-                sift_down_u32(values, value_count, root_index, 64u64);
+                sift_down_u32(values, value_count, root_index);
                 heapify_u32(values, value_count, root_index)
             }
         }
@@ -848,7 +842,7 @@ public machine normalize_accessor_boundaries(
                 let saved: u32 = values[0u64];
                 values[0u64] = values[last_index];
                 values[last_index] = saved;
-                sift_down_u32(values, last_index, 0u64, 64u64);
+                sift_down_u32(values, last_index, 0u64);
                 extract_u32(values, last_index)
             }
         }

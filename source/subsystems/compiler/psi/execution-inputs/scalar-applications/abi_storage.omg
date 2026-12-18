@@ -55,9 +55,9 @@ public machine new_calling_abi_storage_demand_slice(
             match row.key_hash != declaration_key_hash {
                 true -> ABI_ERR_DECLARATION_KEY_MISMATCH,
                 _ ->
-                    match row.extent_len > out_applications.length || row.extent_start > extent_pool.length || row.extent_len > extent_pool.length - row.extent_start {
-                        true -> ABI_ERR_EXTENT_CAPACITY_EXCEEDED,
-                        _ -> {
+                    match row.extent_start <= extent_pool.length && row.extent_len <= extent_pool.length - row.extent_start && row.extent_len <= out_applications.length {
+                        false -> ABI_ERR_EXTENT_CAPACITY_EXCEEDED,
+                        true -> {
                             out_header.terminal_hash = terminal_hash;
                             out_header.target_hash = target_hash;
                             out_header.declaration_id = declaration_id;
