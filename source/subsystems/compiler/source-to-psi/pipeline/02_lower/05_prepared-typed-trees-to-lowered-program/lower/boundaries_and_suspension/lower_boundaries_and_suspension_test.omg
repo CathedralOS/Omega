@@ -258,3 +258,78 @@ public machine test_wired_boundaries_and_suspension_entrypoints()
     let cross_none: |susp|::PublishCrossingsResult = |entrypoints|::publish_crossings(@mutable machines[..], 0u64);
     assert_true(cross_some.crossing_count == 1u64 && cross_none.crossing_count == 0u64);
 }
+
+public machine test_publish_crossings_reverse_order_heapsort()
+    satisfies Stage05LowerBoundariesAndSuspensionTests::run
+    crashes? Trap
+{
+    mutable machines: [|susp|::MachineOps; 2];
+    mutable ops0: [|susp|::OpSpec; 4];
+    ops0[0u64] = |susp|::OpSpec {
+        operation_id: 80u64,
+        is_callable_invocation: false,
+        direct_may_suspend: true,
+        callable_may_suspend: false,
+        assigned_crossing: 0u64
+    };
+    ops0[1u64] = |susp|::OpSpec {
+        operation_id: 70u64,
+        is_callable_invocation: false,
+        direct_may_suspend: true,
+        callable_may_suspend: false,
+        assigned_crossing: 0u64
+    };
+    ops0[2u64] = |susp|::OpSpec {
+        operation_id: 60u64,
+        is_callable_invocation: false,
+        direct_may_suspend: true,
+        callable_may_suspend: false,
+        assigned_crossing: 0u64
+    };
+    ops0[3u64] = |susp|::OpSpec {
+        operation_id: 50u64,
+        is_callable_invocation: false,
+        direct_may_suspend: true,
+        callable_may_suspend: false,
+        assigned_crossing: 0u64
+    };
+    machines[0u64] = |susp|::MachineOps { machine_id: 1u64, op_count: 4u64, ops: ops0 };
+
+    mutable ops1: [|susp|::OpSpec; 4];
+    ops1[0u64] = |susp|::OpSpec {
+        operation_id: 40u64,
+        is_callable_invocation: false,
+        direct_may_suspend: true,
+        callable_may_suspend: false,
+        assigned_crossing: 0u64
+    };
+    ops1[1u64] = |susp|::OpSpec {
+        operation_id: 30u64,
+        is_callable_invocation: false,
+        direct_may_suspend: true,
+        callable_may_suspend: false,
+        assigned_crossing: 0u64
+    };
+    ops1[2u64] = |susp|::OpSpec {
+        operation_id: 20u64,
+        is_callable_invocation: false,
+        direct_may_suspend: true,
+        callable_may_suspend: false,
+        assigned_crossing: 0u64
+    };
+    ops1[3u64] = |susp|::OpSpec {
+        operation_id: 10u64,
+        is_callable_invocation: false,
+        direct_may_suspend: true,
+        callable_may_suspend: false,
+        assigned_crossing: 0u64
+    };
+    machines[1u64] = |susp|::MachineOps { machine_id: 2u64, op_count: 4u64, ops: ops1 };
+
+    let res: |susp|::PublishCrossingsResult = |susp|::publish_crossings(@mutable machines[..], 2u64);
+    assert_true((res.crossing_count == 8u64) && res.sorted_plans);
+    assert_true((res.plan_ops[0u64] == 10u64) && (res.plan_crossings[0u64] == 8u64));
+    assert_true((res.plan_ops[3u64] == 40u64) && (res.plan_crossings[3u64] == 5u64));
+    assert_true((res.plan_ops[4u64] == 50u64) && (res.plan_crossings[4u64] == 4u64));
+    assert_true((res.plan_ops[7u64] == 80u64) && (res.plan_crossings[7u64] == 1u64));
+}

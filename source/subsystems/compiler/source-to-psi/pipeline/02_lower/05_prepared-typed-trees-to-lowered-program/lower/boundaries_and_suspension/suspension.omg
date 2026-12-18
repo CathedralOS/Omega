@@ -144,51 +144,107 @@ machine coord_le(
     }
 }
 
-machine insert_coord_down(
+machine coord_lt(
+    a: CrossingCoord,
+    b: CrossingCoord
+) -> bool {
+    a.operation_id < b.operation_id || (a.operation_id == b.operation_id && a.crossing_id < b.crossing_id)
+}
+
+machine sift_down_coords(
     coords: @mutable [CrossingCoord],
-    key: CrossingCoord,
-    pos: u64
-) -> bool
-    requires coords.length > 0u64
-    terminates by pos
+    heap_count: u64,
+    root_index: u64,
+    steps: u64
+)
+    requires heap_count <= coords.length
+    terminates by steps
 {
-    match (pos > 0u64) && (pos < coords.length) {
-        false -> {
-            coords[0u64] = key;
-            true
-        },
+    transition steps > 0u64 && root_index < heap_count && root_index < 1073741824u64 {
         true -> {
-            let prev: u64 = pos - 1u64;
-            let prev_val: CrossingCoord = coords[prev];
-            match coord_le(prev_val, key) {
+            let left: u64 = root_index * 2u64 + 1u64;
+            match left < heap_count && left < coords.length {
                 true -> {
-                    coords[pos] = key;
-                    true
+                    let right: u64 = left + 1u64;
+                    let best: u64 = match right < heap_count && right < coords.length {
+                        true ->
+                            match coord_lt(coords[left], coords[right]) {
+                                true -> right,
+                                false -> left
+                            },
+                        false -> left
+                    };
+                    match best < coords.length && coord_lt(coords[root_index], coords[best]) {
+                        true -> {
+                            let tmp: CrossingCoord = coords[root_index];
+                            coords[root_index] = coords[best];
+                            coords[best] = tmp;
+                            sift_down_coords(coords, heap_count, best, steps - 1u64)
+                        },
+                        false -> {}
+                    }
                 },
-                false -> {
-                    coords[pos] = prev_val;
-                    insert_coord_down(coords, key, prev)
-                }
+                false -> {}
             }
-        }
+        },
+        false -> {}
+    }
+}
+
+machine build_coords_heap(
+    coords: @mutable [CrossingCoord],
+    heap_count: u64,
+    cursor: u64
+)
+    requires heap_count <= coords.length
+    terminates by cursor
+{
+    transition cursor > 0u64 {
+        true -> {
+            let next_root: u64 = cursor - 1u64;
+            sift_down_coords(coords, heap_count, next_root, 64u64);
+            build_coords_heap(coords, heap_count, next_root)
+        },
+        false -> {}
+    }
+}
+
+machine drain_coords_heap(
+    coords: @mutable [CrossingCoord],
+    remaining: u64
+)
+    requires remaining <= coords.length
+    terminates by remaining
+{
+    transition remaining > 1u64 {
+        true -> {
+            let last: u64 = remaining - 1u64;
+            let top: CrossingCoord = coords[0u64];
+            coords[0u64] = coords[last];
+            coords[last] = top;
+            sift_down_coords(coords, last, 0u64, 64u64);
+            drain_coords_heap(coords, last)
+        },
+        false -> {}
     }
 }
 
 machine sort_coords_insertion(
     coords: @mutable [CrossingCoord],
     len: u64,
-    i: u64
-) -> bool
-    requires coords.length > 0u64 && i <= coords.length
-    terminates by coords.length - i
-{
-    match (i < len) && (i < coords.length) {
-        false -> true,
+    _i: u64
+) -> bool {
+    let n: u64 = match len <= coords.length {
+        true -> len,
+        false -> coords.length
+    };
+    match n > 1u64 {
         true -> {
-            let key: CrossingCoord = coords[i];
-            _ = insert_coord_down(coords, key, i);
-            sort_coords_insertion(coords, len, i + 1u64)
-        }
+            build_coords_heap(coords, n, n / 2u64);
+            drain_coords_heap(coords, n);
+            true
+        },
+        false -> true
     }
 }
 
