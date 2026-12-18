@@ -142,6 +142,100 @@ public machine math_share_term_in_place(
     |batch_abs|::share_term_in_place(nodes, len, root)
 }
 
+public machine math_share_term_in_place_into(
+    nodes: @mutable [|tw|::TermNode],
+    len: u32,
+    root: u32,
+    visited: @mutable [u8],
+    canonical: @mutable [u32],
+    postorder: @mutable [u32],
+    stack_h: @mutable [u32],
+    stack_leave: @mutable [bool],
+    seen_handles: @mutable [u32],
+    max_steps: u64
+) -> |batch_abs|::ShareInPlaceResult {
+    |batch_abs|::share_term_in_place_into(nodes, len, root, visited, canonical, postorder, stack_h, stack_leave, seen_handles, max_steps)
+}
+
+public machine math_import_term_into_arena_into(
+    src: @[|tw|::TermNode],
+    src_len: u32,
+    root: u32,
+    dst: @mutable [|tw|::TermNode],
+    dst_len: u32,
+    visited: @mutable [u8],
+    mapped: @mutable [u32],
+    stack_h: @mutable [u32],
+    stack_leave: @mutable [bool],
+    max_steps: u64
+) -> |batch_abs|::BatchImportResult {
+    |batch_abs|::import_term_into_arena_into(src, src_len, root, dst, dst_len, visited, mapped, stack_h, stack_leave, max_steps)
+}
+
+public machine math_plan_abstraction_bindings_into(
+    nodes: @[|tw|::TermNode],
+    node_len: u32,
+    decls: @[|tw|::Declaration],
+    selected: @[u32],
+    out_bindings: @mutable [|batch_abs|::AbsBinding],
+    sel_kind: @mutable [u8],
+    sel_ord: @mutable [u32],
+    dep_decls: @mutable [bool],
+    term_deps: @mutable [u8],
+    stack_h: @mutable [u32],
+    stack_leave: @mutable [bool],
+    max_steps: u64
+) -> |batch_abs|::BindingPlanResult {
+    |batch_abs|::plan_abstraction_bindings_into(
+        nodes,
+        node_len,
+        decls,
+        selected,
+        out_bindings,
+        sel_kind,
+        sel_ord,
+        dep_decls,
+        term_deps,
+        stack_h,
+        stack_leave,
+        max_steps
+    )
+}
+
+public machine math_quantify_declaration_parameters_into(
+    nodes: @mutable [|tw|::TermNode],
+    len: u32,
+    decls: @[|tw|::Declaration],
+    selected: @[u32],
+    conclusion: u32,
+    budget: |tw|::Budget,
+    bindings: @mutable [|batch_abs|::AbsBinding],
+    w_kind: @mutable [u8],
+    w_handle: @mutable [u32],
+    w_avail: @mutable [u32],
+    w_ctx: @mutable [u32],
+    w_depth: @mutable [u32],
+    w_first: @mutable [u64],
+    values: @mutable [u32]
+) -> |batch_abs|::RewriteResult {
+    |batch_abs|::quantify_declaration_parameters_into(
+        nodes,
+        len,
+        decls,
+        selected,
+        conclusion,
+        budget,
+        bindings,
+        w_kind,
+        w_handle,
+        w_avail,
+        w_ctx,
+        w_depth,
+        w_first,
+        values
+    )
+}
+
 public machine math_seq_payloads_equal(
     levels: @[|lv|::LevelNode],
     level_len: u32,
