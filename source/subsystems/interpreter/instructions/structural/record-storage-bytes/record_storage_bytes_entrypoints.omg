@@ -72,3 +72,67 @@ public machine packed_scalars_slice_step(
 {
     |cs|::packed_scalars_slice_step(start, total_count, axis_length, axis_index)
 }
+
+public machine relocate_place_into(
+    source_identity: u64,
+    source_segments: @[u64],
+    dest_identity: u64,
+    dest_segments: @[u64],
+    home_identity: u64,
+    home_segments: @[u64],
+    out_segments: @mutable [u64]
+) -> |cs|::RelocateSliceResult {
+    |cs|::relocate_place_into(source_identity, source_segments, dest_identity, dest_segments, home_identity, home_segments, out_segments)
+}
+
+public machine packed_scalars_slice_step_unbounded(
+    start: u64,
+    total_count: u64,
+    axis_length: u64,
+    axis_index: u64
+) -> |cs|::PackedSliceResult {
+    |cs|::packed_scalars_slice_step_unbounded(start, total_count, axis_length, axis_index)
+}
+
+public machine leaf_coords_for_ordinal_into(
+    dims: @[u64],
+    leaf_ordinal: u64,
+    out_coords: @mutable [u64]
+) -> |cs|::LeafCoordsSliceResult {
+    |cs|::leaf_coords_for_ordinal_into(dims, leaf_ordinal, out_coords)
+}
+
+public machine resident_field_has_bindings_check_csr(
+    owner_writes_count: u64,
+    binding_identities: @[u64],
+    binding_offsets: @[u64],
+    binding_lengths: @[u64],
+    binding_segments: @[u64],
+    target_identity: u64,
+    target_segments: @[u64]
+) -> bool
+    requires binding_identities.length == binding_offsets.length
+    requires binding_identities.length == binding_lengths.length
+{
+    |cs|::resident_field_has_bindings_check_csr(
+        owner_writes_count,
+        binding_identities,
+        binding_offsets,
+        binding_lengths,
+        binding_segments,
+        target_identity,
+        target_segments
+    )
+}
+
+public machine resident_field_has_bindings_check_slice(
+    owner_writes_count: u64,
+    bindings: @[|cs|::RuntimePlace],
+    binding_count: u64,
+    target_identity: u64,
+    target_segments: @[u64]
+) -> bool
+    requires binding_count <= bindings.length
+{
+    |cs|::resident_field_has_bindings_check_slice(owner_writes_count, bindings, binding_count, target_identity, target_segments)
+}

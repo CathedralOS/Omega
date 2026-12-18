@@ -434,3 +434,92 @@ public machine test_zeroed_byte_array_resident_materialization_guard()
     assert_true(!|cs|::needs_zeroed_byte_array_resident_materialization(true, false, false, 64u64));
     assert_true(!|cs|::needs_zeroed_byte_array_resident_materialization(true, false, true, 0u64));
 }
+
+machine fill_csr_bindings_24_loop(
+    ids: @mutable [u64],
+    offs: @mutable [u64],
+    lens: @mutable [u64],
+    segs: @mutable [u64],
+    idx: u64
+)
+    requires ids.length == 24u64 && offs.length == 24u64 && lens.length == 24u64 && segs.length == 240u64 && idx <= 24u64
+    terminates by 24u64 - idx
+{
+    transition (idx >= 24u64) {
+        true -> {},
+        false -> {
+            let base: u64 = idx * 10u64;
+            ids[idx] = 500u64 + idx;
+            offs[idx] = base;
+            lens[idx] = 10u64;
+            segs[base] = 100u64 + idx;
+            segs[base + 1u64] = 2u64;
+            segs[base + 2u64] = 3u64;
+            segs[base + 3u64] = 4u64;
+            segs[base + 4u64] = 5u64;
+            segs[base + 5u64] = 6u64;
+            segs[base + 6u64] = 7u64;
+            segs[base + 7u64] = 8u64;
+            segs[base + 8u64] = 9u64;
+            segs[base + 9u64] = 10u64 + idx;
+            fill_csr_bindings_24_loop(ids, offs, lens, segs, idx + 1u64)
+        }
+    }
+}
+
+public machine test_constructor_storage_unbounded_slices_and_csr_24()
+    satisfies RecordStorageBytesTests::run
+    crashes? Trap
+{
+    // 1. 12-segment home relocated from 4-segment source to 6-segment destination -> 14 segments (> legacy cap 8)
+    let src: [u64; 4] = [1u64, 2u64, 3u64, 4u64];
+    let dst: [u64; 6] = [90u64, 91u64, 92u64, 93u64, 94u64, 95u64];
+    let home: [u64; 12] = [
+        1u64,
+        2u64,
+        3u64,
+        4u64,
+        10u64,
+        11u64,
+        12u64,
+        13u64,
+        14u64,
+        15u64,
+        16u64,
+        17u64
+    ];
+    mutable out_path: [u64; 14];
+    let rel_ok: |cs|::RelocateSliceResult = |entry|::relocate_place_into(7u64, @src[..], 8u64, @dst[..], 7u64, @home[..], @mutable out_path[..]);
+    assert_true(rel_ok.matched && rel_ok.opaque_identity == 8u64 && rel_ok.len == 14u64);
+    assert_true(out_path[0u64] == 90u64 && out_path[5u64] == 95u64 && out_path[6u64] == 10u64 && out_path[13u64] == 17u64);
+    // Negative twin: output slice too short fails closed
+    let rel_short: |cs|::RelocateSliceResult = |entry|::relocate_place_into(7u64, @src[..], 8u64, @dst[..], 7u64, @home[..], @mutable out_path[0u64..13u64]);
+    assert_true(!rel_short.matched);
+
+    // 2. Unbounded packed_scalars_slice_step beyond legacy 65536 cap + overflow guard
+    let big_step: |cs|::PackedSliceResult = |entry|::packed_scalars_slice_step_unbounded(1000000u64, 10000000u64, 1000u64, 750u64);
+    assert_true(big_step.ok && big_step.start == 8500000u64 && big_step.count == 10000u64);
+    let overflow_step: |cs|::PackedSliceResult = |entry|::packed_scalars_slice_step_unbounded(18446744073709551610u64, 100u64, 10u64, 5u64);
+    assert_true(!overflow_step.ok);
+
+    // 3. Rank-8 (> legacy rank-4 cap) mixed-radix coordinate decomposition
+    let dims8: [u64; 8] = [2u64, 3u64, 2u64, 5u64, 2u64, 3u64, 2u64, 4u64];
+    mutable coords8: [u64; 8];
+    // ordinal = ((((((1*3 + 2)*2 + 1)*5 + 4)*2 + 1)*3 + 2)*2 + 1)*4 + 3 = 2879
+    let c_ok: |cs|::LeafCoordsSliceResult = |entry|::leaf_coords_for_ordinal_into(@dims8[..], 2879u64, @mutable coords8[..]);
+    assert_true(c_ok.ok && c_ok.rank == 8u64 && coords8[0u64] == 1u64 && coords8[1u64] == 2u64 && coords8[3u64] == 4u64 && coords8[7u64] == 3u64);
+    // Negative twin: ordinal out of range (2880) fails closed
+    let c_oob: |cs|::LeafCoordsSliceResult = |entry|::leaf_coords_for_ordinal_into(@dims8[..], 2880u64, @mutable coords8[..]);
+    assert_true(!c_oob.ok);
+
+    // 4. 24-binding CSR resident overlap (> legacy 8-binding x 8-segment cap)
+    mutable ids: [u64; 24];
+    mutable offs: [u64; 24];
+    mutable lens: [u64; 24];
+    mutable segs: [u64; 240];
+    fill_csr_bindings_24_loop(@mutable ids[..], @mutable offs[..], @mutable lens[..], @mutable segs[..], 0u64);
+    let hit_target: [u64; 10] = [122u64, 2u64, 3u64, 4u64, 5u64, 6u64, 7u64, 8u64, 9u64, 32u64];
+    let miss_target: [u64; 10] = [122u64, 2u64, 3u64, 4u64, 5u64, 6u64, 7u64, 8u64, 9u64, 99u64];
+    assert_true(|entry|::resident_field_has_bindings_check_csr(0u64, @ids[..], @offs[..], @lens[..], @segs[..], 522u64, @hit_target[..]));
+    assert_true(!|entry|::resident_field_has_bindings_check_csr(0u64, @ids[..], @offs[..], @lens[..], @segs[..], 522u64, @miss_target[..]));
+}
