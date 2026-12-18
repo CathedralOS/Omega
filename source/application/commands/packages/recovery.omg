@@ -776,7 +776,16 @@ machine write_pending_reviews_loop(
                             let wrote: bool = blocks? write_state_record(lease, @rel_path_buf[0u64..path_out.written], @work.review_doc[0u64..doc_len], 0u64);
                             transition wrote {
                                 false -> false,
-                                true -> write_pending_reviews_loop(lease, target_ids, target_index + 1u64, source_digest, has_baseline, baseline_digest, work)
+                                true ->
+                                    blocks? write_pending_reviews_loop(
+                                        lease,
+                                        target_ids,
+                                        target_index + 1u64,
+                                        source_digest,
+                                        has_baseline,
+                                        baseline_digest,
+                                        work
+                                    )
                             }
                         }
                     }
@@ -892,7 +901,7 @@ machine collect_review_docs_loop(
                                             next_acc.present[target_index] = true;
                                             next_acc.bytes[target_index] = final_len;
                                             next_acc.outcomes[target_index] = outcome_tag;
-                                            collect_review_docs_loop(
+                                            blocks? collect_review_docs_loop(
                                                 lease,
                                                 target_ids,
                                                 target_index + 1u64,
