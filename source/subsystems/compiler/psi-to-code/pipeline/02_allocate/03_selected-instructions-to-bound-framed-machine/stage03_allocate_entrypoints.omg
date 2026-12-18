@@ -15,6 +15,7 @@ use {native03_call_plans}/internal_calls.omg;
 use {native_stage03_frame_layout}/callee_save_storage.omg;
 use {native_stage03_frame_layout}/frame_layout.omg;
 use {native_stage03_frame_protocol}/frame_protocol.omg;
+use {post_allocation_opt}/unit_liveness.omg as s3_pao_ul;
 use {preservation_compute}/preservation_compute.omg as preservation;
 
 // 1. allocate_bound_frame.omg
@@ -120,6 +121,38 @@ public machine s03_frame_protocol_admitted(
     |ar|::stage03_frame_protocol_admitted(abi)
 }
 
+public machine s03_post_alloc_compute_function_suffix_effects_csr(
+    block_inst_offsets: @[u32],
+    insts: @[|s3_pao_ul|::InstUnitDesc],
+    units_mask: u64,
+    block_effects_out: @mutable [u8],
+    suffix_effects_out: @mutable [u8]
+) -> bool {
+    |ar|::stage03_post_alloc_compute_function_suffix_effects_csr(block_inst_offsets, insts, units_mask, block_effects_out, suffix_effects_out)
+}
+
+public machine s03_post_alloc_compute_unit_liveness_csr(
+    block_effects: @[u8],
+    succ_offsets: @[u32],
+    succ_targets: @[u32],
+    live_in_out: @mutable [bool],
+    pred_offsets_scratch: @mutable [u32],
+    pred_counts_scratch: @mutable [u32],
+    pred_blocks_scratch: @mutable [u32],
+    worklist_scratch: @mutable [u32]
+) -> bool {
+    |ar|::stage03_post_alloc_compute_unit_liveness_csr(
+        block_effects,
+        succ_offsets,
+        succ_targets,
+        live_in_out,
+        pred_offsets_scratch,
+        pred_counts_scratch,
+        pred_blocks_scratch,
+        worklist_scratch
+    )
+}
+
 // 3. instruction_roster.omg
 public machine s03_build_instruction_roster(
     rows: @mutable [|ir|::RosterRow],
@@ -128,6 +161,17 @@ public machine s03_build_instruction_roster(
     requires len <= rows.length
 {
     |ir|::build_instruction_roster(rows, len)
+}
+
+public machine s03_build_instruction_roster_with_scratch(
+    rows: @mutable [|ir|::RosterRow],
+    len: u64,
+    order_scratch: @mutable [u64],
+    copy_scratch: @mutable [|ir|::RosterRow]
+) -> |ir|::RosterBuildResult
+    requires len <= rows.length
+{
+    |ir|::build_instruction_roster_with_scratch(rows, len, order_scratch, copy_scratch)
 }
 
 // 4. invariants.omg
