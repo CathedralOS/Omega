@@ -241,8 +241,8 @@ machine binary_search_import(
     locator_digest: u64,
     target: u64
 ) -> u64
-    requires lo <= hi && hi <= MAX_SCOPED_IMPORTS && hi <= table.length
-    ensures result <= MAX_SCOPED_IMPORTS
+    requires lo <= hi && hi <= table.length
+    ensures result <= hi
     terminates by hi - lo
 {
     transition lo < hi {
@@ -260,10 +260,10 @@ machine binary_search_import(
                             }
                     }
                 },
-                _ -> MAX_SCOPED_IMPORTS
+                _ -> hi
             }
         },
-        _ -> MAX_SCOPED_IMPORTS
+        _ -> hi
     }
 }
 
@@ -291,6 +291,28 @@ machine import_table_valid_and_sorted(
     }
 }
 
+machine lookup_scoped_foreign_verified(
+    table: @[ScopedImportEntry],
+    table_count: u64,
+    target: u64,
+    locator_digest: u64,
+    private_filesystem: u64
+) -> ScopedAuthority
+    requires table_count <= table.length && private_filesystem <= 1
+{
+    let idx: u64 = binary_search_import(table, 0, table_count, locator_digest, target);
+    match idx < table_count {
+        true -> {
+            let e: ScopedImportEntry = table[idx];
+            match e.requires_private_fs == 1 && private_filesystem == 0 {
+                true -> ScopedAuthority { found: 0, classes_mask: CLASS_NONE },
+                _ -> ScopedAuthority { found: 1, classes_mask: e.disposition_mask }
+            }
+        },
+        _ -> ScopedAuthority { found: 0, classes_mask: CLASS_NONE }
+    }
+}
+
 public machine lookup_scoped_foreign(
     table: @[ScopedImportEntry],
     table_count: u64,
@@ -298,25 +320,55 @@ public machine lookup_scoped_foreign(
     locator_digest: u64,
     private_filesystem: u64
 ) -> ScopedAuthority {
-    match table_count > MAX_SCOPED_IMPORTS || table_count > table.length || private_filesystem > 1 {
+    match table_count > table.length || private_filesystem > 1 {
         true -> ScopedAuthority { found: 0, classes_mask: CLASS_NONE },
         _ ->
             match !import_table_valid_and_sorted(table, 0, table_count) {
                 true -> ScopedAuthority { found: 0, classes_mask: CLASS_NONE },
-                _ -> {
-                    let idx: u64 = binary_search_import(table, 0, table_count, locator_digest, target);
-                    match idx < table_count && idx < table.length {
-                        true -> {
-                            let e: ScopedImportEntry = table[idx];
-                            match e.requires_private_fs == 1 && private_filesystem == 0 {
-                                true -> ScopedAuthority { found: 0, classes_mask: CLASS_NONE },
-                                _ -> ScopedAuthority { found: 1, classes_mask: e.disposition_mask }
-                            }
-                        },
+                _ -> lookup_scoped_foreign_verified(table, table_count, target, locator_digest, private_filesystem)
+            }
+    }
+}
+
+machine check_closure_leaf_verified(
+    grant: IsolatedExecutionGrant,
+    leaf: ClosureLeaf,
+    import_table: @[ScopedImportEntry],
+    import_count: u64
+) -> u64
+    requires import_count <= import_table.length && grant.private_filesystem <= 1
+{
+    match leaf.contract_nonzero > 1 || leaf.has_exercised > 1 || !is_valid_mech_kind(leaf.mech_kind) {
+        true -> ERR_INVALID_INPUT,
+        _ -> {
+            let scoped: ScopedAuthority = match leaf.mech_kind == MECH_SYSCALL && leaf.target == grant.target && leaf.contract_nonzero == 1 {
+                true ->
+                    match grant.private_filesystem == 1 {
+                        true -> private_linux_syscall_authority(leaf.target, leaf.syscall_number),
+                        _ -> descriptor_syscall_authority(leaf.target, leaf.syscall_number, 0)
+                    },
+                _ ->
+                    match leaf.mech_kind == MECH_NORMALIZED_FOREIGN && leaf.target == grant.target && leaf.contract_nonzero == 1 {
+                        true -> lookup_scoped_foreign_verified(import_table, import_count, leaf.target, leaf.locator_digest, grant.private_filesystem),
                         _ -> ScopedAuthority { found: 0, classes_mask: CLASS_NONE }
+                    }
+            };
+            match leaf.has_exercised == 0 && scoped.found == 0 {
+                true -> ERR_UNCLASSIFIED_PHYSICAL,
+                _ -> {
+                    let missing_exercised: bool = leaf.has_exercised == 1 && (leaf.exercised_mask & ~grant.classes_mask) != 0;
+                    let missing_scoped: bool = scoped.found == 1 && (scoped.classes_mask & ~grant.classes_mask) != 0;
+                    match missing_exercised || missing_scoped {
+                        true -> ERR_MISSING_GRANT,
+                        _ ->
+                            match scoped.found == 0 && leaf.mech_kind != MECH_COMPILER_INTRINSIC && leaf.mech_kind != MECH_CHECKED_PHYSICAL {
+                                true -> ERR_NO_SCOPED_ADAPTER,
+                                _ -> IE_OK
+                            }
                     }
                 }
             }
+        }
     }
 }
 
@@ -326,44 +378,12 @@ public machine check_closure_leaf(
     import_table: @[ScopedImportEntry],
     import_count: u64
 ) -> u64 {
-    match import_count > MAX_SCOPED_IMPORTS || import_count > import_table.length {
+    match import_count > import_table.length {
         true -> ERR_CAPACITY,
         _ ->
-            match grant.private_filesystem > 1 || leaf.contract_nonzero > 1 || leaf.has_exercised > 1 || !is_valid_mech_kind(leaf.mech_kind) || !import_table_valid_and_sorted(
-                    import_table,
-                    0,
-                    import_count
-                ) {
+            match grant.private_filesystem > 1 || !import_table_valid_and_sorted(import_table, 0, import_count) {
                 true -> ERR_INVALID_INPUT,
-                _ -> {
-                    let scoped: ScopedAuthority = match leaf.mech_kind == MECH_SYSCALL && leaf.target == grant.target && leaf.contract_nonzero == 1 {
-                        true ->
-                            match grant.private_filesystem == 1 {
-                                true -> private_linux_syscall_authority(leaf.target, leaf.syscall_number),
-                                _ -> descriptor_syscall_authority(leaf.target, leaf.syscall_number, 0)
-                            },
-                        _ ->
-                            match leaf.mech_kind == MECH_NORMALIZED_FOREIGN && leaf.target == grant.target && leaf.contract_nonzero == 1 {
-                                true -> lookup_scoped_foreign(import_table, import_count, leaf.target, leaf.locator_digest, grant.private_filesystem),
-                                _ -> ScopedAuthority { found: 0, classes_mask: CLASS_NONE }
-                            }
-                    };
-                    match leaf.has_exercised == 0 && scoped.found == 0 {
-                        true -> ERR_UNCLASSIFIED_PHYSICAL,
-                        _ -> {
-                            let missing_exercised: bool = leaf.has_exercised == 1 && (leaf.exercised_mask & ~grant.classes_mask) != 0;
-                            let missing_scoped: bool = scoped.found == 1 && (scoped.classes_mask & ~grant.classes_mask) != 0;
-                            match missing_exercised || missing_scoped {
-                                true -> ERR_MISSING_GRANT,
-                                _ ->
-                                    match scoped.found == 0 && leaf.mech_kind != MECH_COMPILER_INTRINSIC && leaf.mech_kind != MECH_CHECKED_PHYSICAL {
-                                        true -> ERR_NO_SCOPED_ADAPTER,
-                                        _ -> IE_OK
-                                    }
-                            }
-                        }
-                    }
-                }
+                _ -> check_closure_leaf_verified(grant, leaf, import_table, import_count)
             }
     }
 }
@@ -376,12 +396,12 @@ machine check_leaves_loop(
     import_count: u64,
     idx: u64
 ) -> u64
-    requires leaf_count <= leaves.length && idx <= leaf_count
+    requires leaf_count <= leaves.length && import_count <= import_table.length && grant.private_filesystem <= 1 && idx <= leaf_count
     terminates by leaf_count - idx
 {
     transition idx < leaf_count {
         true -> {
-            let rc: u64 = check_closure_leaf(grant, leaves[idx], import_table, import_count);
+            let rc: u64 = check_closure_leaf_verified(grant, leaves[idx], import_table, import_count);
             match rc != IE_OK {
                 true -> rc,
                 _ -> check_leaves_loop(grant, leaves, leaf_count, import_table, import_count, idx + 1)
@@ -399,7 +419,7 @@ public machine check_isolated_execution_grant(
     import_table: @[ScopedImportEntry],
     import_count: u64
 ) -> u64 {
-    match leaf_count > MAX_LEAVES || leaf_count > leaves.length || import_count > MAX_SCOPED_IMPORTS || import_count > import_table.length {
+    match leaf_count > leaves.length || import_count > import_table.length {
         true -> ERR_CAPACITY,
         _ ->
             match grant.private_filesystem > 1 || !import_table_valid_and_sorted(import_table, 0, import_count) {

@@ -203,3 +203,94 @@ public machine test_scoped_foreign_imports_and_refusals()
     require_true(|ie|::lookup_scoped_foreign(@unsorted_table[..], 3, |ie|::TARGET_WASM32_WASI, 100, 1).found == 0);
     require_true(|ie|::check_isolated_execution_grant(wasm_fs, 0, @leaves[..], 1, @unsorted_table[..], 3) == |ie|::ERR_INVALID_INPUT);
 }
+
+machine fill_unbounded_imports(
+    table: @mutable [|ie|::ScopedImportEntry],
+    index: u64
+)
+    requires index <= 32 && table.length >= 32
+    terminates by 32 - index
+{
+    transition index < 32 {
+        true -> {
+            let needs_fs: u64 = match index == 31u64 {
+                true -> 1u64,
+                _ -> 0u64
+            };
+            let mask: u64 = match index == 31u64 {
+                true -> |ie|::CLASS_FS_CONTENT_READ,
+                _ -> |ie|::CLASS_PROCESS_OUTPUT
+            };
+            table[index] = |ie|::ScopedImportEntry {
+                target: |ie|::TARGET_WASM32_WASI,
+                locator_digest: 1000u64 + index * 10u64,
+                requires_private_fs: needs_fs,
+                disposition_mask: mask
+            };
+            fill_unbounded_imports(table, index + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine fill_unbounded_leaves(
+    leaves: @mutable [|ie|::ClosureLeaf],
+    index: u64
+)
+    requires index <= 32 && leaves.length >= 32
+    terminates by 32 - index
+{
+    transition index < 32 {
+        true -> {
+            let mask: u64 = match index == 31u64 {
+                true -> |ie|::CLASS_FS_CONTENT_READ,
+                _ -> |ie|::CLASS_PROCESS_OUTPUT
+            };
+            leaves[index] = |ie|::ClosureLeaf {
+                mech_kind: |ie|::MECH_NORMALIZED_FOREIGN,
+                target: |ie|::TARGET_WASM32_WASI,
+                contract_nonzero: 1u64,
+                syscall_number: 0u64,
+                locator_digest: 1000u64 + index * 10u64,
+                has_exercised: 1u64,
+                exercised_mask: mask
+            };
+            fill_unbounded_leaves(leaves, index + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+public machine test_unbounded_isolated_execution_slices()
+    satisfies IsolatedExecutionTests::run
+    crashes? Trap
+    reaches none
+{
+    mutable table: [|ie|::ScopedImportEntry; 32];
+    mutable leaves: [|ie|::ClosureLeaf; 32];
+    fill_unbounded_imports(@mutable table[..], 0u64);
+    fill_unbounded_leaves(@mutable leaves[..], 0u64);
+
+    let wasm_base: |ie|::IsolatedExecutionGrant = |ie|::captured_process_grant(|ie|::TARGET_WASM32_WASI, 0u64, 0u64);
+    let wasm_fs: |ie|::IsolatedExecutionGrant = |ie|::captured_process_grant(|ie|::TARGET_WASM32_WASI, 0u64, 1u64);
+
+    // 1. Lookup and batch grant checking scale to 32 imports (> 16) and 32 leaves (> 16).
+    let found_hi: |ie|::ScopedAuthority = |ie|::lookup_scoped_foreign(@table[..], 32u64, |ie|::TARGET_WASM32_WASI, 1310u64, 1u64);
+    require_true(found_hi.found == 1u64 && found_hi.classes_mask == |ie|::CLASS_FS_CONTENT_READ);
+    require_true(|ie|::check_isolated_execution_grant(wasm_fs, 0u64, @leaves[..], 32u64, @table[..], 32u64) == |ie|::IE_OK);
+
+    // 2. Fail-closed negative twins beyond legacy 16-entry boundary:
+    // Leaf 31 requires private_filesystem -> rejected on wasm_base.
+    require_true(|ie|::check_isolated_execution_grant(wasm_base, 0u64, @leaves[..], 32u64, @table[..], 32u64) == |ie|::ERR_MISSING_GRANT);
+
+    // Leaf 31 referencing unknown locator with exercised=NONE -> ERR_NO_SCOPED_ADAPTER.
+    leaves[31].locator_digest = 99999u64;
+    leaves[31].exercised_mask = |ie|::CLASS_NONE;
+    require_true(|ie|::check_isolated_execution_grant(wasm_fs, 0u64, @leaves[..], 32u64, @table[..], 32u64) == |ie|::ERR_NO_SCOPED_ADAPTER);
+    leaves[31].locator_digest = 1310u64;
+    leaves[31].exercised_mask = |ie|::CLASS_FS_CONTENT_READ;
+
+    // Unsorted entry at index 31 (> 16) -> ERR_INVALID_INPUT.
+    table[31].locator_digest = 1300u64;
+    require_true(|ie|::check_isolated_execution_grant(wasm_fs, 0u64, @leaves[..], 32u64, @table[..], 32u64) == |ie|::ERR_INVALID_INPUT);
+}
