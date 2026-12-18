@@ -269,3 +269,49 @@ public machine test_declared_application_gate_and_receiver_kind_dispatch()
     assert_true(|ac|::classify_record_receiver_symbol_kind(true, |ac|::RECEIVER_KIND_CONST, false) == |ac|::RECEIVER_ROUTE_NAMED_CONST);
     assert_true(|ac|::classify_record_receiver_symbol_kind(true, |ac|::RECEIVER_KIND_OTHER, false) == |ac|::RECEIVER_ROUTE_SKIP);
 }
+
+machine init_applied_impl_headers_4200(
+    headers: @mutable [|ac|::AppliedImplHeaderSpec],
+    idx: u64
+)
+    requires headers.length == 4200u64 && idx <= 4200u64
+    terminates by 4200u64 - idx
+{
+    transition idx < 4200u64 {
+        false -> {},
+        true -> {
+            let bucket: u64 = idx % 3u64;
+            headers[idx] = match bucket {
+                0u64 -> |ac|::AppliedImplHeaderSpec {
+                        argument_count: 0u64,
+                        has_generic_conformance_arg: true,
+                        has_lifetime_args: false,
+                        is_closed_arg: true
+                    },
+                1u64 -> |ac|::AppliedImplHeaderSpec {
+                        argument_count: 2u64,
+                        has_generic_conformance_arg: true,
+                        has_lifetime_args: false,
+                        is_closed_arg: true
+                    },
+                _ -> |ac|::AppliedImplHeaderSpec {
+                        argument_count: 2u64,
+                        has_generic_conformance_arg: true,
+                        has_lifetime_args: true,
+                        is_closed_arg: true
+                    }
+            };
+            init_applied_impl_headers_4200(headers, idx + 1u64)
+        }
+    }
+}
+
+public machine test_count_applied_impl_target_candidates_above_4096()
+    satisfies Stage04AppliedConformancesTests::run
+    crashes? Trap
+{
+    mutable headers: [|ac|::AppliedImplHeaderSpec; 4200];
+    init_applied_impl_headers_4200(@mutable headers[..], 0u64);
+    let sum: |ac|::AppliedImplScanSummary = |ac|::count_applied_impl_target_candidates(@headers[..]);
+    assert_true(sum.skipped_empty_spans == 1400u64 && sum.selected_targets == 1400u64);
+}

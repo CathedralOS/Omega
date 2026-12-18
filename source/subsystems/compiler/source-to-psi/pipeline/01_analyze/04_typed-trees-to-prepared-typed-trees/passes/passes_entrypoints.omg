@@ -333,6 +333,45 @@ public machine pass_resolve_case_info_schema(
     |ac|::resolve_case_info_schema(fields)
 }
 
+public machine pass_plan_active_cases_dispatch(
+    has_lexical_owner: bool,
+    callable_param_count: u64,
+    static_arg_count: u64,
+    value_arg_count: u64,
+    same_package_sum: bool,
+    is_sum_shape: bool,
+    schema_member_count: u64,
+    case_info_fields: @[|ac|::CaseInfoFieldSlot],
+    variants: @[|ac|::SumVariantSpec],
+    all_fields: @[|ac|::PayloadFieldSpec],
+    cases_out: @mutable [|ac|::ActiveCasePlan],
+    live_fields_out: @mutable [u32]
+) -> |ac|::ActiveCasesPlanResult
+    requires all_fields.length <= 1048576u64
+    requires live_fields_out.length <= 1048576u64
+{
+    |ac|::plan_active_cases_dispatch(
+        has_lexical_owner,
+        callable_param_count,
+        static_arg_count,
+        value_arg_count,
+        same_package_sum,
+        is_sum_shape,
+        schema_member_count,
+        case_info_fields,
+        variants,
+        all_fields,
+        cases_out,
+        live_fields_out
+    )
+}
+
+public machine pass_count_applied_impl_target_candidates(
+    headers: @[|applied_conformances|::AppliedImplHeaderSpec]
+) -> |applied_conformances|::AppliedImplScanSummary {
+    |applied_conformances|::count_applied_impl_target_candidates(headers)
+}
+
 public machine pass_check_callback_binder(
     binder: |cb|::CallbackBinderSpec,
     callback_machine: |cb|::CallbackMachineSpec
