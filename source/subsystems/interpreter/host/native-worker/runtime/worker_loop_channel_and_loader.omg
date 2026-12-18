@@ -5,7 +5,7 @@
 // - `src/ipc/channel.rs`
 // - `src/runtime/native_code.rs`
 
-use ipc_wire.omg as wire;
+use runtime/ipc_wire.omg as wire;
 
 public const MAX_SPONSOR_TIMEOUT_MS: u64 = 3600000u64;
 public const PARAMETER_GEOMETRY_MIN_BYTES: u64 = 17u64;

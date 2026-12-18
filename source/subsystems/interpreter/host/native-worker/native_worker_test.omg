@@ -2,17 +2,17 @@
 // serialization, Darwin flag translation, and single-buffer path canonicalization.
 
 use {wire}/codec_bytes.omg as cb;
-use ipc_wire.omg as wire;
-use private_fs_abi.omg as fs;
-use pointer_links_and_occurrences.omg as plo;
-use private_fs_operations.omg as pfo;
-use mapped_host_filesystem.omg as mhf;
-use windows_mapped_filesystem.omg as wmf;
-use provider_runtime.omg as pr;
-use host_filesystem.omg as hfs;
-use host_platform_adapters.omg as hpa;
-use worker_loop_channel_and_loader.omg as wlcl;
-use native_worker_entrypoints.omg as nwe;
+use runtime/ipc_wire.omg as wire;
+use filesystem/private_fs_abi.omg as fs;
+use runtime/pointer_links_and_occurrences.omg as plo;
+use filesystem/private_fs_operations.omg as pfo;
+use filesystem/mapped_host_filesystem.omg as mhf;
+use filesystem/windows_mapped_filesystem.omg as wmf;
+use runtime/provider_runtime.omg as pr;
+use filesystem/host_filesystem.omg as hfs;
+use runtime/host_platform_adapters.omg as hpa;
+use runtime/worker_loop_channel_and_loader.omg as wlcl;
+use native_worker.omg as nwe;
 
 public trait NativeWorkerTests {
     machine run()

@@ -1,7 +1,7 @@
 use {psi_declaration_encoding}/declarations/places.omg;
 use instructions/values.omg as vals;
 use interpreter_envelope.omg as env;
-use {native_worker}/host_filesystem.omg as nw_fs;
+use {native_worker}/filesystem/host_filesystem.omg as nw_fs;
 
 public trait ValueTests {
     machine run()
