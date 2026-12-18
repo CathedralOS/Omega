@@ -187,3 +187,116 @@ machine scan_referents_loop(
         }
     }
 }
+
+// =========================================================================
+// Unbounded slice-backed referent validation (removes MAX_REFERENTS = 8)
+// =========================================================================
+
+machine lower_bound_identity_slice(
+    rows: @[ReferentRow],
+    low_index: u64,
+    high_index: u64,
+    identity: u64
+) -> u64
+    requires high_index <= rows.length
+    requires low_index <= high_index
+    ensures result <= high_index
+    terminates by high_index - low_index
+{
+    transition (low_index == high_index) {
+        true -> low_index,
+        false -> {
+            let middle_index: u64 = low_index + (high_index - low_index) / 2u64;
+            transition (rows[middle_index].opaque_identity < identity) {
+                true -> {
+                    let next_low: u64 = middle_index + 1u64;
+                    transition (high_index - next_low < high_index - low_index) {
+                        true -> lower_bound_identity_slice(rows, next_low, high_index, identity),
+                        false -> high_index
+                    }
+                },
+                false -> {
+                    transition (middle_index - low_index < high_index - low_index) {
+                        true -> lower_bound_identity_slice(rows, low_index, middle_index, identity),
+                        false -> middle_index
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine scan_referents_slice_loop(
+    rows: @[ReferentRow],
+    row_index: u64,
+    row_count: u64,
+    identity: u64,
+    filter_by_segment: bool,
+    root_segment: u64,
+    require_exact_referent: bool,
+    found_match: bool,
+    scanned_count: u64
+) -> LeafCopyCheckResult
+    requires row_count <= rows.length
+    requires row_index <= row_count
+    terminates by row_count - row_index
+{
+    transition (row_index >= row_count) {
+        true -> {
+            transition (require_exact_referent && !found_match) {
+                true -> LeafCopyCheckResult { status: COPY_MALFORMED, rows_scanned: scanned_count },
+                false -> LeafCopyCheckResult { status: COPY_OK, rows_scanned: scanned_count }
+            }
+        },
+        false -> {
+            let row: ReferentRow = rows[row_index];
+            let next_scanned: u64 = match scanned_count < 18446744073709551615u64 {
+                true -> scanned_count + 1u64,
+                false -> scanned_count
+            };
+            transition (row.opaque_identity != identity) {
+                true -> {
+                    transition (require_exact_referent && !found_match) {
+                        true -> LeafCopyCheckResult { status: COPY_MALFORMED, rows_scanned: next_scanned },
+                        false -> LeafCopyCheckResult { status: COPY_OK, rows_scanned: next_scanned }
+                    }
+                },
+                false -> {
+                    let path_matches: bool = !filter_by_segment || (row.has_root_segment && row.root_segment == root_segment);
+                    transition (path_matches && !row.is_shared_borrow) {
+                        true -> LeafCopyCheckResult { status: COPY_REFERENT_NOT_SHARED, rows_scanned: next_scanned },
+                        false ->
+                            scan_referents_slice_loop(
+                                rows,
+                                row_index + 1u64,
+                                row_count,
+                                identity,
+                                filter_by_segment,
+                                root_segment,
+                                require_exact_referent,
+                                found_match || path_matches,
+                                next_scanned
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine verify_copied_referents_shared_slice(
+    rows: @[ReferentRow],
+    row_count: u64,
+    identity: u64,
+    filter_by_segment: bool,
+    root_segment: u64,
+    require_exact_referent: bool
+) -> LeafCopyCheckResult {
+    transition (row_count > rows.length) {
+        true -> LeafCopyCheckResult { status: COPY_MALFORMED, rows_scanned: 0u64 },
+        false -> {
+            let start_index: u64 = lower_bound_identity_slice(rows, 0u64, row_count, identity);
+            scan_referents_slice_loop(rows, start_index, row_count, identity, filter_by_segment, root_segment, require_exact_referent, false, 0u64)
+        }
+    }
+}

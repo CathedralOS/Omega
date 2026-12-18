@@ -208,3 +208,131 @@ public machine execute_byte_sequence_read(
         }
     }
 }
+
+// =========================================================================
+// Unbounded slice-backed owner remapping and byte-sequence reads
+// (removes MAX_OWNERS = 4 and MAX_SEQ_BYTES = 16)
+// =========================================================================
+
+machine find_owner_at_depth_slice(
+    owners: @[OwnerStorageRow],
+    owner_count: u64,
+    row_index: u64,
+    identity: u64,
+    depth: u64,
+    public_type: u64,
+    public_field: u64
+) -> OwnerRemapResult
+    requires owner_count <= owners.length
+    requires row_index <= owner_count
+    terminates by owner_count - row_index
+{
+    transition (row_index >= owner_count) {
+        true -> OwnerRemapResult { status: OBS_OUT_OF_BOUNDS, field_id: public_field },
+        false -> {
+            let row: OwnerStorageRow = owners[row_index];
+            transition (row.present && row.opaque_identity == identity && row.depth == depth) {
+                true -> {
+                    transition (row.stored_type == public_type) {
+                        true -> OwnerRemapResult { status: OBS_OK, field_id: public_field },
+                        false -> {
+                            transition (row.ambiguous) {
+                                true -> OwnerRemapResult { status: OBS_MALFORMED, field_id: 0u64 },
+                                false -> OwnerRemapResult { status: OBS_OK, field_id: row.remapped_field }
+                            }
+                        }
+                    }
+                },
+                false -> find_owner_at_depth_slice(owners, owner_count, row_index + 1u64, identity, depth, public_type, public_field)
+            }
+        }
+    }
+}
+
+machine walk_owner_ancestors_slice(
+    owners: @[OwnerStorageRow],
+    owner_count: u64,
+    identity: u64,
+    depth: u64,
+    public_type: u64,
+    public_field: u64
+) -> OwnerRemapResult
+    requires owner_count <= owners.length
+    terminates by depth
+{
+    let hit: OwnerRemapResult = find_owner_at_depth_slice(owners, owner_count, 0u64, identity, depth, public_type, public_field);
+    transition (hit.status != OBS_OUT_OF_BOUNDS) {
+        true -> hit,
+        false -> {
+            transition (depth == 0u64) {
+                true -> OwnerRemapResult { status: OBS_OK, field_id: public_field },
+                false -> walk_owner_ancestors_slice(owners, owner_count, identity, depth - 1u64, public_type, public_field)
+            }
+        }
+    }
+}
+
+public machine resolve_package_owner_member_slice(
+    owners: @[OwnerStorageRow],
+    owner_count: u64,
+    identity: u64,
+    path_depth: u64,
+    public_type: u64,
+    public_field: u64
+) -> OwnerRemapResult {
+    transition (owner_count > owners.length) {
+        true -> OwnerRemapResult { status: OBS_MALFORMED, field_id: 0u64 },
+        false -> {
+            transition (owner_count == 0u64) {
+                true -> OwnerRemapResult { status: OBS_OK, field_id: public_field },
+                false -> walk_owner_ancestors_slice(owners, owner_count, identity, path_depth, public_type, public_field)
+            }
+        }
+    }
+}
+
+machine read_seq_le_slice_loop(
+    bytes: @[u64],
+    byte_length: u64,
+    start_offset: u64,
+    byte_offset: u64,
+    byte_width: u64,
+    accumulated: u64
+) -> u64
+    requires byte_length <= bytes.length
+    requires byte_offset <= byte_width
+    requires byte_width <= 8u64
+    requires start_offset <= byte_length
+    requires byte_width <= byte_length - start_offset
+    terminates by byte_width - byte_offset
+{
+    transition (byte_offset >= byte_width) {
+        true -> accumulated,
+        false -> {
+            let byte_value: u64 = bytes[start_offset + byte_offset] & 255u64;
+            let bit_shift: u64 = byte_offset * 8u64;
+            read_seq_le_slice_loop(bytes, byte_length, start_offset, byte_offset + 1u64, byte_width, accumulated | (byte_value << bit_shift))
+        }
+    }
+}
+
+public machine execute_byte_sequence_read_slice(
+    bytes: @[u64],
+    byte_index: u64,
+    byte_length: u64,
+    result_bits: u64
+) -> ByteSeqReadResult {
+    let byte_width: u64 = byte_width_for_bits(result_bits);
+    transition (byte_width == 0u64 || byte_length > bytes.length || byte_index > byte_length) {
+        true -> ByteSeqReadResult { status: OBS_MALFORMED, value: 0u64 },
+        false -> {
+            transition (byte_width <= byte_length - byte_index) {
+                false -> ByteSeqReadResult { status: OBS_MALFORMED, value: 0u64 },
+                true -> {
+                    let assembled: u64 = read_seq_le_slice_loop(bytes, byte_length, byte_index, 0u64, byte_width, 0u64);
+                    ByteSeqReadResult { status: OBS_OK, value: assembled }
+                }
+            }
+        }
+    }
+}

@@ -263,3 +263,217 @@ public machine decode_zeroed_byte_carrier_record(
         }
     }
 }
+
+// =========================================================================
+// Unbounded slice-backed byte record decoding (removes MAX_RECORD_BYTES / MAX_RECORD_FIELDS)
+// =========================================================================
+
+public data DecodedByteRecordSliceOutcome [copy] {
+    status: u64;
+    field_count: u64;
+}
+
+machine read_le_bytes_slice_loop(
+    bytes: @[u64],
+    byte_length: u64,
+    base_offset: u64,
+    byte_offset: u64,
+    byte_width: u64,
+    accumulated: u64
+) -> u64
+    requires byte_length <= bytes.length
+    requires byte_offset <= byte_width
+    requires byte_width <= 8u64
+    requires base_offset <= byte_length
+    requires byte_width <= byte_length - base_offset
+    terminates by byte_width - byte_offset
+{
+    transition (byte_offset >= byte_width) {
+        true -> accumulated,
+        false -> {
+            let byte_value: u64 = bytes[base_offset + byte_offset] & 255u64;
+            let bit_shift: u64 = byte_offset * 8u64;
+            let next_accumulated: u64 = accumulated | (byte_value << bit_shift);
+            read_le_bytes_slice_loop(bytes, byte_length, base_offset, byte_offset + 1u64, byte_width, next_accumulated)
+        }
+    }
+}
+
+machine decode_fields_slice_loop(
+    bytes: @[u64],
+    byte_length: u64,
+    start_index: u64,
+    total_size: u64,
+    fields: @[ByteRecordLeaf],
+    field_count: u64,
+    require_ordered_pair: bool,
+    field_index: u64,
+    out_values: @mutable [u64]
+) -> DecodedByteRecordSliceOutcome
+    requires byte_length <= bytes.length
+    requires start_index <= byte_length
+    requires field_count <= fields.length
+    requires field_count <= out_values.length
+    requires field_index <= field_count
+    terminates by field_count - field_index
+{
+    transition (field_index >= field_count) {
+        true -> {
+            let ordered_ok: bool = match require_ordered_pair && field_count >= 2u64 {
+                true -> out_values[0u64] <= out_values[1u64],
+                false -> true
+            };
+            transition (ordered_ok) {
+                true -> DecodedByteRecordSliceOutcome { status: DECODE_OK, field_count: field_count },
+                false -> DecodedByteRecordSliceOutcome { status: DECODE_REQUIREMENT_VIOLATED, field_count: 0u64 }
+            }
+        },
+        false -> {
+            let leaf: ByteRecordLeaf = fields[field_index];
+            transition (leaf.has_field_qualifications) {
+                true -> DecodedByteRecordSliceOutcome { status: DECODE_UNSUPPORTED_DOMAIN, field_count: 0u64 },
+                false -> {
+                    transition (leaf.byte_width == 0u64 || leaf.byte_width > 8u64 || leaf.offset > total_size) {
+                        true -> DecodedByteRecordSliceOutcome { status: DECODE_MALFORMED, field_count: 0u64 },
+                        false -> {
+                            transition (leaf.byte_width > total_size - leaf.offset) {
+                                true -> DecodedByteRecordSliceOutcome { status: DECODE_MALFORMED, field_count: 0u64 },
+                                false -> {
+                                    transition (leaf.offset > byte_length - start_index) {
+                                        true -> DecodedByteRecordSliceOutcome { status: DECODE_OUT_OF_BOUNDS, field_count: 0u64 },
+                                        false -> {
+                                            let base_offset: u64 = start_index + leaf.offset;
+                                            transition (leaf.byte_width <= byte_length - base_offset) {
+                                                false -> DecodedByteRecordSliceOutcome { status: DECODE_OUT_OF_BOUNDS, field_count: 0u64 },
+                                                true -> {
+                                                    let decoded: u64 = read_le_bytes_slice_loop(bytes, byte_length, base_offset, 0u64, leaf.byte_width, 0u64);
+                                                    transition (decoded > leaf.max_value) {
+                                                        true -> DecodedByteRecordSliceOutcome { status: DECODE_VALUE_INVALID, field_count: 0u64 },
+                                                        false -> {
+                                                            out_values[field_index] = decoded;
+                                                            decode_fields_slice_loop(
+                                                                bytes,
+                                                                byte_length,
+                                                                start_index,
+                                                                total_size,
+                                                                fields,
+                                                                field_count,
+                                                                require_ordered_pair,
+                                                                field_index + 1u64,
+                                                                out_values
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine decode_byte_carrier_record_slices(
+    bytes: @[u64],
+    byte_length: u64,
+    start_index: u64,
+    is_plain_unrestricted: bool,
+    total_size: u64,
+    fields: @[ByteRecordLeaf],
+    field_count: u64,
+    require_ordered_pair: bool,
+    out_values: @mutable [u64]
+) -> DecodedByteRecordSliceOutcome {
+    transition (!is_plain_unrestricted || byte_length > bytes.length || field_count > fields.length || field_count > out_values.length) {
+        true -> DecodedByteRecordSliceOutcome { status: DECODE_MALFORMED, field_count: 0u64 },
+        false -> {
+            transition (start_index > byte_length || !layout_fits_at(total_size, start_index, byte_length)) {
+                true -> DecodedByteRecordSliceOutcome { status: DECODE_OUT_OF_BOUNDS, field_count: 0u64 },
+                false -> decode_fields_slice_loop(bytes, byte_length, start_index, total_size, fields, field_count, require_ordered_pair, 0u64, out_values)
+            }
+        }
+    }
+}
+
+machine decode_zeroed_fields_slice_loop(
+    byte_length: u64,
+    start_index: u64,
+    total_size: u64,
+    fields: @[ByteRecordLeaf],
+    field_count: u64,
+    field_index: u64,
+    out_values: @mutable [u64]
+) -> DecodedByteRecordSliceOutcome
+    requires start_index <= byte_length
+    requires field_count <= fields.length
+    requires field_count <= out_values.length
+    requires field_index <= field_count
+    terminates by field_count - field_index
+{
+    transition (field_index >= field_count) {
+        true -> DecodedByteRecordSliceOutcome { status: DECODE_OK, field_count: field_count },
+        false -> {
+            let leaf: ByteRecordLeaf = fields[field_index];
+            transition (leaf.has_field_qualifications) {
+                true -> DecodedByteRecordSliceOutcome { status: DECODE_UNSUPPORTED_DOMAIN, field_count: 0u64 },
+                false -> {
+                    transition (leaf.byte_width == 0u64 || leaf.byte_width > 8u64 || leaf.offset > total_size) {
+                        true -> DecodedByteRecordSliceOutcome { status: DECODE_MALFORMED, field_count: 0u64 },
+                        false -> {
+                            transition (leaf.byte_width > total_size - leaf.offset) {
+                                true -> DecodedByteRecordSliceOutcome { status: DECODE_MALFORMED, field_count: 0u64 },
+                                false -> {
+                                    transition (leaf.offset > byte_length - start_index) {
+                                        true -> DecodedByteRecordSliceOutcome { status: DECODE_OUT_OF_BOUNDS, field_count: 0u64 },
+                                        false -> {
+                                            transition (leaf.byte_width >(byte_length - start_index) - leaf.offset) {
+                                                true -> DecodedByteRecordSliceOutcome { status: DECODE_OUT_OF_BOUNDS, field_count: 0u64 },
+                                                false -> {
+                                                    out_values[field_index] = 0u64;
+                                                    decode_zeroed_fields_slice_loop(
+                                                        byte_length,
+                                                        start_index,
+                                                        total_size,
+                                                        fields,
+                                                        field_count,
+                                                        field_index + 1u64,
+                                                        out_values
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine decode_zeroed_byte_carrier_record_slices(
+    byte_length: u64,
+    start_index: u64,
+    is_plain_unrestricted: bool,
+    total_size: u64,
+    fields: @[ByteRecordLeaf],
+    field_count: u64,
+    out_values: @mutable [u64]
+) -> DecodedByteRecordSliceOutcome {
+    transition (!is_plain_unrestricted || field_count > fields.length || field_count > out_values.length) {
+        true -> DecodedByteRecordSliceOutcome { status: DECODE_MALFORMED, field_count: 0u64 },
+        false -> {
+            transition (start_index > byte_length || !layout_fits_at(total_size, start_index, byte_length)) {
+                true -> DecodedByteRecordSliceOutcome { status: DECODE_OUT_OF_BOUNDS, field_count: 0u64 },
+                false -> decode_zeroed_fields_slice_loop(byte_length, start_index, total_size, fields, field_count, 0u64, out_values)
+            }
+        }
+    }
+}
