@@ -72,3 +72,51 @@ public machine has_native_provider_owner(
 ) -> bool {
     |providers|::has_native_provider_owner(machine_info)
 }
+
+public machine requirement_table_slice_empty(
+) -> |packages|::RequirementTableSliceState {
+    |packages|::requirement_table_slice_empty()
+}
+
+public machine requirement_table_insert_unique_slices(
+    state: @mutable |packages|::RequirementTableSliceState,
+    entries: @mutable [|packages|::RequirementTableEntry],
+    slots: @mutable [u32],
+    requirement_key: |packages|::SymbolKey,
+    owner_trait_id: u64,
+    signature_id: u64
+) -> u8 {
+    |packages|::requirement_table_insert_unique_slices(state, entries, slots, requirement_key, owner_trait_id, signature_id)
+}
+
+public machine requirement_table_take_slices(
+    state: @|packages|::RequirementTableSliceState,
+    entries: @mutable [|packages|::RequirementTableEntry],
+    slots: @[u32],
+    requirement_key: |packages|::SymbolKey
+) -> |packages|::RequirementTakeResult {
+    |packages|::requirement_table_take_slices(state, entries, slots, requirement_key)
+}
+
+public machine visited_handle_slice_empty(
+) -> |packages|::VisitedHandleSliceState {
+    |packages|::visited_handle_slice_empty()
+}
+
+public machine visited_handle_set_contains_slices(
+    state: @|packages|::VisitedHandleSliceState,
+    entries: @[|packages|::SymbolKey],
+    slots: @[u32],
+    handle_key: |packages|::SymbolKey
+) -> bool {
+    |packages|::visited_handle_set_contains_slices(state, entries, slots, handle_key)
+}
+
+public machine visited_handle_set_insert_slices(
+    state: @mutable |packages|::VisitedHandleSliceState,
+    entries: @mutable [|packages|::SymbolKey],
+    slots: @mutable [u32],
+    handle_key: |packages|::SymbolKey
+) -> u8 {
+    |packages|::visited_handle_set_insert_slices(state, entries, slots, handle_key)
+}
