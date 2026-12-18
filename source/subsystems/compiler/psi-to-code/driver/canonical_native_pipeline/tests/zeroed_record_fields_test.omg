@@ -2866,3 +2866,105 @@ public machine test_projected_loan_offsets_the_existing_record_address(
     let reload: |abstract_ir|::AdmittedOpInput = bufs.bridge_workspace.input_program.operations[5];
     require_ok(reload.operation_kind == |abstract_ir|::ADMIT_OP_LOAD_FIELD && reload.storage_byte_offset == 8 && reload.left_value_id == 4 && reload.result_value_id == 7);
 }
+
+public machine test_stored_field_loan_reuses_the_bound_pointer_until_release(
+    bufs: @mutable RecordFieldTestBufs
+)
+    satisfies RecordFieldTests::run
+    crashes? Trap
+{
+    mutable locals: |places|::LocalFields;
+    locals.layout.fields[0] = |scalar_body|::unsigned_type(32);
+    locals.layout.fields[1] = |scalar_body|::unsigned_type(64);
+    locals.layout.first[1] = 2;
+    locals.layout.fields[2] = locals.layout.fields[1];
+    locals.next_register = 4;
+    require_ok(|places|::bind_record(@mutable locals, 1, 1, 2));
+    bufs.publish_input.blocks.records.count = 0;
+    mutable op: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+        id: 6,
+        kind: |block_wire|::OP_ESTABLISH_REFERENCE,
+        result: |scalar_body|::ScalarValue { scalar_type: |scalar_body|::unit_result_type(), .. },
+        left: 2,
+        right: 1,
+        ..
+    };
+    mutable loan: |inputs|::Input = |inputs|::Input {
+        place: 1,
+        count: 1,
+        access: |selectors|::ACCESS_MUTABLE_BORROW,
+        projection: |inputs|::Projection { position: 2, owner_width: 2, .. },
+        ..
+    };
+    require_ok(|inputs|::append(@mutable bufs.publish_input.blocks.records, @mutable op.record_arguments, loan));
+    mutable values: [u64; 1];
+    let established: |places|::FieldStep = |places|::lower(
+        @bufs.publish_input.blocks.records,
+        @values[..0],
+        @mutable locals,
+        op,
+        0,
+        true,
+        0,
+        @mutable bufs.bridge_workspace.input_program
+    );
+    require_ok(established.ok && established.next_dest == 5);
+    let pointer: |abstract_ir|::AdmittedOpInput = bufs.bridge_workspace.input_program.operations[4];
+    require_ok(pointer.operation_kind == |abstract_ir|::ADMIT_OP_ADD && pointer.psi_operation == 6);
+    mutable at: u64 = established.next_dest;
+    op.kind = |block_wire|::OP_STORE_STRUCTURAL_FIELD_VACANT;
+    op.record_arguments = |inputs|::Span { .. };
+    op.left = 3;
+    op.right = 2;
+    let moved: |places|::FieldStep = |places|::lower(
+        @bufs.publish_input.blocks.records,
+        @values[..0],
+        @mutable locals,
+        op,
+        0,
+        true,
+        at,
+        @mutable bufs.bridge_workspace.input_program
+    );
+    require_ok(moved.ok && moved.next_dest == at);
+    loan.via = 3;
+    mutable actual: |inputs|::Span;
+    require_ok(|inputs|::append(@mutable bufs.publish_input.blocks.records, @mutable actual, loan));
+    require_ok(|places|::call_arguments(
+        7,
+        @mutable locals,
+        @bufs.publish_input.blocks.records,
+        1,
+        1,
+        false,
+        @mutable bufs.bridge_workspace.input_program.operations[..],
+        @mutable at,
+        @mutable values[..]
+    ));
+    require_ok(at == 5 && values[0] == pointer.result_value_id);
+    op.kind = |structural|::OP_RELEASE_REFERENCE;
+    op.record_arguments = |inputs|::Span { .. };
+    op.right = 0;
+    let released: |places|::FieldStep = |places|::lower(
+        @bufs.publish_input.blocks.records,
+        @values[..0],
+        @mutable locals,
+        op,
+        0,
+        true,
+        at,
+        @mutable bufs.bridge_workspace.input_program
+    );
+    require_ok(released.ok && released.next_dest == at);
+    require_ok(!|places|::call_arguments(
+        8,
+        @mutable locals,
+        @bufs.publish_input.blocks.records,
+        1,
+        1,
+        false,
+        @mutable bufs.bridge_workspace.input_program.operations[..],
+        @mutable at,
+        @mutable values[..]
+    ));
+}

@@ -1625,6 +1625,9 @@ public machine read_scalar_projection(
             transition {
                 observe || place != locals.open_reference || home.referent == 0 || projection.len != 1 || projection.segments[0].tag != |places|::SEG_REFERENT ->
                     false,
+                // A projected write needs the owner's frame and restoration
+                // proof. Calls supply both through their actual input.
+                store && home.projection.position != 0 -> false,
                 store -> {
                     let value: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
                     pos.offset = reader.offset;
@@ -1926,8 +1929,20 @@ machine pass_argument(
         locals.slots[place - 1].byte_view -> source.path.len == 0 && source.access == |tags|::ACCESS_SHARED_BORROW && locals.slots[place - 1].live,
         _ -> {
             let home: |local_records|::Place = locals.slots[place - 1];
-            home.live && home.referent != 0 && source.path.len == 1 && source.path.segments[0].tag == |places|::SEG_REFERENT && (source.access == home.access
-                || (home.access == |tags|::ACCESS_MUTABLE_BORROW && |inputs|::borrowed(source.access)))
+            let field: u64 = home.first;
+            transition {
+                !home.live || home.referent == 0 || source.path.len != 1 || source.path.segments[0].tag != |places|::SEG_REFERENT -> false,
+                home.projection.position == 0 ->
+                    source.access == home.access || (home.access == |tags|::ACCESS_MUTABLE_BORROW && |inputs|::borrowed(source.access)),
+                source.access != home.access || home.origin == 0 || home.origin > locals.slots.length || field >= locals.scalars.length -> false,
+                _ -> {
+                    input.via = place;
+                    input.place = home.origin;
+                    input.projection = home.projection;
+                    input.primitive = locals.scalars[field];
+                    true
+                }
+            }
         }
     }
 }
@@ -1953,7 +1968,6 @@ machine read_record_arguments(
             mutable uses: |inputs|::Uses = prior;
             transition {
                 status != |err|::CODEC_OK || source.place == 0 || source.place > locals.slots.length -> false,
-                !|inputs|::record_use(@mutable uses, source.place, source.access) -> false,
                 _ -> {
                     let home: |local_records|::Place = locals.slots[source.place - 1];
                     mutable value: |inputs|::Input = |inputs|::Input {
@@ -1967,12 +1981,12 @@ machine read_record_arguments(
                         access: source.access,
                         ..
                     };
-                    transition !pass_argument(locals, @source, @mutable value) {
+                    transition !pass_argument(locals, @source, @mutable value) || !|inputs|::record_use(@mutable uses, value.place, value.access) {
                         true -> false,
                         false -> {
                             match !locals.closed && |inputs|::writable(source.access) {
                                 true -> {
-                                    locals.addressed = |sets|::set(locals.addressed, source.place, true);
+                                    locals.addressed = |sets|::set(locals.addressed, value.place, true);
                                 },
                                 false -> {}
                             };
@@ -2019,8 +2033,9 @@ machine mark_address(
     }
 }
 
-// Preserve the borrowed parameter as the origin. An owned local lives
-// only for this invocation and cannot supply a returned address.
+// Whole returned loans retain their parameter origin. For a field
+// loan keep the source input through release, including the owner's
+// requirements. Its pointer stays within this invocation.
 machine establish_reference(
     bytes: @[u8],
     pos: @mutable |cursor|::Cursor,
@@ -2028,6 +2043,7 @@ machine establish_reference(
     locals: @mutable |local_records|::Locals,
     produced: @|result_wire|::DecodeOperationResult,
     layout: @FieldLayout,
+    entry: bool,
     records: @mutable |inputs|::Table
 ) -> bool {
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: pos.offset };
@@ -2036,21 +2052,28 @@ machine establish_reference(
     pos.offset = reader.offset;
     let place: u64 = source.place;
     let result: u64 = produced.prefix.slot_id;
+    mutable input: |inputs|::Input = |inputs|::Input { place: place, access: source.access, .. };
     transition {
-        status != |err|::CODEC_OK || source.path.len != 0 || place == 0 || place > locals.slots.length || result == 0 || result > locals.slots.length -> false,
-        locals.slots[place - 1].requirements.end != 0 && |inputs|::writable(source.access) -> false,
-        !|local_records|::permits_loan(locals, place, source.access) -> false,
-        !|local_records|::pass_record(locals, place, source.access) -> false,
+        status != |err|::CODEC_OK || place == 0 || place > locals.slots.length || result == 0 || result > locals.slots.length -> false,
+        source.path.len == 0 && !|local_records|::permits_loan(locals, place, source.access) -> false,
+        source.path.len == 0 && locals.slots[place - 1].requirements.end != 0 && |inputs|::writable(source.access) -> false,
+        !pass_argument(locals, @source, @mutable input) -> false,
         _ -> {
             let home: |local_records|::Place = |local_records|::establish(produced, op.id, locals);
+            let position: u64 = input.projection.position;
             transition {
-                !home.live || home.referent == 0 || home.referent != locals.slots[place - 1].storage || source.access != home.access -> false,
+                !home.live || home.referent == 0 || source.access != home.access -> false,
+                position == 0 && home.referent != locals.slots[place - 1].storage -> false,
+                position != 0 && (home.count != 1 || !same_qualified_type(local_field_type(layout, place, position - 1), local_field_type(layout, result, 0))) ->
+                    false,
+                position != 0 && !|inputs|::append(records, @mutable op.record_arguments, input) -> false,
                 _ -> {
                     op.left = result;
                     op.right = place;
                     locals.open_reference = result;
                     locals.slots[result - 1].origin = place;
-                    mark_address(locals, layout, records, place, false)
+                    locals.slots[result - 1].projection = input.projection;
+                    mark_address(locals, layout, records, place, entry && position != 0)
                 }
             }
         }
@@ -2116,8 +2139,29 @@ machine read_operands(
     transition {
         locals.vacant != 0 && op.kind != |storage_ops|::OP_STORE_STRUCTURAL_FIELD_VACANT -> false,
         locals.discard != 0 -> false,
-        // A returned loan stays within its block until release or transfer
-        // to the result. During this interval, access it via its referent.
+        // The vacant store transfers the open root to a local of the
+        // same storage type. No other local may be introduced mid-loan.
+        op.kind == |structural|::OP_ESTABLISH_STRUCTURAL_LOCAL -> {
+            let home: |local_records|::Place = |local_records|::establish(produced, op.id, locals);
+            op.left = produced.prefix.slot_id;
+            op.right = home.storage;
+            locals.vacant = op.left;
+            locals.ordered = true;
+            let loan: u64 = locals.open_reference;
+            transition {
+                !home.live || home.byte_view || home.extent != 0 -> false,
+                loan != 0 -> !locals.closed && loan <= locals.slots.length && home.referent != 0 && locals.slots[loan - 1].storage == home.storage,
+                home.referent != 0 -> false,
+                home.case_count != 0 -> !locals.closed,
+                _ -> home.count > 0
+            }
+        },
+        op.kind == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_VACANT -> {
+            op.left = locals.vacant;
+            op.right = |local_records|::move_local(bytes, pos, locals);
+            op.right != 0
+        },
+        // Access the loan only through its current referent until release.
         op.kind == |structural|::OP_RELEASE_REFERENCE -> {
             let source: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
             op.left = |local_records|::local_id(locals, source.value);
@@ -2130,7 +2174,7 @@ machine read_operands(
         op.kind == |structural|::OP_ESTABLISH_ELEMENT_VIEW -> establish_byte_view(bytes, pos, op, locals, produced),
         produced.prefix.slot_id > 0 && produced.prefix.slot_id <= locals.slots.length && locals.slots[produced.prefix.slot_id - 1].byte_view && op.kind != |structural|::OP_STRUCTURAL_LEAF_COPY ->
             false,
-        op.kind == |storage_ops|::OP_ESTABLISH_REFERENCE -> establish_reference(bytes, pos, op, locals, produced, layout, records),
+        op.kind == |storage_ops|::OP_ESTABLISH_REFERENCE -> establish_reference(bytes, pos, op, locals, produced, layout, entry, records),
         produced.prefix.slot_id > 0 && produced.prefix.slot_id <= locals.slots.length && locals.slots[produced.prefix.slot_id - 1].referent != 0 && !returns_record(op.kind) ->
             false,
         returns_record(op.kind) -> {
@@ -2176,19 +2220,6 @@ machine read_operands(
                 op.left,
                 @source
             )
-        },
-        op.kind == |structural|::OP_ESTABLISH_STRUCTURAL_LOCAL -> {
-            let home: |local_records|::Place = |local_records|::establish(produced, op.id, locals);
-            op.left = produced.prefix.slot_id;
-            op.right = home.storage;
-            locals.vacant = op.left;
-            locals.ordered = true;
-            home.live && home.extent == 0 && ((!locals.closed && home.case_count > 0) || (home.case_count == 0 && home.count > 0))
-        },
-        op.kind == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_VACANT -> {
-            op.left = locals.vacant;
-            op.right = |local_records|::move_local(bytes, pos, locals);
-            op.right != 0
         },
         case_constructor(op.kind) -> {
             locals.ordered = locals.ordered || !entry;
@@ -2643,6 +2674,9 @@ machine edge_cleanup(
             locals.ordered = locals.ordered || !|sets|::empty(locals.roots);
             transition {
                 !result.ok -> false,
+                // ordered_homes verifies each jump in the entry chain.
+                // Never propagate the loan across a split, join or discard.
+                locals.open_reference != 0 && (!straight || !|local_records|::keeps_loan(locals, result.roots)) -> false,
                 !straight -> |local_records|::record_arrival(locals, successor.target, result.roots),
                 _ -> {
                     locals.roots = result.roots;
@@ -3164,7 +3198,7 @@ machine read_ordinary_exit(
         decoded.code != |terminator|::OK || head.list_count_b != 0 -> false,
         locals.discard != 0 && head.tag != |terminator|::TAG_JUMP -> false,
         (head.tag == |terminator|::TAG_JUMP || head.tag == |terminator|::TAG_CONDITIONAL) && head.list_count_a != 0 -> false,
-        locals.open_reference != 0 && head.tag != |terminator|::TAG_RETURN_STRUCTURAL -> false,
+        locals.open_reference != 0 && head.tag != |terminator|::TAG_RETURN_STRUCTURAL && head.tag != |terminator|::TAG_JUMP -> false,
         head.tag == |terminator|::TAG_RETURN_STRUCTURAL -> {
             let source: u64 = |local_records|::local_id(locals, head.secondary_id);
             let count: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, pos);

@@ -895,6 +895,16 @@ machine reference(
                 && values[0] != 0
         },
         row.count == 0 -> false,
+        row.via != 0 -> {
+            let slot: u64 = row.via - 1;
+            transition slot < locals.homes.length && row.projection.position != 0 && row.count == 1 {
+                false -> false,
+                true -> {
+                    values[0] = locals.homes[slot].address;
+                    locals.homes[slot].reference && values[0] != 0
+                }
+            }
+        },
         row.projection.position != 0 -> {
             let field: u64 = row.projection.position - 1;
             let selected: Location = location(locals, row.place, row.projection.position);
@@ -1286,7 +1296,14 @@ machine move_fields(
         locals.homes[destination - 1].count != 0 -> false,
         _ -> {
             locals.homes[destination - 1] = locals.homes[source - 1];
-            // Wire ownership is path-local. A sibling may still use the source.
+            // A reference move is linear and confined to the entry chain.
+            // Other moves can leave the source live on a sibling path.
+            match locals.homes[source - 1].reference {
+                true -> {
+                    locals.homes[source - 1] = RecordHome { .. };
+                },
+                false -> {}
+            };
             true
         }
     }
@@ -1806,6 +1823,7 @@ public machine lower(
     transition {
         unit && op.kind == |structural|::OP_ESTABLISH_ELEMENT_VIEW -> borrow_bytes(locals, op, dest, @mutable out_input.operations[..]),
         |body|::reference_operation(op.kind) -> {
+            mutable cursor: u64 = dest;
             let ok: bool = match {
                 !unit || op.left == 0 || op.left > locals.homes.length -> false,
                 op.kind == |structural|::OP_RELEASE_REFERENCE -> {
@@ -1814,12 +1832,19 @@ public machine lower(
                     live
                 },
                 op.right == 0 || op.right > locals.homes.length -> false,
+                op.record_arguments.count != 0 -> {
+                    let slot: u64 = op.record_arguments.first as u64;
+                    mutable values: [u64; 1];
+                    op.record_arguments.count == 1 && slot < records.count && slot < records.rows.length && records.rows[slot].place == op.right
+                        && reference(op.id, locals, records.rows[slot], in_entry_chain, @mutable out_input.operations[..], @mutable cursor, @mutable values[..])
+                        && bind_reference(locals, op.left, values[0])
+                },
                 _ -> {
                     let address: u64 = locals.homes[op.right - 1].address;
                     bind_reference(locals, op.left, address)
                 }
             };
-            FieldStep { ok: ok, next_dest: dest }
+            FieldStep { ok: ok, next_dest: cursor }
         },
         |body|::local_move(op.kind) -> {
             FieldStep {

@@ -3179,6 +3179,9 @@ public machine test_returned_reference_checks_the_exact_borrow_and_ends_once()
     };
     require_true(!|homes|::finish_reference(@mutable locals, 4, true));
     locals.slots[3].origin = 2;
+    locals.slots[3].projection = |inputs|::Projection { position: 1, owner_width: 2, .. };
+    require_true(!|homes|::finish_reference(@mutable locals, 4, true));
+    locals.slots[3].projection = |inputs|::Projection { .. };
     require_true(!|homes|::finish_reference(@mutable locals, 2, true));
     require_true(|homes|::finish_reference(@mutable locals, 4, true));
     require_true(!|homes|::finish_reference(@mutable locals, 4, false));
@@ -5540,4 +5543,45 @@ public machine test_projected_loan_checks_the_owner_frame_and_restoration()
         mutable args: [u64; 0];
         |body|::call_at(bytes, caller, callee, table, @params[..], ops, @params[..], @args[..], 0, false)
     }
+}
+
+public machine test_moving_an_open_field_loan_transfers_its_owner_and_release()
+    satisfies ScalarMachineBodyTests::run
+    crashes? Trap
+{
+    mutable locals: |homes|::Locals;
+    locals.count = 3;
+    locals.slots[0] = |homes|::Place { live: true, count: 3, .. };
+    locals.slots[1] = |homes|::Place {
+        storage: 7,
+        live: true,
+        referent: 4,
+        access: |tags|::ACCESS_MUTABLE_BORROW,
+        multiplicity: |tags|::MULTIPLICITY_AFFINE,
+        ..
+    };
+    locals.slots[2] = locals.slots[1];
+    locals.slots[1].origin = 1;
+    locals.slots[1].projection = |inputs|::Projection {
+        position: 2,
+        owner_width: 3,
+        requirements: |inputs|::RequirementSpan { start: 7, end: 70 }
+    };
+    locals.roots = |sets|::set(|sets|::single(2), 3, true);
+    let source: |operands|::StructuralArgument = |operands|::StructuralArgument { place: 2, access: |tags|::ACCESS_OWNED, .. };
+    require_true(!|homes|::transfer(@mutable locals, 3, @source));
+    locals.open_reference = 2;
+    require_true(|homes|::transfer(@mutable locals, 3, @source));
+    require_true(locals.open_reference == 3 && locals.slots[2].origin == 1 && !locals.slots[1].live);
+    require_true(|homes|::keeps_loan(@locals, |sets|::single(3)));
+    require_true(!|homes|::keeps_loan(@locals, |sets|::single(2)));
+    locals.roots = |sets|::set(locals.roots, 1, true);
+    require_true(!|homes|::keeps_loan(@locals, |sets|::single(3)));
+    require_true(|homes|::keeps_loan(@locals, locals.roots));
+    locals.roots = |sets|::set(locals.roots, 1, false);
+    require_true(locals.slots[2].projection.position == 2 && locals.slots[2].projection.owner_width == 3 && locals.slots[2].projection.requirements.end == 70);
+    require_true(!|homes|::finish_reference(@mutable locals, 2, false));
+    require_true(!|homes|::finish_reference(@mutable locals, 3, true));
+    require_true(|homes|::finish_reference(@mutable locals, 3, false));
+    require_true(locals.open_reference == 0 && |sets|::empty(locals.roots));
 }
