@@ -265,3 +265,70 @@ public machine test_wired_names_direct_and_child_entrypoints(
     |ne|::names_template_subjects_reset(@mutable bufs.subjects);
     require_true(bufs.subjects.len == 0u64);
 }
+
+machine fill_domain_edges_200_loop(
+    edges: @mutable [|dp|::DomainProjectionEdge],
+    index: u64
+)
+    requires edges.length == 200u64 && index <= 200u64
+    terminates by 200u64 - index
+{
+    transition index < 200u64 {
+        false -> {},
+        true -> {
+            // 100 distinct domains in reverse pairs (99..0); domain 50 has two distinct publishers (conflict test),
+            // all others publish two projections preserving insertion order (stability test).
+            let dom_id: u64 = 99u64 - (index / 2u64);
+            let is_second: bool = (index % 2u64) == 1u64;
+            let proj_id: u64 = match dom_id == 50u64 && is_second {
+                true -> 9999u64,
+                false ->
+                    match is_second {
+                        true -> 2000u64 + dom_id,
+                        false -> 1000u64 + dom_id
+                    }
+            };
+            edges[index] = |dp|::DomainProjectionEdge {
+                domain: |dp|::SymKey { arena_index: dom_id as u32, generation: 1u32 },
+                projection: |dp|::SymKey { arena_index: proj_id as u32, generation: 1u32 }
+            };
+            fill_domain_edges_200_loop(edges, index + 1u64)
+        }
+    }
+}
+
+public machine test_domain_projections_unbounded_200_stable_mergesort(
+    _bufs: @mutable Stage02NamesBufs
+)
+    satisfies Stage02NamesTests::run
+    crashes? Trap
+{
+    // 200 edges (> legacy DP_MAX_ROWS = 128) sorted stably via O(N log N) bottom-up mergesort.
+    mutable edges: [|dp|::DomainProjectionEdge; 200] = zero_value::<[|dp|::DomainProjectionEdge; 200]>();
+    mutable scratch: [|dp|::DomainProjectionEdge; 200] = zero_value::<[|dp|::DomainProjectionEdge; 200]>();
+    fill_domain_edges_200_loop(@mutable edges[..], 0u64);
+    |ne|::names_dp_finalize_slices(@mutable edges[..], 200u64, @mutable scratch[..]);
+
+    // Domain 0 appears at [0..2) with first publication (1000) before second (2000).
+    let d0: |dp|::SymKey = |dp|::SymKey { arena_index: 0u32, generation: 1u32 };
+    let r0: |dp|::DomainRange = |ne|::names_dp_range_for_domain_slice(@edges[..], 200u64, d0);
+    require_true(r0.start == 0u64 && r0.end == 2u64);
+    require_true(edges[0u64].projection.arena_index == 1000u32 && edges[1u64].projection.arena_index == 2000u32);
+
+    // Domain 99 appears at [198..200) with exact stability preserved.
+    let d99: |dp|::SymKey = |dp|::SymKey { arena_index: 99u32, generation: 1u32 };
+    let r99: |dp|::DomainRange = |ne|::names_dp_range_for_domain_slice(@edges[..], 200u64, d99);
+    require_true(r99.start == 198u64 && r99.end == 200u64);
+    require_true(edges[198u64].projection.arena_index == 1099u32 && edges[199u64].projection.arena_index == 2099u32);
+
+    // Single-publisher conflict detection on domain 50 (>128 index boundary): 1 conflict, first_publisher == 1050.
+    let d50: |dp|::SymKey = |dp|::SymKey { arena_index: 50u32, generation: 1u32 };
+    let inv: |dp|::SymKey = |dp|::sym_key_invalid();
+    let v50: |dp|::SinglePublisherVerdict = |ne|::names_dp_check_exact_single_publisher_slice(@edges[..], 200u64, d50, inv);
+    require_true(!v50.ok && v50.conflict_count == 1u64 && v50.first_publisher.arena_index == 1050u32);
+
+    // Make domain 99's two rows share the same projection -> single-publisher verdict passes cleanly.
+    edges[199u64].projection = edges[198u64].projection;
+    let v99: |dp|::SinglePublisherVerdict = |ne|::names_dp_check_exact_single_publisher_slice(@edges[..], 200u64, d99, inv);
+    require_true(v99.ok && v99.conflict_count == 0u64 && v99.first_publisher.arena_index == 1099u32);
+}

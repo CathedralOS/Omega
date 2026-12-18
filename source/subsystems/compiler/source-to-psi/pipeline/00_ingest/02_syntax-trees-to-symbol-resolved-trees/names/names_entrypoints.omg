@@ -126,3 +126,38 @@ public machine names_template_subjects_reset(
 ) {
     |ts|::ts_reset(tbl);
 }
+
+public machine names_dp_finalize_slices(
+    edges: @mutable [|dp|::DomainProjectionEdge],
+    len: u64,
+    scratch: @mutable [|dp|::DomainProjectionEdge]
+)
+    requires len <= edges.length && len <= scratch.length
+    reaches none
+{
+    |dp|::dp_finalize_slices(edges, len, scratch);
+}
+
+public machine names_dp_range_for_domain_slice(
+    edges: @[|dp|::DomainProjectionEdge],
+    len: u64,
+    domain: |dp|::SymKey
+) -> |dp|::DomainRange
+    requires len <= edges.length
+    ensures result.start <= result.end && result.end <= len
+    reaches none
+{
+    |dp|::dp_range_for_domain_slice(edges, len, domain)
+}
+
+public machine names_dp_check_exact_single_publisher_slice(
+    edges: @[|dp|::DomainProjectionEdge],
+    len: u64,
+    domain: |dp|::SymKey,
+    prior_first: |dp|::SymKey
+) -> |dp|::SinglePublisherVerdict
+    requires len <= edges.length
+    reaches none
+{
+    |dp|::dp_check_exact_single_publisher_slice(edges, len, domain, prior_first)
+}

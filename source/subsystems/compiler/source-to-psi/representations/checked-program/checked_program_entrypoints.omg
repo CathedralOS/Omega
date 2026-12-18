@@ -174,6 +174,16 @@ public machine sort_checked_facts_by_machine(
     |cf|::sort_checked_facts_by_machine(facts);
 }
 
+public machine sort_checked_facts_by_machine_with_scratch(
+    facts: @mutable [|cf|::CheckedFact],
+    scratch: @mutable [|cf|::CheckedFact]
+)
+    requires facts.length <= scratch.length
+    reaches none
+{
+    |cf|::sort_checked_facts_by_machine_with_scratch(facts, scratch);
+}
+
 public machine sort_and_dedup_withheld_guarantees(
     withheld: @mutable [|cf|::WithheldGuaranteeFact]
 ) -> u64

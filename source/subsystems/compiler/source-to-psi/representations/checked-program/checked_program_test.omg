@@ -468,3 +468,83 @@ public machine test_proposition_publishable_and_withhold_beyond_256_props_and_64
     // Negative twin 3: legacy wrapper fails closed on 270 props.
     assert_true(!|ep|::proposition_is_publishable(0u64, @props[..], @child_props[..], @clause_vals[..]));
 }
+
+machine fill_checked_facts_80_step(
+    facts: @mutable [|cf|::CheckedFact],
+    index: u64
+)
+    requires facts.length == 80u64 && index <= 80u64
+    terminates by 80u64 - index
+{
+    transition index < 80u64 {
+        false -> {},
+        true -> {
+            // 40 distinct machines in reverse pairs so equal keys test exact stability via fact_family.
+            let pair_idx: u64 = 39u64 - (index / 2u64);
+            let is_second: bool = (index % 2u64) == 1u64;
+            facts[index] = |cf|::CheckedFact {
+                machine_id: pair_idx as u32,
+                has_obligation: true,
+                obligation_id: 100u64 + pair_idx,
+                fact_family: match is_second {
+                    true -> 2u8,
+                    false -> 1u8
+                },
+                evidence_kind: 0u8,
+                fingerprint: zero_value::<[u8; 32]>(),
+                transport_kind: |cf|::TRANSPORT_SEALED,
+                closed_disposition: |cf|::DISPOSITION_PRESERVED
+            };
+            fill_checked_facts_80_step(facts, index + 1u64)
+        }
+    }
+}
+
+machine fill_withheld_80_step(
+    withheld: @mutable [|cf|::WithheldGuaranteeFact],
+    index: u64
+)
+    requires withheld.length == 80u64 && index <= 80u64
+    terminates by 80u64 - index
+{
+    transition index < 80u64 {
+        false -> {},
+        true -> {
+            // 64 descending unique keys + 16 trailing duplicates -> 64 unique after heapsort + dedup.
+            let key: u64 = match index < 64u64 {
+                true -> 63u64 - index,
+                false -> index - 64u64
+            };
+            withheld[index] = |cf|::WithheldGuaranteeFact { machine_id: (key / 4u64) as u32, obligation_id: key % 4u64 };
+            fill_withheld_80_step(withheld, index + 1u64)
+        }
+    }
+}
+
+public machine test_checked_facts_nlogn_stable_mergesort_and_heapsort_dedup(
+    _bufs: @mutable CheckedProgramTestBufs
+)
+    satisfies CheckedProgramTests::run
+    crashes? Trap
+{
+    // 1. 80 reverse-ordered CheckedFacts with duplicate keys: O(N log N) mergesort preserves relative order.
+    mutable facts: [|cf|::CheckedFact; 80] = zero_value::<[|cf|::CheckedFact; 80]>();
+    mutable scratch: [|cf|::CheckedFact; 80] = zero_value::<[|cf|::CheckedFact; 80]>();
+    fill_checked_facts_80_step(@mutable facts[..], 0u64);
+    |ep|::sort_checked_facts_by_machine_with_scratch(@mutable facts[..], @mutable scratch[..]);
+    assert_true(facts[0u64].machine_id == 0u32 && facts[0u64].fact_family == 1u8);
+    assert_true(facts[1u64].machine_id == 0u32 && facts[1u64].fact_family == 2u8);
+    assert_true(facts[78u64].machine_id == 39u32 && facts[78u64].fact_family == 1u8);
+    assert_true(facts[79u64].machine_id == 39u32 && facts[79u64].fact_family == 2u8);
+    // Re-running on already-sorted input hits the O(N) fast path cleanly.
+    |ep|::sort_checked_facts_by_machine_with_scratch(@mutable facts[..], @mutable scratch[..]);
+    assert_true(facts[0u64].machine_id == 0u32 && facts[0u64].fact_family == 1u8 && facts[79u64].fact_family == 2u8);
+
+    // 2. 80 unsorted WithheldGuaranteeFacts with 16 duplicates -> 64 strictly sorted unique via O(N log N) heapsort.
+    mutable withheld: [|cf|::WithheldGuaranteeFact; 80] = zero_value::<[|cf|::WithheldGuaranteeFact; 80]>();
+    fill_withheld_80_step(@mutable withheld[..], 0u64);
+    let unique: u64 = |ep|::sort_and_dedup_withheld_guarantees(@mutable withheld[..]);
+    assert_true(unique == 64u64);
+    assert_true(withheld[0u64].machine_id == 0u32 && withheld[0u64].obligation_id == 0u64);
+    assert_true(withheld[63u64].machine_id == 15u32 && withheld[63u64].obligation_id == 3u64);
+}
