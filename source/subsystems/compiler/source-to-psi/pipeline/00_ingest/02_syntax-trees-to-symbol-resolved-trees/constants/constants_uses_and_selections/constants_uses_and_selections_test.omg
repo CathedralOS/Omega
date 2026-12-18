@@ -296,3 +296,57 @@ public machine test_wired_all_constants_uses_and_selections_entrypoints()
         |constant_declaration_collisions_and_uses|::COLLISION_NONE
     );
 }
+
+// 5. Caller-supplied visited bitmap lifts the legacy 1024-node cap in canonical encoding classification.
+public machine test_classify_canonical_encoding_with_visited_above_1024_nodes()
+    satisfies Stage02ConstantsUsesAndSelectionsTests::run
+    crashes? Trap
+{
+    mutable value_nodes: [|constant_carriers_and_selections|::DecodedConstValueNode; 1100];
+    value_nodes[0u64] = |constant_carriers_and_selections|::DecodedConstValueNode {
+        value_kind: |constant_carriers_and_selections|::DECODED_VALUE_ARRAY,
+        child_start: 0u32,
+        child_count: 1u32
+    };
+    value_nodes[1099u64] = |constant_carriers_and_selections|::DecodedConstValueNode {
+        value_kind: |constant_carriers_and_selections|::DECODED_VALUE_VARIANT,
+        child_start: 0u32,
+        child_count: 0u32
+    };
+    mutable child_indices: [u32; 1];
+    child_indices[0u64] = 1099u32;
+    mutable work_stack: [u32; 8];
+
+    // Legacy 16-word (1024-node) wrapper skips node index 1099.
+    let capped: |constant_carriers_and_selections|::EncodingClassification = |constant_carriers_and_selections|::classify_canonical_encoding(
+        @value_nodes[..],
+        @child_indices[..],
+        0u32,
+        @mutable work_stack[..]
+    );
+    assert_equal_bool(capped.is_structured, true);
+    assert_equal_bool(capped.has_nominal_carrier, false);
+
+    // Caller-supplied 18-word (1152-node) visited bitmap discovers nominal variant at index 1099.
+    mutable visited: [u64; 18];
+    let found: |constant_carriers_and_selections|::EncodingClassification = |constant_carriers_and_selections|::classify_canonical_encoding_with_visited(
+        @value_nodes[..],
+        @child_indices[..],
+        0u32,
+        @mutable work_stack[..],
+        @mutable visited[..]
+    );
+    assert_equal_bool(found.is_structured, true);
+    assert_equal_bool(found.has_nominal_carrier, true);
+
+    // Empty visited bitmap fails closed (returns false/false).
+    let empty_visited: |constant_carriers_and_selections|::EncodingClassification = |constant_carriers_and_selections|::classify_canonical_encoding_with_visited(
+        @value_nodes[..],
+        @child_indices[..],
+        0u32,
+        @mutable work_stack[..],
+        @mutable visited[0u64..0u64]
+    );
+    assert_equal_bool(empty_visited.is_structured, false);
+    assert_equal_bool(empty_visited.has_nominal_carrier, false);
+}
