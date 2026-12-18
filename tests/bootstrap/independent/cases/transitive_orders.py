@@ -26745,6 +26745,258 @@ machine main() -> u8 reaches none {
     )
 
 
+def scalar_sentinel_ensures_offset_upper_and_weighted_triple_rank_cases():
+    def neg_case(name, src, status, needle):
+        pkt, _, _, rows = encode([("app", 1)], [], [(0, src)], 0, b"main", paths=["main.omg"])
+        return (name, pkt, (status, rows[0][1] + src.index(needle)))
+
+    pos_sentinel_and_offset = rb"""
+const MAX_ROWS: u64 = 64u64;
+const EMPTY_SLOT: u64 = 18446744073709551615u64;
+
+machine find_step(xs: @[u64], pos: u64, count: u64, needle: u64) -> u64
+    reaches none
+    requires count <= MAX_ROWS
+    requires count <= xs.length
+    requires pos <= count
+    ensures result <= MAX_ROWS || result == EMPTY_SLOT
+    terminates by count - pos
+{
+    transition pos == count {
+        true -> EMPTY_SLOT,
+        false -> match xs[pos] == needle {
+            true -> pos,
+            false -> find_step(xs, pos + 1u64, count, needle)
+        }
+    }
+}
+
+machine find_wrapper(xs: @[u64], count: u64, needle: u64) -> u64
+    reaches none
+    requires count <= MAX_ROWS
+    requires count <= xs.length
+    ensures result == EMPTY_SLOT || result <= MAX_ROWS
+{
+    find_step(xs, 0u64, count, needle)
+}
+
+machine align_up_16(value: u64) -> u64
+    reaches none
+    requires value <= 1000u64
+    ensures result >= value && result <= value + 16u64
+{
+    let rem: u64 = value % 16u64;
+    match rem == 0u64 {
+        true -> value,
+        false -> value + (16u64 - rem)
+    }
+}
+
+machine strict_bump(value: u64) -> u64
+    reaches none
+    requires value <= 1000u64
+    ensures result < value + 16u64
+{
+    value + 15u64
+}
+
+machine need_le_wide(n: u64) -> u64
+    reaches none
+    requires n <= 2147483764u64
+{
+    n
+}
+
+machine main() -> u8 reaches none {
+    let arr: [u64; 4] = [10u64, 20u64, 30u64, 40u64];
+    let p1: u64 = find_wrapper(@arr[0..4], 4u64, 30u64);
+    let p2: u64 = find_wrapper(@arr[0..4], 4u64, 99u64);
+    let checked: u64 = match p1 == EMPTY_SLOT {
+        true -> 0u64,
+        false -> p1 + 1u64
+    };
+    let a1: u64 = need_le_wide(align_up_16(100u64));
+    let a2: u64 = align_up_16(32u64);
+    let sb: u64 = strict_bump(10u64);
+    match checked == 3u64 && p2 == EMPTY_SLOT && a1 == 112u64 && a2 == 32u64 && sb == 25u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+
+    pos_weighted_triple = rb"""
+machine walk_triple(rem: u64, top: u64, has_cur: u64, acc: u64) -> u64
+    reaches none
+    requires rem <= 128u64 && top <= 128u64 && has_cur <= 1u64 && acc <= 1000u64
+    terminates by 258u64 * rem + 2u64 * top + has_cur
+{
+    match has_cur == 0u64 {
+        true -> match top == 0u64 {
+            true -> acc,
+            false -> walk_triple(rem, top - 1u64, 1u64, acc)
+        },
+        false -> match rem == 0u64 {
+            true -> walk_triple(rem, top, 0u64, acc),
+            false -> match acc < 1000u64 {
+                true -> walk_triple(rem - 1u64, 2u64, 1u64, acc + 1u64),
+                false -> acc
+            }
+        }
+    }
+}
+
+machine main() -> u8 reaches none {
+    let total: u64 = walk_triple(3u64, 1u64, 0u64, 0u64);
+    match total == 3u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+
+    neg_cases = [
+        neg_case(
+            "sentinel-ensures-wrong-sentinel-refused",
+            b"machine bad() -> u64 ensures result <= 64u64 || result == 18446744073709551615u64 {\n"
+            b"    18446744073709551614u64\n"
+            b"}\n"
+            b"machine main() -> u8 reaches none { 42u8 }",
+            2,
+            b"ensures result <= 64u64",
+        ),
+        neg_case(
+            "sentinel-ensures-exceeds-cap-refused",
+            b"machine bad() -> u64 ensures result <= 64u64 || result == 18446744073709551615u64 {\n"
+            b"    65u64\n"
+            b"}\n"
+            b"machine main() -> u8 reaches none { 42u8 }",
+            2,
+            b"ensures result <= 64u64",
+        ),
+        neg_case(
+            "sentinel-ensures-caller-mismatch-sentinel-refused",
+            b"machine inner() -> u64 ensures result <= 64u64 || result == 999u64 { 999u64 }\n"
+            b"machine bad() -> u64 ensures result <= 64u64 || result == 1000u64 { inner() }\n"
+            b"machine main() -> u8 reaches none { 42u8 }",
+            2,
+            b"ensures result <= 64u64 || result == 1000u64",
+        ),
+        neg_case(
+            "sentinel-ensures-caller-unguarded-use-refused",
+            b"machine inner() -> u64 ensures result <= 64u64 || result == 18446744073709551615u64 { 0u64 }\n"
+            b"machine bad() -> u64 { let p: u64 = inner(); p + 1u64 }\n"
+            b"machine main() -> u8 reaches none { 42u8 }",
+            2,
+            b"+ 1u64",
+        ),
+        neg_case(
+            "offset-upper-overflowing-param-refused",
+            b"machine bad(value: u64) -> u64 ensures result <= value + 16u64 {\n"
+            b"    value\n"
+            b"}\n"
+            b"machine main() -> u8 reaches none { 42u8 }",
+            2,
+            b"ensures result <= value + 16u64",
+        ),
+        neg_case(
+            "offset-upper-exceeds-delta-refused",
+            b"machine bad(value: u64) -> u64\n"
+            b"    requires value <= 1000u64\n"
+            b"    ensures result <= value + 16u64\n"
+            b"{\n"
+            b"    value + 17u64\n"
+            b"}\n"
+            b"machine main() -> u8 reaches none { 42u8 }",
+            2,
+            b"ensures result <= value + 16u64",
+        ),
+        neg_case(
+            "offset-upper-strict-equal-refused",
+            b"machine bad(value: u64) -> u64\n"
+            b"    requires value <= 1000u64\n"
+            b"    ensures result < value + 16u64\n"
+            b"{\n"
+            b"    value + 16u64\n"
+            b"}\n"
+            b"machine main() -> u8 reaches none { 42u8 }",
+            2,
+            b"ensures result < value + 16u64",
+        ),
+        neg_case(
+            "offset-upper-caller-over-cap-refused",
+            b"machine bump(v: u64) -> u64 requires v <= 2147483749u64 ensures result <= v + 16u64 { v + 16u64 }\n"
+            b"machine need(n: u64) -> u64 requires n <= 2147483764u64 { n }\n"
+            b"machine bad(x: u64) -> u64 requires x <= 2147483749u64 { need(bump(x)) }\n"
+            b"machine main() -> u8 reaches none { 42u8 }",
+            2,
+            b"need(bump(x))",
+        ),
+        neg_case(
+            "weighted-triple-b-weight-too-small-for-c-refused",
+            b"machine bad(rem: u64, top: u64, has_cur: u64) -> u64\n"
+            b"    requires rem <= 128u64 && top <= 128u64 && has_cur <= 2u64\n"
+            b"    terminates by 259u64 * rem + 2u64 * top + has_cur\n"
+            b"{\n"
+            b"    match top == 0u64 { true -> 0u64, false -> bad(rem, top - 1u64, 2u64) }\n"
+            b"}\n"
+            b"machine main() -> u8 reaches none { 42u8 }",
+            2,
+            b"bad(rem, top - 1u64, 2u64)",
+        ),
+        neg_case(
+            "weighted-triple-a-weight-too-small-refused",
+            b"machine bad(rem: u64, top: u64, has_cur: u64) -> u64\n"
+            b"    requires rem <= 128u64 && top <= 128u64 && has_cur <= 1u64\n"
+            b"    terminates by 256u64 * rem + 2u64 * top + has_cur\n"
+            b"{\n"
+            b"    match rem == 0u64 { true -> 0u64, false -> bad(rem - 1u64, 128u64, 1u64) }\n"
+            b"}\n"
+            b"machine main() -> u8 reaches none { 42u8 }",
+            2,
+            b"bad(rem - 1u64, 128u64, 1u64)",
+        ),
+        neg_case(
+            "weighted-triple-unbounded-rem-refused",
+            b"machine bad(rem: u64, top: u64, has_cur: u64) -> u64\n"
+            b"    requires top <= 128u64 && has_cur <= 1u64\n"
+            b"    terminates by 258u64 * rem + 2u64 * top + has_cur\n"
+            b"{\n"
+            b"    0u64\n"
+            b"}\n"
+            b"machine main() -> u8 reaches none { 42u8 }",
+            1,
+            b"machine bad",
+        ),
+        neg_case(
+            "literal-descent-not-strict-refused",
+            b"machine bad(n: u64) -> u64 terminates by n { bad(0u64) }\n"
+            b"machine main() -> u8 reaches none { 42u8 }",
+            2,
+            b"bad(0u64)",
+        ),
+        neg_case(
+            "literal-descent-equal-not-decreasing-refused",
+            b"machine bad(n: u64) -> u64 terminates by n {\n"
+            b"    match n == 1u64 { true -> bad(1u64), false -> 0u64 }\n"
+            b"}\n"
+            b"machine main() -> u8 reaches none { 42u8 }",
+            2,
+            b"bad(1u64)",
+        ),
+    ]
+
+    return (
+        [
+            ("scalar-sentinel-ensures-and-offset-param-upper",
+             encode([("app", 1)], [], [(0, pos_sentinel_and_offset)], 0, b"main", paths=["main.omg"])[0], 42),
+            ("weighted-triple-rank-and-literal-descent",
+             encode([("app", 1)], [], [(0, pos_weighted_triple)], 0, b"main", paths=["main.omg"])[0], 42),
+        ],
+        neg_cases,
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -27150,6 +27402,9 @@ if __name__ == "__main__":
     lm_pr131_pos, lm_pr131_neg = local_max_cast_slice_sum_cap_and_match_bool_cases()
     programs.extend(lm_pr131_pos)
     refusals.extend(lm_pr131_neg)
+    ss_pr132_pos, ss_pr132_neg = scalar_sentinel_ensures_offset_upper_and_weighted_triple_rank_cases()
+    programs.extend(ss_pr132_pos)
+    refusals.extend(ss_pr132_neg)
     run_cases(__doc__, programs, refusals)
 
 
