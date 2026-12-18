@@ -801,3 +801,86 @@ public machine test_service_memberships_heapsort_compaction_and_capacity()
         }
     }
 }
+
+public machine test_policy_union_heapsort_compaction_and_rollback()
+    satisfies Stage05SupplyServicesTests::run
+    crashes? Trap
+{
+    // Seed 40 sorted even values [2, 4, ..., 80] inside an 80-slot buffer.
+    mutable row: [u64; 80];
+    fill_evens(@mutable row[..], 0u64);
+
+    // Feed 80 descending duplicated odd values [79, 79, 77, 77, ..., 1, 1]:
+    // forces compact-on-full heapsort dedup in the 40-slot spare tail and heapsort merge.
+    mutable incoming: [u64; 80];
+    fill_dup_descending_odds(@mutable incoming[..], 0u64);
+
+    let merged: |pol|::UnionResult = |pol|::union_sorted_u64(@mutable row[..], 40u64, @incoming[..], 80u64);
+    expect_true(!merged.capacity_error && merged.count == 80u64);
+    verify_1_to_80(@row[..], 0u64);
+
+    // Overflow after duplicate bursts preserves existing sorted prefix untouched.
+    mutable tight: [u64; 6] = [10u64, 20u64, 30u64, 40u64, 0u64, 0u64];
+    let burst: [u64; 7] = [5u64, 5u64, 5u64, 15u64, 15u64, 25u64, 5u64];
+    let overflowed: |pol|::UnionResult = |pol|::union_sorted_u64(@mutable tight[..], 4u64, @burst[..], 7u64);
+    expect_true(overflowed.capacity_error && overflowed.count == 4u64);
+    expect_true(tight[0u64] == 10u64 && tight[1u64] == 20u64 && tight[2u64] == 30u64 && tight[3u64] == 40u64);
+
+    // Fits cleanly when duplicates collapse into the 2 available spare slots.
+    let fits_after_dedup: [u64; 6] = [25u64, 5u64, 25u64, 5u64, 25u64, 20u64];
+    let ok: |pol|::UnionResult = |pol|::union_sorted_u64(@mutable tight[..], 4u64, @fits_after_dedup[..], 6u64);
+    expect_true(!ok.capacity_error && ok.count == 6u64);
+    expect_true(tight[0u64] == 5u64 && tight[1u64] == 10u64 && tight[2u64] == 20u64 && tight[3u64] == 25u64 && tight[4u64] == 30u64 && tight[5u64] == 40u64);
+
+    machine fill_evens(
+        dst: @mutable [u64],
+        idx: u64
+    )
+        requires dst.length == 80u64 && idx <= 40u64
+        terminates by 40u64 - idx
+    {
+        transition idx < 40u64 {
+            false -> {},
+            true -> {
+                dst[idx] = (idx + 1u64) * 2u64;
+                fill_evens(dst, idx + 1u64)
+            }
+        }
+    }
+
+    machine fill_dup_descending_odds(
+        dst: @mutable [u64],
+        pair_idx: u64
+    )
+        requires dst.length == 80u64 && pair_idx <= 40u64
+        terminates by 40u64 - pair_idx
+    {
+        transition pair_idx < 40u64 {
+            false -> {},
+            true -> {
+                let odd_val: u64 = ((40u64 - pair_idx) * 2u64) - 1u64;
+                let base: u64 = pair_idx * 2u64;
+                dst[base] = odd_val;
+                dst[base + 1u64] = odd_val;
+                fill_dup_descending_odds(dst, pair_idx + 1u64)
+            }
+        }
+    }
+
+    machine verify_1_to_80(
+        vals: @[u64],
+        idx: u64
+    )
+        requires vals.length == 80u64 && idx <= 80u64
+        terminates by 80u64 - idx
+        crashes? Trap
+    {
+        transition idx < 80u64 {
+            false -> {},
+            true -> {
+                expect_true(vals[idx] == idx + 1u64);
+                verify_1_to_80(vals, idx + 1u64)
+            }
+        }
+    }
+}
