@@ -66,6 +66,64 @@ public machine prog_popcount_u64(
     |sp_sb|::popcount_u64(x)
 }
 
+public machine prog_sparse_bitset_set_slice(
+    header: @mutable |sp_sb|::SparseBitSetHeader,
+    words: @mutable [|sp_sb|::SparseWord],
+    id: u32
+) -> bool {
+    |sp_sb|::sparse_bitset_set_slice(header, words, id)
+}
+
+public machine prog_sparse_bitset_find_word_slice(
+    words: @[|sp_sb|::SparseWord],
+    len: u64,
+    word: u32
+) -> |sp_sb|::OptionalU64 {
+    |sp_sb|::sparse_bitset_find_word_slice(words, len, word)
+}
+
+public machine prog_sparse_bitset_test_slice(
+    words: @[|sp_sb|::SparseWord],
+    len: u64,
+    id: u32
+) -> bool {
+    |sp_sb|::sparse_bitset_test_slice(words, len, id)
+}
+
+public machine prog_sparse_bitset_word_and_rank_slice(
+    words: @[|sp_sb|::SparseWord],
+    len: u64,
+    id: u32
+) -> |sp_sb|::WordAndRank {
+    |sp_sb|::sparse_bitset_word_and_rank_slice(words, len, id)
+}
+
+public machine prog_sparse_bitset_max_word_count_slice(
+    words: @[|sp_sb|::SparseWord],
+    len: u64
+) -> u64 {
+    |sp_sb|::sparse_bitset_max_word_count_slice(words, len)
+}
+
+public machine prog_bitset_builder_set_slice(
+    header: @mutable |sp_sb|::BitSetBuilderHeader,
+    dense: @mutable [u64],
+    overflow: @mutable [|sp_sb|::SparseWord],
+    id: u32
+) -> bool {
+    |sp_sb|::bitset_builder_set_slice(header, dense, overflow, id)
+}
+
+public machine prog_bitset_builder_finish_slice(
+    header: |sp_sb|::BitSetBuilderHeader,
+    dense: @[u64],
+    overflow: @[|sp_sb|::SparseWord],
+    out_header: @mutable |sp_sb|::SparseBitSetHeader,
+    out_words: @mutable [|sp_sb|::SparseWord]
+) -> bool {
+    |sp_sb|::bitset_builder_finish_slice(header, dense, overflow, out_header, out_words)
+}
+
 public machine prog_dispatch_source_local(
     local_slot: u32,
     has_place: bool,

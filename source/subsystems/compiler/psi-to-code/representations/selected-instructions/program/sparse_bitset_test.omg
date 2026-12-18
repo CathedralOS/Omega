@@ -116,3 +116,101 @@ public machine test_bitset_builder_sparse_lookup_rank_and_spans(
     bufs.builder.dense_len = |sb|::BITSET_MAX_DENSE_WORDS + 1u64;
     require_true(!|sb|::bitset_builder_set(@mutable bufs.builder, 0u32));
 }
+
+machine set_builder_dense_range(
+    header: @mutable |sb|::BitSetBuilderHeader,
+    dense: @mutable [u64],
+    overflow: @mutable [|sb|::SparseWord],
+    count: u32,
+    idx: u32
+)
+    requires idx <= count && count <= 100000u32
+    terminates by count - idx
+    crashes? Trap
+{
+    transition idx < count {
+        true -> {
+            // Set bit 0 and bit 7 in each word `idx` (word = id >> 6).
+            let base_id: u32 = idx * 64u32;
+            require_true(|sb|::bitset_builder_set_slice(header, dense, overflow, base_id));
+            require_true(|sb|::bitset_builder_set_slice(header, dense, overflow, base_id + 7u32));
+            set_builder_dense_range(header, dense, overflow, count, idx + 1u32)
+        },
+        _ -> {}
+    }
+}
+
+machine set_builder_overflow_reverse(
+    header: @mutable |sb|::BitSetBuilderHeader,
+    dense: @mutable [u64],
+    overflow: @mutable [|sb|::SparseWord],
+    base_word: u32,
+    rem: u32
+)
+    requires base_word <= 100000u32 && rem <= 100000u32
+    terminates by rem
+    crashes? Trap
+{
+    transition rem > 0u32 {
+        true -> {
+            // Insert in reverse order to exercise binary search + shift-right past 128 words.
+            let word: u32 = base_word + (rem - 1u32) * 2u32;
+            let id: u32 = word * 64u32 + 3u32;
+            require_true(|sb|::bitset_builder_set_slice(header, dense, overflow, id));
+            set_builder_overflow_reverse(header, dense, overflow, base_word, rem - 1u32)
+        },
+        _ -> {}
+    }
+}
+
+// Positive & fail-closed negative twins for unbounded slice bitsets scaling past
+// `BITSET_MAX_DENSE_WORDS = 64` and `BITSET_MAX_WORDS = 128`.
+public machine test_sparse_bitset_and_builder_slices_beyond_legacy_caps(
+    bufs: @mutable SparseBitSetTestBufs
+)
+    satisfies SparseBitSetTests::run
+    crashes? Trap
+{
+    mutable bhdr: |sb|::BitSetBuilderHeader = |sb|::BitSetBuilderHeader { dense_len: 0u64, overflow_len: 0u64 };
+    mutable dense: [u64; 96];
+    mutable overflow: [|sb|::SparseWord; 160];
+    mutable out_hdr: |sb|::SparseBitSetHeader = |sb|::SparseBitSetHeader { len: 0u64 };
+    mutable out_words: [|sb|::SparseWord; 256];
+
+    // 80 dense words (> BITSET_MAX_DENSE_WORDS = 64) + 140 overflow words (> BITSET_MAX_WORDS = 128) = 220 words total.
+    set_builder_dense_range(@mutable bhdr, @mutable dense[..], @mutable overflow[..], 80u32, 0u32);
+    set_builder_overflow_reverse(@mutable bhdr, @mutable dense[..], @mutable overflow[..], 200u32, 140u32);
+    require_true(bhdr.dense_len == 80u64 && bhdr.overflow_len == 140u64);
+
+    require_true(|sb|::bitset_builder_finish_slice(bhdr, @dense[..], @overflow[..], @mutable out_hdr, @mutable out_words[..]));
+    require_true(out_hdr.len == 220u64);
+
+    // Dense O(1) lookup & rank checks at word 79 (> 64).
+    let id_d79_0: u32 = 79u32 * 64u32;
+    let id_d79_7: u32 = 79u32 * 64u32 + 7u32;
+    require_true(|sb|::sparse_bitset_test_slice(@out_words[..], out_hdr.len, id_d79_0));
+    require_true(|sb|::sparse_bitset_test_slice(@out_words[..], out_hdr.len, id_d79_7));
+    require_true(!|sb|::sparse_bitset_test_slice(@out_words[..], out_hdr.len, id_d79_0 + 1u32));
+    let r79: |sb|::WordAndRank = |sb|::sparse_bitset_word_and_rank_slice(@out_words[..], out_hdr.len, id_d79_7);
+    require_true(r79.present && r79.word_index == 79u64 && r79.rank == 1u64);
+
+    // Sparse binary-search lookup & max_word_count checks at word 200 + 139*2 = 478 (> 128 words in set).
+    let last_word: u32 = 478u32;
+    let id_last: u32 = last_word * 64u32 + 3u32;
+    require_true(|sb|::sparse_bitset_test_slice(@out_words[..], out_hdr.len, id_last));
+    require_true(!|sb|::sparse_bitset_test_slice(@out_words[..], out_hdr.len, last_word * 64u32 + 4u32));
+    let r_last: |sb|::WordAndRank = |sb|::sparse_bitset_word_and_rank_slice(@out_words[..], out_hdr.len, id_last);
+    require_true(r_last.present && r_last.word_index == 219u64 && r_last.rank == 0u64);
+    require_true(|sb|::sparse_bitset_max_word_count_slice(@out_words[..], out_hdr.len) == 479u64);
+
+    // Fail-closed negative twins:
+    // 1. Undersized output slice (219 < 220 words) refuses finish instead of silently dropping words.
+    mutable short_hdr: |sb|::SparseBitSetHeader = |sb|::SparseBitSetHeader { len: 0u64 };
+    require_true(!|sb|::bitset_builder_finish_slice(bhdr, @dense[..], @overflow[..], @mutable short_hdr, @mutable out_words[0u64..219u64]));
+    // 2. Empty word slice refuses `sparse_bitset_set_slice`.
+    mutable empty_hdr: |sb|::SparseBitSetHeader = |sb|::SparseBitSetHeader { len: 0u64 };
+    require_true(!|sb|::sparse_bitset_set_slice(@mutable empty_hdr, @mutable out_words[0u64..0u64], 0u32));
+    // 3. Full overflow slice refuses inserting a new distinct word.
+    require_true(!|sb|::bitset_builder_set_slice(@mutable bhdr, @mutable dense[..], @mutable overflow[0u64..140u64], 999u32 * 64u32));
+    require_true(bufs.set.len <= |sb|::BITSET_MAX_WORDS);
+}
