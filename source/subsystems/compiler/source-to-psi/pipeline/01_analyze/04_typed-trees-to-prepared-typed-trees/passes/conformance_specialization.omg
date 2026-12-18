@@ -79,13 +79,17 @@ public machine preflight_conformance_application(
     }
 }
 
+public data CollectOwnedMembersResult [copy] {
+    ok: bool;
+    count: u64;
+}
+
 machine contains_u32_in_prefix(
     buf: @[u32],
     len: u64,
     needle: u32,
     cursor: u64
 ) -> bool
-    requires buf.length <= 1048576u64
     requires len <= buf.length
     requires cursor <= len
     terminates by len - cursor
@@ -101,31 +105,35 @@ machine contains_u32_in_prefix(
     }
 }
 
-machine collect_unique_owned_members_loop(
+machine collect_unique_owned_members_checked_loop(
     rows: @[ConformanceRowSpec],
     cursor: u64,
     out: @mutable [u32],
     out_len: u64
-) -> u64
-    requires rows.length <= 4096u64
-    requires out.length <= 1048576u64
+) -> CollectOwnedMembersResult
     requires cursor <= rows.length
     requires out_len <= out.length
+    ensures result.count <= out.length
     terminates by rows.length - cursor
 {
     transition cursor == rows.length {
-        true -> out_len,
+        true -> CollectOwnedMembersResult { ok: true, count: out_len },
         false -> {
             let row: ConformanceRowSpec = rows[cursor];
             transition row.owns_realization && !row.already_captured {
-                false -> collect_unique_owned_members_loop(rows, cursor + 1u64, out, out_len),
+                false -> collect_unique_owned_members_checked_loop(rows, cursor + 1u64, out, out_len),
                 true -> {
                     let already_listed: bool = contains_u32_in_prefix(@out[..], out_len, row.realization_machine, 0u64);
-                    transition !already_listed && out_len < out.length {
-                        false -> collect_unique_owned_members_loop(rows, cursor + 1u64, out, out_len),
-                        true -> {
-                            out[out_len] = row.realization_machine;
-                            collect_unique_owned_members_loop(rows, cursor + 1u64, out, out_len + 1u64)
+                    transition already_listed {
+                        true -> collect_unique_owned_members_checked_loop(rows, cursor + 1u64, out, out_len),
+                        false -> {
+                            transition out_len < out.length {
+                                false -> CollectOwnedMembersResult { ok: false, count: out_len },
+                                true -> {
+                                    out[out_len] = row.realization_machine;
+                                    collect_unique_owned_members_checked_loop(rows, cursor + 1u64, out, out_len + 1u64)
+                                }
+                            }
                         }
                     }
                 }
@@ -134,16 +142,26 @@ machine collect_unique_owned_members_loop(
     }
 }
 
+// Fail-closed variant of `collect_missing_owned_members`: reports `ok = false`
+// when a distinct missing owned member exceeds `missing_out.length`.
+public machine collect_missing_owned_members_checked(
+    rows: @[ConformanceRowSpec],
+    missing_out: @mutable [u32]
+) -> CollectOwnedMembersResult
+    ensures result.count <= missing_out.length
+{
+    collect_unique_owned_members_checked_loop(rows, 0u64, missing_out, 0u64)
+}
+
 // Mirrors `specialize_conformance` `copied_members` deduplication and
 // `prepare_conformance_capture_bodies` missing owned-member collection.
 public machine collect_missing_owned_members(
     rows: @[ConformanceRowSpec],
     missing_out: @mutable [u32]
 ) -> u64
-    requires rows.length <= 4096u64
-    requires missing_out.length <= 1048576u64
+    ensures result <= missing_out.length
 {
-    collect_unique_owned_members_loop(rows, 0u64, missing_out, 0u64)
+    collect_unique_owned_members_checked_loop(rows, 0u64, missing_out, 0u64).count
 }
 
 machine scan_capture_groups(
@@ -155,7 +173,6 @@ machine scan_capture_groups(
     found_any: bool,
     found_handle: u32
 ) -> CaptureGroupLookup
-    requires groups.length <= 4096u64
     requires cursor <= groups.length
     terminates by groups.length - cursor
 {
@@ -191,9 +208,7 @@ public machine find_unique_capture_group(
     declaration: u32,
     identity_hash: u64,
     lexical_owner: u32
-) -> CaptureGroupLookup
-    requires groups.length <= 4096u64
-{
+) -> CaptureGroupLookup {
     scan_capture_groups(groups, declaration, identity_hash, lexical_owner, 0u64, false, 0u32)
 }
 

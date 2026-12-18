@@ -346,6 +346,39 @@ public machine pass_preflight_conformance_application(
     |cspec|::preflight_conformance_application(spec)
 }
 
+public machine pass_collect_missing_owned_members(
+    rows: @[|cspec|::ConformanceRowSpec],
+    missing_out: @mutable [u32]
+) -> u64
+    ensures result <= missing_out.length
+{
+    |cspec|::collect_missing_owned_members(rows, missing_out)
+}
+
+public machine pass_collect_missing_owned_members_checked(
+    rows: @[|cspec|::ConformanceRowSpec],
+    missing_out: @mutable [u32]
+) -> |cspec|::CollectOwnedMembersResult
+    ensures result.count <= missing_out.length
+{
+    |cspec|::collect_missing_owned_members_checked(rows, missing_out)
+}
+
+public machine pass_find_unique_capture_group(
+    groups: @[|cspec|::CaptureGroupEntry],
+    declaration: u32,
+    identity_hash: u64,
+    lexical_owner: u32
+) -> |cspec|::CaptureGroupLookup {
+    |cspec|::find_unique_capture_group(groups, declaration, identity_hash, lexical_owner)
+}
+
+public machine pass_route_named_conformance_call(
+    facts: |cspec|::NamedConformanceCallFacts
+) -> u8 {
+    |cspec|::route_named_conformance_call(facts)
+}
+
 public machine pass_contains_sorted_sym(
     syms: @[u32],
     target: u32
@@ -391,11 +424,39 @@ public machine pass_classify_domain_application_apply(
     has_direct_index_telescope: bool,
     param_symbols: @[u32],
     args: @[|dmd|::DomainArgBinding]
-) -> u8
-    requires param_symbols.length <= 4096u64
-    requires args.length <= 4096u64
-{
+) -> u8 {
     |dmd|::classify_domain_application_apply(has_direct_index_telescope, param_symbols, args)
+}
+
+public machine pass_validate_math_binder_arguments(
+    expected_binder_count: u64,
+    specs: @[|dmd|::MathBinderArgSpec]
+) -> u8 {
+    |dmd|::validate_math_binder_arguments(expected_binder_count, specs)
+}
+
+public machine pass_lookup_generated_math_def(
+    cache: @mutable [|dmd|::GeneratedMathDefEntry],
+    cache_len: u64,
+    template_symbol: u32,
+    arg0_symbol: u32,
+    arg1_symbol: u32,
+    arg_count: u8
+) -> |dmd|::GeneratedMathDefLookup
+    requires cache_len <= cache.length
+{
+    |dmd|::lookup_generated_math_def(cache, cache_len, template_symbol, arg0_symbol, arg1_symbol, arg_count)
+}
+
+public machine pass_defer_generated_math_formula(
+    cache: @mutable [|dmd|::GeneratedMathDefEntry],
+    cache_len: u64,
+    instance_symbol: u32,
+    formula_expr: u32
+) -> bool
+    requires cache_len <= cache.length
+{
+    |dmd|::defer_generated_math_formula(cache, cache_len, instance_symbol, formula_expr)
 }
 
 public machine pass_is_finite_family_machine_value(
@@ -468,6 +529,13 @@ public machine pass_select_specialization_instance(
     |qp|::select_specialization_instance(templates, type_refs, arg_pool, template_sym, arg_start, arg_len, defer_formula, table, table_len, next_gen_sym)
 }
 
+public machine pass_find_unique_field_query(
+    machines: @[|rfr|::MachineVocabEntry],
+    target_file_id: u32
+) -> |rfr|::FieldQueryLookup {
+    |rfr|::find_unique_field_query(machines, target_file_id)
+}
+
 public machine pass_plan_record_close_emission(
     operation: u8,
     static_arg_count: u64,
@@ -476,7 +544,16 @@ public machine pass_plan_record_close_emission(
     has_lexical_owner: bool,
     included_field_count: u64
 ) -> |rfr|::RecordClosePlan
-    requires included_field_count <= 1048576u64
+    requires included_field_count <= |rfr|::MAX_INCLUDED_FIELDS
 {
     |rfr|::plan_record_close_emission(operation, static_arg_count, value_arg_count, callback_has_own_args, has_lexical_owner, included_field_count)
+}
+
+public machine pass_plan_statement_replacement(
+    original_stmts: @[u32],
+    site_stmt_id: u32,
+    replacement: @[|rfr|::ReplacementStmtSpec],
+    out: @mutable [|rfr|::SplicedStmtEntry]
+) -> |rfr|::SplicePlanResult {
+    |rfr|::plan_statement_replacement(original_stmts, site_stmt_id, replacement, out)
 }

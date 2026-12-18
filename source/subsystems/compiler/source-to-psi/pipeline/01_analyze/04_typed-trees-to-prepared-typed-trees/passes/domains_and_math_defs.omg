@@ -51,7 +51,6 @@ machine all_own_binders(
     args: @[DomainArgBinding],
     cursor: u64
 ) -> bool
-    requires param_symbols.length <= 4096u64
     requires param_symbols.length == args.length
     requires cursor <= param_symbols.length
     terminates by param_symbols.length - cursor
@@ -74,10 +73,7 @@ public machine classify_domain_application_apply(
     has_direct_index_telescope: bool,
     param_symbols: @[u32],
     args: @[DomainArgBinding]
-) -> u8
-    requires param_symbols.length <= 4096u64
-    requires args.length <= 4096u64
-{
+) -> u8 {
     transition has_direct_index_telescope {
         false -> DOM_APPLY_ERR_NOT_DIRECT_TELESCOPE,
         true -> {
@@ -97,7 +93,6 @@ machine validate_math_binders_loop(
     specs: @[MathBinderArgSpec],
     cursor: u64
 ) -> u8
-    requires specs.length <= 4096u64
     requires cursor <= specs.length
     terminates by specs.length - cursor
 {
@@ -127,9 +122,7 @@ machine validate_math_binders_loop(
 public machine validate_math_binder_arguments(
     expected_binder_count: u64,
     specs: @[MathBinderArgSpec]
-) -> u8
-    requires specs.length <= 4096u64
-{
+) -> u8 {
     transition specs.length == expected_binder_count {
         false -> MATH_BIND_ERR_ARITY,
         true -> validate_math_binders_loop(specs, 0u64)
@@ -145,7 +138,6 @@ machine lookup_generated_math_loop(
     arg_count: u8,
     cursor: u64
 ) -> GeneratedMathDefLookup
-    requires cache.length <= 4096u64
     requires cache_len <= cache.length
     requires cursor <= cache_len
     terminates by cache_len - cursor
@@ -199,7 +191,6 @@ public machine lookup_generated_math_def(
     arg1_symbol: u32,
     arg_count: u8
 ) -> GeneratedMathDefLookup
-    requires cache.length <= 4096u64
     requires cache_len <= cache.length
 {
     lookup_generated_math_loop(cache, cache_len, template_symbol, arg0_symbol, arg1_symbol, arg_count, 0u64)
@@ -212,7 +203,6 @@ machine defer_formula_loop(
     formula_expr: u32,
     cursor: u64
 ) -> bool
-    requires cache.length <= 4096u64
     requires cache_len <= cache.length
     requires cursor <= cache_len
     terminates by cache_len - cursor
@@ -247,7 +237,6 @@ public machine defer_generated_math_formula(
     instance_symbol: u32,
     formula_expr: u32
 ) -> bool
-    requires cache.length <= 4096u64
     requires cache_len <= cache.length
 {
     defer_formula_loop(cache, cache_len, instance_symbol, formula_expr, 0u64)
