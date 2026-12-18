@@ -1466,6 +1466,7 @@ impl<'a> SideTableContext<'a> {
             declaration,
             accessor: None,
             names: crate::MachineNames::default(),
+            result_lifetime_inputs: None,
         })
     }
 
@@ -2031,6 +2032,7 @@ impl<'a> SideTableContext<'a> {
             declaration,
             accessor: None,
             names: crate::MachineNames::default(),
+            result_lifetime_inputs: None,
         });
         self.numeric_boundaries.push((boundary_id, operation));
         boundary_id
