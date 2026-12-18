@@ -478,3 +478,93 @@ public machine test_native_scalar_closure_and_scope_evidence_admission()
     };
     assert_true(|selected_input_and_loop_lengths|::admit_native_scope_and_evidence(bad_ev_machine) == |selected_input_and_loop_lengths|::SCOPE_ERR_EVIDENCE_UNKNOWN_MACHINE);
 }
+
+machine init_80_block_loop_chain(
+    blocks: @mutable [|selected_input_and_loop_lengths|::LoopBlockSummary],
+    idx: u64
+)
+    requires
+    blocks.length == 80u64 && idx <= 80u64
+    terminates by 80u64 - idx
+{
+    transition idx < 80u64 {
+        false -> {},
+        true -> {
+            let block_id: u64 = idx + 1u64;
+            blocks[idx] = match idx == 0u64 {
+                true ->
+                    |selected_input_and_loop_lengths|::LoopBlockSummary {
+                        block_identifier: 1u64,
+                        is_read_only: true,
+                        ends_with_read_only_jump_to_header: true,
+                        predecessor_count: 0u8,
+                        predecessor_first: 0u64,
+                        predecessor_second: 0u64
+                    },
+                false ->
+                    match idx == 1u64 {
+                        true ->
+                            |selected_input_and_loop_lengths|::LoopBlockSummary {
+                                block_identifier: 2u64,
+                                is_read_only: true,
+                                ends_with_read_only_jump_to_header: false,
+                                predecessor_count: 2u8,
+                                predecessor_first: 1u64,
+                                predecessor_second: 80u64
+                            },
+                        false ->
+                            |selected_input_and_loop_lengths|::LoopBlockSummary {
+                                block_identifier: block_id,
+                                is_read_only: true,
+                                ends_with_read_only_jump_to_header: idx == 79u64,
+                                predecessor_count: 1u8,
+                                predecessor_first: block_id - 1u64,
+                                predecessor_second: 0u64
+                            }
+                    }
+            };
+            init_80_block_loop_chain(blocks, idx + 1u64)
+        }
+    }
+}
+
+public machine test_find_loop_preheader_slot_into_exceeding_64_blocks()
+    satisfies AdmitSelectedInputAndLoopLengthsTests::run
+    crashes? Trap
+{
+    mutable blocks80: [|selected_input_and_loop_lengths|::LoopBlockSummary; 80];
+    init_80_block_loop_chain(@mutable blocks80[..], 0u64);
+    mutable pending80: [u64; 80];
+    mutable visited80: [bool; 80];
+
+    // Positive: 80-block loop (exceeding legacy 64-block stack cap) resolves preheader slot 0.
+    assert_true(|selected_input_and_loop_lengths|::find_loop_preheader_slot_into(@blocks80[..], 1u64, 2u64, @mutable pending80[..], @mutable visited80[..]) == 0u64);
+
+    // Also verify second candidate order (preheader listed as predecessor_second) reuses dirty visited cleanly.
+    blocks80[1u64] = |selected_input_and_loop_lengths|::LoopBlockSummary {
+        block_identifier: 2u64,
+        is_read_only: true,
+        ends_with_read_only_jump_to_header: false,
+        predecessor_count: 2u8,
+        predecessor_first: 80u64,
+        predecessor_second: 1u64
+    };
+    assert_true(|selected_input_and_loop_lengths|::find_loop_preheader_slot_into(@blocks80[..], 1u64, 2u64, @mutable pending80[..], @mutable visited80[..]) == 0u64);
+
+    // Negative twins: undersized visited scratch, empty pending scratch, and legacy 64-block facade fail closed.
+    assert_true(|selected_input_and_loop_lengths|::find_loop_preheader_slot_into(
+        @blocks80[..],
+        1u64,
+        2u64,
+        @mutable pending80[..],
+        @mutable visited80[0u64..64u64]
+    ) == |selected_input_and_loop_lengths|::PREHEADER_NONE);
+    assert_true(|selected_input_and_loop_lengths|::find_loop_preheader_slot_into(
+        @blocks80[..],
+        1u64,
+        2u64,
+        @mutable pending80[0u64..0u64],
+        @mutable visited80[..]
+    ) == |selected_input_and_loop_lengths|::PREHEADER_NONE);
+    assert_true(|selected_input_and_loop_lengths|::find_loop_preheader_slot(@blocks80[..], 1u64, 2u64) == |selected_input_and_loop_lengths|::PREHEADER_NONE);
+}
