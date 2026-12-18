@@ -20,6 +20,8 @@ public const FIELD_BORROWED_BYTES: u8 = 2u8;
 
 public const MAX_BLOCKS: u64 = 16u64;
 public const MAX_TYPES: u64 = 32u64;
+public const MAX_UNBOUNDED_BLOCKS: u64 = 1048576u64;
+public const MAX_UNBOUNDED_TYPES: u64 = 1048576u64;
 
 public data OwnedField [copy] {
     kind: u8;
@@ -62,6 +64,50 @@ public data BlockSpec [copy] {
 public data DfsFrame [copy] {
     node: u64;
     cursor: u64;
+}
+
+public data PurelyOwnedResult [copy] {
+    ok: bool;
+    purely_owned: bool;
+}
+
+public data MustExecuteResult [copy] {
+    ok: bool;
+    count: u64;
+}
+
+public data RpoResult [copy] {
+    ok: bool;
+    count: u64;
+}
+
+/// Caller-owned slice variant of `structural_type_is_purely_owned` supporting
+/// unbounded type catalogs without the 32-type bitmask limit. Fails closed
+/// (`ok == false`) if `seen` or `work_stack` is shorter than `types.length`.
+public machine structural_type_is_purely_owned_into(
+    types: @[OwnedType],
+    fields_pool: @[OwnedField],
+    root_type: u64,
+    seen: @mutable [bool],
+    work_stack: @mutable [u64]
+) -> PurelyOwnedResult {
+    let n: u64 = types.length;
+    match n > MAX_UNBOUNDED_TYPES || seen.length < n || work_stack.length < n {
+        true -> PurelyOwnedResult { ok: false, purely_owned: false },
+        false -> {
+            let root_idx: u64 = find_owned_type_index(types, root_type, 0u64);
+            match root_idx < n {
+                false -> PurelyOwnedResult { ok: true, purely_owned: false },
+                true -> {
+                    _ = clear_bools(seen, n, 0u64);
+                    seen[root_idx] = true;
+                    work_stack[0u64] = root_idx;
+                    let valid: bool = check_owned_types_slice(types, fields_pool, seen, work_stack, 1u64, n);
+                    PurelyOwnedResult { ok: true, purely_owned: valid }
+                }
+            }
+        }
+    }
 }
 
 /// 1:1 port of `structural_type_is_purely_owned`: returns true iff `root_type`
@@ -123,6 +169,44 @@ public machine intersect_sorted_stores(
     }
 }
 
+/// Caller-owned slice variant of `compute_must_execute_without_crash` supporting
+/// unbounded CFGs. Fails closed (`ok == false`) if `must`, `color`, or `stack`
+/// is shorter than `blocks.length`.
+public machine compute_must_execute_without_crash_into(
+    blocks: @[BlockSpec],
+    succ_targets: @[u64],
+    entry_idx: u64,
+    may_loop_forever: bool,
+    must: @mutable [bool],
+    color: @mutable [u8],
+    stack: @mutable [DfsFrame]
+) -> MustExecuteResult {
+    let n: u64 = blocks.length;
+    match n > MAX_UNBOUNDED_BLOCKS || must.length < n || color.length < n || stack.length < n {
+        true -> MustExecuteResult { ok: false, count: 0u64 },
+        _ ->
+            match n == 0u64 || entry_idx >= n {
+                true -> MustExecuteResult { ok: true, count: 0u64 },
+                _ -> {
+                    _ = clear_bools(must, n, 0u64);
+                    match !blocks[entry_idx].reachable {
+                        true -> MustExecuteResult { ok: true, count: 0u64 },
+                        _ -> {
+                            must[entry_idx] = true;
+                            match blocks[entry_idx].bypass_exit {
+                                true -> MustExecuteResult { ok: true, count: 1u64 },
+                                _ -> {
+                                    let count: u64 = must_target_loop_slice(blocks, succ_targets, entry_idx, may_loop_forever, must, color, stack, 0u64, 1u64);
+                                    MustExecuteResult { ok: true, count: count }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
 /// 1:1 port of `must_execute_without_crash`: for every reachable block `t`,
 /// sets `must[t] = true` iff no execution from `entry_idx` can hit a bypass exit
 /// (or a cycle when `may_loop_forever == true`) without visiting `t`.
@@ -137,18 +221,56 @@ public machine compute_must_execute_without_crash(
     match n == 0u64 || n > MAX_BLOCKS || entry_idx >= n || must.length < n {
         true -> 0u64,
         _ -> {
-            _ = clear_bools(must, n, 0u64);
-            match !blocks[entry_idx].reachable {
-                true -> 0u64,
+            mutable color: [u8; 16] = zero_value::<[u8; 16]>();
+            mutable stack: [DfsFrame; 16] = zero_value::<[DfsFrame; 16]>();
+            let res: MustExecuteResult = compute_must_execute_without_crash_into(
+                blocks,
+                succ_targets,
+                entry_idx,
+                may_loop_forever,
+                must,
+                @mutable color[..],
+                @mutable stack[..]
+            );
+            match res.ok {
+                true -> res.count,
+                _ -> 0u64
+            }
+        }
+    }
+}
+
+/// Caller-owned slice variant of `compute_rpo_reachable_blocks` supporting
+/// unbounded CFGs. Fails closed (`ok == false`) if `out_rpo`, `visited`, or
+/// `stack` is shorter than `blocks.length`.
+public machine compute_rpo_reachable_blocks_into(
+    blocks: @[BlockSpec],
+    succ_targets: @[u64],
+    entry_idx: u64,
+    out_rpo: @mutable [u64],
+    visited: @mutable [bool],
+    stack: @mutable [DfsFrame]
+) -> RpoResult {
+    let n: u64 = blocks.length;
+    match n > MAX_UNBOUNDED_BLOCKS || out_rpo.length < n || visited.length < n || stack.length < n {
+        true -> RpoResult { ok: false, count: 0u64 },
+        _ ->
+            match n == 0u64 || entry_idx >= n {
+                true -> RpoResult { ok: true, count: 0u64 },
                 _ -> {
-                    must[entry_idx] = true;
-                    match blocks[entry_idx].bypass_exit {
-                        true -> 1u64,
-                        _ -> must_target_loop(blocks, succ_targets, entry_idx, may_loop_forever, must, 0u64, 1u64)
+                    _ = clear_bools(visited, n, 0u64);
+                    visited[entry_idx] = true;
+                    stack[0u64] = DfsFrame { node: entry_idx, cursor: 0u64 };
+                    let po_len: u64 = rpo_dfs_slice(blocks, succ_targets, @mutable visited[..n], stack, n + 1u64, 1u64, out_rpo, 0u64, n - 1u64);
+                    match po_len > 1u64 && po_len <= out_rpo.length {
+                        true -> {
+                            _ = reverse_u64(out_rpo, 0u64, po_len - 1u64);
+                            RpoResult { ok: true, count: po_len }
+                        },
+                        _ -> RpoResult { ok: true, count: po_len }
                     }
                 }
             }
-        }
     }
 }
 
@@ -164,17 +286,132 @@ public machine compute_rpo_reachable_blocks(
     match n == 0u64 || n > MAX_BLOCKS || entry_idx >= n || out_rpo.length < n {
         true -> 0u64,
         _ -> {
-            mutable visited: [bool; 16];
-            mutable stack: [DfsFrame; 16];
-            visited[entry_idx] = true;
-            stack[0u64] = DfsFrame { node: entry_idx, cursor: 0u64 };
-            let po_len: u64 = rpo_dfs(blocks, succ_targets, @mutable visited[..n], @mutable stack[..], 1u64, out_rpo, 0u64, n - 1u64);
-            match po_len > 1u64 && po_len <= out_rpo.length {
-                true -> {
-                    _ = reverse_u64(out_rpo, 0u64, po_len - 1u64);
-                    po_len
+            mutable visited: [bool; 16] = zero_value::<[bool; 16]>();
+            mutable stack: [DfsFrame; 16] = zero_value::<[DfsFrame; 16]>();
+            let res: RpoResult = compute_rpo_reachable_blocks_into(blocks, succ_targets, entry_idx, out_rpo, @mutable visited[..], @mutable stack[..]);
+            match res.ok {
+                true -> res.count,
+                _ -> 0u64
+            }
+        }
+    }
+}
+
+machine find_owned_type_index(
+    types: @[OwnedType],
+    identity: u64,
+    index: u64
+) -> u64
+    requires index <= types.length
+    ensures result <= types.length
+    terminates by types.length - index
+{
+    match {
+        index >= types.length -> types.length,
+        types[index].id == identity -> index,
+        _ -> find_owned_type_index(types, identity, index + 1u64)
+    }
+}
+
+data PushOwnedOut [copy] {
+    valid: bool;
+    sp: u64;
+}
+
+machine push_owned_field_children_slice(
+    types: @[OwnedType],
+    fields: @[OwnedField],
+    seen: @mutable [bool],
+    work_stack: @mutable [u64],
+    index: u64,
+    sp: u64
+) -> PushOwnedOut
+    requires types.length <= seen.length && types.length <= work_stack.length && index <= fields.length && sp <= types.length
+    ensures result.sp <= types.length
+    terminates by fields.length - index
+{
+    match index == fields.length {
+        true -> PushOwnedOut { valid: true, sp: sp },
+        false -> {
+            let field: OwnedField = fields[index];
+            match {
+                field.is_erased || field.kind == FIELD_OWNED_SCALAR -> push_owned_field_children_slice(types, fields, seen, work_stack, index + 1u64, sp),
+                field.kind == FIELD_STRUCTURAL -> {
+                    let child: u64 = find_owned_type_index(types, field.target_type, 0u64);
+                    match child < types.length {
+                        false -> PushOwnedOut { valid: false, sp: sp },
+                        true ->
+                            match seen[child] {
+                                true -> push_owned_field_children_slice(types, fields, seen, work_stack, index + 1u64, sp),
+                                false ->
+                                    match sp < types.length {
+                                        false -> PushOwnedOut { valid: false, sp: sp },
+                                        true -> {
+                                            seen[child] = true;
+                                            work_stack[sp] = child;
+                                            push_owned_field_children_slice(types, fields, seen, work_stack, index + 1u64, sp + 1u64)
+                                        }
+                                    }
+                            }
+                    }
                 },
-                _ -> po_len
+                _ -> PushOwnedOut { valid: false, sp: sp }
+            }
+        }
+    }
+}
+
+machine check_owned_types_slice(
+    types: @[OwnedType],
+    fields: @[OwnedField],
+    seen: @mutable [bool],
+    work_stack: @mutable [u64],
+    sp: u64,
+    remaining: u64
+) -> bool
+    requires types.length <= seen.length && types.length <= work_stack.length && sp <= types.length
+    terminates by remaining
+{
+    match {
+        sp == 0u64 -> true,
+        remaining == 0u64 -> false,
+        _ -> {
+            let top_sp: u64 = sp - 1u64;
+            let slot: u64 = work_stack[top_sp];
+            match slot < types.length {
+                false -> false,
+                true -> {
+                    let decl: OwnedType = types[slot];
+                    let start: u64 = decl.fields_start;
+                    let length: u64 = decl.fields_len;
+                    match {
+                        decl.has_erased_lifetimes -> false,
+                        decl.shape == SHAPE_OWNED_LEAF -> check_owned_types_slice(types, fields, seen, work_stack, top_sp, remaining - 1u64),
+                        decl.shape == SHAPE_FIXED_ARRAY -> {
+                            let elem: u64 = find_owned_type_index(types, decl.element_type, 0u64);
+                            match elem < types.length {
+                                false -> false,
+                                true ->
+                                    match seen[elem] {
+                                        true -> check_owned_types_slice(types, fields, seen, work_stack, top_sp, remaining - 1u64),
+                                        false -> {
+                                            seen[elem] = true;
+                                            work_stack[top_sp] = elem;
+                                            check_owned_types_slice(types, fields, seen, work_stack, top_sp + 1u64, remaining - 1u64)
+                                        }
+                                    }
+                            }
+                        },
+                        decl.shape == SHAPE_RECORD && start <= fields.length && length <= fields.length - start -> {
+                            let pushed: PushOwnedOut = push_owned_field_children_slice(types, @fields[start..start + length], seen, work_stack, 0u64, top_sp);
+                            match pushed.valid {
+                                false -> false,
+                                true -> check_owned_types_slice(types, fields, seen, work_stack, pushed.sp, remaining - 1u64)
+                            }
+                        },
+                        _ -> false
+                    }
+                }
             }
         }
     }
@@ -356,18 +593,39 @@ machine clear_bools(
     }
 }
 
-machine must_target_loop(
+machine clear_u8s(
+    arr: @mutable [u8],
+    len: u64,
+    idx: u64
+) -> u64
+    requires len <= arr.length && idx <= len
+    terminates by len - idx
+{
+    match idx >= len {
+        true -> 0u64,
+        _ -> {
+            arr[idx] = 0u8;
+            clear_u8s(arr, len, idx + 1u64)
+        }
+    }
+}
+
+machine must_target_loop_slice(
     blocks: @[BlockSpec],
     succ_targets: @[u64],
     entry_idx: u64,
     may_loop_forever: bool,
     must: @mutable [bool],
+    color: @mutable [u8],
+    stack: @mutable [DfsFrame],
     target_idx: u64,
     must_count: u64
 ) -> u64
     requires
-    blocks.length <= MAX_BLOCKS && target_idx <=
+    blocks.length <= MAX_UNBOUNDED_BLOCKS && target_idx <=
     blocks.length && must.length >=
+    blocks.length && color.length >=
+    blocks.length && stack.length >=
     blocks.length && entry_idx <
     blocks.length
     terminates by
@@ -377,71 +635,41 @@ machine must_target_loop(
         true -> must_count,
         _ ->
             match !blocks[target_idx].reachable || target_idx == entry_idx {
-                true -> must_target_loop(blocks, succ_targets, entry_idx, may_loop_forever, must, target_idx + 1u64, must_count),
+                true -> must_target_loop_slice(blocks, succ_targets, entry_idx, may_loop_forever, must, color, stack, target_idx + 1u64, must_count),
                 _ -> {
-                    let bypassed: bool = can_bypass_target(blocks, succ_targets, entry_idx, target_idx, may_loop_forever);
+                    let bypassed: bool = can_bypass_target_slice(blocks, succ_targets, entry_idx, target_idx, may_loop_forever, color, stack);
                     let ok: bool = !bypassed;
                     must[target_idx] = ok;
-                    let next_count: u64 = match ok && must_count < MAX_BLOCKS {
+                    let next_count: u64 = match ok && must_count < blocks.length {
                         true -> must_count + 1u64,
                         _ -> must_count
                     };
-                    must_target_loop(blocks, succ_targets, entry_idx, may_loop_forever, must, target_idx + 1u64, next_count)
+                    must_target_loop_slice(blocks, succ_targets, entry_idx, may_loop_forever, must, color, stack, target_idx + 1u64, next_count)
                 }
             }
     }
 }
 
-machine can_bypass_target(
+machine can_bypass_target_slice(
     blocks: @[BlockSpec],
     succ_targets: @[u64],
     entry_idx: u64,
     target_idx: u64,
-    may_loop_forever: bool
+    may_loop_forever: bool,
+    color: @mutable [u8],
+    stack: @mutable [DfsFrame]
 ) -> bool
     requires
-    blocks.length <= MAX_BLOCKS && entry_idx <
+    blocks.length <= MAX_UNBOUNDED_BLOCKS && entry_idx <
+    blocks.length && color.length >=
+    blocks.length && stack.length >=
     blocks.length
 {
-    mutable color: [u8; 16] = [
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
-    ];
-    let empty_f: DfsFrame = DfsFrame { node: 0u64, cursor: 0u64 };
-    mutable stack: [DfsFrame; 16] = [
-        DfsFrame { node: entry_idx, cursor: 0u64 },
-        empty_f,
-        empty_f,
-        empty_f,
-        empty_f,
-        empty_f,
-        empty_f,
-        empty_f,
-        empty_f,
-        empty_f,
-        empty_f,
-        empty_f,
-        empty_f,
-        empty_f,
-        empty_f,
-        empty_f
-    ];
+    let n: u64 = blocks.length;
+    _ = clear_u8s(color, n, 0u64);
     color[entry_idx] = 1u8;
-    bypass_dfs(blocks, succ_targets, target_idx, may_loop_forever, @mutable color[..], @mutable stack[..], 1u64, MAX_BLOCKS)
+    stack[0u64] = DfsFrame { node: entry_idx, cursor: 0u64 };
+    bypass_dfs_slice(blocks, succ_targets, target_idx, may_loop_forever, color, stack, n + 1u64, 1u64, n)
 }
 
 data BypassScanOut [copy] {
@@ -454,7 +682,7 @@ const BYPASS_SCAN_DONE: u8 = 0u8;
 const BYPASS_SCAN_FOUND: u8 = 1u8;
 const BYPASS_SCAN_PUSH: u8 = 2u8;
 
-machine bypass_scan_succs(
+machine bypass_scan_succs_slice(
     blocks: @[BlockSpec],
     succ_targets: @[u64],
     target_idx: u64,
@@ -464,8 +692,8 @@ machine bypass_scan_succs(
     succ_len: u64,
     cursor: u64
 ) -> BypassScanOut
-    requires cursor <= succ_len &&
-    blocks.length <= MAX_BLOCKS && color.length >= MAX_BLOCKS
+    requires cursor <= succ_len && color.length >=
+    blocks.length
     terminates by succ_len - cursor
 {
     match cursor >= succ_len {
@@ -488,7 +716,7 @@ machine bypass_scan_succs(
                             },
                         false ->
                             match next == target_idx {
-                                true -> bypass_scan_succs(blocks, succ_targets, target_idx, may_loop_forever, color, succ_start, succ_len, next_cur),
+                                true -> bypass_scan_succs_slice(blocks, succ_targets, target_idx, may_loop_forever, color, succ_start, succ_len, next_cur),
                                 false ->
                                     match blocks[next].bypass_exit {
                                         true -> BypassScanOut {
@@ -511,7 +739,7 @@ machine bypass_scan_succs(
                                                                 next_cursor: next_cur
                                                             },
                                                         false ->
-                                                            bypass_scan_succs(
+                                                            bypass_scan_succs_slice(
                                                                 blocks,
                                                                 succ_targets,
                                                                 target_idx,
@@ -532,74 +760,93 @@ machine bypass_scan_succs(
     }
 }
 
-machine bypass_dfs(
+machine bypass_dfs_slice(
     blocks: @[BlockSpec],
     succ_targets: @[u64],
     target_idx: u64,
     may_loop_forever: bool,
     color: @mutable [u8],
     stack: @mutable [DfsFrame],
+    stride: u64,
     sp: u64,
     unvisited: u64
 ) -> bool
-    requires sp <= 16u64 && unvisited <= 16u64
-    terminates by 17u64 * unvisited + sp
+    requires
+    blocks.length <= MAX_UNBOUNDED_BLOCKS && color.length >=
+    blocks.length && stack.length >=
+    blocks.length && stride ==
+    blocks.length + 1u64 && sp <=
+    blocks.length && unvisited <=
+    blocks.length
+    terminates by stride * unvisited + sp
 {
     match sp == 0u64 {
         true -> false,
-        false ->
-            match blocks.length > MAX_BLOCKS || color.length < MAX_BLOCKS || stack.length < MAX_BLOCKS {
+        false -> {
+            let cur_measure: u64 = stride * unvisited + sp;
+            let top: DfsFrame = stack[sp - 1u64];
+            match top.node >= blocks.length {
                 true -> true,
                 false -> {
-                    let top: DfsFrame = stack[sp - 1u64];
-                    match top.node >= blocks.length {
-                        true -> true,
+                    let b: BlockSpec = blocks[top.node];
+                    match top.cursor >= b.succ_len {
+                        true -> {
+                            color[top.node] = 2u8;
+                            bypass_dfs_slice(blocks, succ_targets, target_idx, may_loop_forever, color, stack, stride, sp - 1u64, unvisited)
+                        },
                         false -> {
-                            let b: BlockSpec = blocks[top.node];
-                            match top.cursor >= b.succ_len {
-                                true -> {
-                                    color[top.node] = 2u8;
-                                    bypass_dfs(blocks, succ_targets, target_idx, may_loop_forever, color, stack, sp - 1u64, unvisited)
-                                },
-                                false -> {
-                                    let scan: BypassScanOut = bypass_scan_succs(
-                                        blocks,
-                                        succ_targets,
-                                        target_idx,
-                                        may_loop_forever,
-                                        color,
-                                        b.succ_start,
-                                        b.succ_len,
-                                        top.cursor
-                                    );
-                                    match scan.kind == BYPASS_SCAN_FOUND {
-                                        true -> true,
-                                        false ->
-                                            match scan.kind == BYPASS_SCAN_PUSH {
-                                                true ->
-                                                    match sp < MAX_BLOCKS && unvisited > 0u64 && scan.next_node < blocks.length {
+                            let scan: BypassScanOut = bypass_scan_succs_slice(
+                                blocks,
+                                succ_targets,
+                                target_idx,
+                                may_loop_forever,
+                                color,
+                                b.succ_start,
+                                b.succ_len,
+                                top.cursor
+                            );
+                            match scan.kind == BYPASS_SCAN_FOUND {
+                                true -> true,
+                                false ->
+                                    match scan.kind == BYPASS_SCAN_PUSH {
+                                        true ->
+                                            match sp < blocks.length && unvisited > 0u64 && scan.next_node < blocks.length {
+                                                true -> {
+                                                    let next_u: u64 = unvisited - 1u64;
+                                                    let next_sp: u64 = sp + 1u64;
+                                                    match stride * next_u + next_sp < cur_measure {
+                                                        false -> true,
                                                         true -> {
-                                                            let next_u: u64 = unvisited - 1u64;
-                                                            let next_sp: u64 = sp + 1u64;
                                                             stack[sp - 1u64] = DfsFrame { node: top.node, cursor: scan.next_cursor };
                                                             color[scan.next_node] = 1u8;
                                                             stack[sp] = DfsFrame { node: scan.next_node, cursor: 0u64 };
-                                                            bypass_dfs(blocks, succ_targets, target_idx, may_loop_forever, color, stack, next_sp, next_u)
-                                                        },
-                                                        false -> true
-                                                    },
-                                                false -> {
-                                                    color[top.node] = 2u8;
-                                                    bypass_dfs(blocks, succ_targets, target_idx, may_loop_forever, color, stack, sp - 1u64, unvisited)
-                                                }
-                                            }
+                                                            bypass_dfs_slice(
+                                                                blocks,
+                                                                succ_targets,
+                                                                target_idx,
+                                                                may_loop_forever,
+                                                                color,
+                                                                stack,
+                                                                stride,
+                                                                next_sp,
+                                                                next_u
+                                                            )
+                                                        }
+                                                    }
+                                                },
+                                                false -> true
+                                            },
+                                        false -> {
+                                            color[top.node] = 2u8;
+                                            bypass_dfs_slice(blocks, succ_targets, target_idx, may_loop_forever, color, stack, stride, sp - 1u64, unvisited)
+                                        }
                                     }
-                                }
                             }
                         }
                     }
                 }
             }
+        }
     }
 }
 
@@ -626,25 +873,30 @@ machine next_rpo_child(
 }
 
 // Mark each block on descent. Only the current path occupies stack slots.
-machine rpo_dfs(
+machine rpo_dfs_slice(
     blocks: @[BlockSpec],
     succ_targets: @[u64],
     visited: @mutable [bool],
     stack: @mutable [DfsFrame],
+    stride: u64,
     depth: u64,
     postorder: @mutable [u64],
     count: u64,
     unvisited: u64
 ) -> u64
-    requires depth <= MAX_BLOCKS && unvisited <= MAX_BLOCKS
-    requires stack.length >= MAX_BLOCKS
-    requires visited.length ==
+    requires
+    blocks.length <= MAX_UNBOUNDED_BLOCKS && stride ==
+    blocks.length + 1u64 && depth <=
+    blocks.length && unvisited <=
+    blocks.length && stack.length >=
+    blocks.length && visited.length ==
     blocks.length
-    terminates by 17u64 * unvisited + depth
+    terminates by stride * unvisited + depth
 {
     match depth == 0u64 || count >= postorder.length {
         true -> count,
         false -> {
+            let cur_measure: u64 = stride * unvisited + depth;
             let parent: DfsFrame = stack[depth - 1u64];
             match parent.node < blocks.length {
                 false -> 0u64,
@@ -659,13 +911,20 @@ machine rpo_dfs(
                     transition {
                         child.cursor == 0u64 -> {
                             postorder[count] = parent.node;
-                            rpo_dfs(blocks, succ_targets, visited, stack, depth - 1u64, postorder, count + 1u64, unvisited)
+                            rpo_dfs_slice(blocks, succ_targets, visited, stack, stride, depth - 1u64, postorder, count + 1u64, unvisited)
                         },
-                        depth < MAX_BLOCKS && unvisited > 0u64 && child.node < visited.length -> {
-                            stack[depth - 1u64] = DfsFrame { node: parent.node, cursor: child.cursor };
-                            stack[depth] = DfsFrame { node: child.node, cursor: 0u64 };
-                            visited[child.node] = true;
-                            rpo_dfs(blocks, succ_targets, visited, stack, depth + 1u64, postorder, count, unvisited - 1u64)
+                        depth < blocks.length && unvisited > 0u64 && child.node < visited.length -> {
+                            let next_u: u64 = unvisited - 1u64;
+                            let next_d: u64 = depth + 1u64;
+                            match stride * next_u + next_d < cur_measure {
+                                false -> 0u64,
+                                true -> {
+                                    stack[depth - 1u64] = DfsFrame { node: parent.node, cursor: child.cursor };
+                                    stack[depth] = DfsFrame { node: child.node, cursor: 0u64 };
+                                    visited[child.node] = true;
+                                    rpo_dfs_slice(blocks, succ_targets, visited, stack, stride, next_d, postorder, count, next_u)
+                                }
+                            }
                         },
                         _ -> 0u64
                     }
