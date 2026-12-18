@@ -1,4 +1,6 @@
-//! Timings belong on stderr only. No assertions about clock precision or speed.
+// We verify that `omega source analyze --timings` writes stage and rule counters to
+// stderr only, leaves report and wire output unchanged, and skips unneeded stages on
+// refusals or filtered runs.
 use super::{RECORD, TemporaryDirectory, fs, invoke, success};
 
 fn measured(options: &[&str]) -> (Vec<u8>, String) {

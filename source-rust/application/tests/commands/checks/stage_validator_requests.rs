@@ -1,6 +1,4 @@
-//! `--validator` and `--every-validator` run stage-output checks
-//! inside one compilation and report a row for each; default compilation runs
-//! none (wiki/spec/build/command_line.md#independent-stage-validators).
+// Verifies `--validator` and `--every-validator` stage-output checks, deterministic call-inlining output, and multi-target validator reporting while ensuring default compilation runs no validators (`wiki/spec/build/command_line.md#independent-stage-validators`).
 
 #[path = "../../support/mod.rs"]
 mod support;

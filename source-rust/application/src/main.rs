@@ -1,37 +1,32 @@
-/*
+// Entry point for the `omega` binary.
+//
+// Before we touch `std::env::args_os()`, we check whether this process was
+// relaunched as an internal worker: `build_program_launch::run_worker_if_requested`
+// handles sandboxed Build program launches, and
+// `terminal_runtime::run_native_provider_worker_if_requested` handles foreign
+// library calls during interpretation. Both check an internal environment
+// protocol, run the delegated work, and exit the process directly without
+// returning here.
+//
+// For normal CLI invocations, we parse arguments and run lightweight commands
+// (`help`, `version`, single-file `parse`/`format`, artifact-only `psi inspect`,
+// source audit, and `packages discard-review`) directly on the main thread.
+// Every other command runs on a shared `worker_budget::ExecutionBudget` via
+// `run_on_execution_budget`, and we flush pending core-store writes before
+// returning. Usage and worker-startup failures set the process exit code.
+// The source subsystem handles authored-file operations; the remaining command
+// adapters live in `commands::{analyze, compile, inspect, packages, rewrite, run}`.
 
-Entry point for the `omega` binary.
-
-Help, version, single-file `parse`, artifact-only `psi inspect`, source audit,
-and `packages discard-review` run directly on the main thread after argument
-parsing. Other commands run on a compiler worker. Usage and thread-start
-failures set the process exit code.
-The source subsystem handles authored-file operations. The other command
-adapters live in `commands::{compile, run, inspect, packages}`.
-
-Before we touch `std::env::args_os()`, we check whether this process was
-spawned as a native-provider helper (`run_native_provider_worker_if_requested`).
-When an Omega program loads a foreign library at runtime, `terminal_runtime`
-relaunches this same `omega` executable as a child process with an internal
-environment protocol. If that protocol is present, the helper runs the foreign
-call and exits the process directly; it never returns here.
-
-*/
-
-/*
-
-Why compiling commands run on the invocation's execution budget
-(`run_on_execution_budget`):
-
-Parsing, lowered-form checking, and native completion all want parallel
-workers. We create one `worker_budget::ExecutionBudget` here: a fixed set of
-ordinary-stack workers shared by every parallel stage of this invocation. The
-command runs on one of those workers, so nested checks inside package
-readiness and compilation run inline, and source parsing, checking, and native
-completion fan out onto the same workers instead of starting pools of their
-own.
-
-*/
+// Why compiling commands share one `ExecutionBudget` (`run_on_execution_budget`):
+//
+// Parsing, lowered-form checking, and native completion all want parallel
+// workers. We create one `worker_budget::ExecutionBudget` here—a fixed set of
+// ordinary-stack workers shared by every parallel stage of this invocation.
+// Running the command inside that budget lets nested checks in package readiness
+// and compilation execute inline while source parsing, checking, and native
+// completion fan out onto the same workers instead of spawning nested pools.
+// For `Compile` with more than one worker, we also warm the integer-proof prefix
+// asynchronously on a sibling worker so it overlaps with project opening.
 
 #[path = "arguments/arguments.rs"]
 mod arguments;

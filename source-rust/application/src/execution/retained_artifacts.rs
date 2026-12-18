@@ -1,4 +1,4 @@
-//! Save the interpreted artifact for `omega run --keep`.
+// Writes the `--keep` artifact bundle (`psi.identity`, optional `psi.receiver`, `psi.vm`, and `program.oterm`) for offline inspection.
 
 use super::RunError;
 use super::compilation::RunProduct;
@@ -15,8 +15,10 @@ pub(super) fn retain(product: &RunProduct, directory: &Path) -> Result<(), RunEr
     // interpreter already validated each translation before using it.
     let control = terminal_runtime::retained_vm_control(program.artifact)
         .map_err(|error| RunError::ReferenceOutput(std::io::Error::other(error.to_string())))?;
-    // Keep the two identities that bind runtime provisions to the publication.
-    // A consumer must derive both again from the retained bytes.
+    // Keep the two identities that bind runtime provisions to the publication
+    // in a fixed 66-byte layout (2-byte LE vocabulary marker + 32-byte semantic
+    // fingerprint + 32-byte manifest identity); consumers must still re-derive
+    // both from `program.oterm`.
     let semantic = program.artifact.view().identity();
     let mut identity = [0u8; 66];
     identity[..2].copy_from_slice(&semantic.vocabulary_marker.get().to_le_bytes());

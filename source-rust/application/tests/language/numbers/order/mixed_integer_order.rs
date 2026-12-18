@@ -1,5 +1,5 @@
-//! A callee can require a strict order across two different carriers. The
-//! caller establishes it by chaining the order facts on its three parameters.
+// Tests cross-carrier strict and non-strict integer order chains, equalities,
+// offset margins, and contradictory premises across mixed widths.
 
 use super::program;
 

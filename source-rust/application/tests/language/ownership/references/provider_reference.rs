@@ -1,5 +1,6 @@
-//! A canonical safe boundary contract retains a real provider-owned cell.
-//! Exercise ordinary produced provisions, rather than a symbol-specific model.
+// Standalone Linux integration test verifying provider-returned references and
+// function-table provenance against real `cc`-compiled ELF versioned shared
+// libraries, including saved-Psi replay and negative provenance twins.
 
 #![cfg(target_os = "linux")]
 
@@ -18,9 +19,9 @@ fn compile(command: &mut Command) {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Fixture {
-    Scalar,
-    Forwarded,
-    Pair,
+    Scalar,    // Provider returns `@i32` read directly inside Omega.
+    Forwarded, // Provider returns `@i32` forwarded back to a second foreign symbol.
+    Pair,      // Provider returns `@Pair` with two `i32` fields read in Omega.
 }
 
 fn compile_provider(
@@ -174,6 +175,8 @@ fn publish_psi(directory: &TemporaryDirectory, root: &std::path::Path) -> Vec<u8
     std::fs::read(saved).unwrap()
 }
 
+// Strip ambient host package lock env vars so each test's offline review and
+// saved-Psi replay only observe the lock file it explicitly passes.
 fn omega_command(directory: &TemporaryDirectory, root: &std::path::Path) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_omega"));
     command

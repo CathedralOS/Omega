@@ -1,4 +1,5 @@
-//! Generic helpers forward values and loans without gaining discard permission.
+// We verify that generic parameters forward owned values and shared borrows without gaining
+// permission to discard linear arguments or mutate through read-only formals.
 
 use super::{program, support};
 

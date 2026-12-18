@@ -1,4 +1,5 @@
-//! Exercise the complete checked declaration through package update.
+// We exercise checked declaration facts—integer policies, regions, field owners,
+// cleanup bodies, domains, traits, and boundary providers—through offline package update.
 use super::project;
 
 #[test]

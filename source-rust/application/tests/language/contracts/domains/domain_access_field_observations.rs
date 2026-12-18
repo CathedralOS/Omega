@@ -1,5 +1,5 @@
-//! The field selected by an Inaccessible observation has no permitted
-//! operations. Its sibling still uses the ordinary mutable loan.
+// Verifies `AccessPolicy` field observations (`Inaccessible`, `External`, `Stable`),
+// placed access views, reordered `LayoutStorage`, and resident access lifecycles.
 
 use super::program;
 

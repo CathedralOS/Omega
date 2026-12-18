@@ -1,5 +1,6 @@
-//! End-to-end compilation and native loading of `BuildProduct::SharedLibrary`
-//! with `Build::export_native` across PE (`.dll`), ELF (`.so`), and Mach-O (`.dylib`).
+// We verify end-to-end compilation, export-table layout, saved-Psi roundtrips,
+// and live host-loader execution of `BuildProduct::SharedLibrary` across PE
+// (`.dll`), ELF (`.so`), and Mach-O (`.dylib`).
 
 use std::path::Path;
 use std::sync::OnceLock;
@@ -123,7 +124,8 @@ fn assert_qualified_pe_export(build_source: &str) {
             })
             .expect("export RVA backed by a file section")
     };
-    // Follow the name, ordinal and address tables to a defined function.
+    // Walk the PE32+ section table to translate RVAs, then follow the export
+    // directory's name, ordinal, and address tables to confirm a live function.
     let exports = file_offset(dword(optional + 112));
     assert_eq!(dword(exports + 24), 1);
     let names = file_offset(dword(exports + 32));
@@ -680,6 +682,7 @@ machine build(builder: @mutable BuildPlan) {
     {
         use std::ffi::{CStr, CString, c_char, c_int, c_void};
 
+        // @Volatile: must match `PluginInfo` (`CLayout`) in `main_source` above.
         #[repr(C)]
         struct PluginInfoRepr {
             version_major: u32,
@@ -687,6 +690,7 @@ machine build(builder: @mutable BuildPlan) {
             magic: u64,
         }
 
+        // @Volatile: must match `ClapEntryLayout` (`FixedLayout`) in `main_source` above.
         #[repr(C)]
         struct ClapEntryRepr {
             major: u32,
@@ -764,6 +768,7 @@ machine build(builder: @mutable BuildPlan) {
     {
         use std::ffi::{CString, c_void};
 
+        // @Volatile: must match `PluginInfo` (`CLayout`) in `main_source` above.
         #[repr(C)]
         struct PluginInfoRepr {
             version_major: u32,
@@ -771,6 +776,7 @@ machine build(builder: @mutable BuildPlan) {
             magic: u64,
         }
 
+        // @Volatile: must match `ClapEntryLayout` (`FixedLayout`) in `main_source` above.
         #[repr(C)]
         struct ClapEntryRepr {
             major: u32,

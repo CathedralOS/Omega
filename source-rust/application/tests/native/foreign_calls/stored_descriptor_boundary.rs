@@ -1,3 +1,6 @@
+// We verify that a checked boundary preserves its `Stored` lifetime dependency
+// in the saved `.oterm` artifact and executes silently in both native and Psi.
+
 #[path = "../../support/project.rs"]
 mod project;
 #[path = "../../support/mod.rs"]
@@ -20,6 +23,8 @@ fn a_checked_boundary_returns_its_stored_descriptor() {
         compiled.stdout.is_empty() && compiled.stderr.is_empty(),
         "{compiled:?}"
     );
+    // We pass `--keep` so we can reopen `program.oterm` from the preserved build
+    // directory and assert the serialized `BoundaryReferenceOutput` directly.
     let interpreted = project::omega(&project, &["run", "--keep", "build.omg"]);
     let report = String::from_utf8_lossy(&interpreted.stderr);
     assert!(interpreted.status.success(), "{report}");

@@ -1,4 +1,6 @@
-//! A named array supports the same bounded index as a local array.
+// Verifies bounded indexing, read-only borrowing, non-escaping borrows, and
+// wide-table evaluation on named array constants.
+
 use super::program;
 
 const SOURCE: &str = include_str!("../../fixtures/constants/run/constant_array_index/main.omg");
@@ -54,9 +56,8 @@ fn the_index_must_be_strictly_below_the_length() {
     );
 }
 
-/// A lookup table wider than an application key: 3,072 elements of `u32`
-/// encode past the 64 KiB and 4,096-node bounds on a key, but a constant's
-/// own value has its own, larger bounds.
+// 3,072 `u32` elements exceed the 64 KiB and 4,096-node limits on an application
+// key, exercising the larger bounds reserved for a constant's own value.
 fn wide_table(guard: &str) -> String {
     let elements = (0..3_072u32)
         .map(|index| format!("{}u32", 4_000_000_000u32 - index))

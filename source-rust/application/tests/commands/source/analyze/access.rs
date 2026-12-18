@@ -1,3 +1,5 @@
+// We verify sparse field-access findings, brief-output truncation, and
+// storage-fraction and element-size thresholds under `omega source analyze --sparse-access`.
 use super::analyze;
 
 const SPARSE: &str = "valid/sparse/build.omg";

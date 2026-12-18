@@ -1,4 +1,4 @@
-//! Product publication distinguishes a carried result from selecting its field.
+// Integration test verifying that a consumer can pass a transitive dependency's type through its direct dependency without gaining direct field-access authority.
 use super::project;
 
 use std::process::Command;

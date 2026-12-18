@@ -1,4 +1,4 @@
-//! A Build can configure its first group after its dependency is ready and a second group exists.
+// Tests per-group test settings, deferred checking of disabled groups, trait-argument filtering, and required-native refusals under `omega run --tests`.
 use super::project;
 
 const BUILD: &str = r#"use main.omg as app;

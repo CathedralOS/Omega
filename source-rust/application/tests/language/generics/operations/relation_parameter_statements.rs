@@ -1,18 +1,6 @@
-//! A trait requirement may apply its relation parameter inside a larger
-//! statement, as `relation.omg`'s `MereRelation` does with `ensures
-//! IsMere(R(a, b))`. An implementation over a record with storage is now read
-//! with `R` standing for the proposition it selects. Before, typing refused
-//! the requirement ("holding a call of a target that is not called this
-//! way"): a call of a relation parameter was not a declared call target
-//! unless it was the whole clause, and the copy of the requirement made for
-//! the implementation left `R` unbound inside `IsMere(...)`.
-//!
-//! `wiki/spec/proofs/quotients.md`, "Quotient formation": `MereRelation`
-//! declares `ensures IsMere(R(a, b))` over its relation parameter.
-//!
-//! The run program's requirement keeps a mere-proposition premise it is
-//! given. The twin drops that premise from the requirement, so the
-//! implementation asks for more than the requirement supplies and is refused.
+// We verify that trait requirements can apply relation parameters inside larger proof statements
+// such as `IsMere(R(a, b))` (`wiki/spec/proofs/quotients.md`) and that implementations cannot
+// assume premises their requirement omits.
 
 use super::program;
 

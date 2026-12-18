@@ -1,3 +1,6 @@
+// Test-support helpers for invoking `omega` in a staged directory and asserting
+// silent Unit return across both `omega run --outputs` and native `omega build`.
+
 #[path = "project.rs"]
 pub(crate) mod project;
 

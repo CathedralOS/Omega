@@ -1,6 +1,6 @@
-//! Generic callable families (`Visitor = machine<T>(item: T) -> T`) instantiated
-//! across distinct types in one body and kept distinct from enclosing binders
-//! (`Visitor<T>` or `combine<T, const V: Visitor>`).
+// We verify that polymorphic callable families (`machine<T>`) instantiate across distinct types in
+// one body, keep inner binders separate from enclosing type parameters, and reject mismatched
+// static signatures or effects.
 
 use super::program;
 

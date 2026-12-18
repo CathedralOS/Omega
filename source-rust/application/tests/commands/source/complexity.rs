@@ -1,4 +1,6 @@
-//! Compare entry reports with the interpreter's own schedule-1 charge profiles.
+// We test `omega source complexity` reports, interpreter schedule-1 work-meter
+// agreement, `--compare` review gating, v2 external measurement verification, and
+// `--stats` native memory readback.
 use platform_custody::temporary_directory::TemporaryDirectory;
 use std::{
     fs,

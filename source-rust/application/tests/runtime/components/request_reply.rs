@@ -1,5 +1,6 @@
-//! A request and its reply can use distinct atomic words or share one mailbox.
-//! In the shared mailbox, publishing the reply destroys the pending request.
+// We verify request-reply handoff ordering across distinct atomic words and a
+// shared mailbox where publishing the reply overwrites the pending request.
+
 use super::project;
 use std::{fs, path::Path};
 

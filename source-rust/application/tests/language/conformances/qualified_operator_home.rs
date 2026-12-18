@@ -1,4 +1,5 @@
-//! A caller imports the domain, while each operator runs in its declaring module.
+// Verifies that domain-qualified operators keep their declaring module's visibility,
+// access-plan restrictions, and result predicates when invoked across packages.
 
 #[path = "../../support/project.rs"]
 mod project;

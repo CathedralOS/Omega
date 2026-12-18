@@ -1,4 +1,20 @@
-//! Present interpreted execution and write requested observations.
+// Console adapter for `omega run`.
+//
+// We pin runtime `--run-program` bindings before any Build or guest starts,
+// open saved `.psi` inputs if requested, and branch between batch case runs
+// (`--inputs`/`--input` + `--outputs`) and single execution. For a single run,
+// we prepare/compile inside the worker budget (warming the integer-proof
+// prefix when multiple workers are available) and then interpret on the
+// process main thread so platform GUI hosts such as macOS AppKit run on the
+// OS main thread.
+//
+// Exit code mapping keeps CLI/runtime failures disjoint from guest exit codes:
+// - `0`: guest returned `Unit` (or `--outputs` recorded a completed execution).
+// - guest `return_code`: `ExternalCompletion`.
+// - `203`: guest crashed in Psi.
+// - `202`: compiler refusal was `Incomplete` (resource bound reached).
+// - `200`: compilation failure, unavailable/failed runtime, budget exhaustion,
+//   awaiting/pending host effect, or I/O failure.
 use omega::observation;
 
 use crate::arguments::RunArguments;

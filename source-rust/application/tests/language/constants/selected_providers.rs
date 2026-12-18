@@ -1,4 +1,6 @@
-//! A constant has one checked provider identity across its realized targets.
+// Verifies that constants and computed array extents fold through a single checked
+// provider identity common to all realized targets and stay crash-free.
+
 use super::program::project;
 use platform_custody::temporary_directory::TemporaryDirectory;
 use std::process::Command;

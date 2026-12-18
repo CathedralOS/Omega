@@ -1,4 +1,5 @@
-//! Copying a generic helper preserves its authored invocation ceiling.
+// Verifies that copying a generic helper preserves its authored `invokes` ceiling
+// and refuses entries outside that ceiling.
 
 use super::{program, support};
 

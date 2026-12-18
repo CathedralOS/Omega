@@ -1,10 +1,26 @@
-//! Group command-line failures by cause, with detail selected for this invocation.
+// Command-line diagnostic formatter that groups failures by normalized cause.
+//
+// When a compilation produces multiple diagnostics, we normalize each message
+// into a cause key (`write_cause_of` strips `" while reading ..."` chains,
+// `"; ..."` advice suffixes, backtick-quoted identifiers, and digit runs) and
+// group diagnostics sharing `(stage, build_context, cause)`. Groups are sorted
+// by descending count so the largest root cause prints first. Under default
+// output each group prints only its first diagnostic plus an `"and N more with
+// this cause"` trailer; under `--verbose` every member prints in full using a
+// single flat `next_member` intrusive link table (avoiding per-group `Vec`
+// allocations).
+//
+// Up to `CAUSE_INLINE_LIMIT` (8) distinct causes are scanned linearly with
+// zero hash-table allocation; past that threshold we promote to a power-of-two
+// open-addressed `u32` slot table (`EMPTY_CAUSE_SLOT` sentinel) with FNV-1a
+// hashing. Single diagnostics and `RunningRegisteredTests` batches bypass
+// grouping so each test verdict stays distinct and ordered.
 use diagnostics::{Diagnostic, write_full_diagnostic, write_one_diagnostic};
 use std::fmt;
 
 #[derive(Clone, Copy)]
 pub(crate) struct DiagnosticOutput {
-    pub verbose: bool,
+    pub verbose: bool, // True prints full diagnostics and every grouped member; false shortens and summarizes repeats.
 }
 
 impl DiagnosticOutput {
@@ -46,11 +62,11 @@ const END_OF_CHAIN: u32 = u32::MAX;
 struct CauseGroup {
     stage: Option<diagnostics::DiagnosticStage>,
     build_context: Option<diagnostics::BuildDiagnosticContext>,
-    cause_hash: u64,
-    cause: String,
-    first_position: usize,
-    last_position: usize,
-    count: usize,
+    cause_hash: u64, // FNV-1a hash of `(stage, build_context, cause)` for fast pre-check and slot probing.
+    cause: String,   // Normalized message key from `write_cause_of`.
+    first_position: usize, // Index in the input `diagnostics` slice; also head of the `next_member` chain.
+    last_position: usize,  // Tail of the `next_member` chain when `--verbose` is set.
+    count: usize,          // Total diagnostics sharing this cause; primary descending sort key.
 }
 
 fn fnv1a_cause_hash(

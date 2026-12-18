@@ -1,4 +1,6 @@
-//! Erasing a domain from a value's type leaves the established fact on that value.
+// Verifies that erasing a domain from a value's type retains its established
+// membership fact on that value while refusing restoration onto a different value.
+
 use super::program;
 
 fn inspect_cast(source: &str) -> (bool, String) {

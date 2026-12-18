@@ -1,6 +1,6 @@
-//! End-to-end tests for generic `Vec<T>` over live typed runs and adjacent
-//! vacant storage, reconciled across `core/vec.omg`, `system/vec.omg`, and
-//! `allocation/vec/vec.omg`.
+// We verify canonical `Vec<T>` across `core/vec.omg`, `system/vec.omg`, and
+// `allocation/vec/vec.omg` for linear elements, zero-sized types, contained
+// loans, rejection recovery, and the scalar oracle.
 #[path = "../support/project.rs"]
 mod project;
 #[path = "../support/mod.rs"]

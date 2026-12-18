@@ -1,5 +1,6 @@
-//! A provider returns a reference-carrying value with a destructor. Its
-//! shared permission survives transport to the exact cleanup action.
+// Standalone integration test verifying that a provider-returned reference-carrying
+// value with a destructor preserves its shared permission and input loan through
+// automatic cleanup.
 
 #[path = "../../../support/project.rs"]
 mod project;

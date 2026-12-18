@@ -1,23 +1,4 @@
-/*
-
-End-to-end CLI check that the native bindings a Build makes are held to the
-Product (`omega --check`).
-
-`Build::bind_native::<Requirement>(builder, target, locator)` says where one boundary
-requirement is found on one target (`wiki/spec/build/foreign_bindings.md`).
-The requirement is a declaration of the Product, which the Build cannot
-check while it runs, so the binding is admitted when the Product is typed:
-it must name one visible boundary requirement, and two bindings of one
-requirement for one target must name the same place.
-
-The control binds two requirements and must compile. Changing just one
-binding either selects a different target successfully or produces the
-expected diagnostic at its source location.
-
-The system package binds the native requirements used by a console program.
-The dependency coverage checks that program on Linux and emits it for Windows.
-
-*/
+// End-to-end CLI checks that `Build::bind_native` bindings are admitted against Product boundary requirements, scoped per target, and emitted into Windows and UEFI outputs.
 
 use super::{project, support};
 
@@ -61,6 +42,10 @@ machine build(builder: @mutable BuildPlan) {{
     omega_check(scratch.path(), "linux_x86_64")
 }
 
+// `Build::bind_native` records a target locator during Build execution before
+// the Product is typed (`wiki/spec/build/foreign_bindings.md`), so Product
+// typing must admit each locator and reject conflicting bindings for the same
+// requirement and target.
 #[test]
 fn a_binding_of_each_requirement_is_admitted() {
     check(

@@ -1,5 +1,7 @@
-//! A provider clamps one selected entry input against another. Portable
-//! execution must settle the wait for every loosely constrained pair.
+// We verify that when an independent provider clamps one entry input against
+// another, progress checking settles the caller's wait using the order between
+// its own resident and pivot.
+
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
 
 use super::{components, project};

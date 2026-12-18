@@ -1,15 +1,6 @@
-//! Exercise Linux kernel-import result chains through the host adapters and
-//! canonical `ProcessExit`.
-//!
-//! 1. A Linux syscall (`write`) returns a byte count that propagates into a
-//!    `libc.so.6` `abs` import, a second Linux syscall (`write`), and
-//!    `ProcessExit::exit_process(70)` on both `linux_x86_64` and `linux_arm64`.
-//! 2. Its negative twin binds an unavailable Linux syscall adapter and is
-//!    refused before any guest operation or output is issued (exit 200).
-//! 3. The Linux process-identity chain (`getpid` -> `libc.so.6` `abs` ->
-//!    `getpgid` -> `ProcessExit::exit_process(70)`) runs natively and in Psi on
-//!    a matching Linux host and is refused before guest effects on any other
-//!    host.
+// Integration tests verifying Linux syscall and `libc.so.6` import result
+// chains into `ProcessExit`, plus pre-entry refusal (exit 200) for unavailable
+// or cross-host kernel adapters.
 
 #[path = "../../support/project.rs"]
 mod project;

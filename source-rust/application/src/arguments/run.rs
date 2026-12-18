@@ -1,22 +1,22 @@
-//! Parse inputs, runtime configuration and observation output for an application run.
+// Support submodule for `arguments`: parses `omega run` inputs, runtime directory/program grants, and observation output options.
 
 pub(crate) struct RunArguments {
-    pub(crate) build_directories: platform_custody::directory_mappings::DirectoryMappings,
-    pub(crate) run_directories: platform_custody::directory_mappings::DirectoryMappings,
-    pub(crate) run_programs: super::build_grants::RunProgramLaunchConfig,
+    pub(crate) build_directories: platform_custody::directory_mappings::DirectoryMappings, // Mapped only into root Build evaluation; refused for saved `.psi`.
+    pub(crate) run_directories: platform_custody::directory_mappings::DirectoryMappings, // Mapped into runtime Product execution; empty falls back to cwd at `/`.
+    pub(crate) run_programs: super::build_grants::RunProgramLaunchConfig, // Runtime-only `ProgramLaunch` bindings, never exposed to `build.omg`.
     pub(crate) profile_name: Option<String>,
-    pub(crate) build_arguments: Vec<String>,
-    pub(crate) guest_arguments: Vec<String>,
+    pub(crate) build_arguments: Vec<String>, // Forwarded to root Build between `--build-args` and `--`.
+    pub(crate) guest_arguments: Vec<String>, // Forwarded verbatim to the guest program after `--`.
     pub(crate) build_inputs: Option<package_compilation::BuildSourceCaptureRequest>,
     pub(crate) psi_work_budget: Option<std::num::NonZeroU64>,
-    pub(crate) keep: bool,
-    pub(crate) test_selection: Option<compiler::TestSelection>,
+    pub(crate) keep: bool, // Retain the temporary build directory and run artifacts on disk.
+    pub(crate) test_selection: Option<compiler::TestSelection>, // `Some` iff `--tests` was passed.
     pub(crate) target_name: Option<String>,
     pub(crate) inputs: Option<std::path::PathBuf>, // Directory of *.stdin cases run against one compilation.
     pub(crate) input_files: Vec<std::path::PathBuf>, // Explicit case files (--input, repeatable), named by file stem.
     pub(crate) outputs: Option<std::path::PathBuf>, // Where each case's streams and results.tsv are written.
-    pub(crate) trusted_artifact: Option<String>,
-    pub(crate) max_psi_input_bytes: Option<u64>,
+    pub(crate) trusted_artifact: Option<String>, // 64-hex-digit digest; only valid for saved `.psi`.
+    pub(crate) max_psi_input_bytes: Option<u64>, // Pre-decode byte cap; only valid for saved `.psi`.
     pub(crate) main_path: std::path::PathBuf,
 }
 
@@ -66,6 +66,8 @@ pub(super) fn parse_arguments(
     let mut trusted_artifact = None;
     let mut max_psi_input_bytes = None;
     while let Some(argument) = arguments.next_argument() {
+        // `--build-args` forwards literal tokens to the Build up to `--` (which
+        // is pushed back so the next iteration enters the guest-argument branch).
         if argument == "--build-args" {
             if main_path.is_none() {
                 return Err("--build-args must follow the Build source path".into());

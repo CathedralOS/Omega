@@ -1,19 +1,4 @@
-//! A positional pattern, `(first, ..)`, and a `let` pattern that names its
-//! record, `let Pair { first as _, second } = pair;`, select fields in the
-//! same way in the interpreter and in compiled code.
-//!
-//! Each program under `fixtures/patterns/run` ends in a comparison of the
-//! values its patterns bound with the values the record was built from, and
-//! crashes when they differ. So a pattern that bound another field than the
-//! one its place or name selects changes the program’s exit status.
-//! `wiki/spec/language/patterns.md`, "Data and case decomposition" and
-//! "Irrefutable data bindings", is the rule: a positional pattern binds
-//! fields by their place in declaration order, has exact arity unless it
-//! ends in `..`, and a `let` pattern must not be able to fail.
-//!
-//! Each program has a twin under `fixtures/patterns/fail` that differs in
-//! the pattern alone and is refused. `expected.txt` beside the twin holds
-//! the refusal and the line and column it must point at.
+// We verify positional, headed, multi-subject, borrowed, and case-headed data pattern bindings across Psi and native execution, with one-change `--check` negative twins (`wiki/spec/language/patterns.md`).
 
 #[path = "../../support/program.rs"]
 mod program;

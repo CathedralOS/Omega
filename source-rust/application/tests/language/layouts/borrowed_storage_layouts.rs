@@ -1,3 +1,7 @@
+// We verify that borrowed storage layouts, exclusive storage views, scalar recast restoration, and
+// runtime byte-window borrows agree across Psi and native execution while refusing forged layouts,
+// invalid bit patterns, and overlapping borrows.
+
 #[path = "../../support/observations.rs"]
 mod observations;
 use observations::project;

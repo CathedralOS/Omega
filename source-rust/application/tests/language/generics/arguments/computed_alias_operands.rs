@@ -1,3 +1,5 @@
+// We verify that computed const-index arguments in type aliases resolve against their defining vs. supplying scopes, check unused alias carriers and callbacks, and preserve open scalar formals.
+
 #[path = "../../../support/observations.rs"]
 mod observations;
 

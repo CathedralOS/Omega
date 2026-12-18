@@ -1,18 +1,4 @@
-/*
-
-End-to-end CLI check for the advisory warning about statements written after a
-call that never returns (`omega --check`).
-
-`wiki/spec/language/state_contracts.md`, "Statements after a call that never
-returns": the program is accepted, and the checker issues "one advisory
-warning at the first unreachable executable statement, with a note locating
-the call that prevents continuation, not one per following statement". We run
-`omega --check` on the kept program, whose `main` calls a machine that crashes
-on its only path and then holds two more statements, and read `stderr`: the
-check succeeds, there is one warning, and the note after it is placed at the
-call.
-
-*/
+// Verifies that `omega --check` emits one advisory unreachable-statement warning pointing at the first dead statement with a note locating the never-returning call (`wiki/spec/language/state_contracts.md`).
 
 use super::{project, support};
 

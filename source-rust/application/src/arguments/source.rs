@@ -1,4 +1,4 @@
-//! Select a single-file syntax check, formatter run, or source rewrite.
+// Support submodule for `arguments`: parses `omega source` subcommands (`parse`, `format`, `analyze`, `complexity`, and `rewrite`).
 use super::{Arguments, Invocation, RewriteSourceArguments, UsageError};
 use omega_source::RewriteRule;
 use std::path::PathBuf;
@@ -35,12 +35,12 @@ pub(crate) struct ComplexityArguments {
     pub machine: Option<String>,
     pub target_name: Option<String>,
     pub budget: Option<u64>,
-    pub measurements: Option<PathBuf>,
-    pub baseline_binary: Option<PathBuf>,
-    pub candidate_binary: Option<PathBuf>,
-    pub helper: Option<String>,
+    pub measurements: Option<PathBuf>, // External TSV benchmark summary; requires `compare`.
+    pub baseline_binary: Option<PathBuf>, // Must be paired with `candidate_binary` and `measurements`.
+    pub candidate_binary: Option<PathBuf>, // Must be paired with `baseline_binary` and `measurements`.
+    pub helper: Option<String>, // Qualified helper name; omits entry-point analysis when set.
     pub analysis_limit: Option<u64>,
-    pub compare: Option<PathBuf>,
+    pub compare: Option<PathBuf>, // Baseline `<root.omg>` for side-by-side comparison.
 }
 
 fn complexity(arguments: &mut Arguments) -> Result<Option<ComplexityArguments>, String> {
@@ -122,6 +122,9 @@ fn complexity(arguments: &mut Arguments) -> Result<Option<ComplexityArguments>, 
     }))
 }
 
+// @Note: `rewrite`, `parse`, and `format` exit with code 2 on usage errors
+// (distinct from exit 1 for `--check` findings and exit 200 for rewrite failures),
+// unlike top-level commands that use `USAGE_ERROR_EXIT` (64).
 fn rewrite_source(arguments: &mut Arguments) -> Result<Invocation, UsageError> {
     let usage = || UsageError {
         message: REWRITE.to_owned(),

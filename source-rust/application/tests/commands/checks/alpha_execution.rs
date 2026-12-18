@@ -1,5 +1,4 @@
-//! One scalar source, four independent executions. Successful cases trap on
-//! any wrong answer. The failing twin ensures traps cannot pass as returns.
+// Checks four-way execution agreement across Psi, host native binaries, the Python Alpha reference interpreter, and stamped Alpha bootstrap seeds for scalar, float, structural, and atomic programs.
 use super::{project, support};
 use project_build::observations::{ProcessExitObservation as Exit, trap_presentation};
 use std::path::Path;

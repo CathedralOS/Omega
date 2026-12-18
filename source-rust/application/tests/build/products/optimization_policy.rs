@@ -1,4 +1,4 @@
-//! Rollback is scoped to the requested product and lives outside its bytes.
+// End-to-end checks that optimization rollback is validated before discovery, stays outside Psi artifact identity, and propagates from the root policy to independent suppliers.
 
 use crate::project::{omega, stage};
 use omega::build::{ProjectBuildRequest, build_project};

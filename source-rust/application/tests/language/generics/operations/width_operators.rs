@@ -1,4 +1,5 @@
-//! Checked arithmetic keeps the const binder that determines an operand's width.
+// We verify that checked arithmetic over width-generic integers preserves the const width binder,
+// infers local operand widths, and still requires overflow proofs when unbounded.
 
 use super::program;
 

@@ -1,9 +1,5 @@
-//! `domain Ticket::Stamped access StampAccess;` leaves who may write
-//! `ticket as +Stamped` to the plan `StampAccess::plan` returns
-//! (`wiki/spec/language/domains.md`, "Domain-owned read and write
-//! authority"). The Build runs that plan for the demanded domain, and the
-//! lowered-form checker reads its routes: the machine the plan lists may cast,
-//! and the twin whose plan lists another machine is refused for that.
+// Verifies domain `AccessPolicy` issuance plans (`Issuance::Only`, `IssuedBy`,
+// `IssuedByAny`), child-domain inheritance, and routed field writes (`wiki/spec/language/domains.md`).
 
 #[path = "../../../support/project.rs"]
 mod project;
@@ -140,12 +136,8 @@ machine main() crashes? Trap {
     }
 }
 
-/// A dependency's Build may select a provider whose member is the only code
-/// that names a governed domain, as system's Windows filesystem adapters do with
-/// their handle domains. The Product request never names that member, but
-/// lowering reads it, so the Build must still run the domain's plan: the
-/// member may then remove `Stamped` and the program runs. The twin's plan
-/// keeps a reader rule, which a removal cannot carry, so it stays refused.
+// Even when the consumer never names a governed domain directly, a dependency's
+// selected provider can reach it during lowering, so Build must still run its plan.
 #[test]
 fn a_domain_only_a_selected_dependency_provider_uses_has_its_plan_run() {
     let targets = [

@@ -1,4 +1,7 @@
-//! A root Build selects an entryless dependency as a separate native supplier.
+// We verify end-to-end loading, native/Psi execution, layout observation, and
+// wait-progress admission for separately compiled (`CompositionMode::Independent`)
+// and fused supplier packages.
+
 #![cfg(any(
     all(target_os = "linux", target_arch = "x86_64"),
     all(target_os = "windows", target_arch = "aarch64"),

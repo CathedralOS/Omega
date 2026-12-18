@@ -1,9 +1,12 @@
-//! Multiword width-indexed integers (`65..=4096` bits) on native/Psi agreement
-//! and all five hosted targets, plus resource refusal above the compiler limit.
+// Tests multiword fixed-width integers (`65..=4096` bits) for Psi/native
+// agreement, cross-target compilation, and resource refusal above the width limit.
+
 use std::process::Command;
 
 use super::program;
 
+// Trapping programs must exit non-zero in both Psi and native execution, so we
+// invoke `run` and `build` separately instead of using `program::assert_silent_return`.
 fn assert_trap_agreement(source: &str) {
     let (psi_output, psi_detail) = program::invoke(source, &["run"]);
     assert!(

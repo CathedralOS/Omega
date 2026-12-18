@@ -1,4 +1,4 @@
-//! Parse analysis options without involving ordinary compilation requests.
+// Support submodule for `arguments`: parses `omega source analyze` options without involving ordinary compilation requests.
 use super::{Arguments, parse_byte_limit, positional, set_once, take_text, take_value};
 use omega_source::analysis::Config;
 use std::path::PathBuf;
@@ -23,11 +23,11 @@ pub(crate) enum View {
     Brief,
     Summary,
     Details,
-    Finding(usize),
+    Finding(usize), // 1-based finding index into the report.
 }
 pub(crate) enum Input {
     Source(PathBuf),
-    Artifact(PathBuf, Option<u64>),
+    Artifact(PathBuf, Option<u64>), // Saved `.psi` path and optional `--max-psi-input-bytes` cap.
 }
 
 pub(crate) struct Request {
@@ -35,8 +35,8 @@ pub(crate) struct Request {
     pub target: Option<String>,
     pub config: Config,
     pub view: View,
-    pub wire: Option<PathBuf>,
-    pub timings: bool,
+    pub wire: Option<PathBuf>, // Optional output path for the binary analysis report (`--wire`).
+    pub timings: bool,         // Emit per-stage progress and rule scratch telemetry to stderr.
 }
 
 fn number<Value: std::str::FromStr>(
@@ -104,6 +104,9 @@ pub(super) fn parse(arguments: &mut Arguments) -> Result<Option<Request>, String
             _ => positional(argument, &mut root, |path| Ok(PathBuf::from(path)))?,
         }
     }
+    // When no individual rule flag is given, enable all rules by default.
+    // Mixing `--all` with individual rule flags is refused so the caller's
+    // intent stays unambiguous.
     if !(config.padding || config.sparse || config.allocations) {
         config.padding = true;
         config.sparse = true;

@@ -1,7 +1,4 @@
-//! Small acyclic non-leaf wrappers (containing cold-path calls to recursive
-//! helpers, including >4-argument calls with outgoing stack slots, and invoked
-//! from multiple call sites in the same caller) inline cleanly under
-//! `SelectedAcyclicCallInlining`, match PSI execution, and pass `--every-validator`.
+// We check that acyclic non-leaf wrappers (with cold recursive calls, >4-argument stack slots, or mutable state borrows) inline cleanly under `SelectedAcyclicCallInlining`, match Psi, and pass `--every-validator`.
 
 use super::program;
 use std::process::{Command, Stdio};

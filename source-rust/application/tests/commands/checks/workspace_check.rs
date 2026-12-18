@@ -1,4 +1,4 @@
-//! An unnamed check validates the members returned by the workspace Build.
+// Verifies workspace member discovery, enclosing-Build ambiguity refusal, explicit `--build-input` scoping, and single-member named checks under `omega --check`.
 use super::project;
 
 use std::fs;

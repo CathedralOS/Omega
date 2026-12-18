@@ -1,5 +1,6 @@
-//! Installing a newly selected body must account for the receiver that is
-//! already parked. Check unsafe alternatives without dispatching either guest.
+// We verify that `ProgressStart::Readiness` certifies only the remaining private
+// wait after a parked suspension crossing and rejects unsafe alternatives
+// without dispatching either guest.
 
 use super::{components, project};
 use psi_provider_selections::{

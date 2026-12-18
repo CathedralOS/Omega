@@ -1,12 +1,5 @@
-//! Checking for one target still checks every target's Build row, because "an
-//! explicit `--target` selection narrows realization only and never narrows
-//! checking" (build/configuration.md, "Multi-target compilation").
-//!
-//! - Build binds `launch`, whose precondition is `false`, for the Linux and
-//!   macOS targets and a provable entry for Windows. Checking for Windows alone
-//!   must refuse the program.
-//! - Build selects, for Windows, a provider that calls back into its own
-//!   requirement. Checking for Linux alone must refuse the program.
+// End-to-end checks that `--target` narrows realization only and never skips checking entry contracts or provider cycles on other authored Build rows.
+
 #[path = "../../support/project.rs"]
 mod project;
 #[path = "../../support/mod.rs"]
@@ -47,6 +40,10 @@ fn check_fixture(target: &str, edit: impl Fn(String) -> String) -> (bool, String
     check(target, &edit(build), &main)
 }
 
+// Per `wiki/spec/build/configuration.md` ("Multi-target compilation"), an
+// explicit `--target` narrows realization only and never narrows checking:
+// the fixture binds `launch` (precondition `false`) for Linux and macOS and a
+// provable entry for Windows, so checking Windows alone must still refuse it.
 #[test]
 fn a_row_for_another_target_is_checked() {
     let expected = std::fs::read_to_string(

@@ -1,8 +1,5 @@
-//! A build that selects a native optimization the target has no implementation
-//! of must fail and name the optimization and the target. These used to fail
-//! with stage internals such as `NoExecutor`, `EffectCatalogMismatch` or
-//! `TargetMismatch`, which did not say that the optimization is simply not
-//! implemented there. Each case below reaches a different stage.
+// We verify that selecting a native optimization unimplemented for the target
+// architecture fails cleanly and names both the optimization and the target.
 
 #[path = "../../support/project.rs"]
 mod project;
@@ -49,6 +46,9 @@ machine build(builder: @mutable BuildPlan) {{
     (output.status.code(), report)
 }
 
+// Each case hits a different pipeline stage that used to leak internal errors
+// (`NoExecutor`, `EffectCatalogMismatch`, `TargetMismatch`) instead of stating
+// that the optimization is unimplemented for the target architecture.
 #[test]
 fn an_unimplemented_native_optimization_names_itself_and_the_target() {
     for (target, architecture, optimization) in [

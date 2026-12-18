@@ -1,12 +1,14 @@
-//! End-to-end verification of OS thread providers, `WaitWake` / `AtomicWaitWake`
-//! providers, and the lock-free `WorkerPool` in `source/library/system/`.
+// End-to-end native and Psi tests for OS thread providers, `WaitWake`,
+// `WorkerPool`, `StripPool`, P/E CPU topology, and QoS hints in `source/library/system/`.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-struct TempDir(PathBuf);
+struct TempDir(
+    PathBuf, // Scratch directory removed on drop; unique per PID + atomic counter.
+);
 
 impl TempDir {
     fn new(prefix: &str) -> Self {

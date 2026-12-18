@@ -1,5 +1,4 @@
-//! Static binder contract dependencies propagate through forwarding,
-//! combinators, recursion, authored ceilings, and cross-module imports.
+// We verify that static binder contract dependencies (reach, suspension, blocking, crashes, termination, and `F::ensures` result relations) propagate through forwarding, combinators, recursion, and cross-module imports, and reject tampering.
 
 use super::program;
 

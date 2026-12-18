@@ -1,26 +1,4 @@
-//! Four rules the specification states as errors, which the compiler used
-//! to accept: a reference read as its scalar without `$`, a membership test
-//! against a domain of another carrier, two members of one data declaration
-//! with one name, and a public signature that names a private type.
-//!
-//! Each program under `fixtures/refusals/run` uses the rule correctly and
-//! crashes if it computes a wrong value. We check the interpreter and built program.
-//! Each negative twin is that program with one edit, made here rather than kept
-//! as a second file, so a twin differs from its program in exactly the
-//! construct the rule judges. The twin must be refused with the rule's
-//! diagnostic at the edited place.
-//!
-//! - `explicit_dereference`: `wiki/spec/language/expressions.md`, "Explicit
-//!   dereference": "Omega never inserts a dereference to satisfy an expected
-//!   value type ... bindings, assignments, field initializers, returns, call
-//!   arguments, operator operands and value patterns." One twin per `$`.
-//! - `carrier_membership`: `wiki/spec/language/domains.md`, "Carrier-exact
-//!   membership": `7u8 in Small` over a `u16` domain is ill-formed.
-//! - `member_namespace`: `wiki/spec/language/data_and_literals.md`, "Records,
-//!   sums and nested declarations": cases and attached domains share one
-//!   member namespace and "Collisions reject".
-//! - `public_signature`: `wiki/spec/language/modules.md`, "Visibility":
-//!   "Public interfaces cannot select private declarations".
+// Verifies four spec-required refusal rules (explicit `$` dereference, carrier-exact domain membership, member namespace collisions, and private types in public signatures) by mutating valid fixtures into single-edit negative twins.
 
 use super::{project, support};
 

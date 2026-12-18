@@ -1,5 +1,4 @@
-//! Exercise Build dependency waits through the CLI, including the values, loans
-//! and host-issued registrations a Build can use after it wakes.
+// Integration tests for staged Build dependency waits (`Build::prepare_dependency`), verifying preserved locals, loans, proof facts, open file cursors, host-issued tokens, reflection descriptors, and unused-declaration warnings across resumption.
 
 #[path = "../../support/project.rs"]
 mod project;

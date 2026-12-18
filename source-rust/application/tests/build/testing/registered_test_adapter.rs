@@ -1,4 +1,4 @@
-//! A registered adapter supplies each test's mutable argument and checks the value it hands back.
+// Verifies registered test adapters that supply mutable fixtures, enforce calling the selected test on every normal return, and observe outputs on both engines.
 
 use super::project;
 

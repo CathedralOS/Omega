@@ -1,3 +1,5 @@
+// Support submodule for `commands::analyze`: formats analysis reports for brief, summary, detailed, and single-finding views.
+
 use crate::arguments::analyze::View;
 use omega_source::analysis::{
     Allocation, AllocationKind, Evidence, Finding, Lifetime, Report, Rule,
@@ -17,6 +19,9 @@ pub(super) fn print(report: &Report, view: View) {
         print!("   {lines} source lines");
     }
     println!();
+    // Findings in `report.findings` are grouped in `Rule::ALL` order, so we
+    // scan forward with a monotonic `start` cursor rather than filtering the
+    // whole slice per rule.
     let mut start = 0;
     let mut omitted = false;
     for rule in Rule::ALL

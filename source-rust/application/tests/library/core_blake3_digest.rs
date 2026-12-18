@@ -1,8 +1,6 @@
-//! The bundled `core::blake3` package computes 256-bit BLAKE3 digests across
-//! single-chunk and multi-chunk Merkle inputs. The fixture pins the official
-//! BLAKE3 vectors for empty input, `"abc"`, and the 1,025-byte `i % 251`
-//! pattern, plus the `compiler_request.md` GitHub `PackageKeyIdentity` vector
-//! and a mutated-input negative check, under both Psi and native execution.
+// We run the bundled `core::blake3` digest fixture against official single- and
+// multi-chunk vectors plus the package-key identity vector under both Psi and
+// native execution.
 
 #[path = "../support/project.rs"]
 mod project;

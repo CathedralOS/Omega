@@ -1,14 +1,6 @@
-//! Views of a fixed array (`wiki/spec/language/expressions.md#views-of-a-fixed-array`):
-//!
-//! - Full-range views (`@array[..]` and `@mutable array[..]`) cover all `N`
-//!   elements without copy or allocation and establish `view.length == N` for
-//!   concrete and symbolic `const N` extents across calls, locals, fields,
-//!   assignments, state transfers, and returns.
-//! - Implicit fixed-array borrows (`@array`, `@mutable array`, or an existing
-//!   `@[T; N]` / `@mutable [T; N]` reference) do not coerce to a slice at any
-//!   receiving position and diagnose `@array[..]` or `@mutable array[..]`.
-//! - Generic inference sees the written view type: `length(@bytes[..])` infers
-//!   `T = u8` for `machine length<T>(items: @[T]) -> u64`.
+// We verify explicit fixed-array views (`@array[..]` and `@mutable array[..]`)
+// across concrete and const-generic lengths, generic inference, access
+// discipline, and implicit-coercion diagnostics (`wiki/spec/language/expressions.md#views-of-a-fixed-array`).
 
 #[path = "../../../support/observations.rs"]
 mod observations;

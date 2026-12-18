@@ -1,4 +1,4 @@
-//! Execute the retained Psi artifact with the provisions admitted for its target.
+// Executes a retained Psi artifact against its target's admitted provisions in streaming, captured, or profiled mode.
 use super::compilation::RunProduct;
 use terminal_runtime::{
     TerminalDomainExitDelegation, TerminalNativeServiceDelegation, TerminalRuntimeError,
@@ -29,8 +29,8 @@ pub(super) fn execute(
     let runtime = report.runtime();
     // Every standalone run (source, contained saved Psi, and trusted saved Psi)
     // shares one directory-grant resolution with no fallback to the raw host
-    // filesystem or an unconfinable native sponsor. Any required provider that
-    // cannot honor these directory grants is refused before guest effects.
+    // filesystem or an unconfinable native sponsor, so any required provider
+    // that cannot honor these grants is refused before guest effects.
     let filesystem = super::contained::standalone_filesystem(directories)?;
     if let Some(contained) = report.contained() {
         return super::contained::execute(

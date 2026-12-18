@@ -1,4 +1,5 @@
-//! Package review retains the checked provider and the public types in its contract.
+// We test that package audit retains target-selected providers, public contract types,
+// domain casts, elided lifetimes, and authored capability ceilings.
 use super::project;
 
 use platform_custody::temporary_directory::TemporaryDirectory;

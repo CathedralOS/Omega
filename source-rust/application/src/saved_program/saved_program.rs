@@ -1,4 +1,18 @@
-//! Compile a published Psi program under the receiving host's permissions.
+// Compiles or prepares an already-published Psi program under the receiving
+// host's permissions.
+//
+// When `OMEGA_HOST_PACKAGE_LOCK` and `OMEGA_HOST_PACKAGE_LOCK_BLAKE3` are both
+// set, we open the reviewed host package set and bind its target providers to
+// the admitted artifact; setting only one is rejected, and setting neither
+// builds an empty provider installation. `publish` acquires output-directory
+// leases for every requested target before publishing any executable so
+// concurrent invocations cannot clobber shared directories. `prepare` builds
+// either `ExecutionProduct::Native` (for executable publication) or
+// `ExecutionProduct::Runtime` (for interpretation) from either an authorized or
+// contained Psi artifact.
+//
+// Input reading, host byte limits, and `--trusted-artifact` manifest pinning
+// stay in `input.rs`; this file only accepts already-admitted artifacts.
 
 pub(crate) mod input;
 
@@ -53,9 +67,9 @@ pub(crate) fn installation(
 }
 
 pub(crate) enum SavedProgramError {
-    Diagnostics(Vec<Diagnostic>),
-    Output(String),
-    Internal(&'static str),
+    Diagnostics(Vec<Diagnostic>), // Maps to the diagnostics' refusal outcome.
+    Output(String),               // Publication or lease failure; exits as `Reject`.
+    Internal(&'static str), // Compiler returned an unexpected artifact kind; exits as `InternalFailure`.
 }
 
 impl std::fmt::Display for SavedProgramError {

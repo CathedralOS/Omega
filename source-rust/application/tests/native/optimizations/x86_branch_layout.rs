@@ -1,4 +1,7 @@
-//! Exercise taken and fallthrough paths after register allocation and frame placement.
+// We verify that x86-64 branch-layout passes preserve taken and fallthrough
+// destinations after register allocation and frame placement under
+// `FixedFrameCorrespondence`.
+
 #[path = "../../support/project.rs"]
 mod project;
 

@@ -1,4 +1,6 @@
-//! Resident transport keeps its full type indices, including the selected domains.
+// Verifies that `Extent::Resident`, `Run`, and `Run::Live` preserve their exact
+// placement domain indices and custody across transfers, splits, merges, and views.
+
 #[path = "../../../support/program.rs"]
 mod program;
 

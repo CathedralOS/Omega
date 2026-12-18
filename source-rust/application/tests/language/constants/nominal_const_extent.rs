@@ -1,4 +1,5 @@
-//! Nominal extents retain each constant’s declared integer type.
+// Verifies that nominal const extents retain their declared integer carrier across
+// generic headers and reject width-changing const arguments.
 
 use super::{program, support};
 

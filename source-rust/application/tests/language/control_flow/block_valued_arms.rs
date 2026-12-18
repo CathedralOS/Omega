@@ -1,24 +1,4 @@
-//! A dispatch arm may be a block: `0 -> { let port: u32 = 1; port }` runs
-//! its statements in the arm's own scope and gives the arm the block's final
-//! value, in a `match` and in a `transition`. The parser used to refuse the
-//! `{` ("expected expression"), because no expression could hold statements.
-//!
-//! `wiki/spec/language/patterns.md`: "a comma separates each arm from the
-//! next, including after a block-valued arm"; `expressions.md`: "A block
-//! introduces local scope and cleanup edges, not a new machine declaration";
-//! `state_contracts.md`: "Disjoint arms or blocks may reuse names."
-//!
-//! The program puts block arms where an arm value goes: a machine's result,
-//! a `let` initializer, a call argument, a nested block, a borrowed local
-//! whose loan ends before a later write, a destructured case, a record built
-//! inside the block, and a terminal call in a `transition`. It crashes unless
-//! every one returns its expected value. Each twin changes one thing and is
-//! refused where the change is: a block local named after its block, a block
-//! value of another type than its sibling arms, and a write while a block
-//! local's loan is still live. The stage handoffs are tested at
-//! `pipeline/03_symbol-resolved-trees-to-typed-trees/tests/block_values.rs`,
-//! `pipeline/05_prepared-typed-trees-to-lowered-program/tests/values/block_values.rs`
-//! and `pipeline/06_lowered-program-to-checked-program/tests/ownership/block_values.rs`.
+// We verify that block-valued arms in `match` and `transition` run in their own scope, preserve bounded writes and crash/transition rules across joins, and refuse escaping locals, mismatched arm types, or conflicting loans.
 
 use super::{program, support};
 
@@ -51,6 +31,10 @@ fn refused(case: &str, from: &str, to: &str, expected: &[&str]) {
     }
 }
 
+// Regression guard: the parser used to refuse `{` as "expected expression" in arm
+// position (`patterns.md`, `expressions.md`, `state_contracts.md`). Stage handoffs
+// live in `03_symbol-resolved-trees-to-typed-trees`, `05_prepared-typed-trees-to-lowered-program`,
+// and `06_lowered-program-to-checked-program`'s `block_values.rs` suites.
 #[test]
 fn block_arms_run_natively_and_in_psi() {
     program::assert_silent_return(&fixture("run", "block_arms"));

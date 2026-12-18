@@ -1,10 +1,4 @@
-// Parse arguments for the default `omega [path]` and `omega --check [path]` command.
-//
-// Repeated `--target` flags are deduplicated in first-seen order because the
-// target selection is a set (`wiki/spec/build/configuration.md#exact-target-requests`).
-// Any unrecognized `--` token is rejected before the positional `root_path`
-// slot is assigned so a misspelled flag never masquerades as a missing source
-// file.
+// Support submodule for `arguments`: parses `omega build`, `omega --check`, `omega --emit-psi`, and saved `.psi` compilation flags.
 
 use super::{option_value, parse_build_input};
 use compiler::stage_validators::StageValidatorRequest;
@@ -14,21 +8,21 @@ use std::path::PathBuf;
 
 #[derive(Clone)]
 pub(crate) struct CompileArguments {
-    pub(crate) staged_build: bool,
+    pub(crate) staged_build: bool, // True for `omega build`; required for native source publication and `--profile`/`--build-args`.
     pub(crate) profile_name: Option<String>,
-    pub(crate) build_arguments: Vec<String>,
+    pub(crate) build_arguments: Vec<String>, // Forwarded verbatim after `--build-args` or `--`.
     pub(crate) build_dir: Option<PathBuf>,
     pub(crate) programs: package_compilation::build_execution::BuildProgramInvocation,
     pub(crate) network: package_compilation::build_execution::BuildNetworkInvocation,
     pub(crate) build_directories: platform_custody::directory_mappings::DirectoryMappings,
     pub(crate) build_inputs: Option<BuildSourceCaptureRequest>,
     pub(crate) check_only: bool,
-    pub(crate) floor_only: bool,
+    pub(crate) floor_only: bool, // Only valid with `check_only`; restricts proof discharge to the required automatic floor.
     pub(crate) compare_tests: bool,
     pub(crate) psi_work_budget: Option<std::num::NonZeroU64>,
-    pub(crate) test_selection: Option<compiler::TestSelection>,
-    pub(crate) emit_psi: Option<PathBuf>,
-    pub(crate) trusted_artifact: Option<String>,
+    pub(crate) test_selection: Option<compiler::TestSelection>, // `Some` iff `--tests` or `--compare-tests` was requested.
+    pub(crate) emit_psi: Option<PathBuf>, // Must end in `.psi`; mutually exclusive with `check_only` and `build_dir`.
+    pub(crate) trusted_artifact: Option<String>, // 64 lowercase hex digits; only valid when `root_path` is a `.psi` file.
     pub(crate) max_psi_input_bytes: Option<u64>,
     pub(crate) max_psi_output_bytes: Option<u64>,
     pub(crate) offline: bool,
@@ -41,7 +35,7 @@ pub(crate) struct CompileArguments {
     pub(crate) dump_published: bool,
     pub(crate) report_file: Option<PathBuf>,
     pub(crate) installation_assumptions:
-        Vec<installation_conditions::InstallationEnvironmentAssumption>,
+        Vec<installation_conditions::InstallationEnvironmentAssumption>, // Combined bootstrap and interrupt-delivery records; native builds only.
     pub(crate) root_path: PathBuf,
     pub(crate) target_names: Vec<String>, // Every --target named, in first-seen order, repeats removed; empty means host default.
     pub(crate) optimization_rollback: OptimizationRollback,
@@ -161,6 +155,8 @@ pub(super) fn parse_source(
                         path.display()
                     )
                 })?;
+                // Bound the review record read to 1 MiB before allocating so a
+                // mispointed large file fails fast during CLI parsing.
                 if metadata.len() > 1024 * 1024 {
                     return Err("installation assumption record exceeds 1 MiB".into());
                 }
@@ -326,6 +322,9 @@ pub(super) fn parse_source(
         return Err("--trusted-artifact applies to a saved .psi program".into());
     }
     let (programs, network) = grants.finish()?;
+    // Saved `.psi` compilation bypasses source-to-Psi entirely, so refuse any
+    // source-stage, dump, timing, or Build-grant flags rather than silently
+    // ignoring them.
     if saved
         && (emit_psi.is_some()
             || check_only

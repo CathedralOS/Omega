@@ -1,7 +1,18 @@
-//! CLI adapter for compiling a source project or reopening a saved Psi publication.
-//!
-//! Source project preparation, admission, compilation, and publication live in
-//! `omega::build` so the CLI and Rust release callers run the exact same path.
+// Console adapter for compiling a source project (`omega build`, `--check`,
+// `--emit-psi`) or publishing a saved `.psi` artifact (`--trusted-artifact`).
+//
+// Source builds delegate to `omega::build::execute_project_build` through
+// `CliBuildObserver`, which streams diagnostics, test rosters, phase timings
+// (human-readable or TSV), `--dump-*` IR summaries, and `--report-file` lines
+// as each stage completes. Saved `.psi` inputs bypass source compilation and
+// go directly through `saved_program::input::open_trusted_program` and
+// `saved_program::publish`. Non-`Complete` outcomes exit with
+// `CompilerRequestOutcome::halt_value()` so scripts can distinguish `Reject`
+// (1), `Incomplete` (2), and `InternalFailure` (3).
+//
+// Scope boundary: source project preparation, admission, compilation, and
+// publication live in `omega::build` so the CLI and Rust release callers run
+// the exact same path.
 
 use crate::arguments::CompileArguments;
 use crate::diagnostic_output::DiagnosticOutput;
@@ -22,7 +33,7 @@ use target::TargetProfile;
 struct Timeline {
     started: Instant,
     enabled: bool,
-    spans: Vec<(&'static str, u128, u128)>,
+    spans: Vec<(&'static str, u128, u128)>, // `(label, start_us, end_us)` relative to `started`.
 }
 
 impl Timeline {
@@ -143,9 +154,9 @@ fn project_request(arguments: &CompileArguments) -> ProjectBuildRequest {
 struct CliBuildObserver<'a> {
     arguments: &'a CompileArguments,
     output: DiagnosticOutput,
-    report: &'a mut String,
+    report: &'a mut String, // Accumulated plain-text report written to `--report-file` if requested.
     timeline: Timeline,
-    source_bytes: u64,
+    source_bytes: u64, // Sum of phase `bytes` inputs, used to compute MB/s under `--stats`.
 }
 
 impl BuildObserver for CliBuildObserver<'_> {
@@ -645,9 +656,9 @@ fn print_elapsed(started: Instant) {
 
 #[derive(Debug, Default, PartialEq, Eq)]
 struct ProcessResourceStats {
-    peak_rss_kib: Option<u64>,
-    minor_faults: Option<u64>,
-    major_faults: Option<u64>,
+    peak_rss_kib: Option<u64>, // Linux `/proc/self/status` `VmHWM` in KiB; `None` on non-Linux hosts.
+    minor_faults: Option<u64>, // Linux `/proc/self/stat` field 10 (`minflt`).
+    major_faults: Option<u64>, // Linux `/proc/self/stat` field 12 (`majflt`).
 }
 
 fn parse_proc_status_vm_hwm_kib(status: &str) -> Option<u64> {

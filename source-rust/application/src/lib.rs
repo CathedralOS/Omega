@@ -1,8 +1,16 @@
-//! Library entry points for running ordinary Omega project builds from Rust callers.
-//!
-//! Callers run the same project preparation, package resolution and review,
-//! Build admission, target selection, checking, and staged artifact publication
-//! as the `omega` CLI (`wiki/spec/build/declarations.md#releases-with-independent-products`).
+// Library entry points for running ordinary Omega project builds and recording
+// Psi run observations from Rust callers.
+//
+// `build` drives the same project preparation, package resolution and review,
+// Build admission, target selection, checking, and staged artifact publication
+// as the `omega` CLI (`wiki/spec/build/declarations.md#releases-with-independent-products`).
+// `observation` writes the per-run output directory (`stdout`, `stderr`, entry
+// RAM snapshots, and `termination.tsv`) used by `omega run --outputs`.
+//
+// This crate's library surface intentionally stops at project-build orchestration
+// and run-observation recording. CLI argument parsing, process exit codes,
+// worker-pool startup, and interactive command adapters live in `main.rs` and
+// its private `commands` modules.
 
 #![forbid(unsafe_code)]
 

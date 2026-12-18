@@ -1,3 +1,5 @@
+// We test loop-allocation detection, deduplication, carried arena lifetimes,
+// collection growth, and conservative rank/lifetime reporting on decoded Psi artifacts.
 use super::analyze;
 
 #[test]

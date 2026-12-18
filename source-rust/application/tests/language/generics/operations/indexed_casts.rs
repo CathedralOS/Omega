@@ -1,4 +1,5 @@
-//! A specialized issuer can establish only its declared domain application.
+// We verify that a specialized domain issuer establishes only its declared domain application and
+// rejects mismatched indices or unauthorized forging machines.
 
 use super::program;
 

@@ -1,4 +1,6 @@
-//! A lifecycle operation consumes or borrows an issued claim for its result type.
+// End-to-end tests verifying that `TaskLifecycle` and `TaskRuntime` enforce
+// issued membership claims, explicit runtime authority, and selected providers
+// across `--check`, Psi, and native execution.
 
 #[path = "../../support/project.rs"]
 mod project;

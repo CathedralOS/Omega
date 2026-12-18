@@ -1,3 +1,5 @@
+// We test `omega psi inspect`, saved Psi artifact reopening, observation-profile
+// verification, declaration custody, and source-free multi-target compilation.
 use platform_custody::temporary_directory::TemporaryDirectory;
 use std::{
     path::Path,

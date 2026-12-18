@@ -1,5 +1,6 @@
-//! Mutable omission can leave a default-domain predicate or a borrowed field
-//! unfinished. Later writes must establish both before anyone uses the value.
+// Verifies that mutable omission (`..`) opens restoration windows for default-domain
+// predicates, borrowed fields, and issuer-controlled fields until later writes repair them.
+
 use super::program;
 
 const DOMAIN: &str =

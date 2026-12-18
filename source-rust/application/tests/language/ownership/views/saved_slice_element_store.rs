@@ -1,8 +1,6 @@
-//! A saved Psi file must be readable without the compiler run that wrote it.
-//! `apply_room` copies exits from one room to another through two slices. Each
-//! `out_exits[i] = room_exits[i]` stores through a borrowed slice element, and
-//! the next copy still needs to know that the source room kept its ASCII
-//! commands. The reader has to work that out from the saved file alone.
+// We verify that a saved Psi artifact carrying slice-element stores reopens
+// without source, refuses stripped element facts on reload, and relies on the
+// compiler rather than the wire reader to reject overlapping loans.
 
 #[path = "../../../support/project.rs"]
 mod project;

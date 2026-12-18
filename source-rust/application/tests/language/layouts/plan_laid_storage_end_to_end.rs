@@ -1,3 +1,7 @@
+// We verify that plan-laid storage (`CLayout` / `LayoutStorage`) and constant domain facts carried
+// through fixed layouts agree across Psi and native execution while refusing mismatched policies
+// and invalid alignments.
+
 #[path = "../../support/project.rs"]
 mod project;
 

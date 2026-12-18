@@ -1,18 +1,5 @@
-//! A const argument written as a call names the same type as the literal it
-//! evaluates to: `Buffer<width(7u8)>` is `Buffer<8>` when `width(7u8)` is 8,
-//! so a `Buffer<width(7u8)>` can be passed where a `Buffer<8>` is required.
-//! The compiler has to run `width` before typing can compare the two, and the
-//! comparison has to use the value, not the spelling.
-//!
-//! The twin differs in one line: `width` adds 2, so the argument is
-//! `Buffer<9>`. The compiler must explain the different values at the argument
-//! that supplies the wrong type.
-//!
-//! `wiki/spec/language/generics.md`, "Typed static parameters", and
-//! `wiki/spec/language/constants.md`, "Evaluation": "A constant position
-//! requests semantic evaluation." Stage 04's half of this handoff is tested in
-//! the source compiler's
-//! `pipeline/04_typed-trees-to-prepared-typed-trees/tests/prepared_value_inputs.rs`.
+// Verifies that call-computed const arguments (`Buffer<width(7u8)>`, `Flag<enabled()>`)
+// close to their evaluated values before type comparison (`wiki/spec/language/constants.md`).
 
 use super::{program, support};
 
@@ -63,8 +50,7 @@ fn a_call_argument_that_evaluates_to_another_number_is_refused() {
     refuses_at_buffer_argument(&read("fail"), expected.trim_end());
 }
 
-/// The same handoff for a `bool` parameter: `Flag<enabled()>` is `Flag<true>`
-/// only while `enabled` returns `true`.
+// Exercises the same compile-time closure handoff for a `bool` static parameter.
 #[test]
 fn a_boolean_call_argument_closes_to_its_value() {
     let flags = |value: &str| {

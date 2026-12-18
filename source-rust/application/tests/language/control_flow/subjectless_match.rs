@@ -1,14 +1,4 @@
-//! A `match` may have no subject: `match { a > b -> a, _ -> b }` tests each
-//! arm's condition in authored order and takes the first that holds. The
-//! parser used to read the `{` as the subject and refuse the arms.
-//!
-//! `wiki/spec/language/patterns.md`, "Bare names in dispatch arms": "In a
-//! dispatch without a subject, an arm condition such as `ready -> 1` reads the
-//! existing value of `ready`"; "Coverage and domain tests": "Other
-//! value/comparison ladders and predicate-domain guards require a wildcard".
-//!
-//! The wildcard and proved-coverage fixtures must select the same values in
-//! the interpreter and the built executable. A gap between two comparisons owes a proof at the last guard.
+// We check that subjectless `match` arms evaluate guards in authored order, prove exhaustive ladders and complementary guards, and reject coverage gaps (`wiki/spec/language/patterns.md`).
 
 #[path = "../../support/observations.rs"]
 mod observations;
@@ -47,6 +37,7 @@ const INPUTS: &[&str] = &[
     "build.omg",
 ];
 
+// Regression guard: the parser used to read `{` as the match subject and refuse the arms.
 #[test]
 fn a_match_without_a_subject_runs_natively_and_in_psi() {
     observations::assert_silent_return(|| project(&fixture("run", "subjectless_match")), INPUTS);

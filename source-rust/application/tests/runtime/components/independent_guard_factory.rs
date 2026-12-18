@@ -1,5 +1,7 @@
-//! The selected provider returns a guard to its caller. The caller may keep it
-//! across another acquisition or release it first, possibly on a sibling word.
+// We verify that a separately checked guard-factory provider returns the exact
+// borrowed lock identity and keeps its cleanup obligation alive until the
+// consumer drops the guard.
+
 use super::{components, project};
 
 use psi_provider_selections::invocation_progress_failure;

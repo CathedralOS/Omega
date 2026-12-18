@@ -1,10 +1,6 @@
-//! End-to-end tests for `RUNTIME-PLATFORM-PROVIDERS`:
-//! - Mixed Build binding both `uefi_x86_64::ProgramEntry` and `linux_x86_64::ProgramEntry`:
-//!   firmware admits interrupt-mask control (`cli` / `InterruptControl`), while the hosted
-//!   process refuses it (`wiki/spec/build/permissions.md#where-the-operation-can-run`).
-//! - Real x86-64 QEMU + OVMF (`edk2-x86_64-code.fd`) execution of an Omega-compiled UEFI
-//!   application verifying `cli` clears `RFLAGS.IF` (bit 9) and `sti` sets it, reporting
-//!   `OMEGA_MASK_OK` on COM1 (`0x3f8`) and exiting via `isa-debug-exit` (`0xf4`).
+// End-to-end platform-provider tests verifying firmware vs. hosted
+// `InterruptControl` admission, QEMU+OVMF `RFLAGS.IF` preservation, and
+// unambiguous `assembly.omg` reach scoping across Build and Product.
 
 #[path = "../../support/program.rs"]
 mod program;
@@ -138,6 +134,8 @@ public machine hosted_entry() reaches |assembly|::MachineControl + |assembly|::I
 
 #[test]
 fn qemu_uefi_interrupt_mask_preserves_rflags_if_on_x86_64_emulator() {
+    // @Note: Hardcoded Homebrew paths skip this check silently on non-macOS hosts
+    // or setups without QEMU + OVMF installed under `/opt/homebrew`.
     let qemu = Path::new("/opt/homebrew/bin/qemu-system-x86_64");
     let ovmf = Path::new("/opt/homebrew/share/qemu/edk2-x86_64-code.fd");
     if !qemu.exists() || !ovmf.exists() {

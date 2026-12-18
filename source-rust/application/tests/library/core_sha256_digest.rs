@@ -1,8 +1,6 @@
-//! The bundled `core::sha256` package hashes at most 8,192 staged bytes. A
-//! longer `msg_n` must be refused with `bad` set and `out32` cleared, never
-//! answered with a digest of only the bytes that fit. The fixture also pins
-//! two independently known digests: FIPS 180-2's "abc" example and 8,192
-//! bytes of `a` from `sha256sum`.
+// We run the bundled `core::sha256` fixture under Psi and native execution,
+// checking known digests up to the 8,192-byte staged capacity and refusal of
+// longer messages.
 
 #[path = "../support/project.rs"]
 mod project;

@@ -1,3 +1,5 @@
+// We verify that a nested callable alias uses the witness supplied by its package and refuses capturing an unexported package witness.
+
 use super::program;
 
 const WORKER: &str = include_str!("../../fixtures/callables/run/nested_package_alias/main.omg");

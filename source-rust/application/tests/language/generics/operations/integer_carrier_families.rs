@@ -1,7 +1,6 @@
-//! Integer carrier-family constraints: width-indexed domain families,
-//! carrier-generic domains, ordinary value calls over integer carrier queries,
-//! generic definitions checked once per admitted carrier family, and unbounded
-//! `i` / `u` carriers (`wiki/spec/language/numeric_values.md#integer-carrier-families`).
+// We verify integer carrier-family constraints, width-indexed and carrier-generic domains,
+// fixed-width queries, and unbounded `i`/`u` carrier formation
+// (`wiki/spec/language/numeric_values.md#integer-carrier-families`).
 
 use super::program;
 

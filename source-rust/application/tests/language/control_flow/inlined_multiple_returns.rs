@@ -1,6 +1,4 @@
-//! A helper that returns from both arms of a branch reaches its caller's loop
-//! with each arm's result, whether it stays a call (the default) or the build
-//! selects `SelectedAcyclicCallInlining` and it is inlined into the loop.
+// We verify that a helper returning from both arms of a branch preserves each arm's result in its caller's loop, both by default and under `SelectedAcyclicCallInlining`.
 
 use super::{program, support};
 

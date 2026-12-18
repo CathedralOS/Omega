@@ -1,8 +1,5 @@
-//! An unlocked project can be interpreted and compiled (packages/locks.md):
-//! its program entry comes from the standard library's default entry schema,
-//! which entry selection picks as the single supplier without a lock binding.
-//! Native production must admit that same schema rather than demand a binding
-//! only a lock can supply.
+// We verify that an unlocked project runs both interpreted and natively by admitting
+// the standard library's default entry schema without a lock binding.
 
 #[path = "../../support/declared_exit.rs"]
 mod declared_exit;

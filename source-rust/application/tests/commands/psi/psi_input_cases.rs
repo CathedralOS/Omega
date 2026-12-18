@@ -1,4 +1,5 @@
-//! Batch execution compiles one product, then runs each input independently.
+// We verify that batch Psi execution compiles one product and runs directory or
+// explicit stdin cases independently with isolated binary streams and work budgets.
 #[path = "../../support/mod.rs"]
 mod support;
 

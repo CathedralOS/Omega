@@ -1,3 +1,5 @@
+// Support test submodule for `arguments`: verifies `--profile`, `--build-args`, and `--` section forwarding and error rejection.
+
 use super::{Invocation, parse};
 use std::ffi::OsString;
 

@@ -1,5 +1,7 @@
-//! Explicit bit placements keep the declared scalar width across construction,
-//! native execution, and independent reception of the saved layout.
+// We verify that explicit bit-fragment layout placements preserve declared scalar widths across
+// native execution and saved Psi reception while refusing gaps, overlaps, and unestablished
+// exclusive raw views.
+
 #[path = "../../support/declared_exit.rs"]
 mod declared_exit;
 use declared_exit::project;

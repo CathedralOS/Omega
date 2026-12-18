@@ -1,4 +1,4 @@
-//! Prepare one target-bound product from source or a trusted saved program.
+// Support submodule for `execution`: prepares one target-bound runtime product or registered test plan from Omega source or an admitted saved `.psi` artifact.
 use crate::saved_program::{ExecutionProduct, SavedProgramError};
 use diagnostics::Diagnostic;
 use package_compilation::build_execution::BuildSnapshotRequest;
@@ -7,13 +7,13 @@ use std::path::PathBuf;
 
 pub(super) struct RunProduct {
     product: CompletedProduct,
-    pub(super) receiver_lock: Option<[u8; 32]>,
+    pub(super) receiver_lock: Option<[u8; 32]>, // Approved host `omega.lock` BLAKE3 digest when running a saved `.psi` artifact.
     pub(super) target: target::TargetProfile,
 }
 
 pub(super) struct RunArtifact<'product> {
     pub artifact: &'product terminal_codec::CanonicalTerminalArtifact,
-    pub image: Option<&'product RetainedNativeArtifact>,
+    pub image: Option<&'product RetainedNativeArtifact>, // Present only when a retained native image accompanied the product.
 }
 
 impl RunProduct {

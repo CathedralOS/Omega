@@ -1,5 +1,5 @@
-//! Same-family record and requirement-bound selection transport across
-//! proved-compatible indices (`wiki/spec/proofs/contracts.md#exact-matching-and-evidence-transport`).
+// Verifies same-family data record, operation record, and requirement-bound
+// selection transport across proved-compatible indices (`wiki/spec/proofs/contracts.md`).
 
 use crate::program;
 

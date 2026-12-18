@@ -1,4 +1,17 @@
-//! Inspect a selected source machine or decode a saved Psi artifact.
+// Inspection entry point for lowering a source machine to Psi or decoding a
+// saved Psi artifact without executing the program or emitting native code.
+//
+// Source inspection (`inspect_terminal` / `inspect_source`) resolves the target
+// profile, creates an isolated temporary workspace, opens the product through
+// `package_manager::project::open_product`, and lowers either one named machine
+// (`compiler::inspect`) or the whole module (`compiler::compile` for Psi).
+// Artifact inspection (`inspect_terminal_artifact`) decodes raw bytes under
+// `PsiLoadLimits` without requiring host producer trust. Submodules provide
+// source-origin attribution (`origins.rs`) and line-oriented text dumps
+// (`summary.rs`).
+//
+// Inspection never touches the project's persistent build directory, never runs
+// application code, and never enters native code generation.
 
 mod origins;
 mod summary;
@@ -20,7 +33,7 @@ pub struct InspectTerminalRequest {
 
 pub struct TerminalInspection {
     pub artifact: std::sync::Arc<CanonicalTerminalArtifact>,
-    pub optimizations: Option<OptimizationSelectionIdentity>,
+    pub optimizations: Option<OptimizationSelectionIdentity>, // Present for source inspection; `None` for decoded saved artifacts.
 }
 
 #[derive(Debug)]

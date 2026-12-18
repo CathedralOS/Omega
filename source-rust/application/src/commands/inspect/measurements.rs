@@ -1,5 +1,4 @@
-//! External benchmark summaries. Keep every case separate, including
-//! siblings that share an executable. These screens are advisory only.
+// Support submodule for `commands::inspect`: validates external ABBA complexity measurement TSVs and screens cases individually as advisory evidence.
 use std::{fmt::Write, io::Read, path::Path};
 
 pub(super) const FORMAT_VERSION: &str = "omega-complexity-measurements-v2";
@@ -12,16 +11,16 @@ const COLUMNS: &str =
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct MeasurementIdentity {
     pub target_name: String,
-    pub compiler_digest_hex: String,
-    pub compiler_version: String,
-    pub compiler_commit: String,
-    pub selection_kind: &'static str,
+    pub compiler_digest_hex: String, // 64-char BLAKE3 hex of `compiler_identity()`.
+    pub compiler_version: String,    // `OMEGA_VERSION` baked at build time.
+    pub compiler_commit: String,     // `OMEGA_COMMIT` baked at build time.
+    pub selection_kind: &'static str, // `"entry"` or `"helper"`.
     pub baseline_selection: String,
     pub candidate_selection: String,
     pub baseline_psi_fingerprint: String,
     pub candidate_psi_fingerprint: String,
-    pub baseline_optimizations_hex: String,
-    pub candidate_optimizations_hex: String,
+    pub baseline_optimizations_hex: String, // 64-char BLAKE3 hex of effective baseline optimizations.
+    pub candidate_optimizations_hex: String, // 64-char BLAKE3 hex of effective candidate optimizations.
 }
 
 impl MeasurementIdentity {
@@ -311,6 +310,8 @@ fn compare_with_binaries(
             );
             continue;
         }
+        // Columns follow an ABBA interleaved layout (`a1, b1, b2, a2`) plus
+        // cycle counts, reference timings, and a same-binary control (`aa1, aa2`).
         let [
             baseline_pass_one,
             candidate_pass_one,
@@ -348,6 +349,10 @@ fn compare_with_binaries(
         {
             return Err(invalid());
         }
+        // Require >= 10 us baseline/control floor, < 5% control drift, and >= 5%
+        // change across wall, cycles, and reference-normalized time with both
+        // interleaved passes agreeing in direction before calling a regression
+        // or improvement.
         let verdict = if baseline_mean < 10_000.0 || control_pass_one < 10_000.0 {
             inconclusive = true;
             "below floor"

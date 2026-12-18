@@ -1,3 +1,5 @@
+// We test Psi runtime admission and execution for platform console descriptors,
+// owned record sequences, atomic fences, and sum-typed constants.
 #[path = "../../support/project.rs"]
 mod project;
 #[cfg(any(

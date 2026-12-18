@@ -1,9 +1,12 @@
-//! Trapping arithmetic, shifts, and conversions on partial fixed-width integers
-//! (`1..=63` bits) agree between Psi interpretation and native execution.
+// Tests trapping arithmetic, shifts, and divisions on partial fixed-width integers
+// (`1..=63` bits) for Psi/native agreement and cross-target compilation.
+
 use std::process::Command;
 
 use super::program;
 
+// Trapping programs must exit non-zero in both Psi and native execution, so we
+// invoke `run` and `build` separately instead of using `program::assert_silent_return`.
 fn assert_trap_agreement(source: &str) {
     let (psi_output, psi_detail) = program::invoke(source, &["run"]);
     assert!(

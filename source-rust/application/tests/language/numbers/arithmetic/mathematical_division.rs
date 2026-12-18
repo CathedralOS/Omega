@@ -1,9 +1,6 @@
-//! End-to-end delivery checks for exact mathematical `/` returning `Rat`,
-//! checked `|integer|::quotient` and `|integer|::remainder`, zero-divisor
-//! formation guards, computational division/remainder proof bridges, and
-//! migrated `proof_integer_quotient_remainder` witnesses
-//! (`wiki/spec/language/numeric_values.md#mathematical-division`,
-//! `wiki/spec/proofs/contracts.md#total-arithmetic`).
+// We verify exact mathematical `/`, checked `|integer|::quotient`/`|integer|::remainder`,
+// zero-divisor formation guards, and computational division/remainder proof bridges
+// (`wiki/spec/language/numeric_values.md#mathematical-division`).
 
 #[path = "../../../support/project.rs"]
 mod project;

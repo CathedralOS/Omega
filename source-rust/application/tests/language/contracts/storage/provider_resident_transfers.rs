@@ -1,5 +1,5 @@
-//! A provider's resident extent retains both the bits and the linear claims of
-//! its field through a fresh view, a machine call and extraction of the Word.
+// We verify that a provider's resident extent retains field bits and linear custody claims across reborrows, calls, and saved Psi artifacts, rejecting vacant handbacks or forged claims.
+
 use super::domain_access_field_observations::{assert_resident_lifecycle, resident_project};
 use super::program;
 use platform_custody::temporary_directory::TemporaryDirectory;

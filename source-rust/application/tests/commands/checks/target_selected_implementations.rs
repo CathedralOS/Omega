@@ -1,17 +1,4 @@
-/*
-
-The Build, not the source, chooses which implementation backs a requirement on
-each target (`wiki/spec/build/provider_selection.md`, "Build-owned target
-selection"). A program declares ordinary named implementations, none of them
-marked with a target, and its Build has one `Build::select_provider` row per
-target.
-
-The positive program exercises the host row in the compiled executable and
-interprets the row for each hosted target. Its twin drops the
-`windows_x86_64` row: the three implementations are still in scope, but the
-compiler must refuse the program for that target rather than pick one.
-
-*/
+// Verifies Build-owned target provider selection across single-target runs, missing-row refusals, nested result contracts, and multi-target batch compilation (`wiki/spec/build/provider_selection.md`).
 
 use super::{project, support};
 

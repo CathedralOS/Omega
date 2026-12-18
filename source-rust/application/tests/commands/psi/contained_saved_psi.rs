@@ -1,10 +1,6 @@
-//! `omega run app.psi` without `--trusted-artifact` interprets saved Psi the
-//! host does not trust, contained
-//! (wiki/drafts/designs/psi_containment_audit.md, "Contained runtime admission").
-//! It gets the host's reviewed bindings, standard streams and the standalone
-//! Product grant: the working directory read/write at `/`, replaced by any
-//! explicit run directory mappings. It gets no native code, no network and no
-//! native compilation. A source run gets the same default directory grant.
+// We verify contained execution of untrusted saved Psi artifacts on Linux: default and
+// explicit directory mounts, stream capture, and refusal of network, process launch, and
+// untrusted native compilation.
 
 #![cfg(target_os = "linux")]
 
@@ -198,11 +194,11 @@ fn report(output: &Output) -> String {
 /// A saved program in its own consumer directory, with the host's reviewed
 /// package lock, after its source is out of reach.
 struct Saved {
-    _project: TemporaryDirectory,
-    consumer: PathBuf,
-    lock: PathBuf,
-    approval: String,
-    manifest: String,
+    _project: TemporaryDirectory, // Kept alive for the lifetime of the consumer directory and lock file.
+    consumer: PathBuf, // Isolated run directory containing only `app.psi` after source removal.
+    lock: PathBuf,     // Host-reviewed package lock moved out of the deleted source tree.
+    approval: String,  // BLAKE3 hex digest pinning `lock` via `OMEGA_HOST_PACKAGE_LOCK_BLAKE3`.
+    manifest: String, // Manifest identity printed by `--emit-psi`, used when opting into `--trusted-artifact`.
 }
 
 impl Saved {

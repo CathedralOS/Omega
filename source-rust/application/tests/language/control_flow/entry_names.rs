@@ -1,3 +1,5 @@
+// We verify that a machine's implicit entry state does not shadow a free helper, nested machine, or conformance helper named `entry`.
+
 use super::program;
 
 #[test]

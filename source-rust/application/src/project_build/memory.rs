@@ -1,4 +1,4 @@
-//! Opt-in readback for human build statistics. No extra work on a normal build.
+// Formats opt-in native stack-demand and per-block memory transfer statistics onto the optimization report, doing no work on normal builds.
 use product_publication::CompletedProduct;
 use std::fmt::Write;
 
@@ -161,6 +161,8 @@ pub(super) fn append(report: &mut String, product: &CompletedProduct) {
             let distinct = t
                 .distinct_bytes
                 .map_or_else(|| "unknown".into(), |n| n.to_string());
+            // `t.stores` buckets store counts by log2 transfer width (1, 2, 4, 8, 16, 32 bytes),
+            // so shifting each bucket count by its index sums total bytes stored.
             let bytes: u64 = t.stores.iter().enumerate().map(|(i, n)| n << i).sum();
             let _ = write!(
                 report,

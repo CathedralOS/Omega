@@ -1,8 +1,6 @@
-//! `reflect::inspect_record_fields<Record, callback>(@mutable context)` runs the
-//! callback once per field of `Record`, in declared order.
-//! Typed preparation writes those calls after checking the callback against
-//! the binder the library publishes; a callback that adds a precondition on
-//! its inputs is refused even when every generated call would meet it.
+// We test compile-time and runtime reflection field, schema, and case queries,
+// ordered record-field visitation, callback precondition rejection, and the
+// wire-protocol round-trip sample.
 
 #[path = "../../support/project.rs"]
 mod project;
@@ -27,6 +25,8 @@ fn run_project(route: &[&str], project: &Path) -> (Option<i32>, String) {
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr),
     );
+    // We run some fixtures directly in-tree under `samples/` and `tests/fixtures/`,
+    // so we clear build outputs and `omega.lock` afterward to keep the worktree clean.
     let _ = std::fs::remove_dir_all(project.join("build"));
     let _ = std::fs::remove_file(project.join("omega.lock"));
     (output.status.code(), report)

@@ -1,3 +1,4 @@
+// Verifies CLI test selectors (`--group`, `--tag`, `--exclude-tag`), default vs explicit test checking, and `--psi-work-budget` enforcement.
 use super::project;
 use std::process::Output;
 

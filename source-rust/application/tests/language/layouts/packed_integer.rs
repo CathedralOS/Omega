@@ -1,3 +1,7 @@
+// We verify packed integer, float, mask, and architecture-specific SIMD operations across Psi
+// interpretation, native execution (with and without vector promotion/inlining), cross-target
+// builds, and disassembly checks.
+
 #[path = "../../support/observations.rs"]
 mod observations;
 #[path = "../../support/mod.rs"]

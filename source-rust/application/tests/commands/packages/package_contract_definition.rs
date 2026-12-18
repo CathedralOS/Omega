@@ -1,4 +1,4 @@
-//! Review retains exact toolchain definitions used in public invariants.
+// Verifies that package review retains core toolchain definitions and policy comparisons used in public invariants and contracts while refusing unreviewed local definitions in those positions.
 use super::project;
 
 #[test]

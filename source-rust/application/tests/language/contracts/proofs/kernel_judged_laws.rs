@@ -1,13 +1,4 @@
-//! Laws the mathematical kernel judges, through the `omega` command.
-//!
-//! Stage 06's own tests read the kernel's judgment and re-verify its
-//! proof evidence. These run the same fixtures through every later stage, so an
-//! accepted law also survives publication and a refused one reaches the user
-//! as a diagnostic at its source position.
-//!
-//! The generic semiring machine once passed the checker and then failed
-//! publication: the trait's type argument was recorded under the requirement
-//! it instantiates, not under the machine that declares the record binder.
+// We run the mathematical kernel's stage-06 law fixtures through the full `omega` CLI so accepted laws survive publication and refused ones report source diagnostics.
 
 #[path = "../../../support/project.rs"]
 mod project;
@@ -33,6 +24,9 @@ fn check(fixture: &str) -> (Output, String) {
     (output, report)
 }
 
+// Regression guard: this generic semiring machine once passed stage 06 and then failed
+// publication because the trait's type argument was recorded under the instantiated
+// requirement rather than under the machine declaring the record binder.
 #[test]
 fn a_generic_machine_that_cites_its_semiring_law_compiles() {
     let (output, report) = check("semiring_identity/pass/cited");

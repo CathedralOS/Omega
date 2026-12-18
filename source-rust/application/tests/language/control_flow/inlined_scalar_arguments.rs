@@ -1,6 +1,4 @@
-//! A recursive call keeps its integer and Boolean inputs, by default and after
-//! its parity helper has been inlined into the caller because the build
-//! selects `SelectedAcyclicCallInlining`.
+// We verify that inlining a parity helper under `SelectedAcyclicCallInlining` preserves the integer and Boolean types of remaining arguments to a recursive call.
 
 use super::{program, support};
 

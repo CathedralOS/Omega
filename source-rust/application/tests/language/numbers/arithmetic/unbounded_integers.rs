@@ -1,6 +1,7 @@
-//! End-to-end delivery checks for unbounded computational integers `i` and `u`
-//! (`wiki/spec/language/numeric_values.md#unbounded-computational-integers`,
-//! `wiki/drafts/designs/computational_and_mathematical_integers.md`).
+// We verify unbounded computational integers `i` and `u` across arithmetic, conversions,
+// comparisons, and constants
+// (`wiki/spec/language/numeric_values.md#unbounded-computational-integers`), rejecting underflow,
+// mixed signs, unproved narrowing, and word-only bit operations.
 
 #[path = "../../../support/project.rs"]
 mod project;

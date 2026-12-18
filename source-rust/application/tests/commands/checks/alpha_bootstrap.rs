@@ -1,4 +1,4 @@
-//! Alpha goes through source publication, retained Psi trust, and normal build output staging.
+// Verifies that `alpha_bootstrap` publishes identical raw tapes from source and trusted saved Psi while refusing untrusted Psi or unsupported arithmetic without installing partial output.
 use super::project::{omega, stage};
 use std::fs;
 

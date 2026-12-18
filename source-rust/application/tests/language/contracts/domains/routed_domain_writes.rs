@@ -1,5 +1,5 @@
-//! Issuance names the machines that add a domain. The field writer rule
-//! decides which machines may change a value that already carries it.
+// Verifies `allow_readers` and `allow_writers` field-access rules across loans,
+// sums, slices, provider helpers, loops, and struct-stored views.
 
 use super::project;
 

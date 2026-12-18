@@ -1,3 +1,6 @@
+// Tests shift expressions in `requires` contracts, verifying shifted bounds,
+// totality requirements on shift counts, and sign/count-carrier preservation.
+
 use super::program;
 
 const WINDOW: &str = include_str!("../../../fixtures/numeric/run/contract_shifts/main.omg");

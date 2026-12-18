@@ -1,4 +1,13 @@
-//! An accepted Build sends a real datagram through its own registration's backing.
+// Integration test entry point for Build network authority and review consent.
+//
+// Each test stages temporary packages around a non-blocking loopback `UdpSocket`
+// peer (`Fixture`), then drives `omega packages update`, `omega build`, or
+// `open_products` to verify that Build datagram sends and reply receives require
+// explicit `--allow Network` and `--network-peer` backing, exact review-file
+// acceptance with tamper detection, per-registration `Networking::Inherit`
+// delegation without implicit grandchild forwarding, per-child reply isolation,
+// and checked provider recordings without live network access. On Unix, `git.rs`
+// adds Git-fetched dependency consent coverage.
 #[cfg(unix)]
 mod git;
 #[path = "../../../support/project.rs"]

@@ -1,4 +1,5 @@
-//! Core Allocator service and qualified-geometry allocation contracts.
+// We test the core `Allocator` boundary service, split/merge geometry and
+// origin compatibility, reach enforcement, and infallible implicit reclamation.
 #[path = "../support/project.rs"]
 mod project;
 #[path = "../support/mod.rs"]

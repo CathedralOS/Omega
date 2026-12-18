@@ -1,6 +1,7 @@
-//! An atomic exchange publishes the outcome supplied by its declared operation.
-//! Exercise the same storage through a shared borrow and check that neither a
-//! look-alike result nor another resident type can receive the event.
+// We verify that atomic exchange operations require exact core outcome types,
+// evaluate expected and replacement operands once in source order, and survive
+// saved-Psi roundtrips.
+
 use super::program;
 
 const OBSERVING: &str =

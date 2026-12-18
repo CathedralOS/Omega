@@ -1,13 +1,4 @@
-//! Interpret saved Psi the host does not trust, on the contained route.
-//!
-//! `omega run app.psi` admits saved Psi without producer trust
-//! (`psi_authorization::admit_contained_interpretation`). Runtime admission
-//! selects its host realizations and stops before optimization and native
-//! code. The interpreter then runs the contained artifact under an invocation
-//! account, output ceilings and a live-wait ceiling, with no native provider,
-//! native services or components. Standard input is supplied as for source,
-//! and the working directory is mounted read/write at `/` unless explicit run
-//! directory mappings replace it.
+// Support submodule for `execution`: runs untrusted saved `.psi` artifacts on the contained interpretation route with bounded output, storage, and live-wait ceilings.
 
 use build_model::accounting::BuildEvaluationSponsor;
 use build_model::contracts::{
@@ -55,6 +46,9 @@ pub(super) fn standalone_filesystem(
     Ok(TerminalFilesystemDelegation::Mapped(directories))
 }
 
+// Contained saved `.psi` runs are never given a native provider, native
+// services, or host components; all resource limits flow through
+// `BuildEvaluationSponsor` + `TerminalRuntimeContainment`.
 pub(super) fn execute(
     contained: &psi_authorization::ContainedTerminalArtifact,
     artifact: &terminal_codec::CanonicalTerminalArtifact,

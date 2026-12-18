@@ -1,4 +1,5 @@
-//! A Product imports the exact files its Build emitted. The producing Build retains its own inputs.
+// End-to-end checks that a Product imports only the files emitted by its Build while the producing Build stays bound to its own admitted inputs.
+
 use super::project;
 
 use platform_custody::temporary_directory::TemporaryDirectory;

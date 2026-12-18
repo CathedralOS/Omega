@@ -1,17 +1,6 @@
-//! A type alias may assert its expansion's multiplicity: `data Count [copy] =
-//! u64;` and `data Held [linear] = Lease;` where `Lease` is linear.
-//!
-//! The program copies a `Count` (it reads `n` after binding `m` to it) and
-//! exits 0 only when the sum is right. Its twin differs in one word: it
-//! asserts that `Count` is `linear`, which `u64` is not, and the compiler
-//! refuses the alias at its name. The assertion changes nothing about the type:
-//! an alias and its expansion are the same type with the same multiplicity.
-//!
-//! `wiki/spec/language/generics.md#transparent-type-aliases`: "An alias may
-//! assert its target's multiplicity under the ordinary property rules. A carry
-//! list is invalid on both the alias and its target." The parser records the
-//! assertion (`pipeline/01_tokens-to-syntax-trees/tests/unit/alias_properties.rs`)
-//! and typing compares it with the expansion's multiplicity.
+// Tests transparent type-alias multiplicity assertions (`copy`, `linear`, affine)
+// per `wiki/spec/language/generics.md#transparent-type-aliases`, verifying that
+// matching assertions run cleanly and mismatched ones are refused at the alias name.
 
 use super::{program, support};
 

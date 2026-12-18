@@ -1,28 +1,6 @@
-//! A quotient of plain copyable data now runs: `Representative { value: 11 }
-//! as EquivalenceClass` stores the class as its representative, and the
-//! program reads it only through `Quotient::lift`, which calls the selected
-//! representative operation. Before, the ordinary reader refused quotient data
-//! outright, so the nineteen programs under
-//! `samples/spec/verification/quotient_closed_literal/` could not compile.
-//!
-//! `wiki/spec/proofs/quotients.md`: a class is formed by `as`, eliminated
-//! only by `Quotient::lift` or `Quotient::define`, and each elimination is
-//! judged by its selected congruence theorem.
-//!
-//! An operation may also return a class: `class_result` sends a class to a
-//! class through `Quotient::define` and `Quotient::lift`, and its congruence
-//! theorem relates the two results by the quotient's relation, `ensures
-//! equivalent(representative(left), representative(right))`. Before, the
-//! contract reader had no value for a machine call that returns data, so it
-//! refused that theorem ("clause operation has no supplying declaration"),
-//! and the congruence check accepted the result relation only when it was
-//! written as a comparison.
-//!
-//! The run program picks one of two classes at a join and lifts it with the
-//! constant `3i32`. Each twin changes one thing and is refused: a constant
-//! that misses `representative`'s precondition, a congruence theorem that
-//! relates the left representative to itself, and a carrier that is not
-//! copyable.
+// We verify that copyable and generic executable quotients form via `as`, eliminate only through
+// `Quotient::lift` or `Quotient::define` (`wiki/spec/proofs/quotients.md`), hide carrier fields,
+// and reject invalid equivalence or congruence laws.
 
 use super::{program, support};
 

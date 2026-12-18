@@ -1,4 +1,5 @@
-//! Exercise per-root lock, target, and acceptance isolation through the public `omega` CLI.
+// We verify that the public CLI isolates package locks, target sections, and
+// acceptance pins per project root.
 use super::support;
 
 use platform_custody::temporary_directory::TemporaryDirectory;

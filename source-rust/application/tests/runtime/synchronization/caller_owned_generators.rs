@@ -1,4 +1,6 @@
-//! Run the same caller-owned activations from source, saved Psi and the native executable.
+// End-to-end tests exercising caller-owned fixed activations, suspension
+// leases, per-step progress, cooperative task scheduling, and borrow custody
+// across source Psi, saved `.psi` replay, and native executables.
 
 #[path = "../../support/declared_exit.rs"]
 mod declared_exit;

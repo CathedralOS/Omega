@@ -1,3 +1,6 @@
+// Test-support helper verifying that a fixture's Psi run and native executable
+// both terminate with `expected_native_exit.txt` and identical stdout/stderr.
+
 use platform_custody::temporary_directory::TemporaryDirectory;
 #[path = "project.rs"]
 pub(super) mod project;

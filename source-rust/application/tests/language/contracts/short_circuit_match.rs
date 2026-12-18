@@ -1,4 +1,5 @@
-//! An arm can rely on the array element it had to read to select that arm.
+// We check that short-circuiting `match` guards preserve only the reads and bounds actually evaluated to select an arm, and skip unreached operands.
+
 use super::program;
 
 const SOURCE: &str = r"machine need(values: @[u32; 2]) -> u32

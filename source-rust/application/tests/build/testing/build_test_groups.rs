@@ -1,20 +1,4 @@
-/*
-
-End-to-end CLI check that a Build's test groups run
-(wiki/spec/build/testing.md).
-
-`builder.tests.group<Tests::arithmetic>()` registers an ordinary trait
-requirement as a test group. After the application compiles, every machine
-that satisfies the requirement is a test: it is checked again as its own root,
-run on the Psi interpreter and natively, and passes only by returning. A test
-that crashes refuses the build. These twins differ only in one test's expected
-sum.
-
-A duplicate registration fails before any tests run. The retired
-`tests.service` spelling follows ordinary name resolution even when a visible
-group and service match its arguments.
-
-*/
+// Exercises end-to-end test group discovery, cohort batching, native/Psi comparison, engine policies, process exit reporting, and per-group provider overrides.
 
 use super::project;
 

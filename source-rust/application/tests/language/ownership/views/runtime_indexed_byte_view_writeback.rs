@@ -1,3 +1,7 @@
+// We check that runtime-indexed byte-view field stores update only the selected
+// slot, keep sibling elements alive until replacement, and require proven
+// bounds and established storage.
+
 #[path = "../../../support/project.rs"]
 mod project;
 #[path = "../../../support/mod.rs"]
@@ -19,6 +23,8 @@ fn report(output: &process::Output) -> String {
     )
 }
 
+// We run with `--keep` so we can reopen the exact `program.oterm` artifact the
+// interpreter executed and inspect its lowered store/release order.
 fn run_and_reopen(project: &Path) -> String {
     let interpreted = omega(project, &["run", "--keep", "build.omg"]);
     let psi = report(&interpreted);

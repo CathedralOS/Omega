@@ -1,4 +1,5 @@
-//! Check one lock implemented with ordinary Omega atomic operations through the CLI.
+// We verify single-package atomic lock acquisition, compare-exchange, RMW bit
+// locks, helper-returned retry values, and deadlock rejection through the CLI.
 
 use super::program;
 

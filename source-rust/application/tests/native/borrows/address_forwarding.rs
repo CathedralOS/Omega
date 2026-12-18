@@ -1,5 +1,6 @@
-//! A machine returning an address can carry its caller's storage into a raw
-//! borrow. The returned integer alone owns no backing.
+// We verify that forwarding raw `address` values through helpers preserves the
+// originating storage's backing lifetime and refuses borrows after the owner
+// returns.
 use super::{Program, READ, report};
 
 const FORWARDERS: &str = r#"

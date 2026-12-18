@@ -1,7 +1,5 @@
-//! A right shift is two `>` that touch, and the same two `>` close two nested
-//! generic argument lists (wiki/spec/language/expressions.md). The program
-//! uses both forms. Its twin puts a space between the two `>` of the shift
-//! and is refused at the second one.
+// Tests that adjacent `>` tokens lex as right shift or nested generic closers
+// per `wiki/spec/language/expressions.md`, while whitespace between them is refused.
 
 use super::{program, support};
 

@@ -1,17 +1,21 @@
-/*
-
-Console adapter for `omega psi inspect`.
-
-We either compile a source program and extract the requested machine's Terminal
-Psi module (`InspectTerminalArguments::Source`, optionally writing the encoded
-`PSITERM\0` artifact to `--output`), or decode an existing `.psi` file from
-disk (`InspectTerminalArguments::Artifact`). In both cases we print the
-human-readable `terminal_summary` followed by the lowercase hex
-`program_fingerprint`.
-
-The receiving host can limit the file read before decoding.
-
-*/
+// Console adapter for `omega psi inspect` and `omega source complexity`.
+//
+// For `omega psi inspect`, we either compile a source program and extract the
+// requested machine's Terminal Psi module (`InspectTerminalArguments::Source`,
+// optionally writing the encoded `PSITERM\0` artifact to `--output`), or
+// decode an existing `.psi` file from disk (`InspectTerminalArguments::Artifact`,
+// with optional `--max-psi-input-bytes` cap and observation profile emit/verify).
+// In both cases we print `terminal_summary`, synchronization projection and
+// control summaries, and the lowercase hex `program_fingerprint`.
+//
+// For `omega source complexity`, we inspect the baseline (if `--compare` is
+// given) and candidate sequentially so only one module is retained in memory
+// at a time, print the measurement identity header and advisory reports,
+// optionally screen external TSV measurements against `MeasurementIdentity`
+// and BLAKE3 binary digests, and exit with status 1 if review is required.
+//
+// `inspection_error_exit_status` maps diagnostic refusals through
+// `CompilerRequestOutcome::of_refusal` so `Incomplete` preserves exit code 2.
 
 use std::path::Path;
 

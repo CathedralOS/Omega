@@ -1,3 +1,4 @@
+// Verifies that fixed-array slice windows agree across Psi and native registered tests and refuse missing Trap routes before execution.
 use super::project;
 
 const BUILD: &str = include_str!("../../fixtures/build/run/fixed_array_slice_window/build.omg");

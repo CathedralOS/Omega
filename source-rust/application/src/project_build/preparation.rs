@@ -1,4 +1,4 @@
-//! Prepare each distinct opened Product once, then plan its exact requested outputs.
+// Groups requested targets that share an opened `PlannedProduct` so each distinct product is staged, checked, or published once across its deployments.
 use super::{
     BuildObserver, CompilationTargets, OpenedProduct, ProjectBuildMode, ProjectBuildRequest,
     attribute_error, output_error,
@@ -17,8 +17,8 @@ use target::TargetProfile;
 pub(super) struct SharedProductCheck<'a> {
     pub stage: ProductStage<'a>,
     pub deployments: Vec<TargetProfile>,
-    pub checked: std::cell::OnceCell<Result<project_build::CheckedProduct, Vec<Diagnostic>>>,
-    pub shared_advisories_reported: std::cell::Cell<bool>,
+    pub checked: std::cell::OnceCell<Result<project_build::CheckedProduct, Vec<Diagnostic>>>, // Runs once on the first target and replays the result to siblings.
+    pub shared_advisories_reported: std::cell::Cell<bool>, // Ensures shared advisories and Psi hooks fire once across all targets.
 }
 
 enum NativePublicationState<'a> {
@@ -34,7 +34,7 @@ enum NativePublicationState<'a> {
 /// compilation, releasing each deployment as soon as its target finishes.
 pub(super) struct SharedNativePublication<'a> {
     state: std::cell::RefCell<NativePublicationState<'a>>,
-    typing_checkpoint: std::cell::RefCell<Option<project_build::RetainedProductTyping>>,
+    typing_checkpoint: std::cell::RefCell<Option<project_build::RetainedProductTyping>>, // Carried from registered-test planning so publication avoids re-typing.
 }
 
 impl<'a> SharedNativePublication<'a> {
@@ -262,6 +262,7 @@ pub(super) fn prepare_targets<'a>(
         match selected {
             Ok((directory, planned)) => {
                 let output = (index, profile, directory);
+                // Deduplicate by `PlannedProduct` identity so targets sharing one opened plan share one `ProductStage`.
                 if let Some(group) = products
                     .iter_mut()
                     .find(|group| std::ptr::eq(group.planned, planned))

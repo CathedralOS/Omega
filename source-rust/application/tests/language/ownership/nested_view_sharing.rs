@@ -1,7 +1,5 @@
-//! Nested states that pass mutable views to each other keep their writes natively.
-//!
-//! Native selection lets `put` reuse the view slots of `step`, which enters it;
-//! writes through either state still reach the caller's buffers.
+// Tests that nested states reusing mutable view slots preserve writes to caller
+// buffers and that record qualification and shared-lifetime views reject local escapes.
 
 use super::{program, support};
 

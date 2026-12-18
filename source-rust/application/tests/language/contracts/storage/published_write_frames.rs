@@ -1,12 +1,4 @@
-//! End-to-end verification of published write frames (`dependent_values.md#mutation-frames`):
-//! - cross-package callers preserving untouched fields from imported published frames
-//! - interface identity changing when a body widens its write frame with an unchanged header
-//! - generic `apply<F>` / `forward<G>` publishing write-frame binder dependencies
-//! - static requirement calls taking the selected conformer's published frame
-//! - runtime callable fields and boundary operations using the ceiling unless `ensures ... == old(...)`
-//! - atomic stores through shared references appearing in the published frame
-//! - fresh-backing `push` publishing `vec`, and local-only machines publishing an empty frame
-//! - save-and-restore of an indexed element listing that element's place
+// We verify published write frames end to end (`dependent_values.md#mutation-frames`), covering cross-package frame preservation, interface-identity invalidation, generic binder dependencies, ceilings, atomics, fresh backing, and save-and-restore.
 
 #[path = "../../../support/program.rs"]
 mod program;

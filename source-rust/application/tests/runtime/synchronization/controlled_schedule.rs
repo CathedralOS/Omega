@@ -1,5 +1,6 @@
-//! Controlled-schedule native and Psi execution tests exercising ordered lock
-//! acquisition, contention retries, release, wakeup, and reentry.
+// Controlled-schedule Psi and native tests exercising ordered two-lock
+// acquisition, compare-exchange wait/wakeup, helper-mapped outcomes, and
+// missing-release deadlock rejections.
 
 use super::program;
 

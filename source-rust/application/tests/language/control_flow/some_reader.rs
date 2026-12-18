@@ -1,3 +1,5 @@
+// We test existential `some S` reader packages across heterogeneous arrays, local element borrows, and runtime-indexed slices, verifying dispatch and rejecting mismatched, expired, or escaping openings.
+
 use super::program;
 
 const SOURCE: &str = include_str!("../../fixtures/callables/run/some_reader/main.omg");

@@ -1,5 +1,6 @@
-//! Forwarding keeps all possible sources when a loop selects an array element.
-//! Forming a new borrow still requires one exact parent.
+// Standalone integration test verifying that loop-carried array element references
+// retain all possible sources when forwarded, while forming a new mutable borrow
+// still requires a single exact parent.
 
 #[path = "../../../support/project.rs"]
 mod project;
@@ -14,6 +15,8 @@ fn observe(fixture: &str, arguments: &[&str]) -> (bool, String) {
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr),
     );
+    // `project::observe` runs directly inside the checked-in fixture directory,
+    // so we delete generated `build/` and `omega.lock` outputs to keep the tree clean.
     for path in [project.join("build"), project.join("omega.lock")] {
         let result = if path.is_dir() {
             std::fs::remove_dir_all(&path)

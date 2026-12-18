@@ -1,3 +1,5 @@
+// We test `take`, `write`, and `swap` on placed stable fields and arrays, enforcing per-element occupancy, linear custody, restoration before handback, and independent access permissions.
+
 use super::program;
 
 const PLACED_STABLE_ARRAY_TRANSFER: &str =

@@ -1,5 +1,6 @@
-//! Indexing an element-view subslice with a non-zero runtime start offset must
-//! apply `start * element_stride` once, not twice.
+// We verify that indexing and mutating an element-view subslice with a non-zero
+// runtime start offset applies `start * element_stride` once in both Psi and
+// native code.
 use super::Program;
 
 #[test]

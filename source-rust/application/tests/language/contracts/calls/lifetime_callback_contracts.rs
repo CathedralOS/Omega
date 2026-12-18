@@ -1,4 +1,5 @@
-//! Selecting a callback keeps the wrapper's lifetime and entry contract.
+// Verifies that selecting a callback preserves its wrapper's lifetime and entry
+// contracts and still rejects missing scalar requirements.
 
 use super::{program, support};
 

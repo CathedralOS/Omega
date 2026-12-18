@@ -1,4 +1,4 @@
-//! Inspect a planned Product without running its application or emitting native code.
+// Inspects a planned Product with source-origin tables attached so analysis tools can map Psi IDs back to source locations without emitting native code.
 
 use super::{InspectTerminalError, inspection_workspace};
 use crate::commands::compile::print_phases;

@@ -1,5 +1,7 @@
-//! A selected provider can establish different normal returns on the same
-//! borrowed words. The receiving activation decides which ones are feasible.
+// We verify that when a selected provider can return along different branches
+// writing borrowed words, the receiving activation's selector and actual words
+// determine which returns are feasible for progress.
+
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
 
 use super::{components, project};

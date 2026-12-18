@@ -1,4 +1,5 @@
-//! Exercise the Linux provider against a sparse sysfs CPU list on a host of any size.
+// Linux GNU integration tests exercising sparse sysfs CPU topology parsing via
+// an `LD_PRELOAD` shim and verifying `FilesystemContentRead` ceiling enforcement.
 #![cfg(all(target_os = "linux", target_env = "gnu"))]
 
 #[path = "../../support/project.rs"]
@@ -74,6 +75,9 @@ int __open_2(const char *path, int flags) {
         "{}",
         String::from_utf8_lossy(&built.stderr)
     );
+    // We compile a tiny `LD_PRELOAD` shim that intercepts `sysconf` and
+    // `__open_2` under `/sys/devices/system/cpu/` so we can feed synthetic
+    // sparse/truncated sibling topologies regardless of the host machine's cores.
     let shim = dir.join("host.so");
     let compiled = Command::new("cc")
         .current_dir(dir)

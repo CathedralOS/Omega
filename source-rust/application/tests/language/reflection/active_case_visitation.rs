@@ -1,5 +1,6 @@
-//! Active-case visitation admits only reachable payload callbacks and checks
-//! the declared callback interfaces even when the applied sum is empty.
+// We verify that active-case reflection visitation admits only reachable
+// payload callbacks and still enforces published callback interfaces when the
+// applied sum type is empty.
 #[path = "../../support/project.rs"]
 mod project;
 #[path = "../../support/mod.rs"]

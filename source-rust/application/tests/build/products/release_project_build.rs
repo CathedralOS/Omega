@@ -1,12 +1,4 @@
-//! Exercise an ordinary release caller that coordinates two independent project
-//! builds through `omega::build::build_project` (the same preparation, admission,
-//! and publication path used by the `omega` CLI).
-//!
-//! Positive twin: builds independent `kernel` and `bootloader` projects, receives
-//! both committed native artifacts, and packs them into one release image.
-//! Negative twin: breaks the `bootloader` producer so the release caller reports
-//! the failed producer before invoking the packer and observes no published
-//! bootloader executable.
+// End-to-end checks that a release caller orchestrating independent `omega::build::build_project` builds packs committed executables and aborts before packing when any producer fails.
 
 use compiler::CompilerRequestOutcome;
 use omega::build::{
@@ -17,14 +9,14 @@ use std::path::{Path, PathBuf};
 use target::TargetProfile;
 
 struct ReleaseError {
-    producer: &'static str,
-    failure: ProjectBuildFailure,
+    producer: &'static str, // Names which independent project build failed ("kernel" or "bootloader").
+    failure: ProjectBuildFailure, // Diagnostics and outcome returned by `build_project`.
 }
 
 struct PackedRelease {
-    kernel: BuiltProject,
-    bootloader: BuiltProject,
-    packed_image: PathBuf,
+    kernel: BuiltProject, // Committed kernel build result with its published ELF executable.
+    bootloader: BuiltProject, // Committed bootloader build result with its published ELF executable.
+    packed_image: PathBuf, // Path to the concatenated release image written only after both producers commit.
 }
 
 fn write_project(directory: &Path, name: &str, main_source: &str) -> PathBuf {

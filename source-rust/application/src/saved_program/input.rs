@@ -1,4 +1,4 @@
-//! Read saved Psi and bind execution to the manifest pinned by the receiving host.
+// Reads saved Psi bytes under optional host size limits and admits them either as host-pinned trusted artifacts or for contained interpretation.
 use diagnostics::Diagnostic;
 
 /// The receiving host may bound the encoded bytes before any Psi decoding.

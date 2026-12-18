@@ -1,12 +1,4 @@
-//! A call into a dependency must run the body that dependency provides. The
-//! consumer below names its dependency `kit` and calls `|kit|::value()`; the
-//! test compiles it with the provider returning 7, and again with only that
-//! literal changed to 9, and reads the saved Psi file: the consumer's call
-//! must reach the provider's machine, and that machine must return the
-//! provider's literal. A compiler that resolved the call to a stale or
-//! local body would return the same number both times. A dependency that is
-//! missing, registered under another alias, renamed or retyped is refused in
-//! the consumer, at the use that names what is missing.
+// Verifies via saved Psi artifacts that dependency calls execute the body supplied by the admitted provider and refuse missing, misaliased, renamed, or retyped providers at the consumer use site.
 
 #[path = "../../support/project.rs"]
 mod project;

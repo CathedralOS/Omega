@@ -1,8 +1,7 @@
-//! An unprovable signed subtraction fails promptly, however many path facts
-//! surround it. Its search once recursed through sign and bound queries for
-//! minutes before giving up; after pre-filtering non-extractable compound
-//! bounds (#7990), the prover decides directly that the operands' bounds
-//! exceed the carrier.
+// Tests that unprovable signed subtraction fails promptly instead of recursing
+// through sign and bound queries; after pre-filtering non-extractable compound
+// bounds (#7990), the prover directly reports that operand bounds exceed the carrier.
+
 use super::program;
 
 const SOURCE: &str =

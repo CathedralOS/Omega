@@ -1,5 +1,6 @@
-//! End-to-end acceptance tests for boundary slots used as static implementation views
-//! (`wiki/spec/language/conformances.md#boundary-slots-as-static-implementations`).
+// We test boundary slots used as static implementation views across Psi and native
+// execution, checking generic application identity, reach publication, provider law
+// blame, and rejection of runtime materialization.
 
 #[path = "../../support/project.rs"]
 mod project;

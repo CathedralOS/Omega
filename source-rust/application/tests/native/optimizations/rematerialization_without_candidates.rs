@@ -1,17 +1,10 @@
-//! A selected allocation-recovery rule whose input has nothing it can rewrite
-//! must still build: the rule is recorded as run, with no action. Selecting
-//! `ActiveResidentImmediateU64MultiUseRematerialization` used to fail every
-//! program it found nothing in, with `NoAction`, `NoCommonCandidate` or
-//! `FutureUseMismatch`.
-//!
-//! The spec rule: `wiki/spec/build/optimizations.md`, "Phase and product
-//! boundaries" (the execution record names every selected pass even when its
-//! input contains no eligible rewrite).
+// We verify that selecting `ActiveResidentImmediateU64MultiUseRematerialization`
+// still builds and runs when no rewrite candidate exists (`wiki/spec/build/optimizations.md`).
 
 #[path = "../../support/project.rs"]
 mod project;
 
-/// A call keeps a value in a fixed view, outside the rule's victim choice.
+// A call keeps its value in a fixed view outside the rule's victim choice.
 const CALL: &str = "machine add(a: u64, b: u64) -> u64 { a +% b }
 public machine main() crashes? Trap {
     let x: u64 = add(3u64, 4u64);
@@ -21,8 +14,7 @@ public machine main() crashes? Trap {
 }
 ";
 
-/// The immediate under pressure has one future use, not the several the rule
-/// rewrites.
+// The immediate under pressure has only one future use, below the multi-use threshold.
 const ONE_FUTURE_USE: &str = "public machine main() crashes? Trap {
     let k: u64 = 81985529216486895u64;
     let a: u64 = k +% 3u64;
@@ -44,6 +36,9 @@ machine build(builder: @mutable BuildPlan) {
 }
 ";
 
+// Selecting this pass used to fail candidate-less inputs with `NoAction`,
+// `NoCommonCandidate`, or `FutureUseMismatch`; per spec it must instead record
+// the pass as run with no action.
 #[test]
 fn rematerialization_with_nothing_to_rewrite_builds_and_runs() {
     for (name, main) in [("call", CALL), ("one-future-use", ONE_FUTURE_USE)] {

@@ -1,10 +1,5 @@
-//! End-to-end verification of the pure-Omega Psi benchmark runner (`tools/bench/`):
-//! - `list` prints the frozen `suite/v1` roster
-//! - `run --only floor --runs 1 --out /out/base.tsv` runs two-pass measurement
-//!   (uninstrumented + `--timings-tsv`), prints ms-only floor report, and writes
-//!   a valid `# omega-bench-results/1` TSV file
-//! - `diff` compares baseline vs candidate TSVs and classifies `MORE INPUT` vs
-//!   `SLOWER RATE` regressions.
+// End-to-end tests driving the pure-Omega Psi benchmark runner (`tools/bench/`)
+// across `list`, `run`, `diff`, `runtime-list`, `runtime`, and `runtime-diff`.
 #![cfg(all(
     any(target_os = "linux", target_os = "macos", windows),
     any(target_arch = "x86_64", target_arch = "aarch64")

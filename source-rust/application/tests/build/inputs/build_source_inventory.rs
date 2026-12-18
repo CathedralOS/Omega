@@ -1,4 +1,5 @@
-//! The local Build can read its admitted source and explicitly selected assets.
+// End-to-end checks that a Build reads only explicitly admitted assets and reaches nested dependencies solely through registered aliases.
+
 use super::project;
 
 #[test]

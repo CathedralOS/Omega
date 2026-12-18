@@ -1,5 +1,7 @@
-//! A scalar returned by an independent call stays equal to itself. Two calls
-//! through the same provider instruction can return different values.
+// We verify that each independent provider call produces a distinct scalar
+// observation (stable for itself, not equated across calls or backedges) and
+// that atomic reads reflect the exact word at that instruction.
+
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
 
 use super::{components, project};

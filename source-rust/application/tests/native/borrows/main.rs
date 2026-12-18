@@ -1,4 +1,22 @@
-//! Native address formation and checked upgrades both produce ordinary, typed borrows.
+// This crate is the end-to-end integration test suite for native borrows
+// (`borrow_at`, `borrow_mutable_at`, and `upgrade_mutability`) and the borrow
+// / view invariants they interact with. We stage temporary Omega projects
+// through `Program` with explicit `Build::enable_unsafe::<...>` grants for the
+// current host target, then invoke the `omega` CLI for `--check`, `run`, and
+// native `build` + execution. Submodules partition the suite by concern:
+// `address_forwarding` tracks raw-address lifetimes across helpers,
+// `nested_references` covers `@@T` slots and view reborrowing,
+// `qualifications` checks domain-membership preservation, `source_obligations`
+// runs accept/reject fixture twins, and `subslice_indexing` verifies
+// non-zero-offset stride accounting.
+
+// Raw address borrows (`borrow_at`, `borrow_mutable_at`) are native-only: Psi
+// refuses them before guest entry with exit code 200 and an `unavailable`
+// termination record, whereas `upgrade_mutability` runs identically in Psi and
+// native code. Saved `.psi` artifacts also omit source `Build` unsafe grants,
+// so standalone consumers cannot compile reachable native borrows without the
+// original source Product.
+
 #![cfg(all(
     any(target_os = "linux", target_os = "macos", target_os = "windows"),
     any(target_arch = "x86_64", target_arch = "aarch64"),
@@ -27,6 +45,8 @@ fn host_profile() -> &'static str {
     target::TargetProfile::host().target_name()
 }
 
+// Owns the staged temporary directory containing `build.omg`, `main.omg`, and
+// any emitted artifacts for one test invocation.
 struct Program(TemporaryDirectory);
 
 impl Program {

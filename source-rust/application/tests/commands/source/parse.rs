@@ -1,4 +1,5 @@
-//! The syntax-only command reads exactly the named file, including errors at its end.
+// We verify `omega source parse` byte-location diagnostics, deep-nesting stack
+// bounds, and byte-for-byte parity with the hosted Omega CLI when `OMEGA_HOSTED_CLI` is set.
 use platform_custody::temporary_directory::TemporaryDirectory;
 use std::fs;
 use std::process::Command;

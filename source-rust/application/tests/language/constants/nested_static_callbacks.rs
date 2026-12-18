@@ -1,4 +1,6 @@
-//! A selected nested machine inherits the static values of its own enclosing invocation.
+// Verifies that a nested machine passed as a static callback inherits its enclosing
+// invocation's static constants while still checking ordinary argument contracts.
+
 use super::program;
 
 const SOURCE: &str = r#"data StepFn = machine(value: u64) -> u64 reaches none;

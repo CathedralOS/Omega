@@ -1,20 +1,4 @@
-/*
-
-Exercise the provider selected by the Build in the interpreter and in a compiled executable.
-
-`Build::select_provider<Service, Native>(builder, target)` chooses which
-implementation answers a boundary requirement on one target
-(`wiki/spec/build/provider_selection.md`). Native application assembly once
-refused every such program before execution, even after the selected body was
-checked. The settled plan now reaches the boundary settlement with one
-provenance row per canonical plan row, so the call runs the selected machine.
-
-The control's entry traps unless `Service::go(3)` returns 4. Its twins keep
-the entry and change only the provider: an inline body runs the same way, and
-a provider that returns its input unchanged traps in both programs at the
-entry's own check rather than being refused before execution.
-
-*/
+// End-to-end checks that `Build::select_provider` selections (referenced, inline, generic, qualified, aliased, resident, and computed provider records) agree between Psi and native execution.
 
 use super::{project, support};
 
@@ -111,8 +95,8 @@ fn provider_constant_keeps_the_implementation_contract_obligation() {
 
 #[derive(Clone, Copy)]
 enum Invocation {
-    Interpret,
-    BuildAndRun,
+    Interpret,   // Execute through `omega run` (Psi interpreter).
+    BuildAndRun, // Compile and execute the native binary on the host.
 }
 
 fn run_fixture(
@@ -354,6 +338,9 @@ machine build(builder: @mutable BuildPlan) {{
     }
 }
 
+// Native assembly used to reject `Build::select_provider` programs before
+// execution even after the selected body checked; settled plans now carry one
+// provenance row per canonical plan row (`wiki/spec/build/provider_selection.md`).
 #[test]
 fn a_selected_referenced_provider_is_interpreted_and_compiled() {
     for invocation in [Invocation::Interpret, Invocation::BuildAndRun] {

@@ -1,4 +1,5 @@
-//! Generic wrappers retain type, const and selected machine arguments.
+// We verify that generic wrappers, callbacks, and activation-storage plans retain their type,
+// const, and selected machine arguments across forwarding, Psi, and native builds.
 
 use super::{program, support};
 

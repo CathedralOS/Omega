@@ -1,4 +1,4 @@
-//! Parse Build and runtime Product network and program launch grants.
+// Support submodule for `arguments`: parses Build and runtime Product `Network` and `ProgramLaunch` grant flags.
 use package_compilation::build_execution::{
     BuildNetworkInvocation, BuildNetworkPeer, BuildProgramBinding, BuildProgramInvocation,
 };
@@ -40,11 +40,11 @@ const RUN_PROGRAM_FLAGS: ProgramFlagSpelling = ProgramFlagSpelling {
     scope: "runtime Product",
 };
 
-/// Shared parser for `--[run-]allow ProgramLaunch` and `--[run-]program*` flags.
+// Shared parser for `--[run-]allow ProgramLaunch` and `--[run-]program*` flags.
 #[derive(Default)]
 pub(super) struct ProgramGrantArguments {
-    pub(super) allow: bool,
-    pub(super) bindings: Vec<BuildProgramBinding>,
+    pub(super) allow: bool, // Explicit `--[run-]allow ProgramLaunch` ceiling; required if `bindings` is non-empty.
+    pub(super) bindings: Vec<BuildProgramBinding>, // In CLI order; `--[run-]program-{read,write,timeout,artifact-store}` attach to the last entry.
 }
 
 impl ProgramGrantArguments {
@@ -79,6 +79,9 @@ impl ProgramGrantArguments {
                 .push(BuildProgramBinding::new(logical_path, executable)?);
             return Ok(true);
         }
+        // Per-program modifiers (`--[run-]program-artifact-store`, `-read`,
+        // `-write`, `-timeout`) scope to the most recently declared
+        // `--[run-]program` binding so multiple bindings can coexist in one CLI.
         if flags.artifact_store_flag == Some(token) {
             let binding = self
                 .bindings
@@ -144,11 +147,11 @@ impl ProgramGrantArguments {
     }
 }
 
-/// Unpinned runtime Product `ProgramLaunch` grants parsed from `omega run`.
+// Unpinned runtime Product `ProgramLaunch` grants parsed from `omega run`.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct RunProgramLaunchConfig {
-    pub(crate) allow: bool,
-    pub(crate) bindings: Vec<BuildProgramBinding>,
+    pub(crate) allow: bool, // Must be true whenever `bindings` is non-empty.
+    pub(crate) bindings: Vec<BuildProgramBinding>, // Resolved and pinned to executables by `pin()` before guest execution.
 }
 
 impl RunProgramLaunchConfig {
@@ -183,9 +186,9 @@ impl RunProgramLaunchConfig {
 #[derive(Default)]
 pub(super) struct Arguments {
     programs: ProgramGrantArguments,
-    allow_network: bool,
-    peer: Option<std::net::SocketAddr>,
-    max_datagram_bytes: Option<u16>,
+    allow_network: bool, // Explicit `--allow Network` ceiling; required if `peer` is set.
+    peer: Option<std::net::SocketAddr>, // Fixed numeric UDP destination (`--network-peer`).
+    max_datagram_bytes: Option<u16>, // Per-send UDP payload cap (`--network-max-datagram`); requires `peer`.
 }
 
 impl Arguments {
@@ -264,6 +267,8 @@ impl Arguments {
                 "program bindings require the root `--allow ProgramLaunch` permission".into(),
             );
         }
+        // Build-time `ProgramLaunch` runs child programs under a supervisor
+        // mode of this same `omega` executable, so record its path up front.
         if programs.allow {
             programs.worker = Some(
                 std::env::current_exe()

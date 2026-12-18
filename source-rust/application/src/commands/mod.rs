@@ -1,4 +1,15 @@
-// Console adapters that translate parsed CLI requests into orchestration or package-manager calls and format their results.
+// Console adapters for `omega` subcommands.
+//
+// Each submodule translates a validated `arguments::Invocation` variant into
+// calls on `omega::build`, `package_manager`, `execution`, `inspection`, or
+// `omega_source`, formats human-readable or machine-readable output, and maps
+// failure verdicts to the CLI's documented exit codes. This file also holds
+// shared warning printers for unused imports and unused declarations so
+// `compile` and `execution` format them identically.
+//
+// Scope boundary: compiler semantics, package transactions, and artifact
+// admission do not live here. Keep these modules thin presentation and exit
+// adapters over the library crates.
 
 #[path = "analyze/analyze.rs"]
 pub(crate) mod analyze;

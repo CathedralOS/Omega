@@ -1,6 +1,4 @@
-//! End-to-end verification of the path-based Build program launch contract
-//! (`wiki/spec/build/program_launch.md`) and staged project approval
-//! (`wiki/spec/packages/acceptance.md#restricted-build-acceptance`).
+// Integration tests for path-based Build program launch pinning, subset delegation, directory remapping, and version-4 review enforcement (`wiki/spec/build/program_launch.md`, `wiki/spec/packages/acceptance.md#restricted-build-acceptance`).
 #![cfg(all(
     any(target_os = "linux", windows),
     any(target_arch = "x86_64", target_arch = "aarch64")

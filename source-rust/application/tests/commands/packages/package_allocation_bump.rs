@@ -1,4 +1,4 @@
-//! Bump-only consumers check the strategy's package and retain custody of its output.
+// Verifies that a UEFI package can depend on the bundled `allocation_bump` strategy, retain custody of carved extents, and reject callers that drop the required length contract without modifying `omega.lock`.
 use super::project;
 
 #[test]

@@ -1,25 +1,25 @@
-// Parse arguments for `omega psi inspect`, selecting either source compilation (`--machine`) or a saved `.psi` file (`--artifact`).
+// Support submodule for `arguments`: parses `omega psi inspect` for either source compilation (`--machine`) or a saved `.psi` file (`--artifact`).
 
 use std::path::PathBuf;
 
 pub(super) const USAGE: &str = "usage: omega psi inspect --machine <qualified> [--target <name>] [--output <file>] <root.omg>\n       omega psi inspect --artifact <file> [--max-psi-input-bytes <bytes>] [--emit-observation-profile <new-file> | --verify-observation-profile <file>]";
 
 pub(crate) enum ProfileAction {
-    Emit(PathBuf),
-    Verify(PathBuf),
+    Emit(PathBuf),   // Write a new observation profile file (`--emit-observation-profile`).
+    Verify(PathBuf), // Check the artifact against an existing profile (`--verify-observation-profile`).
 }
 
 pub(crate) enum InspectTerminalArguments {
     Source {
-        machine: String,
-        root_path: PathBuf,
-        target_name: Option<String>,
-        output: Option<PathBuf>,
+        machine: String,             // Qualified machine name required by `--machine`.
+        root_path: PathBuf,          // Omega source root; `.psi` files are refused here.
+        target_name: Option<String>, // Defaults to the host target profile when omitted.
+        output: Option<PathBuf>,     // Optional path to write the encoded `PSITERM\0` artifact.
     },
     Artifact {
-        path: PathBuf,
-        max_psi_input_bytes: Option<u64>,
-        profile: Option<ProfileAction>,
+        path: PathBuf,                    // Saved `.psi` file path (`--artifact`).
+        max_psi_input_bytes: Option<u64>, // Pre-decode file-size limit (`--max-psi-input-bytes`).
+        profile: Option<ProfileAction>,   // Optional observation profile emit or verify action.
     },
 }
 

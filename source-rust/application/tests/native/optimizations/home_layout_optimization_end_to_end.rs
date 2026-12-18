@@ -1,3 +1,7 @@
+// We verify zero-sentinel home-layout compaction (geometry, zero-init, repairs,
+// owned cleanup, and jointly recasted aliases) agrees between Psi and native
+// while refusing unsafe equal-size recasts.
+
 #[path = "../../support/project.rs"]
 mod project;
 

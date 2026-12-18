@@ -1,4 +1,5 @@
-//! Installed Build files use the same captured paths and file-local aliases as other sources.
+// End-to-end checks that installed and relocated toolchain library files keep their captured paths, declared bundle names, reach ceilings, and Build-log ordering.
+
 use super::{project, support};
 
 use platform_custody::temporary_directory::TemporaryDirectory;

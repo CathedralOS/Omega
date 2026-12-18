@@ -1,4 +1,5 @@
-//! Package review retains each reason that an exposed service needs attention.
+// We test package audit classification of exposed core services, unsafe borrow origins,
+// native image load versus foreign execution, root-marked critical services, and project isolation.
 use super::support;
 
 use platform_custody::temporary_directory::TemporaryDirectory;

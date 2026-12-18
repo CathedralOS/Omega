@@ -1,19 +1,4 @@
-/*
-
-End-to-end CLI checks for advisory unreachable-branch warnings (`omega --check`).
-
-An unreachable-branch warning is advisory: it is printed to `stderr` while compilation
-still succeeds (`exit 0`). We run `omega --check` on the contract fixtures under
-the CLI and shared `tests/fixtures/contracts/pass/` directories and count the `warning: unreachable branch:` lines:
-- A transition or match arm that contradicts its machine's `requires` clause
-  warns once.
-- A contradiction inside a generic machine warns once for the authored machine
-  rather than once per instantiation.
-- A `_` arm after arms naming every declared case warns once.
-- Consistent branches and branches pruned only after generic specialization stay
-  quiet.
-
-*/
+// Verifies advisory `warning: unreachable branch:` diagnostics under `omega --check` for contradictory transition/match arms, generic deduplication, dead wildcards, and quiet consistent branches.
 
 use super::{project, support};
 

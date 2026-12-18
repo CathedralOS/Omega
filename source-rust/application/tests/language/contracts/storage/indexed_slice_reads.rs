@@ -1,4 +1,5 @@
-//! A caller can rely on the byte it observed until a write reaches that slice.
+// We check that guarded indexed slice and array reads satisfy callee requirements until a write invalidates the slice, and refuse out-of-bounds or non-NUL calls.
+
 use super::program;
 
 const SOURCE: &str = r#"machine take(view: @[u8], i: u64) -> u8

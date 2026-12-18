@@ -1,14 +1,7 @@
-//! A generic data declaration may reserve retired member numbers or leave
-//! its representation opaque. Before, the lowering reader refused both at
-//! the declaration ("generic data with a quotient, opaque shape or retired
-//! members"), so `data Lookup<T> { #1 case Found(..); retired #3; }` and
-//! `boundary data Handle<T>;` could not be declared in the package being
-//! compiled, whatever used them.
-//!
-//! `wiki/spec/layouts/plans.md`: "`retired #N;` reserves removed
-//! identities", and "these identities are not runtime discriminants".
-//! `wiki/spec/resources/authority.md`, "Establishment routes": "`boundary
-//! data` leaves representation supplied at a crossing".
+// We verify that generic data declarations may reserve retired case numbers
+// (`wiki/spec/layouts/plans.md`) or stay opaque across boundaries
+// (`wiki/spec/resources/authority.md`), while rejecting duplicate identities and unsupplied
+// zero-initialization.
 
 use super::program;
 

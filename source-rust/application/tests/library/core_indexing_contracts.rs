@@ -1,11 +1,5 @@
-//! End-to-end native and Psi tests for contract-gated core indexing
-//! (`source/library/core/collections/indexing.omg` and `source/library/core/collections/slice.omg`).
-//!
-//! Bracket syntax and direct named calls to all 12 core indexing primitives, as
-//! well as the `core/slice.omg` helpers (`slice_index`, `slice_range`), prove
-//! their contracts through Stage 06 `CollectionRequirement` checking and execute
-//! identically on Psi and native targets. Negative twins with out-of-bounds
-//! indices or invalid ranges are refused at the contract obligation.
+// We test contract-gated core slice and fixed-array indexing primitives and
+// `core/slice.omg` helpers for Psi/native agreement and out-of-bounds refusals.
 
 #[path = "../support/observations.rs"]
 mod observations;

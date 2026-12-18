@@ -1,4 +1,6 @@
-//! Omega calls keep the semantic width of values travelling in integer registers.
+// Tests that width-generic calls preserve the semantic bit-width and sign of
+// partial-width integers across register and stack parameter slots.
+
 use super::program;
 
 #[test]
@@ -20,6 +22,8 @@ machine main() crashes? Trap {
     program::assert_silent_return(source);
 }
 
+// Nine parameters spill the last `u24` past the integer argument registers onto
+// the stack on both SysV x86_64 and ARM64, checking stack-slot width preservation.
 #[test]
 fn a_partial_word_in_the_ninth_parameter_returns_with_its_high_bit() {
     let source = r"

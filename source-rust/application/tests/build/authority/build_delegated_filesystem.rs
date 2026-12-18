@@ -1,7 +1,4 @@
-//! Delegated child filesystem views (`|dependency|::with_filesystem`), exact
-//! `omega::build/filesystem.omg` host bindings, concurrent children reading the
-//! same path from different views, and rejection of missing bindings before the
-//! first observable write (`wiki/spec/build/scoped_execution.md`).
+// Integration tests for delegated child filesystem views (`|dependency|::with_filesystem`), borrowed memory-filesystem lifetimes, concurrent view isolation, and pre-entry missing-binding rejection (`wiki/spec/build/scoped_execution.md`).
 
 #[path = "../../support/project.rs"]
 mod project;

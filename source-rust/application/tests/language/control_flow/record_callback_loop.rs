@@ -1,4 +1,4 @@
-//! Copied loop bodies retain the exact selected operation.
+// We verify that copied loop bodies retain their selected record callback operation and reject signatures whose borrow access differs from the requirement.
 
 use super::{program, support};
 

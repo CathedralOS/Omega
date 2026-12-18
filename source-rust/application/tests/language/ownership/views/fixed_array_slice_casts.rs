@@ -1,12 +1,6 @@
-//! The owner ruling on slices and fixed-array references: `as` converts
-//! between `@[T; N]` and `@[T]` at the call site, and an expected argument
-//! type alone performs no conversion. The slice covers all `N` elements of the
-//! same backing, and its length comes from the array type. The other way,
-//! `view as @[T; N]` needs a proof that the view holds exactly `N` elements,
-//! and `@view[a..b] as @[T; N]` selects that window first; both borrow the
-//! view's own storage.
-//!
-//! See `wiki/spec/layouts/recasts.md`, "Slices and fixed-array references".
+// We test explicit `as` casts between fixed-array references (`@[T; N]`) and
+// slices (`@[T]`), including proven-length windows, mutable exclusivity, and
+// scaled-window recasts (`wiki/spec/layouts/recasts.md`).
 
 #[path = "../../../support/observations.rs"]
 mod observations;

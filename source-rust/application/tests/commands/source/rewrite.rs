@@ -1,4 +1,5 @@
-//! End-to-end tests for `omega source rewrite <ExactRule>... [--target <name>] [--check] <root.omg>`.
+// We test `omega source rewrite` across redundant-terminates, effect-clause,
+// call-marker, and invokes rules, `--check` dry runs, and distinct error exit codes.
 
 use platform_custody::temporary_directory::TemporaryDirectory;
 use std::fs;

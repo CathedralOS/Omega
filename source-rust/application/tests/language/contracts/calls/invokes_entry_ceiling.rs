@@ -1,4 +1,5 @@
-//! End-to-end native/Psi twins for `invokes` as an entry ceiling.
+// Verifies end-to-end native and Psi agreement for `invokes` as an entry ceiling
+// across provider chains, supplied callbacks, and registered handler entries.
 
 use super::program;
 

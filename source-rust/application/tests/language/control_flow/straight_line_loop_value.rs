@@ -1,9 +1,4 @@
-//! A loop body built from chained sub-expressions keeps its value natively.
-//!
-//! The source compiler gives each sub-expression of `acc + (kw ^ (acc >> 3))`
-//! its own block, so native selection folds `block -> edge copies -> block`
-//! chains into one block. The fixture checks the folded loop returns the same
-//! value as Psi.
+// We verify that folding chained sub-expression blocks (`block -> edge copies -> block`) in native selection preserves the loop's value against Psi.
 
 use super::{program, support};
 

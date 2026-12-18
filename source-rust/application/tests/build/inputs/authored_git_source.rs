@@ -1,4 +1,5 @@
-//! Resolve the literal commit in a Build and repeat it after its transport disappears.
+// End-to-end checks that an authored Git dependency pin builds offline from its cached commit and respects borrowed-registration lifetimes.
+
 #![cfg(unix)]
 
 #[path = "../../support/project.rs"]
@@ -28,6 +29,9 @@ fn git(repo: &Path, args: &[&str]) -> String {
     String::from_utf8(output.stdout).unwrap().trim().to_owned()
 }
 
+// We override `GIT_SSH_COMMAND` to exec `git upload-pack` directly against the
+// local fixture repo so the SSH URL needs no network or daemon and can be
+// cleanly severed by renaming the directory before the offline rebuild.
 fn build(project: &Path, remote: &Path, output: &Path, offline: bool) -> Output {
     let mut command = Command::new(env!("CARGO_BIN_EXE_omega"));
     command.arg("build").arg("--build-dir").arg(output);

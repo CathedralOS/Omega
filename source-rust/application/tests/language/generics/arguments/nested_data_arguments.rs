@@ -1,3 +1,6 @@
+// We verify that nested data declarations, aliases, and pattern heads preserve distinct owner and
+// local generic arguments while keeping runtime value indices and existential witnesses scoped.
+
 use super::program;
 
 const ENVELOPE: &str =

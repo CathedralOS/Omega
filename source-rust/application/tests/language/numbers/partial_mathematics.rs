@@ -1,3 +1,6 @@
+// Tests partial mathematical definitions, proof-body sequence retention, and
+// pointwise strict-goal citations under `--check --verify`.
+
 use super::program::invoke;
 
 const SAMPLE: &str = include_str!("../../fixtures/partial_mathematics/pass/sample/main.omg");

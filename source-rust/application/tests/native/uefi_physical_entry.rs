@@ -1,31 +1,7 @@
-//! End-to-end tests for `uefi_x86_64::PhysicalEntry`, freestanding table views
-//! (`wiki/spec/build/foreign_storage.md#freestanding-table-views`), and the
-//! session-gated UEFI handoff contract (`wiki/spec/build/uefi_entry.md`).
-//!
-//! Verifies:
-//! 1. Direct freestanding `Build::bind(builder, uefi_x86_64::PhysicalEntry, |app|::efi_main)`
-//!    without any `UefiPhysicalEntry` adapter or `ProgramStorageEntry`, allowing
-//!    ordinary `reaches` and `terminates?`, emitting valid PE32+ (subsystem 10),
-//!    and replaying byte-identically from saved Psi without source.
-//! 2. Full end-to-end real-native-binding PE32+ emission and byte-identical
-//!    saved-Psi replay exercising:
-//!    - `EfiSystemTableExtents` + `|access|::view_extent` projection of
-//!      `boot_services`, `console_out`, and `runtime_services`,
-//!    - real bundled `system` `FunctionFieldBinding` calls for
-//!      `UefiBootServices` (`get_memory_map`, `allocate_pages`, `free_pages`,
-//!      `allocate_pool`, `free_pool`), package-private `UefiExitBootServicesLeaf`
-//!      (`exit_boot_services`, `retry_exit_boot_services`), and package-private
-//!      `UefiRuntimeServicesLeaf` (`set_virtual_address_map`),
-//!    - linear `EfiBootSession` (`Active` -> `ExitRetry` -> `Exited`) with
-//!      transaction-bound `EfiMemoryMapSnapshot` (`Acquired` -> `Finalized`) ->
-//!      post-exit `Extent in Granted & EfiPostExitRam`,
-//!    - post-exit `EfiSystemTable` / `EfiRuntimeServicesTable` survival under
-//!      `EfiRuntimeServicesSession in PhysicalMode` up to one-shot linear
-//!      `set_virtual_address_map` -> `EfiRuntimeServicesVirtual in VirtualMapped`.
-//! 3. Compile-time negative twins enforcing mutual exclusivity, session phases,
-//!    closed domain issuance, package-private `FunctionFieldBinding` leaves,
-//!    provenance-checked table views, snapshot finalization, and one-shot linear
-//!    `SetVirtualAddressMap`.
+// We verify `uefi_x86_64::PhysicalEntry`, freestanding table views
+// (`wiki/spec/build/foreign_storage.md#freestanding-table-views`), session-gated
+// UEFI handoff (`wiki/spec/build/uefi_entry.md`), extended-state and full-context
+// exit assembly, and compile-time negative twins.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -1927,6 +1903,9 @@ reaches |assembly|::MachineControl + |assembly|::InterruptControl
     let exe = std::fs::read(out_dir.join("omega-program.exe")).unwrap();
     check_pe32_plus_efi_image(&exe);
 
+    // Follow every direct `CALL rel32` (`0xe8`) in the PE32+ image to confirm
+    // the full-context `iretq` (`48 CF`), `sysretq` (`48 0F 07`), and `swapgs`
+    // (`0F 01 F8`) bodies remain reachable rather than being dead-stripped.
     let called_bodies: Vec<&[u8]> = exe
         .windows(5)
         .enumerate()

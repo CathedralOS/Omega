@@ -1,7 +1,7 @@
-//! Verify internal 128-bit SIMD `Lanes<T, N>` arguments and returns use vector
-//! registers (`v0..v7` on AArch64, `xmm0..xmm7` on x86-64) with >8 args falling
-//! back to the stack, passing `--every-validator` on both `macos_arm64` and
-//! `linux_x86_64` with native/Psi agreement.
+// We verify that internal 128-bit SIMD `Lanes<T, N>` arguments and returns use
+// vector registers (`v0..v7` on AArch64, `xmm0..xmm7` on x86-64) with stack
+// fallback past 8 args, passing `--every-validator` on `macos_arm64` and
+// `linux_x86_64` with native/Psi agreement.
 
 #[path = "../../support/project.rs"]
 mod project;

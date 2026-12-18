@@ -1,4 +1,6 @@
-//! Run both sides of each source obligation through the public checker.
+// We run each `fixtures/source_obligations/` accept/reject pair through
+// `omega --check` to verify that valid programs pass and invalid ones fail at
+// their expected obligation.
 use super::{project, support};
 
 fn check_twins(case: &str, diagnostic: &str) {

@@ -1,4 +1,5 @@
-//! Static applications retain layout queries and their entry contracts.
+// We verify that statically specialized copies of generic declarations preserve layout queries and
+// still enforce their entry preconditions.
 
 use super::{program, support};
 

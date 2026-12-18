@@ -1,7 +1,6 @@
-//! Resulting-value identity for named operation-record implementations:
-//! instantiated trait defaults, generic constructors of one schema application,
-//! and implementations passed as static arguments on calls
-//! (`wiki/spec/language/conformances.md#resulting-value-identity`).
+// We test resulting-value identity for named operation-record implementations across
+// qualified calls, forwarded arguments, instantiated trait defaults, generic
+// constructors, and static call arguments.
 
 use crate::program;
 

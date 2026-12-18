@@ -1,7 +1,6 @@
-//! Structural generic matching: domain-application data equations,
-//! const-index inference from domain-qualified parameters, and operand-type
-//! inference from generic call results, with positive/negative twins verified
-//! in both Psi and native execution.
+// We verify that structural generic matching recovers const capacities from domain equations,
+// infers const indices from domain-qualified parameters, and resolves generic call results without
+// guessing open binders.
 
 use super::program;
 
