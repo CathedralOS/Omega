@@ -3058,6 +3058,23 @@ impl<'a> SideTableContext<'a> {
         identity
     }
 
+    /// Returns the primitive storage home identity for a scalar value.
+    /// Policy-qualified scalars (`Wrapping`, `Saturating`, `Trapping`) use
+    /// their policy-qualified `PrimitiveScalar` storage home, whereas plain
+    /// and domain-only scalars share the base scalar home so domains attach
+    /// to the parameter or place.
+    pub(crate) fn scalar_home_identity(
+        &self,
+        scalar: ScalarType,
+        qualification: Qualification,
+    ) -> String {
+        if qualification.policy.is_some() {
+            self.scalar_identity(scalar, qualification)
+        } else {
+            format!("{scalar:?}")
+        }
+    }
+
     /// Interns a `ScalarApplication::LayoutObservation` for `(subject, measurement)`
     /// and returns its 1-based `ScalarApplicationId`.
     pub(super) fn intern_layout_observation(
@@ -4467,7 +4484,12 @@ impl<'a> SideTableContext<'a> {
                 let position = parameters.len();
                 if let Some(access) = self.reference_access(param_type_id) {
                     let home = match value_type {
-                        ValueType::Scalar(scalar, _) => Some(format!("{scalar:?}")),
+                        ValueType::Scalar(scalar, qualification) => {
+                            if qualification.policy.is_some() {
+                                self.intern_scalar_element_record(scalar, qualification);
+                            }
+                            Some(self.scalar_home_identity(scalar, qualification))
+                        }
                         ValueType::Record(..) | ValueType::Rigid(_) => None,
                     };
                     borrowed.push(Borrowed {
@@ -6009,7 +6031,12 @@ impl<'a> SideTableContext<'a> {
                     let position = parameters.len();
                     if let Some(access) = self.reference_access(param_type_id) {
                         let home = match value_type {
-                            ValueType::Scalar(scalar, _) => Some(format!("{scalar:?}")),
+                            ValueType::Scalar(scalar, qualification) => {
+                                if qualification.policy.is_some() {
+                                    self.intern_scalar_element_record(scalar, qualification);
+                                }
+                                Some(self.scalar_home_identity(scalar, qualification))
+                            }
                             ValueType::Record(..) | ValueType::Rigid(_) => None,
                         };
                         borrowed.push(Borrowed {

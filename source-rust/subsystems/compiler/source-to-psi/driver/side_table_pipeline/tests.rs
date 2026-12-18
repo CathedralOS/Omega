@@ -5280,3 +5280,156 @@ public machine main() -> i64 {
         "negative integer literal `-1i64` must lower to IntegerConstant(-1)"
     );
 }
+
+fn publish_inline_with_bundled_library(
+    test_name: &str,
+    source: &str,
+) -> Result<terminal_codec::CanonicalTerminalArtifact, Vec<diagnostics::Diagnostic>> {
+    let library_root = repo_root().join("source/library");
+    let temp_dir = std::env::temp_dir().join(format!(
+        "omega_side_table_{test_name}_{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    std::fs::create_dir_all(&temp_dir).expect("create temp test dir");
+    let main_path = temp_dir.join("main.omg");
+    std::fs::write(&main_path, source).expect("write main.omg");
+    let result = publish_sample_entry_with_imports(&temp_dir, "main.omg", &library_root);
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    result
+}
+
+#[test]
+fn match_returning_reference_and_policy_mutable_slice_parameter() {
+    let source = r#"
+use {omega}/language/core/numeric/numeric_policy.omg;
+
+machine select_row<'row>(
+    first: @'row [i64 in |numeric_policy|::Wrapping; 4],
+    second: @'row [i64 in |numeric_policy|::Wrapping; 4],
+    which: i64
+) -> @'row [i64 in |numeric_policy|::Wrapping; 4] {
+    match which {
+        0 -> first,
+        _ -> second
+    }
+}
+
+machine select_mutable_window<'row>(
+    row: @'row mutable [i64 in |numeric_policy|::Wrapping; 4],
+    which: i64
+) -> @'row mutable [i64 in |numeric_policy|::Wrapping]
+ensures result.length == 2 {
+    match which {
+        0 -> @mutable row[0..2],
+        _ -> @mutable row[2..4]
+    }
+}
+
+machine write_pair(window: @mutable [i64 in |numeric_policy|::Wrapping])
+requires window.length >= 2 {
+    window[0] = 7 as + |numeric_policy|::Wrapping;
+    window[1] = 11 as + |numeric_policy|::Wrapping;
+}
+
+public machine main() -> bool {
+    mutable left: [i64 in |numeric_policy|::Wrapping; 4] = [
+        1 as + |numeric_policy|::Wrapping,
+        2 as + |numeric_policy|::Wrapping,
+        3 as + |numeric_policy|::Wrapping,
+        4 as + |numeric_policy|::Wrapping
+    ];
+    let right: [i64 in |numeric_policy|::Wrapping; 4] = [
+        5 as + |numeric_policy|::Wrapping,
+        6 as + |numeric_policy|::Wrapping,
+        8 as + |numeric_policy|::Wrapping,
+        9 as + |numeric_policy|::Wrapping
+    ];
+    let window: @mutable [i64 in |numeric_policy|::Wrapping] =
+        select_mutable_window(@mutable left, 1);
+    write_pair(window);
+    let chosen_left: @[i64 in |numeric_policy|::Wrapping; 4] =
+        select_row(@left, @right, 0);
+    let chosen_right: @[i64 in |numeric_policy|::Wrapping; 4] =
+        select_row(@left, @right, 1);
+    chosen_left[2] == 7 && chosen_left[3] == 11 && chosen_right[0] == 5
+}
+"#;
+    let _ = publish_inline_with_bundled_library("match_ref_policy_slice", source).unwrap_or_else(
+        |errors| {
+            panic!("reference-returning match and policy mutable slice must publish: {errors:?}")
+        },
+    );
+}
+
+#[test]
+fn policy_qualified_borrowed_scalar_parameter_through_state_loan() {
+    let positive = r#"
+use {omega}/language/core/numeric/numeric_policy.omg;
+
+data Row {
+    cells: [i32 in |numeric_policy|::Wrapping; 2];
+}
+
+machine store(
+    value: @mutable i32 in |numeric_policy|::Wrapping,
+    incoming: i32 in |numeric_policy|::Wrapping
+) {
+    $value = incoming;
+}
+
+machine visit(rows: @mutable [Row; 2]) {
+    transition { _ -> apply(@mutable rows[1].cells[1], 42 as + |numeric_policy|::Wrapping) }
+    machine apply(
+        value: @mutable i32 in |numeric_policy|::Wrapping,
+        incoming: i32 in |numeric_policy|::Wrapping
+    ) {
+        store(value, incoming);
+    }
+}
+
+public machine main() -> bool {
+    mutable rows: [Row; 2];
+    visit(@mutable rows);
+    rows[1].cells[1] == 42 && rows[1].cells[0] == 0
+}
+"#;
+    let _ = publish_inline_with_bundled_library("policy_scalar_loan_pos", positive).unwrap_or_else(
+        |errors| panic!("policy-qualified borrowed scalar state loan must publish: {errors:?}"),
+    );
+
+    let negative = r#"
+use {omega}/language/core/numeric/numeric_policy.omg;
+
+data Row {
+    cells: [i32 in |numeric_policy|::Wrapping; 2];
+}
+
+machine store(
+    value: @mutable i32 in |numeric_policy|::Wrapping,
+    incoming: i32 in |numeric_policy|::Wrapping
+) {
+    $value = incoming;
+}
+
+machine visit(rows: @mutable [Row; 2]) {
+    transition { _ -> apply(@rows[1].cells[1], 42 as + |numeric_policy|::Wrapping) }
+    machine apply(
+        value: @mutable i32 in |numeric_policy|::Wrapping,
+        incoming: i32 in |numeric_policy|::Wrapping
+    ) {
+        store(value, incoming);
+    }
+}
+
+public machine main() -> bool {
+    mutable rows: [Row; 2];
+    visit(@mutable rows);
+    rows[1].cells[1] == 42
+}
+"#;
+    assert!(
+        publish_inline_with_bundled_library("policy_scalar_loan_neg", negative).is_err(),
+        "shared borrow passed to mutable policy-qualified scalar parameter must be rejected"
+    );
+}
