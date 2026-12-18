@@ -14,6 +14,15 @@ public const FIRST_WRITE_NONE: u8 = 0u8;
 public const FIRST_WRITE_READ: u8 = 1u8;
 public const FIRST_WRITE_WRITE: u8 = 2u8;
 
+// Packed per-block liveness state bits (1:1 with `local_lifetimes.rs`).
+public const BLOCK_STATE_FIRST_READ: u8 = 1u8;
+public const BLOCK_STATE_FIRST_WRITE: u8 = 2u8;
+public const BLOCK_STATE_FIRST_SEEN_MASK: u8 = 3u8;
+public const BLOCK_STATE_LIVE_IN: u8 = 4u8;
+public const BLOCK_STATE_LIVE_OUT: u8 = 8u8;
+public const NO_BLOCK_END: u64 = 18446744073709551615u64;
+public const NO_OVERLAY_BACKING: u64 = 18446744073709551615u64;
+
 public data LocalAccess [copy] {
     block_index: u64;
     point: u64;
@@ -1842,4 +1851,1129 @@ public machine collect_intrusive_overlay_group(
 {
     let step_budget: u64 = group_next_slot.length;
     walk_intrusive_overlay_loop(home_slot, group_next_slot, out_members, 0u64, step_budget)
+}
+
+// =========================================================================
+// Unbounded caller-slice CSR backward liveness solver & O(N log N) min-heap
+// uniform-interval overlay colorer (lifts 16-block / 16-slot / 64-range caps)
+// =========================================================================
+
+public data LifetimeCsrResult [copy] {
+    pinned: bool;
+    occupied_count: u64;
+}
+
+public data IntervalColoringCsrResult [copy] {
+    ok: bool;
+    has_any_sharing: bool;
+    home_count: u64;
+}
+
+data PendingPushResult [copy] {
+    failed: bool;
+    pending_count: u64;
+}
+
+data EmitRangesResult [copy] {
+    failed: bool;
+    occupied_count: u64;
+}
+
+// Unbounded slice disjointness check over sorted inclusive ranges.
+public machine ranges_disjoint_slices(
+    left: @[OccupiedRange],
+    left_count: u64,
+    right: @[OccupiedRange],
+    right_count: u64
+) -> bool
+    requires left_count <= 1000000u64 && right_count <= 1000000u64
+    requires left_count <= left.length && right_count <= right.length
+{
+    scan(left, left_count, right, right_count, 0u64, 0u64)
+
+    machine scan(
+        left: @[OccupiedRange],
+        left_count: u64,
+        right: @[OccupiedRange],
+        right_count: u64,
+        left_index: u64,
+        right_index: u64
+    ) -> bool
+        requires left_index <= left_count && left_count <= 1000000u64 && left_count <= left.length
+        requires right_index <= right_count && right_count <= 1000000u64 && right_count <= right.length
+        terminates by left_count - left_index + (right_count - right_index)
+    {
+        transition left_index < left_count && right_index < right_count {
+            false -> true,
+            true -> {
+                let lr: OccupiedRange = left[left_index];
+                let rr: OccupiedRange = right[right_index];
+                transition rr.end_point < lr.start_point {
+                    true -> scan(left, left_count, right, right_count, left_index, right_index + 1u64),
+                    false -> {
+                        transition rr.start_point <= lr.end_point {
+                            true -> false,
+                            false -> scan(left, left_count, right, right_count, left_index + 1u64, right_index)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Unbounded backward byte-range liveness solver over flat CSR predecessors and
+// single-byte packed `block_state` (1:1 with `local_lifetimes.rs::Lifetime::solve`).
+public machine solve_local_lifetime_csr(
+    accesses: @mutable [LocalAccess],
+    access_count: u64,
+    pred_offsets: @[u64],
+    pred_blocks: @[u64],
+    block_offsets: @[u64],
+    block_count: u64,
+    entry_block: u64,
+    boundaries: @mutable [u32],
+    block_state: @mutable [u8],
+    pending: @mutable [u64],
+    block_end: @mutable [u64],
+    occupied: @mutable [OccupiedRange],
+    initial_occupied_count: u64,
+    merged: @mutable [OccupiedRange]
+) -> LifetimeCsrResult
+    requires access_count <= accesses.length
+    requires block_count <= 1000000u64
+    requires block_count + 1u64 <= pred_offsets.length && block_count + 1u64 <= block_offsets.length
+    requires block_count <= block_state.length && block_count <= pending.length && block_count <= block_end.length
+    requires initial_occupied_count <= occupied.length
+    ensures result.occupied_count <= occupied.length
+{
+    match access_count == 0u64 {
+        true -> LifetimeCsrResult { pinned: false, occupied_count: initial_occupied_count },
+        false ->
+            match block_count == 0u64 || entry_block >= block_count {
+                true -> LifetimeCsrResult { pinned: true, occupied_count: initial_occupied_count },
+                false -> {
+                    match !accesses_sorted_csr(@accesses[..], access_count, 0u64) {
+                        true -> sort_accesses(accesses, access_count),
+                        false -> {}
+                    };
+                    let first_start: u32 = accesses[0u64].byte_start;
+                    let first_end: u32 = accesses[0u64].byte_end;
+                    let uniform: bool = uniform_span_csr(@accesses[..], access_count, first_start, first_end, 1u64);
+                    let boundary_count: u64 = match uniform {
+                        true ->
+                            match first_start < first_end {
+                                true ->
+                                    match boundaries.length >= 2u64 {
+                                        true -> {
+                                            boundaries[0u64] = first_start;
+                                            boundaries[1u64] = first_end;
+                                            2u64
+                                        },
+                                        false -> 0u64
+                                    },
+                                false ->
+                                    match boundaries.length >= 1u64 {
+                                        true -> {
+                                            boundaries[0u64] = first_start;
+                                            1u64
+                                        },
+                                        false -> 0u64
+                                    }
+                            },
+                        false ->
+                            match access_count <= 500000u64 && access_count * 2u64 <= boundaries.length {
+                                true -> {
+                                    collect_boundaries_csr(@accesses[..], access_count, boundaries, 0u64);
+                                    let raw_len: u64 = access_count * 2u64;
+                                    sort_boundaries_u32(boundaries, raw_len);
+                                    dedup_boundaries_u32(boundaries, raw_len)
+                                },
+                                false -> 0u64
+                            }
+                    };
+                    match boundary_count == 0u64 {
+                        true -> LifetimeCsrResult { pinned: true, occupied_count: initial_occupied_count },
+                        false -> {
+                            let work_base: u64 = match access_count <= 1000000u64 {
+                                true -> access_count + block_count,
+                                false -> 2000001u64
+                            };
+                            let over_budget: bool = boundary_count > 1000000u64 || work_base > 1000000u64 || (boundary_count * work_base) > 1000000u64;
+                            match over_budget {
+                                true -> LifetimeCsrResult { pinned: true, occupied_count: initial_occupied_count },
+                                false -> {
+                                    let seg_count: u64 = boundary_count - 1u64;
+                                    let seg_res: EmitRangesResult = solve_segments_csr(
+                                        @accesses[..],
+                                        access_count,
+                                        pred_offsets,
+                                        pred_blocks,
+                                        block_offsets,
+                                        block_count,
+                                        entry_block,
+                                        @boundaries[..],
+                                        seg_count,
+                                        0u64,
+                                        block_state,
+                                        pending,
+                                        block_end,
+                                        occupied,
+                                        initial_occupied_count
+                                    );
+                                    match seg_res.failed {
+                                        true -> LifetimeCsrResult { pinned: true, occupied_count: seg_res.occupied_count },
+                                        false -> {
+                                            let occ: u64 = seg_res.occupied_count;
+                                            match occ > 1u64 && !occupied_disjoint_asc_csr(@occupied[..], occ, 1u64) {
+                                                true -> {
+                                                    sort_occupied_ranges(occupied, occ);
+                                                    match occ <= merged.length {
+                                                        true -> {
+                                                            let merged_len: u64 = merge_occupied_csr(@occupied[..], occ, merged, 0u64, 0u64);
+                                                            copy_occupied_csr(@merged[..], occupied, merged_len, 0u64);
+                                                            LifetimeCsrResult { pinned: false, occupied_count: merged_len }
+                                                        },
+                                                        false -> LifetimeCsrResult { pinned: true, occupied_count: occ }
+                                                    }
+                                                },
+                                                false -> LifetimeCsrResult { pinned: false, occupied_count: occ }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+
+    machine accesses_sorted_csr(
+        accesses: @[LocalAccess],
+        len: u64,
+        idx: u64
+    ) -> bool
+        requires idx <= len && len <= accesses.length
+        terminates by len - idx
+    {
+        transition idx < len {
+            false -> true,
+            true -> {
+                let next: u64 = idx + 1u64;
+                transition next < len {
+                    false -> true,
+                    true ->
+                        match access_comes_before(accesses[next], accesses[idx]) {
+                            true -> false,
+                            false -> accesses_sorted_csr(accesses, len, next)
+                        }
+                }
+            }
+        }
+    }
+
+    machine uniform_span_csr(
+        accesses: @[LocalAccess],
+        len: u64,
+        byte_start: u32,
+        byte_end: u32,
+        idx: u64
+    ) -> bool
+        requires idx <= len && len <= accesses.length
+        terminates by len - idx
+    {
+        transition idx < len {
+            false -> true,
+            true -> {
+                let acc: LocalAccess = accesses[idx];
+                match acc.byte_start == byte_start && acc.byte_end == byte_end {
+                    true -> uniform_span_csr(accesses, len, byte_start, byte_end, idx + 1u64),
+                    false -> false
+                }
+            }
+        }
+    }
+
+    machine collect_boundaries_csr(
+        accesses: @[LocalAccess],
+        len: u64,
+        boundaries: @mutable [u32],
+        idx: u64
+    )
+        requires idx <= len && len <= accesses.length && len <= 500000u64 && len * 2u64 <= boundaries.length
+        terminates by len - idx
+    {
+        transition idx < len {
+            false -> {},
+            true -> {
+                let acc: LocalAccess = accesses[idx];
+                let pos: u64 = idx * 2u64;
+                let pos1: u64 = pos + 1u64;
+                match pos < boundaries.length && pos1 < boundaries.length {
+                    true -> {
+                        boundaries[pos] = acc.byte_start;
+                        boundaries[pos1] = acc.byte_end;
+                    },
+                    false -> {}
+                };
+                collect_boundaries_csr(accesses, len, boundaries, idx + 1u64)
+            }
+        }
+    }
+
+    machine clear_block_state_csr(
+        block_state: @mutable [u8],
+        block_count: u64,
+        idx: u64
+    )
+        requires idx <= block_count && block_count <= block_state.length
+        terminates by block_count - idx
+    {
+        transition idx < block_count {
+            false -> {},
+            true -> {
+                block_state[idx] = 0u8;
+                clear_block_state_csr(block_state, block_count, idx + 1u64)
+            }
+        }
+    }
+
+    machine seed_segment_csr(
+        accesses: @[LocalAccess],
+        access_count: u64,
+        block_count: u64,
+        byte_pos: u32,
+        block_state: @mutable [u8],
+        pending: @mutable [u64],
+        idx: u64,
+        pending_count: u64
+    ) -> PendingPushResult
+        requires idx <= access_count && access_count <= accesses.length
+        requires block_count <= block_state.length && block_count <= pending.length
+        requires pending_count <= block_count
+        ensures result.pending_count <= block_count
+        terminates by access_count - idx
+    {
+        transition idx < access_count {
+            false -> PendingPushResult { failed: false, pending_count: pending_count },
+            true -> {
+                let acc: LocalAccess = accesses[idx];
+                match acc.block_index < block_count {
+                    false -> PendingPushResult { failed: true, pending_count: pending_count },
+                    true ->
+                        match acc.byte_start <= byte_pos && byte_pos < acc.byte_end {
+                            true -> {
+                                let st: u8 = block_state[acc.block_index];
+                                match (st & BLOCK_STATE_FIRST_SEEN_MASK) == 0u8 {
+                                    true ->
+                                        match acc.is_write {
+                                            true -> {
+                                                block_state[acc.block_index] = st | BLOCK_STATE_FIRST_WRITE;
+                                                seed_segment_csr(accesses, access_count, block_count, byte_pos, block_state, pending, idx + 1u64, pending_count)
+                                            },
+                                            false -> {
+                                                block_state[acc.block_index] = st | BLOCK_STATE_FIRST_READ | BLOCK_STATE_LIVE_IN;
+                                                match pending_count < block_count {
+                                                    true -> {
+                                                        pending[pending_count] = acc.block_index;
+                                                        seed_segment_csr(
+                                                            accesses,
+                                                            access_count,
+                                                            block_count,
+                                                            byte_pos,
+                                                            block_state,
+                                                            pending,
+                                                            idx + 1u64,
+                                                            pending_count + 1u64
+                                                        )
+                                                    },
+                                                    false -> PendingPushResult { failed: true, pending_count: pending_count }
+                                                }
+                                            }
+                                        },
+                                    false -> seed_segment_csr(accesses, access_count, block_count, byte_pos, block_state, pending, idx + 1u64, pending_count)
+                                }
+                            },
+                            false -> seed_segment_csr(accesses, access_count, block_count, byte_pos, block_state, pending, idx + 1u64, pending_count)
+                        }
+                }
+            }
+        }
+    }
+
+    machine propagate_pred_span_csr(
+        pred_blocks: @[u64],
+        cursor: u64,
+        end_cursor: u64,
+        block_count: u64,
+        block_state: @mutable [u8],
+        pending: @mutable [u64],
+        pending_count: u64
+    ) -> PendingPushResult
+        requires cursor <= end_cursor && end_cursor <= pred_blocks.length
+        requires block_count <= block_state.length && block_count <= pending.length
+        requires pending_count <= block_count
+        ensures result.pending_count <= block_count
+        terminates by end_cursor - cursor
+    {
+        transition cursor < end_cursor {
+            false -> PendingPushResult { failed: false, pending_count: pending_count },
+            true -> {
+                let pred: u64 = pred_blocks[cursor];
+                match pred < block_count {
+                    false -> PendingPushResult { failed: true, pending_count: pending_count },
+                    true -> {
+                        let st: u8 = block_state[pred];
+                        let with_out: u8 = st | BLOCK_STATE_LIVE_OUT;
+                        block_state[pred] = with_out;
+                        match (st & (BLOCK_STATE_LIVE_IN | BLOCK_STATE_FIRST_SEEN_MASK)) == 0u8 {
+                            true -> {
+                                block_state[pred] = with_out | BLOCK_STATE_LIVE_IN;
+                                match pending_count < block_count {
+                                    true -> {
+                                        pending[pending_count] = pred;
+                                        propagate_pred_span_csr(pred_blocks, cursor + 1u64, end_cursor, block_count, block_state, pending, pending_count + 1u64)
+                                    },
+                                    false -> PendingPushResult { failed: true, pending_count: pending_count }
+                                }
+                            },
+                            false -> propagate_pred_span_csr(pred_blocks, cursor + 1u64, end_cursor, block_count, block_state, pending, pending_count)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine drain_pending_csr(
+        pred_offsets: @[u64],
+        pred_blocks: @[u64],
+        block_count: u64,
+        block_state: @mutable [u8],
+        pending: @mutable [u64],
+        pending_count: u64,
+        remaining_steps: u64
+    ) -> bool
+        requires block_count <= 1000000u64 && block_count + 1u64 <= pred_offsets.length
+        requires block_count <= block_state.length && block_count <= pending.length
+        requires pending_count <= block_count
+        terminates by remaining_steps
+    {
+        transition pending_count == 0u64 {
+            true -> false,
+            false -> {
+                transition remaining_steps == 0u64 {
+                    true -> true,
+                    false -> {
+                        let next_pending: u64 = pending_count - 1u64;
+                        let popped: u64 = pending[next_pending];
+                        match popped < block_count {
+                            false -> true,
+                            true -> {
+                                let start_c: u64 = pred_offsets[popped];
+                                let end_c: u64 = pred_offsets[popped + 1u64];
+                                match start_c <= end_c && end_c <= pred_blocks.length {
+                                    false -> true,
+                                    true -> {
+                                        let prop: PendingPushResult = propagate_pred_span_csr(
+                                            pred_blocks,
+                                            start_c,
+                                            end_c,
+                                            block_count,
+                                            block_state,
+                                            pending,
+                                            next_pending
+                                        );
+                                        match prop.failed {
+                                            true -> true,
+                                            false ->
+                                                drain_pending_csr(
+                                                    pred_offsets,
+                                                    pred_blocks,
+                                                    block_count,
+                                                    block_state,
+                                                    pending,
+                                                    prop.pending_count,
+                                                    remaining_steps - 1u64
+                                                )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine init_block_ends_csr(
+        block_offsets: @[u64],
+        block_state: @[u8],
+        block_end: @mutable [u64],
+        block_count: u64,
+        idx: u64
+    )
+        requires block_count <= 1000000u64 && block_count + 1u64 <= block_offsets.length
+        requires block_count <= block_state.length && block_count <= block_end.length
+        requires idx <= block_count
+        terminates by block_count - idx
+    {
+        transition idx < block_count {
+            false -> {},
+            true -> {
+                let next_off: u64 = block_offsets[idx + 1u64];
+                block_end[idx] = match (block_state[idx] & BLOCK_STATE_LIVE_OUT) != 0u8 && next_off > 0u64 {
+                    true -> next_off - 1u64,
+                    false -> NO_BLOCK_END
+                };
+                init_block_ends_csr(block_offsets, block_state, block_end, block_count, idx + 1u64)
+            }
+        }
+    }
+
+    machine emit_reverse_csr(
+        accesses: @[LocalAccess],
+        block_offsets: @[u64],
+        block_count: u64,
+        byte_pos: u32,
+        block_end: @mutable [u64],
+        occupied: @mutable [OccupiedRange],
+        occ_count: u64,
+        remaining: u64
+    ) -> EmitRangesResult
+        requires remaining <= accesses.length && block_count <= block_offsets.length && block_count <= block_end.length
+        requires occ_count <= occupied.length
+        ensures result.occupied_count <= occupied.length
+        terminates by remaining
+    {
+        transition remaining > 0u64 {
+            false -> EmitRangesResult { failed: false, occupied_count: occ_count },
+            true -> {
+                let idx: u64 = remaining - 1u64;
+                let acc: LocalAccess = accesses[idx];
+                match acc.block_index < block_count {
+                    false -> EmitRangesResult { failed: true, occupied_count: occ_count },
+                    true ->
+                        match acc.byte_start <= byte_pos && byte_pos < acc.byte_end {
+                            true -> {
+                                let base_off: u64 = block_offsets[acc.block_index];
+                                match base_off <= 4611686018427387903u64 && acc.point <= 4611686018427387903u64 {
+                                    false -> EmitRangesResult { failed: true, occupied_count: occ_count },
+                                    true -> {
+                                        let point: u64 = base_off + acc.point;
+                                        match acc.is_write {
+                                            true -> {
+                                                let cur_end: u64 = block_end[acc.block_index];
+                                                let end_point: u64 = match cur_end != NO_BLOCK_END {
+                                                    true -> cur_end,
+                                                    false -> point
+                                                };
+                                                block_end[acc.block_index] = NO_BLOCK_END;
+                                                match occ_count < occupied.length {
+                                                    true -> {
+                                                        occupied[occ_count] = OccupiedRange { start_point: point, end_point: end_point };
+                                                        emit_reverse_csr(
+                                                            accesses,
+                                                            block_offsets,
+                                                            block_count,
+                                                            byte_pos,
+                                                            block_end,
+                                                            occupied,
+                                                            occ_count + 1u64,
+                                                            idx
+                                                        )
+                                                    },
+                                                    false -> EmitRangesResult { failed: true, occupied_count: occ_count }
+                                                }
+                                            },
+                                            false -> {
+                                                match block_end[acc.block_index] == NO_BLOCK_END {
+                                                    true -> {
+                                                        block_end[acc.block_index] = point;
+                                                    },
+                                                    false -> {}
+                                                };
+                                                emit_reverse_csr(accesses, block_offsets, block_count, byte_pos, block_end, occupied, occ_count, idx)
+                                            }
+                                        }
+                                    }
+                                }
+                            },
+                            false -> emit_reverse_csr(accesses, block_offsets, block_count, byte_pos, block_end, occupied, occ_count, idx)
+                        }
+                }
+            }
+        }
+    }
+
+    machine emit_prefixes_csr(
+        block_offsets: @[u64],
+        block_end: @[u64],
+        block_count: u64,
+        occupied: @mutable [OccupiedRange],
+        occ_count: u64,
+        idx: u64
+    ) -> EmitRangesResult
+        requires idx <= block_count && block_count <= block_offsets.length && block_count <= block_end.length
+        requires occ_count <= occupied.length
+        ensures result.occupied_count <= occupied.length
+        terminates by block_count - idx
+    {
+        transition idx < block_count {
+            false -> EmitRangesResult { failed: false, occupied_count: occ_count },
+            true -> {
+                let end_pt: u64 = block_end[idx];
+                match end_pt != NO_BLOCK_END {
+                    true ->
+                        match occ_count < occupied.length {
+                            true -> {
+                                occupied[occ_count] = OccupiedRange { start_point: block_offsets[idx], end_point: end_pt };
+                                emit_prefixes_csr(block_offsets, block_end, block_count, occupied, occ_count + 1u64, idx + 1u64)
+                            },
+                            false -> EmitRangesResult { failed: true, occupied_count: occ_count }
+                        },
+                    false -> emit_prefixes_csr(block_offsets, block_end, block_count, occupied, occ_count, idx + 1u64)
+                }
+            }
+        }
+    }
+
+    machine solve_segments_csr(
+        accesses: @[LocalAccess],
+        access_count: u64,
+        pred_offsets: @[u64],
+        pred_blocks: @[u64],
+        block_offsets: @[u64],
+        block_count: u64,
+        entry_block: u64,
+        boundaries: @[u32],
+        seg_count: u64,
+        seg_idx: u64,
+        block_state: @mutable [u8],
+        pending: @mutable [u64],
+        block_end: @mutable [u64],
+        occupied: @mutable [OccupiedRange],
+        occ_count: u64
+    ) -> EmitRangesResult
+        requires access_count <= accesses.length && seg_idx <= seg_count && seg_count <= boundaries.length
+        requires block_count <= 1000000u64 && entry_block < block_count
+        requires block_count + 1u64 <= pred_offsets.length && block_count + 1u64 <= block_offsets.length
+        requires block_count <= block_state.length && block_count <= pending.length && block_count <= block_end.length
+        requires occ_count <= occupied.length
+        ensures result.occupied_count <= occupied.length
+        terminates by seg_count - seg_idx
+    {
+        transition seg_idx < seg_count {
+            false -> EmitRangesResult { failed: false, occupied_count: occ_count },
+            true -> {
+                let byte_pos: u32 = boundaries[seg_idx];
+                clear_block_state_csr(block_state, block_count, 0u64);
+                let seeded: PendingPushResult = seed_segment_csr(accesses, access_count, block_count, byte_pos, block_state, pending, 0u64, 0u64);
+                match seeded.failed {
+                    true -> EmitRangesResult { failed: true, occupied_count: occ_count },
+                    false -> {
+                        let drain_failed: bool = drain_pending_csr(
+                            pred_offsets,
+                            pred_blocks,
+                            block_count,
+                            block_state,
+                            pending,
+                            seeded.pending_count,
+                            block_count
+                        );
+                        match drain_failed || (block_state[entry_block] & BLOCK_STATE_LIVE_IN) != 0u8 {
+                            true -> EmitRangesResult { failed: true, occupied_count: occ_count },
+                            false -> {
+                                init_block_ends_csr(block_offsets, @block_state[..], block_end, block_count, 0u64);
+                                let rev: EmitRangesResult = emit_reverse_csr(
+                                    accesses,
+                                    block_offsets,
+                                    block_count,
+                                    byte_pos,
+                                    block_end,
+                                    occupied,
+                                    occ_count,
+                                    access_count
+                                );
+                                match rev.failed {
+                                    true -> rev,
+                                    false -> {
+                                        let pref: EmitRangesResult = emit_prefixes_csr(
+                                            block_offsets,
+                                            @block_end[..],
+                                            block_count,
+                                            occupied,
+                                            rev.occupied_count,
+                                            0u64
+                                        );
+                                        match pref.failed {
+                                            true -> pref,
+                                            false ->
+                                                solve_segments_csr(
+                                                    accesses,
+                                                    access_count,
+                                                    pred_offsets,
+                                                    pred_blocks,
+                                                    block_offsets,
+                                                    block_count,
+                                                    entry_block,
+                                                    boundaries,
+                                                    seg_count,
+                                                    seg_idx + 1u64,
+                                                    block_state,
+                                                    pending,
+                                                    block_end,
+                                                    occupied,
+                                                    pref.occupied_count
+                                                )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine occupied_disjoint_asc_csr(
+        occupied: @[OccupiedRange],
+        len: u64,
+        idx: u64
+    ) -> bool
+        requires idx >= 1u64 && idx <= len && len <= occupied.length
+        terminates by len - idx
+    {
+        transition idx < len {
+            false -> true,
+            true -> {
+                let prev: OccupiedRange = occupied[idx - 1u64];
+                let cur: OccupiedRange = occupied[idx];
+                let limit: u64 = match prev.end_point < 18446744073709551615u64 {
+                    true -> prev.end_point + 1u64,
+                    false -> prev.end_point
+                };
+                match cur.start_point > limit {
+                    true -> occupied_disjoint_asc_csr(occupied, len, idx + 1u64),
+                    false -> false
+                }
+            }
+        }
+    }
+
+    machine merge_occupied_csr(
+        occupied: @[OccupiedRange],
+        len: u64,
+        merged: @mutable [OccupiedRange],
+        idx: u64,
+        written: u64
+    ) -> u64
+        requires idx <= len && len <= occupied.length && len <= merged.length && written <= idx
+        ensures result <= len
+        terminates by len - idx
+    {
+        transition idx < len {
+            false -> written,
+            true -> {
+                let cur: OccupiedRange = occupied[idx];
+                match written > 0u64 {
+                    true -> {
+                        let last: OccupiedRange = merged[written - 1u64];
+                        let limit: u64 = match last.end_point < 18446744073709551615u64 {
+                            true -> last.end_point + 1u64,
+                            false -> last.end_point
+                        };
+                        match cur.start_point <= limit {
+                            true -> {
+                                let new_end: u64 = match cur.end_point > last.end_point {
+                                    true -> cur.end_point,
+                                    false -> last.end_point
+                                };
+                                merged[written - 1u64] = OccupiedRange { start_point: last.start_point, end_point: new_end };
+                                merge_occupied_csr(occupied, len, merged, idx + 1u64, written)
+                            },
+                            false -> {
+                                merged[written] = cur;
+                                merge_occupied_csr(occupied, len, merged, idx + 1u64, written + 1u64)
+                            }
+                        }
+                    },
+                    false -> {
+                        merged[0u64] = cur;
+                        merge_occupied_csr(occupied, len, merged, idx + 1u64, 1u64)
+                    }
+                }
+            }
+        }
+    }
+
+    machine copy_occupied_csr(
+        src: @[OccupiedRange],
+        dst: @mutable [OccupiedRange],
+        len: u64,
+        idx: u64
+    )
+        requires idx <= len && len <= src.length && len <= dst.length
+        terminates by len - idx
+    {
+        transition idx < len {
+            false -> {},
+            true -> {
+                dst[idx] = src[idx];
+                copy_occupied_csr(src, dst, len, idx + 1u64)
+            }
+        }
+    }
+}
+
+// Unbounded O(N log N) min-heap uniform-interval overlay colorer mirroring
+// `local_lifetimes.rs::color_intervals` (lifts the 16-slot `MAX_OVERLAY_SLOTS` cap
+// and replaces O(N^2) linear home scan with an O(log H) binary min-heap).
+public machine color_uniform_intervals_csr(
+    starts: @[u64],
+    ends: @[u64],
+    eligible: @[bool],
+    slot_count: u64,
+    candidates: @mutable [u64],
+    heap_last_use: @mutable [u64],
+    heap_home_slot: @mutable [u64],
+    backing: @mutable [u64]
+) -> IntervalColoringCsrResult
+    requires slot_count <= 1000000u64
+    requires slot_count <= starts.length && slot_count <= ends.length && slot_count <= eligible.length
+    requires slot_count <= candidates.length && slot_count <= heap_last_use.length
+    requires slot_count <= heap_home_slot.length && slot_count <= backing.length
+{
+    fill_no_backing(backing, slot_count, 0u64);
+    let cand_count: u64 = collect_eligible(eligible, slot_count, candidates, 0u64, 0u64);
+    match cand_count < 2u64 {
+        true -> IntervalColoringCsrResult { ok: true, has_any_sharing: false, home_count: cand_count },
+        false -> {
+            match !cands_sorted(starts, slot_count, @candidates[..], cand_count, 0u64) {
+                true -> sort_cands(starts, slot_count, candidates, cand_count),
+                false -> {}
+            };
+            sweep_min_heap(starts, ends, slot_count, @candidates[..], cand_count, 0u64, 0u64, heap_last_use, heap_home_slot, backing, false)
+        }
+    }
+
+    machine fill_no_backing(
+        backing: @mutable [u64],
+        len: u64,
+        idx: u64
+    )
+        requires idx <= len && len <= backing.length
+        terminates by len - idx
+    {
+        transition idx < len {
+            false -> {},
+            true -> {
+                backing[idx] = NO_OVERLAY_BACKING;
+                fill_no_backing(backing, len, idx + 1u64)
+            }
+        }
+    }
+
+    machine collect_eligible(
+        eligible: @[bool],
+        slot_count: u64,
+        candidates: @mutable [u64],
+        idx: u64,
+        written: u64
+    ) -> u64
+        requires idx <= slot_count && slot_count <= eligible.length && slot_count <= candidates.length && written <= idx
+        ensures result <= slot_count
+        terminates by slot_count - idx
+    {
+        transition idx < slot_count {
+            false -> written,
+            true ->
+                match eligible[idx] {
+                    true -> {
+                        candidates[written] = idx;
+                        collect_eligible(eligible, slot_count, candidates, idx + 1u64, written + 1u64)
+                    },
+                    false -> collect_eligible(eligible, slot_count, candidates, idx + 1u64, written)
+                }
+        }
+    }
+
+    machine cand_lt(
+        starts: @[u64],
+        slot_count: u64,
+        a: u64,
+        b: u64
+    ) -> bool
+        requires slot_count <= starts.length
+    {
+        match a < slot_count && b < slot_count {
+            true -> starts[a] < starts[b] || (starts[a] == starts[b] && a < b),
+            false -> a < b
+        }
+    }
+
+    machine cands_sorted(
+        starts: @[u64],
+        slot_count: u64,
+        candidates: @[u64],
+        len: u64,
+        idx: u64
+    ) -> bool
+        requires slot_count <= starts.length && idx <= len && len <= candidates.length
+        terminates by len - idx
+    {
+        transition idx < len {
+            false -> true,
+            true -> {
+                let next: u64 = idx + 1u64;
+                transition next < len {
+                    false -> true,
+                    true ->
+                        match cand_lt(starts, slot_count, candidates[next], candidates[idx]) {
+                            true -> false,
+                            false -> cands_sorted(starts, slot_count, candidates, len, next)
+                        }
+                }
+            }
+        }
+    }
+
+    machine sift_down_cands(
+        starts: @[u64],
+        slot_count: u64,
+        candidates: @mutable [u64],
+        start: u64,
+        end: u64,
+        remaining: u64
+    )
+        requires slot_count <= starts.length && end <= candidates.length && end <= 1000000u64 && start < end
+        terminates by remaining
+    {
+        let left: u64 = start * 2u64 + 1u64;
+        transition left < end && remaining > 0u64 {
+            true -> {
+                let right: u64 = left + 1u64;
+                let best: u64 = match right < end && cand_lt(starts, slot_count, candidates[left], candidates[right]) {
+                    true -> right,
+                    false -> left
+                };
+                match cand_lt(starts, slot_count, candidates[start], candidates[best]) {
+                    true -> {
+                        let tmp: u64 = candidates[start];
+                        candidates[start] = candidates[best];
+                        candidates[best] = tmp;
+                        sift_down_cands(starts, slot_count, candidates, best, end, remaining - 1u64)
+                    },
+                    false -> {}
+                }
+            },
+            false -> {}
+        }
+    }
+
+    machine build_cand_heap(
+        starts: @[u64],
+        slot_count: u64,
+        candidates: @mutable [u64],
+        len: u64,
+        cur: u64
+    )
+        requires slot_count <= starts.length && len <= candidates.length && len <= 1000000u64 && cur <= len
+        terminates by cur
+    {
+        transition cur > 0u64 {
+            true -> {
+                sift_down_cands(starts, slot_count, candidates, cur - 1u64, len, 24u64);
+                build_cand_heap(starts, slot_count, candidates, len, cur - 1u64)
+            },
+            false -> {}
+        }
+    }
+
+    machine drain_cand_heap(
+        starts: @[u64],
+        slot_count: u64,
+        candidates: @mutable [u64],
+        end: u64
+    )
+        requires slot_count <= starts.length && end <= candidates.length && end <= 1000000u64
+        terminates by end
+    {
+        transition end > 1u64 {
+            true -> {
+                let last: u64 = end - 1u64;
+                let tmp: u64 = candidates[0u64];
+                candidates[0u64] = candidates[last];
+                candidates[last] = tmp;
+                sift_down_cands(starts, slot_count, candidates, 0u64, last, 24u64);
+                drain_cand_heap(starts, slot_count, candidates, last)
+            },
+            false -> {}
+        }
+    }
+
+    machine sort_cands(
+        starts: @[u64],
+        slot_count: u64,
+        candidates: @mutable [u64],
+        len: u64
+    )
+        requires slot_count <= starts.length && len <= candidates.length && len <= 1000000u64
+    {
+        build_cand_heap(starts, slot_count, candidates, len, len / 2u64);
+        drain_cand_heap(starts, slot_count, candidates, len);
+    }
+
+    machine min_heap_lt(
+        last_a: u64,
+        home_a: u64,
+        last_b: u64,
+        home_b: u64
+    ) -> bool {
+        last_a < last_b || (last_a == last_b && home_a < home_b)
+    }
+
+    machine min_heap_sift_up(
+        heap_last_use: @mutable [u64],
+        heap_home_slot: @mutable [u64],
+        idx: u64,
+        remaining: u64
+    )
+        requires idx < heap_last_use.length && idx < heap_home_slot.length
+        terminates by remaining
+    {
+        transition idx > 0u64 && remaining > 0u64 {
+            true -> {
+                let parent: u64 = (idx - 1u64) / 2u64;
+                match min_heap_lt(heap_last_use[idx], heap_home_slot[idx], heap_last_use[parent], heap_home_slot[parent]) {
+                    true -> {
+                        let tmp_l: u64 = heap_last_use[parent];
+                        let tmp_h: u64 = heap_home_slot[parent];
+                        heap_last_use[parent] = heap_last_use[idx];
+                        heap_home_slot[parent] = heap_home_slot[idx];
+                        heap_last_use[idx] = tmp_l;
+                        heap_home_slot[idx] = tmp_h;
+                        min_heap_sift_up(heap_last_use, heap_home_slot, parent, remaining - 1u64)
+                    },
+                    false -> {}
+                }
+            },
+            false -> {}
+        }
+    }
+
+    machine min_heap_sift_down(
+        heap_last_use: @mutable [u64],
+        heap_home_slot: @mutable [u64],
+        heap_len: u64,
+        idx: u64,
+        remaining: u64
+    )
+        requires heap_len <= heap_last_use.length && heap_len <= heap_home_slot.length && heap_len <= 1000000u64 && idx < heap_len
+        terminates by remaining
+    {
+        let left: u64 = idx * 2u64 + 1u64;
+        transition left < heap_len && remaining > 0u64 {
+            true -> {
+                let right: u64 = left + 1u64;
+                let smallest: u64 = match right < heap_len && min_heap_lt(
+                        heap_last_use[right],
+                        heap_home_slot[right],
+                        heap_last_use[left],
+                        heap_home_slot[left]
+                    ) {
+                    true -> right,
+                    false -> left
+                };
+                match min_heap_lt(heap_last_use[smallest], heap_home_slot[smallest], heap_last_use[idx], heap_home_slot[idx]) {
+                    true -> {
+                        let tmp_l: u64 = heap_last_use[idx];
+                        let tmp_h: u64 = heap_home_slot[idx];
+                        heap_last_use[idx] = heap_last_use[smallest];
+                        heap_home_slot[idx] = heap_home_slot[smallest];
+                        heap_last_use[smallest] = tmp_l;
+                        heap_home_slot[smallest] = tmp_h;
+                        min_heap_sift_down(heap_last_use, heap_home_slot, heap_len, smallest, remaining - 1u64)
+                    },
+                    false -> {}
+                }
+            },
+            false -> {}
+        }
+    }
+
+    machine sweep_min_heap(
+        starts: @[u64],
+        ends: @[u64],
+        slot_count: u64,
+        candidates: @[u64],
+        cand_count: u64,
+        idx: u64,
+        heap_len: u64,
+        heap_last_use: @mutable [u64],
+        heap_home_slot: @mutable [u64],
+        backing: @mutable [u64],
+        shared: bool
+    ) -> IntervalColoringCsrResult
+        requires slot_count <= 1000000u64 && slot_count <= starts.length && slot_count <= ends.length && slot_count <= backing.length
+        requires cand_count <= slot_count && cand_count <= candidates.length && idx <= cand_count
+        requires heap_len <= idx && slot_count <= heap_last_use.length && slot_count <= heap_home_slot.length
+        terminates by cand_count - idx
+    {
+        transition idx < cand_count {
+            false -> IntervalColoringCsrResult { ok: true, has_any_sharing: shared, home_count: heap_len },
+            true -> {
+                let slot: u64 = candidates[idx];
+                match slot < slot_count {
+                    false -> IntervalColoringCsrResult { ok: false, has_any_sharing: false, home_count: 0u64 },
+                    true -> {
+                        let st: u64 = starts[slot];
+                        let en: u64 = ends[slot];
+                        match heap_len > 0u64 && heap_last_use[0u64] < st {
+                            true -> {
+                                let home: u64 = heap_home_slot[0u64];
+                                backing[slot] = home;
+                                heap_last_use[0u64] = en;
+                                min_heap_sift_down(heap_last_use, heap_home_slot, heap_len, 0u64, 24u64);
+                                sweep_min_heap(
+                                    starts,
+                                    ends,
+                                    slot_count,
+                                    candidates,
+                                    cand_count,
+                                    idx + 1u64,
+                                    heap_len,
+                                    heap_last_use,
+                                    heap_home_slot,
+                                    backing,
+                                    true
+                                )
+                            },
+                            false -> {
+                                heap_last_use[heap_len] = en;
+                                heap_home_slot[heap_len] = slot;
+                                min_heap_sift_up(heap_last_use, heap_home_slot, heap_len, 24u64);
+                                sweep_min_heap(
+                                    starts,
+                                    ends,
+                                    slot_count,
+                                    candidates,
+                                    cand_count,
+                                    idx + 1u64,
+                                    heap_len + 1u64,
+                                    heap_last_use,
+                                    heap_home_slot,
+                                    backing,
+                                    shared
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
