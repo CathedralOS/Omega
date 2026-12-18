@@ -227,6 +227,7 @@ fn cleanup_inner(
             flags
         };
 
+        let exact_arithmetic_operands = collect_exact_arithmetic_operand_registers(function);
         let mut substitutions: Vec<Option<VirtualRegisterId>> = Vec::new();
         let mut any_substituted = false;
         let mut visited = vec![false; function.blocks.len()];
@@ -243,6 +244,7 @@ fn cleanup_inner(
                 &mutability,
                 &foreign_call_ops,
                 &is_hoisted_vreg,
+                &exact_arithmetic_operands,
                 &mut available_words,
                 &mut visited,
                 &mut substitutions,
@@ -264,6 +266,7 @@ fn cleanup_inner(
                 &mutability,
                 &foreign_call_ops,
                 &is_hoisted_vreg,
+                &exact_arithmetic_operands,
                 &mut available_words,
                 &mut substitutions,
                 &mut any_substituted,
@@ -1405,6 +1408,7 @@ fn reuse_in_dom_tree(
     mutability: &DescriptorMutability,
     foreign_call_ops: &[semantic_vocabulary::OperationId],
     is_hoisted_vreg: &[bool],
+    exact_arithmetic_operands: &[bool],
     available_words: &mut Vec<(DescriptorWordKey, VirtualRegisterId)>,
     visited: &mut [bool],
     substitutions: &mut Vec<Option<VirtualRegisterId>>,
@@ -1421,6 +1425,7 @@ fn reuse_in_dom_tree(
         mutability,
         foreign_call_ops,
         is_hoisted_vreg,
+        exact_arithmetic_operands,
         available_words,
         substitutions,
         any_substituted,
@@ -1448,6 +1453,7 @@ fn reuse_in_dom_tree(
             mutability,
             foreign_call_ops,
             is_hoisted_vreg,
+            exact_arithmetic_operands,
             available_words,
             visited,
             substitutions,
@@ -1475,6 +1481,7 @@ fn reuse_in_dom_tree(
             mutability,
             foreign_call_ops,
             is_hoisted_vreg,
+            exact_arithmetic_operands,
             &mut child_available,
             visited,
             substitutions,
@@ -1493,6 +1500,7 @@ fn reuse_in_block(
     mutability: &DescriptorMutability,
     foreign_call_ops: &[semantic_vocabulary::OperationId],
     is_hoisted_vreg: &[bool],
+    exact_arithmetic_operands: &[bool],
     available_words: &mut Vec<(DescriptorWordKey, VirtualRegisterId)>,
     substitutions: &mut Vec<Option<VirtualRegisterId>>,
     any_substituted: &mut bool,
@@ -1535,6 +1543,12 @@ fn reuse_in_block(
                     let existing = available_words[word_pos].1;
                     if same_register_class(function, existing, dst)
                         && !inst_in_sorted_foreign_call_ops(foreign_call_ops, inst)
+                        && preserves_exact_arithmetic_provenance(
+                            function,
+                            exact_arithmetic_operands,
+                            dst,
+                            existing,
+                        )
                     {
                         if substitutions.is_empty() {
                             substitutions.resize(function.virtual_registers.len(), None);
@@ -3323,6 +3337,7 @@ fn reuse_pure_expressions(
         .collect();
     let any_block_has_call = block_has_call.iter().any(|&has_call| has_call);
 
+    let exact_arithmetic_operands = collect_exact_arithmetic_operand_registers(function);
     let mut substitutions: Vec<Option<VirtualRegisterId>> = Vec::new();
     let mut deleted: Vec<bool> = Vec::new();
     let mut merged_term_prov: Vec<
@@ -3344,6 +3359,7 @@ fn reuse_pure_expressions(
         inst_accesses: &'a InstructionAccessIndex,
         usage: &'a RegisterUsage,
         edge_transported: &'a [bool],
+        exact_arithmetic_operands: &'a [bool],
         cfg: &'a CfgDominators,
         block_has_call: &'a [bool],
         any_block_has_call: bool,
@@ -3514,6 +3530,12 @@ fn reuse_pure_expressions(
                         .copied()
                         .unwrap_or(true)
                     && same_register_class_and_type(ctx.function, prev_reg, dst)
+                    && preserves_exact_arithmetic_provenance(
+                        ctx.function,
+                        ctx.exact_arithmetic_operands,
+                        dst,
+                        prev_reg,
+                    )
                     && inst.provenance.edges.is_empty()
                     && (term_accepts_prov
                         || (inst.provenance.work.is_empty()
@@ -3593,6 +3615,7 @@ fn reuse_pure_expressions(
         inst_accesses: &inst_accesses,
         usage: &usage,
         edge_transported: &edge_transported,
+        exact_arithmetic_operands: &exact_arithmetic_operands,
         cfg,
         block_has_call: &block_has_call,
         any_block_has_call,
@@ -3655,6 +3678,81 @@ fn resolve_substitution(
         hops += 1;
     }
     reg
+}
+
+fn is_exact_arithmetic_instruction(kind: &SelectedInstructionKind) -> bool {
+    matches!(
+        kind,
+        SelectedInstructionKind::ExactAddI64 { .. }
+            | SelectedInstructionKind::ExactSubtractI64 { .. }
+            | SelectedInstructionKind::ExactMultiplyI64 { .. }
+            | SelectedInstructionKind::ExactAddI64Immediate { .. }
+            | SelectedInstructionKind::ExactSubtractI64Immediate { .. }
+            | SelectedInstructionKind::ExactMultiplyI64Immediate { .. }
+            | SelectedInstructionKind::ExactDivideU64 { .. }
+            | SelectedInstructionKind::ExactDivideI64 { .. }
+            | SelectedInstructionKind::ExactRemainderU64 { .. }
+            | SelectedInstructionKind::ExactRemainderI64 { .. }
+            | SelectedInstructionKind::ExactShiftLeftI64 { .. }
+            | SelectedInstructionKind::ExactShiftRightI64 { .. }
+            | SelectedInstructionKind::ExactShiftRightU64 { .. }
+    )
+}
+
+fn collect_exact_arithmetic_operand_registers(function: &SelectedFunction) -> Vec<bool> {
+    let mut used = vec![false; function.virtual_registers.len()];
+    for block in &function.blocks {
+        for inst in &block.instructions {
+            if !is_exact_arithmetic_instruction(&inst.kind) {
+                continue;
+            }
+            for op in &inst.operands {
+                if !matches!(op.access, RegisterOperandAccess::Def)
+                    && let Some(slot) = used.get_mut(op.virtual_register.0 as usize)
+                {
+                    *slot = true;
+                }
+            }
+        }
+    }
+    used
+}
+
+fn virtual_register_source_value(
+    function: &SelectedFunction,
+    register: VirtualRegisterId,
+) -> Option<semantic_vocabulary::ValueId> {
+    match function.virtual_registers.get(register.0 as usize)?.origin {
+        VirtualRegisterOrigin::EntryParameter { source_value, .. }
+        | VirtualRegisterOrigin::BlockParameter { source_value, .. }
+        | VirtualRegisterOrigin::InstructionResult { source_value, .. }
+        | VirtualRegisterOrigin::ScalarAbiAddress { source_value, .. } => Some(source_value),
+        VirtualRegisterOrigin::ActivationOwner
+        | VirtualRegisterOrigin::InstructionScratch { .. }
+        | VirtualRegisterOrigin::StructuralObservation { .. }
+        | VirtualRegisterOrigin::SpillAddress { .. }
+        | VirtualRegisterOrigin::StructuralParameter { .. }
+        | VirtualRegisterOrigin::AbiTransport { .. } => None,
+    }
+}
+
+fn preserves_exact_arithmetic_provenance(
+    function: &SelectedFunction,
+    exact_arithmetic_operands: &[bool],
+    replaced: VirtualRegisterId,
+    replacement: VirtualRegisterId,
+) -> bool {
+    if !exact_arithmetic_operands
+        .get(replaced.0 as usize)
+        .copied()
+        .unwrap_or(false)
+    {
+        return true;
+    }
+    let Some(replaced_source) = virtual_register_source_value(function, replaced) else {
+        return true;
+    };
+    virtual_register_source_value(function, replacement) == Some(replaced_source)
 }
 
 fn same_register_class_and_type(
