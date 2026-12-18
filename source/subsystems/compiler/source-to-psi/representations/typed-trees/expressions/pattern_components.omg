@@ -54,9 +54,13 @@ public data PatternVisitedEntry [copy] {
     component: u8;
 }
 
+public const PC_MAX_RANK_EXPRS: u64 = 1048576u64;
+public const PC_MAX_RANK_SLOTS: u64 = 1073741824u64;
+
 public data PatternFrame [copy] {
     next_arm: u64;
     arm_end: u64;
+    visited_entry_index: u64;
     expr_idx: u32;
     generation: u32;
     kind: u8;
@@ -70,9 +74,9 @@ public data PatternVisitedTable [copy] {
     depth: u64;
 }
 
-data VisitedLookup [copy] {
-    pos: u64;
-    found: bool;
+public data OpenVisitedBeginOutcome [copy] {
+    already_present: bool;
+    entry_index: u64;
     component: u8;
 }
 
@@ -83,469 +87,6 @@ public machine pc_visited_reset(
 {
     tbl.len = 0u64;
     tbl.depth = 0u64;
-}
-
-machine pv_key_lt(
-    a_idx: u32,
-    a_gen: u32,
-    b_idx: u32,
-    b_gen: u32
-) -> bool
-    reaches none
-{
-    a_idx < b_idx || (a_idx == b_idx && a_gen < b_gen)
-}
-
-machine pv_lower_bound(
-    tbl: @PatternVisitedTable,
-    lo: u64,
-    span: u64,
-    idx: u32,
-    generation: u32
-) -> u64
-    requires lo <= PC_MAX_VISITED
-    requires span <= PC_MAX_VISITED - lo
-    ensures result <= PC_MAX_VISITED
-    reaches none
-    terminates by span
-{
-    transition span > 0u64 {
-        true -> {
-            let span_m1: u64 = span - 1u64;
-            let half: u64 = span / 2u64;
-            transition half <= span_m1 && half < PC_MAX_VISITED - lo {
-                true -> {
-                    let mid: u64 = lo + half;
-                    transition pv_key_lt(tbl.entries[mid].arena_index, tbl.entries[mid].generation, idx, generation) {
-                        true -> {
-                            let next_lo: u64 = mid + 1u64;
-                            let rem: u64 = span_m1 - half;
-                            transition next_lo <= PC_MAX_VISITED && rem <= PC_MAX_VISITED - next_lo {
-                                true -> pv_lower_bound(tbl, next_lo, rem, idx, generation),
-                                _ -> lo
-                            }
-                        },
-                        _ -> pv_lower_bound(tbl, lo, half, idx, generation)
-                    }
-                },
-                _ -> lo
-            }
-        },
-        _ -> lo
-    }
-}
-
-machine pv_lookup(
-    tbl: @PatternVisitedTable,
-    idx: u32,
-    generation: u32
-) -> VisitedLookup
-    reaches none
-{
-    let len: u64 = tbl.len;
-    transition len > 0u64 && len <= PC_MAX_VISITED {
-        true -> {
-            let pos: u64 = pv_lower_bound(tbl, 0u64, len, idx, generation);
-            transition pos < len {
-                true -> {
-                    let e: PatternVisitedEntry = tbl.entries[pos];
-                    transition e.arena_index == idx && e.generation == generation {
-                        true -> VisitedLookup { found: true, pos: pos, component: e.component },
-                        _ -> VisitedLookup { found: false, pos: pos, component: PC_NONE }
-                    }
-                },
-                _ -> VisitedLookup { found: false, pos: pos, component: PC_NONE }
-            }
-        },
-        _ -> VisitedLookup { found: false, pos: 0u64, component: PC_NONE }
-    }
-}
-
-machine pv_shift_right(
-    tbl: @mutable PatternVisitedTable,
-    pos: u64,
-    cur: u64
-)
-    requires pos <= cur && cur < PC_MAX_VISITED
-    reaches none
-    terminates by cur - pos
-{
-    transition cur > pos {
-        true -> {
-            tbl.entries[cur] = tbl.entries[cur - 1u64];
-            pv_shift_right(tbl, pos, cur - 1u64)
-        },
-        _ -> {}
-    }
-}
-
-machine pv_upsert(
-    tbl: @mutable PatternVisitedTable,
-    idx: u32,
-    generation: u32,
-    component: u8
-)
-    reaches none
-{
-    let len: u64 = tbl.len;
-    transition len <= PC_MAX_VISITED {
-        true -> {
-            let pos: u64 = pv_lower_bound(tbl, 0u64, len, idx, generation);
-            transition pos < len {
-                true -> {
-                    transition tbl.entries[pos].arena_index == idx && tbl.entries[pos].generation == generation {
-                        true -> {
-                            tbl.entries[pos].component = component;
-                        },
-                        _ -> {
-                            transition len < PC_MAX_VISITED {
-                                true -> {
-                                    pv_shift_right(tbl, pos, len);
-                                    tbl.entries[pos] = PatternVisitedEntry {
-                                        arena_index: idx,
-                                        generation: generation,
-                                        component: component
-                                    };
-                                    tbl.len = len + 1u64;
-                                },
-                                _ -> {}
-                            }
-                        }
-                    }
-                },
-                _ -> {
-                    transition len < PC_MAX_VISITED && pos <= len {
-                        true -> {
-                            pv_shift_right(tbl, pos, len);
-                            tbl.entries[pos] = PatternVisitedEntry {
-                                arena_index: idx,
-                                generation: generation,
-                                component: component
-                            };
-                            tbl.len = len + 1u64;
-                        },
-                        _ -> {}
-                    }
-                }
-            }
-        },
-        _ -> {}
-    }
-}
-
-machine pc_is_leaf_source(
-    graph: @PatternExprGraph,
-    src_idx: u64
-) -> bool
-    requires src_idx < PC_MAX_EXPRS
-    reaches none
-{
-    let s: PatternExprNode = graph.nodes[src_idx];
-    transition s.kind == EXPR_BORROW || s.kind == EXPR_CAST || s.kind == EXPR_MATCH {
-        true -> false,
-        _ -> {
-            transition s.kind == EXPR_NAME_LOCAL {
-                true -> {
-                    s.direct_component == PC_CASE
-                },
-                _ -> true
-            }
-        }
-    }
-}
-
-// Pure tail-recursive explicit-stack evaluator for `pattern_component`:
-// - `substep == 0u64`: deliver `val` to the top pending frame (or return if stack empty)
-// - `substep == 1u64`: evaluate a leaf source expression
-// - `substep == 2u64`: evaluate a general expression `expr_idx`
-machine pc_step(
-    graph: @PatternExprGraph,
-    visited: @mutable PatternVisitedTable,
-    expr_idx: u32,
-    val: u8,
-    rem_unvisited: u64,
-    rem_slots: u64,
-    depth: u64,
-    substep: u64
-) -> u8
-    requires rem_unvisited <= PC_MAX_EXPRS
-    requires rem_slots <= 4160u64
-    requires depth <= PC_MAX_FRAMES
-    requires substep <= 2u64
-    reaches none
-    terminates by 13000u64 * rem_unvisited + 3u64 * rem_slots + substep
-{
-    match substep > 0u64 {
-        false -> {
-            transition depth == 0u64 {
-                true -> val,
-                _ -> {
-                    let top_idx: u64 = depth - 1u64;
-                    let frame: PatternFrame = visited.frames[top_idx];
-                    transition rem_slots == 0u64 {
-                        true -> PC_NONE,
-                        _ -> {
-                            transition frame.kind == FRAME_FINISH_SINGLE {
-                                true -> {
-                                    visited.depth = top_idx;
-                                    pv_upsert(visited, frame.expr_idx, frame.generation, val);
-                                    pc_step(graph, visited, 0u32, val, rem_unvisited, rem_slots - 1u64, top_idx, 0u64)
-                                },
-                                _ -> {
-                                    // FRAME_MATCH_ARMS: merge arm result `val` with `frame.selected`.
-                                    let conflict: bool = val == PC_NONE || (frame.selected != PC_NONE && frame.selected != val);
-                                    transition conflict {
-                                        true -> {
-                                            visited.depth = top_idx;
-                                            pv_upsert(visited, frame.expr_idx, frame.generation, PC_NONE);
-                                            pc_step(graph, visited, 0u32, PC_NONE, rem_unvisited, rem_slots - 1u64, top_idx, 0u64)
-                                        },
-                                        _ -> {
-                                            transition frame.next_arm < frame.arm_end && frame.arm_end <= PC_MAX_ARMS {
-                                                true -> {
-                                                    let arm_expr: u32 = graph.arms[frame.next_arm];
-                                                    visited.frames[top_idx].next_arm = frame.next_arm + 1u64;
-                                                    visited.frames[top_idx].selected = val;
-                                                    pc_step(graph, visited, arm_expr, PC_NONE, rem_unvisited, rem_slots - 1u64, depth, 2u64)
-                                                },
-                                                _ -> {
-                                                    visited.depth = top_idx;
-                                                    pv_upsert(visited, frame.expr_idx, frame.generation, val);
-                                                    pc_step(graph, visited, 0u32, val, rem_unvisited, rem_slots - 1u64, top_idx, 0u64)
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        },
-        true -> {
-            let idx: u64 = expr_idx as u64;
-            let glen: u64 = graph.len;
-            match 13000u64 * rem_unvisited + 3u64 * rem_slots + 0u64 < 13000u64 * rem_unvisited + 3u64 * rem_slots + substep {
-                false -> PC_NONE,
-                true -> {
-                    transition idx < glen && glen <= PC_MAX_EXPRS {
-                        true -> {
-                            let node: PatternExprNode = graph.nodes[idx];
-                            transition node.valid && node.direct_component != PC_NONE {
-                                true -> {
-                                    transition node.kind == EXPR_SAVED_SUBJECT {
-                                        true -> {
-                                            let res: u8 = match node.saved_valid {
-                                                true -> {
-                                                    match node.direct_component == PC_CASE {
-                                                        true -> PC_CASE,
-                                                        _ -> node.saved_component
-                                                    }
-                                                },
-                                                _ -> PC_NONE
-                                            };
-                                            pc_step(graph, visited, 0u32, res, rem_unvisited, rem_slots, depth, 0u64)
-                                        },
-                                        _ -> {
-                                            transition node.direct_component == PC_CASE {
-                                                true -> pc_step(graph, visited, 0u32, PC_CASE, rem_unvisited, rem_slots, depth, 0u64),
-                                                _ -> {
-                                                    transition node.kind == EXPR_NAME_RESULT || node.kind == EXPR_NAME_NON_LOCAL || node.kind == EXPR_OTHER {
-                                                        true -> pc_step(graph, visited, 0u32, PC_FIELDS, rem_unvisited, rem_slots, depth, 0u64),
-                                                        _ -> {
-                                                            transition node.kind == EXPR_NAME_LOCAL && !node.local_runtime_binding {
-                                                                true -> pc_step(graph, visited, 0u32, PC_NONE, rem_unvisited, rem_slots, depth, 0u64),
-                                                                _ -> {
-                                                                    transition node.kind == EXPR_NAME_LOCAL && node.target_expr == PC_INVALID_EXPR {
-                                                                        true -> pc_step(graph, visited, 0u32, PC_FIELDS, rem_unvisited, rem_slots, depth, 0u64),
-                                                                        _ -> {
-                                                                            transition node.kind != EXPR_MATCH {
-                                                                                true -> {
-                                                                                    let src_u64: u64 = node.target_expr as u64;
-                                                                                    transition src_u64 < glen && graph.nodes[src_u64].valid {
-                                                                                        true -> {
-                                                                                            transition pc_is_leaf_source(graph, src_u64) && 13000u64 * rem_unvisited + 3u64 * rem_slots + 1u64 < 13000u64 * rem_unvisited + 3u64 * rem_slots + substep {
-                                                                                                true ->
-                                                                                                    pc_step(
-                                                                                                        graph,
-                                                                                                        visited,
-                                                                                                        node.target_expr,
-                                                                                                        PC_NONE,
-                                                                                                        rem_unvisited,
-                                                                                                        rem_slots,
-                                                                                                        depth,
-                                                                                                        1u64
-                                                                                                    ),
-                                                                                                _ -> {
-                                                                                                    let seen: VisitedLookup = pv_lookup(
-                                                                                                        visited,
-                                                                                                        expr_idx,
-                                                                                                        node.generation
-                                                                                                    );
-                                                                                                    transition seen.found {
-                                                                                                        true ->
-                                                                                                            pc_step(
-                                                                                                                graph,
-                                                                                                                visited,
-                                                                                                                0u32,
-                                                                                                                seen.component,
-                                                                                                                rem_unvisited,
-                                                                                                                rem_slots,
-                                                                                                                depth,
-                                                                                                                0u64
-                                                                                                            ),
-                                                                                                        _ -> {
-                                                                                                            transition depth < PC_MAX_FRAMES && rem_unvisited > 0u64
-                                                                                                                    && rem_slots + 1u64 <= 4160u64
-                                                                                                                    && 13000u64 * (rem_unvisited - 1u64) + 3u64 * (rem_slots + 1u64) + 2u64 < 13000u64 * rem_unvisited + 3u64 * rem_slots + substep {
-                                                                                                                true -> {
-                                                                                                                    pv_upsert(
-                                                                                                                        visited,
-                                                                                                                        expr_idx,
-                                                                                                                        node.generation,
-                                                                                                                        PC_NONE
-                                                                                                                    );
-                                                                                                                    visited.frames[depth] = PatternFrame {
-                                                                                                                        kind: FRAME_FINISH_SINGLE,
-                                                                                                                        expr_idx: expr_idx,
-                                                                                                                        generation: node.generation,
-                                                                                                                        next_arm: 0u64,
-                                                                                                                        arm_end: 0u64,
-                                                                                                                        selected: PC_NONE
-                                                                                                                    };
-                                                                                                                    visited.depth = depth + 1u64;
-                                                                                                                    pc_step(
-                                                                                                                        graph,
-                                                                                                                        visited,
-                                                                                                                        node.target_expr,
-                                                                                                                        PC_NONE,
-                                                                                                                        rem_unvisited - 1u64,
-                                                                                                                        rem_slots + 1u64,
-                                                                                                                        depth + 1u64,
-                                                                                                                        2u64
-                                                                                                                    )
-                                                                                                                },
-                                                                                                                _ -> PC_NONE
-                                                                                                            }
-                                                                                                        }
-                                                                                                    }
-                                                                                                }
-                                                                                            }
-                                                                                        },
-                                                                                        _ ->
-                                                                                            pc_step(
-                                                                                                graph,
-                                                                                                visited,
-                                                                                                0u32,
-                                                                                                PC_NONE,
-                                                                                                rem_unvisited,
-                                                                                                rem_slots,
-                                                                                                depth,
-                                                                                                0u64
-                                                                                            )
-                                                                                    }
-                                                                                },
-                                                                                _ -> {
-                                                                                    let seen: VisitedLookup = pv_lookup(visited, expr_idx, node.generation);
-                                                                                    transition seen.found {
-                                                                                        true ->
-                                                                                            pc_step(
-                                                                                                graph,
-                                                                                                visited,
-                                                                                                0u32,
-                                                                                                seen.component,
-                                                                                                rem_unvisited,
-                                                                                                rem_slots,
-                                                                                                depth,
-                                                                                                0u64
-                                                                                            ),
-                                                                                        _ -> {
-                                                                                            let start: u64 = node.arms_start as u64;
-                                                                                            let count: u64 = node.arms_len as u64;
-                                                                                            let alen: u64 = graph.arms_len;
-                                                                                            transition count > 0u64 && count <= PC_MAX_ARMS && alen <= PC_MAX_ARMS
-                                                                                                    && start < alen && count <= alen - start && depth < PC_MAX_FRAMES
-                                                                                                    && rem_unvisited > 0u64 && rem_slots <= 4160u64 - count
-                                                                                                    && 13000u64 * (rem_unvisited - 1u64) + 3u64 * (rem_slots + count) + 2u64 < 13000u64 * rem_unvisited + 3u64 * rem_slots + substep {
-                                                                                                true -> {
-                                                                                                    pv_upsert(visited, expr_idx, node.generation, PC_NONE);
-                                                                                                    let first_arm: u32 = graph.arms[start];
-                                                                                                    visited.frames[depth] = PatternFrame {
-                                                                                                        kind: FRAME_MATCH_ARMS,
-                                                                                                        expr_idx: expr_idx,
-                                                                                                        generation: node.generation,
-                                                                                                        next_arm: start + 1u64,
-                                                                                                        arm_end: start + count,
-                                                                                                        selected: PC_NONE
-                                                                                                    };
-                                                                                                    visited.depth = depth + 1u64;
-                                                                                                    pc_step(
-                                                                                                        graph,
-                                                                                                        visited,
-                                                                                                        first_arm,
-                                                                                                        PC_NONE,
-                                                                                                        rem_unvisited - 1u64,
-                                                                                                        rem_slots + count,
-                                                                                                        depth + 1u64,
-                                                                                                        2u64
-                                                                                                    )
-                                                                                                },
-                                                                                                _ -> {
-                                                                                                    pv_upsert(visited, expr_idx, node.generation, PC_NONE);
-                                                                                                    pc_step(
-                                                                                                        graph,
-                                                                                                        visited,
-                                                                                                        0u32,
-                                                                                                        PC_NONE,
-                                                                                                        rem_unvisited,
-                                                                                                        rem_slots,
-                                                                                                        depth,
-                                                                                                        0u64
-                                                                                                    )
-                                                                                                }
-                                                                                            }
-                                                                                        }
-                                                                                    }
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                },
-                                _ -> pc_step(graph, visited, 0u32, PC_NONE, rem_unvisited, rem_slots, depth, 0u64)
-                            }
-                        },
-                        _ -> pc_step(graph, visited, 0u32, PC_NONE, rem_unvisited, rem_slots, depth, 0u64)
-                    }
-                }
-            }
-        }
-    }
-}
-
-public machine pattern_component_query(
-    graph: @PatternExprGraph,
-    visited: @mutable PatternVisitedTable,
-    expr_idx: u32
-) -> u8
-    reaches none
-{
-    pc_visited_reset(visited);
-    pc_step(graph, visited, expr_idx, PC_NONE, PC_MAX_EXPRS, 0u64, 0u64, 2u64)
-}
-
-public data OpenVisitedBeginOutcome [copy] {
-    already_present: bool;
-    entry_index: u64;
-    component: u8;
 }
 
 // Mirrors `pattern_components.rs::coordinate_slot_hash`.
@@ -573,7 +114,7 @@ machine probe_open_visited_begin_loop(
     generation: u32,
     remaining_probes: u64
 ) -> OpenVisitedBeginOutcome
-    requires entry_count < entries.length
+    requires entry_count <= entries.length
     requires table_len > 0u64
     requires table_len <= slot_occupied.length
     requires table_len <= slot_entries.length
@@ -586,20 +127,24 @@ machine probe_open_visited_begin_loop(
         true -> OpenVisitedBeginOutcome { already_present: true, entry_index: 0u64, component: PC_NONE },
         false ->
             match slot_occupied[slot_index] {
-                false -> {
-                    entries[entry_count] = PatternVisitedEntry {
-                        arena_index: arena_index,
-                        generation: generation,
-                        component: PC_NONE
-                    };
-                    slot_occupied[slot_index] = true;
-                    slot_entries[slot_index] = entry_count;
-                    OpenVisitedBeginOutcome {
-                        already_present: false,
-                        entry_index: entry_count,
-                        component: PC_NONE
-                    }
-                },
+                false ->
+                    match entry_count < entries.length {
+                        true -> {
+                            entries[entry_count] = PatternVisitedEntry {
+                                arena_index: arena_index,
+                                generation: generation,
+                                component: PC_NONE
+                            };
+                            slot_occupied[slot_index] = true;
+                            slot_entries[slot_index] = entry_count;
+                            OpenVisitedBeginOutcome {
+                                already_present: false,
+                                entry_index: entry_count,
+                                component: PC_NONE
+                            }
+                        },
+                        false -> OpenVisitedBeginOutcome { already_present: true, entry_index: 0u64, component: PC_NONE }
+                    },
                 true -> {
                     let candidate: u64 = slot_entries[slot_index];
                     let is_match: bool = match candidate < entry_count && candidate < entries.length {
@@ -645,7 +190,7 @@ public machine open_visited_begin(
     arena_index: u32,
     generation: u32
 ) -> OpenVisitedBeginOutcome
-    requires entry_count < entries.length
+    requires entry_count <= entries.length
     requires table_len > 0u64
     requires table_len <= slot_occupied.length
     requires table_len <= slot_entries.length
@@ -671,4 +216,664 @@ public machine open_visited_finish(
         generation: prev.generation,
         component: component
     };
+}
+
+machine pc_clear_occupied_slice(
+    slot_occupied: @mutable [bool],
+    i: u64,
+    n: u64
+)
+    requires n <= slot_occupied.length && i <= n
+    reaches none
+    terminates by n - i
+{
+    transition i < n {
+        true -> {
+            slot_occupied[i] = false;
+            pc_clear_occupied_slice(slot_occupied, i + 1u64, n)
+        },
+        _ -> {}
+    }
+}
+
+machine pc_is_leaf_source_slice(
+    nodes: @[PatternExprNode],
+    src_idx: u64
+) -> bool
+    requires src_idx < nodes.length
+    reaches none
+{
+    let s: PatternExprNode = nodes[src_idx];
+    transition s.kind == EXPR_BORROW || s.kind == EXPR_CAST || s.kind == EXPR_MATCH {
+        true -> false,
+        _ -> {
+            transition s.kind == EXPR_NAME_LOCAL {
+                true -> s.direct_component == PC_CASE,
+                _ -> true
+            }
+        }
+    }
+}
+
+// Pure tail-recursive explicit-stack evaluator for `pattern_component` over caller-owned slices:
+// - `substep == 0u64`: deliver `val` to the top pending frame (or return if stack empty)
+// - `substep == 1u64`: evaluate a leaf source expression
+// - `substep == 2u64`: evaluate a general expression `expr_idx`
+machine pc_step_slices(
+    nodes: @[PatternExprNode],
+    nodes_len: u64,
+    arms: @[u32],
+    arms_len: u64,
+    visited_entries: @mutable [PatternVisitedEntry],
+    visited_count: u64,
+    slot_occupied: @mutable [bool],
+    slot_entries: @mutable [u64],
+    table_len: u64,
+    frames: @mutable [PatternFrame],
+    expr_idx: u32,
+    val: u8,
+    rem_unvisited: u64,
+    rem_slots: u64,
+    depth: u64,
+    substep: u64
+) -> u8
+    requires nodes_len <= nodes.length
+    requires arms_len <= arms.length
+    requires visited_count <= visited_entries.length
+    requires table_len > 0u64 && table_len <= slot_occupied.length && table_len <= slot_entries.length
+    requires rem_unvisited <= PC_MAX_RANK_EXPRS
+    requires rem_slots <= PC_MAX_RANK_SLOTS
+    requires depth <= frames.length
+    requires substep <= 2u64
+    reaches none
+    terminates by 4294967296u64 * rem_unvisited + 3u64 * rem_slots + substep
+{
+    match substep > 0u64 {
+        false -> {
+            transition depth == 0u64 {
+                true -> val,
+                _ -> {
+                    let top_idx: u64 = depth - 1u64;
+                    let frame: PatternFrame = frames[top_idx];
+                    transition rem_slots == 0u64 {
+                        true -> PC_NONE,
+                        _ -> {
+                            transition frame.kind == FRAME_FINISH_SINGLE {
+                                true -> {
+                                    transition frame.visited_entry_index < visited_entries.length {
+                                        true -> {
+                                            open_visited_finish(visited_entries, frame.visited_entry_index, val);
+                                            pc_step_slices(
+                                                nodes,
+                                                nodes_len,
+                                                arms,
+                                                arms_len,
+                                                visited_entries,
+                                                visited_count,
+                                                slot_occupied,
+                                                slot_entries,
+                                                table_len,
+                                                frames,
+                                                0u32,
+                                                val,
+                                                rem_unvisited,
+                                                rem_slots - 1u64,
+                                                top_idx,
+                                                0u64
+                                            )
+                                        },
+                                        _ -> PC_NONE
+                                    }
+                                },
+                                _ -> {
+                                    // FRAME_MATCH_ARMS: merge arm result `val` with `frame.selected`.
+                                    let conflict: bool = val == PC_NONE || (frame.selected != PC_NONE && frame.selected != val);
+                                    transition conflict {
+                                        true -> {
+                                            transition frame.visited_entry_index < visited_entries.length {
+                                                true -> {
+                                                    open_visited_finish(visited_entries, frame.visited_entry_index, PC_NONE);
+                                                    pc_step_slices(
+                                                        nodes,
+                                                        nodes_len,
+                                                        arms,
+                                                        arms_len,
+                                                        visited_entries,
+                                                        visited_count,
+                                                        slot_occupied,
+                                                        slot_entries,
+                                                        table_len,
+                                                        frames,
+                                                        0u32,
+                                                        PC_NONE,
+                                                        rem_unvisited,
+                                                        rem_slots - 1u64,
+                                                        top_idx,
+                                                        0u64
+                                                    )
+                                                },
+                                                _ -> PC_NONE
+                                            }
+                                        },
+                                        _ -> {
+                                            transition frame.next_arm < frame.arm_end && frame.arm_end <= arms_len {
+                                                true -> {
+                                                    let arm_expr: u32 = arms[frame.next_arm];
+                                                    frames[top_idx].next_arm = frame.next_arm + 1u64;
+                                                    frames[top_idx].selected = val;
+                                                    pc_step_slices(
+                                                        nodes,
+                                                        nodes_len,
+                                                        arms,
+                                                        arms_len,
+                                                        visited_entries,
+                                                        visited_count,
+                                                        slot_occupied,
+                                                        slot_entries,
+                                                        table_len,
+                                                        frames,
+                                                        arm_expr,
+                                                        PC_NONE,
+                                                        rem_unvisited,
+                                                        rem_slots - 1u64,
+                                                        depth,
+                                                        2u64
+                                                    )
+                                                },
+                                                _ -> {
+                                                    transition frame.visited_entry_index < visited_entries.length {
+                                                        true -> {
+                                                            open_visited_finish(visited_entries, frame.visited_entry_index, val);
+                                                            pc_step_slices(
+                                                                nodes,
+                                                                nodes_len,
+                                                                arms,
+                                                                arms_len,
+                                                                visited_entries,
+                                                                visited_count,
+                                                                slot_occupied,
+                                                                slot_entries,
+                                                                table_len,
+                                                                frames,
+                                                                0u32,
+                                                                val,
+                                                                rem_unvisited,
+                                                                rem_slots - 1u64,
+                                                                top_idx,
+                                                                0u64
+                                                            )
+                                                        },
+                                                        _ -> PC_NONE
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        true -> {
+            let idx: u64 = expr_idx as u64;
+            match 4294967296u64 * rem_unvisited + 3u64 * rem_slots + 0u64 < 4294967296u64 * rem_unvisited + 3u64 * rem_slots + substep {
+                false -> PC_NONE,
+                true -> {
+                    transition idx < nodes_len {
+                        true -> {
+                            let node: PatternExprNode = nodes[idx];
+                            transition node.valid && node.direct_component != PC_NONE {
+                                true -> {
+                                    transition node.kind == EXPR_SAVED_SUBJECT {
+                                        true -> {
+                                            let res: u8 = match node.saved_valid {
+                                                true ->
+                                                    match node.direct_component == PC_CASE {
+                                                        true -> PC_CASE,
+                                                        _ -> node.saved_component
+                                                    },
+                                                _ -> PC_NONE
+                                            };
+                                            pc_step_slices(
+                                                nodes,
+                                                nodes_len,
+                                                arms,
+                                                arms_len,
+                                                visited_entries,
+                                                visited_count,
+                                                slot_occupied,
+                                                slot_entries,
+                                                table_len,
+                                                frames,
+                                                0u32,
+                                                res,
+                                                rem_unvisited,
+                                                rem_slots,
+                                                depth,
+                                                0u64
+                                            )
+                                        },
+                                        _ -> {
+                                            transition node.direct_component == PC_CASE {
+                                                true ->
+                                                    pc_step_slices(
+                                                        nodes,
+                                                        nodes_len,
+                                                        arms,
+                                                        arms_len,
+                                                        visited_entries,
+                                                        visited_count,
+                                                        slot_occupied,
+                                                        slot_entries,
+                                                        table_len,
+                                                        frames,
+                                                        0u32,
+                                                        PC_CASE,
+                                                        rem_unvisited,
+                                                        rem_slots,
+                                                        depth,
+                                                        0u64
+                                                    ),
+                                                _ -> {
+                                                    transition node.kind == EXPR_NAME_RESULT || node.kind == EXPR_NAME_NON_LOCAL || node.kind == EXPR_OTHER {
+                                                        true ->
+                                                            pc_step_slices(
+                                                                nodes,
+                                                                nodes_len,
+                                                                arms,
+                                                                arms_len,
+                                                                visited_entries,
+                                                                visited_count,
+                                                                slot_occupied,
+                                                                slot_entries,
+                                                                table_len,
+                                                                frames,
+                                                                0u32,
+                                                                PC_FIELDS,
+                                                                rem_unvisited,
+                                                                rem_slots,
+                                                                depth,
+                                                                0u64
+                                                            ),
+                                                        _ -> {
+                                                            transition node.kind == EXPR_NAME_LOCAL && !node.local_runtime_binding {
+                                                                true ->
+                                                                    pc_step_slices(
+                                                                        nodes,
+                                                                        nodes_len,
+                                                                        arms,
+                                                                        arms_len,
+                                                                        visited_entries,
+                                                                        visited_count,
+                                                                        slot_occupied,
+                                                                        slot_entries,
+                                                                        table_len,
+                                                                        frames,
+                                                                        0u32,
+                                                                        PC_NONE,
+                                                                        rem_unvisited,
+                                                                        rem_slots,
+                                                                        depth,
+                                                                        0u64
+                                                                    ),
+                                                                _ -> {
+                                                                    transition node.kind == EXPR_NAME_LOCAL && node.target_expr == PC_INVALID_EXPR {
+                                                                        true ->
+                                                                            pc_step_slices(
+                                                                                nodes,
+                                                                                nodes_len,
+                                                                                arms,
+                                                                                arms_len,
+                                                                                visited_entries,
+                                                                                visited_count,
+                                                                                slot_occupied,
+                                                                                slot_entries,
+                                                                                table_len,
+                                                                                frames,
+                                                                                0u32,
+                                                                                PC_FIELDS,
+                                                                                rem_unvisited,
+                                                                                rem_slots,
+                                                                                depth,
+                                                                                0u64
+                                                                            ),
+                                                                        _ -> {
+                                                                            transition node.kind != EXPR_MATCH {
+                                                                                true -> {
+                                                                                    let src_u64: u64 = node.target_expr as u64;
+                                                                                    transition src_u64 < nodes_len && nodes[src_u64].valid {
+                                                                                        true -> {
+                                                                                            transition pc_is_leaf_source_slice(nodes, src_u64)
+                                                                                                    && 4294967296u64 * rem_unvisited + 3u64 * rem_slots + 1u64 < 4294967296u64 * rem_unvisited + 3u64 * rem_slots + substep {
+                                                                                                true ->
+                                                                                                    pc_step_slices(
+                                                                                                        nodes,
+                                                                                                        nodes_len,
+                                                                                                        arms,
+                                                                                                        arms_len,
+                                                                                                        visited_entries,
+                                                                                                        visited_count,
+                                                                                                        slot_occupied,
+                                                                                                        slot_entries,
+                                                                                                        table_len,
+                                                                                                        frames,
+                                                                                                        node.target_expr,
+                                                                                                        PC_NONE,
+                                                                                                        rem_unvisited,
+                                                                                                        rem_slots,
+                                                                                                        depth,
+                                                                                                        1u64
+                                                                                                    ),
+                                                                                                _ -> {
+                                                                                                    let seen: OpenVisitedBeginOutcome = open_visited_begin(
+                                                                                                        visited_entries,
+                                                                                                        visited_count,
+                                                                                                        slot_occupied,
+                                                                                                        slot_entries,
+                                                                                                        table_len,
+                                                                                                        expr_idx,
+                                                                                                        node.generation
+                                                                                                    );
+                                                                                                    transition seen.already_present {
+                                                                                                        true ->
+                                                                                                            pc_step_slices(
+                                                                                                                nodes,
+                                                                                                                nodes_len,
+                                                                                                                arms,
+                                                                                                                arms_len,
+                                                                                                                visited_entries,
+                                                                                                                visited_count,
+                                                                                                                slot_occupied,
+                                                                                                                slot_entries,
+                                                                                                                table_len,
+                                                                                                                frames,
+                                                                                                                0u32,
+                                                                                                                seen.component,
+                                                                                                                rem_unvisited,
+                                                                                                                rem_slots,
+                                                                                                                depth,
+                                                                                                                0u64
+                                                                                                            ),
+                                                                                                        _ -> {
+                                                                                                            transition depth < frames.length && visited_count < visited_entries.length
+                                                                                                                    && rem_unvisited > 0u64 && rem_slots + 1u64 <= PC_MAX_RANK_SLOTS
+                                                                                                                    && 4294967296u64 * (rem_unvisited - 1u64) + 3u64 * (rem_slots + 1u64) + 2u64 < 4294967296u64 * rem_unvisited + 3u64 * rem_slots + substep {
+                                                                                                                true -> {
+                                                                                                                    frames[depth] = PatternFrame {
+                                                                                                                        kind: FRAME_FINISH_SINGLE,
+                                                                                                                        expr_idx: expr_idx,
+                                                                                                                        generation: node.generation,
+                                                                                                                        visited_entry_index: seen.entry_index,
+                                                                                                                        next_arm: 0u64,
+                                                                                                                        arm_end: 0u64,
+                                                                                                                        selected: PC_NONE
+                                                                                                                    };
+                                                                                                                    pc_step_slices(
+                                                                                                                        nodes,
+                                                                                                                        nodes_len,
+                                                                                                                        arms,
+                                                                                                                        arms_len,
+                                                                                                                        visited_entries,
+                                                                                                                        visited_count + 1u64,
+                                                                                                                        slot_occupied,
+                                                                                                                        slot_entries,
+                                                                                                                        table_len,
+                                                                                                                        frames,
+                                                                                                                        node.target_expr,
+                                                                                                                        PC_NONE,
+                                                                                                                        rem_unvisited - 1u64,
+                                                                                                                        rem_slots + 1u64,
+                                                                                                                        depth + 1u64,
+                                                                                                                        2u64
+                                                                                                                    )
+                                                                                                                },
+                                                                                                                _ -> PC_NONE
+                                                                                                            }
+                                                                                                        }
+                                                                                                    }
+                                                                                                }
+                                                                                            }
+                                                                                        },
+                                                                                        _ ->
+                                                                                            pc_step_slices(
+                                                                                                nodes,
+                                                                                                nodes_len,
+                                                                                                arms,
+                                                                                                arms_len,
+                                                                                                visited_entries,
+                                                                                                visited_count,
+                                                                                                slot_occupied,
+                                                                                                slot_entries,
+                                                                                                table_len,
+                                                                                                frames,
+                                                                                                0u32,
+                                                                                                PC_NONE,
+                                                                                                rem_unvisited,
+                                                                                                rem_slots,
+                                                                                                depth,
+                                                                                                0u64
+                                                                                            )
+                                                                                    }
+                                                                                },
+                                                                                _ -> {
+                                                                                    let seen: OpenVisitedBeginOutcome = open_visited_begin(
+                                                                                        visited_entries,
+                                                                                        visited_count,
+                                                                                        slot_occupied,
+                                                                                        slot_entries,
+                                                                                        table_len,
+                                                                                        expr_idx,
+                                                                                        node.generation
+                                                                                    );
+                                                                                    transition seen.already_present {
+                                                                                        true ->
+                                                                                            pc_step_slices(
+                                                                                                nodes,
+                                                                                                nodes_len,
+                                                                                                arms,
+                                                                                                arms_len,
+                                                                                                visited_entries,
+                                                                                                visited_count,
+                                                                                                slot_occupied,
+                                                                                                slot_entries,
+                                                                                                table_len,
+                                                                                                frames,
+                                                                                                0u32,
+                                                                                                seen.component,
+                                                                                                rem_unvisited,
+                                                                                                rem_slots,
+                                                                                                depth,
+                                                                                                0u64
+                                                                                            ),
+                                                                                        _ -> {
+                                                                                            let start: u64 = node.arms_start as u64;
+                                                                                            let count: u64 = node.arms_len as u64;
+                                                                                            transition count > 0u64 && count <= PC_MAX_RANK_SLOTS
+                                                                                                    && start < arms_len && count <= arms_len - start
+                                                                                                    && depth < frames.length && visited_count < visited_entries.length
+                                                                                                    && rem_unvisited > 0u64 && rem_slots <= PC_MAX_RANK_SLOTS - count
+                                                                                                    && 4294967296u64 * (rem_unvisited - 1u64) + 3u64 * (rem_slots + count) + 2u64 < 4294967296u64 * rem_unvisited + 3u64 * rem_slots + substep {
+                                                                                                true -> {
+                                                                                                    let first_arm: u32 = arms[start];
+                                                                                                    frames[depth] = PatternFrame {
+                                                                                                        kind: FRAME_MATCH_ARMS,
+                                                                                                        expr_idx: expr_idx,
+                                                                                                        generation: node.generation,
+                                                                                                        visited_entry_index: seen.entry_index,
+                                                                                                        next_arm: start + 1u64,
+                                                                                                        arm_end: start + count,
+                                                                                                        selected: PC_NONE
+                                                                                                    };
+                                                                                                    pc_step_slices(
+                                                                                                        nodes,
+                                                                                                        nodes_len,
+                                                                                                        arms,
+                                                                                                        arms_len,
+                                                                                                        visited_entries,
+                                                                                                        visited_count + 1u64,
+                                                                                                        slot_occupied,
+                                                                                                        slot_entries,
+                                                                                                        table_len,
+                                                                                                        frames,
+                                                                                                        first_arm,
+                                                                                                        PC_NONE,
+                                                                                                        rem_unvisited - 1u64,
+                                                                                                        rem_slots + count,
+                                                                                                        depth + 1u64,
+                                                                                                        2u64
+                                                                                                    )
+                                                                                                },
+                                                                                                _ -> {
+                                                                                                    let next_v: u64 = match visited_count < visited_entries.length {
+                                                                                                        true -> visited_count + 1u64,
+                                                                                                        false -> visited_count
+                                                                                                    };
+                                                                                                    pc_step_slices(
+                                                                                                        nodes,
+                                                                                                        nodes_len,
+                                                                                                        arms,
+                                                                                                        arms_len,
+                                                                                                        visited_entries,
+                                                                                                        next_v,
+                                                                                                        slot_occupied,
+                                                                                                        slot_entries,
+                                                                                                        table_len,
+                                                                                                        frames,
+                                                                                                        0u32,
+                                                                                                        PC_NONE,
+                                                                                                        rem_unvisited,
+                                                                                                        rem_slots,
+                                                                                                        depth,
+                                                                                                        0u64
+                                                                                                    )
+                                                                                                }
+                                                                                            }
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                },
+                                _ ->
+                                    pc_step_slices(
+                                        nodes,
+                                        nodes_len,
+                                        arms,
+                                        arms_len,
+                                        visited_entries,
+                                        visited_count,
+                                        slot_occupied,
+                                        slot_entries,
+                                        table_len,
+                                        frames,
+                                        0u32,
+                                        PC_NONE,
+                                        rem_unvisited,
+                                        rem_slots,
+                                        depth,
+                                        0u64
+                                    )
+                            }
+                        },
+                        _ ->
+                            pc_step_slices(
+                                nodes,
+                                nodes_len,
+                                arms,
+                                arms_len,
+                                visited_entries,
+                                visited_count,
+                                slot_occupied,
+                                slot_entries,
+                                table_len,
+                                frames,
+                                0u32,
+                                PC_NONE,
+                                rem_unvisited,
+                                rem_slots,
+                                depth,
+                                0u64
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine pattern_component_query_slices(
+    nodes: @[PatternExprNode],
+    nodes_len: u64,
+    arms: @[u32],
+    arms_len: u64,
+    visited_entries: @mutable [PatternVisitedEntry],
+    slot_occupied: @mutable [bool],
+    slot_entries: @mutable [u64],
+    frames: @mutable [PatternFrame],
+    expr_idx: u32
+) -> u8
+    reaches none
+{
+    let table_len: u64 = match slot_occupied.length <= slot_entries.length {
+        true -> slot_occupied.length,
+        false -> slot_entries.length
+    };
+    transition nodes_len <= nodes.length && nodes_len <= PC_MAX_RANK_EXPRS && arms_len <= arms.length && table_len > 0u64 {
+        true -> {
+            pc_clear_occupied_slice(slot_occupied, 0u64, table_len);
+            pc_step_slices(
+                nodes,
+                nodes_len,
+                arms,
+                arms_len,
+                visited_entries,
+                0u64,
+                slot_occupied,
+                slot_entries,
+                table_len,
+                frames,
+                expr_idx,
+                PC_NONE,
+                nodes_len,
+                0u64,
+                0u64,
+                2u64
+            )
+        },
+        _ -> PC_NONE
+    }
+}
+
+public machine pattern_component_query(
+    graph: @PatternExprGraph,
+    visited: @mutable PatternVisitedTable,
+    expr_idx: u32
+) -> u8
+    reaches none
+{
+    pc_visited_reset(visited);
+    mutable slot_occupied: [bool; 128] = zero_value::<[bool; 128]>();
+    mutable slot_entries: [u64; 128] = zero_value::<[u64; 128]>();
+    pattern_component_query_slices(
+        @graph.nodes[..],
+        graph.len,
+        @graph.arms[..],
+        graph.arms_len,
+        @mutable visited.entries[..],
+        @mutable slot_occupied[..],
+        @mutable slot_entries[..],
+        @mutable visited.frames[..],
+        expr_idx
+    )
 }

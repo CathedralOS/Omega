@@ -24,6 +24,17 @@ public machine tte_has_calling_interface(
     |cv|::cv_has_calling_interface(calling, policy)
 }
 
+public machine tte_collect_standard_vocabularies_slices(
+    traits: @[|cv|::CallingTraitRow],
+    per_file: @mutable [|cv|::CallingFilePair],
+    out: @mutable [|cv|::CallingVocabPair]
+) -> |cv|::CallingVocabCollectOutcome
+    ensures result.per_file_len <= per_file.length
+    ensures result.out_len <= out.length
+{
+    |cv|::cv_collect_standard_vocabularies_slices(traits, per_file, out)
+}
+
 // 2. definitions/domains/domain_aliases.omg
 public machine tte_resolve_domain_alias_leaves(
     graph: @|da|::DomainAliasGraph,
@@ -77,6 +88,20 @@ public machine tte_pattern_coordinate_slot_hash(
     generation: u32
 ) -> u64 {
     |pc|::pattern_coordinate_slot_hash(arena_index, generation)
+}
+
+public machine tte_pattern_component_query_slices(
+    nodes: @[|pc|::PatternExprNode],
+    nodes_len: u64,
+    arms: @[u32],
+    arms_len: u64,
+    visited_entries: @mutable [|pc|::PatternVisitedEntry],
+    slot_occupied: @mutable [bool],
+    slot_entries: @mutable [u64],
+    frames: @mutable [|pc|::PatternFrame],
+    expr_idx: u32
+) -> u8 {
+    |pc|::pattern_component_query_slices(nodes, nodes_len, arms, arms_len, visited_entries, slot_occupied, slot_entries, frames, expr_idx)
 }
 
 // 5. package_openings.omg

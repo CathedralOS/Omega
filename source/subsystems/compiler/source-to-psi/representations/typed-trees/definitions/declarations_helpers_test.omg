@@ -447,3 +447,99 @@ public machine test_domain_aliases_and_machine_scopes_unbounded_above_64(
     );
     assert_yes(!deep_cycle.found && bufs.scratch.leaves_len == 0u64);
 }
+
+machine seed_unbounded_vocab_traits(
+    traits: @mutable [|cv|::CallingTraitRow],
+    i: u64,
+    n: u64
+)
+    requires n <= 72u64 && i <= n && traits.length >= 146u64
+    reaches none
+    terminates by n - i
+{
+    transition i < n {
+        true -> {
+            // Insert in reverse source_id order so heapsort must reorder all 72 files.
+            let sid: u64 = 1000u64 - i;
+            let c_sym: u32 = ((sid * 2u64) as u32);
+            let p_sym: u32 = ((sid * 2u64 + 1u64) as u32);
+            traits[i * 2u64] = |cv|::CallingTraitRow {
+                symbol: p_sym,
+                source_id: sid,
+                name_kind: |cv|::CV_NAME_CALLING_POLICY,
+                is_boundary: false,
+                has_refines: false,
+                type_param_count: 0u32,
+                binder_kind: |cv|::CV_BINDER_OTHER,
+                policy_target_symbol: 0u32,
+                conformance_bounds_valid: false,
+                machine_sig_count: 1u32,
+                plan_sig_count: 1u32,
+                plan_valid_signature: true
+            };
+            traits[i * 2u64 + 1u64] = |cv|::CallingTraitRow {
+                symbol: c_sym,
+                source_id: sid,
+                name_kind: |cv|::CV_NAME_CALLING,
+                is_boundary: false,
+                has_refines: false,
+                type_param_count: 1u32,
+                binder_kind: |cv|::CV_BINDER_IMPL,
+                policy_target_symbol: p_sym,
+                conformance_bounds_valid: true,
+                machine_sig_count: 0u32,
+                plan_sig_count: 0u32,
+                plan_valid_signature: false
+            };
+            seed_unbounded_vocab_traits(traits, i + 1u64, n)
+        },
+        _ -> {}
+    }
+}
+
+machine verify_unbounded_vocab_pairs(
+    out: @[|cv|::CallingVocabPair],
+    i: u64,
+    n: u64
+)
+    requires n <= 72u64 && n <= out.length && i <= n
+    crashes? Trap
+    terminates by n - i
+{
+    transition i < n {
+        true -> {
+            // Sorted ascending by source_id: sid = 929 + i (for 1000 - 71 .. 1000).
+            let expected_sid: u64 = 929u64 + i;
+            assert_yes(out[i].calling_symbol == ((expected_sid * 2u64) as u32));
+            assert_yes(out[i].policy_symbol == ((expected_sid * 2u64 + 1u64) as u32));
+            verify_unbounded_vocab_pairs(out, i + 1u64, n)
+        },
+        _ -> {}
+    }
+}
+
+public machine test_calling_vocabulary_unbounded_heapsort_above_64(
+    bufs: @mutable DeclHelpersTestBufs
+)
+    satisfies DeclHelpersTests::run
+    crashes? Trap
+{
+    // 72 distinct files (> 64 cap) with 144 traits + compact-on-full test using exact per_file capacity = 72.
+    mutable traits: [|cv|::CallingTraitRow; 146] = zero_value::<[|cv|::CallingTraitRow; 146]>();
+    seed_unbounded_vocab_traits(@mutable traits[..], 0u64, 72u64);
+    mutable per_file: [|cv|::CallingFilePair; 72] = zero_value::<[|cv|::CallingFilePair; 72]>();
+    mutable out: [|cv|::CallingVocabPair; 72] = zero_value::<[|cv|::CallingVocabPair; 72]>();
+
+    let res: |cv|::CallingVocabCollectOutcome = |cv|::cv_collect_standard_vocabularies_slices(@traits[0u64..144u64], @mutable per_file[..], @mutable out[..]);
+    assert_yes(res.ok && res.per_file_len == 72u64 && res.out_len == 72u64);
+    verify_unbounded_vocab_pairs(@out[..], 0u64, 72u64);
+
+    // Fail closed when output buffer is too small.
+    mutable short_out: [|cv|::CallingVocabPair; 8] = zero_value::<[|cv|::CallingVocabPair; 8]>();
+    let short_res: |cv|::CallingVocabCollectOutcome = |cv|::cv_collect_standard_vocabularies_slices(
+        @traits[0u64..144u64],
+        @mutable per_file[..],
+        @mutable short_out[..]
+    );
+    assert_yes(!short_res.ok && bufs.scratch.leaves_len == 0u64);
+}
