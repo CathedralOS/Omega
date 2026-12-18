@@ -11,7 +11,7 @@ use {compiler_foundation}/semantic-records/scalars/scalars.omg as scalar_records
 use {backend_target}/target_profile.omg;
 use {backend_target_layout}/layout.omg as target_layout;
 use {backend_target_layout}/boundary_values.omg;
-use {backend_runtime_abi}/borrowed_storage.omg;
+use {backend_runtime_abi}/storage/borrowed_storage.omg;
 use {native_intrinsics}/intrinsics.omg as native_intrinsics;
 use {backend_calling_conventions}/plans/plan_identity.omg;
 use refusals.omg;

@@ -2,6 +2,13 @@
 // `TargetCarrierLayout`, `NativeForeignFrame` offsets) shared by Terminal
 // execution and emitted foreign adapters.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/runtime-abi/src/lib.rs` 1:1.
+//
+// Directory map:
+// - Root: `runtime_abi` (core carrier/descriptor geometries),
+//   `runtime_abi_entrypoints` (package facade)
+// - `host/`: `descriptor_io`, `host_cpu_features`, `host_numeric`,
+//   `network_address`, `static_interrupts`, `windows_provider`
+// - `storage/`: `activation_owners`, `borrowed_storage`, `scalar_reference`
 
 public const CASE_TAG_BYTE_SIZE: u64 = 4u64;
 public const CASE_TAG_BYTE_ALIGNMENT: u64 = 4u64;

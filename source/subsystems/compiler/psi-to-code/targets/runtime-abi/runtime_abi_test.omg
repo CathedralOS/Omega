@@ -6,17 +6,17 @@ use {wire}/hashes/digest_encoder.omg as dde;
 use {compiler_foundation}/numerics/integer_carrier.omg as ic;
 use {compiler_foundation}/semantic-records/scalars/scalars.omg as sc;
 
+use host/descriptor_io.omg as dio;
+use host/host_cpu_features.omg as hcf;
+use host/host_numeric.omg as hn;
+use host/network_address.omg as na;
+use host/static_interrupts.omg as si;
+use host/windows_provider.omg as wp;
 use runtime_abi.omg as ra;
-use activation_owners.omg as ao;
-use scalar_reference.omg as sr;
-use static_interrupts.omg as si;
-use network_address.omg as na;
-use windows_provider.omg as wp;
-use descriptor_io.omg as dio;
-use borrowed_storage.omg as bs;
-use host_numeric.omg as hn;
-use host_cpu_features.omg as hcf;
 use runtime_abi_entrypoints.omg as rabi_ep;
+use storage/activation_owners.omg as ao;
+use storage/borrowed_storage.omg as bs;
+use storage/scalar_reference.omg as sr;
 
 public data Trap [copy] {}
 
