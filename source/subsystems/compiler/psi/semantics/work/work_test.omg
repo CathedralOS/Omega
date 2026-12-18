@@ -220,3 +220,250 @@ public machine test_wired_work_entrypoints()
     require_true(|ep|::work_terminator_is_single_edge(|sch|::TERM_JUMP));
     require_true(!|ep|::work_terminator_is_single_edge(|sch|::TERM_CONDITIONAL));
 }
+
+public machine test_unbounded_work_attribution_slices_past_caps()
+    satisfies TerminalWorkTests::run
+    crashes? Trap
+{
+    // Dense slices of 160 (> DENSE_SITE_CAP = 128) and sparse slices of 40 (> SPARSE_SITE_CAP = 32).
+    mutable hdr: |attr|::WorkAttributionHeader = |ep|::work_attr_header_empty();
+    mutable ops: [|sch|::WorkAttribution; 160];
+    mutable edges: [|sch|::WorkAttribution; 160];
+    mutable sops: [|attr|::SparseAttributionEntry; 40];
+    mutable sedges: [|attr|::SparseAttributionEntry; 40];
+
+    // Insert dense ops & edges past 128 (IDs 1, 129, 160).
+    require_true(|ep|::work_attr_map_insert_unique_slices(
+        @mutable hdr,
+        @mutable ops[..],
+        @mutable edges[..],
+        @mutable sops[..],
+        @mutable sedges[..],
+        |sch|::site_operation(160u64),
+        |sch|::WorkAttribution { executions: 3u64, units: 9u64 }
+    ) == |attr|::ATTR_OK);
+    require_true(|ep|::work_attr_map_insert_unique_slices(
+        @mutable hdr,
+        @mutable ops[..],
+        @mutable edges[..],
+        @mutable sops[..],
+        @mutable sedges[..],
+        |sch|::site_operation(129u64),
+        |sch|::WorkAttribution { executions: 2u64, units: 6u64 }
+    ) == |attr|::ATTR_OK);
+    require_true(|ep|::work_attr_map_insert_unique_slices(
+        @mutable hdr,
+        @mutable ops[..],
+        @mutable edges[..],
+        @mutable sops[..],
+        @mutable sedges[..],
+        |sch|::site_edge(155u64),
+        |sch|::WorkAttribution { executions: 4u64, units: 8u64 }
+    ) == |attr|::ATTR_OK);
+    require_true(hdr.op_len == 160u64 && hdr.edge_len == 155u64 && hdr.populated == 3u64);
+
+    // Insert 40 sparse ops (IDs 1000..1039 in reverse order to exercise binary search + shifting)
+    // and 36 sparse edges (IDs 2000..2035 in ascending order to exercise O(1) tail-append fast path).
+    insert_sparse_ops_desc(@mutable hdr, @mutable ops[..], @mutable edges[..], @mutable sops[..], @mutable sedges[..], 0u64, 40u64);
+    insert_sparse_edges_asc(@mutable hdr, @mutable ops[..], @mutable edges[..], @mutable sops[..], @mutable sedges[..], 0u64, 36u64);
+    require_true(hdr.sparse_op_len == 40u64 && hdr.sparse_edge_len == 36u64 && hdr.populated == 79u64);
+
+    // Lookups past legacy caps succeed.
+    let lk_d160: |attr|::WorkAttributionLookup = |ep|::work_attr_map_get_slices(
+        hdr,
+        @ops[..],
+        @edges[..],
+        @sops[..],
+        @sedges[..],
+        |sch|::site_operation(160u64)
+    );
+    let lk_s1039: |attr|::WorkAttributionLookup = |ep|::work_attr_map_get_slices(
+        hdr,
+        @ops[..],
+        @edges[..],
+        @sops[..],
+        @sedges[..],
+        |sch|::site_operation(1039u64)
+    );
+    let lk_se2035: |attr|::WorkAttributionLookup = |ep|::work_attr_map_get_slices(hdr, @ops[..], @edges[..], @sops[..], @sedges[..], |sch|::site_edge(2035u64));
+    require_true(lk_d160.found && lk_d160.row.executions == 3u64 && lk_d160.row.units == 9u64);
+    require_true(lk_s1039.found && lk_s1039.row.executions == 1u64 && lk_s1039.row.units == 1039u64);
+    require_true(lk_se2035.found && lk_se2035.row.executions == 2u64 && lk_se2035.row.units == 2035u64);
+
+    // Negative twins: duplicate in dense (>128), duplicate in sparse (>32), sparse capacity overflow, and zero executions.
+    require_true(|ep|::work_attr_map_insert_unique_slices(
+        @mutable hdr,
+        @mutable ops[..],
+        @mutable edges[..],
+        @mutable sops[..],
+        @mutable sedges[..],
+        |sch|::site_operation(160u64),
+        |sch|::WorkAttribution { executions: 1u64, units: 1u64 }
+    ) == |attr|::ATTR_ERR_DUPLICATE);
+    require_true(|ep|::work_attr_map_insert_unique_slices(
+        @mutable hdr,
+        @mutable ops[..],
+        @mutable edges[..],
+        @mutable sops[..],
+        @mutable sedges[..],
+        |sch|::site_operation(1039u64),
+        |sch|::WorkAttribution { executions: 1u64, units: 1u64 }
+    ) == |attr|::ATTR_ERR_DUPLICATE);
+    require_true(|ep|::work_attr_map_insert_unique_slices(
+        @mutable hdr,
+        @mutable ops[..],
+        @mutable edges[..],
+        @mutable sops[..],
+        @mutable sedges[..],
+        |sch|::site_operation(9999u64),
+        |sch|::WorkAttribution { executions: 1u64, units: 1u64 }
+    ) == |attr|::ATTR_ERR_CAPACITY);
+    require_true(|ep|::work_attr_map_insert_unique_slices(
+        @mutable hdr,
+        @mutable ops[..],
+        @mutable edges[..],
+        @mutable sops[..],
+        @mutable sedges[..],
+        |sch|::site_operation(5u64),
+        |sch|::attribution_zero()
+    ) == |attr|::ATTR_ERR_ZERO_EXECUTIONS);
+
+    // Wire round-trip across all 79 entries (>128 dense, >32 sparse).
+    mutable w: |rw|::RecordWriter;
+    |rw|::rw_init(@mutable w, |lim|::record_limits_default());
+    mutable buf: [u8; 4096];
+    let wst: |lim|::RecordStatus = |ep|::work_attr_map_write_slices(hdr, @ops[..], @edges[..], @sops[..], @sedges[..], @mutable w, @mutable buf[..]);
+    require_true(wst.code == |lim|::REC_OK && w.pos > 0u64 && w.pos <= 4096u64);
+    let written: u64 = w.pos;
+
+    // Negative twin: decoding 40 sparse ops into legacy 32-slot sparse slice fails closed with ATTR_ERR_CAPACITY.
+    check_roundtrip_slices(hdr, @ops[..], @edges[..], @sops[..], @sedges[..], @buf[..], written);
+
+    machine insert_sparse_ops_desc(
+        hdr: @mutable |attr|::WorkAttributionHeader,
+        ops: @mutable [|sch|::WorkAttribution],
+        edges: @mutable [|sch|::WorkAttribution],
+        sops: @mutable [|attr|::SparseAttributionEntry],
+        sedges: @mutable [|attr|::SparseAttributionEntry],
+        step: u64,
+        total: u64
+    )
+        requires step <= total && total == 40u64
+        terminates by total - step
+        crashes? Trap
+    {
+        transition step == total {
+            true -> {},
+            false -> {
+                let id: u64 = 1000u64 + (total - 1u64 - step);
+                let st: u8 = |ep|::work_attr_map_insert_unique_slices(
+                    hdr,
+                    ops,
+                    edges,
+                    sops,
+                    sedges,
+                    |sch|::site_operation(id),
+                    |sch|::WorkAttribution { executions: 1u64, units: id }
+                );
+                require_true(st == |attr|::ATTR_OK);
+                insert_sparse_ops_desc(hdr, ops, edges, sops, sedges, step + 1u64, total)
+            }
+        }
+    }
+
+    machine insert_sparse_edges_asc(
+        hdr: @mutable |attr|::WorkAttributionHeader,
+        ops: @mutable [|sch|::WorkAttribution],
+        edges: @mutable [|sch|::WorkAttribution],
+        sops: @mutable [|attr|::SparseAttributionEntry],
+        sedges: @mutable [|attr|::SparseAttributionEntry],
+        step: u64,
+        total: u64
+    )
+        requires step <= total && total == 36u64
+        terminates by total - step
+        crashes? Trap
+    {
+        transition step == total {
+            true -> {},
+            false -> {
+                let id: u64 = 2000u64 + step;
+                let st: u8 = |ep|::work_attr_map_insert_unique_slices(
+                    hdr,
+                    ops,
+                    edges,
+                    sops,
+                    sedges,
+                    |sch|::site_edge(id),
+                    |sch|::WorkAttribution { executions: 2u64, units: id }
+                );
+                require_true(st == |attr|::ATTR_OK);
+                insert_sparse_edges_asc(hdr, ops, edges, sops, sedges, step + 1u64, total)
+            }
+        }
+    }
+
+    machine check_roundtrip_slices(
+        expected_hdr: |attr|::WorkAttributionHeader,
+        exp_ops: @[|sch|::WorkAttribution],
+        exp_edges: @[|sch|::WorkAttribution],
+        exp_sops: @[|attr|::SparseAttributionEntry],
+        exp_sedges: @[|attr|::SparseAttributionEntry],
+        buf: @[u8],
+        written: u64
+    )
+        crashes? Trap
+    {
+        transition written <= buf.length {
+            true -> {
+                // Undersized 32-slot sparse buffer fails closed with ATTR_ERR_CAPACITY.
+                mutable r_small: |rr|::RecordReader;
+                require_true(|rr|::rr_init(@mutable r_small, written, |lim|::record_limits_default()).code == |lim|::REC_OK);
+                mutable small_hdr: |attr|::WorkAttributionHeader = |ep|::work_attr_header_empty();
+                mutable dec_ops: [|sch|::WorkAttribution; 160];
+                mutable dec_edges: [|sch|::WorkAttribution; 160];
+                mutable dec_sops: [|attr|::SparseAttributionEntry; 40];
+                mutable dec_sedges: [|attr|::SparseAttributionEntry; 40];
+                let bad_st: u8 = |ep|::work_attr_map_read_slices(
+                    @mutable small_hdr,
+                    @mutable dec_ops[..],
+                    @mutable dec_edges[..],
+                    @mutable dec_sops[0u64..32u64],
+                    @mutable dec_sedges[..],
+                    @mutable r_small,
+                    buf[0..written]
+                );
+                require_true(bad_st == |attr|::ATTR_ERR_CAPACITY);
+
+                // Full-sized slices decode cleanly and match structurally.
+                mutable r_ok: |rr|::RecordReader;
+                require_true(|rr|::rr_init(@mutable r_ok, written, |lim|::record_limits_default()).code == |lim|::REC_OK);
+                mutable ok_hdr: |attr|::WorkAttributionHeader = |ep|::work_attr_header_empty();
+                let ok_st: u8 = |ep|::work_attr_map_read_slices(
+                    @mutable ok_hdr,
+                    @mutable dec_ops[..],
+                    @mutable dec_edges[..],
+                    @mutable dec_sops[..],
+                    @mutable dec_sedges[..],
+                    @mutable r_ok,
+                    buf[0..written]
+                );
+                require_true(ok_st == |attr|::ATTR_OK);
+                require_true(|rr|::rr_finish(@r_ok, buf[0..written]).code == |lim|::REC_OK);
+                require_true(|ep|::work_attr_map_eq_slices(
+                    expected_hdr,
+                    exp_ops,
+                    exp_edges,
+                    exp_sops,
+                    exp_sedges,
+                    ok_hdr,
+                    @dec_ops[..],
+                    @dec_edges[..],
+                    @dec_sops[..],
+                    @dec_sedges[..]
+                ));
+            },
+            _ -> require_true(false)
+        }
+    }
+}
