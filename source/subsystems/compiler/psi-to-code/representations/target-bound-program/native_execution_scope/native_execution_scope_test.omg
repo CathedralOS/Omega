@@ -292,3 +292,204 @@ public machine test_bind_target_reach_and_queries()
     bad_hw_scope.asm_hw_entries[1].machine_id = 10;
     require_true(!|nes|::lookup_assembly_hardware_entry(@bad_hw_scope, 10).found);
 }
+
+public machine test_unbounded_native_execution_scope_slices()
+    satisfies NativeExecutionScopeTests::run
+    crashes? Trap
+    reaches none
+{
+    // 1. Admit Program root header and attach 20 cohort extra roots (> MAX_ROOTS = 16)
+    // validated against 40 module machine signatures (> MAX_MACHINES = 32).
+    let root_hdr: |nes|::NativeRootHeader = |nes|::NativeRootHeader {
+        kind: |nes|::ROOT_PROGRAM,
+        target_profile: 7u64,
+        entry_machine: 100u64,
+        program_artifact_id: 9001u64,
+        physical_adapter_selection_digest: 555u64,
+        component_provider_psi: 0u64,
+        has_physical_adapter: true
+    };
+    let src_hdr: |nes|::NativeScopeSourceHeader = |nes|::admit_scope_source_header(
+        9001u64,
+        123u64,
+        @root_hdr,
+        555u64,
+        555u64,
+        666u64,
+        777u64,
+        true,
+        false,
+        0u64
+    );
+    require_true(src_hdr.status == |nes|::NES_OK);
+
+    mutable cohort_in: [u64; 20];
+    mutable cohort_out: [u64; 20];
+    mutable sigs40: [|nes|::ModuleMachineSig; 40];
+    fill_cohort_and_sigs(@mutable cohort_in[..], @mutable sigs40[..], 0u64);
+    let src_cohort: |nes|::NativeScopeSourceHeader = |nes|::with_cohort_extra_roots_into(
+        @src_hdr,
+        9001u64,
+        @cohort_in[..],
+        @sigs40[..],
+        @mutable cohort_out[..]
+    );
+    require_true(src_cohort.status == |nes|::NES_OK && src_cohort.cohort_extra_count == 20u64 && cohort_out[19] == 119u64);
+    // Negative twin: too-small output buffer fails closed with NES_ERR_CAPACITY_EXCEEDED
+    mutable small_cohort_out: [u64; 19];
+    require_true(|nes|::with_cohort_extra_roots_into(@src_hdr, 9001u64, @cohort_in[..], @sigs40[..], @mutable small_cohort_out[..]).status == |nes|::NES_ERR_CAPACITY_EXCEEDED);
+
+    // 2. Bind target reach with 40 emitted machines (> MAX_MACHINES=32), 20 emitted boundaries (> MAX_BOUNDARIES=16),
+    // 20 direct-only machines, 20 reverse-ordered asm_returns, 20 reverse-ordered asm_hw_entries (> MAX_PLANS=16),
+    // and 20 reverse-ordered prepared workers (> MAX_WORKERS=16).
+    mutable em_m: [u64; 40];
+    mutable em_b: [u64; 20];
+    mutable dir_in: [u64; 20];
+    mutable ret_in: [|nes|::AssemblyCallingPlan; 20];
+    mutable hw_in: [|nes|::AssemblyHardwareEntryPlan; 20];
+    mutable wk_in: [|nes|::PreparedWorkerRow; 20];
+    fill_reach_tables(@mutable em_m[..], @mutable em_b[..], @mutable dir_in[..], @mutable ret_in[..], @mutable hw_in[..], @mutable wk_in[..], 0u64);
+
+    mutable dir_out: [u64; 20];
+    mutable ret_out: [|nes|::AssemblyCallingPlan; 20];
+    mutable hw_out: [|nes|::AssemblyHardwareEntryPlan; 20];
+    mutable wk_out: [|nes|::PreparedWorkerRow; 20];
+    let bind_hdr: |nes|::BindTargetReachHeader = |nes|::BindTargetReachHeader {
+        artifact_id: 9001u64,
+        entry_machine: 100u64,
+        parent_closure_digest: 0u64,
+        has_parent: false
+    };
+    let scope_hdr: |nes|::NativeExecutionScopeHeader = |nes|::bind_target_reach_into(
+        @src_cohort,
+        @bind_hdr,
+        @em_m[..],
+        @em_b[..],
+        @dir_in[..],
+        @ret_in[..],
+        @hw_in[..],
+        @wk_in[..],
+        @mutable dir_out[..],
+        @mutable ret_out[..],
+        @mutable hw_out[..],
+        @mutable wk_out[..]
+    );
+    require_true(scope_hdr.status == |nes|::NES_OK && scope_hdr.direct_only_count == 20u64 && scope_hdr.asm_return_count == 20u64 && scope_hdr.asm_hw_count == 20u64
+        && scope_hdr.worker_count == 20u64);
+
+    // 3. Slice-backed queries past index 16
+    require_true(|nes|::permits_extended_arguments_slices(@scope_hdr, @dir_out[..], 119u64));
+    require_true(!|nes|::permits_extended_arguments_slices(@scope_hdr, @dir_out[..], 139u64));
+    let lk_ret: |nes|::LookupU64 = |nes|::lookup_assembly_call_plan_slices(@scope_hdr, @ret_out[..], 119u64);
+    require_true(lk_ret.found && lk_ret.value == 5019u64);
+    let lk_hw: |nes|::LookupU64 = |nes|::lookup_assembly_hardware_entry_slices(@scope_hdr, @hw_out[..], 119u64);
+    require_true(lk_hw.found && lk_hw.value == 6019u64);
+    let lk_wk: |nes|::LookupU64 = |nes|::lookup_prepared_worker_slices(@scope_hdr, @wk_out[..], 219u64);
+    require_true(lk_wk.found && lk_wk.value == 7019u64);
+    require_true(|nes|::require_source_input_header(@scope_hdr, 9001u64, 100u64, 7u64, 555u64, 666u64) == |nes|::NES_OK);
+    require_true(|nes|::require_source_header(@scope_hdr, @src_cohort) == |nes|::NES_OK);
+
+    // 4. Negative twins: duplicate asm_return beyond index 16 and invalid worker boundary fail closed
+    ret_in[0].machine_id = ret_in[19].machine_id;
+    require_true(|nes|::bind_target_reach_into(
+        @src_cohort,
+        @bind_hdr,
+        @em_m[..],
+        @em_b[..],
+        @dir_in[..],
+        @ret_in[..],
+        @hw_in[..],
+        @wk_in[..],
+        @mutable dir_out[..],
+        @mutable ret_out[..],
+        @mutable hw_out[..],
+        @mutable wk_out[..]
+    ).status == |nes|::NES_ERR_DUPLICATE_PLAN);
+    ret_in[0].machine_id = 119u64;
+    wk_in[0].preparation_boundary = 999u64;
+    require_true(|nes|::bind_target_reach_into(
+        @src_cohort,
+        @bind_hdr,
+        @em_m[..],
+        @em_b[..],
+        @dir_in[..],
+        @ret_in[..],
+        @hw_in[..],
+        @wk_in[..],
+        @mutable dir_out[..],
+        @mutable ret_out[..],
+        @mutable hw_out[..],
+        @mutable wk_out[..]
+    ).status == |nes|::NES_ERR_PREPARED_WORKER_INVALID);
+
+    machine fill_cohort_and_sigs(
+        cohort: @mutable [u64],
+        sigs: @mutable [|nes|::ModuleMachineSig],
+        idx: u64
+    )
+        requires cohort.length == 20u64 && sigs.length == 40u64 && idx <= 40u64
+        terminates by 40u64 - idx
+    {
+        transition idx < 40u64 {
+            false -> {},
+            true -> {
+                sigs[idx] = |nes|::ModuleMachineSig {
+                    machine_id: 100u64 + idx,
+                    scalar_param_count: 0u64,
+                    structural_param_count: 0u64,
+                    is_unit_result: true
+                };
+                match idx < 20u64 {
+                    true -> {
+                        cohort[idx] = 100u64 + idx;
+                    },
+                    false -> {}
+                };
+                fill_cohort_and_sigs(cohort, sigs, idx + 1u64)
+            }
+        }
+    }
+
+    machine fill_reach_tables(
+        em_m: @mutable [u64],
+        em_b: @mutable [u64],
+        dir_in: @mutable [u64],
+        ret_in: @mutable [|nes|::AssemblyCallingPlan],
+        hw_in: @mutable [|nes|::AssemblyHardwareEntryPlan],
+        wk_in: @mutable [|nes|::PreparedWorkerRow],
+        idx: u64
+    )
+        requires em_m.length == 40u64
+            && em_b.length == 20u64
+            && dir_in.length == 20u64
+            && ret_in.length == 20u64
+            && hw_in.length == 20u64
+            && wk_in.length == 20u64
+            && idx <= 40u64
+        terminates by 40u64 - idx
+    {
+        transition idx < 40u64 {
+            false -> {},
+            true -> {
+                em_m[idx] = 100u64 + idx;
+                match idx < 20u64 {
+                    true -> {
+                        let rev: u64 = 19u64 - idx;
+                        em_b[idx] = 200u64 + idx;
+                        dir_in[idx] = 100u64 + idx;
+                        ret_in[idx] = |nes|::AssemblyCallingPlan { machine_id: 100u64 + rev, call_plan_id: 5000u64 + rev };
+                        hw_in[idx] = |nes|::AssemblyHardwareEntryPlan { machine_id: 100u64 + rev, entry_kind: 6000u64 + rev };
+                        wk_in[idx] = |nes|::PreparedWorkerRow {
+                            artifact_id: 9001u64,
+                            preparation_boundary: 200u64 + rev,
+                            entry_machine: 100u64 + rev,
+                            worker_id: 7000u64 + rev
+                        };
+                    },
+                    false -> {}
+                };
+                fill_reach_tables(em_m, em_b, dir_in, ret_in, hw_in, wk_in, idx + 1u64)
+            }
+        }
+    }
+}
