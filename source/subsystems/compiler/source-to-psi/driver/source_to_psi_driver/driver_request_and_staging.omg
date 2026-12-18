@@ -1,6 +1,7 @@
 use {compiler_driver_authored_requests}/authored_requests.omg;
 use {compiler_driver_build_imports_and_source_activation}/deferred_build_imports.omg as deferred_imports;
 use {compiler_driver_build_imports_and_source_activation}/source_activation.omg;
+use {compiler_driver_compile_build}/compile_build_entrypoints.omg as compile_build_entry;
 use {compiler_driver_core_store}/core_store.omg;
 use {compiler_driver_entry_roots_and_product_roster}/entry_roots.omg;
 use {compiler_driver_entry_roots_and_product_roster}/product_roster.omg;
@@ -682,13 +683,13 @@ machine stage_imports_files_layouts_and_core(
 ) -> RequestStagingOutcome
     reaches none
 {
-    let pending_status: u8 = |deferred_imports|::check_pending_imports_have_declarations(pending_import_decl_counts);
+    let pending_status: u8 = |compile_build_entry|::check_pending_imports_have_declarations(pending_import_decl_counts);
     mutable missing_imports: |deferred_imports|::MissingImportReport;
-    let deferred_status: u8 = |deferred_imports|::require_deferred_build_imports(deferred_import_links, required_import_decls, @mutable missing_imports);
+    let deferred_status: u8 = |compile_build_entry|::require_deferred_build_imports(deferred_import_links, required_import_decls, @mutable missing_imports);
     match pending_status != |deferred_imports|::IMPORT_STATUS_OK || deferred_status != |deferred_imports|::IMPORT_STATUS_OK {
         true -> failure_outcome(REQUEST_STAGE_ERR_BUILD_IMPORTS, (pending_status as u64) + ((deferred_status as u64) * 16u64)),
         false -> {
-            let activation_choice: |source_activation|::SourceActivationSelection = |source_activation|::select_best_retained_snapshot(
+            let activation_choice: |source_activation|::SourceActivationSelection = |compile_build_entry|::select_best_retained_snapshot(
                 summary.activation_purpose,
                 summary.build_helper_identity_id,
                 snapshot_candidates

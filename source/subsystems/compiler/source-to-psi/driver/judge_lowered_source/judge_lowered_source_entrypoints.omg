@@ -1,0 +1,43 @@
+// Unified package entrypoints for `compiler_driver_judge_lowered_source`.
+// Exposes Stage 04-06 lowered source judgment control policies behind a single facade.
+
+use judge_lowered_source.omg as judge_mod;
+
+public machine should_evaluate_specialized_demand(
+    gate: |judge_mod|::SpecializedDemandGate
+) -> bool
+    reaches none
+{
+    |judge_mod|::should_evaluate_specialized_demand(gate)
+}
+
+public machine plan_frozen_judgment_providers(
+    override_count: u64,
+    default_count: u64
+) -> |judge_mod|::FrozenJudgmentPlan
+    reaches none
+{
+    |judge_mod|::plan_frozen_judgment_providers(override_count, default_count)
+}
+
+public machine decide_witness_retry_action(
+    initial_accepted: bool,
+    used_mutable_stubs: bool,
+    has_roster: bool,
+    has_failing_witnesses: bool,
+    failing_witnesses: @[u64],
+    output: @mutable |judge_mod|::WitnessRetryDecision
+) -> u8
+    reaches none
+{
+    |judge_mod|::decide_witness_retry_action(initial_accepted, used_mutable_stubs, has_roster, has_failing_witnesses, failing_witnesses, output)
+}
+
+public machine compute_closure_completion_delta(
+    prior_instructions: u64,
+    total_instructions: u64
+) -> u64
+    reaches none
+{
+    |judge_mod|::compute_closure_completion_delta(prior_instructions, total_instructions)
+}

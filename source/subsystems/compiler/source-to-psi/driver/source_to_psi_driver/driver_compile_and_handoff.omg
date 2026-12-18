@@ -3,8 +3,10 @@ use {source_admission}/custody.omg;
 use {symbol_table}/source_selection.omg as sources;
 use {compiler_driver_advisories}/advisories.omg;
 use {compiler_driver_compile_build}/compile_build.omg;
+use {compiler_driver_compile_build}/compile_build_entrypoints.omg as compile_build_entry;
 use {compiler_driver_compile_product}/compile_product.omg;
 use {compiler_driver_judge_lowered_source}/judge_lowered_source.omg as judge_lowered;
+use {compiler_driver_judge_lowered_source}/judge_lowered_source_entrypoints.omg as judge_lowered_entry;
 use {compiler_driver_registered_tests_and_package_handoff}/package_handoff.omg;
 use {compiler_foundation}/test-selection/selection.omg as roster;
 use {compiler_driver_registered_tests_and_package_handoff}/registered_tests.omg;
@@ -135,6 +137,81 @@ public data CompileHandoffOutcome [copy] {
     wired_subpackage_count: u64;
 }
 
+public data LoweredSourceJudgmentOutcome [copy] {
+    evaluate_specialized_demand: bool;
+    frozen_plan: |judge_lowered|::FrozenJudgmentPlan;
+    witness_decision: |judge_lowered|::WitnessRetryDecision;
+    closure_instruction_delta: u64;
+}
+
+public machine validate_build_entry_receiver(
+    files: @[|custody|::SourceFile],
+    path_bytes: @[u8],
+    name_bytes: @[u8],
+    requested_selected_symbol: u64,
+    context_selected_symbol: u64,
+    is_free_root_machine: bool,
+    has_entry_state: bool,
+    entry_parameters: @[|compile_build|::BuildReceiverParameterFact]
+) -> |compile_build|::BuildReceiverValidationResult
+    reaches none
+{
+    |compile_build_entry|::validate_side_table_build_receiver(
+        files,
+        path_bytes,
+        name_bytes,
+        requested_selected_symbol,
+        context_selected_symbol,
+        is_free_root_machine,
+        has_entry_state,
+        entry_parameters
+    )
+}
+
+public machine collect_build_evaluated_constants(
+    files: @[|custody|::SourceFile],
+    items: @[|compile_build|::RootConstItemFact],
+    output: @mutable [|compile_build|::EvaluatedBuildConstantRead]
+) -> |compile_build|::EvaluatedConstantsCollectionResult
+    reaches none
+{
+    |compile_build_entry|::collect_evaluated_constant_reads(files, items, output)
+}
+
+public machine evaluate_lowered_source_judgment(
+    specialized_demand_gate: |judge_lowered|::SpecializedDemandGate,
+    frozen_override_count: u64,
+    frozen_default_count: u64,
+    initial_judgment_accepted: bool,
+    used_mutable_stubs: bool,
+    has_roster: bool,
+    has_failing_witnesses: bool,
+    failing_witness_indices: @[u64],
+    prior_closure_instructions: u64,
+    total_closure_instructions: u64
+) -> LoweredSourceJudgmentOutcome
+    reaches none
+{
+    let eval_specialized: bool = |judge_lowered_entry|::should_evaluate_specialized_demand(specialized_demand_gate);
+    let frozen_plan: |judge_lowered|::FrozenJudgmentPlan = |judge_lowered_entry|::plan_frozen_judgment_providers(frozen_override_count, frozen_default_count);
+    mutable witness_decision: |judge_lowered|::WitnessRetryDecision;
+    _ = |judge_lowered_entry|::decide_witness_retry_action(
+        initial_judgment_accepted,
+        used_mutable_stubs,
+        has_roster,
+        has_failing_witnesses,
+        failing_witness_indices,
+        @mutable witness_decision
+    );
+    let closure_delta: u64 = |judge_lowered_entry|::compute_closure_completion_delta(prior_closure_instructions, total_closure_instructions);
+    LoweredSourceJudgmentOutcome {
+        evaluate_specialized_demand: eval_specialized,
+        frozen_plan: frozen_plan,
+        witness_decision: witness_decision,
+        closure_instruction_delta: closure_delta
+    }
+}
+
 machine failure_outcome(
     status: u64,
     detail_code: u64
@@ -161,7 +238,7 @@ public machine orchestrate_build_compilation(
 ) -> BuildOrchestrationOutcome
     reaches none
 {
-    let provider_inputs_status: u8 = |compile_build|::validate_build_provider_production_inputs(
+    let provider_inputs_status: u8 = |compile_build_entry|::validate_build_provider_production_inputs(
         input.has_subject_package,
         calling_targets,
         input.requested_deployment_target
@@ -174,7 +251,7 @@ public machine orchestrate_build_compilation(
             },
         false -> {
             mutable subject_files: |compile_build|::BuildIdList;
-            let subject_status: u8 = |compile_build|::collect_build_subject_files(
+            let subject_status: u8 = |compile_build_entry|::collect_build_subject_files(
                 build_files,
                 build_bytes,
                 build_selection,
@@ -183,13 +260,13 @@ public machine orchestrate_build_compilation(
                 @mutable subject_files
             );
             mutable conformances: |compile_build|::BuildIdList;
-            let conformances_ok: bool = |compile_build|::collect_build_provider_conformances(override_choices, default_choices, @mutable conformances);
+            let conformances_ok: bool = |compile_build_entry|::collect_build_provider_conformances(override_choices, default_choices, @mutable conformances);
             mutable invocation_roots: |compile_build|::BuildIdList;
             let invocation_status: u8 = match {
                 subject_status != |compile_build|::BUILD_INVOCATION_OK -> subject_status,
                 !conformances_ok -> |compile_build|::BUILD_INVOCATION_CAPACITY,
                 _ ->
-                    |compile_build|::collect_build_invocation_roots(
+                    |compile_build_entry|::collect_build_invocation_roots(
                         input.entry_has_source_span,
                         input.entry_symbol_id,
                         override_provider_ids,
@@ -205,7 +282,7 @@ public machine orchestrate_build_compilation(
                     },
                 false -> {
                     mutable frontier_sources: |compile_build|::BuildIdList;
-                    |compile_build|::canonicalize_frontier_build_sources(raw_frontier_sources, @mutable frontier_sources);
+                    |compile_build_entry|::canonicalize_frontier_build_sources(raw_frontier_sources, @mutable frontier_sources);
                     let body_scope: u64 = |resolve_and_type|::eager_body_scope(|resolve_and_type|::PURPOSE_BUILD);
                     let core_transition: u64 = |resolve_and_type|::decide_loaded_core_transition(
                         input.loaded_core_finalized,
@@ -220,7 +297,7 @@ public machine orchestrate_build_compilation(
                     );
                     let empty_witnesses: [u64; 0] = [];
                     mutable witness_decision: |judge_lowered|::WitnessRetryDecision;
-                    let witness_action: u8 = |judge_lowered|::decide_witness_retry_action(
+                    let witness_action: u8 = |judge_lowered_entry|::decide_witness_retry_action(
                         input.judgment_accepted,
                         false,
                         false,
@@ -317,7 +394,7 @@ public machine orchestrate_compile_judge_and_handoff(
     requires 8u64 <= rewrite_effect_nodes.length
     reaches none
 {
-    let build_provider_status: u8 = |compile_build|::validate_build_provider_production_inputs(
+    let build_provider_status: u8 = |compile_build_entry|::validate_build_provider_production_inputs(
         summary.has_build_subject_package,
         build_calling_targets,
         summary.requested_deployment_target
@@ -326,7 +403,7 @@ public machine orchestrate_compile_judge_and_handoff(
         true -> failure_outcome(COMPILE_HANDOFF_ERR_BUILD_INPUTS, build_provider_status as u64),
         false -> {
             mutable build_subjects: |compile_build|::BuildIdList;
-            let subject_status: u8 = |compile_build|::collect_build_subject_files(
+            let subject_status: u8 = |compile_build_entry|::collect_build_subject_files(
                 build_files,
                 build_bytes,
                 build_selection,
@@ -335,7 +412,7 @@ public machine orchestrate_compile_judge_and_handoff(
                 @mutable build_subjects
             );
             mutable build_conformances: |compile_build|::BuildIdList;
-            let conformances_ok: bool = |compile_build|::collect_build_provider_conformances(
+            let conformances_ok: bool = |compile_build_entry|::collect_build_provider_conformances(
                 build_override_choices,
                 build_default_choices,
                 @mutable build_conformances
@@ -345,7 +422,7 @@ public machine orchestrate_compile_judge_and_handoff(
                 subject_status != |compile_build|::BUILD_INVOCATION_OK -> subject_status,
                 !conformances_ok -> |compile_build|::BUILD_INVOCATION_CAPACITY,
                 _ ->
-                    |compile_build|::collect_build_invocation_roots(
+                    |compile_build_entry|::collect_build_invocation_roots(
                         summary.build_entry_has_source_span,
                         summary.build_entry_symbol_id,
                         build_override_provider_ids,
@@ -357,7 +434,7 @@ public machine orchestrate_compile_judge_and_handoff(
                 true -> failure_outcome(COMPILE_HANDOFF_ERR_BUILD_INPUTS, 100u64 + (build_roots_status as u64)),
                 false -> {
                     mutable canonical_frontier: |compile_build|::BuildIdList;
-                    |compile_build|::canonicalize_frontier_build_sources(build_frontier_sources, @mutable canonical_frontier);
+                    |compile_build_entry|::canonicalize_frontier_build_sources(build_frontier_sources, @mutable canonical_frontier);
                     let can_drop: bool = |compile_product|::can_drop_frontend_before_check(summary.frontend_drop_policy);
                     let dep_action: u64 = |compile_product|::decide_admit_dependency_uses_action(
                         summary.dependency_reach_edge_count,
@@ -539,21 +616,22 @@ machine orchestrate_resolve_judge_and_handoff_tail(
     match !has_any_source && !can_finalize {
         true -> failure_outcome(COMPILE_HANDOFF_ERR_RESOLVE_AND_TYPE, 1u64),
         false -> {
-            let eval_specialized: bool = |judge_lowered|::should_evaluate_specialized_demand(summary.specialized_demand_gate);
-            let frozen_plan: |judge_lowered|::FrozenJudgmentPlan = |judge_lowered|::plan_frozen_judgment_providers(
+            let judgment: LoweredSourceJudgmentOutcome = evaluate_lowered_source_judgment(
+                summary.specialized_demand_gate,
                 summary.frozen_override_count,
-                summary.frozen_default_count
-            );
-            mutable witness_decision: |judge_lowered|::WitnessRetryDecision;
-            let witness_action: u8 = |judge_lowered|::decide_witness_retry_action(
+                summary.frozen_default_count,
                 summary.initial_judgment_accepted,
                 summary.used_mutable_stubs,
                 summary.has_roster,
                 summary.has_failing_witnesses,
                 failing_witness_indices,
-                @mutable witness_decision
+                summary.prior_closure_instructions,
+                summary.total_closure_instructions
             );
-            let closure_delta: u64 = |judge_lowered|::compute_closure_completion_delta(summary.prior_closure_instructions, summary.total_closure_instructions);
+            let eval_specialized: bool = judgment.evaluate_specialized_demand;
+            let frozen_plan: |judge_lowered|::FrozenJudgmentPlan = judgment.frozen_plan;
+            let witness_action: u8 = judgment.witness_decision.action;
+            let closure_delta: u64 = judgment.closure_instruction_delta;
             match witness_action == |judge_lowered|::WITNESS_ACTION_PROPAGATE_REJECTION {
                 true -> failure_outcome(COMPILE_HANDOFF_ERR_JUDGMENT_REFUSED, witness_action as u64),
                 false -> {
