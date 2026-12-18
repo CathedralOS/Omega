@@ -156,6 +156,13 @@ public data RetainedTracker [copy] {
     frame_arrays: [FrameArrayEntry; 32];
 }
 
+public data RetainedTrackerHeader [copy] {
+    whole_has_zero: bool;
+    whole_count: u64;
+    region_count: u64;
+    frame_array_count: u64;
+}
+
 // =========================================================================
 // 1. Segment Helpers & Subtree Pruning (`structural_storage.rs`, `tests.rs`)
 // =========================================================================
@@ -820,6 +827,32 @@ public machine region_may_retain_field_parent(
     }
 }
 
+public machine empty_retained_tracker_header(
+) -> RetainedTrackerHeader {
+    RetainedTrackerHeader {
+        whole_has_zero: false,
+        whole_count: 0u64,
+        region_count: 0u64,
+        frame_array_count: 0u64
+    }
+}
+
+public machine clear_whole_slots(
+    whole_slots: @mutable [u64],
+    slot_cursor: u64
+)
+    requires slot_cursor <= whole_slots.length
+    terminates by whole_slots.length - slot_cursor
+{
+    transition slot_cursor < whole_slots.length {
+        false -> {},
+        true -> {
+            whole_slots[slot_cursor] = 0u64;
+            clear_whole_slots(whole_slots, slot_cursor + 1u64)
+        }
+    }
+}
+
 public machine empty_retained_tracker(
 ) -> RetainedTracker {
     mutable empty_whole: [u64; 128];
@@ -837,12 +870,14 @@ public machine empty_retained_tracker(
 }
 
 machine whole_hash_bucket(
-    identity: u64
+    identity: u64,
+    slot_capacity: u64
 ) -> u64
-    ensures result < SS_WHOLE_CAP
+    requires slot_capacity > 0u64
+    ensures result < slot_capacity
 {
     let mixed: u64 = identity ^ (identity >> 32u64) ^ (identity >> 16u64);
-    mixed & 127u64
+    mixed % slot_capacity
 }
 
 machine whole_contains_probe(
@@ -851,19 +886,38 @@ machine whole_contains_probe(
     bucket: u64,
     steps: u64
 ) -> bool
-    requires slots.length == SS_WHOLE_CAP && bucket < SS_WHOLE_CAP && steps <= SS_WHOLE_CAP
+    requires slots.length > 0u64 && bucket < slots.length && steps <= slots.length
     terminates by steps
 {
     match steps == 0u64 {
         true -> false,
         false -> {
             let slot: u64 = slots[bucket];
+            let next_bucket: u64 = match bucket + 1u64 < slots.length {
+                true -> bucket + 1u64,
+                false -> 0u64
+            };
             transition {
                 slot == 0u64 -> false,
                 slot == identity -> true,
-                _ -> whole_contains_probe(slots, identity, (bucket + 1u64) & 127u64, steps - 1u64)
+                _ -> whole_contains_probe(slots, identity, next_bucket, steps - 1u64)
             }
         }
+    }
+}
+
+public machine retained_whole_contains_in_slices(
+    header: @RetainedTrackerHeader,
+    whole_slots: @[u64],
+    identity: u64
+) -> bool {
+    match identity == 0u64 {
+        true -> header.whole_has_zero,
+        false ->
+            match whole_slots.length == 0u64 {
+                true -> false,
+                false -> whole_contains_probe(whole_slots, identity, whole_hash_bucket(identity, whole_slots.length), whole_slots.length)
+            }
     }
 }
 
@@ -873,7 +927,7 @@ public machine retained_whole_contains(
 ) -> bool {
     match identity == 0u64 {
         true -> tracker.whole_has_zero,
-        false -> whole_contains_probe(@tracker.whole_slots[..], identity, whole_hash_bucket(identity), SS_WHOLE_CAP)
+        false -> whole_contains_probe(@tracker.whole_slots[..], identity, whole_hash_bucket(identity, SS_WHOLE_CAP), SS_WHOLE_CAP)
     }
 }
 
@@ -883,22 +937,57 @@ machine whole_insert_probe(
     bucket: u64,
     steps: u64
 ) -> bool
-    requires slots.length == SS_WHOLE_CAP && bucket < SS_WHOLE_CAP && steps <= SS_WHOLE_CAP
+    requires slots.length > 0u64 && bucket < slots.length && steps <= slots.length
     terminates by steps
 {
     match steps == 0u64 {
         true -> false,
         false -> {
             let slot: u64 = slots[bucket];
+            let next_bucket: u64 = match bucket + 1u64 < slots.length {
+                true -> bucket + 1u64,
+                false -> 0u64
+            };
             transition {
                 slot == 0u64 -> {
                     slots[bucket] = identity;
                     true
                 },
                 slot == identity -> false,
-                _ -> whole_insert_probe(slots, identity, (bucket + 1u64) & 127u64, steps - 1u64)
+                _ -> whole_insert_probe(slots, identity, next_bucket, steps - 1u64)
             }
         }
+    }
+}
+
+public machine retained_insert_whole_in_slices(
+    header: @mutable RetainedTrackerHeader,
+    whole_slots: @mutable [u64],
+    identity: u64
+) -> bool {
+    match identity == 0u64 {
+        true ->
+            match header.whole_has_zero {
+                true -> false,
+                false -> {
+                    header.whole_has_zero = true;
+                    true
+                }
+            },
+        false ->
+            match whole_slots.length == 0u64 {
+                true -> false,
+                false -> {
+                    let inserted: bool = whole_insert_probe(whole_slots, identity, whole_hash_bucket(identity, whole_slots.length), whole_slots.length);
+                    match inserted && header.whole_count < whole_slots.length {
+                        true -> {
+                            header.whole_count = header.whole_count + 1u64;
+                            true
+                        },
+                        false -> inserted
+                    }
+                }
+            }
     }
 }
 
@@ -916,7 +1005,7 @@ public machine retained_insert_whole(
                 }
             },
         false -> {
-            let inserted: bool = whole_insert_probe(@mutable tracker.whole_slots[..], identity, whole_hash_bucket(identity), SS_WHOLE_CAP);
+            let inserted: bool = whole_insert_probe(@mutable tracker.whole_slots[..], identity, whole_hash_bucket(identity, SS_WHOLE_CAP), SS_WHOLE_CAP);
             match inserted && tracker.whole_count < SS_WHOLE_CAP {
                 true -> {
                     tracker.whole_count = tracker.whole_count + 1u64;
@@ -943,18 +1032,41 @@ machine region_exists_step(
     regions: @[RetainedRegion],
     count: u64,
     target: RetainedRegion,
-    idx: u64
+    region_cursor: u64
 ) -> bool
-    requires count <= regions.length && idx <= count
-    terminates by count - idx
+    requires count <= regions.length && region_cursor <= count
+    terminates by count - region_cursor
 {
-    match idx == count {
+    match region_cursor == count {
         true -> false,
         false ->
-            match region_eq(regions[idx], target) {
+            match region_eq(regions[region_cursor], target) {
                 true -> true,
-                false -> region_exists_step(regions, count, target, idx + 1u64)
+                false -> region_exists_step(regions, count, target, region_cursor + 1u64)
             }
+    }
+}
+
+// Slice-backed `RetainedStorage::insert` without the fixed 128-whole / 64-region caps.
+public machine retained_insert_region_in_slices(
+    header: @mutable RetainedTrackerHeader,
+    whole_slots: @mutable [u64],
+    regions: @mutable [RetainedRegion],
+    region: RetainedRegion
+) -> bool {
+    let id: u64 = region.root.opaque_identity;
+    let is_whole: bool = region.kind == SS_REGION_WHOLE || (region.kind == SS_REGION_SUBTREE && region.root.seg.len == 0u32);
+    transition {
+        retained_whole_contains_in_slices($header, $whole_slots, id) -> false,
+        is_whole -> retained_insert_whole_in_slices(header, whole_slots, id),
+        header.region_count >= regions.length -> false,
+        region_exists_step($regions, header.region_count, region, 0u64) -> false,
+        _ -> {
+            let pos: u64 = header.region_count;
+            regions[pos] = region;
+            header.region_count = pos + 1u64;
+            true
+        }
     }
 }
 
@@ -984,19 +1096,33 @@ machine any_region_matches_id_step(
     regions: @[RetainedRegion],
     count: u64,
     identity: u64,
-    idx: u64
+    region_cursor: u64
 ) -> bool
-    requires count <= regions.length && idx <= count
-    terminates by count - idx
+    requires count <= regions.length && region_cursor <= count
+    terminates by count - region_cursor
 {
-    match idx == count {
+    match region_cursor == count {
         true -> false,
         false ->
-            match regions[idx].root.opaque_identity == identity {
+            match regions[region_cursor].root.opaque_identity == identity {
                 true -> true,
-                false -> any_region_matches_id_step(regions, count, identity, idx + 1u64)
+                false -> any_region_matches_id_step(regions, count, identity, region_cursor + 1u64)
             }
     }
+}
+
+public machine retained_retains_identity_in_slices(
+    header: @RetainedTrackerHeader,
+    whole_slots: @[u64],
+    regions: @[RetainedRegion],
+    identity: u64
+) -> bool {
+    retained_whole_contains_in_slices(header, whole_slots, identity) || (header.region_count <= regions.length && any_region_matches_id_step(
+        regions,
+        header.region_count,
+        identity,
+        0u64
+    ))
 }
 
 public machine retained_retains_identity(
@@ -1015,21 +1141,35 @@ machine ref_retained_step(
     regions: @[RetainedRegion],
     count: u64,
     query: RefHome,
-    idx: u64
+    region_cursor: u64
 ) -> bool
-    requires count <= regions.length && idx <= count
-    terminates by count - idx
+    requires count <= regions.length && region_cursor <= count
+    terminates by count - region_cursor
 {
-    match idx == count {
+    match region_cursor == count {
         true -> false,
         false -> {
-            let m: SuffixMatchOutcome = region_selected_suffix(regions[idx], query);
+            let m: SuffixMatchOutcome = region_selected_suffix(regions[region_cursor], query);
             match m.matched && m.suffix_empty {
                 true -> true,
-                false -> ref_retained_step(regions, count, query, idx + 1u64)
+                false -> ref_retained_step(regions, count, query, region_cursor + 1u64)
             }
         }
     }
+}
+
+public machine retained_reference_is_retained_in_slices(
+    header: @RetainedTrackerHeader,
+    whole_slots: @[u64],
+    regions: @[RetainedRegion],
+    query: RefHome
+) -> bool {
+    retained_whole_contains_in_slices(header, whole_slots, query.opaque_identity) || (header.region_count <= regions.length && ref_retained_step(
+        regions,
+        header.region_count,
+        query,
+        0u64
+    ))
 }
 
 // Mirrors `RetainedStorage::reference_is_retained`.
@@ -1049,21 +1189,35 @@ machine view_retained_step(
     regions: @[RetainedRegion],
     count: u64,
     query: RefHome,
-    idx: u64
+    region_cursor: u64
 ) -> bool
-    requires count <= regions.length && idx <= count
-    terminates by count - idx
+    requires count <= regions.length && region_cursor <= count
+    terminates by count - region_cursor
 {
-    match idx == count {
+    match region_cursor == count {
         true -> false,
         false -> {
-            let m: SuffixMatchOutcome = region_selected_suffix(regions[idx], query);
+            let m: SuffixMatchOutcome = region_selected_suffix(regions[region_cursor], query);
             match m.matched && (m.suffix_empty || m.suffix_starts_with_element_or_index) {
                 true -> true,
-                false -> view_retained_step(regions, count, query, idx + 1u64)
+                false -> view_retained_step(regions, count, query, region_cursor + 1u64)
             }
         }
     }
+}
+
+public machine retained_view_is_retained_in_slices(
+    header: @RetainedTrackerHeader,
+    whole_slots: @[u64],
+    regions: @[RetainedRegion],
+    query: RefHome
+) -> bool {
+    retained_whole_contains_in_slices(header, whole_slots, query.opaque_identity) || (header.region_count <= regions.length && view_retained_step(
+        regions,
+        header.region_count,
+        query,
+        0u64
+    ))
 }
 
 // Mirrors `RetainedStorage::view_is_retained`.
@@ -1084,19 +1238,28 @@ machine frame_array_contains_step(
     count: u64,
     depth: u64,
     slot_id: u64,
-    idx: u64
+    entry_cursor: u64
 ) -> bool
-    requires count <= entries.length && idx <= count
-    terminates by count - idx
+    requires count <= entries.length && entry_cursor <= count
+    terminates by count - entry_cursor
 {
-    match idx == count {
+    match entry_cursor == count {
         true -> false,
         false ->
-            match entries[idx].depth == depth && entries[idx].slot_id == slot_id {
+            match entries[entry_cursor].depth == depth && entries[entry_cursor].slot_id == slot_id {
                 true -> true,
-                false -> frame_array_contains_step(entries, count, depth, slot_id, idx + 1u64)
+                false -> frame_array_contains_step(entries, count, depth, slot_id, entry_cursor + 1u64)
             }
     }
+}
+
+public machine retained_contains_frame_array_in_slices(
+    header: @RetainedTrackerHeader,
+    frame_arrays: @[FrameArrayEntry],
+    depth: u64,
+    slot_id: u64
+) -> bool {
+    header.frame_array_count <= frame_arrays.length && frame_array_contains_step(frame_arrays, header.frame_array_count, depth, slot_id, 0u64)
 }
 
 public machine retained_contains_frame_array(
@@ -1105,6 +1268,24 @@ public machine retained_contains_frame_array(
     slot_id: u64
 ) -> bool {
     tracker.frame_array_count <= SS_FRAME_ARR_CAP && frame_array_contains_step(@tracker.frame_arrays[..], tracker.frame_array_count, depth, slot_id, 0u64)
+}
+
+public machine retained_insert_frame_array_in_slices(
+    header: @mutable RetainedTrackerHeader,
+    frame_arrays: @mutable [FrameArrayEntry],
+    depth: u64,
+    slot_id: u64
+) -> bool {
+    transition {
+        retained_contains_frame_array_in_slices($header, $frame_arrays, depth, slot_id) -> false,
+        header.frame_array_count >= frame_arrays.length -> false,
+        _ -> {
+            let pos: u64 = header.frame_array_count;
+            frame_arrays[pos] = FrameArrayEntry { depth: depth, slot_id: slot_id };
+            header.frame_array_count = pos + 1u64;
+            true
+        }
+    }
 }
 
 public machine retained_insert_frame_array(
