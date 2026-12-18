@@ -21,6 +21,8 @@ public const PREG_NONE: u8 = 0u8;
 public const PREG_X: u8 = 1u8;
 public const PREG_D: u8 = 2u8;
 public const PREG_Q: u8 = 3u8;
+public const PREG_W: u8 = 4u8;
+public const PREG_S: u8 = 5u8;
 
 // MemAccess tags.
 public const A64_MEM_NONE: u8 = 0u8;
@@ -196,19 +198,34 @@ machine sreg_pair_class(
 ) -> u8 {
     transition {
         c == SREG_X -> PREG_X,
+        c == SREG_W -> PREG_W,
         c == SREG_D -> PREG_D,
+        c == SREG_S -> PREG_S,
         c == SREG_Q -> PREG_Q,
         _ -> PREG_NONE
     }
 }
 
+machine preg_valid(
+    c: u8
+) -> bool {
+    c == PREG_X || c == PREG_W || c == PREG_D || c == PREG_S || c == PREG_Q
+}
+
+machine preg_is_gpr(
+    c: u8
+) -> bool {
+    c == PREG_X || c == PREG_W
+}
+
 machine preg_stride(
     c: u8
 ) -> i64
-    ensures result >= 8i64 && result <= 16i64
+    ensures result >= 4i64 && result <= 16i64
 {
-    transition c == PREG_Q {
-        true -> 16i64,
+    transition {
+        c == PREG_W || c == PREG_S -> 4i64,
+        c == PREG_Q -> 16i64,
         _ -> 8i64
     }
 }
@@ -553,6 +570,42 @@ public machine match_signed_offset_pair_op(
     let simm7: i64 = sign_extend_7(word >> 15u32);
     let top: u32 = word & 0xffc0_0000u32;
     transition {
+        top == 0x2940_0000u32 -> PairMemOp {
+                matched: true,
+                is_load: true,
+                class_kind: PREG_W,
+                rt1: rt1,
+                rt2: rt2,
+                rn: rn,
+                offset: simm7 * 4i64
+            },
+        top == 0x2900_0000u32 -> PairMemOp {
+                matched: true,
+                is_load: false,
+                class_kind: PREG_W,
+                rt1: rt1,
+                rt2: rt2,
+                rn: rn,
+                offset: simm7 * 4i64
+            },
+        top == 0x2d40_0000u32 -> PairMemOp {
+                matched: true,
+                is_load: true,
+                class_kind: PREG_S,
+                rt1: rt1,
+                rt2: rt2,
+                rn: rn,
+                offset: simm7 * 4i64
+            },
+        top == 0x2d00_0000u32 -> PairMemOp {
+                matched: true,
+                is_load: false,
+                class_kind: PREG_S,
+                rt1: rt1,
+                rt2: rt2,
+                rn: rn,
+                offset: simm7 * 4i64
+            },
         top == 0xa940_0000u32 -> PairMemOp {
                 matched: true,
                 is_load: true,
@@ -638,6 +691,10 @@ machine ldp_stp_base_op(
     class_kind: u8
 ) -> u32 {
     transition {
+        is_load && class_kind == PREG_W -> 0x2940_0000u32,
+        !is_load && class_kind == PREG_W -> 0x2900_0000u32,
+        is_load && class_kind == PREG_S -> 0x2d40_0000u32,
+        !is_load && class_kind == PREG_S -> 0x2d00_0000u32,
         is_load && class_kind == PREG_X -> 0xa940_0000u32,
         !is_load && class_kind == PREG_X -> 0xa900_0000u32,
         is_load && class_kind == PREG_D -> 0x6d40_0000u32,
@@ -674,6 +731,10 @@ machine post_index_pair_base_op(
     class_kind: u8
 ) -> u32 {
     transition {
+        is_load && class_kind == PREG_W -> 0x28c0_0000u32,
+        !is_load && class_kind == PREG_W -> 0x2880_0000u32,
+        is_load && class_kind == PREG_S -> 0x2cc0_0000u32,
+        !is_load && class_kind == PREG_S -> 0x2c80_0000u32,
         is_load && class_kind == PREG_X -> 0xa8c0_0000u32,
         !is_load && class_kind == PREG_X -> 0xa880_0000u32,
         is_load && class_kind == PREG_D -> 0x6cc0_0000u32,
@@ -691,7 +752,7 @@ public machine encode_ldp_stp(
     rn: u32,
     offset: i64
 ) -> OptWord {
-    let class_ok: bool = class_kind == PREG_X || class_kind == PREG_D || class_kind == PREG_Q;
+    let class_ok: bool = preg_valid(class_kind);
     let regs_ok: bool = rt1 < 32u32 && rt2 < 32u32 && rn < 32u32 && (!is_load || rt1 != rt2);
     let stride: i64 = preg_stride(class_kind);
     transition class_ok && regs_ok && offset >= -2048i64 && offset <= 2048i64 && (offset % stride) == 0i64 {
@@ -746,8 +807,8 @@ public machine encode_post_index_pair(
     rn: u32,
     delta: i64
 ) -> OptWord {
-    let class_ok: bool = class_kind == PREG_X || class_kind == PREG_D || class_kind == PREG_Q;
-    let no_wb_alias: bool = !(class_kind == PREG_X && rn != 31u32 && (rt1 == rn || rt2 == rn));
+    let class_ok: bool = preg_valid(class_kind);
+    let no_wb_alias: bool = !(preg_is_gpr(class_kind) && rn != 31u32 && (rt1 == rn || rt2 == rn));
     let regs_ok: bool = rt1 < 32u32 && rt2 < 32u32 && rn < 32u32 && (!is_load || rt1 != rt2) && no_wb_alias;
     let stride: i64 = preg_stride(class_kind);
     transition class_ok && regs_ok && delta >= -2048i64 && delta <= 2048i64 && (delta % stride) == 0i64 {
@@ -923,15 +984,12 @@ public machine decode_aarch64(
         let pop: PairMemOp = match_signed_offset_pair_op(w);
         transition pop.matched {
             true -> {
-                let rt_mask: u64 = match pop.class_kind == PREG_X {
+                let rt_mask: u64 = match preg_is_gpr(pop.class_kind) {
                     true -> gpr_or_zr(pop.rt1) | gpr_or_zr(pop.rt2),
                     _ -> simd_reg(pop.rt1) | simd_reg(pop.rt2)
                 };
                 let rn_mask: u64 = gpr_or_sp(pop.rn);
-                let psz: u8 = match pop.class_kind == PREG_Q {
-                    true -> 32u8,
-                    _ -> 16u8
-                };
+                let psz: u8 = (preg_stride(pop.class_kind) * 2i64) as u8;
                 let loc: A64MemLoc = A64MemLoc {
                     known: true,
                     base: (pop.rn & 31u32) as u8,
@@ -963,7 +1021,7 @@ public machine decode_aarch64(
                 let top10: u32 = w & 0xffc0_0000u32;
                 transition {
                     // Post-index `ldp`/`stp` (writes back Rn).
-                    top10 == 0xa8c0_0000u32 || top10 == 0xa880_0000u32 || top10 == 0x6cc0_0000u32 || top10 == 0x6c80_0000u32 || top10 == 0xacc0_0000u32 || top10 == 0xac80_0000u32 -> {
+                    top10 == 0x28c0_0000u32 || top10 == 0x2880_0000u32 || top10 == 0x2cc0_0000u32 || top10 == 0x2c80_0000u32 || top10 == 0xa8c0_0000u32 || top10 == 0xa880_0000u32 || top10 == 0x6cc0_0000u32 || top10 == 0x6c80_0000u32 || top10 == 0xacc0_0000u32 || top10 == 0xac80_0000u32 -> {
                         let rt1: u32 = w & 0x1fu32;
                         let rn: u32 = (w >> 5u32) & 0x1fu32;
                         let rt2: u32 = (w >> 10u32) & 0x1fu32;
@@ -1278,7 +1336,8 @@ public machine pair_loads_and_stores(
                     _ -> {
                         let op1: SingleMemOp = match_single_mem_op(w1);
                         let pclass: u8 = sreg_pair_class(op1.class_kind);
-                        transition op1.matched && pclass != PREG_NONE {
+                        let self_base_load: bool = op1.is_load && sreg_is_gpr(op1.class_kind) && op1.rt == op1.rn && op1.rn != 31u32;
+                        transition op1.matched && pclass != PREG_NONE && !self_base_load {
                             true -> {
                                 let stride: i64 = preg_stride(pclass);
                                 let base_mask: u64 = gpr_or_sp(op1.rn);
@@ -1337,7 +1396,7 @@ public machine pair_loads_and_stores(
         b_mems: @mutable [A64MemSummary],
         mem_cnt: u64
     ) -> bool
-        requires i < lim && j <= lim && lim <= ws.length && mem_cnt <= b_mems.length && stride >= 8i64 && stride <= 16i64
+        requires i < lim && j <= lim && lim <= ws.length && mem_cnt <= b_mems.length && stride >= 4i64 && stride <= 16i64
         terminates by lim - j
     {
         transition j < lim {
@@ -1410,7 +1469,7 @@ public machine pair_loads_and_stores(
         b_mems: @[A64MemSummary],
         mem_cnt: u64
     ) -> bool
-        requires i < ws.length && j < ws.length && mem_cnt <= b_mems.length && stride >= 8i64 && stride <= 16i64
+        requires i < ws.length && j < ws.length && mem_cnt <= b_mems.length && stride >= 4i64 && stride <= 16i64
     {
         transition op2.matched && op2.is_load == op1.is_load && op2.class_kind == op1.class_kind && op2.rn == op1.rn && op1.offset >= -1073741824i64
                 && op1.offset <= 1073741824i64 && op2.offset >= -1073741824i64 && op2.offset <= 1073741824i64 {
@@ -1498,7 +1557,7 @@ public machine fold_post_index(
                         let sop: SingleMemOp = match_single_mem_op(w1);
                         let pop: PairMemOp = match_signed_offset_pair_op(w1);
                         let s_ok: bool = sop.matched && sop.offset == 0i64 && sop.rn != 31u32 && !(sreg_is_gpr(sop.class_kind) && sop.rt == sop.rn);
-                        let p_ok: bool = !s_ok && pop.matched && pop.offset == 0i64 && pop.rn != 31u32 && !(pop.class_kind == PREG_X && (pop.rt1 == pop.rn
+                        let p_ok: bool = !s_ok && pop.matched && pop.offset == 0i64 && pop.rn != 31u32 && !(preg_is_gpr(pop.class_kind) && (pop.rt1 == pop.rn
                             || pop.rt2 == pop.rn));
                         transition s_ok || p_ok {
                             true -> {

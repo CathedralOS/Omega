@@ -7,6 +7,7 @@ use layout/ordinary_order.omg as oo;
 use layout/text_placement.omg as tplace;
 use post_alloc_opt/post_alloc_scheduler.omg as pas;
 use post_alloc_opt/spill_reload.omg as sr;
+use post_alloc_opt/aarch64_arithmetic.omg as aa;
 use post_alloc_opt/aarch64_ldpstp.omg as ldp;
 use post_alloc_opt/post_alloc_decode_and_liveness.omg as pdl;
 use encoding/publication_and_control_encoding.omg as pce;
@@ -3959,6 +3960,152 @@ public machine test_post_alloc_scheduler_unbounded_slices()
             true -> {
                 require_true((order_out[idx] as u64) == idx);
                 verify_identity_prefix(order_out, idx + 1u64, limit)
+            }
+        }
+    }
+}
+
+// Mirrors `aarch64_arithmetic.rs`, `placed_arithmetic_folds_only_exact_register_forms`,
+// `register_folds_preserve_rows_and_relocate_fused_branches`, and
+// `word_pairs_respect_register_banks_and_scaled_writeback`.
+public machine test_aarch64_arithmetic_folding_and_word_pair_transfers()
+    satisfies EncodingAndLayoutTests::run
+    crashes? Trap
+{
+    // 1. MUL x3,x1,x2 / MOV x3,x3 / ADD x3,x3,x4 -> elided, elided, MADD x3,x1,x2,x4 (12B -> 4B).
+    mutable chain: [u32; 3] = [0x9b02_7c23u32, 0xaa03_03e3u32, 0x8b04_0063u32];
+    require_true(|el_ep|::el_aarch64_fold_register_operations(@mutable chain[..]));
+    require_true(chain[0u64] == |ldp|::WORD_ELIDED && chain[1u64] == |ldp|::WORD_ELIDED && chain[2u64] == 0x9b02_1023u32);
+
+    // 2. Exact positive register folds: MSUB, MADD W, ADD LSL #3, SUB ASR #5, EOR W LSR #7.
+    let pos_prod: [u32; 5] = [
+        0x9b02_7c23u32,
+        0x1b02_7c23u32,
+        0xd37d_f023u32,
+        0x9345_fc23u32,
+        0x5307_7c23u32
+    ];
+    let pos_cons: [u32; 5] = [
+        0xcb03_0083u32,
+        0x0b03_0083u32,
+        0x8b04_0063u32,
+        0xcb03_0083u32,
+        0x4a03_0083u32
+    ];
+    let pos_exp: [u32; 5] = [
+        0x9b02_9023u32,
+        0x1b02_1023u32,
+        0x8b01_0c83u32,
+        0xcb81_1483u32,
+        0x4a41_1c83u32
+    ];
+    verify_positive_folds(@pos_prod[..], @pos_cons[..], @pos_exp[..], 0u64);
+
+    // 3. Exact negative register pairs (must NOT fold or elide):
+    //    product-minus-addend, dual temp read, temp survives, ADDS flags, mixed widths,
+    //    existing accumulator, already shifted, bitfield insert, reserved W shift, W self-copy.
+    let neg_prod: [u32; 10] = [
+        0x9b02_7c23u32,
+        0x9b02_7c23u32,
+        0x9b02_7c23u32,
+        0x9b02_7c23u32,
+        0x9b02_7c23u32,
+        0x9b02_1023u32,
+        0xd37d_f023u32,
+        0xd37d_ec23u32,
+        0x5327_7c23u32,
+        0x2a03_03e3u32
+    ];
+    let neg_cons: [u32; 10] = [
+        0xcb04_0063u32,
+        0x8b03_0063u32,
+        0x8b04_0065u32,
+        0xab04_0063u32,
+        0x0b04_0063u32,
+        0x8b04_0063u32,
+        0x8b04_0463u32,
+        0x8b04_0063u32,
+        0x4a03_0083u32,
+        0xaa04_03e3u32
+    ];
+    verify_negative_folds(@neg_prod[..], @neg_cons[..], 0u64);
+
+    // 4. 32-bit W and S transfer pairing and scaled post-index writeback.
+    mutable w_pair: [u32; 2] = [0xb940_0061u32, 0xb940_0462u32];
+    require_true(|ldp|::optimize_aarch64_region(@mutable w_pair[..]));
+    require_true(w_pair[0u64] == 0x2940_0861u32 && w_pair[1u64] == |ldp|::WORD_ELIDED);
+
+    mutable w_post: [u32; 3] = [0xb940_0061u32, 0xb940_0462u32, 0x9100_2063u32];
+    require_true(|ldp|::optimize_aarch64_region(@mutable w_post[..]));
+    require_true(w_post[0u64] == 0x28c1_0861u32 && w_post[1u64] == |ldp|::WORD_ELIDED && w_post[2u64] == |ldp|::WORD_ELIDED);
+
+    mutable s_pair: [u32; 2] = [0xbd00_0462u32, 0xbd00_0061u32];
+    require_true(|ldp|::optimize_aarch64_region(@mutable s_pair[..]));
+    require_true(s_pair[0u64] == 0x2d00_0861u32 && s_pair[1u64] == |ldp|::WORD_ELIDED);
+
+    mutable s_post: [u32; 3] = [0xbd00_0462u32, 0xbd00_0061u32, 0x9100_2063u32];
+    require_true(|ldp|::optimize_aarch64_region(@mutable s_post[..]));
+    require_true(s_post[0u64] == 0x2c81_0861u32 && s_post[1u64] == |ldp|::WORD_ELIDED && s_post[2u64] == |ldp|::WORD_ELIDED);
+
+    // 5. Negative W/S pair cases: W load overwriting X base, duplicate dest, mixed W/S banks, offset +64*4 out of imm7 range.
+    mutable w_self_base: [u32; 2] = [0xb940_0063u32, 0xb940_0462u32];
+    require_true(!|ldp|::optimize_aarch64_region(@mutable w_self_base[..]));
+    require_true(w_self_base[0u64] == 0xb940_0063u32 && w_self_base[1u64] == 0xb940_0462u32);
+
+    mutable w_same_dst: [u32; 2] = [0xb940_0061u32, 0xb940_0461u32];
+    require_true(!|ldp|::optimize_aarch64_region(@mutable w_same_dst[..]));
+
+    mutable ws_mixed: [u32; 2] = [0xb940_0061u32, 0xbd40_0462u32];
+    require_true(!|ldp|::optimize_aarch64_region(@mutable ws_mixed[..]));
+
+    mutable w_oob_off: [u32; 2] = [0xb941_0061u32, 0xb941_0462u32];
+    require_true(!|ldp|::optimize_aarch64_region(@mutable w_oob_off[..]));
+
+    // 6. Direct `shifted_operand` helper + decoder parity for signed-offset and post-index W/S pairs.
+    let sh3: |ldp|::OptWord = |aa|::shifted_operand(0xd37d_f023u32);
+    require_true(sh3.some && sh3.word == (3u32 <<% 10u32));
+    let dw: |ldp|::A64Decoded = |ldp|::decode_aarch64(0x2940_0861u32);
+    require_true(!dw.is_barrier && dw.mem.kind == |ldp|::A64_MEM_LOAD && dw.mem.loc.size == 8u8);
+    let ds_post: |ldp|::A64Decoded = |ldp|::decode_aarch64(0x2c81_0861u32);
+    require_true(!ds_post.is_barrier && ds_post.mem.kind == |ldp|::A64_MEM_STORE && ds_post.writes != 0u64);
+
+    machine verify_positive_folds(
+        prods: @[u32],
+        conss: @[u32],
+        exps: @[u32],
+        idx: u64
+    )
+        requires prods.length == 5u64 && conss.length == 5u64 && exps.length == 5u64 && idx <= 5u64
+        terminates by 5u64 - idx
+        crashes? Trap
+    {
+        transition idx < 5u64 {
+            false -> {},
+            true -> {
+                mutable pair: [u32; 2] = [prods[idx], conss[idx]];
+                require_true(|el_ep|::el_aarch64_fold_register_operations(@mutable pair[..]));
+                require_true(pair[0u64] == |ldp|::WORD_ELIDED && pair[1u64] == exps[idx]);
+                verify_positive_folds(prods, conss, exps, idx + 1u64)
+            }
+        }
+    }
+
+    machine verify_negative_folds(
+        prods: @[u32],
+        conss: @[u32],
+        idx: u64
+    )
+        requires prods.length == 10u64 && conss.length == 10u64 && idx <= 10u64
+        terminates by 10u64 - idx
+        crashes? Trap
+    {
+        transition idx < 10u64 {
+            false -> {},
+            true -> {
+                mutable pair: [u32; 2] = [prods[idx], conss[idx]];
+                require_true(!|el_ep|::el_aarch64_fold_register_operations(@mutable pair[..]));
+                require_true(pair[0u64] == prods[idx] && pair[1u64] == conss[idx]);
+                verify_negative_folds(prods, conss, idx + 1u64)
             }
         }
     }

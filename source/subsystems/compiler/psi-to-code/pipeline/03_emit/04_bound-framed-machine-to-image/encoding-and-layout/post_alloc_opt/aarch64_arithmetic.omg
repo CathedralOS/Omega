@@ -1,0 +1,165 @@
+// 1:1 port of `post_alloc_opt/aarch64_arithmetic.rs`:
+// Fold adjacent AArch64 physical-register operations before layout.
+// - Elides full-width `MOV Xd, Xd` (`ORR Xd, XZR, Xd`) self-copies while preserving
+//   the preceding producer so `MUL + MOV Xd, Xd + ADD` folds to a single `MADD`
+//   (keeping 32-bit `MOV Wd, Wd` intact because it zeroes the upper 32 bits).
+// - Folds `MUL + ADD/SUB` into `MADD`/`MSUB` and `LSL/LSR/ASR` (UBFM/SBFM) into
+//   shifted `ADD`/`SUB`/`AND`/`ORR`/`EOR` when widths match and the temporary is
+//   overwritten by the consumer.
+
+use post_alloc_opt/aarch64_ldpstp.omg as ldp;
+
+const A64_REG_MASK: u32 = 31u32;
+const A64_WIDTH_BIT: u32 = 0x8000_0000u32;
+const A64_ADD_REG: u32 = 0x0b00_0000u32;
+const A64_SUB_REG: u32 = 0x4b00_0000u32;
+const A64_AND_REG: u32 = 0x0a00_0000u32;
+const A64_ORR_REG: u32 = 0x2a00_0000u32;
+const A64_EOR_REG: u32 = 0x4a00_0000u32;
+
+// Only the LSL/LSR/ASR aliases of UBFM/SBFM shift the entire operand.
+// Matches `sf` and `N` together and rejects reserved W-form immediate bits.
+public machine shifted_operand(
+    word: u32
+) -> |ldp|::OptWord {
+    let width: u32 = match (word & A64_WIDTH_BIT) == 0u32 {
+        true -> 32u32,
+        false -> 64u32
+    };
+    let rotate: u32 = (word >> 16u32) & 63u32;
+    let end: u32 = (word >> 10u32) & 63u32;
+    match rotate == 0u32 || rotate >= width {
+        true -> |ldp|::OptWord { some: false, word: 0u32 },
+        false -> {
+            let op: u32 = word & 0xffc0_0000u32;
+            let is_ubfm: bool = op == 0xd340_0000u32 || op == 0x5300_0000u32;
+            let is_sbfm: bool = op == 0x9340_0000u32 || op == 0x1300_0000u32;
+            match {
+                is_ubfm && (end + 1u32) == rotate -> |ldp|::OptWord { some: true, word: (width - rotate) <<% 10u32 },
+                is_ubfm && (end + 1u32) == width -> |ldp|::OptWord { some: true, word: (1u32 <<% 22u32) | (rotate <<% 10u32) },
+                is_sbfm && (end + 1u32) == width -> |ldp|::OptWord { some: true, word: (2u32 <<% 22u32) | (rotate <<% 10u32) },
+                _ -> |ldp|::OptWord { some: false, word: 0u32 }
+            }
+        }
+    }
+}
+
+// 1:1 port of `aarch64_arithmetic::fuse`.
+public machine fuse_register_operation(
+    producer: u32,
+    consumer: u32
+) -> |ldp|::OptWord {
+    let temporary: u32 = producer & A64_REG_MASK;
+    match temporary == A64_REG_MASK || ((producer ^ consumer) & (A64_WIDTH_BIT | A64_REG_MASK)) != 0u32 {
+        true -> |ldp|::OptWord { some: false, word: 0u32 },
+        false -> {
+            // Only plain, unshifted, non-flag-setting register forms.
+            // SUB must subtract the temporary; both inputs reading it would need two folds.
+            let operation: u32 = consumer & 0x7fe0_fc00u32;
+            let op_ok: bool = operation == A64_ADD_REG || operation == A64_SUB_REG || operation == A64_AND_REG || operation == A64_ORR_REG || operation == A64_EOR_REG;
+            match op_ok {
+                false -> |ldp|::OptWord { some: false, word: 0u32 },
+                true -> {
+                    let left: u32 = (consumer >> 5u32) & A64_REG_MASK;
+                    let right: u32 = (consumer >> 16u32) & A64_REG_MASK;
+                    let left_is_tmp: bool = left == temporary;
+                    let right_is_tmp: bool = right == temporary;
+                    let valid_other: bool = (!left_is_tmp && right_is_tmp) || (left_is_tmp && !right_is_tmp && operation != A64_SUB_REG);
+                    match valid_other {
+                        false -> |ldp|::OptWord { some: false, word: 0u32 },
+                        true -> {
+                            let other: u32 = match right_is_tmp {
+                                true -> left,
+                                false -> right
+                            };
+                            // MUL is MADD with Ra = ZR (31). MSUB computes Ra - Rn * Rm.
+                            match (producer & 0x7fe0_fc00u32) == 0x1b00_7c00u32 {
+                                true ->
+                                    match {
+                                        operation == A64_ADD_REG -> |ldp|::OptWord {
+                                                some: true,
+                                                word: (producer & (0xffff_83ffu32)) | (other <<% 10u32)
+                                            },
+                                        operation == A64_SUB_REG ->
+                                            |ldp|::OptWord {
+                                                some: true,
+                                                word: (producer & (0xffff_83ffu32)) | (other <<% 10u32) | (1u32 <<% 15u32)
+                                            },
+                                        _ -> |ldp|::OptWord { some: false, word: 0u32 }
+                                    },
+                                false -> {
+                                    let source: u32 = (producer >> 5u32) & A64_REG_MASK;
+                                    let shift: |ldp|::OptWord = shifted_operand(producer);
+                                    match shift.some {
+                                        false -> |ldp|::OptWord { some: false, word: 0u32 },
+                                        true ->
+                                            |ldp|::OptWord {
+                                                some: true,
+                                                word: (consumer & (A64_WIDTH_BIT | A64_REG_MASK)) | operation | (other <<% 5u32) | (source <<% 16u32) | shift.word
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `aarch64_arithmetic::fold_register_operations`.
+// Elided instructions are written as `|ldp|::WORD_ELIDED` (`0u32`).
+public machine fold_register_operations(
+    words: @mutable [u32]
+) -> bool {
+    walk(words, 0u64, false, 0u64, 0u32, false)
+
+    machine walk(
+        ws: @mutable [u32],
+        index: u64,
+        has_prev: bool,
+        prev_index: u64,
+        prev_word: u32,
+        changed: bool
+    ) -> bool
+        requires index <= ws.length && (!has_prev || prev_index < ws.length)
+        terminates by ws.length - index
+    {
+        transition index < ws.length {
+            false -> changed,
+            true -> {
+                let word: u32 = ws[index];
+                transition word == |ldp|::WORD_ELIDED {
+                    true -> walk(ws, index + 1u64, has_prev, prev_index, prev_word, changed),
+                    false -> {
+                        // MOV Xd, Xm aliases ORR Xd, XZR, Xm. Its W counterpart clears
+                        // the high half of Xd, even when the register numbers match.
+                        let is_x_self_copy: bool = (word & 0xffe0_ffe0u32) == 0xaa00_03e0u32 && (word & A64_REG_MASK) == ((word >> 16u32) & A64_REG_MASK);
+                        match is_x_self_copy {
+                            true -> {
+                                ws[index] = |ldp|::WORD_ELIDED;
+                                walk(ws, index + 1u64, has_prev, prev_index, prev_word, true)
+                            },
+                            false ->
+                                match has_prev {
+                                    true -> {
+                                        let fused: |ldp|::OptWord = fuse_register_operation(prev_word, word);
+                                        match fused.some {
+                                            true -> {
+                                                ws[prev_index] = |ldp|::WORD_ELIDED;
+                                                ws[index] = fused.word;
+                                                walk(ws, index + 1u64, false, 0u64, 0u32, true)
+                                            },
+                                            false -> walk(ws, index + 1u64, true, index, word, changed)
+                                        }
+                                    },
+                                    false -> walk(ws, index + 1u64, true, index, word, changed)
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

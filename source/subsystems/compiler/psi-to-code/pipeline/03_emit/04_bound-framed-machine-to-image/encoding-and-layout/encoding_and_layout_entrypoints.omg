@@ -14,6 +14,7 @@ use branches/x86_branch_relaxation.omg as br;
 use encoding/publication_and_control_encoding.omg as pce;
 use layout/ordinary_order.omg as oo;
 use layout/text_placement.omg as tplace;
+use post_alloc_opt/aarch64_arithmetic.omg as aa;
 use post_alloc_opt/aarch64_ldpstp.omg as ldp;
 use post_alloc_opt/post_alloc_decode_and_liveness.omg as pdl;
 use post_alloc_opt/post_alloc_scheduler.omg as pas;
@@ -80,6 +81,12 @@ public machine el_text_section_alignment(
     arch: u8
 ) -> u64 {
     |tplace|::text_section_alignment(arch)
+}
+
+public machine el_aarch64_fold_register_operations(
+    words: @mutable [u32]
+) -> bool {
+    |aa|::fold_register_operations(words)
 }
 
 public machine el_aarch64_may_alias_loc(
