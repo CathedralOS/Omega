@@ -27,6 +27,8 @@ public const REALIZATION_OTHER: u32 = 2u32;
 public const LOCATION_REGISTER: u32 = 0u32;
 public const LOCATION_OTHER: u32 = 1u32;
 
+public const X86_REGISTER_RDI: u32 = 7u32;
+
 const MAX_U32: u64 = 4294967295u64;
 const MAX_U64: u64 = 18446744073709551615u64;
 
@@ -164,7 +166,13 @@ public machine process_exit_shape_is_exact(
         false -> false,
         _ -> {
             match target_kind == TARGET_LINUX_X64 || target_kind == TARGET_MACOS_X64 {
-                true -> settlement.byte_count == 12u64,
+                true -> {
+                    let expected_x64_bytes: u64 = match argument.register_id == X86_REGISTER_RDI {
+                        true -> 9u64,
+                        false -> 12u64
+                    };
+                    settlement.byte_count == expected_x64_bytes
+                },
                 _ -> {
                     match target_kind == TARGET_LINUX_ARM64 || target_kind == TARGET_MACOS_ARM64 {
                         true -> settlement.byte_count == 16u64,

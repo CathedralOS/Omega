@@ -4,5 +4,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "image_emission_runtime_scalar_custody" };
-    _ = builder.tests.group::<|rsctest|::RuntimeScalarCustodyTests::run>();
+    _ = builder.tests.group::<|rsctest|::RuntimeScalarCustodyTests::run, |rsctest|::run_runtime_scalar_custody_test>();
 }

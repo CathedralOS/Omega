@@ -42,14 +42,7 @@ impl ObjectArtifact {
             return None;
         }
         let body = self.publication().body().code();
-        let mut sites: Vec<_> = self
-            .semantic_code_attribution()
-            .iter()
-            .filter(|row| row.attribution.byte_count != 0)
-            .collect();
-        let key =
-            |row: &&super::ObjectCodeAttribution| (row.machine, row.attribution.code_offset as u64);
-        sites.sort_unstable_by_key(key);
+        let sites = AttributionSites::new(self.semantic_code_attribution());
         let mut rows = Vec::with_capacity(section.functions.len());
         for function in &section.functions {
             let mut blocks = Vec::new();
@@ -67,14 +60,10 @@ impl ObjectArtifact {
                     );
                     let mut operations = Vec::new();
                     let mut edges = Vec::new();
-                    for row in &sites[sites.partition_point(|r| key(r) < lo)
-                        ..sites.partition_point(|r| key(r) < hi)]
-                    {
-                        match row.attribution.site {
-                            machine_code::SemanticCodeSite::Operation(id) => operations.push(id),
-                            machine_code::SemanticCodeSite::Edge(id) => edges.push(id),
-                        }
-                    }
+                    sites.for_each_in_range(lo, hi, |row| match row.attribution.site {
+                        machine_code::SemanticCodeSite::Operation(id) => operations.push(id),
+                        machine_code::SemanticCodeSite::Edge(id) => edges.push(id),
+                    });
                     blocks.push(BlockMemory {
                         operations,
                         edges,
@@ -96,13 +85,11 @@ impl ObjectArtifact {
                 blocks,
             });
         }
-        rows.sort_unstable_by_key(|row| row.machine.get());
-        let index = |rows: &[FunctionMemory], machine: MachineId| {
-            rows.binary_search_by_key(&machine.get(), |row| row.machine.get())
-                .ok()
-        };
+        if !rows.is_sorted_by_key(|row| row.machine.get()) {
+            rows.sort_unstable_by_key(|row| row.machine.get());
+        }
         for frame in &body.frame.functions {
-            let i = index(&rows, frame.machine)?;
+            let i = find_function_memory_index(&rows, frame.machine)?;
             rows[i].frame_bytes = frame.frame_size_bytes;
             rows[i].largest_slot_bytes = frame
                 .local_storage_slots
@@ -113,16 +100,24 @@ impl ObjectArtifact {
             rows[i].local_slots = frame.local_storage_slots.len();
         }
         for f in &self.physical_facts().stack.functions {
-            let i = index(&rows, f.machine)?;
+            let i = find_function_memory_index(&rows, f.machine)?;
             rows[i]
                 .calls
                 .extend(f.calls.iter().map(|c| (c.target, c.caller_live_bytes)));
         }
+        let mut cached_machine: Option<(MachineId, usize)> = None;
         for effect in body.instruction_effects.iter() {
             let Some(encoded) = effect.effects() else {
                 continue;
             };
-            let i = index(&rows, effect.machine)?;
+            let i = match cached_machine {
+                Some((machine, index)) if machine == effect.machine => index,
+                _ => {
+                    let index = find_function_memory_index(&rows, effect.machine)?;
+                    cached_machine = Some((effect.machine, index));
+                    index
+                }
+            };
             match encoded.memory {
                 MachineEncodedMemoryEffect::CopyBytesV1 { .. } => rows[i].copies += 1,
                 MachineEncodedMemoryEffect::ZeroBytesV1 { .. } => rows[i].clears += 1,
@@ -133,5 +128,183 @@ impl ObjectArtifact {
             }
         }
         Some(rows)
+    }
+}
+
+fn attribution_key(row: &super::ObjectCodeAttribution) -> (MachineId, u64) {
+    (row.machine, row.attribution.code_offset as u64)
+}
+
+enum AttributionSites<'a> {
+    Direct(&'a [super::ObjectCodeAttribution]),
+    Sorted(Vec<&'a super::ObjectCodeAttribution>),
+}
+
+impl<'a> AttributionSites<'a> {
+    fn new(rows: &'a [super::ObjectCodeAttribution]) -> Self {
+        if rows.is_sorted_by_key(attribution_key) {
+            return Self::Direct(rows);
+        }
+        let mut sorted: Vec<_> = rows
+            .iter()
+            .filter(|row| row.attribution.byte_count != 0)
+            .collect();
+        sorted.sort_unstable_by_key(|row| attribution_key(row));
+        Self::Sorted(sorted)
+    }
+
+    fn for_each_in_range(
+        &self,
+        lo: (MachineId, u64),
+        hi: (MachineId, u64),
+        mut visit: impl FnMut(&super::ObjectCodeAttribution),
+    ) {
+        match self {
+            Self::Direct(rows) => {
+                let start = rows.partition_point(|row| attribution_key(row) < lo);
+                let end = start + rows[start..].partition_point(|row| attribution_key(row) < hi);
+                for row in &rows[start..end] {
+                    if row.attribution.byte_count != 0 {
+                        visit(row);
+                    }
+                }
+            }
+            Self::Sorted(rows) => {
+                let start = rows.partition_point(|row| attribution_key(row) < lo);
+                let end = start + rows[start..].partition_point(|row| attribution_key(row) < hi);
+                for row in &rows[start..end] {
+                    visit(row);
+                }
+            }
+        }
+    }
+}
+
+fn find_function_memory_index(rows: &[FunctionMemory], machine: MachineId) -> Option<usize> {
+    if let Some(slot) = usize::try_from(machine.get().saturating_sub(1)).ok()
+        && rows.get(slot).is_some_and(|row| row.machine == machine)
+    {
+        return Some(slot);
+    }
+    rows.binary_search_by_key(&machine.get(), |row| row.machine.get())
+        .ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use machine_code::{SemanticCodeAttribution, SemanticCodeSite};
+    use semantic_vocabulary::OperationId;
+
+    fn make_attr(
+        machine: u64,
+        offset: usize,
+        byte_count: usize,
+        op: u64,
+    ) -> crate::ObjectCodeAttribution {
+        crate::ObjectCodeAttribution {
+            machine: MachineId::new(machine).unwrap(),
+            attribution: SemanticCodeAttribution {
+                operation_ordinal: 0,
+                code_offset: offset,
+                byte_count,
+                site: SemanticCodeSite::Operation(OperationId::new(op).unwrap()),
+            },
+            text_offset: offset,
+        }
+    }
+
+    fn make_function_memory(machine: u64) -> FunctionMemory {
+        FunctionMemory {
+            machine: MachineId::new(machine).unwrap(),
+            frame_bytes: 0,
+            largest_slot_bytes: 0,
+            calls: Vec::new(),
+            local_slots: 0,
+            copies: 0,
+            clears: 0,
+            temporary_sites: 0,
+            blocks: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn attribution_sites_supports_direct_sorted_and_unsorted_range_queries() {
+        let m1 = MachineId::new(1).unwrap();
+        let m2 = MachineId::new(2).unwrap();
+        let sorted = [
+            make_attr(1, 0, 4, 10),
+            make_attr(1, 4, 0, 11),
+            make_attr(1, 8, 4, 12),
+            make_attr(2, 0, 8, 20),
+        ];
+        let direct = AttributionSites::new(&sorted);
+        assert!(matches!(direct, AttributionSites::Direct(_)));
+        let mut ops = Vec::new();
+        direct.for_each_in_range((m1, 0), (m1, 12), |row| {
+            if let SemanticCodeSite::Operation(id) = row.attribution.site {
+                ops.push(id.get());
+            }
+        });
+        assert_eq!(ops, vec![10, 12]);
+
+        let unsorted = [
+            sorted[3].clone(),
+            sorted[2].clone(),
+            sorted[1].clone(),
+            sorted[0].clone(),
+        ];
+        let indexed = AttributionSites::new(&unsorted);
+        assert!(matches!(indexed, AttributionSites::Sorted(_)));
+        let mut ops_unsorted = Vec::new();
+        indexed.for_each_in_range((m1, 0), (m1, 12), |row| {
+            if let SemanticCodeSite::Operation(id) = row.attribution.site {
+                ops_unsorted.push(id.get());
+            }
+        });
+        assert_eq!(ops_unsorted, vec![10, 12]);
+
+        let mut ops_m2 = Vec::new();
+        indexed.for_each_in_range((m2, 0), (m2, 4), |row| {
+            if let SemanticCodeSite::Operation(id) = row.attribution.site {
+                ops_m2.push(id.get());
+            }
+        });
+        assert_eq!(ops_m2, vec![20]);
+    }
+
+    #[test]
+    fn find_function_memory_index_handles_dense_and_sparse_sorted_rows() {
+        let dense = [
+            make_function_memory(1),
+            make_function_memory(2),
+            make_function_memory(3),
+        ];
+        assert_eq!(
+            find_function_memory_index(&dense, MachineId::new(2).unwrap()),
+            Some(1)
+        );
+        assert_eq!(
+            find_function_memory_index(&dense, MachineId::new(4).unwrap()),
+            None
+        );
+
+        let sparse = [
+            make_function_memory(2),
+            make_function_memory(5),
+            make_function_memory(9),
+        ];
+        assert_eq!(
+            find_function_memory_index(&sparse, MachineId::new(5).unwrap()),
+            Some(1)
+        );
+        assert_eq!(
+            find_function_memory_index(&sparse, MachineId::new(9).unwrap()),
+            Some(2)
+        );
+        assert_eq!(
+            find_function_memory_index(&sparse, MachineId::new(7).unwrap()),
+            None
+        );
     }
 }
