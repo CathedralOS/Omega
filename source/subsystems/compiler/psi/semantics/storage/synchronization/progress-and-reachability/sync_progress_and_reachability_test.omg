@@ -699,3 +699,229 @@ public machine test_wired_all_sync_progress_and_reachability_entrypoints()
     let empty_types: [|srb|::TypeNode; 0] = [];
     assert_true(|entrypoints|::sync_progress_structural_type_may_contain_atomic(@empty_types[..], 0u64));
 }
+
+public machine test_spin_reachability_and_boundaries_unbounded_slices()
+    satisfies SyncProgressAndReachabilityTests::run
+    crashes? Trap
+{
+    // 1. 72-type chain (> 32-type cap) for structural_type_may_contain_atomic_into.
+    mutable types72: [|srb|::TypeNode; 72] = zero_value::<[|srb|::TypeNode; 72]>();
+    fill_type_chain(@mutable types72[..], 0u64);
+    types72[71u64] = |srb|::TypeNode {
+        type_id: 72u64,
+        has_erased_lifetimes: false,
+        shape: |srb|::SHAPE_SCALAR,
+        has_atomic_field: false,
+        child_a: 0u64,
+        child_b: 0u64
+    };
+
+    mutable t_seen72: [bool; 72] = zero_value::<[bool; 72]>();
+    mutable t_queue72: [u64; 72] = zero_value::<[u64; 72]>();
+    let t_clean: |srb|::SpinBoolResult = |srb|::structural_type_may_contain_atomic_into(@types72[..], 1u64, @mutable t_seen72[..], @mutable t_queue72[..]);
+    assert_true(t_clean.ok && !t_clean.value);
+
+    // Undersized scratch (71 < 72) fails closed.
+    mutable t_seen71: [bool; 71] = zero_value::<[bool; 71]>();
+    let t_oom: |srb|::SpinBoolResult = |srb|::structural_type_may_contain_atomic_into(@types72[..], 1u64, @mutable t_seen71[..], @mutable t_queue72[..]);
+    assert_true(!t_oom.ok && t_oom.value);
+
+    // Flip leaf 72 to SHAPE_ATOMIC_CELL -> detected via dirty scratch reuse.
+    types72[71u64].shape = |srb|::SHAPE_ATOMIC_CELL;
+    let t_atomic: |srb|::SpinBoolResult = |srb|::structural_type_may_contain_atomic_into(@types72[..], 1u64, @mutable t_seen72[..], @mutable t_queue72[..]);
+    assert_true(t_atomic.ok && t_atomic.value);
+
+    // 2. External boundary with 8 parameters (> 3-param cap) referencing types beyond slot 32.
+    types72[71u64].shape = |srb|::SHAPE_SCALAR;
+    // Also add an atomic leaf at slot 70? Keep slot 71 clean, make slot 69 atomic and unconnected from 1..68?
+    // Even simpler: keep types72 clean for non-atomic test, then flip slot 71 to atomic and put type 72 in param 6!
+    let param_pool_clean: [u64; 8] = [1u64, 10u64, 20u64, 30u64, 40u64, 50u64, 60u64, 72u64];
+    let bdecls: [|srb|::BoundarySliceDecl; 1] = [|srb|::BoundarySliceDecl { boundary_id: 500u64, exec_kind: |srb|::EXEC_NORMAL, has_abi: true, has_callbacks_or_sync: false, attachment_type: 0u64, result_type: 72u64, params_start: 0u64, params_len: 8u64 }];
+    mutable out_flags8: [bool; 8] = zero_value::<[bool; 8]>();
+    let b_clean: |srb|::BoundaryAtomicParamsResult = |srb|::pure_external_boundary_atomic_params_into(
+        @types72[..],
+        @bdecls[..],
+        @param_pool_clean[..],
+        500u64,
+        @mutable t_seen72[..],
+        @mutable t_queue72[..],
+        @mutable out_flags8[..]
+    );
+    assert_true(b_clean.ok && !b_clean.failed_closed && b_clean.atomic_count == 0u64);
+    let b_non_atomic: |srb|::SpinBoolResult = |srb|::is_non_atomic_external_boundary_into(
+        @types72[..],
+        @bdecls[..],
+        @param_pool_clean[..],
+        500u64,
+        @mutable t_seen72[..],
+        @mutable t_queue72[..]
+    );
+    assert_true(b_non_atomic.ok && b_non_atomic.value);
+
+    // Undersized out_atomic_flags (7 < 8) fails closed.
+    mutable out_flags7: [bool; 7] = zero_value::<[bool; 7]>();
+    let b_oom: |srb|::BoundaryAtomicParamsResult = |srb|::pure_external_boundary_atomic_params_into(
+        @types72[..],
+        @bdecls[..],
+        @param_pool_clean[..],
+        500u64,
+        @mutable t_seen72[..],
+        @mutable t_queue72[..],
+        @mutable out_flags7[..]
+    );
+    assert_true(!b_oom.ok && b_oom.failed_closed);
+
+    // Make type 60 (index 59) an independent atomic scalar and break link from 59 -> 60 -> 61 by setting 59's child to 0
+    // so only param 6 (type_id 60) and its ancestors 1..59 would be affected; instead make slot 65 (type_id 66) standalone atomic
+    // and test param_pool_one with non-atomic leaf 72 for 7 slots and atomic type 66 at slot 6 (> 3!).
+    types72[65u64] = |srb|::TypeNode {
+        type_id: 66u64,
+        has_erased_lifetimes: false,
+        shape: |srb|::SHAPE_ATOMIC_CELL,
+        has_atomic_field: true,
+        child_a: 0u64,
+        child_b: 0u64
+    };
+    let param_pool_one: [u64; 8] = [72u64, 72u64, 72u64, 72u64, 72u64, 72u64, 66u64, 72u64];
+    let b_one: |srb|::BoundaryAtomicParamsResult = |srb|::pure_external_boundary_atomic_params_into(
+        @types72[..],
+        @bdecls[..],
+        @param_pool_one[..],
+        500u64,
+        @mutable t_seen72[..],
+        @mutable t_queue72[..],
+        @mutable out_flags8[..]
+    );
+    assert_true(b_one.ok && !b_one.failed_closed && b_one.atomic_count == 1u64 && !out_flags8[0u64] && out_flags8[6u64] && !out_flags8[7u64]);
+    let b_has_atomic: |srb|::SpinBoolResult = |srb|::is_non_atomic_external_boundary_into(
+        @types72[..],
+        @bdecls[..],
+        @param_pool_one[..],
+        500u64,
+        @mutable t_seen72[..],
+        @mutable t_queue72[..]
+    );
+    assert_true(b_has_atomic.ok && !b_has_atomic.value);
+
+    // 3. 80-machine call graph (> 64-endpoint bitmask cap) for may_any_machine_spin_into and may_observe_from_into.
+    mutable m80: [|srb|::MachineNode; 80] = zero_value::<[|srb|::MachineNode; 80]>();
+    init_machines80(@mutable m80[..], 0u64);
+    m80[79u64].direct_atomic = true;
+
+    mutable e79: [|srb|::CallEdge; 79] = zero_value::<[|srb|::CallEdge; 79]>();
+    init_edges79(@mutable e79[..], 0u64);
+
+    mutable obs80: [bool; 80] = zero_value::<[bool; 80]>();
+    mutable rch80: [bool; 80] = zero_value::<[bool; 80]>();
+    mutable deg80: [u64; 80] = zero_value::<[u64; 80]>();
+    mutable q80: [u64; 80] = zero_value::<[u64; 80]>();
+
+    // Acyclic 80-machine chain with atomic leaf 79 -> NO spin!
+    let s_dag: |srb|::SpinBoolResult = |srb|::may_any_machine_spin_into(
+        @m80[..],
+        @e79[..],
+        @mutable obs80[..],
+        @mutable rch80[..],
+        @mutable deg80[..],
+        @mutable q80[..]
+    );
+    assert_true(s_dag.ok && !s_dag.value);
+
+    // may_observe_from_into reaches atomic leaf 79 from root 0 across 79 hops!
+    let o_hit: |srb|::SpinBoolResult = |srb|::may_observe_from_into(@m80[..], @e79[..], 0u64, @mutable obs80[..], @mutable q80[..]);
+    assert_true(o_hit.ok && o_hit.value);
+
+    // Without edge 78 -> 79, root 0 cannot reach atomic leaf 79 (dirty scratch reused!).
+    let o_miss: |srb|::SpinBoolResult = |srb|::may_observe_from_into(@m80[..], @e79[..78u64], 0u64, @mutable obs80[..], @mutable q80[..]);
+    assert_true(o_miss.ok && !o_miss.value);
+
+    // Add observer cycle edge 79 -> 70 -> Kahn's cycle test detects spin!
+    mutable e80: [|srb|::CallEdge; 80] = zero_value::<[|srb|::CallEdge; 80]>();
+    init_edges79(@mutable e80[..], 0u64);
+    e80[79u64] = |srb|::CallEdge { caller_slot: 79u64, callee_slot: 70u64 };
+    let s_cyc: |srb|::SpinBoolResult = |srb|::may_any_machine_spin_into(
+        @m80[..],
+        @e80[..],
+        @mutable obs80[..],
+        @mutable rch80[..],
+        @mutable deg80[..],
+        @mutable q80[..]
+    );
+    assert_true(s_cyc.ok && s_cyc.value);
+
+    // Undersized scratch (79 < 80) fails closed on both may_any_machine_spin_into and may_observe_from_into.
+    mutable obs79: [bool; 79] = zero_value::<[bool; 79]>();
+    let s_oom: |srb|::SpinBoolResult = |srb|::may_any_machine_spin_into(
+        @m80[..],
+        @e79[..],
+        @mutable obs79[..],
+        @mutable rch80[..],
+        @mutable deg80[..],
+        @mutable q80[..]
+    );
+    assert_true(!s_oom.ok && s_oom.value);
+    let o_oom: |srb|::SpinBoolResult = |srb|::may_observe_from_into(@m80[..], @e79[..], 0u64, @mutable obs79[..], @mutable q80[..]);
+    assert_true(!o_oom.ok && o_oom.value);
+
+    machine fill_type_chain(
+        types: @mutable [|srb|::TypeNode],
+        i: u64
+    )
+        requires types.length >= 72u64 && i <= 71u64
+        terminates by 71u64 - i
+    {
+        transition i < 71u64 {
+            false -> {},
+            true -> {
+                types[i] = |srb|::TypeNode {
+                    type_id: i + 1u64,
+                    has_erased_lifetimes: false,
+                    shape: |srb|::SHAPE_RECORD,
+                    has_atomic_field: false,
+                    child_a: i + 2u64,
+                    child_b: 0u64
+                };
+                fill_type_chain(types, i + 1u64)
+            }
+        }
+    }
+
+    machine init_machines80(
+        m: @mutable [|srb|::MachineNode],
+        i: u64
+    )
+        requires m.length >= 80u64 && i <= 80u64
+        terminates by 80u64 - i
+    {
+        transition i < 80u64 {
+            false -> {},
+            true -> {
+                m[i] = |srb|::MachineNode {
+                    machine_id: i + 1u64,
+                    has_backedge: false,
+                    direct_atomic: false,
+                    has_callback: false,
+                    calls_non_local_atomic_boundary: false,
+                    terminates: true
+                };
+                init_machines80(m, i + 1u64)
+            }
+        }
+    }
+
+    machine init_edges79(
+        e: @mutable [|srb|::CallEdge],
+        i: u64
+    )
+        requires e.length >= 79u64 && i <= 79u64
+        terminates by 79u64 - i
+    {
+        transition i < 79u64 {
+            false -> {},
+            true -> {
+                e[i] = |srb|::CallEdge { caller_slot: i, callee_slot: i + 1u64 };
+                init_edges79(e, i + 1u64)
+            }
+        }
+    }
+}
