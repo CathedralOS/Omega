@@ -1,8 +1,8 @@
-use compaction_test.omg as ctest;
-use interference_test.omg as itest;
-use invariants_test.omg as invtest;
-use plans_test.omg as pltest;
-use scratch_test.omg as stest;
+use tests/compaction_test.omg as ctest;
+use tests/interference_test.omg as itest;
+use tests/invariants_test.omg as invtest;
+use tests/plans_test.omg as pltest;
+use tests/scratch_test.omg as stest;
 
 machine build(
     builder: @mutable BuildPlan

@@ -1,7 +1,7 @@
 // Unit & parity tests for `scratch.omg`.
 
 use compaction_analysis.omg as ae;
-use scratch.omg as sc;
+use analysis/scratch.omg as sc;
 
 public data ScratchTestBufs {
     set: |sc|::StampSet;
