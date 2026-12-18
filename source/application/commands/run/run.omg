@@ -588,39 +588,67 @@ machine compile_and_run(
                                 @mutable scratch.children,
                                 @mutable scratch.child
                             );
-                            let ready: bool = blocks? |project|::prepare_application(
-                                |project|::SourceCommand::Run,
-                                display_path,
-                                logical_path,
-                                request,
-                                outcome,
-                                @scratch.build_inputs,
-                                @scratch.frontend_workspace.parsed,
-                                @mutable scratch.execution.runtime,
-                                @scratch.publication_workspace,
-                                inventory,
-                                prefix,
-                                target,
-                                @mutable scratch.children,
-                                root,
-                                @mutable scratch.child,
-                                @mutable scratch.bound
-                            );
-                            transition ready {
-                                false -> |run_policy|::compile_failure_exit_status(true, false),
+                            transition tests {
                                 true -> {
-                                    transition scratch.bound.slot.schema == |targets|::ENTRY_SCHEMA_LINUX_CLI_APP {
-                                        true -> blocks? run_cli_entry(target, budget, options, scratch),
-                                        false -> {
-                                            let published: |frontend|::ApplicationPublication = |executable|::publish_bound_application(
-                                                @scratch.bound.checked,
-                                                scratch.bound.slot,
-                                                |bound|::name(@scratch.bound),
-                                                scratch.bound.machine_id,
-                                                @mutable scratch.publication_workspace,
-                                                @mutable scratch.execution.artifact_bytes[..]
-                                            );
-                                            blocks? execute_source(published, target, budget, options.outputs_arg_index, @mutable scratch.execution)
+                                    let test_outcome: |project|::TestGroupOutcome = blocks? |project|::run_registered_test_groups(
+                                        |project|::SourceCommand::Run,
+                                        display_path,
+                                        false,
+                                        outcome,
+                                        @scratch.build_inputs,
+                                        @scratch.frontend_workspace,
+                                        @mutable scratch.execution.runtime,
+                                        @mutable scratch.publication_workspace,
+                                        @mutable scratch.execution.artifact_bytes[..],
+                                        inventory,
+                                        prefix,
+                                        target,
+                                        budget,
+                                        scratch.child.library_count != 0,
+                                        @mutable scratch.child.query.inputs,
+                                        @mutable scratch.bound
+                                    );
+                                    transition test_outcome {
+                                        |project|::TestGroupOutcome::Failed -> |run_policy|::compile_failure_exit_status(true, false),
+                                        _ -> blocks? present(|engine|::RunEvent::CompleteUnit, target, options.outputs_arg_index)
+                                    }
+                                },
+                                false -> {
+                                    let ready: bool = blocks? |project|::prepare_application(
+                                        |project|::SourceCommand::Run,
+                                        display_path,
+                                        logical_path,
+                                        request,
+                                        outcome,
+                                        @scratch.build_inputs,
+                                        @scratch.frontend_workspace.parsed,
+                                        @mutable scratch.execution.runtime,
+                                        @scratch.publication_workspace,
+                                        inventory,
+                                        prefix,
+                                        target,
+                                        @mutable scratch.children,
+                                        root,
+                                        @mutable scratch.child,
+                                        @mutable scratch.bound
+                                    );
+                                    transition ready {
+                                        false -> |run_policy|::compile_failure_exit_status(true, false),
+                                        true -> {
+                                            transition scratch.bound.slot.schema == |targets|::ENTRY_SCHEMA_LINUX_CLI_APP {
+                                                true -> blocks? run_cli_entry(target, budget, options, scratch),
+                                                false -> {
+                                                    let published: |frontend|::ApplicationPublication = |executable|::publish_bound_application(
+                                                        @scratch.bound.checked,
+                                                        scratch.bound.slot,
+                                                        |bound|::name(@scratch.bound),
+                                                        scratch.bound.machine_id,
+                                                        @mutable scratch.publication_workspace,
+                                                        @mutable scratch.execution.artifact_bytes[..]
+                                                    );
+                                                    blocks? execute_source(published, target, budget, options.outputs_arg_index, @mutable scratch.execution)
+                                                }
+                                            }
                                         }
                                     }
                                 }

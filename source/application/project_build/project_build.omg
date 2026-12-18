@@ -1,3 +1,8 @@
+use {application_test_groups}/entries.omg as test_entries;
+use {build_entry}/product/group_imports.omg;
+use {build_entry}/product/product_imports.omg as deferred;
+use {cli_execution}/policy.omg as exec_policy;
+use {omega_interpreter}/engine.omg;
 use {omega_package_manager}/driver/staged_entry.omg as paths;
 use {build_entry}/host/successor_supply.omg as supply;
 use {build_entry}/host/successor_return.omg as predecessor;
@@ -3396,6 +3401,255 @@ machine select_closed_product(
     }
 }
 
+public data TestGroupOutcome [copy] {
+    case Empty;
+    case Passed(admitted_groups: u64, executed_tests: u64, skipped_groups: u64);
+    case Failed;
+}
+
+// Execute registered Build test groups on the Psi interpreter. A group with
+// an adapter or private filesystem input fails closed, and --compare-tests
+// fails closed whenever at least one enabled test needs native comparison.
+public machine run_registered_test_groups(
+    command: SourceCommand,
+    display_path: @[u8],
+    compare_tests: bool,
+    outcome: BuildInputResult,
+    inputs: @|build_sources|::Workspace,
+    build_workspace: @|frontend|::Stage06Workspace,
+    execution: @mutable |activation|::InterpreterWorkspace,
+    publication: @mutable |frontend|::ApplicationPublicationWorkspace,
+    artifact: @mutable [u8],
+    inventory: @|capture|::Inventory,
+    prefix: @[u8],
+    target: u8,
+    work_budget: u64,
+    frozen: bool,
+    pages: @mutable |build_sources|::Workspace,
+    product: @mutable |bound|::Workspace
+) -> TestGroupOutcome
+    reaches |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    transition outcome {
+        BuildInputResult::Activation { result,.. } -> {
+            transition result {
+                |initial|::Invocation::Completed { tests_disabled,.. } -> {
+                    let group_count: u64 = execution.dependencies.groups.count;
+                    transition {
+                        group_count == 0 -> TestGroupOutcome::Empty,
+                        tests_disabled -> TestGroupOutcome::Passed {
+                                admitted_groups: group_count,
+                                executed_tests: 0,
+                                skipped_groups: group_count
+                            },
+                        _ -> {
+                            let import_count: u64 = build_workspace.parsed.roots.import_count;
+                            let member_count: u64 = build_workspace.parsed.roots.used as u64;
+                            transition {
+                                inputs.source_length == 0 || inputs.source_length > inputs.pool.length || import_count > build_workspace.parsed.roots.imports.length || member_count > build_workspace.parsed.roots.members.length -> {
+                                    source_error(command, "", display_path, "", ": ", "invalid Build source for registered test groups");
+                                    TestGroupOutcome::Failed
+                                },
+                                _ -> {
+                                    let selected: |deferred|::Selection = |group_imports|::select(
+                                        @execution.dependencies,
+                                        0,
+                                        |group_imports|::Role::Requirement,
+                                        @inputs.files[0],
+                                        @inputs.pool[..],
+                                        @build_workspace.resolved,
+                                        |symbols|::ROOT_SYMBOL,
+                                        build_workspace.parsed.roots.tables.text.sources[0].generation,
+                                        @build_workspace.parsed.roots.imports[..import_count],
+                                        @build_workspace.parsed.roots.members[..member_count],
+                                        @mutable product.imports
+                                    );
+                                    transition {
+                                        !(selected in |deferred|::Selection::Local) || product.imports.local_count != 1 -> {
+                                            source_error(command, "", display_path, "", ": ", "registered test group requires a local Product import");
+                                            TestGroupOutcome::Failed
+                                        },
+                                        _ -> {
+                                            product.files.used = 0;
+                                            product.files.product = true;
+                                            transition blocks? |build_sources|::read(
+                                                    |build_sources|::bound(inputs, frozen),
+                                                    @product.imports,
+                                                    inventory,
+                                                    prefix,
+                                                    @mutable product.pool[..],
+                                                    @mutable product.files,
+                                                    0
+                                                ) {
+                                                false -> {
+                                                    source_error(command, "", display_path, "", ": ", "could not read registered test Product source");
+                                                    TestGroupOutcome::Failed
+                                                },
+                                                true -> {
+                                                    let path: |custody|::TextSpan = product.files.files[0].path;
+                                                    let body: |custody|::TextSpan = product.files.files[0].source;
+                                                    let used: u64 = product.files.used;
+                                                    transition {
+                                                        used > product.pool.length || body.start >= used || body.len != used - body.start || path.start != 0 || path.len == 0 || path.len != body.start -> {
+                                                            source_error(command, "", display_path, "", ": ", "invalid registered test Product source");
+                                                            TestGroupOutcome::Failed
+                                                        },
+                                                        _ -> {
+                                                            let source: @[u8] = @product.pool[body.start..used];
+                                                            transition {
+                                                                !(|src|::validate_source_encoding(source) in |src|::SourceEncoding::Valid) -> {
+                                                                    source_error(
+                                                                        command,
+                                                                        "",
+                                                                        display_path,
+                                                                        "",
+                                                                        ": ",
+                                                                        "invalid UTF-8 in registered test Product source"
+                                                                    );
+                                                                    TestGroupOutcome::Failed
+                                                                },
+                                                                !(|syntax|::parse_page(source, 0, 1, false, @mutable product.checked.parsed) in |syntax|::ParseResult::Complete) -> {
+                                                                    source_error(
+                                                                        command,
+                                                                        "",
+                                                                        display_path,
+                                                                        "",
+                                                                        ": ",
+                                                                        "could not parse registered test Product source"
+                                                                    );
+                                                                    TestGroupOutcome::Failed
+                                                                },
+                                                                !accepted(blocks? check_product(|build_sources|::bound(inputs, frozen), source, @product.pool[..path.len], prefix, inventory, pages, @mutable product.checked)) -> {
+                                                                    source_error(
+                                                                        command,
+                                                                        "",
+                                                                        display_path,
+                                                                        "",
+                                                                        ": ",
+                                                                        "could not check registered test Product source"
+                                                                    );
+                                                                    TestGroupOutcome::Failed
+                                                                },
+                                                                _ -> {
+                                                                    let result_run: |test_entries|::GroupRunResult = |test_entries|::execute_page_groups(
+                                                                        @execution.dependencies,
+                                                                        @inputs.pool[..],
+                                                                        @inputs.files[0],
+                                                                        @build_workspace.parsed.roots,
+                                                                        @build_workspace.resolved,
+                                                                        @build_workspace.typed,
+                                                                        @pages.pool[..],
+                                                                        @pages.files[0],
+                                                                        @product.checked,
+                                                                        @pages.entry_binding,
+                                                                        @pages.typed_pages[0],
+                                                                        target,
+                                                                        publication,
+                                                                        artifact,
+                                                                        work_budget,
+                                                                        @mutable execution.identities[..],
+                                                                        @mutable execution.dec_scratch[..],
+                                                                        @mutable execution.metadata,
+                                                                        @mutable execution.tables,
+                                                                        @mutable execution.vm
+                                                                    );
+                                                                    transition result_run {
+                                                                        |test_entries|::GroupRunResult::AdmissionRefused { .. } -> {
+                                                                            source_error(
+                                                                                command,
+                                                                                "",
+                                                                                display_path,
+                                                                                "",
+                                                                                ": ",
+                                                                                "registered test group admission refused"
+                                                                            );
+                                                                            TestGroupOutcome::Failed
+                                                                        },
+                                                                        |test_entries|::GroupRunResult::DiscoveryFailed -> {
+                                                                            source_error(
+                                                                                command,
+                                                                                "",
+                                                                                display_path,
+                                                                                "",
+                                                                                ": ",
+                                                                                "could not discover registered test entries"
+                                                                            );
+                                                                            TestGroupOutcome::Failed
+                                                                        },
+                                                                        |test_entries|::GroupRunResult::UnsupportedGroup { .. } -> {
+                                                                            source_error(
+                                                                                command,
+                                                                                "",
+                                                                                display_path,
+                                                                                "",
+                                                                                ": ",
+                                                                                "registered test group requires unsupported fixture or private filesystem input"
+                                                                            );
+                                                                            TestGroupOutcome::Failed
+                                                                        },
+                                                                        |test_entries|::GroupRunResult::Completed { admitted_groups, executed_tests, failed_tests, skipped_groups, last_failure,.. } -> {
+                                                                            transition {
+                                                                                failed_tests > 0 -> {
+                                                                                    let reason: @[u8] = match last_failure {
+                                                                                        |engine|::RunEvent::Crashed { .. } ->
+                                                                                            "registered test crashed on Psi interpreter",
+                                                                                        |engine|::RunEvent::WorkExhausted { .. } ->
+                                                                                            "registered test exhausted Psi work budget",
+                                                                                        _ -> "registered test failed on Psi interpreter"
+                                                                                    };
+                                                                                    source_error(command, "", display_path, "", ": ", reason);
+                                                                                    TestGroupOutcome::Failed
+                                                                                },
+                                                                                compare_tests && executed_tests > 0 -> {
+                                                                                    source_error(
+                                                                                        command,
+                                                                                        "",
+                                                                                        display_path,
+                                                                                        "",
+                                                                                        ": ",
+                                                                                        "native test execution comparison is not yet available in the hosted compiler"
+                                                                                    );
+                                                                                    TestGroupOutcome::Failed
+                                                                                },
+                                                                                _ ->
+                                                                                    TestGroupOutcome::Passed {
+                                                                                        admitted_groups: admitted_groups,
+                                                                                        executed_tests: executed_tests,
+                                                                                        skipped_groups: skipped_groups
+                                                                                    }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                _ -> {
+                    report_build_input_error(command, display_path, outcome, inputs, @execution.product_text[..]);
+                    TestGroupOutcome::Failed
+                }
+            }
+        },
+        _ -> {
+            report_build_input_error(command, display_path, outcome, inputs, @execution.product_text[..]);
+            TestGroupOutcome::Failed
+        }
+    }
+}
+
 public machine plan_target(
     project: @mutable Project,
     display_path: @[u8],
@@ -3503,6 +3757,125 @@ public machine plan_target(
                         @project.execution.product_text[..]
                     );
                     false
+                },
+                request.tests || request.compare_tests -> {
+                    let test_outcome: TestGroupOutcome = blocks? run_registered_test_groups(
+                        SourceCommand::Build { verbose: request.verbose },
+                        display_path,
+                        request.compare_tests,
+                        outcome,
+                        @project.build_inputs,
+                        @project.workspace,
+                        @mutable project.execution,
+                        @mutable project.emission.publication,
+                        @mutable project.emission.artifact[..],
+                        inventory,
+                        prefix,
+                        directory.target,
+                        |exec_policy|::DEFAULT_PSI_WORK_ALLOWANCE,
+                        project.child.library_count != 0,
+                        @mutable project.child.query.inputs,
+                        @mutable project.bound
+                    );
+                    transition test_outcome {
+                        TestGroupOutcome::Failed -> false,
+                        TestGroupOutcome::Passed { .. } -> {
+                            transition project.execution.dependencies.host.roots.committed == 0 {
+                                true -> true,
+                                false -> {
+                                    |bound|::begin(@mutable project.bound);
+                                    mutable app_request: |planner|::BuildPlanRequest = plan_request;
+                                    app_request.run_tests = false;
+                                    app_request.compare_tests = false;
+                                    let ready: bool = blocks? prepare_application(
+                                        SourceCommand::Build { verbose: request.verbose },
+                                        display_path,
+                                        logical_path,
+                                        app_request,
+                                        outcome,
+                                        @project.build_inputs,
+                                        @project.workspace.parsed,
+                                        @mutable project.execution,
+                                        @project.emission.publication,
+                                        inventory,
+                                        prefix,
+                                        directory.target,
+                                        @mutable project.children,
+                                        root,
+                                        @mutable project.child,
+                                        @mutable project.bound
+                                    );
+                                    transition {
+                                        !ready -> false,
+                                        app_request.check_only -> true,
+                                        _ -> {
+                                            let bound_slot: |targets|::EntrySlotInfo = project.bound.slot;
+                                            blocks? emit_source(project, directory, bound_slot, request.mode in |compile|::ProjectBuildModeKind::EmitPsi)
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        TestGroupOutcome::Empty -> {
+                            match request.compare_tests {
+                                true -> {
+                                    |err|::ErrorConsole::write("test plan: ");
+                                    report_empty_comparison(directory.target);
+                                },
+                                false -> {}
+                            };
+                            transition project.execution.dependencies.host.roots.committed == 0 {
+                                true -> {
+                                    match request.compare_tests {
+                                        true -> report_empty_comparison(directory.target),
+                                        false -> {}
+                                    };
+                                    true
+                                },
+                                false -> {
+                                    mutable app_request: |planner|::BuildPlanRequest = plan_request;
+                                    app_request.run_tests = false;
+                                    app_request.compare_tests = false;
+                                    let ready: bool = blocks? prepare_application(
+                                        SourceCommand::Build { verbose: request.verbose },
+                                        display_path,
+                                        logical_path,
+                                        app_request,
+                                        outcome,
+                                        @project.build_inputs,
+                                        @project.workspace.parsed,
+                                        @mutable project.execution,
+                                        @project.emission.publication,
+                                        inventory,
+                                        prefix,
+                                        directory.target,
+                                        @mutable project.children,
+                                        root,
+                                        @mutable project.child,
+                                        @mutable project.bound
+                                    );
+                                    transition {
+                                        !ready -> false,
+                                        app_request.check_only -> true,
+                                        _ -> {
+                                            let bound_slot: |targets|::EntrySlotInfo = project.bound.slot;
+                                            let published: bool = blocks? emit_source(
+                                                project,
+                                                directory,
+                                                bound_slot,
+                                                request.mode in |compile|::ProjectBuildModeKind::EmitPsi
+                                            );
+                                            match published && request.compare_tests {
+                                                true -> report_empty_comparison(directory.target),
+                                                false -> {}
+                                            };
+                                            published
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 },
                 _ -> {
                     let ready: bool = blocks? prepare_application(
