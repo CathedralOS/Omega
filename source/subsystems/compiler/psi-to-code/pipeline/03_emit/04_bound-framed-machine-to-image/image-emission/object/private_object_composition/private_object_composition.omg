@@ -57,6 +57,15 @@ public data RemapResult [copy] {
     linked_handle: u64;
 }
 
+public data RootObjectHeader [copy] {
+    target_id: u32;
+    profile_id: u32;
+    has_composition_source: bool;
+    existing_private_count: u64;
+    has_windows_internet: bool;
+    windows_internet_hash: u64;
+}
+
 public data RootObjectSummary [copy] {
     target_id: u32;
     profile_id: u32;
@@ -66,6 +75,21 @@ public data RootObjectSummary [copy] {
     windows_internet_hash: u64;
     demand_len: u64;
     demands: [u64; 4];
+}
+
+public data PrivateObjectHeaderCsr [copy] {
+    identity: u64;
+    has_callback_thunk_placement_index: bool;
+    target_id: u32;
+    profile_id: u32;
+    has_hosted_entry: bool;
+    has_physical_entry: bool;
+    has_composition_source: bool;
+    existing_private_count: u64;
+    has_windows_internet: bool;
+    windows_internet_hash: u64;
+    demand_start: u64;
+    demand_len: u64;
 }
 
 public data PrivateObjectSummary [copy] {
@@ -597,4 +621,197 @@ public machine validate_private_object_composition(
 ) -> u32 {
     mutable demands: [u64; 16];
     validate_private_object_composition_with_scratch(root, private_objects, @mutable demands[..])
+}
+
+machine find_private_object_index_csr(
+    private_objects: @[PrivateObjectHeaderCsr],
+    identity: u64
+) -> u64 {
+    scan(private_objects, 0u64, identity)
+
+    machine scan(
+        private_objects: @[PrivateObjectHeaderCsr],
+        object_index: u64,
+        identity: u64
+    ) -> u64
+        requires object_index <= private_objects.length
+        terminates by private_objects.length - object_index
+    {
+        transition object_index < private_objects.length {
+            false -> private_objects.length,
+            true -> {
+                transition private_objects[object_index].identity == identity {
+                    true -> object_index,
+                    false -> scan(private_objects, object_index + 1u64, identity)
+                }
+            }
+        }
+    }
+}
+
+// Flat CSR variant of `validate_private_object_composition_with_scratch` lifting
+// both `MAX_PRIVATE_REFS_PER_BODY` (4) and `MAX_COMPOSITION_DEMANDS` (16):
+// root demands live in `root_demands` and each private body's demands live in
+// `private_demands[demand_start..demand_start + demand_len]`.
+public machine validate_private_object_composition_csr(
+    root: @RootObjectHeader,
+    root_demands: @[u64],
+    private_objects: @[PrivateObjectHeaderCsr],
+    private_demands: @[u64],
+    demands_scratch: @mutable [u64]
+) -> u32 {
+    transition private_objects.length == 0u64 {
+        true -> {
+            transition root_demands.length > 0u64 {
+                true -> COMP_ERR_MISSING_DEFINITION,
+                false -> COMP_OK
+            }
+        },
+        false -> {
+            transition root.has_composition_source || root.existing_private_count != 0u64 {
+                true -> COMP_ERR_NOT_UNLINKED_ROOT,
+                false -> {
+                    let init_res: AppendDemandsResult = append_unique_demands(demands_scratch, 0u64, root_demands, root_demands.length);
+                    transition init_res.overflow {
+                        true -> COMP_ERR_CAPACITY,
+                        false -> {
+                            let expanded: ExpandDemandsResult = expand_demands_csr(demands_scratch, 0u64, init_res.demand_len, private_objects, private_demands);
+                            transition expanded.status != COMP_OK {
+                                true -> expanded.status,
+                                false -> {
+                                    let custody_status: u32 = check_private_custody_csr(root, private_objects, demands_scratch, expanded.demand_len, 0u64);
+                                    transition custody_status != COMP_OK {
+                                        true -> custody_status,
+                                        false ->
+                                            check_windows_helper_agreement_csr(private_objects, 0u64, root.has_windows_internet, root.windows_internet_hash)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine expand_demands_csr(
+        demands: @mutable [u64],
+        next_demand: u64,
+        demand_len: u64,
+        private_objects: @[PrivateObjectHeaderCsr],
+        private_demands: @[u64]
+    ) -> ExpandDemandsResult
+        requires next_demand <= demand_len && demand_len <= demands.length
+        ensures result.demand_len <= demands.length
+        terminates by demands.length - next_demand
+    {
+        transition next_demand < demand_len {
+            false -> ExpandDemandsResult { status: COMP_OK, demand_len: demand_len },
+            true -> {
+                let wanted: u64 = demands[next_demand];
+                let found_index: u64 = find_private_object_index_csr(private_objects, wanted);
+                transition found_index < private_objects.length {
+                    false -> ExpandDemandsResult { status: COMP_ERR_MISSING_DEFINITION, demand_len: demand_len },
+                    true -> {
+                        let priv_obj: PrivateObjectHeaderCsr = private_objects[found_index];
+                        let d_start: u64 = priv_obj.demand_start;
+                        let d_len: u64 = priv_obj.demand_len;
+                        transition d_start <= private_demands.length {
+                            false -> ExpandDemandsResult { status: COMP_ERR_CAPACITY, demand_len: demand_len },
+                            true -> {
+                                let rem: u64 = private_demands.length - d_start;
+                                transition d_len <= rem {
+                                    false -> ExpandDemandsResult { status: COMP_ERR_CAPACITY, demand_len: demand_len },
+                                    true -> {
+                                        let end_idx: u64 = d_start + d_len;
+                                        let append_res: AppendDemandsResult = append_unique_demands(
+                                            demands,
+                                            demand_len,
+                                            @private_demands[d_start..end_idx],
+                                            d_len
+                                        );
+                                        transition append_res.overflow {
+                                            true -> ExpandDemandsResult { status: COMP_ERR_CAPACITY, demand_len: append_res.demand_len },
+                                            false -> expand_demands_csr(demands, next_demand + 1u64, append_res.demand_len, private_objects, private_demands)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine check_private_custody_csr(
+        root: @RootObjectHeader,
+        private_objects: @[PrivateObjectHeaderCsr],
+        demands: @[u64],
+        demand_len: u64,
+        object_index: u64
+    ) -> u32
+        requires demand_len <= demands.length && object_index <= private_objects.length
+        terminates by private_objects.length - object_index
+    {
+        transition object_index < private_objects.length {
+            false -> COMP_OK,
+            true -> {
+                let priv_obj: PrivateObjectHeaderCsr = private_objects[object_index];
+                let dup_identity: bool = identity_seen_before_csr(private_objects, object_index, 0u64);
+                let bad_custody: bool = dup_identity || !demand_list_contains(demands, demand_len, priv_obj.identity) || !priv_obj.has_callback_thunk_placement_index
+                    || priv_obj.target_id != root.target_id || priv_obj.profile_id != root.profile_id || priv_obj.has_hosted_entry || priv_obj.has_physical_entry
+                    || priv_obj.has_composition_source || priv_obj.existing_private_count != 0u64;
+                transition bad_custody {
+                    true -> COMP_ERR_CUSTODY_MISMATCH,
+                    false -> check_private_custody_csr(root, private_objects, demands, demand_len, object_index + 1u64)
+                }
+            }
+        }
+    }
+
+    machine identity_seen_before_csr(
+        private_objects: @[PrivateObjectHeaderCsr],
+        target_index: u64,
+        earlier_index: u64
+    ) -> bool
+        requires earlier_index <= target_index && target_index < private_objects.length
+        terminates by target_index - earlier_index
+    {
+        transition earlier_index < target_index {
+            false -> false,
+            true -> {
+                transition private_objects[earlier_index].identity == private_objects[target_index].identity {
+                    true -> true,
+                    false -> identity_seen_before_csr(private_objects, target_index, earlier_index + 1u64)
+                }
+            }
+        }
+    }
+
+    machine check_windows_helper_agreement_csr(
+        private_objects: @[PrivateObjectHeaderCsr],
+        object_index: u64,
+        linked_has_windows: bool,
+        linked_windows_hash: u64
+    ) -> u32
+        requires object_index <= private_objects.length
+        terminates by private_objects.length - object_index
+    {
+        transition object_index < private_objects.length {
+            false -> COMP_OK,
+            true -> {
+                let priv_obj: PrivateObjectHeaderCsr = private_objects[object_index];
+                transition priv_obj.has_windows_internet {
+                    false -> check_windows_helper_agreement_csr(private_objects, object_index + 1u64, linked_has_windows, linked_windows_hash),
+                    true -> {
+                        transition linked_has_windows && linked_windows_hash != priv_obj.windows_internet_hash {
+                            true -> COMP_ERR_WINDOWS_HELPER_DISAGREEMENT,
+                            false -> check_windows_helper_agreement_csr(private_objects, object_index + 1u64, true, priv_obj.windows_internet_hash)
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
