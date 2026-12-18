@@ -29,3 +29,52 @@ public machine scalar_float_promotion_compute_rpo_into(
 ) -> u64 {
     |sfp|::compute_rpo_into(blocks, block_count, entry_idx, out_rpo, visited_scratch, stack_node_scratch, stack_expanded_scratch, post_order_scratch)
 }
+
+public machine scalar_float_promotion_build_float_param_csr_offsets(
+    block_count: u64,
+    planned_params: @[|bp|::PlannedFloatBlockParam],
+    planned_count: u64,
+    offsets_out: @mutable [u64]
+)
+    requires block_count <= 4096u64 && block_count + 1u64 <= offsets_out.length
+    requires planned_count <= planned_params.length
+{
+    |bp|::build_float_param_csr_offsets(block_count, planned_params, planned_count, offsets_out);
+}
+
+public machine scalar_float_promotion_lookup_float_param_csr_span(
+    offsets: @[u64],
+    block_index: u64
+) -> |bp|::FloatBlockParamSpan {
+    |bp|::lookup_float_param_csr_span(offsets, block_index)
+}
+
+public machine scalar_float_promotion_collect_non_escaping_frame_addrs_with_scratch(
+    insts: @[|sfp|::FrameAddrInst],
+    inst_count: u64,
+    non_escaping_slot: @[bool],
+    multi_def: @[bool],
+    out_addrs: @mutable [|sfp|::FrameAddrEntry],
+    worklist: @mutable [u64],
+    edge_counts: @mutable [u64],
+    edge_offsets: @mutable [u64],
+    write_cursors: @mutable [u64],
+    edge_dsts: @mutable [u64],
+    edge_deltas: @mutable [u32]
+)
+    requires inst_count <= insts.length && out_addrs.length <= multi_def.length
+{
+    |sfp|::collect_non_escaping_frame_addrs_with_scratch(
+        insts,
+        inst_count,
+        non_escaping_slot,
+        multi_def,
+        out_addrs,
+        worklist,
+        edge_counts,
+        edge_offsets,
+        write_cursors,
+        edge_dsts,
+        edge_deltas
+    );
+}
