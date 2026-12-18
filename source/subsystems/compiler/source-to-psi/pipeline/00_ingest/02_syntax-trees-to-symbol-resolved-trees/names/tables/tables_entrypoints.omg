@@ -13,3 +13,56 @@ public machine tables_carrier_has_fixed_roster_slot(
 ) -> bool {
     |si|::carrier_has_fixed_roster_slot(bits)
 }
+
+public machine tables_hm_get_slices(
+    rows: @[|hm|::HandleMapEntry],
+    state: |hm|::HandleMapSliceState,
+    slots: @[u64],
+    key: |hm|::HandleKey
+) -> |hm|::HandleMapLookup {
+    |hm|::hm_get_slices(rows, state, slots, key)
+}
+
+public machine tables_hm_insert_slices(
+    rows: @mutable [|hm|::HandleMapEntry],
+    state: |hm|::HandleMapSliceState,
+    slots: @mutable [u64],
+    key: |hm|::HandleKey,
+    value: u64
+) -> |hm|::HandleMapSliceInsertResult
+    ensures result.state.len <= rows.length || !result.ok
+{
+    |hm|::hm_insert_slices(rows, state, slots, key, value)
+}
+
+public machine tables_hm_finalize_in_place_slices(
+    rows: @mutable [|hm|::HandleMapEntry],
+    batch_count: u64,
+    slots: @mutable [u64]
+) -> |hm|::HandleMapSliceFinalizeResult {
+    |hm|::hm_finalize_in_place_slices(rows, batch_count, slots)
+}
+
+public machine tables_si_insert_sorted_unique_slice(
+    carriers: @mutable [|si|::FixedIntCarrier],
+    len: u64,
+    c: |si|::FixedIntCarrier
+) -> |si|::SpelledIntInsertResult
+    requires len <= carriers.length
+    ensures result.new_len <= carriers.length
+{
+    |si|::si_insert_sorted_unique_slice(carriers, len, c)
+}
+
+public machine tables_si_record_name_slice(
+    carriers: @mutable [|si|::FixedIntCarrier],
+    carrier_len: u64,
+    family_heads: bool,
+    buf: @[u8],
+    len: u64
+) -> |si|::SpelledIntRecordResult
+    requires carrier_len <= carriers.length
+    ensures result.new_len <= carriers.length
+{
+    |si|::si_record_name_slice(carriers, carrier_len, family_heads, buf, len)
+}

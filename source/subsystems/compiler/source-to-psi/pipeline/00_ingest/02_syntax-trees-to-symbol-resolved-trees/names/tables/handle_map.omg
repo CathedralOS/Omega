@@ -65,75 +65,111 @@ machine hm_key_hash(
     step_two ^ (step_two >> 31u64)
 }
 
-machine hm_clear_slots_step(
-    map: @mutable HandleMap,
+public data HandleMapSliceState [copy] {
+    len: u64;
+    using_open_slots: bool;
+}
+
+public data HandleMapSliceInsertResult [copy] {
+    ok: bool;
+    replaced: bool;
+    previous: u64;
+    state: HandleMapSliceState;
+}
+
+public data HandleMapSliceFinalizeResult [copy] {
+    ok: bool;
+    state: HandleMapSliceState;
+}
+
+machine hm_next_slot(
+    slot_index: u64,
+    cap: u64
+) -> u64
+    requires cap > 0u64 && slot_index < cap
+    ensures result < cap
+{
+    match slot_index + 1u64 < cap {
+        true -> slot_index + 1u64,
+        false -> 0u64
+    }
+}
+
+machine hm_clear_slots_slice(
+    slots: @mutable [u64],
     slot_index: u64
 )
-    requires slot_index <= HM_SLOT_COUNT
-    terminates by HM_SLOT_COUNT - slot_index
+    requires slot_index <= slots.length
+    terminates by slots.length - slot_index
 {
-    transition slot_index == HM_SLOT_COUNT {
+    transition slot_index == slots.length {
         true -> {},
         false -> {
-            map.slots[slot_index] = HM_EMPTY_SLOT;
-            hm_clear_slots_step(map, slot_index + 1u64)
+            slots[slot_index] = HM_EMPTY_SLOT;
+            hm_clear_slots_slice(slots, slot_index + 1u64)
         }
     }
 }
 
-machine hm_place_slot_step(
-    map: @mutable HandleMap,
+machine hm_place_slot_slice(
+    slots: @mutable [u64],
     probe_step: u64,
     slot_index: u64,
     row_position: u64
-)
-    requires slot_index < HM_SLOT_COUNT
-    requires probe_step <= HM_SLOT_COUNT
-    terminates by HM_SLOT_COUNT - probe_step
+) -> bool
+    requires slots.length > 0u64
+    requires slot_index < slots.length
+    requires probe_step <= slots.length
+    terminates by slots.length - probe_step
 {
-    transition probe_step == HM_SLOT_COUNT {
-        true -> {},
+    transition probe_step == slots.length {
+        true -> false,
         false ->
-            match map.slots[slot_index] == HM_EMPTY_SLOT {
+            match slots[slot_index] == HM_EMPTY_SLOT {
                 true -> {
-                    map.slots[slot_index] = row_position;
+                    slots[slot_index] = row_position;
+                    true
                 },
-                false -> {
-                    let next_slot: u64 = (slot_index + 1u64) & 127u64;
-                    hm_place_slot_step(map, probe_step + 1u64, next_slot, row_position)
-                }
+                false -> hm_place_slot_slice(slots, probe_step + 1u64, hm_next_slot(slot_index, slots.length), row_position)
             }
     }
 }
 
-machine hm_rebuild_slots_step(
-    map: @mutable HandleMap,
+machine hm_rebuild_slots_slice_step(
+    rows: @[HandleMapEntry],
+    slots: @mutable [u64],
     row_position: u64,
     row_count: u64
-)
-    requires row_count <= HM_MAX_ROWS
-    requires row_position <= row_count
+) -> bool
+    requires row_count <= rows.length && row_position <= row_count && slots.length > 0u64
     terminates by row_count - row_position
 {
     transition row_position == row_count {
-        true -> {},
+        true -> true,
         false -> {
-            let start_slot: u64 = hm_key_hash(map.rows[row_position].key) & 127u64;
-            hm_place_slot_step(map, 0u64, start_slot, row_position);
-            hm_rebuild_slots_step(map, row_position + 1u64, row_count)
+            let start_slot: u64 = hm_key_hash(rows[row_position].key) % slots.length;
+            match hm_place_slot_slice(slots, 0u64, start_slot, row_position) {
+                true -> hm_rebuild_slots_slice_step(rows, slots, row_position + 1u64, row_count),
+                false -> false
+            }
         }
     }
 }
 
-machine hm_rebuild_slots(
-    map: @mutable HandleMap,
+machine hm_rebuild_slots_slice(
+    rows: @[HandleMapEntry],
+    slots: @mutable [u64],
     row_count: u64
-)
-    requires row_count <= HM_MAX_ROWS
+) -> bool
+    requires row_count <= rows.length
 {
-    hm_clear_slots_step(map, 0u64);
-    hm_rebuild_slots_step(map, 0u64, row_count);
-    map.using_open_slots = true;
+    match slots.length == 0u64 || slots.length < row_count {
+        true -> false,
+        false -> {
+            hm_clear_slots_slice(slots, 0u64);
+            hm_rebuild_slots_slice_step(rows, slots, 0u64, row_count)
+        }
+    }
 }
 
 public machine hm_init(
@@ -143,73 +179,225 @@ public machine hm_init(
     map.using_open_slots = false;
 }
 
-machine hm_find_linear_step(
-    map: @HandleMap,
+machine hm_find_linear_slice(
+    rows: @[HandleMapEntry],
     row_position: u64,
     row_count: u64,
     key: HandleKey
 ) -> u64
-    requires row_count <= HM_MAX_ROWS
+    requires row_count <= rows.length
     requires row_position <= row_count
-    ensures result <= HM_MAX_ROWS || result == HM_EMPTY_SLOT
+    ensures result < row_count || result == HM_EMPTY_SLOT
     terminates by row_count - row_position
 {
     transition row_position == row_count {
         true -> HM_EMPTY_SLOT,
         false ->
-            match hkey_eq(map.rows[row_position].key, key) {
+            match hkey_eq(rows[row_position].key, key) {
                 true -> row_position,
-                false -> hm_find_linear_step(map, row_position + 1u64, row_count, key)
+                false -> hm_find_linear_slice(rows, row_position + 1u64, row_count, key)
             }
     }
 }
 
-machine hm_find_open_step(
-    map: @HandleMap,
+machine hm_find_open_slice(
+    rows: @[HandleMapEntry],
+    slots: @[u64],
     probe_step: u64,
     slot_index: u64,
     row_count: u64,
     key: HandleKey
 ) -> u64
-    requires row_count <= HM_MAX_ROWS
-    requires slot_index < HM_SLOT_COUNT
-    requires probe_step <= HM_SLOT_COUNT
-    ensures result <= HM_MAX_ROWS || result == HM_EMPTY_SLOT
-    terminates by HM_SLOT_COUNT - probe_step
+    requires row_count <= rows.length
+    requires slots.length > 0u64
+    requires slot_index < slots.length
+    requires probe_step <= slots.length
+    ensures result < row_count || result == HM_EMPTY_SLOT
+    terminates by slots.length - probe_step
 {
-    transition probe_step == HM_SLOT_COUNT {
+    transition probe_step == slots.length {
         true -> HM_EMPTY_SLOT,
         false -> {
-            let candidate_position: u64 = map.slots[slot_index];
+            let candidate_position: u64 = slots[slot_index];
             match candidate_position == HM_EMPTY_SLOT {
                 true -> HM_EMPTY_SLOT,
                 false ->
-                    match candidate_position < row_count && hkey_eq(map.rows[candidate_position].key, key) {
+                    match candidate_position < row_count && hkey_eq(rows[candidate_position].key, key) {
                         true -> candidate_position,
-                        false -> {
-                            let next_slot: u64 = (slot_index + 1u64) & 127u64;
-                            hm_find_open_step(map, probe_step + 1u64, next_slot, row_count, key)
-                        }
+                        false -> hm_find_open_slice(rows, slots, probe_step + 1u64, hm_next_slot(slot_index, slots.length), row_count, key)
                     }
             }
         }
     }
 }
 
-machine hm_find_row_position(
-    map: @HandleMap,
-    row_count: u64,
+machine hm_find_row_position_slices(
+    rows: @[HandleMapEntry],
+    state: HandleMapSliceState,
+    slots: @[u64],
     key: HandleKey
 ) -> u64
-    requires row_count <= HM_MAX_ROWS
-    ensures result <= HM_MAX_ROWS || result == HM_EMPTY_SLOT
+    requires state.len <= rows.length
+    ensures result < state.len || result == HM_EMPTY_SLOT
 {
-    match map.using_open_slots {
+    match state.using_open_slots {
+        true ->
+            match slots.length > 0u64 {
+                true -> {
+                    let start_slot: u64 = hm_key_hash(key) % slots.length;
+                    hm_find_open_slice(rows, slots, 0u64, start_slot, state.len, key)
+                },
+                false -> HM_EMPTY_SLOT
+            },
+        false -> hm_find_linear_slice(rows, 0u64, state.len, key)
+    }
+}
+
+// Caller-owned unbounded lookup supporting arbitrary/prime and 100%-load open tables.
+public machine hm_get_slices(
+    rows: @[HandleMapEntry],
+    state: HandleMapSliceState,
+    slots: @[u64],
+    key: HandleKey
+) -> HandleMapLookup {
+    match state.len <= rows.length {
+        false -> HandleMapLookup { found: false, value: 0u64 },
         true -> {
-            let start_slot: u64 = hm_key_hash(key) & 127u64;
-            hm_find_open_step(map, 0u64, start_slot, row_count, key)
-        },
-        false -> hm_find_linear_step(map, 0u64, row_count, key)
+            let row_position: u64 = hm_find_row_position_slices(rows, state, slots, key);
+            match row_position < state.len {
+                true -> HandleMapLookup { found: true, value: rows[row_position].value },
+                false -> HandleMapLookup { found: false, value: 0u64 }
+            }
+        }
+    }
+}
+
+// Caller-owned unbounded insert/replace with automatic inline-16-to-open-addressed promotion.
+// Clears dirty `slots` on promotion and fails closed (`ok = false`, state unchanged) if `rows`
+// or `slots` capacity is insufficient.
+public machine hm_insert_slices(
+    rows: @mutable [HandleMapEntry],
+    state: HandleMapSliceState,
+    slots: @mutable [u64],
+    key: HandleKey,
+    value: u64
+) -> HandleMapSliceInsertResult
+    ensures result.state.len <= rows.length || !result.ok
+{
+    match state.len <= rows.length {
+        false -> HandleMapSliceInsertResult { ok: false, replaced: false, previous: 0u64, state: state },
+        true ->
+            match state.using_open_slots && slots.length == 0u64 {
+                true -> HandleMapSliceInsertResult { ok: false, replaced: false, previous: 0u64, state: state },
+                false -> {
+                    let row_count: u64 = state.len;
+                    let existing_position: u64 = hm_find_row_position_slices(@rows[..], state, @slots[..], key);
+                    match existing_position < row_count {
+                        true -> {
+                            let previous_value: u64 = rows[existing_position].value;
+                            rows[existing_position].value = value;
+                            HandleMapSliceInsertResult {
+                                ok: true,
+                                replaced: true,
+                                previous: previous_value,
+                                state: state
+                            }
+                        },
+                        false ->
+                            match row_count < rows.length {
+                                false -> HandleMapSliceInsertResult { ok: false, replaced: false, previous: 0u64, state: state },
+                                true -> {
+                                    let next_count: u64 = row_count + 1u64;
+                                    match state.using_open_slots {
+                                        true -> {
+                                            let start_slot: u64 = hm_key_hash(key) % slots.length;
+                                            match hm_place_slot_slice(slots, 0u64, start_slot, row_count) {
+                                                true -> {
+                                                    rows[row_count] = HandleMapEntry { key: key, value: value };
+                                                    HandleMapSliceInsertResult {
+                                                        ok: true,
+                                                        replaced: false,
+                                                        previous: 0u64,
+                                                        state: HandleMapSliceState { len: next_count, using_open_slots: true }
+                                                    }
+                                                },
+                                                false -> HandleMapSliceInsertResult { ok: false, replaced: false, previous: 0u64, state: state }
+                                            }
+                                        },
+                                        false ->
+                                            match next_count > HM_INLINE_LIMIT {
+                                                true ->
+                                                    match slots.length < next_count {
+                                                        true -> HandleMapSliceInsertResult { ok: false, replaced: false, previous: 0u64, state: state },
+                                                        false -> {
+                                                            rows[row_count] = HandleMapEntry { key: key, value: value };
+                                                            match hm_rebuild_slots_slice(@rows[..], slots, next_count) {
+                                                                true ->
+                                                                    HandleMapSliceInsertResult {
+                                                                        ok: true,
+                                                                        replaced: false,
+                                                                        previous: 0u64,
+                                                                        state: HandleMapSliceState { len: next_count, using_open_slots: true }
+                                                                    },
+                                                                false -> HandleMapSliceInsertResult { ok: false, replaced: false, previous: 0u64, state: state }
+                                                            }
+                                                        }
+                                                    },
+                                                false -> {
+                                                    rows[row_count] = HandleMapEntry { key: key, value: value };
+                                                    HandleMapSliceInsertResult {
+                                                        ok: true,
+                                                        replaced: false,
+                                                        previous: 0u64,
+                                                        state: HandleMapSliceState { len: next_count, using_open_slots: false }
+                                                    }
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+machine hm_finalize_batch_slices_step(
+    rows: @mutable [HandleMapEntry],
+    slots: @mutable [u64],
+    state: HandleMapSliceState,
+    read_index: u64,
+    batch_count: u64
+) -> HandleMapSliceFinalizeResult
+    requires batch_count <= rows.length && read_index <= batch_count && state.len <= read_index
+    ensures result.state.len <= batch_count
+    terminates by batch_count - read_index
+{
+    transition read_index == batch_count {
+        true -> HandleMapSliceFinalizeResult { ok: true, state: state },
+        false -> {
+            let entry: HandleMapEntry = rows[read_index];
+            let step: HandleMapSliceInsertResult = hm_insert_slices(rows, state, slots, entry.key, entry.value);
+            match step.ok && step.state.len <= read_index + 1u64 {
+                true -> hm_finalize_batch_slices_step(rows, slots, step.state, read_index + 1u64, batch_count),
+                false -> HandleMapSliceFinalizeResult { ok: false, state: state }
+            }
+        }
+    }
+}
+
+// Compacts an unsorted batch already loaded in `rows[0..batch_count]` in O(N) using
+// last-value-wins semantics (matching `HandleMap::from_iter`). Fails closed if
+// `batch_count > rows.length` or if `slots` cannot hold the deduplicated keys once promoted.
+public machine hm_finalize_in_place_slices(
+    rows: @mutable [HandleMapEntry],
+    batch_count: u64,
+    slots: @mutable [u64]
+) -> HandleMapSliceFinalizeResult {
+    let empty_state: HandleMapSliceState = HandleMapSliceState { len: 0u64, using_open_slots: false };
+    match batch_count <= rows.length {
+        true -> hm_finalize_batch_slices_step(rows, slots, empty_state, 0u64, batch_count),
+        false -> HandleMapSliceFinalizeResult { ok: false, state: empty_state }
     }
 }
 
@@ -221,11 +409,8 @@ public machine hm_get(
         true -> map.len,
         false -> HM_MAX_ROWS
     };
-    let row_position: u64 = hm_find_row_position(map, row_count, key);
-    match row_position < row_count {
-        true -> HandleMapLookup { found: true, value: map.rows[row_position].value },
-        false -> HandleMapLookup { found: false, value: 0u64 }
-    }
+    let state: HandleMapSliceState = HandleMapSliceState { len: row_count, using_open_slots: map.using_open_slots };
+    hm_get_slices(@map.rows[..], state, @map.slots[..], key)
 }
 
 // Inserts or replaces `(key, value)` in append-only storage with automatic
@@ -235,89 +420,16 @@ public machine hm_insert(
     key: HandleKey,
     value: u64
 ) -> HandleMapInsertResult {
-    let row_count: u64 = map.len;
-    match row_count <= HM_MAX_ROWS {
-        false -> HandleMapInsertResult { ok: false, replaced: false, previous: 0u64 },
+    let state: HandleMapSliceState = HandleMapSliceState { len: map.len, using_open_slots: map.using_open_slots };
+    let res: HandleMapSliceInsertResult = hm_insert_slices(@mutable map.rows[..], state, @mutable map.slots[..], key, value);
+    match res.ok {
         true -> {
-            let existing_position: u64 = hm_find_row_position(map, row_count, key);
-            match existing_position < row_count {
-                true -> {
-                    let previous_value: u64 = map.rows[existing_position].value;
-                    map.rows[existing_position].value = value;
-                    HandleMapInsertResult { ok: true, replaced: true, previous: previous_value }
-                },
-                false ->
-                    match row_count < HM_MAX_ROWS {
-                        false -> HandleMapInsertResult { ok: false, replaced: false, previous: 0u64 },
-                        true -> {
-                            map.rows[row_count] = HandleMapEntry { key: key, value: value };
-                            let next_count: u64 = row_count + 1u64;
-                            map.len = next_count;
-                            match map.using_open_slots {
-                                true -> {
-                                    let start_slot: u64 = hm_key_hash(key) & 127u64;
-                                    hm_place_slot_step(map, 0u64, start_slot, row_count);
-                                },
-                                false ->
-                                    match next_count > HM_INLINE_LIMIT {
-                                        true -> hm_rebuild_slots(map, next_count),
-                                        false -> {}
-                                    }
-                            };
-                            HandleMapInsertResult { ok: true, replaced: false, previous: 0u64 }
-                        }
-                    }
-            }
-        }
-    }
-}
-
-// Compacts an unsorted batch already loaded in `map.rows[0..map.len]` in O(N)
-// using last-value-wins semantics (matching `HandleMap::from_iter`).
-machine hm_finalize_batch_step(
-    map: @mutable HandleMap,
-    read_index: u64,
-    batch_count: u64
-)
-    requires batch_count <= HM_MAX_ROWS
-    requires read_index <= batch_count
-    terminates by batch_count - read_index
-{
-    transition read_index == batch_count {
-        true -> {},
-        false -> {
-            let entry: HandleMapEntry = map.rows[read_index];
-            let current_len: u64 = map.len;
-            match current_len <= read_index && current_len < HM_MAX_ROWS {
-                true -> {
-                    let existing_position: u64 = hm_find_row_position(map, current_len, entry.key);
-                    match existing_position < current_len {
-                        true -> {
-                            map.rows[existing_position].value = entry.value;
-                        },
-                        false -> {
-                            map.rows[current_len] = entry;
-                            let next_len: u64 = current_len + 1u64;
-                            map.len = next_len;
-                            match map.using_open_slots {
-                                true -> {
-                                    let start_slot: u64 = hm_key_hash(entry.key) & 127u64;
-                                    hm_place_slot_step(map, 0u64, start_slot, current_len);
-                                },
-                                false ->
-                                    match next_len > HM_INLINE_LIMIT {
-                                        true -> hm_rebuild_slots(map, next_len),
-                                        false -> {}
-                                    }
-                            };
-                        }
-                    };
-                },
-                false -> {}
-            };
-            hm_finalize_batch_step(map, read_index + 1u64, batch_count)
-        }
-    }
+            map.len = res.state.len;
+            map.using_open_slots = res.state.using_open_slots;
+        },
+        false -> {}
+    };
+    HandleMapInsertResult { ok: res.ok, replaced: res.replaced, previous: res.previous }
 }
 
 public machine hm_finalize_in_place(
@@ -327,7 +439,7 @@ public machine hm_finalize_in_place(
         true -> map.len,
         false -> HM_MAX_ROWS
     };
-    map.len = 0u64;
-    map.using_open_slots = false;
-    hm_finalize_batch_step(map, 0u64, batch_count);
+    let res: HandleMapSliceFinalizeResult = hm_finalize_in_place_slices(@mutable map.rows[..], batch_count, @mutable map.slots[..]);
+    map.len = res.state.len;
+    map.using_open_slots = res.state.using_open_slots;
 }

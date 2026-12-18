@@ -80,52 +80,121 @@ machine parse_decimal_bits(
     }
 }
 
-machine si_insert_sorted_unique(
-    si: @mutable SpelledIntegers,
-    c: FixedIntCarrier
-) {
-    let len: u64 = match si.carrier_len <= SI_MAX_CARRIERS {
-        true -> si.carrier_len,
-        _ -> SI_MAX_CARRIERS
-    };
-    transition len == 0u64 {
-        true -> {
-            si.carriers[0u64] = c;
-            si.carrier_len = 1u64;
-        },
-        _ -> {
-            let last: FixedIntCarrier = si.carriers[len - 1u64];
-            transition carrier_lt(last, c) {
+public data SpelledIntInsertResult [copy] {
+    ok: bool;
+    inserted: bool;
+    new_len: u64;
+}
+
+public data SpelledIntRecordResult [copy] {
+    ok: bool;
+    inserted: bool;
+    new_len: u64;
+    family_heads: bool;
+}
+
+machine si_lower_bound_slice(
+    carriers: @[FixedIntCarrier],
+    end_bound: u64,
+    low_index: u64,
+    remaining_span: u64,
+    target: FixedIntCarrier
+) -> u64
+    requires end_bound <= carriers.length && low_index <= end_bound && remaining_span <= end_bound - low_index
+    ensures result <= end_bound
+    terminates by remaining_span
+{
+    transition remaining_span == 0u64 {
+        true -> low_index,
+        false -> {
+            let remaining_after_mid: u64 = remaining_span - 1u64;
+            let half_span: u64 = remaining_span / 2u64;
+            transition half_span <= remaining_after_mid && half_span <= end_bound - low_index {
                 true -> {
-                    transition len < SI_MAX_CARRIERS {
-                        true -> {
-                            si.carriers[len] = c;
-                            si.carrier_len = len + 1u64;
-                        },
-                        _ -> {}
+                    let mid: u64 = low_index + half_span;
+                    transition mid < end_bound {
+                        true ->
+                            match carrier_lt(carriers[mid], target) {
+                                true -> si_lower_bound_slice(carriers, end_bound, mid + 1u64, remaining_after_mid - half_span, target),
+                                false -> si_lower_bound_slice(carriers, end_bound, low_index, half_span, target)
+                            },
+                        false -> low_index
                     }
                 },
-                _ -> {
+                false -> low_index
+            }
+        }
+    }
+}
+
+machine si_shift_right_slice(
+    carriers: @mutable [FixedIntCarrier],
+    pos: u64,
+    cur: u64
+)
+    requires pos <= cur && cur < carriers.length
+    terminates by cur - pos
+{
+    transition cur > pos {
+        true -> {
+            carriers[cur] = carriers[cur - 1u64];
+            si_shift_right_slice(carriers, pos, cur - 1u64)
+        },
+        false -> {}
+    }
+}
+
+// Inserts a non-standard integer carrier into caller-owned sorted `carriers[0..len]`
+// using an O(1) ascending-append fast path and O(log N) binary search. Fails closed
+// (`ok = false`) when a new distinct carrier exceeds `carriers.length`.
+public machine si_insert_sorted_unique_slice(
+    carriers: @mutable [FixedIntCarrier],
+    len: u64,
+    c: FixedIntCarrier
+) -> SpelledIntInsertResult
+    requires len <= carriers.length
+    ensures result.new_len <= carriers.length
+{
+    transition len == 0u64 {
+        true ->
+            match carriers.length > 0u64 {
+                true -> {
+                    carriers[0u64] = c;
+                    SpelledIntInsertResult { ok: true, inserted: true, new_len: 1u64 }
+                },
+                false -> SpelledIntInsertResult { ok: false, inserted: false, new_len: 0u64 }
+            },
+        false -> {
+            let last: FixedIntCarrier = carriers[len - 1u64];
+            transition carrier_lt(last, c) {
+                true ->
+                    match len < carriers.length {
+                        true -> {
+                            carriers[len] = c;
+                            SpelledIntInsertResult { ok: true, inserted: true, new_len: len + 1u64 }
+                        },
+                        false -> SpelledIntInsertResult { ok: false, inserted: false, new_len: len }
+                    },
+                false -> {
                     transition carrier_eq(last, c) {
-                        true -> {},
-                        _ -> {
-                            let pos: u64 = find_pos(si, 0u64, len, c);
+                        true -> SpelledIntInsertResult { ok: true, inserted: false, new_len: len },
+                        false -> {
+                            let pos: u64 = si_lower_bound_slice(@carriers[..], len, 0u64, len, c);
                             let dup: bool = match pos < len {
-                                true -> carrier_eq(si.carriers[pos], c),
-                                _ -> false
+                                true -> carrier_eq(carriers[pos], c),
+                                false -> false
                             };
                             transition dup {
-                                true -> {},
-                                _ -> {
-                                    transition len < SI_MAX_CARRIERS && pos <= len {
+                                true -> SpelledIntInsertResult { ok: true, inserted: false, new_len: len },
+                                false ->
+                                    match len < carriers.length && pos <= len {
                                         true -> {
-                                            shift(si, pos, len);
-                                            si.carriers[pos] = c;
-                                            si.carrier_len = len + 1u64;
+                                            si_shift_right_slice(carriers, pos, len);
+                                            carriers[pos] = c;
+                                            SpelledIntInsertResult { ok: true, inserted: true, new_len: len + 1u64 }
                                         },
-                                        _ -> {}
+                                        false -> SpelledIntInsertResult { ok: false, inserted: false, new_len: len }
                                     }
-                                }
                             }
                         }
                     }
@@ -133,42 +202,80 @@ machine si_insert_sorted_unique(
             }
         }
     }
+}
 
-    machine find_pos(
-        s: @SpelledIntegers,
-        i: u64,
-        lim: u64,
-        target: FixedIntCarrier
-    ) -> u64
-        requires i <= lim && lim <= SI_MAX_CARRIERS
-        ensures result <= SI_MAX_CARRIERS
-        terminates by lim - i
-    {
-        transition i < lim {
-            true -> {
-                transition carrier_lt(s.carriers[i], target) {
-                    true -> find_pos(s, i + 1u64, lim, target),
-                    _ -> i
+// Records one spelled identifier (`buf[0..min(len, buf.length)]`) into caller-owned
+// `carriers[0..carrier_len]` without fixed 32-carrier or 64-byte name caps.
+public machine si_record_name_slice(
+    carriers: @mutable [FixedIntCarrier],
+    carrier_len: u64,
+    family_heads: bool,
+    buf: @[u8],
+    len: u64
+) -> SpelledIntRecordResult
+    requires carrier_len <= carriers.length
+    ensures result.new_len <= carriers.length
+{
+    let lim: u64 = match len <= buf.length {
+        true -> len,
+        false -> buf.length
+    };
+    transition lim == 0u64 {
+        true -> SpelledIntRecordResult {
+                ok: true,
+                inserted: false,
+                new_len: carrier_len,
+                family_heads: family_heads
+            },
+        false -> {
+            let b0: u8 = buf[0u64];
+            // 'u' = 117, 'i' = 105
+            transition b0 == 117u8 || b0 == 105u8 {
+                false -> SpelledIntRecordResult {
+                        ok: true,
+                        inserted: false,
+                        new_len: carrier_len,
+                        family_heads: family_heads
+                    },
+                true -> {
+                    transition lim == 1u64 {
+                        true -> SpelledIntRecordResult {
+                                ok: true,
+                                inserted: false,
+                                new_len: carrier_len,
+                                family_heads: true
+                            },
+                        false -> {
+                            let bits: u64 = parse_decimal_bits(buf, 1u64, lim, 0u64);
+                            transition bits > 0u64 && !carrier_has_fixed_roster_slot(bits) {
+                                true -> {
+                                    let sign: u8 = match b0 == 117u8 {
+                                        true -> SIGN_UNSIGNED,
+                                        false -> SIGN_SIGNED
+                                    };
+                                    let ins: SpelledIntInsertResult = si_insert_sorted_unique_slice(
+                                        carriers,
+                                        carrier_len,
+                                        FixedIntCarrier { sign: sign, bits: bits }
+                                    );
+                                    SpelledIntRecordResult {
+                                        ok: ins.ok,
+                                        inserted: ins.inserted,
+                                        new_len: ins.new_len,
+                                        family_heads: family_heads
+                                    }
+                                },
+                                false -> SpelledIntRecordResult {
+                                        ok: true,
+                                        inserted: false,
+                                        new_len: carrier_len,
+                                        family_heads: family_heads
+                                    }
+                            }
+                        }
+                    }
                 }
-            },
-            _ -> i
-        }
-    }
-
-    machine shift(
-        s: @mutable SpelledIntegers,
-        p: u64,
-        cur: u64
-    )
-        requires p <= cur && cur < SI_MAX_CARRIERS
-        terminates by cur - p
-    {
-        transition cur > p {
-            true -> {
-                s.carriers[cur] = s.carriers[cur - 1u64];
-                shift(s, p, cur - 1u64)
-            },
-            _ -> {}
+            }
         }
     }
 }
@@ -184,40 +291,13 @@ public machine si_record_name(
 ) {
     let capped: u64 = match len <= SI_MAX_NAME_BYTES {
         true -> len,
-        _ -> SI_MAX_NAME_BYTES
+        false -> SI_MAX_NAME_BYTES
     };
-    let lim: u64 = match capped <= buf.length {
-        true -> capped,
-        _ -> buf.length
+    let cur_len: u64 = match si.carrier_len <= SI_MAX_CARRIERS {
+        true -> si.carrier_len,
+        false -> SI_MAX_CARRIERS
     };
-    transition lim == 0u64 {
-        true -> {},
-        _ -> {
-            let b0: u8 = buf[0u64];
-            // 'u' = 117, 'i' = 105
-            transition b0 == 117u8 || b0 == 105u8 {
-                false -> {},
-                true -> {
-                    transition lim == 1u64 {
-                        true -> {
-                            si.family_heads = true;
-                        },
-                        _ -> {
-                            let bits: u64 = parse_decimal_bits(buf, 1u64, lim, 0u64);
-                            transition bits > 0u64 && !carrier_has_fixed_roster_slot(bits) {
-                                true -> {
-                                    let sign: u8 = match b0 == 117u8 {
-                                        true -> SIGN_UNSIGNED,
-                                        _ -> SIGN_SIGNED
-                                    };
-                                    si_insert_sorted_unique(si, FixedIntCarrier { sign: sign, bits: bits })
-                                },
-                                _ -> {}
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
+    let res: SpelledIntRecordResult = si_record_name_slice(@mutable si.carriers[..], cur_len, si.family_heads, buf, capped);
+    si.carrier_len = res.new_len;
+    si.family_heads = res.family_heads;
 }
