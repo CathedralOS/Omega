@@ -24,6 +24,67 @@ use refusals.omg;
 
 public const AFFINE_SUBPACKAGE_COUNT: u64 = 10u64;
 
+// Scalar configuration structs for the unbounded slice-based Pillar 1 stages.
+
+public data AffineFencesAndPermissionsScalarConfig [copy] {
+    fence_has_checked_and_envelope: bool;
+    fence_has_invocations: bool;
+    fence_has_published_entries: bool;
+    fence_has_service_reach: bool;
+    fence_has_fixed_service: bool;
+    fence_has_published_ceiling: bool;
+    fence_envelope_suspends: bool;
+    fence_published_may_suspend: bool;
+    allow_nonzero_fence: bool;
+    boundary_contract: |fence_permissions|::BoundaryContractRow;
+}
+
+public data AffineMovesAndAccessScalarConfig [copy] {
+    dom_block_count: u64;
+    def_info: |transferred_moves|::PlaceDefInfo;
+    terminator_borrows_root: bool;
+    borrowed_block_end: u32;
+    borrowed_has_last_use: bool;
+    borrowed_last_use_pos: u32;
+    borrowed_query_pos: u32;
+    require_borrowed_address_live: bool;
+    transfer_consume: bool;
+    transfer_affine: bool;
+    transfer_access_owned: bool;
+    transfer_root_owned: bool;
+    transfer_lends_window: bool;
+    transfer_path_empty: bool;
+    transfer_region_contains_partition: bool;
+    transfer_nominal_ancestors_partitioned: bool;
+    successor_arity_matches: bool;
+    successor_arg_access: u64;
+    successor_param_access: u64;
+    successor_source_access: u64;
+    successor_projection_accessible: bool;
+}
+
+public data AffinePartialAndShapeScalarConfig [copy] {
+    partial_query_region: |partial_core|::PathSlice;
+    partial_allow_empty: bool;
+    shape_root_id: u64;
+    shape_shared_byte_slots: bool;
+}
+
+public data AffineClaimCatalogScalarConfig [copy] {
+    claim_path_limit: u64;
+}
+
+public data AffineCleanupAndScheduleScalarConfig [copy] {
+    cleanup_machines: |nominal_cleanup|::CleanupMachineTable;
+    cleanup_declaration: |nominal_cleanup|::CleanupDeclarationSpec;
+    cleanup_target_machine_id: u64;
+    schedule_place_count: u64;
+    schedule_affine_roots_mask: u64;
+    schedule_copyable_roots_mask: u64;
+    schedule_scheduled_roots_mask: u64;
+    transfer_spec: |affine_schedule|::TransferSpec;
+}
+
 public data AffineVerificationInput [copy] {
     // 1. Fence requirements (`plain_affine` + `plain_affine_fences_permissions`).
     fence_has_checked_and_envelope: bool;
@@ -136,7 +197,6 @@ machine verify_partial_paths_syntax(
     allow_empty: bool,
     path_index: u64
 ) -> bool
-    requires segments.length <= |partial_core|::MAX_SEGMENT_BUFFER
     requires path_index <= paths.length
     terminates by paths.length - path_index
 {
@@ -152,84 +212,82 @@ machine verify_partial_paths_syntax(
     }
 }
 
-public machine verify_affine_ownership_and_cleanup(
-    input: @AffineVerificationInput
+// ---------- Unbounded Slice-Based Pillar 1 Verification Stages ----------
+
+// Stages 1–2: Fence admission and unbounded type-permission validation over
+// caller-owned slices (`validate_type_permissions_unbounded` + node/field check).
+public machine verify_affine_fences_and_permissions_slices(
+    config: @AffineFencesAndPermissionsScalarConfig,
+    perm_types: @[|affine_permissions|::TypePermDesc],
+    perm_children: @[u64],
+    perm_nodes: @[|fence_permissions|::TypePermNodeRow],
+    perm_fields: @[|fence_permissions|::TypePermFieldRow]
 ) -> |refusals|::PillarVerifyOutcome {
-    // Stage 1: Fence admission via `plain_affine` and `plain_affine_fences_permissions`.
     let primary_fence: u32 = |affine_fences|::requirement_fence(
-        input.fence_has_checked_and_envelope,
-        input.fence_has_invocations,
-        input.fence_has_published_entries,
-        input.fence_has_service_reach,
-        input.fence_has_fixed_service,
-        input.fence_has_published_ceiling,
-        input.fence_envelope_suspends,
-        input.fence_published_may_suspend
+        config.fence_has_checked_and_envelope,
+        config.fence_has_invocations,
+        config.fence_has_published_entries,
+        config.fence_has_service_reach,
+        config.fence_has_fixed_service,
+        config.fence_has_published_ceiling,
+        config.fence_envelope_suspends,
+        config.fence_published_may_suspend
     );
-    let boundary_fence: u64 = |fence_permissions|::judge_boundary_requirement(input.boundary_contract);
-    let fence_refused: bool = !input.allow_nonzero_fence && (primary_fence != |affine_fences|::FENCE_NONE || boundary_fence != |fence_permissions|::FENCE_NONE);
+    let boundary_fence: u64 = |fence_permissions|::judge_boundary_requirement(config.boundary_contract);
+    let fence_refused: bool = !config.allow_nonzero_fence && (primary_fence != |affine_fences|::FENCE_NONE || boundary_fence != |fence_permissions|::FENCE_NONE);
     transition fence_refused {
         true -> |refusals|::PillarVerifyOutcome::Refused {
                 reason: |refusals|::SemanticVerifyRefusal::AffineFenceViolation { fence_code: boundary_fence }
             },
-        false -> verify_permissions_and_moves(input)
-    }
-}
-
-machine verify_permissions_and_moves(
-    input: @AffineVerificationInput
-) -> |refusals|::PillarVerifyOutcome {
-    transition input.perm_type_count > 4u64 || input.perm_child_count > 8u64 || input.perm_node_count > 4u64 || input.perm_field_count > 8u64 {
-        true ->
-            |refusals|::PillarVerifyOutcome::Refused {
-                reason: |refusals|::SemanticVerifyRefusal::AffineTypePermissionInvalid { status: |affine_permissions|::PERM_ERR_OUT_OF_CATALOG }
-            },
         false -> {
-            let perm_status: u32 = |affine_permissions|::validate_type_permissions(
-                @input.perm_types[0u64..input.perm_type_count],
-                input.perm_type_count,
-                @input.perm_children[0u64..input.perm_child_count]
-            );
-            let node_perms_ok: bool = |fence_permissions|::validate_type_permissions(
-                @input.perm_nodes[0u64..input.perm_node_count],
-                @input.perm_fields[0u64..input.perm_field_count]
-            );
+            let perm_status: u32 = |affine_permissions|::validate_type_permissions_unbounded(perm_types, perm_types.length, perm_children);
+            let node_perms_ok: bool = |fence_permissions|::validate_type_permissions(perm_nodes, perm_fields);
             transition perm_status != |affine_permissions|::PERM_OK || !node_perms_ok {
                 true ->
                     |refusals|::PillarVerifyOutcome::Refused {
                         reason: |refusals|::SemanticVerifyRefusal::AffineTypePermissionInvalid { status: perm_status }
                     },
-                false -> verify_moves_and_regions(input)
+                false -> |refusals|::PillarVerifyOutcome::Admitted { verified_subpackages: 2u64 }
             }
         }
     }
 }
 
-machine verify_moves_and_regions(
-    input: @AffineVerificationInput
+// Stages 3–5: Transferred-input double-move freedom, borrowed-address liveness,
+// region argument transfer, and successor access narrowing over caller-owned slices.
+public machine verify_affine_moves_and_access_slices(
+    config: @AffineMovesAndAccessScalarConfig,
+    dom_matrix: @[bool],
+    op_events: @[|transferred_moves|::OpEventRow],
+    moves: @[|transferred_moves|::MoveRow],
+    move_paths: @[u64]
 ) -> |refusals|::PillarVerifyOutcome {
-    transition input.dom_block_count > 4u64 || input.op_event_count > 8u64 || input.move_count > 4u64 || input.move_path_count > 16u64 {
+    let dom_fits: bool = match config.dom_block_count <= 4294967295u64 {
+        false -> false,
+        true -> config.dom_block_count * config.dom_block_count <= dom_matrix.length
+    };
+    transition !dom_fits {
         true ->
             |refusals|::PillarVerifyOutcome::Refused {
                 reason: |refusals|::SemanticVerifyRefusal::AffineDoubleMoveDetected { operation_id: 0u64, root_place: 0u64 }
             },
         false -> {
             let second_move: |transferred_moves|::SecondMoveResult = |transferred_moves|::find_second_transferred_move(
-                @input.dom_matrix[..],
-                input.dom_block_count,
-                input.def_info,
-                @input.op_events[0u64..input.op_event_count],
-                input.terminator_borrows_root,
-                @input.moves[0u64..input.move_count],
-                @input.move_paths[0u64..input.move_path_count]
+                dom_matrix,
+                config.dom_block_count,
+                config.def_info,
+                op_events,
+                config.terminator_borrows_root,
+                moves,
+                move_paths
             );
             let borrow_live_state: u32 = |affine_liveness|::borrowed_address_is_live(
-                input.borrowed_block_end,
-                input.borrowed_has_last_use,
-                input.borrowed_last_use_pos,
-                input.borrowed_query_pos
+                config.borrowed_block_end,
+                config.borrowed_has_last_use,
+                config.borrowed_last_use_pos,
+                config.borrowed_query_pos
             );
-            let borrow_live_failed: bool = input.require_borrowed_address_live && borrow_live_state != 2u32;
+            let borrow_live_failed: bool = config.require_borrowed_address_live && borrow_live_state != 2u32;
             transition second_move.found || borrow_live_failed {
                 true ->
                     |refusals|::PillarVerifyOutcome::Refused {
@@ -240,14 +298,14 @@ machine verify_moves_and_regions(
                     },
                 false -> {
                     let arg_transfer: |region_access|::TransferCheckOutcome = |region_access|::check_argument_transfer(
-                        input.transfer_consume,
-                        input.transfer_affine,
-                        input.transfer_access_owned,
-                        input.transfer_root_owned,
-                        input.transfer_lends_window,
-                        input.transfer_path_empty,
-                        input.transfer_region_contains_partition,
-                        input.transfer_nominal_ancestors_partitioned
+                        config.transfer_consume,
+                        config.transfer_affine,
+                        config.transfer_access_owned,
+                        config.transfer_root_owned,
+                        config.transfer_lends_window,
+                        config.transfer_path_empty,
+                        config.transfer_region_contains_partition,
+                        config.transfer_nominal_ancestors_partitioned
                     );
                     transition !arg_transfer.ok {
                         true ->
@@ -256,18 +314,18 @@ machine verify_moves_and_regions(
                             },
                         false -> {
                             let successor_status: u64 = |affine_walk|::validate_successor_access(
-                                input.successor_arity_matches,
-                                input.successor_arg_access,
-                                input.successor_param_access,
-                                input.successor_source_access,
-                                input.successor_projection_accessible
+                                config.successor_arity_matches,
+                                config.successor_arg_access,
+                                config.successor_param_access,
+                                config.successor_source_access,
+                                config.successor_projection_accessible
                             );
                             transition successor_status != |affine_walk|::SUCC_OK {
                                 true ->
                                     |refusals|::PillarVerifyOutcome::Refused {
                                         reason: |refusals|::SemanticVerifyRefusal::AffineSuccessorAccessDenied { status: successor_status }
                                     },
-                                false -> verify_partial_and_owned_shapes(input)
+                                false -> |refusals|::PillarVerifyOutcome::Admitted { verified_subpackages: 3u64 }
                             }
                         }
                     }
@@ -277,7 +335,260 @@ machine verify_moves_and_regions(
     }
 }
 
-machine verify_partial_and_owned_shapes(
+// Stages 6–7: Partial-affine path syntax/prefix-free/vacancy preflight and
+// unbounded owned shape transfer & domain-gap verification over caller-owned slices.
+public machine verify_affine_partial_and_shapes_slices(
+    config: @AffinePartialAndShapeScalarConfig,
+    partial_segments: @[|partial_core|::PathSeg],
+    partial_missing_paths: @[|partial_core|::PathSlice],
+    shape_types: @[|shape_transfers|::ShapeType],
+    shape_fields: @[|shape_transfers|::ShapeField],
+    shape_state_scratch: @mutable [u8],
+    shape_stack_idx_scratch: @mutable [u64],
+    shape_stack_cur_scratch: @mutable [u64],
+    domains: @[|shape_transfers|::DomainInfo],
+    domain_edges: @[|shape_transfers|::DomainReqEdge],
+    claimed_domains: @[u64],
+    supplied_domains: @[u64],
+    supplied_closure_scratch: @mutable [u64],
+    claim_closure_scratch: @mutable [u64],
+    out_routed_domains: @mutable [u64]
+) -> |refusals|::PillarVerifyOutcome {
+    let syntax_ok: bool = verify_partial_paths_syntax(partial_segments, partial_missing_paths, config.partial_allow_empty, 0u64) && |partial_core|::is_partial_affine_path_syntax(
+        partial_segments,
+        config.partial_query_region,
+        true
+    );
+    let sorted_prefix_free: bool = |partial_vacancy|::is_strictly_sorted_prefix_free(partial_segments, partial_missing_paths);
+    let vacancy_result: u32 = |partial_vacancy|::check_region_vacancy_preflight(partial_segments, partial_missing_paths, config.partial_query_region);
+    transition !syntax_ok || !sorted_prefix_free || vacancy_result == |partial_vacancy|::VACANCY_REFUSED_OVERLAP {
+        true -> |refusals|::PillarVerifyOutcome::Refused {
+                reason: |refusals|::SemanticVerifyRefusal::PartialAffineAccessInvalid { code: vacancy_result }
+            },
+        false -> {
+            let shape_ok: bool = |shape_transfers|::check_owned_shape_with_scratch(
+                shape_types,
+                shape_fields,
+                config.shape_root_id,
+                config.shape_shared_byte_slots,
+                shape_state_scratch,
+                shape_stack_idx_scratch,
+                shape_stack_cur_scratch
+            );
+            let gap_outcome: |shape_transfers|::TransferGapOut = |shape_transfers|::classify_transfer_membership_gap_with_scratch(
+                domains,
+                domain_edges,
+                claimed_domains,
+                supplied_domains,
+                supplied_closure_scratch,
+                claim_closure_scratch,
+                out_routed_domains
+            );
+            transition !shape_ok || gap_outcome.status != |shape_transfers|::GAP_OK {
+                true ->
+                    |refusals|::PillarVerifyOutcome::Refused {
+                        reason: |refusals|::SemanticVerifyRefusal::OwnedShapeTransferRejected { gap_status: gap_outcome.status }
+                    },
+                false -> |refusals|::PillarVerifyOutcome::Admitted { verified_subpackages: 2u64 }
+            }
+        }
+    }
+}
+
+// Stage 8: Unbounded CSR owned-structure claim catalogue canonicalization,
+// prefix-overlap detection, and return-binding catalog matching.
+public machine verify_affine_claim_catalog_slices(
+    config: @AffineClaimCatalogScalarConfig,
+    claim_path_pool: @[u64],
+    claim_path_spans: @mutable [|flat_claims|::ClaimPathSpan],
+    claim_catalog_entries: @[|claim_catalog|::CatalogEntry],
+    return_bindings: @[|claim_catalog|::ReturnBinding],
+    catalog_seen_scratch: @mutable [u8]
+) -> |refusals|::PillarVerifyOutcome {
+    let canonical_result: |flat_claims|::CanonicalCatalogueResult = |flat_claims|::canonicalize_claim_catalogue_csr(
+        claim_path_pool,
+        claim_path_spans,
+        claim_path_spans.length,
+        config.claim_path_limit
+    );
+    let has_overlap: bool = |flat_claims|::sorted_catalogue_has_overlap_csr(claim_path_pool, @claim_path_spans[..], claim_path_spans.length);
+    let return_matches: bool = |claim_catalog|::return_matches_catalog_slice(claim_catalog_entries, return_bindings, catalog_seen_scratch);
+    transition canonical_result.status != |flat_claims|::CAT_OK || has_overlap || !return_matches {
+        true ->
+            |refusals|::PillarVerifyOutcome::Refused {
+                reason: |refusals|::SemanticVerifyRefusal::OwnedClaimCatalogInvalid { status: canonical_result.status }
+            },
+        false -> |refusals|::PillarVerifyOutcome::Admitted { verified_subpackages: 1u64 }
+    }
+}
+
+// Stages 9–10: Nominal cleanup selection/completion and unbounded affine edge
+// cleanup schedule & transfer source membership verification.
+public machine verify_affine_cleanup_and_schedule_slices(
+    config: @AffineCleanupAndScheduleScalarConfig,
+    schedule_actions: @[|affine_schedule|::CleanupActionRow],
+    schedule_expected: @[|affine_schedule|::CleanupActionRow]
+) -> |refusals|::PillarVerifyOutcome {
+    transition config.cleanup_machines.len > 4u64 {
+        true -> |refusals|::PillarVerifyOutcome::Refused {
+                reason: |refusals|::SemanticVerifyRefusal::NominalCleanupInvalid { status: 1u64 }
+            },
+        false -> {
+            let selection_status: |nominal_cleanup|::CleanupStatus = |nominal_cleanup|::validate_selection(config.cleanup_machines, config.cleanup_declaration);
+            transition selection_status.code != 0u64 {
+                true ->
+                    |refusals|::PillarVerifyOutcome::Refused {
+                        reason: |refusals|::SemanticVerifyRefusal::NominalCleanupInvalid { status: selection_status.code }
+                    },
+                false -> {
+                    let completion_status: |nominal_cleanup|::CleanupStatus = |nominal_cleanup|::validate_normal_returns(
+                        config.cleanup_machines,
+                        config.cleanup_target_machine_id
+                    );
+                    transition completion_status.code != 0u64 {
+                        true ->
+                            |refusals|::PillarVerifyOutcome::Refused {
+                                reason: |refusals|::SemanticVerifyRefusal::NominalCleanupInvalid { status: completion_status.code }
+                            },
+                        false -> {
+                            let schedule_status: u64 = |affine_schedule|::verify_edge_schedule(
+                                schedule_actions,
+                                schedule_actions.length,
+                                schedule_expected,
+                                schedule_expected.length,
+                                config.schedule_place_count,
+                                config.schedule_affine_roots_mask,
+                                config.schedule_copyable_roots_mask,
+                                config.schedule_scheduled_roots_mask
+                            );
+                            let transfer_status: u64 = |affine_schedule|::validate_transfer_source_memberships(config.transfer_spec);
+                            transition schedule_status != |affine_schedule|::SCHED_OK || transfer_status != |affine_schedule|::XFER_OK {
+                                true ->
+                                    |refusals|::PillarVerifyOutcome::Refused {
+                                        reason: |refusals|::SemanticVerifyRefusal::AffineCleanupScheduleInvalid { status: schedule_status }
+                                    },
+                                false -> |refusals|::PillarVerifyOutcome::Admitted { verified_subpackages: 2u64 }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ---------- Legacy Fixed-Capacity Delegation Helpers ----------
+
+machine pack_legacy_claim_paths_csr(
+    src: @[|claim_catalog|::ClaimPath4],
+    count: u64,
+    idx: u64,
+    pool: @mutable [u64],
+    spans: @mutable [|flat_claims|::ClaimPathSpan]
+)
+    requires count <= 4u64
+    requires count <= src.length
+    requires count <= spans.length
+    requires pool.length == 16u64
+    requires idx <= count
+    terminates by count - idx
+{
+    transition idx == count {
+        true -> {},
+        false -> {
+            let c: |claim_catalog|::ClaimPath4 = src[idx];
+            let p2: u64 = idx + idx;
+            let base: u64 = p2 + p2;
+            pool[base] = c.segs[0u64];
+            pool[base + 1u64] = c.segs[1u64];
+            pool[base + 2u64] = c.segs[2u64];
+            pool[base + 3u64] = c.segs[3u64];
+            let start_pos: u64 = match c.len <= 4u64 {
+                true -> base,
+                false -> 17u64
+            };
+            spans[idx] = |flat_claims|::ClaimPathSpan { start: start_pos, len: c.len, has_case: c.has_case };
+            pack_legacy_claim_paths_csr(src, count, idx + 1u64, pool, spans)
+        }
+    }
+}
+
+machine legacy_affine_stage1_2(
+    input: @AffineVerificationInput
+) -> |refusals|::PillarVerifyOutcome {
+    transition input.perm_type_count > 4u64 || input.perm_child_count > 8u64 || input.perm_node_count > 4u64 || input.perm_field_count > 8u64 {
+        true ->
+            |refusals|::PillarVerifyOutcome::Refused {
+                reason: |refusals|::SemanticVerifyRefusal::AffineTypePermissionInvalid { status: |affine_permissions|::PERM_ERR_OUT_OF_CATALOG }
+            },
+        false -> {
+            let cfg: AffineFencesAndPermissionsScalarConfig = AffineFencesAndPermissionsScalarConfig {
+                fence_has_checked_and_envelope: input.fence_has_checked_and_envelope,
+                fence_has_invocations: input.fence_has_invocations,
+                fence_has_published_entries: input.fence_has_published_entries,
+                fence_has_service_reach: input.fence_has_service_reach,
+                fence_has_fixed_service: input.fence_has_fixed_service,
+                fence_has_published_ceiling: input.fence_has_published_ceiling,
+                fence_envelope_suspends: input.fence_envelope_suspends,
+                fence_published_may_suspend: input.fence_published_may_suspend,
+                allow_nonzero_fence: input.allow_nonzero_fence,
+                boundary_contract: input.boundary_contract
+            };
+            verify_affine_fences_and_permissions_slices(
+                @cfg,
+                @input.perm_types[0u64..input.perm_type_count],
+                @input.perm_children[0u64..input.perm_child_count],
+                @input.perm_nodes[0u64..input.perm_node_count],
+                @input.perm_fields[0u64..input.perm_field_count]
+            )
+        }
+    }
+}
+
+machine legacy_affine_stage3_5(
+    input: @AffineVerificationInput
+) -> |refusals|::PillarVerifyOutcome {
+    transition input.dom_block_count > 4u64 || input.op_event_count > 8u64 || input.move_count > 4u64 || input.move_path_count > 16u64 {
+        true ->
+            |refusals|::PillarVerifyOutcome::Refused {
+                reason: |refusals|::SemanticVerifyRefusal::AffineDoubleMoveDetected { operation_id: 0u64, root_place: 0u64 }
+            },
+        false -> {
+            let cfg: AffineMovesAndAccessScalarConfig = AffineMovesAndAccessScalarConfig {
+                dom_block_count: input.dom_block_count,
+                def_info: input.def_info,
+                terminator_borrows_root: input.terminator_borrows_root,
+                borrowed_block_end: input.borrowed_block_end,
+                borrowed_has_last_use: input.borrowed_has_last_use,
+                borrowed_last_use_pos: input.borrowed_last_use_pos,
+                borrowed_query_pos: input.borrowed_query_pos,
+                require_borrowed_address_live: input.require_borrowed_address_live,
+                transfer_consume: input.transfer_consume,
+                transfer_affine: input.transfer_affine,
+                transfer_access_owned: input.transfer_access_owned,
+                transfer_root_owned: input.transfer_root_owned,
+                transfer_lends_window: input.transfer_lends_window,
+                transfer_path_empty: input.transfer_path_empty,
+                transfer_region_contains_partition: input.transfer_region_contains_partition,
+                transfer_nominal_ancestors_partitioned: input.transfer_nominal_ancestors_partitioned,
+                successor_arity_matches: input.successor_arity_matches,
+                successor_arg_access: input.successor_arg_access,
+                successor_param_access: input.successor_param_access,
+                successor_source_access: input.successor_source_access,
+                successor_projection_accessible: input.successor_projection_accessible
+            };
+            verify_affine_moves_and_access_slices(
+                @cfg,
+                @input.dom_matrix[..],
+                @input.op_events[0u64..input.op_event_count],
+                @input.moves[0u64..input.move_count],
+                @input.move_paths[0u64..input.move_path_count]
+            )
+        }
+    }
+}
+
+machine legacy_affine_stage6_7(
     input: @AffineVerificationInput
 ) -> |refusals|::PillarVerifyOutcome {
     transition input.partial_segment_count > 8u64 || input.partial_missing_count > 4u64 {
@@ -286,62 +597,49 @@ machine verify_partial_and_owned_shapes(
                 reason: |refusals|::SemanticVerifyRefusal::PartialAffineAccessInvalid { code: |partial_core|::PART_ERR_LIMIT }
             },
         false -> {
-            let segment_slice: @[|partial_core|::PathSeg] = @input.partial_segments[0u64..input.partial_segment_count];
-            let missing_slice: @[|partial_core|::PathSlice] = @input.partial_missing_paths[0u64..input.partial_missing_count];
-            let syntax_ok: bool = verify_partial_paths_syntax(segment_slice, missing_slice, input.partial_allow_empty, 0u64) && |partial_core|::is_partial_affine_path_syntax(
-                segment_slice,
-                input.partial_query_region,
-                true
-            );
-            let sorted_prefix_free: bool = |partial_vacancy|::is_strictly_sorted_prefix_free(segment_slice, missing_slice);
-            let vacancy_result: u32 = |partial_vacancy|::check_region_vacancy_preflight(segment_slice, missing_slice, input.partial_query_region);
-            transition !syntax_ok || !sorted_prefix_free || vacancy_result == |partial_vacancy|::VACANCY_REFUSED_OVERLAP {
+            transition input.shape_type_count > 4u64 || input.shape_field_count > 8u64 || input.domain_count > 4u64 || input.domain_edge_count > 4u64
+                    || input.claimed_domain_count > 4u64 || input.supplied_domain_count > 4u64 {
                 true ->
                     |refusals|::PillarVerifyOutcome::Refused {
-                        reason: |refusals|::SemanticVerifyRefusal::PartialAffineAccessInvalid { code: vacancy_result }
+                        reason: |refusals|::SemanticVerifyRefusal::OwnedShapeTransferRejected { gap_status: |shape_transfers|::GAP_ABSENT_DOMAIN }
                     },
-                false -> verify_shapes_claims_and_cleanup(input)
+                false -> {
+                    mutable shape_state: [u8; 4];
+                    mutable shape_stack_idx: [u64; 4];
+                    mutable shape_stack_cur: [u64; 4];
+                    mutable supplied_closure: [u64; 16];
+                    mutable claim_closure: [u64; 16];
+                    mutable routed_domains: [u64; 4];
+                    let cfg: AffinePartialAndShapeScalarConfig = AffinePartialAndShapeScalarConfig {
+                        partial_query_region: input.partial_query_region,
+                        partial_allow_empty: input.partial_allow_empty,
+                        shape_root_id: input.shape_root_id,
+                        shape_shared_byte_slots: input.shape_shared_byte_slots
+                    };
+                    verify_affine_partial_and_shapes_slices(
+                        @cfg,
+                        @input.partial_segments[0u64..input.partial_segment_count],
+                        @input.partial_missing_paths[0u64..input.partial_missing_count],
+                        @input.shape_types[0u64..input.shape_type_count],
+                        @input.shape_fields[0u64..input.shape_field_count],
+                        @mutable shape_state[..],
+                        @mutable shape_stack_idx[..],
+                        @mutable shape_stack_cur[..],
+                        @input.domains[0u64..input.domain_count],
+                        @input.domain_edges[0u64..input.domain_edge_count],
+                        @input.claimed_domains[0u64..input.claimed_domain_count],
+                        @input.supplied_domains[0u64..input.supplied_domain_count],
+                        @mutable supplied_closure[..],
+                        @mutable claim_closure[..],
+                        @mutable routed_domains[..]
+                    )
+                }
             }
         }
     }
 }
 
-machine verify_shapes_claims_and_cleanup(
-    input: @AffineVerificationInput
-) -> |refusals|::PillarVerifyOutcome {
-    transition input.shape_type_count > 4u64 || input.shape_field_count > 8u64 || input.domain_count > 4u64 || input.domain_edge_count > 4u64
-            || input.claimed_domain_count > 4u64 || input.supplied_domain_count > 4u64 {
-        true ->
-            |refusals|::PillarVerifyOutcome::Refused {
-                reason: |refusals|::SemanticVerifyRefusal::OwnedShapeTransferRejected { gap_status: |shape_transfers|::GAP_ABSENT_DOMAIN }
-            },
-        false -> {
-            let shape_ok: bool = |shape_transfers|::check_owned_shape(
-                @input.shape_types[0u64..input.shape_type_count],
-                @input.shape_fields[0u64..input.shape_field_count],
-                input.shape_root_id,
-                input.shape_shared_byte_slots
-            );
-            mutable routed_domains: [u64; 4];
-            let gap_outcome: |shape_transfers|::TransferGapOut = |shape_transfers|::classify_transfer_membership_gap(
-                @input.domains[0u64..input.domain_count],
-                @input.domain_edges[0u64..input.domain_edge_count],
-                @input.claimed_domains[0u64..input.claimed_domain_count],
-                @input.supplied_domains[0u64..input.supplied_domain_count],
-                @mutable routed_domains[..]
-            );
-            transition !shape_ok || gap_outcome.status != |shape_transfers|::GAP_OK {
-                true ->
-                    |refusals|::PillarVerifyOutcome::Refused {
-                        reason: |refusals|::SemanticVerifyRefusal::OwnedShapeTransferRejected { gap_status: gap_outcome.status }
-                    },
-                false -> verify_claims_cleanup_and_schedule(input)
-            }
-        }
-    }
-}
-
-machine verify_claims_cleanup_and_schedule(
+machine legacy_affine_stage8(
     input: @AffineVerificationInput
 ) -> |refusals|::PillarVerifyOutcome {
     transition input.claim_path_count > 4u64 || input.claim_catalog_count > 4u64 || input.return_binding_count > 4u64 || input.cleanup_machines.len > 4u64 {
@@ -350,67 +648,124 @@ machine verify_claims_cleanup_and_schedule(
                 reason: |refusals|::SemanticVerifyRefusal::OwnedClaimCatalogInvalid { status: |flat_claims|::CAT_ERR_LIMIT }
             },
         false -> {
-            mutable claim_buffer: [|claim_catalog|::ClaimPath4; 4] = input.claim_paths;
-            let canonical_result: |flat_claims|::CanonicalCatalogueResult = |flat_claims|::canonicalize_claim_catalogue(
-                @mutable claim_buffer[..],
-                input.claim_path_count,
-                4u64
-            );
-            let has_overlap: bool = |flat_claims|::sorted_catalogue_has_overlap(@claim_buffer[..], input.claim_path_count);
-            let return_matches: bool = |claim_catalog|::return_matches_catalog(
+            mutable pool: [u64; 16];
+            mutable spans: [|flat_claims|::ClaimPathSpan; 4];
+            mutable catalog_seen: [u8; 4];
+            pack_legacy_claim_paths_csr(@input.claim_paths[..], input.claim_path_count, 0u64, @mutable pool[..], @mutable spans[..]);
+            let cfg: AffineClaimCatalogScalarConfig = AffineClaimCatalogScalarConfig { claim_path_limit: 4u64 };
+            verify_affine_claim_catalog_slices(
+                @cfg,
+                @pool[..],
+                @mutable spans[0u64..input.claim_path_count],
                 @input.claim_catalog_entries[0u64..input.claim_catalog_count],
-                @input.return_bindings[0u64..input.return_binding_count]
-            );
-            transition canonical_result.status != |flat_claims|::CAT_OK || has_overlap || !return_matches {
-                true ->
-                    |refusals|::PillarVerifyOutcome::Refused {
-                        reason: |refusals|::SemanticVerifyRefusal::OwnedClaimCatalogInvalid { status: canonical_result.status }
-                    },
-                false -> {
-                    let selection_status: |nominal_cleanup|::CleanupStatus = |nominal_cleanup|::validate_selection(
-                        input.cleanup_machines,
-                        input.cleanup_declaration
-                    );
-                    transition selection_status.code != 0u64 {
-                        true ->
-                            |refusals|::PillarVerifyOutcome::Refused {
-                                reason: |refusals|::SemanticVerifyRefusal::NominalCleanupInvalid { status: selection_status.code }
-                            },
-                        false -> {
-                            let completion_status: |nominal_cleanup|::CleanupStatus = |nominal_cleanup|::validate_normal_returns(
-                                input.cleanup_machines,
-                                input.cleanup_target_machine_id
-                            );
-                            transition completion_status.code != 0u64 {
-                                true ->
-                                    |refusals|::PillarVerifyOutcome::Refused {
-                                        reason: |refusals|::SemanticVerifyRefusal::NominalCleanupInvalid { status: completion_status.code }
-                                    },
-                                false -> {
-                                    let schedule_status: u64 = |affine_schedule|::verify_edge_schedule(
-                                        @input.schedule_actions[..],
-                                        input.schedule_action_count,
-                                        @input.schedule_expected[..],
-                                        input.schedule_expected_count,
-                                        input.schedule_place_count,
-                                        input.schedule_affine_roots_mask,
-                                        input.schedule_copyable_roots_mask,
-                                        input.schedule_scheduled_roots_mask
-                                    );
-                                    let transfer_status: u64 = |affine_schedule|::validate_transfer_source_memberships(input.transfer_spec);
-                                    transition schedule_status != |affine_schedule|::SCHED_OK || transfer_status != |affine_schedule|::XFER_OK {
-                                        true ->
-                                            |refusals|::PillarVerifyOutcome::Refused {
-                                                reason: |refusals|::SemanticVerifyRefusal::AffineCleanupScheduleInvalid { status: schedule_status }
-                                            },
-                                        false -> |refusals|::PillarVerifyOutcome::Admitted { verified_subpackages: AFFINE_SUBPACKAGE_COUNT }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+                @input.return_bindings[0u64..input.return_binding_count],
+                @mutable catalog_seen[..]
+            )
         }
+    }
+}
+
+machine legacy_affine_stage9_10(
+    input: @AffineVerificationInput
+) -> |refusals|::PillarVerifyOutcome {
+    transition input.schedule_action_count > 16u64 || input.schedule_expected_count > 16u64 {
+        true ->
+            |refusals|::PillarVerifyOutcome::Refused {
+                reason: |refusals|::SemanticVerifyRefusal::AffineCleanupScheduleInvalid { status: |affine_schedule|::SCHED_ERR_MISMATCH }
+            },
+        false -> {
+            let cfg: AffineCleanupAndScheduleScalarConfig = AffineCleanupAndScheduleScalarConfig {
+                cleanup_machines: input.cleanup_machines,
+                cleanup_declaration: input.cleanup_declaration,
+                cleanup_target_machine_id: input.cleanup_target_machine_id,
+                schedule_place_count: input.schedule_place_count,
+                schedule_affine_roots_mask: input.schedule_affine_roots_mask,
+                schedule_copyable_roots_mask: input.schedule_copyable_roots_mask,
+                schedule_scheduled_roots_mask: input.schedule_scheduled_roots_mask,
+                transfer_spec: input.transfer_spec
+            };
+            verify_affine_cleanup_and_schedule_slices(
+                @cfg,
+                @input.schedule_actions[0u64..input.schedule_action_count],
+                @input.schedule_expected[0u64..input.schedule_expected_count]
+            )
+        }
+    }
+}
+
+machine continue_affine_stage9_10(
+    input: @AffineVerificationInput,
+    prior_verified: u64
+) -> |refusals|::PillarVerifyOutcome
+    requires prior_verified <= 64u64
+{
+    match legacy_affine_stage9_10(input) {
+        |refusals|::PillarVerifyOutcome::Refused { reason } -> |refusals|::PillarVerifyOutcome::Refused { reason: reason },
+        |refusals|::PillarVerifyOutcome::Admitted { verified_subpackages } ->
+            match verified_subpackages <= 16u64 {
+                true -> |refusals|::PillarVerifyOutcome::Admitted { verified_subpackages: prior_verified + verified_subpackages },
+                false -> |refusals|::PillarVerifyOutcome::Admitted { verified_subpackages: AFFINE_SUBPACKAGE_COUNT }
+            }
+    }
+}
+
+machine continue_affine_stage8(
+    input: @AffineVerificationInput,
+    prior_verified: u64
+) -> |refusals|::PillarVerifyOutcome
+    requires prior_verified <= 48u64
+{
+    match legacy_affine_stage8(input) {
+        |refusals|::PillarVerifyOutcome::Refused { reason } -> |refusals|::PillarVerifyOutcome::Refused { reason: reason },
+        |refusals|::PillarVerifyOutcome::Admitted { verified_subpackages } ->
+            match verified_subpackages <= 16u64 {
+                true -> continue_affine_stage9_10(input, prior_verified + verified_subpackages),
+                false -> continue_affine_stage9_10(input, prior_verified)
+            }
+    }
+}
+
+machine continue_affine_stage6_7(
+    input: @AffineVerificationInput,
+    prior_verified: u64
+) -> |refusals|::PillarVerifyOutcome
+    requires prior_verified <= 32u64
+{
+    match legacy_affine_stage6_7(input) {
+        |refusals|::PillarVerifyOutcome::Refused { reason } -> |refusals|::PillarVerifyOutcome::Refused { reason: reason },
+        |refusals|::PillarVerifyOutcome::Admitted { verified_subpackages } ->
+            match verified_subpackages <= 16u64 {
+                true -> continue_affine_stage8(input, prior_verified + verified_subpackages),
+                false -> continue_affine_stage8(input, prior_verified)
+            }
+    }
+}
+
+machine continue_affine_stage3_5(
+    input: @AffineVerificationInput,
+    prior_verified: u64
+) -> |refusals|::PillarVerifyOutcome
+    requires prior_verified <= 16u64
+{
+    match legacy_affine_stage3_5(input) {
+        |refusals|::PillarVerifyOutcome::Refused { reason } -> |refusals|::PillarVerifyOutcome::Refused { reason: reason },
+        |refusals|::PillarVerifyOutcome::Admitted { verified_subpackages } ->
+            match verified_subpackages <= 16u64 {
+                true -> continue_affine_stage6_7(input, prior_verified + verified_subpackages),
+                false -> continue_affine_stage6_7(input, prior_verified)
+            }
+    }
+}
+
+public machine verify_affine_ownership_and_cleanup(
+    input: @AffineVerificationInput
+) -> |refusals|::PillarVerifyOutcome {
+    match legacy_affine_stage1_2(input) {
+        |refusals|::PillarVerifyOutcome::Refused { reason } -> |refusals|::PillarVerifyOutcome::Refused { reason: reason },
+        |refusals|::PillarVerifyOutcome::Admitted { verified_subpackages } ->
+            match verified_subpackages <= 16u64 {
+                true -> continue_affine_stage3_5(input, verified_subpackages),
+                false -> continue_affine_stage3_5(input, 0u64)
+            }
     }
 }

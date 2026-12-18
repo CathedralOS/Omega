@@ -9,6 +9,7 @@ use {plain_affine_walk_and_frontiers}/plain_affine_walk.omg as affine_walk;
 use {partial_affine}/partial_affine.omg as partial_core;
 use {owned_shape_transfers}/owned_shape_transfers.omg as shape_transfers;
 use {psi_semantics_owned_structure_claims}/claim_transfer_and_catalog.omg as claim_catalog;
+use {psi_semantics_owned_structure_claims}/flat_claim_catalogue.omg as flat_claims;
 use {psi_semantics_nominal_cleanup_and_carriers}/nominal_cleanup.omg;
 use {psi_semantics_affine_schedule_and_prepared_owner}/affine_schedule_and_transfers.omg as affine_schedule;
 use {lock_order_types}/lock_order_types.omg;
@@ -2506,4 +2507,592 @@ public machine test_unbounded_lock_order_verifier_slices_and_fail_closed_bounds(
     test_lock_stage1_resources_slices();
     test_lock_stage2_3_acquisition_transfer_slices();
     test_lock_stage8_orchestration_slices(bundle);
+}
+
+machine init_perm_type_chain(
+    types: @mutable [|affine_permissions|::TypePermDesc],
+    children: @mutable [u64],
+    count: u64,
+    idx: u64
+)
+    requires count >= 2u64
+    requires count <= 128u64
+    requires count <= types.length
+    requires count - 1u64 <= children.length
+    requires idx <= count
+    terminates by count - idx
+{
+    transition idx == count {
+        true -> {},
+        false -> {
+            match idx == 0u64 {
+                true -> {
+                    types[0u64] = |affine_permissions|::TypePermDesc {
+                        id: 1u64,
+                        shape: |affine_permissions|::SHAPE_OTHER,
+                        multiplicity: |affine_permissions|::MULT_AFFINE,
+                        is_copyable: true,
+                        has_nominal_cleanup: false,
+                        nominal_cleanup_valid: true,
+                        owns_linear_claim: false,
+                        no_code_affine_cleanup: false,
+                        descriptor_cleanup: false,
+                        has_literal_array_len: false,
+                        array_element: 0u64,
+                        has_erased_field: false,
+                        child_start: 0u64,
+                        child_len: 0u64
+                    };
+                },
+                false -> {
+                    types[idx] = |affine_permissions|::TypePermDesc {
+                        id: idx + 1u64,
+                        shape: |affine_permissions|::SHAPE_RECORD_SUM_MIXED,
+                        multiplicity: |affine_permissions|::MULT_AFFINE,
+                        is_copyable: true,
+                        has_nominal_cleanup: false,
+                        nominal_cleanup_valid: true,
+                        owns_linear_claim: false,
+                        no_code_affine_cleanup: false,
+                        descriptor_cleanup: false,
+                        has_literal_array_len: false,
+                        array_element: 0u64,
+                        has_erased_field: false,
+                        child_start: idx - 1u64,
+                        child_len: 1u64
+                    };
+                    children[idx - 1u64] = idx;
+                }
+            };
+            init_perm_type_chain(types, children, count, idx + 1u64)
+        }
+    }
+}
+
+machine init_shape_type_chain(
+    types: @mutable [|shape_transfers|::ShapeType],
+    fields: @mutable [|shape_transfers|::ShapeField],
+    count: u64,
+    idx: u64
+)
+    requires count >= 2u64
+    requires count <= 64u64
+    requires count <= types.length
+    requires count - 1u64 <= fields.length
+    requires idx <= count
+    terminates by count - idx
+{
+    transition idx == count {
+        true -> {},
+        false -> {
+            match idx + 1u64 < count {
+                true -> {
+                    types[idx] = |shape_transfers|::ShapeType {
+                        id: idx + 1u64,
+                        child_type: 0u64,
+                        fields_start: idx,
+                        fields_len: 1u64,
+                        shape: |shape_transfers|::SHAPE_RECORD_OR_SUM,
+                        has_erased_lifetimes: false,
+                        access: |shape_transfers|::ACCESS_OWNED
+                    };
+                    fields[idx] = |shape_transfers|::ShapeField {
+                        target_type: idx + 2u64,
+                        kind: |shape_transfers|::FIELD_STRUCTURAL,
+                        is_erased_relevance: false
+                    };
+                },
+                false -> {
+                    types[idx] = |shape_transfers|::ShapeType {
+                        id: idx + 1u64,
+                        child_type: 0u64,
+                        fields_start: 0u64,
+                        fields_len: 0u64,
+                        shape: |shape_transfers|::SHAPE_OWNED_LEAF,
+                        has_erased_lifetimes: false,
+                        access: |shape_transfers|::ACCESS_OWNED
+                    };
+                }
+            };
+            init_shape_type_chain(types, fields, count, idx + 1u64)
+        }
+    }
+}
+
+machine init_domain_chain(
+    domains: @mutable [|shape_transfers|::DomainInfo],
+    edges: @mutable [|shape_transfers|::DomainReqEdge],
+    count: u64,
+    idx: u64
+)
+    requires count >= 2u64
+    requires count <= 64u64
+    requires count <= domains.length
+    requires count - 1u64 <= edges.length
+    requires idx <= count
+    terminates by count - idx
+{
+    transition idx == count {
+        true -> {},
+        false -> {
+            domains[idx] = |shape_transfers|::DomainInfo {
+                id: 10u64 + idx,
+                has_establishment_routes: true,
+                known_prerequisites: true
+            };
+            match idx + 1u64 < count {
+                true -> {
+                    edges[idx] = |shape_transfers|::DomainReqEdge { from_domain: 10u64 + idx, req_domain: 11u64 + idx };
+                },
+                false -> {}
+            };
+            init_domain_chain(domains, edges, count, idx + 1u64)
+        }
+    }
+}
+
+machine init_partial_missing_fields(
+    segs: @mutable [|partial_core|::PathSeg],
+    slices: @mutable [|partial_core|::PathSlice],
+    count: u64,
+    idx: u64
+)
+    requires count <= 32u64
+    requires count <= segs.length
+    requires count <= slices.length
+    requires idx <= count
+    terminates by count - idx
+{
+    transition idx == count {
+        true -> {},
+        false -> {
+            segs[idx] = |partial_core|::PathSeg { kind: |partial_core|::SEG_FIELD, id: idx + 1u64 };
+            slices[idx] = |partial_core|::PathSlice { start: idx, len: 1u64 };
+            init_partial_missing_fields(segs, slices, count, idx + 1u64)
+        }
+    }
+}
+
+machine init_schedule_actions(
+    actions: @mutable [|affine_schedule|::CleanupActionRow],
+    expected: @mutable [|affine_schedule|::CleanupActionRow],
+    count: u64,
+    idx: u64
+)
+    requires count <= 64u64
+    requires count <= actions.length
+    requires count <= expected.length
+    requires idx <= count
+    terminates by count - idx
+{
+    transition idx == count {
+        true -> {},
+        false -> {
+            let row: |affine_schedule|::CleanupActionRow = |affine_schedule|::CleanupActionRow {
+                kind: |affine_schedule|::ACTION_DISPOSE_AFFINE,
+                place: idx,
+                structural_type: 100u64,
+                cleanup_machine: 10u64,
+                aux_tag: 0u64
+            };
+            actions[idx] = row;
+            expected[idx] = row;
+            init_schedule_actions(actions, expected, count, idx + 1u64)
+        }
+    }
+}
+
+machine test_affine_stage1_2_fences_perms_slices(
+    bundle: @|verifier|::OwnershipAndSyncBundle
+)
+    crashes? Trap
+{
+    // 70 TypePermDesc types (> 64 MAX_TYPES cap and > 4 legacy struct cap).
+    mutable perm_types: [|affine_permissions|::TypePermDesc; 70];
+    mutable perm_children: [u64; 69];
+    init_perm_type_chain(@mutable perm_types[..], @mutable perm_children[..], 70u64, 0u64);
+    let cfg: |affine_verifier|::AffineFencesAndPermissionsScalarConfig = |affine_verifier|::AffineFencesAndPermissionsScalarConfig {
+        fence_has_checked_and_envelope: bundle.affine.fence_has_checked_and_envelope,
+        fence_has_invocations: bundle.affine.fence_has_invocations,
+        fence_has_published_entries: bundle.affine.fence_has_published_entries,
+        fence_has_service_reach: bundle.affine.fence_has_service_reach,
+        fence_has_fixed_service: bundle.affine.fence_has_fixed_service,
+        fence_has_published_ceiling: bundle.affine.fence_has_published_ceiling,
+        fence_envelope_suspends: bundle.affine.fence_envelope_suspends,
+        fence_published_may_suspend: bundle.affine.fence_published_may_suspend,
+        allow_nonzero_fence: bundle.affine.allow_nonzero_fence,
+        boundary_contract: bundle.affine.boundary_contract
+    };
+
+    let ok_res: |refusals|::PillarVerifyOutcome = |affine_verifier|::verify_affine_fences_and_permissions_slices(
+        @cfg,
+        @perm_types[..],
+        @perm_children[..],
+        @bundle.affine.perm_nodes[0u64..2u64],
+        @bundle.affine.perm_fields[0u64..1u64]
+    );
+    require_true(|refusals|::pillar_refusal_code(ok_res) == 0u8);
+
+    // Negative twin: non-copyable child 68 under copyable parent 69 (beyond 64-type cap) fails closed.
+    perm_types[68u64].is_copyable = false;
+    let bad_perm: |refusals|::PillarVerifyOutcome = |affine_verifier|::verify_affine_fences_and_permissions_slices(
+        @cfg,
+        @perm_types[..],
+        @perm_children[..],
+        @bundle.affine.perm_nodes[0u64..2u64],
+        @bundle.affine.perm_fields[0u64..1u64]
+    );
+    require_true(|refusals|::pillar_refusal_code(bad_perm) == |refusals|::REFUSAL_AFFINE_TYPE_PERMISSION);
+}
+
+machine test_affine_stage3_5_moves_access_slices(
+    bundle: @|verifier|::OwnershipAndSyncBundle
+)
+    crashes? Trap
+{
+    // 6x6 dominator matrix (36 > 16 legacy cap) with 6 disjoint moves (> 4 legacy cap).
+    mutable dom: [bool; 36];
+    dom[0u64] = true;
+    dom[7u64] = true;
+    dom[14u64] = true;
+    dom[21u64] = true;
+    dom[28u64] = true;
+    dom[35u64] = true;
+    let op_events: [|transferred_moves|::OpEventRow; 1] = [bundle.affine.op_events[0u64]];
+    let moves: [|transferred_moves|::MoveRow; 6] = [
+        |transferred_moves|::MoveRow {
+            block_id: 0u64,
+            ordinal: 1u64,
+            op_id: 10u64,
+            root_place: 1u64,
+            path_start: 0u64,
+            path_len: 1u64
+        },
+        |transferred_moves|::MoveRow {
+            block_id: 1u64,
+            ordinal: 1u64,
+            op_id: 11u64,
+            root_place: 1u64,
+            path_start: 1u64,
+            path_len: 1u64
+        },
+        |transferred_moves|::MoveRow {
+            block_id: 2u64,
+            ordinal: 1u64,
+            op_id: 12u64,
+            root_place: 1u64,
+            path_start: 2u64,
+            path_len: 1u64
+        },
+        |transferred_moves|::MoveRow {
+            block_id: 3u64,
+            ordinal: 1u64,
+            op_id: 13u64,
+            root_place: 1u64,
+            path_start: 3u64,
+            path_len: 1u64
+        },
+        |transferred_moves|::MoveRow {
+            block_id: 4u64,
+            ordinal: 1u64,
+            op_id: 14u64,
+            root_place: 1u64,
+            path_start: 4u64,
+            path_len: 1u64
+        },
+        |transferred_moves|::MoveRow {
+            block_id: 5u64,
+            ordinal: 1u64,
+            op_id: 15u64,
+            root_place: 1u64,
+            path_start: 5u64,
+            path_len: 1u64
+        }
+    ];
+    let move_paths: [u64; 6] = [1u64, 2u64, 3u64, 4u64, 5u64, 6u64];
+
+    let cfg: |affine_verifier|::AffineMovesAndAccessScalarConfig = |affine_verifier|::AffineMovesAndAccessScalarConfig {
+        dom_block_count: 6u64,
+        def_info: bundle.affine.def_info,
+        terminator_borrows_root: false,
+        borrowed_block_end: bundle.affine.borrowed_block_end,
+        borrowed_has_last_use: bundle.affine.borrowed_has_last_use,
+        borrowed_last_use_pos: bundle.affine.borrowed_last_use_pos,
+        borrowed_query_pos: bundle.affine.borrowed_query_pos,
+        require_borrowed_address_live: bundle.affine.require_borrowed_address_live,
+        transfer_consume: bundle.affine.transfer_consume,
+        transfer_affine: bundle.affine.transfer_affine,
+        transfer_access_owned: bundle.affine.transfer_access_owned,
+        transfer_root_owned: bundle.affine.transfer_root_owned,
+        transfer_lends_window: bundle.affine.transfer_lends_window,
+        transfer_path_empty: bundle.affine.transfer_path_empty,
+        transfer_region_contains_partition: bundle.affine.transfer_region_contains_partition,
+        transfer_nominal_ancestors_partitioned: bundle.affine.transfer_nominal_ancestors_partitioned,
+        successor_arity_matches: bundle.affine.successor_arity_matches,
+        successor_arg_access: bundle.affine.successor_arg_access,
+        successor_param_access: bundle.affine.successor_param_access,
+        successor_source_access: bundle.affine.successor_source_access,
+        successor_projection_accessible: bundle.affine.successor_projection_accessible
+    };
+
+    let ok_res: |refusals|::PillarVerifyOutcome = |affine_verifier|::verify_affine_moves_and_access_slices(
+        @cfg,
+        @dom[..],
+        @op_events[..],
+        @moves[..],
+        @move_paths[..]
+    );
+    require_true(|refusals|::pillar_refusal_code(ok_res) == 0u8);
+
+    // Negative twin: undersized dom_matrix (16 < 36) fails closed.
+    let small_dom: |refusals|::PillarVerifyOutcome = |affine_verifier|::verify_affine_moves_and_access_slices(
+        @cfg,
+        @dom[0u64..16u64],
+        @op_events[..],
+        @moves[..],
+        @move_paths[..]
+    );
+    require_true(|refusals|::pillar_refusal_code(small_dom) == |refusals|::REFUSAL_AFFINE_DOUBLE_MOVE);
+}
+
+machine test_affine_stage6_7_partial_shapes_slices()
+    crashes? Trap
+{
+    // 10 partial missing paths (> 4 legacy cap), 36 owned shape types (> 32/16 cap),
+    // and 20 domains (> 16/4 cap) in a prerequisite chain.
+    mutable partial_segs: [|partial_core|::PathSeg; 11];
+    mutable partial_slices: [|partial_core|::PathSlice; 10];
+    init_partial_missing_fields(@mutable partial_segs[..], @mutable partial_slices[..], 10u64, 0u64);
+    partial_segs[10u64] = |partial_core|::PathSeg { kind: |partial_core|::SEG_FIELD, id: 10u64 };
+
+    mutable shape_types: [|shape_transfers|::ShapeType; 36];
+    mutable shape_fields: [|shape_transfers|::ShapeField; 35];
+    init_shape_type_chain(@mutable shape_types[..], @mutable shape_fields[..], 36u64, 0u64);
+    mutable shape_state: [u8; 36];
+    mutable shape_stack_idx: [u64; 36];
+    mutable shape_stack_cur: [u64; 36];
+
+    mutable domains: [|shape_transfers|::DomainInfo; 20];
+    mutable domain_edges: [|shape_transfers|::DomainReqEdge; 19];
+    init_domain_chain(@mutable domains[..], @mutable domain_edges[..], 20u64, 0u64);
+    let claimed: [u64; 1] = [10u64];
+    let supplied: [u64; 1] = [10u64];
+    mutable supplied_closure: [u64; 20];
+    mutable claim_closure: [u64; 20];
+    mutable out_routed: [u64; 20];
+
+    let cfg: |affine_verifier|::AffinePartialAndShapeScalarConfig = |affine_verifier|::AffinePartialAndShapeScalarConfig {
+        partial_query_region: |partial_core|::PathSlice { start: 10u64, len: 1u64 },
+        partial_allow_empty: false,
+        shape_root_id: 1u64,
+        shape_shared_byte_slots: false
+    };
+
+    let ok_res: |refusals|::PillarVerifyOutcome = |affine_verifier|::verify_affine_partial_and_shapes_slices(
+        @cfg,
+        @partial_segs[..],
+        @partial_slices[..],
+        @shape_types[..],
+        @shape_fields[..],
+        @mutable shape_state[..],
+        @mutable shape_stack_idx[..],
+        @mutable shape_stack_cur[..],
+        @domains[..],
+        @domain_edges[..],
+        @claimed[..],
+        @supplied[..],
+        @mutable supplied_closure[..],
+        @mutable claim_closure[..],
+        @mutable out_routed[..]
+    );
+    require_true(|refusals|::pillar_refusal_code(ok_res) == 0u8);
+
+    // Negative twin: undersized shape_state scratch (16 < 36) fails closed.
+    let small_shape: |refusals|::PillarVerifyOutcome = |affine_verifier|::verify_affine_partial_and_shapes_slices(
+        @cfg,
+        @partial_segs[..],
+        @partial_slices[..],
+        @shape_types[..],
+        @shape_fields[..],
+        @mutable shape_state[0u64..16u64],
+        @mutable shape_stack_idx[..],
+        @mutable shape_stack_cur[..],
+        @domains[..],
+        @domain_edges[..],
+        @claimed[..],
+        @supplied[..],
+        @mutable supplied_closure[..],
+        @mutable claim_closure[..],
+        @mutable out_routed[..]
+    );
+    require_true(|refusals|::pillar_refusal_code(small_shape) == |refusals|::REFUSAL_OWNED_SHAPE_TRANSFER);
+
+    // Negative twin: undersized supplied_closure scratch (8 < 20) fails closed.
+    let small_closure: |refusals|::PillarVerifyOutcome = |affine_verifier|::verify_affine_partial_and_shapes_slices(
+        @cfg,
+        @partial_segs[..],
+        @partial_slices[..],
+        @shape_types[..],
+        @shape_fields[..],
+        @mutable shape_state[..],
+        @mutable shape_stack_idx[..],
+        @mutable shape_stack_cur[..],
+        @domains[..],
+        @domain_edges[..],
+        @claimed[..],
+        @supplied[..],
+        @mutable supplied_closure[0u64..8u64],
+        @mutable claim_closure[..],
+        @mutable out_routed[..]
+    );
+    require_true(|refusals|::pillar_refusal_code(small_closure) == |refusals|::REFUSAL_OWNED_SHAPE_TRANSFER);
+
+    // Negative twin: borrowing opaque leaf at depth 35 (> 16/32 cap) is caught.
+    shape_types[35u64].shape = |shape_transfers|::SHAPE_BORROWING_OPAQUE;
+    let bad_leaf: |refusals|::PillarVerifyOutcome = |affine_verifier|::verify_affine_partial_and_shapes_slices(
+        @cfg,
+        @partial_segs[..],
+        @partial_slices[..],
+        @shape_types[..],
+        @shape_fields[..],
+        @mutable shape_state[..],
+        @mutable shape_stack_idx[..],
+        @mutable shape_stack_cur[..],
+        @domains[..],
+        @domain_edges[..],
+        @claimed[..],
+        @supplied[..],
+        @mutable supplied_closure[..],
+        @mutable claim_closure[..],
+        @mutable out_routed[..]
+    );
+    require_true(|refusals|::pillar_refusal_code(bad_leaf) == |refusals|::REFUSAL_OWNED_SHAPE_TRANSFER);
+}
+
+machine test_affine_stage8_10_claims_and_schedule_slices(
+    bundle: @|verifier|::OwnershipAndSyncBundle
+)
+    crashes? Trap
+{
+    // Stage 8: 6 CSR claim paths of length 6 (> 4 legacy claim cap AND > 4 ClaimPath4 segment cap).
+    let pool: [u64; 36] = [
+        1u64,
+        1u64,
+        1u64,
+        1u64,
+        1u64,
+        6u64,
+        1u64,
+        1u64,
+        1u64,
+        1u64,
+        1u64,
+        2u64,
+        1u64,
+        1u64,
+        1u64,
+        1u64,
+        1u64,
+        4u64,
+        1u64,
+        1u64,
+        1u64,
+        1u64,
+        1u64,
+        1u64,
+        1u64,
+        1u64,
+        1u64,
+        1u64,
+        1u64,
+        5u64,
+        1u64,
+        1u64,
+        1u64,
+        1u64,
+        1u64,
+        3u64
+    ];
+    mutable spans: [|flat_claims|::ClaimPathSpan; 6] = [
+        |flat_claims|::ClaimPathSpan { start: 0u64, len: 6u64, has_case: false },
+        |flat_claims|::ClaimPathSpan { start: 6u64, len: 6u64, has_case: false },
+        |flat_claims|::ClaimPathSpan { start: 12u64, len: 6u64, has_case: false },
+        |flat_claims|::ClaimPathSpan { start: 18u64, len: 6u64, has_case: false },
+        |flat_claims|::ClaimPathSpan { start: 24u64, len: 6u64, has_case: false },
+        |flat_claims|::ClaimPathSpan { start: 30u64, len: 6u64, has_case: false }
+    ];
+    let catalog_entries: [|claim_catalog|::CatalogEntry; 1] = [bundle.affine.claim_catalog_entries[0u64]];
+    let ret_bindings: [|claim_catalog|::ReturnBinding; 1] = [bundle.affine.return_bindings[0u64]];
+    mutable catalog_seen: [u8; 4];
+    let claim_cfg: |affine_verifier|::AffineClaimCatalogScalarConfig = |affine_verifier|::AffineClaimCatalogScalarConfig { claim_path_limit: 8u64 };
+
+    let claims_ok: |refusals|::PillarVerifyOutcome = |affine_verifier|::verify_affine_claim_catalog_slices(
+        @claim_cfg,
+        @pool[..],
+        @mutable spans[..],
+        @catalog_entries[..],
+        @ret_bindings[..],
+        @mutable catalog_seen[..]
+    );
+    require_true(|refusals|::pillar_refusal_code(claims_ok) == 0u8);
+
+    // Negative twin: claim_path_limit = 4 refuses 6 paths fail-closed.
+    let small_limit_cfg: |affine_verifier|::AffineClaimCatalogScalarConfig = |affine_verifier|::AffineClaimCatalogScalarConfig { claim_path_limit: 4u64 };
+    let claims_over: |refusals|::PillarVerifyOutcome = |affine_verifier|::verify_affine_claim_catalog_slices(
+        @small_limit_cfg,
+        @pool[..],
+        @mutable spans[..],
+        @catalog_entries[..],
+        @ret_bindings[..],
+        @mutable catalog_seen[..]
+    );
+    require_true(|refusals|::pillar_refusal_code(claims_over) == |refusals|::REFUSAL_OWNED_CLAIM_CATALOG);
+
+    // Negative twin: prefix-overlapping 5-segment ancestor path is rejected.
+    spans[5u64].len = 5u64;
+    let claims_overlap: |refusals|::PillarVerifyOutcome = |affine_verifier|::verify_affine_claim_catalog_slices(
+        @claim_cfg,
+        @pool[..],
+        @mutable spans[..],
+        @catalog_entries[..],
+        @ret_bindings[..],
+        @mutable catalog_seen[..]
+    );
+    require_true(|refusals|::pillar_refusal_code(claims_overlap) == |refusals|::REFUSAL_OWNED_CLAIM_CATALOG);
+
+    // Stages 9–10: 20 cleanup schedule actions (> 16 legacy cap).
+    mutable actions: [|affine_schedule|::CleanupActionRow; 20];
+    mutable expected: [|affine_schedule|::CleanupActionRow; 20];
+    init_schedule_actions(@mutable actions[..], @mutable expected[..], 20u64, 0u64);
+    let sched_cfg: |affine_verifier|::AffineCleanupAndScheduleScalarConfig = |affine_verifier|::AffineCleanupAndScheduleScalarConfig {
+        cleanup_machines: bundle.affine.cleanup_machines,
+        cleanup_declaration: bundle.affine.cleanup_declaration,
+        cleanup_target_machine_id: bundle.affine.cleanup_target_machine_id,
+        schedule_place_count: 20u64,
+        schedule_affine_roots_mask: 1048575u64,
+        schedule_copyable_roots_mask: 0u64,
+        schedule_scheduled_roots_mask: 1048575u64,
+        transfer_spec: bundle.affine.transfer_spec
+    };
+
+    let sched_ok: |refusals|::PillarVerifyOutcome = |affine_verifier|::verify_affine_cleanup_and_schedule_slices(@sched_cfg, @actions[..], @expected[..]);
+    require_true(|refusals|::pillar_refusal_code(sched_ok) == 0u8);
+
+    // Negative twin: mismatch at action index 19 (beyond legacy 16-action cap) is caught.
+    actions[19u64].place = 99u64;
+    let sched_bad: |refusals|::PillarVerifyOutcome = |affine_verifier|::verify_affine_cleanup_and_schedule_slices(@sched_cfg, @actions[..], @expected[..]);
+    require_true(|refusals|::pillar_refusal_code(sched_bad) == |refusals|::REFUSAL_AFFINE_CLEANUP_SCHEDULE);
+}
+
+public machine test_unbounded_affine_verifier_slices_and_fail_closed_bounds(
+    bundle: @mutable |verifier|::OwnershipAndSyncBundle
+)
+    satisfies OwnershipAndSyncVerifierTests::run
+    crashes? Trap
+{
+    init_valid_bundle(bundle);
+    test_affine_stage1_2_fences_perms_slices(@$bundle);
+    test_affine_stage3_5_moves_access_slices(@$bundle);
+    test_affine_stage6_7_partial_shapes_slices();
+    test_affine_stage8_10_claims_and_schedule_slices(@$bundle);
 }
