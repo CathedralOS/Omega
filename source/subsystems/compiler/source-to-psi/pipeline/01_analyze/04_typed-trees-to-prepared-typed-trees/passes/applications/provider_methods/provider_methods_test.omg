@@ -281,3 +281,218 @@ public machine test_revision_gated_rescan_and_requirement_group_chunking()
     let group_end: |pm|::ProviderRange = |pm|::next_provider_requirement_group(@sorted_rows[0u64..4u64], 4u64, 4u64);
     assert_true(group_end.row_count == 0u64);
 }
+
+machine verify_prepared_pairs_range_loop(
+    set: @|pm|::PreparedPairSet,
+    overflow_slots: @[|pm|::PreparedPairSlot],
+    generation: u32,
+    start_index: u32,
+    end_index: u32
+)
+    requires start_index <= end_index && end_index <= 1000u32
+    crashes? Trap
+    terminates by end_index - start_index
+{
+    match start_index < end_index {
+        false -> {},
+        true -> {
+            let pair: |pm|::PreparedPair = |pm|::PreparedPair {
+                member: make_symbol(start_index, generation),
+                signature_symbol: make_symbol(start_index + 500u32, 1u32)
+            };
+            assert_true(|pm|::prepared_pair_set_contains(set, overflow_slots, pair));
+            verify_prepared_pairs_range_loop(set, overflow_slots, generation, start_index + 1u32, end_index)
+        }
+    }
+}
+
+machine insert_prepared_pairs_range_loop(
+    set: @mutable |pm|::PreparedPairSet,
+    overflow_slots: @mutable [|pm|::PreparedPairSlot],
+    generation: u32,
+    start_index: u32,
+    end_index: u32
+)
+    requires start_index <= end_index && end_index <= 1000u32
+    crashes? Trap
+    terminates by end_index - start_index
+{
+    match start_index < end_index {
+        false -> {},
+        true -> {
+            let pair: |pm|::PreparedPair = |pm|::PreparedPair {
+                member: make_symbol(start_index, generation),
+                signature_symbol: make_symbol(start_index + 500u32, 1u32)
+            };
+            assert_true(!|pm|::prepared_pair_set_contains(set, overflow_slots, pair));
+            assert_true(|pm|::prepared_pair_set_insert(set, overflow_slots, pair) == |pm|::PREPARED_PAIR_INSERT_ADDED);
+            assert_true(|pm|::prepared_pair_set_contains(set, overflow_slots, pair));
+            assert_true(|pm|::prepared_pair_set_insert(set, overflow_slots, pair) == |pm|::PREPARED_PAIR_INSERT_DUPLICATE);
+            insert_prepared_pairs_range_loop(set, overflow_slots, generation, start_index + 1u32, end_index)
+        }
+    }
+}
+
+public machine test_prepared_pair_set_dirty_scratch_prime_load_and_rehash()
+    satisfies Stage04ProviderMethodsTests::run
+    crashes? Trap
+{
+    mutable prepared: |pm|::PreparedPairSet = |pm|::prepared_pair_set_new();
+    let stale_pair: |pm|::PreparedPair = |pm|::PreparedPair {
+        member: make_symbol(9999u32, 9u32),
+        signature_symbol: make_symbol(8888u32, 9u32)
+    };
+    let dirty_slot: |pm|::PreparedPairSlot = |pm|::PreparedPairSlot { occupied: true, pair: stale_pair };
+    mutable empty_overflow: [|pm|::PreparedPairSlot; 0] = [];
+
+    // Inline fast path works with an empty overflow slice.
+    insert_prepared_pairs_range_loop(@mutable prepared, @mutable empty_overflow[..], 1u32, 0u32, 16u32);
+    assert_true(!prepared.spilled && prepared.inline_count == 16u64 && prepared.occupied_count == 16u64);
+    verify_prepared_pairs_range_loop(@prepared, @empty_overflow[..], 1u32, 0u32, 16u32);
+
+    // 17th pair into an exact 16-slot overflow table must fail closed atomically:
+    // `spilled` stays false, `occupied_count` stays 16, and caller slots remain untouched.
+    let pair_16: |pm|::PreparedPair = |pm|::PreparedPair {
+        member: make_symbol(16u32, 1u32),
+        signature_symbol: make_symbol(516u32, 1u32)
+    };
+    mutable exact_16: [|pm|::PreparedPairSlot; 16] = [
+        dirty_slot,
+        dirty_slot,
+        dirty_slot,
+        dirty_slot,
+        dirty_slot,
+        dirty_slot,
+        dirty_slot,
+        dirty_slot,
+        dirty_slot,
+        dirty_slot,
+        dirty_slot,
+        dirty_slot,
+        dirty_slot,
+        dirty_slot,
+        dirty_slot,
+        dirty_slot
+    ];
+    assert_true(|pm|::prepared_pair_set_insert(@mutable prepared, @mutable exact_16[..], pair_16) == |pm|::PREPARED_PAIR_INSERT_FULL);
+    assert_true(!prepared.spilled && prepared.occupied_count == 16u64);
+    assert_true(exact_16[0u64].occupied && exact_16[0u64].pair.member.arena_index == 9999u32);
+
+    // Spilling into a dirty prime-length (19) table clears stale scratch and supports 100% load.
+    mutable prime_19: [|pm|::PreparedPairSlot; 19] = [
+        dirty_slot,
+        dirty_slot,
+        dirty_slot,
+        dirty_slot,
+        dirty_slot,
+        dirty_slot,
+        dirty_slot,
+        dirty_slot,
+        dirty_slot,
+        dirty_slot,
+        dirty_slot,
+        dirty_slot,
+        dirty_slot,
+        dirty_slot,
+        dirty_slot,
+        dirty_slot,
+        dirty_slot,
+        dirty_slot,
+        dirty_slot
+    ];
+    insert_prepared_pairs_range_loop(@mutable prepared, @mutable prime_19[..], 1u32, 16u32, 19u32);
+    assert_true(prepared.spilled && prepared.occupied_count == 19u64);
+    assert_true(!|pm|::prepared_pair_set_contains(@prepared, @prime_19[..], stale_pair));
+    verify_prepared_pairs_range_loop(@prepared, @prime_19[..], 1u32, 0u32, 19u32);
+
+    // At 100% load in prime-19 table: absent lookup terminates false, insert returns FULL.
+    let pair_19: |pm|::PreparedPair = |pm|::PreparedPair {
+        member: make_symbol(19u32, 1u32),
+        signature_symbol: make_symbol(519u32, 1u32)
+    };
+    assert_true(!|pm|::prepared_pair_set_contains(@prepared, @prime_19[..], pair_19));
+    assert_true(|pm|::prepared_pair_set_insert(@mutable prepared, @mutable prime_19[..], pair_19) == |pm|::PREPARED_PAIR_INSERT_FULL);
+    assert_true(prepared.occupied_count == 19u64);
+
+    // Spilled contains/insert against an empty slice fail closed safely.
+    assert_true(!|pm|::prepared_pair_set_contains(@prepared, @empty_overflow[..], pair_16));
+    assert_true(|pm|::prepared_pair_set_insert(@mutable prepared, @mutable empty_overflow[..], pair_19) == |pm|::PREPARED_PAIR_INSERT_FULL);
+
+    // Undersized rehash (18 < 19 occupied) fails closed without mutating target scratch.
+    mutable undersized_18: [|pm|::PreparedPairSlot; 18] = [
+        dirty_slot,
+        dirty_slot,
+        dirty_slot,
+        dirty_slot,
+        dirty_slot,
+        dirty_slot,
+        dirty_slot,
+        dirty_slot,
+        dirty_slot,
+        dirty_slot,
+        dirty_slot,
+        dirty_slot,
+        dirty_slot,
+        dirty_slot,
+        dirty_slot,
+        dirty_slot,
+        dirty_slot,
+        dirty_slot
+    ];
+    assert_true(!|pm|::prepared_pair_set_rehash_into(@prepared, @prime_19[..], @mutable undersized_18[..]));
+    assert_true(undersized_18[0u64].occupied && undersized_18[0u64].pair.member.arena_index == 9999u32);
+
+    // Rehash into a dirty prime-37 table clears stale entries and grows cleanly to 37 pairs (100% load).
+    mutable prime_37: [|pm|::PreparedPairSlot; 37] = [
+        dirty_slot,
+        dirty_slot,
+        dirty_slot,
+        dirty_slot,
+        dirty_slot,
+        dirty_slot,
+        dirty_slot,
+        dirty_slot,
+        dirty_slot,
+        dirty_slot,
+        dirty_slot,
+        dirty_slot,
+        dirty_slot,
+        dirty_slot,
+        dirty_slot,
+        dirty_slot,
+        dirty_slot,
+        dirty_slot,
+        dirty_slot,
+        dirty_slot,
+        dirty_slot,
+        dirty_slot,
+        dirty_slot,
+        dirty_slot,
+        dirty_slot,
+        dirty_slot,
+        dirty_slot,
+        dirty_slot,
+        dirty_slot,
+        dirty_slot,
+        dirty_slot,
+        dirty_slot,
+        dirty_slot,
+        dirty_slot,
+        dirty_slot,
+        dirty_slot,
+        dirty_slot
+    ];
+    assert_true(|pm|::prepared_pair_set_rehash_into(@prepared, @prime_19[..], @mutable prime_37[..]));
+    assert_true(!|pm|::prepared_pair_set_contains(@prepared, @prime_37[..], stale_pair));
+    verify_prepared_pairs_range_loop(@prepared, @prime_37[..], 1u32, 0u32, 19u32);
+    insert_prepared_pairs_range_loop(@mutable prepared, @mutable prime_37[..], 1u32, 19u32, 37u32);
+    assert_true(prepared.occupied_count == 37u64);
+    verify_prepared_pairs_range_loop(@prepared, @prime_37[..], 1u32, 0u32, 37u32);
+
+    let pair_37: |pm|::PreparedPair = |pm|::PreparedPair {
+        member: make_symbol(37u32, 1u32),
+        signature_symbol: make_symbol(537u32, 1u32)
+    };
+    assert_true(!|pm|::prepared_pair_set_contains(@prepared, @prime_37[..], pair_37));
+    assert_true(|pm|::prepared_pair_set_insert(@mutable prepared, @mutable prime_37[..], pair_37) == |pm|::PREPARED_PAIR_INSERT_FULL);
+}
