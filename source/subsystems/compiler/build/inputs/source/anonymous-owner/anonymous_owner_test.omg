@@ -240,3 +240,73 @@ public machine test_wired_anonymous_owner_entrypoints()
     };
     require_true(!|entrypoints|::retain_file(@pool[..], bad_file, @mutable cap));
 }
+
+machine insert_revs_reverse(
+    rows: @mutable [[u8; 32]],
+    count: @mutable u64,
+    rem: u64
+) -> bool
+    requires rem <= 1000u64
+    terminates by rem
+{
+    transition rem == 0u64 {
+        true -> true,
+        false -> {
+            let v: u64 = rem - 1u64;
+            mutable rev: [u8; 32];
+            rev[0u64] = (v / 256u64) as u8;
+            rev[1u64] = (v % 256u64) as u8;
+            match |entrypoints|::retain_revision_in_slice(rows, count, rev) {
+                false -> false,
+                true -> insert_revs_reverse(rows, count, v)
+            }
+        }
+    }
+}
+
+machine verify_revs_sorted(
+    rows: @[[u8; 32]],
+    count: u64,
+    idx: u64
+) -> bool
+    requires count <= rows.length && idx <= count && count <= 1000u64
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> true,
+        true -> {
+            let hi: u8 = (idx / 256u64) as u8;
+            let lo: u8 = (idx % 256u64) as u8;
+            match rows[idx][0u64] == hi && rows[idx][1u64] == lo {
+                false -> false,
+                true -> verify_revs_sorted(rows, count, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine test_retain_revision_in_slice_above_256()
+    satisfies AnonymousOwnerTests::run
+    crashes? Trap
+{
+    // 300 distinct revisions (> MAX_SEMANTIC_INPUTS = 256) inserted in reverse order.
+    mutable rows: [[u8; 32]; 300];
+    mutable count: u64 = 0u64;
+    require_true(insert_revs_reverse(@mutable rows[..], @mutable count, 300u64));
+    require_true(count == 300u64);
+    require_true(verify_revs_sorted(@rows[..], 300u64, 0u64));
+
+    // Re-inserting an existing revision at index 299 is idempotent even at full capacity.
+    mutable dup_rev: [u8; 32];
+    dup_rev[0u64] = 1u8;
+    dup_rev[1u64] = 43u8;
+    require_true(|entrypoints|::retain_revision_in_slice(@mutable rows[..], @mutable count, dup_rev));
+    require_true(count == 300u64);
+
+    // Inserting a 301st distinct revision fails closed at capacity without modifying count.
+    mutable extra_rev: [u8; 32];
+    extra_rev[0u64] = 2u8;
+    extra_rev[1u64] = 0u8;
+    require_true(!|entrypoints|::retain_revision_in_slice(@mutable rows[..], @mutable count, extra_rev));
+    require_true(count == 300u64);
+}

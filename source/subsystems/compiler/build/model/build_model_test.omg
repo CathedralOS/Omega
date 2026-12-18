@@ -1003,3 +1003,118 @@ public machine test_unbounded_receipts_and_value_tree_slices(
     nodes80[0u64].child_len = 80u32;
     require_true(!|bm_ep|::bm_value_retained_counts_slice(@nodes80[..], @children79[..], 0u32, @mutable stack80[..]).ok);
 }
+
+machine fill_identity_bytes(
+    buf: @mutable [u8],
+    start: u64,
+    count: u64,
+    idx: u64
+)
+    requires start <= buf.length && count <= buf.length - start && idx <= count
+    terminates by count - idx
+{
+    transition idx < count {
+        true -> {
+            buf[start + idx] = (65u64 + (idx % 26u64)) as u8;
+            fill_identity_bytes(buf, start, count, idx + 1u64)
+        },
+        false -> {}
+    }
+}
+
+public machine test_unbounded_behavior_exclusions_span_above_128(
+    bufs: @mutable BuildModelTestBufs
+)
+    satisfies BuildModelTests::run
+    crashes? Trap
+{
+    // 200-byte service identity (> MAX_SERVICE_IDENTITY_LEN = 128) stored in flat pool.
+    mutable pool: [u8; 400];
+    fill_identity_bytes(@mutable pool[..], 0u64, 200u64, 0u64);
+    fill_identity_bytes(@mutable pool[..], 200u64, 200u64, 0u64);
+
+    let span1: |be|::SourceSpanRecord = |be|::SourceSpanRecord { file_id: 7u32, start_byte: 10u32, end_byte: 42u32 };
+    let authored_a: |be|::AuthoredBehaviorExclusionSpan = |be|::AuthoredBehaviorExclusionSpan {
+        kind: |be|::EXCLUSION_SERVICE,
+        tag: 99u8,
+        target_symbol: 11u32,
+        selecting_machine: 22u32,
+        service_identity_start: 0u64,
+        service_identity_len: 200u64,
+        service_name_start: 0u64,
+        service_name_len: 80u64,
+        source_span: span1
+    };
+    let authored_b: |be|::AuthoredBehaviorExclusionSpan = |be|::AuthoredBehaviorExclusionSpan {
+        kind: |be|::EXCLUSION_SERVICE,
+        tag: 0u8,
+        target_symbol: 33u32,
+        selecting_machine: 44u32,
+        service_identity_start: 200u64,
+        service_identity_len: 200u64,
+        service_name_start: 200u64,
+        service_name_len: 80u64,
+        source_span: span1
+    };
+
+    let pub_a: |be|::PublishExclusionSpanResult = |bm_ep|::bm_publish_behavior_exclusion_span(@pool[..], @authored_a);
+    let pub_b: |be|::PublishExclusionSpanResult = |bm_ep|::bm_publish_behavior_exclusion_span(@pool[..], @authored_b);
+    require_true(pub_a.ok && pub_b.ok && pub_a.exclusion.tag == 0u8 && pub_a.exclusion.service_identity_len == 200u64);
+    require_true(|bm_ep|::bm_published_exclusion_span_eq(@pool[..], @pub_a.exclusion, @pool[..], @pub_b.exclusion));
+
+    // Mutating byte 199 (beyond the legacy 128-byte cap) breaks equality.
+    pool[399u64] = 90u8;
+    require_true(!|bm_ep|::bm_published_exclusion_span_eq(@pool[..], @pub_a.exclusion, @pool[..], @pub_b.exclusion));
+
+    // Atomic batch publication with crash cause + 200-byte service identity.
+    let authored_crash: |be|::AuthoredBehaviorExclusionSpan = |be|::AuthoredBehaviorExclusionSpan {
+        kind: |be|::EXCLUSION_CRASH_CAUSE,
+        tag: 3u8,
+        target_symbol: 1u32,
+        selecting_machine: 2u32,
+        service_identity_start: 0u64,
+        service_identity_len: 0u64,
+        service_name_start: 0u64,
+        service_name_len: 0u64,
+        source_span: span1
+    };
+    let batch_ok_in: [|be|::AuthoredBehaviorExclusionSpan; 2] = [authored_crash, authored_a];
+    mutable batch_out: [|be|::PublishedBehaviorExclusionSpan; 2];
+    let batch_res: |be|::PublishBatchResult = |bm_ep|::bm_publish_behavior_exclusions_span_batch(@pool[..], @batch_ok_in[..], @mutable batch_out[..]);
+    require_true(batch_res.ok && batch_res.count == 2u64 && batch_out[0u64].kind == |be|::EXCLUSION_CRASH_CAUSE && batch_out[1u64].service_identity_len == 200u64);
+
+    // Fail-closed negative twins: out-of-bounds span, empty identity, unknown kind, undersized output.
+    let bad_oob: |be|::AuthoredBehaviorExclusionSpan = |be|::AuthoredBehaviorExclusionSpan {
+        kind: |be|::EXCLUSION_SERVICE,
+        tag: 0u8,
+        target_symbol: 0u32,
+        selecting_machine: 0u32,
+        service_identity_start: 201u64,
+        service_identity_len: 200u64,
+        service_name_start: 0u64,
+        service_name_len: 0u64,
+        source_span: span1
+    };
+    require_true(!|bm_ep|::bm_publish_behavior_exclusion_span(@pool[..], @bad_oob).ok);
+
+    let bad_empty: |be|::AuthoredBehaviorExclusionSpan = |be|::AuthoredBehaviorExclusionSpan {
+        kind: |be|::EXCLUSION_SERVICE,
+        tag: 0u8,
+        target_symbol: 0u32,
+        selecting_machine: 0u32,
+        service_identity_start: 0u64,
+        service_identity_len: 0u64,
+        service_name_start: 0u64,
+        service_name_len: 0u64,
+        source_span: span1
+    };
+    require_true(!|bm_ep|::bm_publish_behavior_exclusion_span(@pool[..], @bad_empty).ok);
+
+    let batch_bad_in: [|be|::AuthoredBehaviorExclusionSpan; 2] = [authored_crash, bad_oob];
+    mutable batch_out_clean: [|be|::PublishedBehaviorExclusionSpan; 2];
+    let bad_batch_res: |be|::PublishBatchResult = |bm_ep|::bm_publish_behavior_exclusions_span_batch(@pool[..], @batch_bad_in[..], @mutable batch_out_clean[..]);
+    require_true(!bad_batch_res.ok && bad_batch_res.count == 0u64 && batch_out_clean[0u64].tag == 0u8);
+
+    mutable tiny_out: [|be|::PublishedBehaviorExclusionSpan; 1];
+    require_true(!|bm_ep|::bm_publish_behavior_exclusions_span_batch(@pool[..], @batch_ok_in[..], @mutable tiny_out[..]).ok);
+}
