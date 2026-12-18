@@ -120,6 +120,13 @@ public data FunctionCpuOrigins [copy] {
     msr_access: [u64; 16];
 }
 
+public data FunctionCpuOriginsCounts [copy] {
+    status: u64;
+    unmask_count: u64;
+    indirect_call_count: u64;
+    msr_count: u64;
+}
+
 machine bit_for_block(
     b: u64
 ) -> u64
@@ -224,10 +231,10 @@ machine sift_down_positions(
     root_index: u64,
     steps_remaining: u64
 )
-    requires heap_len <= MAX_INSTRS && heap_len <= pos.length && root_index < heap_len && root_index < pos.length
+    requires heap_len <= pos.length && root_index < heap_len
     terminates by steps_remaining
 {
-    transition steps_remaining > 0u64 {
+    transition steps_remaining > 0u64 && root_index < 4611686018427387903u64 {
         true -> {
             let left_child: u64 = (root_index * 2u64) + 1u64;
             match left_child < heap_len && left_child < pos.length {
@@ -259,13 +266,13 @@ machine build_positions_heap(
     count: u64,
     remaining: u64
 )
-    requires count <= MAX_INSTRS && count <= pos.length && remaining <= count && remaining <= pos.length
+    requires count <= pos.length && remaining <= count
     terminates by remaining
 {
     transition remaining > 0u64 {
         true -> {
             let node_index: u64 = remaining - 1u64;
-            sift_down_positions(pos, count, node_index, count);
+            sift_down_positions(pos, count, node_index, 64u64);
             build_positions_heap(pos, count, node_index)
         },
         false -> {}
@@ -276,7 +283,7 @@ machine extract_positions_heap(
     pos: @mutable [InstrPos],
     heap_len: u64
 )
-    requires heap_len <= MAX_INSTRS && heap_len <= pos.length
+    requires heap_len <= pos.length
     terminates by heap_len
 {
     transition heap_len > 1u64 {
@@ -285,7 +292,7 @@ machine extract_positions_heap(
             let top_item: InstrPos = pos[0u64];
             pos[0u64] = pos[last_index];
             pos[last_index] = top_item;
-            sift_down_positions(pos, last_index, 0u64, last_index);
+            sift_down_positions(pos, last_index, 0u64, 64u64);
             extract_positions_heap(pos, last_index)
         },
         false -> {}
@@ -296,7 +303,7 @@ machine sort_positions_heapsort(
     pos: @mutable [InstrPos],
     count: u64
 )
-    requires count <= MAX_INSTRS && count <= pos.length
+    requires count <= pos.length
 {
     match count <= 1u64 {
         true -> {},
@@ -596,29 +603,172 @@ machine binary_search_pos(
     hi: u64,
     instr_id: u64
 ) -> u64
-    requires lo <= hi && hi <= MAX_INSTRS && hi <= pos.length
-    ensures result <= MAX_INSTRS
+    requires lo <= hi && hi <= pos.length
+    ensures result <= pos.length
     terminates by hi - lo
 {
     transition lo < hi {
         true -> {
-            let mid: u64 = lo + (hi - lo) / 2;
-            match mid >= lo && mid < hi && hi - (mid + 1) < hi - lo && mid - lo < hi - lo {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
                 true -> {
                     let cur: u64 = pos[mid].instr_id;
                     match cur == instr_id {
                         true -> mid,
                         _ ->
                             match cur < instr_id {
-                                true -> binary_search_pos(pos, mid + 1, hi, instr_id),
+                                true -> binary_search_pos(pos, mid + 1u64, hi, instr_id),
                                 _ -> binary_search_pos(pos, lo, mid, instr_id)
                             }
                     }
                 },
-                _ -> MAX_INSTRS
+                _ -> pos.length
             }
         },
-        _ -> MAX_INSTRS
+        _ -> pos.length
+    }
+}
+
+machine validate_positions_blocks(
+    pos: @[InstrPos],
+    n: u64,
+    block_count: u64,
+    i: u64
+) -> u64
+    requires n <= pos.length && i <= n
+    terminates by n - i
+{
+    transition i < n {
+        true ->
+            match pos[i].block_idx >= block_count {
+                true -> ERR_INSTR_OUTSIDE_CFG,
+                _ -> validate_positions_blocks(pos, n, block_count, i + 1u64)
+            },
+        _ -> SCS_OK
+    }
+}
+
+// Copies `raw_positions[0..pos_count]` into `positions_out`, sorts by `instr_id`
+// in O(n) (sorted fast path) or O(n log n) heapsort, and rejects duplicate IDs
+// or out-of-range block indices with no fixed instruction ceiling.
+public machine index_instr_positions_slice(
+    raw_positions: @[InstrPos],
+    pos_count: u64,
+    block_count: u64,
+    positions_out: @mutable [InstrPos]
+) -> u64 {
+    match pos_count > raw_positions.length || pos_count > positions_out.length {
+        true -> ERR_CAPACITY,
+        _ -> {
+            copy_positions_loop(raw_positions, positions_out, pos_count, 0u64);
+            match !is_positions_sorted(positions_out, pos_count, 0u64) {
+                true -> sort_positions_heapsort(positions_out, pos_count),
+                _ -> {}
+            };
+            match has_dup_pos(positions_out, pos_count, 0u64) {
+                true -> ERR_DUPLICATE_INSTR_ID,
+                _ -> validate_positions_blocks(positions_out, pos_count, block_count, 0u64)
+            }
+        }
+    }
+}
+
+// Unbounded `graph_precedes` over sorted `positions[0..pos_count]` and Euler-tour
+// `(dom_tin, dom_tout)` intervals (zero fixed block or instruction ceilings).
+public machine graph_precedes_slice(
+    positions: @[InstrPos],
+    pos_count: u64,
+    dom_tin: @[u64],
+    dom_tout: @[u64],
+    first_id: u64,
+    last_id: u64
+) -> PrecedesResult {
+    match pos_count > positions.length || dom_tin.length != dom_tout.length {
+        true -> PrecedesResult { status: ERR_CAPACITY, value: 0u64 },
+        _ ->
+            match !is_positions_sorted(positions, pos_count, 0u64) {
+                true -> PrecedesResult { status: ERR_INVALID_INPUT, value: 0u64 },
+                _ -> {
+                    let b_n: u64 = dom_tin.length;
+                    let ai: u64 = binary_search_pos(positions, 0u64, pos_count, first_id);
+                    let bi: u64 = binary_search_pos(positions, 0u64, pos_count, last_id);
+                    match ai >= pos_count || bi >= pos_count {
+                        true -> PrecedesResult { status: ERR_INSTR_OUTSIDE_CFG, value: 0u64 },
+                        _ -> {
+                            let a: InstrPos = positions[ai];
+                            let b: InstrPos = positions[bi];
+                            match a.block_idx >= b_n || b.block_idx >= b_n {
+                                true -> PrecedesResult { status: ERR_INSTR_OUTSIDE_CFG, value: 0u64 },
+                                _ -> {
+                                    let both_reach: bool = dom_tin[a.block_idx] != 0u64 && dom_tin[b.block_idx] != 0u64;
+                                    match !both_reach {
+                                        true -> PrecedesResult { status: SCS_OK, value: 0u64 },
+                                        _ -> {
+                                            let prec: bool = match a.block_idx == b.block_idx {
+                                                true -> a.pos_idx < b.pos_idx,
+                                                _ -> control_euler_dominates(dom_tin, dom_tout, a.block_idx, b.block_idx)
+                                            };
+                                            PrecedesResult {
+                                                status: SCS_OK,
+                                                value: match prec {
+                                                    true -> 1u64,
+                                                    _ -> 0u64
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+// Unbounded `graph_block_dominates` over sorted `positions[0..pos_count]` and
+// Euler-tour `(dom_tin, dom_tout)` intervals.
+public machine graph_block_dominates_slice(
+    positions: @[InstrPos],
+    pos_count: u64,
+    dom_tin: @[u64],
+    dom_tout: @[u64],
+    block_id: u64,
+    instr_id: u64
+) -> PrecedesResult {
+    match pos_count > positions.length || dom_tin.length != dom_tout.length {
+        true -> PrecedesResult { status: ERR_CAPACITY, value: 0u64 },
+        _ ->
+            match !is_positions_sorted(positions, pos_count, 0u64) {
+                true -> PrecedesResult { status: ERR_INVALID_INPUT, value: 0u64 },
+                _ -> {
+                    let b_n: u64 = dom_tin.length;
+                    let idx: u64 = binary_search_pos(positions, 0u64, pos_count, instr_id);
+                    match idx >= pos_count {
+                        true -> PrecedesResult { status: ERR_INSTR_OUTSIDE_CFG, value: 0u64 },
+                        _ -> {
+                            let dst: u64 = positions[idx].block_idx;
+                            match dst >= b_n {
+                                true -> PrecedesResult { status: ERR_INSTR_OUTSIDE_CFG, value: 0u64 },
+                                _ ->
+                                    match block_id >= b_n {
+                                        true -> PrecedesResult { status: SCS_OK, value: 0u64 },
+                                        _ -> {
+                                            let ok: bool = control_euler_dominates(dom_tin, dom_tout, block_id, dst);
+                                            PrecedesResult {
+                                                status: SCS_OK,
+                                                value: match ok {
+                                                    true -> 1u64,
+                                                    _ -> 0u64
+                                                }
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
     }
 }
 
@@ -815,6 +965,23 @@ machine spill_flow_pass(
     }
 }
 
+machine zero_spill_entries(
+    entries: @mutable [SpillWriter],
+    count: u64,
+    i: u64
+)
+    requires count <= entries.length && i <= count
+    terminates by count - i
+{
+    transition i < count {
+        true -> {
+            entries[i] = SpillWriter { tag: WRITER_UNREACHABLE, store_id: 0u64 };
+            zero_spill_entries(entries, count, i + 1u64)
+        },
+        _ -> {}
+    }
+}
+
 machine spill_flow_fixpoint(
     blocks: @[SelectedBlockInput],
     block_count: u64,
@@ -823,16 +990,183 @@ machine spill_flow_fixpoint(
     remaining_passes: u64
 )
     requires block_count <=
-    blocks.length && block_count <= last_stores.length && block_count <= entries.length && remaining_passes <= 48
+    blocks.length && block_count <= last_stores.length && block_count <= entries.length
     terminates by remaining_passes
 {
-    transition remaining_passes > 0 {
+    transition remaining_passes > 0u64 {
         true ->
-            match spill_flow_pass(blocks, block_count, last_stores, entries, 0, false) {
-                true -> spill_flow_fixpoint(blocks, block_count, last_stores, entries, remaining_passes - 1),
+            match spill_flow_pass(blocks, block_count, last_stores, entries, 0u64, false) {
+                true -> spill_flow_fixpoint(blocks, block_count, last_stores, entries, remaining_passes - 1u64),
                 _ -> {}
             },
         _ -> {}
+    }
+}
+
+// Unbounded reaching-writer spill dataflow over `SelectedBlockInput` blocks
+// writing into caller-owned `entries_out` (dirty-scratch safe).
+public machine compute_spill_entries_slice(
+    blocks: @[SelectedBlockInput],
+    block_count: u64,
+    entry: u64,
+    last_stores: @[u64],
+    entries_out: @mutable [SpillWriter]
+) -> u64 {
+    match block_count > blocks.length || block_count > last_stores.length || block_count > entries_out.length || block_count > 3074457345618258600u64 {
+        true -> ERR_CAPACITY,
+        _ -> {
+            let brc: u64 = validate_blocks_loop(blocks, block_count, 0u64);
+            match brc != SCS_OK {
+                true -> brc,
+                _ ->
+                    match entry >= block_count {
+                        true -> ERR_NO_ENTRY_BLOCK,
+                        _ -> {
+                            zero_spill_entries(entries_out, block_count, 0u64);
+                            entries_out[entry] = SpillWriter { tag: WRITER_MISSING, store_id: 0u64 };
+                            spill_flow_fixpoint(blocks, block_count, last_stores, entries_out, block_count * 3u64 + 1u64);
+                            SCS_OK
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine validate_csr_succ_targets(
+    succ_targets: @[u64],
+    start: u64,
+    end: u64,
+    block_count: u64,
+    i: u64
+) -> u64
+    requires start <= i && i <= end && end <= succ_targets.length
+    terminates by end - i
+{
+    transition i < end {
+        true ->
+            match succ_targets[i] >= block_count {
+                true -> ERR_BRANCH_OUTSIDE_FN,
+                _ -> validate_csr_succ_targets(succ_targets, start, end, block_count, i + 1u64)
+            },
+        _ -> SCS_OK
+    }
+}
+
+machine validate_csr_succ_offsets(
+    succ_offsets: @[u64],
+    succ_targets: @[u64],
+    block_count: u64,
+    b: u64
+) -> u64
+    requires block_count < succ_offsets.length && b <= block_count
+    terminates by block_count - b
+{
+    transition b < block_count {
+        true -> {
+            let s: u64 = succ_offsets[b];
+            let e: u64 = succ_offsets[b + 1u64];
+            match s > e || e > succ_targets.length {
+                true -> ERR_INVALID_INPUT,
+                _ -> {
+                    let rc: u64 = validate_csr_succ_targets(succ_targets, s, e, block_count, s);
+                    match rc != SCS_OK {
+                        true -> rc,
+                        _ -> validate_csr_succ_offsets(succ_offsets, succ_targets, block_count, b + 1u64)
+                    }
+                }
+            }
+        },
+        _ -> SCS_OK
+    }
+}
+
+machine spill_flow_csr_pass(
+    block_count: u64,
+    succ_offsets: @[u64],
+    succ_targets: @[u64],
+    last_stores: @[u64],
+    entries: @mutable [SpillWriter],
+    i: u64,
+    changed: bool
+) -> bool
+    requires block_count < succ_offsets.length && block_count <= last_stores.length && block_count <= entries.length && i <= block_count
+    terminates by block_count - i
+{
+    transition i < block_count {
+        true -> {
+            let ent: SpillWriter = entries[i];
+            let next_changed: bool = match ent.tag == WRITER_UNREACHABLE {
+                true -> changed,
+                _ -> {
+                    let last_id: u64 = last_stores[i];
+                    let outgoing: SpillWriter = match last_id != 0u64 {
+                        true -> SpillWriter { tag: WRITER_STORE, store_id: last_id },
+                        _ -> ent
+                    };
+                    let s: u64 = succ_offsets[i];
+                    let e: u64 = succ_offsets[i + 1u64];
+                    match s <= e && e <= succ_targets.length {
+                        true -> propagate_to_succs(@succ_targets[s..e], e - s, block_count, outgoing, entries, 0u64, changed),
+                        _ -> changed
+                    }
+                }
+            };
+            spill_flow_csr_pass(block_count, succ_offsets, succ_targets, last_stores, entries, i + 1u64, next_changed)
+        },
+        _ -> changed
+    }
+}
+
+machine spill_flow_csr_fixpoint(
+    block_count: u64,
+    succ_offsets: @[u64],
+    succ_targets: @[u64],
+    last_stores: @[u64],
+    entries: @mutable [SpillWriter],
+    remaining_passes: u64
+)
+    requires block_count < succ_offsets.length && block_count <= last_stores.length && block_count <= entries.length
+    terminates by remaining_passes
+{
+    transition remaining_passes > 0u64 {
+        true ->
+            match spill_flow_csr_pass(block_count, succ_offsets, succ_targets, last_stores, entries, 0u64, false) {
+                true -> spill_flow_csr_fixpoint(block_count, succ_offsets, succ_targets, last_stores, entries, remaining_passes - 1u64),
+                _ -> {}
+            },
+        _ -> {}
+    }
+}
+
+// Unbounded reaching-writer spill dataflow over CSR successors (no fixed block
+// count or 4-successor fanout cap; dirty-scratch safe).
+public machine compute_spill_entries_csr_slice(
+    block_count: u64,
+    entry: u64,
+    succ_offsets: @[u64],
+    succ_targets: @[u64],
+    last_stores: @[u64],
+    entries_out: @mutable [SpillWriter]
+) -> u64 {
+    match block_count >= succ_offsets.length || block_count > last_stores.length || block_count > entries_out.length || block_count > 3074457345618258600u64 {
+        true -> ERR_CAPACITY,
+        _ -> {
+            let vrc: u64 = validate_csr_succ_offsets(succ_offsets, succ_targets, block_count, 0u64);
+            match vrc != SCS_OK {
+                true -> vrc,
+                _ ->
+                    match entry >= block_count {
+                        true -> ERR_NO_ENTRY_BLOCK,
+                        _ -> {
+                            zero_spill_entries(entries_out, block_count, 0u64);
+                            entries_out[entry] = SpillWriter { tag: WRITER_MISSING, store_id: 0u64 };
+                            spill_flow_csr_fixpoint(block_count, succ_offsets, succ_targets, last_stores, entries_out, block_count * 3u64 + 1u64);
+                            SCS_OK
+                        }
+                    }
+            }
+        }
     }
 }
 
@@ -843,32 +1177,14 @@ public machine compute_spill_entries(
     last_stores: @[u64]
 ) -> SpillFlowResult {
     mutable out: SpillFlowResult;
-    match block_count > MAX_BLOCKS || block_count > blocks.length || block_count > last_stores.length {
+    match block_count > MAX_BLOCKS {
         true -> {
             out.status = ERR_CAPACITY;
             out
         },
         _ -> {
-            let brc: u64 = validate_blocks_loop(blocks, block_count, 0);
-            match brc != SCS_OK {
-                true -> {
-                    out.status = brc;
-                    out
-                },
-                _ ->
-                    match entry >= block_count {
-                        true -> {
-                            out.status = ERR_NO_ENTRY_BLOCK;
-                            out
-                        },
-                        _ -> {
-                            out.entries[entry] = SpillWriter { tag: WRITER_MISSING, store_id: 0 };
-                            spill_flow_fixpoint(blocks, block_count, last_stores, @mutable out.entries[..], 48);
-                            out.status = SCS_OK;
-                            out
-                        }
-                    }
-            }
+            out.status = compute_spill_entries_slice(blocks, block_count, entry, last_stores, @mutable out.entries[..]);
+            out
         }
     }
 }
@@ -881,33 +1197,99 @@ machine stores_is_sorted(
     requires n <= stores.length && i <= n
     terminates by n - i
 {
-    transition n > 0 && i < n - 1 {
+    transition n > 0u64 && i < n - 1u64 {
         true ->
-            match stores[i].position <= stores[i + 1].position {
-                true -> stores_is_sorted(stores, n, i + 1),
+            match stores[i].position <= stores[i + 1u64].position {
+                true -> stores_is_sorted(stores, n, i + 1u64),
                 _ -> false
             },
         _ -> true
     }
 }
 
+// O(log N) binary search for the last store in sorted `stores[0..n]` with
+// `position < load_pos`, returning `0` if none precedes `load_pos`.
 machine find_last_store_before(
     stores: @[BlockStore],
     n: u64,
-    load_pos: u64,
-    idx: u64,
-    best_id: u64
+    load_pos: u64
 ) -> u64
-    requires n <= stores.length && idx <= n
-    terminates by n - idx
+    requires n <= stores.length
 {
-    transition idx < n {
-        true ->
-            match stores[idx].position < load_pos {
-                true -> find_last_store_before(stores, n, load_pos, idx + 1, stores[idx].store_id),
-                _ -> best_id
+    let ub: u64 = lower_bound_pos(stores, 0u64, n, load_pos);
+    match ub > 0u64 && ub <= n {
+        true -> stores[ub - 1u64].store_id,
+        _ -> 0u64
+    }
+
+    machine lower_bound_pos(
+        stores: @[BlockStore],
+        lo: u64,
+        hi: u64,
+        load_pos: u64
+    ) -> u64
+        requires lo <= hi && hi <= stores.length
+        ensures result <= hi
+        terminates by hi - lo
+    {
+        transition lo < hi {
+            true -> {
+                let mid: u64 = lo + (hi - lo) / 2u64;
+                match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
+                    true ->
+                        match stores[mid].position < load_pos {
+                            true -> lower_bound_pos(stores, mid + 1u64, hi, load_pos),
+                            _ -> lower_bound_pos(stores, lo, mid, load_pos)
+                        },
+                    _ -> lo
+                }
             },
-        _ -> best_id
+            _ -> lo
+        }
+    }
+}
+
+// Unbounded spill-writer resolution over caller-owned `entries[0..block_count]`
+// and sorted `stores_in_block[0..store_count]` (O(log N) store lookup).
+public machine resolve_spill_writer_slice(
+    entries: @[SpillWriter],
+    block_count: u64,
+    block_idx: u64,
+    stores_in_block: @[BlockStore],
+    store_count: u64,
+    load_pos: u64
+) -> ResolvedWriter {
+    match block_count > entries.length || store_count > stores_in_block.length {
+        true -> ResolvedWriter { status: ERR_CAPACITY, store_id: 0u64 },
+        _ ->
+            match !stores_is_sorted(stores_in_block, store_count, 0u64) {
+                true -> ResolvedWriter { status: ERR_INVALID_INPUT, store_id: 0u64 },
+                _ ->
+                    match block_idx >= block_count {
+                        true -> ResolvedWriter { status: ERR_UNREACHABLE_RELOAD, store_id: 0u64 },
+                        _ -> {
+                            let entry_writer: SpillWriter = entries[block_idx];
+                            match entry_writer.tag > WRITER_DIFFERENT {
+                                true -> ResolvedWriter { status: ERR_INVALID_INPUT, store_id: 0u64 },
+                                _ ->
+                                    match entry_writer.tag == WRITER_UNREACHABLE {
+                                        true -> ResolvedWriter { status: ERR_UNREACHABLE_RELOAD, store_id: 0u64 },
+                                        _ -> {
+                                            let local_store: u64 = find_last_store_before(stores_in_block, store_count, load_pos);
+                                            match local_store != 0u64 {
+                                                true -> ResolvedWriter { status: SCS_OK, store_id: local_store },
+                                                _ ->
+                                                    match entry_writer.tag == WRITER_STORE {
+                                                        true -> ResolvedWriter { status: SCS_OK, store_id: entry_writer.store_id },
+                                                        _ -> ResolvedWriter { status: ERR_NO_SINGLE_WRITER, store_id: 0u64 }
+                                                    }
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+            }
     }
 }
 
@@ -919,39 +1301,11 @@ public machine resolve_spill_writer(
     load_pos: u64
 ) -> ResolvedWriter {
     match flow.status != SCS_OK {
-        true -> ResolvedWriter { status: flow.status, store_id: 0 },
+        true -> ResolvedWriter { status: flow.status, store_id: 0u64 },
         _ ->
-            match store_count > MAX_STORES || store_count > stores_in_block.length {
-                true -> ResolvedWriter { status: ERR_CAPACITY, store_id: 0 },
-                _ ->
-                    match !stores_is_sorted(stores_in_block, store_count, 0) {
-                        true -> ResolvedWriter { status: ERR_INVALID_INPUT, store_id: 0 },
-                        _ ->
-                            match block_idx >= MAX_BLOCKS {
-                                true -> ResolvedWriter { status: ERR_UNREACHABLE_RELOAD, store_id: 0 },
-                                _ -> {
-                                    let entry_writer: SpillWriter = flow.entries[block_idx];
-                                    match entry_writer.tag > WRITER_DIFFERENT {
-                                        true -> ResolvedWriter { status: ERR_INVALID_INPUT, store_id: 0 },
-                                        _ ->
-                                            match entry_writer.tag == WRITER_UNREACHABLE {
-                                                true -> ResolvedWriter { status: ERR_UNREACHABLE_RELOAD, store_id: 0 },
-                                                _ -> {
-                                                    let local_store: u64 = find_last_store_before(stores_in_block, store_count, load_pos, 0, 0);
-                                                    match local_store != 0 {
-                                                        true -> ResolvedWriter { status: SCS_OK, store_id: local_store },
-                                                        _ ->
-                                                            match entry_writer.tag == WRITER_STORE {
-                                                                true -> ResolvedWriter { status: SCS_OK, store_id: entry_writer.store_id },
-                                                                _ -> ResolvedWriter { status: ERR_NO_SINGLE_WRITER, store_id: 0 }
-                                                            }
-                                                    }
-                                                }
-                                            }
-                                    }
-                                }
-                            }
-                    }
+            match store_count > MAX_STORES {
+                true -> ResolvedWriter { status: ERR_CAPACITY, store_id: 0u64 },
+                _ -> resolve_spill_writer_slice(@flow.entries[..], MAX_BLOCKS, block_idx, stores_in_block, store_count, load_pos)
             }
     }
 }
@@ -972,67 +1326,192 @@ machine validate_cpu_origin_instrs(
         true ->
             match instrs[i].kind > KIND_PRIVILEGED_CRASH {
                 true -> false,
-                _ -> validate_cpu_origin_instrs(instrs, n, i + 1)
+                _ -> validate_cpu_origin_instrs(instrs, n, i + 1u64)
             },
         _ -> true
     }
 }
 
-machine capture_cpu_origins_loop(
+machine capture_cpu_origins_slice_loop(
     instrs: @[CpuOriginInstr],
     n: u64,
     idx: u64,
-    out: @mutable FunctionCpuOrigins,
+    unmask_ids: @mutable [u64],
+    unmask_kinds: @mutable [u64],
+    indirect_call_ids: @mutable [u64],
+    msr_ids: @mutable [u64],
+    msr_access: @mutable [u64],
     u_n: u64,
     c_n: u64,
     m_n: u64
-)
-    requires n <= MAX_BLOCKS && n <= instrs.length && idx <= n && u_n <= idx && c_n <= idx && m_n <= idx
+) -> FunctionCpuOriginsCounts
+    requires n <= instrs.length && idx <= n
+    requires unmask_ids.length == unmask_kinds.length && u_n <= unmask_ids.length
+    requires c_n <= indirect_call_ids.length
+    requires msr_ids.length == msr_access.length && m_n <= msr_ids.length
     terminates by n - idx
 {
     transition idx < n {
         true -> {
             let cur: CpuOriginInstr = instrs[idx];
             match cur.kind == KIND_INDIRECT_CALL {
-                true -> {
-                    out.indirect_call_ids[c_n] = cur.instr_id;
-                    out.indirect_call_count = c_n + 1;
-                    capture_cpu_origins_loop(instrs, n, idx + 1, out, u_n, c_n + 1, m_n)
-                },
-                _ ->
-                    match cur.kind == KIND_INT_ENABLE {
+                true ->
+                    match c_n < indirect_call_ids.length {
+                        false -> FunctionCpuOriginsCounts {
+                                status: ERR_CAPACITY,
+                                unmask_count: u_n,
+                                indirect_call_count: c_n,
+                                msr_count: m_n
+                            },
                         true -> {
-                            out.unmask_ids[u_n] = cur.instr_id;
-                            out.unmask_kinds[u_n] = UNMASK_ENABLE;
-                            out.unmask_count = u_n + 1;
-                            capture_cpu_origins_loop(instrs, n, idx + 1, out, u_n + 1, c_n, m_n)
-                        },
-                        _ ->
-                            match cur.kind == KIND_RESTORE_FLAGS_OR_PRIV_EXIT {
+                            indirect_call_ids[c_n] = cur.instr_id;
+                            capture_cpu_origins_slice_loop(
+                                instrs,
+                                n,
+                                idx + 1u64,
+                                unmask_ids,
+                                unmask_kinds,
+                                indirect_call_ids,
+                                msr_ids,
+                                msr_access,
+                                u_n,
+                                c_n + 1u64,
+                                m_n
+                            )
+                        }
+                    },
+                _ ->
+                    match cur.kind == KIND_INT_ENABLE || cur.kind == KIND_RESTORE_FLAGS_OR_PRIV_EXIT {
+                        true ->
+                            match u_n < unmask_ids.length {
+                                false -> FunctionCpuOriginsCounts {
+                                        status: ERR_CAPACITY,
+                                        unmask_count: u_n,
+                                        indirect_call_count: c_n,
+                                        msr_count: m_n
+                                    },
                                 true -> {
-                                    out.unmask_ids[u_n] = cur.instr_id;
-                                    out.unmask_kinds[u_n] = UNMASK_RESTORE_UNKNOWN_FLAGS;
-                                    out.unmask_count = u_n + 1;
-                                    capture_cpu_origins_loop(instrs, n, idx + 1, out, u_n + 1, c_n, m_n)
-                                },
-                                _ ->
-                                    match cur.kind == KIND_MSR_READ || cur.kind == KIND_MSR_WRITE {
+                                    unmask_ids[u_n] = cur.instr_id;
+                                    unmask_kinds[u_n] = match cur.kind == KIND_INT_ENABLE {
+                                        true -> UNMASK_ENABLE,
+                                        _ -> UNMASK_RESTORE_UNKNOWN_FLAGS
+                                    };
+                                    capture_cpu_origins_slice_loop(
+                                        instrs,
+                                        n,
+                                        idx + 1u64,
+                                        unmask_ids,
+                                        unmask_kinds,
+                                        indirect_call_ids,
+                                        msr_ids,
+                                        msr_access,
+                                        u_n + 1u64,
+                                        c_n,
+                                        m_n
+                                    )
+                                }
+                            },
+                        _ ->
+                            match cur.kind == KIND_MSR_READ || cur.kind == KIND_MSR_WRITE {
+                                true ->
+                                    match m_n < msr_ids.length {
+                                        false -> FunctionCpuOriginsCounts {
+                                                status: ERR_CAPACITY,
+                                                unmask_count: u_n,
+                                                indirect_call_count: c_n,
+                                                msr_count: m_n
+                                            },
                                         true -> {
-                                            out.msr_ids[m_n] = cur.instr_id;
-                                            out.msr_access[m_n] = match cur.kind == KIND_MSR_READ {
+                                            msr_ids[m_n] = cur.instr_id;
+                                            msr_access[m_n] = match cur.kind == KIND_MSR_READ {
                                                 true -> MSR_READ,
                                                 _ -> MSR_WRITE
                                             };
-                                            out.msr_count = m_n + 1;
-                                            capture_cpu_origins_loop(instrs, n, idx + 1, out, u_n, c_n, m_n + 1)
-                                        },
-                                        _ -> capture_cpu_origins_loop(instrs, n, idx + 1, out, u_n, c_n, m_n)
-                                    }
+                                            capture_cpu_origins_slice_loop(
+                                                instrs,
+                                                n,
+                                                idx + 1u64,
+                                                unmask_ids,
+                                                unmask_kinds,
+                                                indirect_call_ids,
+                                                msr_ids,
+                                                msr_access,
+                                                u_n,
+                                                c_n,
+                                                m_n + 1u64
+                                            )
+                                        }
+                                    },
+                                _ ->
+                                    capture_cpu_origins_slice_loop(
+                                        instrs,
+                                        n,
+                                        idx + 1u64,
+                                        unmask_ids,
+                                        unmask_kinds,
+                                        indirect_call_ids,
+                                        msr_ids,
+                                        msr_access,
+                                        u_n,
+                                        c_n,
+                                        m_n
+                                    )
                             }
                     }
             }
         },
-        _ -> {}
+        _ -> FunctionCpuOriginsCounts {
+                status: SCS_OK,
+                unmask_count: u_n,
+                indirect_call_count: c_n,
+                msr_count: m_n
+            }
+    }
+}
+
+// Unbounded CPU-origin capture writing into caller-owned output slices.
+public machine capture_function_cpu_origins_slice(
+    instrs: @[CpuOriginInstr],
+    count: u64,
+    unmask_ids_out: @mutable [u64],
+    unmask_kinds_out: @mutable [u64],
+    indirect_call_ids_out: @mutable [u64],
+    msr_ids_out: @mutable [u64],
+    msr_access_out: @mutable [u64]
+) -> FunctionCpuOriginsCounts
+    requires unmask_ids_out.length == unmask_kinds_out.length
+    requires msr_ids_out.length == msr_access_out.length
+{
+    match count > instrs.length {
+        true -> FunctionCpuOriginsCounts {
+                status: ERR_CAPACITY,
+                unmask_count: 0u64,
+                indirect_call_count: 0u64,
+                msr_count: 0u64
+            },
+        _ ->
+            match !validate_cpu_origin_instrs(instrs, count, 0u64) {
+                true -> FunctionCpuOriginsCounts {
+                        status: ERR_INVALID_INPUT,
+                        unmask_count: 0u64,
+                        indirect_call_count: 0u64,
+                        msr_count: 0u64
+                    },
+                _ ->
+                    capture_cpu_origins_slice_loop(
+                        instrs,
+                        count,
+                        0u64,
+                        unmask_ids_out,
+                        unmask_kinds_out,
+                        indirect_call_ids_out,
+                        msr_ids_out,
+                        msr_access_out,
+                        0u64,
+                        0u64,
+                        0u64
+                    )
+            }
     }
 }
 
@@ -1041,23 +1520,27 @@ public machine capture_function_cpu_origins(
     count: u64
 ) -> FunctionCpuOrigins {
     mutable out: FunctionCpuOrigins;
-    match count > MAX_BLOCKS || count > instrs.length {
+    match count > MAX_BLOCKS {
         true -> {
             out.status = ERR_CAPACITY;
             out
         },
-        _ ->
-            match !validate_cpu_origin_instrs(instrs, count, 0) {
-                true -> {
-                    out.status = ERR_INVALID_INPUT;
-                    out
-                },
-                _ -> {
-                    capture_cpu_origins_loop(instrs, count, 0, @mutable out, 0, 0, 0);
-                    out.status = SCS_OK;
-                    out
-                }
-            }
+        _ -> {
+            let counts: FunctionCpuOriginsCounts = capture_function_cpu_origins_slice(
+                instrs,
+                count,
+                @mutable out.unmask_ids[..],
+                @mutable out.unmask_kinds[..],
+                @mutable out.indirect_call_ids[..],
+                @mutable out.msr_ids[..],
+                @mutable out.msr_access[..]
+            );
+            out.status = counts.status;
+            out.unmask_count = counts.unmask_count;
+            out.indirect_call_count = counts.indirect_call_count;
+            out.msr_count = counts.msr_count;
+            out
+        }
     }
 }
 
@@ -1074,23 +1557,57 @@ machine verify_priv_term_blocks(
     transition idx < n {
         true -> {
             let b: SelectedBlockInput = blocks[idx];
-            match b.has_trap_terminator > 1 || b.has_body_privileged_crash > 1 || b.terminator_kind > KIND_PRIVILEGED_CRASH {
+            match b.has_trap_terminator > 1u64 || b.has_body_privileged_crash > 1u64 || b.terminator_kind > KIND_PRIVILEGED_CRASH {
                 true -> ERR_INVALID_INPUT,
                 _ ->
-                    match b.has_body_privileged_crash != 0 {
+                    match b.has_body_privileged_crash != 0u64 {
                         true -> ERR_PRIV_NON_TERMINATOR_STOP,
                         _ -> {
-                            let bad_trap: bool = (b.has_trap_terminator == 1 && b.terminator_kind != expected_trap_kind) || (b.has_trap_terminator == 0
+                            let bad_trap: bool = (b.has_trap_terminator == 1u64 && b.terminator_kind != expected_trap_kind) || (b.has_trap_terminator == 0u64
                                 && b.terminator_kind == KIND_PRIVILEGED_CRASH);
                             match bad_trap {
                                 true -> ERR_PRIV_TRAP_KIND_MISMATCH,
-                                _ -> verify_priv_term_blocks(blocks, n, expected_trap_kind, idx + 1)
+                                _ -> verify_priv_term_blocks(blocks, n, expected_trap_kind, idx + 1u64)
                             }
                         }
                     }
             }
         },
         _ -> SCS_OK
+    }
+}
+
+// Unbounded privileged termination verification over arbitrary-length block slices.
+public machine verify_privileged_termination_slice(
+    has_execution: u64,
+    exec_psi: u64,
+    exec_target: u64,
+    exec_machine: u64,
+    has_bootstrap_assumption: u64,
+    selected_psi: u64,
+    selected_target: u64,
+    selected_entry: u64,
+    blocks: @[SelectedBlockInput],
+    block_count: u64
+) -> u64 {
+    match block_count > blocks.length {
+        true -> ERR_CAPACITY,
+        _ ->
+            match has_execution > 1u64 || has_bootstrap_assumption > 1u64 {
+                true -> ERR_INVALID_INPUT,
+                _ ->
+                    match has_execution == 1u64 && (exec_psi != selected_psi || exec_target != selected_target || exec_machine != selected_entry
+                            || has_bootstrap_assumption == 0u64) {
+                        true -> ERR_PRIV_DOMAIN_MISMATCH,
+                        _ -> {
+                            let expected: u64 = match has_execution == 1u64 {
+                                true -> KIND_PRIVILEGED_CRASH,
+                                _ -> KIND_CRASH
+                            };
+                            verify_priv_term_blocks(blocks, block_count, expected, 0u64)
+                        }
+                    }
+            }
     }
 }
 
@@ -1106,24 +1623,21 @@ public machine verify_privileged_termination(
     blocks: @[SelectedBlockInput],
     block_count: u64
 ) -> u64 {
-    match block_count > MAX_BLOCKS || block_count > blocks.length {
+    match block_count > MAX_BLOCKS {
         true -> ERR_CAPACITY,
         _ ->
-            match has_execution > 1 || has_bootstrap_assumption > 1 {
-                true -> ERR_INVALID_INPUT,
-                _ ->
-                    match has_execution == 1 && (exec_psi != selected_psi || exec_target != selected_target || exec_machine != selected_entry
-                            || has_bootstrap_assumption == 0) {
-                        true -> ERR_PRIV_DOMAIN_MISMATCH,
-                        _ -> {
-                            let expected: u64 = match has_execution == 1 {
-                                true -> KIND_PRIVILEGED_CRASH,
-                                _ -> KIND_CRASH
-                            };
-                            verify_priv_term_blocks(blocks, block_count, expected, 0)
-                        }
-                    }
-            }
+            verify_privileged_termination_slice(
+                has_execution,
+                exec_psi,
+                exec_target,
+                exec_machine,
+                has_bootstrap_assumption,
+                selected_psi,
+                selected_target,
+                selected_entry,
+                blocks,
+                block_count
+            )
     }
 }
 
