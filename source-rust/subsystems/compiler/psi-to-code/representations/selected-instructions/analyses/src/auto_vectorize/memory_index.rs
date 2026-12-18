@@ -1,0 +1,326 @@
+use super::*;
+
+pub(super) fn row(
+    catalog: &PreparedRegisterConstraintCatalog,
+    key: RegisterConstraintKey,
+) -> Result<&register_model::RegisterInstructionConstraint, VectorizationError> {
+    catalog
+        .constraint(key)
+        .ok_or(VectorizationError::MissingConstraint(key))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum BlockPredecessor {
+    None,
+    Single(SelectedBlockId),
+    Multiple,
+}
+
+pub(super) struct LoopCfgIndex {
+    pub(super) predecessors: Vec<BlockPredecessor>,
+    pub(super) block_index_by_id: Vec<usize>,
+}
+
+impl LoopCfgIndex {
+    pub(super) fn build(function: &SelectedFunction) -> Self {
+        let table_len = function
+            .blocks
+            .iter()
+            .map(|block| block.id.0 as usize + 1)
+            .max()
+            .unwrap_or(0);
+        let mut predecessors = vec![BlockPredecessor::None; table_len];
+        let mut block_index_by_id = vec![usize::MAX; table_len];
+        for (block_idx, block) in function.blocks.iter().enumerate() {
+            block_index_by_id[block.id.0 as usize] = block_idx;
+            for successor in terminator_successors(&block.terminator) {
+                if let Some(slot) = predecessors.get_mut(successor.block.0 as usize) {
+                    *slot = match *slot {
+                        BlockPredecessor::None => BlockPredecessor::Single(block.id),
+                        BlockPredecessor::Single(existing) if existing == block.id => {
+                            BlockPredecessor::Single(existing)
+                        }
+                        BlockPredecessor::Single(_) | BlockPredecessor::Multiple => {
+                            BlockPredecessor::Multiple
+                        }
+                    };
+                }
+            }
+        }
+        Self {
+            predecessors,
+            block_index_by_id,
+        }
+    }
+
+    pub(super) fn block<'a>(
+        &self,
+        function: &'a SelectedFunction,
+        id: SelectedBlockId,
+    ) -> Option<&'a SelectedBlock> {
+        let idx = self
+            .block_index_by_id
+            .get(id.0 as usize)
+            .copied()
+            .unwrap_or(usize::MAX);
+        function.blocks.get(idx)
+    }
+}
+
+/// Inlined memory rows can still refer to a callee's places. Only the
+/// caller's structural parameters can prove disjointness here. Track each
+/// scalar copy or field projection with a single definition, regardless
+/// of how many helper calls separate the access from the parameter.
+#[derive(Clone, Copy)]
+pub(super) enum PointerOrigin {
+    Undefined,
+    Parameter(PlaceId),
+    Projection(VirtualRegisterId, u32),
+    Unknown,
+}
+
+impl PointerOrigin {
+    pub(super) fn index(function: &SelectedFunction) -> Vec<Self> {
+        use selected_instructions::{SelectedCasePayloadTransport, SelectedValueTransport};
+        let mut origins: Vec<_> = function
+            .virtual_registers
+            .iter()
+            .map(|register| match register.origin {
+                VirtualRegisterOrigin::StructuralParameter { place, .. }
+                    if register.definition_site.is_none() =>
+                {
+                    Self::Parameter(place)
+                }
+                _ => Self::Undefined,
+            })
+            .collect();
+        for block in &function.blocks {
+            for instruction in block
+                .instructions
+                .iter()
+                .chain(std::iter::once(terminator_instruction(&block.terminator)))
+            {
+                for defined in instruction.vreg_defs() {
+                    let slot = &mut origins[defined.0 as usize];
+                    *slot = match (*slot, instruction.kind, instruction.operands.as_slice()) {
+                        (Self::Undefined, SelectedInstructionKind::CopyI64, [input, result])
+                            if result.virtual_register == defined =>
+                        {
+                            Self::Projection(input.virtual_register, 0)
+                        }
+                        (
+                            Self::Undefined,
+                            SelectedInstructionKind::AddressOffset { byte_offset },
+                            [input, result],
+                        ) if result.virtual_register == defined => {
+                            Self::Projection(input.virtual_register, byte_offset)
+                        }
+                        _ => Self::Unknown,
+                    };
+                }
+            }
+            for edge in terminator_successors(&block.terminator) {
+                for binding in &edge.bindings {
+                    if let SelectedValueTransport::Registers { parameter, .. } = binding.transport {
+                        origins[parameter.0 as usize] = Self::Unknown;
+                    }
+                }
+                if let Some(case) = &edge.structural_case {
+                    for payload in &case.payloads {
+                        match payload.transport {
+                            SelectedCasePayloadTransport::Registers { parameter, .. }
+                            | SelectedCasePayloadTransport::Unmaterialized { parameter } => {
+                                origins[parameter.0 as usize] = Self::Unknown;
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+            }
+        }
+        origins
+    }
+}
+
+pub(super) struct MemoryPlaceIndex {
+    pub(super) pointer_origins: std::cell::OnceCell<Vec<PointerOrigin>>,
+    // Memory rows are appended during emission, so their dense indices
+    // remain stable while the function's access table grows.
+    pub(super) access_by_inst: Vec<u32>,
+    pub(super) copy_or_load0_def_by_vreg: Vec<Option<(SelectedInstructionId, VirtualRegisterId)>>,
+}
+
+impl MemoryPlaceIndex {
+    pub(super) fn build(function: &SelectedFunction) -> Self {
+        let max_inst_id = function
+            .memory_accesses
+            .iter()
+            .map(|a| a.instruction.0 as usize + 1)
+            .max()
+            .unwrap_or(0);
+        let mut access_by_inst = vec![u32::MAX; max_inst_id];
+        for (index, access) in function.memory_accesses.iter().enumerate() {
+            let slot = &mut access_by_inst[access.instruction.0 as usize];
+            if *slot == u32::MAX {
+                *slot = u32::try_from(index).unwrap_or(u32::MAX);
+            }
+        }
+        let vreg_len = function.virtual_registers.len();
+        let mut copy_or_load0_def_by_vreg = vec![None; vreg_len];
+        for block in &function.blocks {
+            for inst in &block.instructions {
+                if inst.operands.len() == 2
+                    && matches!(
+                        inst.kind,
+                        SelectedInstructionKind::CopyI64
+                            | SelectedInstructionKind::Load64 { byte_offset: 0 }
+                    )
+                {
+                    let dst_idx = inst.operands[1].virtual_register.0 as usize;
+                    if dst_idx < vreg_len && copy_or_load0_def_by_vreg[dst_idx].is_none() {
+                        copy_or_load0_def_by_vreg[dst_idx] =
+                            Some((inst.id, inst.operands[0].virtual_register));
+                    }
+                }
+            }
+        }
+        Self {
+            pointer_origins: std::cell::OnceCell::new(),
+            access_by_inst,
+            copy_or_load0_def_by_vreg,
+        }
+    }
+
+    pub(super) fn projected_parameter(
+        &self,
+        function: &SelectedFunction,
+        mut register: VirtualRegisterId,
+    ) -> Option<(PlaceId, u32)> {
+        let origins = self
+            .pointer_origins
+            .get_or_init(|| PointerOrigin::index(function));
+        let mut byte_offset = 0u32;
+        // A chain longer than the register table contains a cycle.
+        for _ in 0..origins.len() {
+            match *origins.get(register.0 as usize)? {
+                PointerOrigin::Parameter(place) => return Some((place, byte_offset)),
+                PointerOrigin::Projection(input, displacement) => {
+                    byte_offset = byte_offset.checked_add(displacement)?;
+                    register = input;
+                }
+                PointerOrigin::Undefined | PointerOrigin::Unknown => return None,
+            }
+        }
+        None
+    }
+
+    pub(super) fn mixed_width_parameter(
+        &self,
+        function: &SelectedFunction,
+        entry: &SelectedBlock,
+        structural: &target_vocabulary::LegalizedStructuralContract,
+        base: BasePointerSource,
+    ) -> Option<PlaceId> {
+        let root = base.root_vreg();
+        if let Some((place, 0)) = self.projected_parameter(function, root) {
+            return Some(place);
+        }
+        // Descriptor cleanup can hoist the data pointer into the one
+        // preheader. Keep using that pointer. Only a view's first word
+        // identifies its data, never an arbitrary record's first field.
+        let BasePointerSource::Direct { .. } = base else {
+            return None;
+        };
+        let load = entry
+            .instructions
+            .iter()
+            .rev()
+            .find(|inst| inst.vreg_defs().any(|def| def == root))?;
+        let (SelectedInstructionKind::Load64 { byte_offset: 0 }, [descriptor, _]) =
+            (load.kind, load.operands.as_slice())
+        else {
+            return None;
+        };
+        self.view_data_parameter(function, structural, descriptor.virtual_register)
+    }
+
+    pub(super) fn view_data_parameter(
+        &self,
+        function: &SelectedFunction,
+        structural: &target_vocabulary::LegalizedStructuralContract,
+        descriptor: VirtualRegisterId,
+    ) -> Option<PlaceId> {
+        let (place, 0) = self.projected_parameter(function, descriptor)? else {
+            return None;
+        };
+        let parameter = structural
+            .parameters
+            .iter()
+            .find(|parameter| parameter.semantic.place == place)?;
+        let declaration = structural.structural_type(parameter.semantic.structural_type)?;
+        matches!(
+            declaration.shape,
+            terminal_psi::StructuralTypeShape::ElementView { .. }
+                | terminal_psi::StructuralTypeShape::ByteSequence(
+                    terminal_psi::ByteSequenceCarrier::BorrowedView { .. }
+                        | terminal_psi::ByteSequenceCarrier::BoundedView { .. }
+                )
+        )
+        .then_some(place)
+    }
+
+    pub(super) fn access<'a>(
+        &self,
+        function: &'a SelectedFunction,
+        instruction: SelectedInstructionId,
+    ) -> Option<&'a SelectedMemoryAccess> {
+        let index = *self.access_by_inst.get(instruction.0 as usize)?;
+        if index == u32::MAX {
+            return None;
+        }
+        function.memory_accesses.get(index as usize)
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct VectorMemory {
+    pub(super) profile: &'static crate::simd_cost::SimdProfile,
+    pub(super) load: RegisterConstraintKey,
+    pub(super) store: RegisterConstraintKey,
+    pub(super) indexed: bool,
+    pub(super) x86: bool,
+    pub(super) wide: bool,
+}
+
+impl VectorMemory {
+    pub(super) fn sign_extension(
+        self,
+        count: u8,
+        constraints: &SelectedSelectionConstraints,
+    ) -> [(SelectedInstructionKind, Option<RegisterConstraintKey>); 2] {
+        let keys = &constraints.keys;
+        if self.wide {
+            [
+                (
+                    SelectedInstructionKind::PackedSllI32x8Reg { count },
+                    keys.packed_copy_256_reg,
+                ),
+                (
+                    SelectedInstructionKind::PackedSraI32x8Reg { count },
+                    keys.packed_copy_256_reg,
+                ),
+            ]
+        } else {
+            [
+                (
+                    SelectedInstructionKind::PackedShiftLeftU32x4Reg { count },
+                    keys.packed_shift_left_u32x4_reg,
+                ),
+                (
+                    SelectedInstructionKind::PackedShiftRightArithmeticI32x4Reg { count },
+                    keys.packed_shift_right_i32x4_reg,
+                ),
+            ]
+        }
+    }
+}

@@ -1,0 +1,176 @@
+use super::*;
+
+/// Dense bitset indexed by `VirtualRegisterId`.
+pub(super) struct VregSet(Vec<bool>);
+
+impl VregSet {
+    pub(super) fn new(len: usize) -> Self {
+        Self(vec![false; len])
+    }
+    pub(super) fn insert(&mut self, id: VirtualRegisterId) {
+        if let Some(slot) = self.0.get_mut(id.0 as usize) {
+            *slot = true;
+        }
+    }
+    pub(super) fn contains(&self, id: &VirtualRegisterId) -> bool {
+        self.0.get(id.0 as usize).copied().unwrap_or(false)
+    }
+}
+
+/// Dense flat table indexed by `VirtualRegisterId`.
+pub(super) struct VregTable<T>(Vec<Option<T>>);
+
+impl<T: Copy> VregTable<T> {
+    pub(super) fn new(len: usize) -> Self {
+        Self(vec![None; len])
+    }
+    pub(super) fn insert(&mut self, id: VirtualRegisterId, value: T) {
+        if let Some(slot) = self.0.get_mut(id.0 as usize) {
+            *slot = Some(value);
+        }
+    }
+    pub(super) fn get(&self, id: &VirtualRegisterId) -> Option<&T> {
+        self.0.get(id.0 as usize).and_then(Option::as_ref)
+    }
+    pub(super) fn contains_key(&self, id: &VirtualRegisterId) -> bool {
+        self.get(id).is_some()
+    }
+}
+
+pub(super) const SMALL_MAP_INLINE_LIMIT: usize = 16;
+pub(super) const EMPTY_SLOT: u32 = u32::MAX;
+
+pub(super) struct SplitMixHasher(u64);
+
+impl std::hash::Hasher for SplitMixHasher {
+    fn finish(&self) -> u64 {
+        let mut mixed = self.0;
+        mixed = (mixed ^ (mixed >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        mixed = (mixed ^ (mixed >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        mixed ^ (mixed >> 31)
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        for &byte in bytes {
+            self.0 = self.0.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ u64::from(byte);
+        }
+    }
+
+    fn write_u32(&mut self, value: u32) {
+        self.0 = self.0.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ u64::from(value);
+    }
+
+    fn write_u64(&mut self, value: u64) {
+        self.0 = self.0.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ value;
+    }
+}
+
+#[inline]
+pub(super) fn hash_small_map_key<K: std::hash::Hash>(key: &K) -> u64 {
+    let mut hasher = SplitMixHasher(0x243f_6a88_85a3_08d3);
+    key.hash(&mut hasher);
+    std::hash::Hasher::finish(&hasher)
+}
+
+/// Inline-16-to-open-addressed associative table for non-dense keys.
+pub(super) struct SmallMap<K, V> {
+    pub(super) entries: Vec<(u64, K, V)>,
+    pub(super) slots: Option<Box<[u32]>>,
+}
+
+impl<K: Eq + std::hash::Hash, V> SmallMap<K, V> {
+    pub(super) fn new() -> Self {
+        Self {
+            entries: Vec::new(),
+            slots: None,
+        }
+    }
+
+    pub(super) fn find_index_with_hash(&self, key_hash: u64, key: &K) -> Option<usize> {
+        let Some(slots) = self.slots.as_deref() else {
+            return self
+                .entries
+                .iter()
+                .position(|(entry_hash, existing_key, _)| {
+                    *entry_hash == key_hash && existing_key == key
+                });
+        };
+        let slot_mask = slots.len() - 1;
+        let mut slot_position = (key_hash as usize) & slot_mask;
+        loop {
+            let entry_slot = slots[slot_position];
+            if entry_slot == EMPTY_SLOT {
+                return None;
+            }
+            let entry_index = entry_slot as usize;
+            let (entry_hash, existing_key, _) = &self.entries[entry_index];
+            if *entry_hash == key_hash && existing_key == key {
+                return Some(entry_index);
+            }
+            slot_position = (slot_position + 1) & slot_mask;
+        }
+    }
+
+    pub(super) fn insert(&mut self, key: K, value: V) {
+        let key_hash = hash_small_map_key(&key);
+        if let Some(entry_index) = self.find_index_with_hash(key_hash, &key) {
+            self.entries[entry_index].2 = value;
+            return;
+        }
+        let entry_index = self.entries.len();
+        self.entries.push((key_hash, key, value));
+        if self.slots.is_some() {
+            if self.entries.len() * 2 > self.slots.as_ref().map_or(0, |slots| slots.len()) {
+                self.rehash();
+            } else {
+                self.place_slot(entry_index);
+            }
+        } else if self.entries.len() > SMALL_MAP_INLINE_LIMIT {
+            self.rehash();
+        }
+    }
+
+    pub(super) fn get(&self, key: &K) -> Option<&V> {
+        let key_hash = hash_small_map_key(key);
+        let entry_index = self.find_index_with_hash(key_hash, key)?;
+        Some(&self.entries[entry_index].2)
+    }
+
+    pub(super) fn rehash(&mut self) {
+        let slot_count = (self.entries.len() * 2).next_power_of_two().max(32);
+        let mut slots = vec![EMPTY_SLOT; slot_count].into_boxed_slice();
+        let slot_mask = slot_count - 1;
+        for (entry_index, (entry_hash, _, _)) in self.entries.iter().enumerate() {
+            let entry_slot =
+                u32::try_from(entry_index).expect("small map exceeded u32 index limit");
+            assert!(
+                entry_slot != EMPTY_SLOT,
+                "small map exceeded u32 index limit"
+            );
+            let mut slot_position = (*entry_hash as usize) & slot_mask;
+            while slots[slot_position] != EMPTY_SLOT {
+                slot_position = (slot_position + 1) & slot_mask;
+            }
+            slots[slot_position] = entry_slot;
+        }
+        self.slots = Some(slots);
+    }
+
+    pub(super) fn place_slot(&mut self, entry_index: usize) {
+        let entry_slot = u32::try_from(entry_index).expect("small map exceeded u32 index limit");
+        assert!(
+            entry_slot != EMPTY_SLOT,
+            "small map exceeded u32 index limit"
+        );
+        let key_hash = self.entries[entry_index].0;
+        let Some(slots) = self.slots.as_deref_mut() else {
+            return;
+        };
+        let slot_mask = slots.len() - 1;
+        let mut slot_position = (key_hash as usize) & slot_mask;
+        while slots[slot_position] != EMPTY_SLOT {
+            slot_position = (slot_position + 1) & slot_mask;
+        }
+        slots[slot_position] = entry_slot;
+    }
+}

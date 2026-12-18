@@ -1,0 +1,393 @@
+use super::*;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ElementDomain {
+    Int { elem_size: u8 },
+    Float32,
+}
+
+impl ElementDomain {
+    pub(super) fn elem_size(self) -> u8 {
+        match self {
+            Self::Int { elem_size } => elem_size,
+            Self::Float32 => 4,
+        }
+    }
+
+    pub(super) fn vector_lanes(self) -> u64 {
+        16 / u64::from(self.elem_size())
+    }
+
+    pub(super) fn index_shift(self) -> u8 {
+        match self.elem_size() {
+            1 => 0,
+            2 => 1,
+            4 => 2,
+            _ => unreachable!(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum VectorBinaryOp {
+    Difference {
+        operation: absolute_difference::Operation,
+        signed_term: bool,
+    },
+    AddU8x16,
+    SubU8x16,
+    BitAndU8x16,
+    BitOrU8x16,
+    BitXorU8x16,
+    AddI16x8,
+    SubI16x8,
+    MulI16x8,
+    AddU32x4,
+    SubI32x4,
+    MulI32x4,
+    BitAndU32x4,
+    BitOrU32x4,
+    BitXorU32x4,
+    AddF32x4,
+    SubF32x4,
+    MulF32x4,
+}
+
+impl VectorBinaryOp {
+    pub(super) fn integer(kind: SelectedInstructionKind, lane_bytes: u8) -> Option<Self> {
+        use SelectedInstructionKind as Kind;
+        match (kind, lane_bytes) {
+            (Kind::WrappingAddI64 | Kind::ExactAddI64 { .. }, 1) => Some(Self::AddU8x16),
+            (Kind::WrappingAddI64 | Kind::ExactAddI64 { .. }, 2) => Some(Self::AddI16x8),
+            (Kind::WrappingAddI64 | Kind::ExactAddI64 { .. }, 4) => Some(Self::AddU32x4),
+            (Kind::WrappingSubtractI64 | Kind::ExactSubtractI64 { .. }, 1) => Some(Self::SubU8x16),
+            (Kind::WrappingSubtractI64 | Kind::ExactSubtractI64 { .. }, 2) => Some(Self::SubI16x8),
+            (Kind::WrappingSubtractI64 | Kind::ExactSubtractI64 { .. }, 4) => Some(Self::SubI32x4),
+            (Kind::WrappingMultiplyI64 | Kind::ExactMultiplyI64 { .. }, 2) => Some(Self::MulI16x8),
+            (Kind::WrappingMultiplyI64 | Kind::ExactMultiplyI64 { .. }, 4) => Some(Self::MulI32x4),
+            (Kind::BitwiseAndI64, 1 | 2) => Some(Self::BitAndU8x16),
+            (Kind::BitwiseAndI64, 4) => Some(Self::BitAndU32x4),
+            (Kind::BitwiseOrI64, 1 | 2) => Some(Self::BitOrU8x16),
+            (Kind::BitwiseOrI64, 4) => Some(Self::BitOrU32x4),
+            (Kind::BitwiseXorI64, 1 | 2) => Some(Self::BitXorU8x16),
+            (Kind::BitwiseXorI64, 4) => Some(Self::BitXorU32x4),
+            _ => None,
+        }
+    }
+
+    pub(super) fn kind_and_key(
+        self,
+        constraints: &SelectedSelectionConstraints,
+    ) -> Option<(SelectedInstructionKind, RegisterConstraintKey)> {
+        let keys = &constraints.keys;
+        match self {
+            Self::Difference { operation, .. } => operation.binary(constraints),
+            Self::AddU8x16 => Some((
+                SelectedInstructionKind::PackedAddU8x16Reg,
+                keys.packed_add_u8x16_reg?,
+            )),
+            Self::SubU8x16 => Some((
+                SelectedInstructionKind::PackedSubU8x16Reg,
+                keys.packed_sub_u8x16_reg?,
+            )),
+            Self::BitAndU8x16 => Some((
+                SelectedInstructionKind::PackedBitAndU8x16Reg,
+                keys.packed_bit_and_u8x16_reg?,
+            )),
+            Self::BitOrU8x16 => Some((
+                SelectedInstructionKind::PackedBitOrU8x16Reg,
+                keys.packed_bit_or_u8x16_reg?,
+            )),
+            Self::BitXorU8x16 => Some((
+                SelectedInstructionKind::PackedBitXorU64x2Reg,
+                keys.packed_bit_xor_u64x2_reg?,
+            )),
+            Self::AddI16x8 => Some((
+                SelectedInstructionKind::PackedAddI16x8Reg,
+                keys.packed_add_i16x8_reg?,
+            )),
+            Self::SubI16x8 => Some((
+                SelectedInstructionKind::PackedSubI16x8Reg,
+                keys.packed_sub_i16x8_reg?,
+            )),
+            Self::MulI16x8 => Some((
+                SelectedInstructionKind::PackedMulI16x8Reg,
+                keys.packed_mul_i16x8_reg?,
+            )),
+            Self::AddU32x4 => Some((
+                SelectedInstructionKind::PackedAddU32x4Reg,
+                keys.packed_add_u32x4_reg?,
+            )),
+            Self::SubI32x4 => Some((
+                SelectedInstructionKind::PackedSubI32x4Reg,
+                keys.packed_sub_i32x4_reg?,
+            )),
+            Self::MulI32x4 => Some((
+                SelectedInstructionKind::PackedMulI32x4Reg,
+                keys.packed_mul_i32x4_reg?,
+            )),
+            Self::BitAndU32x4 => Some((
+                SelectedInstructionKind::PackedBitAndU32x4Reg,
+                keys.packed_bit_and_u32x4_reg?,
+            )),
+            Self::BitOrU32x4 => Some((
+                SelectedInstructionKind::PackedBitOrU32x4Reg,
+                keys.packed_bit_or_u32x4_reg?,
+            )),
+            Self::BitXorU32x4 => Some((
+                SelectedInstructionKind::PackedBitXorU32x4Reg,
+                keys.packed_bit_xor_u32x4_reg?,
+            )),
+            Self::AddF32x4 => Some((
+                SelectedInstructionKind::PackedAddF32x4Reg,
+                keys.packed_add_f32x4_reg?,
+            )),
+            Self::SubF32x4 => Some((
+                SelectedInstructionKind::PackedSubF32x4Reg,
+                keys.packed_sub_f32x4_reg?,
+            )),
+            Self::MulF32x4 => Some((
+                SelectedInstructionKind::PackedMulF32x4Reg,
+                keys.packed_mul_f32x4_reg?,
+            )),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(super) enum BasePointerSource {
+    /// Load base pointer from a loop-invariant slice view descriptor (`[desc + 0]`).
+    Descriptor { desc_vreg: VirtualRegisterId },
+    /// Base pointer is already in a loop-invariant GPR.
+    Direct { ptr_vreg: VirtualRegisterId },
+    /// Fold the scalar store displacement into its invariant base once.
+    Field {
+        root: VirtualRegisterId,
+        byte_offset: u32,
+    },
+}
+
+impl BasePointerSource {
+    // Address folding may leave a field displacement on an indexed instruction
+    // instead of forming the projected pointer first. Preserve it exactly. The
+    // disjoint-field proof must still match the recorded offset and root.
+    pub(super) fn indexed_field(self, displacement: i32) -> Option<Self> {
+        if displacement == 0 {
+            return Some(self);
+        }
+        let Self::Direct { ptr_vreg } = self else {
+            return None;
+        };
+        Some(Self::Field {
+            root: ptr_vreg,
+            byte_offset: displacement.try_into().ok()?,
+        })
+    }
+
+    // Leave space in disp32 for the last transfer of a four-YMM group.
+    pub(super) fn sib_displacement(self) -> i32 {
+        match self {
+            Self::Field { byte_offset, .. } if byte_offset <= i32::MAX as u32 - 3 * 32 => {
+                byte_offset as i32
+            }
+            _ => 0,
+        }
+    }
+
+    pub(super) fn root_vreg(self) -> VirtualRegisterId {
+        match self {
+            Self::Descriptor { desc_vreg } => desc_vreg,
+            Self::Direct { ptr_vreg } => ptr_vreg,
+            Self::Field { root, .. } => root,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) enum UniformScalar {
+    Gpr(VirtualRegisterId),
+    Float32(VirtualRegisterId),
+    Literal(u64),
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct BroadcastClasses {
+    pub(super) gpr: RegisterClassId,
+    pub(super) float32: Option<RegisterClassId>,
+}
+
+#[derive(Debug, Clone)]
+pub(super) enum VecDagNode {
+    Broadcast(UniformScalar),
+    Widening(widening::Operation),
+    Load {
+        lane_bytes: u8,
+        base: BasePointerSource,
+        place: PlaceId,
+        instruction: SelectedInstructionId,
+    },
+    SignExtend {
+        input: usize,
+        shift: u8,
+    },
+    Binary {
+        op: VectorBinaryOp,
+        lhs: usize,
+        rhs: usize,
+    },
+}
+
+/// A register comparison may still be a literal loop bound when selection
+/// had to materialize a constant too large for the compare instruction.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum LoopLimit {
+    Register(VirtualRegisterId),
+    Constant(u64),
+}
+
+impl LoopLimit {
+    pub(super) fn unsigned(value: IntegerValue) -> Option<Self> {
+        let IntegerValue::Unsigned(value) = value else {
+            return None;
+        };
+        Some(Self::Constant(u64::try_from(value).ok()?))
+    }
+}
+
+/// The scalar shift count may have been masked before the loop or in its
+/// body. Preserve the word mask even though the final lanes are halfwords.
+#[derive(Debug, Clone, Copy)]
+pub(super) enum WordShift {
+    Masked(VirtualRegisterId),
+    LowFiveBits(VirtualRegisterId),
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(super) struct NarrowStore {
+    pub(super) source: BasePointerSource,
+    pub(super) source_displacement: u32,
+    pub(super) source_offset: Option<VirtualRegisterId>,
+    pub(super) conversion: NarrowConversion,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(super) enum NarrowConversion {
+    Wrapping(Option<WordShift>),
+    Saturating(saturating::Range, Option<saturating::Scale>),
+}
+
+impl NarrowStore {
+    pub(super) fn is_byte(self) -> bool {
+        matches!(
+            self.conversion,
+            NarrowConversion::Saturating(saturating::Range::UnsignedByte, _)
+        )
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum LoopOutput {
+    Store {
+        base: BasePointerSource,
+        place: PlaceId,
+        instruction: SelectedInstructionId,
+    },
+    Reduce(reduction::Reduction),
+}
+
+pub(super) struct VectorizableLoop {
+    pub(super) header_block: SelectedBlockId,
+    pub(super) latch: SelectedBlockId,
+    pub(super) header_src_block: semantic_vocabulary::BlockId,
+    pub(super) owner_op: OperationId,
+    pub(super) iv: VirtualRegisterId,
+    pub(super) limit: LoopLimit,
+    pub(super) domain: ElementDomain,
+    pub(super) output: LoopOutput,
+    pub(super) dag: Vec<VecDagNode>,
+    pub(super) root: usize,
+    pub(super) narrow: Option<NarrowStore>,
+    pub(super) widening: bool,
+}
+
+impl VectorizableLoop {
+    // A store or accumulator consumes its inputs after the full DAG.
+    // The same lifetimes price unrolling and protect destructive SSE operands.
+    pub(super) fn last_uses(&self) -> Vec<usize> {
+        let mut last_use = vec![0; self.dag.len()];
+        for (position, node) in self.dag.iter().enumerate() {
+            match *node {
+                VecDagNode::Binary { lhs, rhs, .. } => {
+                    last_use[lhs] = position;
+                    last_use[rhs] = position;
+                }
+                VecDagNode::Widening(mut operation) => {
+                    for &input in operation.operands().iter() {
+                        last_use[input] = position;
+                    }
+                }
+                VecDagNode::SignExtend { input, .. } => last_use[input] = position,
+                VecDagNode::Broadcast(_) | VecDagNode::Load { .. } => {}
+            }
+        }
+        last_use[self.root] = self.dag.len();
+        if let LoopOutput::Reduce(sum) = self.output
+            && let Some(multiplier) = sum.multiplier
+        {
+            last_use[multiplier] = self.dag.len();
+        }
+        last_use
+    }
+}
+
+/// Features here come from the deployment, never from the compiler host.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LoopIsa {
+    Unavailable,
+    Neon,
+    X86(target::X86FeatureSet),
+}
+
+impl LoopIsa {
+    pub fn for_target(
+        profile: Option<target::TargetProfile>,
+        features: target::X86FeatureSet,
+    ) -> Self {
+        use target::{TargetBaselineFeatures, TargetProfile};
+        match profile {
+            Some(TargetProfile::LinuxX64 | TargetProfile::MacosX64 | TargetProfile::WindowsX64) => {
+                Self::X86(
+                    features
+                        .union(target::X86FeatureSet::BASELINE_X86_64)
+                        .with_implied(),
+                )
+            }
+            Some(profile)
+                if matches!(target::target_profile_baseline_features(profile),
+                Some(TargetBaselineFeatures::Aarch64(features)) if features.contains(target::Aarch64TargetFeature::Neon)) =>
+            {
+                Self::Neon
+            }
+            _ => Self::Unavailable,
+        }
+    }
+}
+
+/// Selection handles ordinary maps. Inlining and packed promotion can expose
+/// signed conversions that were still calls at selection time.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum LoopPass {
+    Selection {
+        allow_vector128_copy: bool,
+        isa: LoopIsa,
+    },
+    PromotedConversions {
+        isa: LoopIsa,
+    },
+}
+
+#[derive(Debug, Clone, Copy)]
+pub enum VectorizationError {
+    MissingConstraint(RegisterConstraintKey),
+    MalformedLoop,
+}
