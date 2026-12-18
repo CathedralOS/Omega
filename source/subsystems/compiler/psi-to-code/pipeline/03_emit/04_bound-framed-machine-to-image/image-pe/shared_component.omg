@@ -1170,7 +1170,7 @@ public machine emit_component_export_directory(
                                 true -> make_comp_err(EXPORT_DIR_ERR_COMMITMENT),
                                 false -> {
                                     fill_identity_order(scratch_order, 0u64);
-                                    sort_order_by_name(name_pool, exports, scratch_order, 1u64);
+                                    sort_order_by_name(name_pool, exports, scratch_order);
                                     transition !sorted_names_strictly_ascending(name_pool, exports, @scratch_order[..], 1u64) {
                                         true -> make_comp_err(EXPORT_DIR_ERR_UNSORTED_OR_DUP_NAMES),
                                         false -> {
@@ -1341,50 +1341,110 @@ public machine emit_component_export_directory(
         }
     }
 
-    machine sort_order_by_commitment(
+    machine commitment_order_lt(
         exps: @[ComponentExportSpec],
-        order: @mutable [u64],
-        idx: u64
-    )
-        requires order.length == exps.length && idx <= order.length
-        terminates by order.length - idx
-    {
-        transition idx < order.length {
-            false -> {},
-            true -> {
-                let key_idx: u64 = order[idx];
-                match key_idx < exps.length {
-                    true -> insert_by_commitment(exps, order, idx, key_idx),
-                    false -> {}
-                };
-                sort_order_by_commitment(exps, order, idx + 1u64)
-            }
+        left_slot: u64,
+        right_slot: u64
+    ) -> bool {
+        transition left_slot < exps.length && right_slot < exps.length {
+            false -> false,
+            true -> commitment_strictly_lt(@exps[left_slot].slot_commitment, @exps[right_slot].slot_commitment, 0u64)
         }
     }
 
-    machine insert_by_commitment(
+    machine sort_order_by_commitment(
         exps: @[ComponentExportSpec],
-        order: @mutable [u64],
-        hole: u64,
-        key_idx: u64
+        order: @mutable [u64]
     )
-        requires hole < order.length && key_idx < exps.length
-        terminates by hole
+        requires order.length == exps.length
     {
-        transition hole > 0u64 {
+        let count: u64 = order.length;
+        transition count <= 1u64 {
+            true -> {},
             false -> {
-                order[0u64] = key_idx;
-            },
-            true -> {
-                let prev_idx: u64 = order[hole - 1u64];
-                transition prev_idx < exps.length && commitment_strictly_lt(@exps[key_idx].slot_commitment, @exps[prev_idx].slot_commitment, 0u64) {
-                    false -> {
-                        order[hole] = key_idx;
-                    },
-                    true -> {
-                        order[hole] = prev_idx;
-                        insert_by_commitment(exps, order, hole - 1u64, key_idx)
+                let last_parent: u64 = (count - 2u64) / 2u64;
+                build_max_heap_commitment(exps, order, count, last_parent);
+                drain_max_heap_commitment(exps, order, count);
+            }
+        }
+
+        machine sift_down_commitment(
+            exps: @[ComponentExportSpec],
+            heap: @mutable [u64],
+            heap_size: u64,
+            root_index: u64,
+            remaining_depth: u64
+        )
+            requires heap_size <= heap.length && root_index < heap_size
+            terminates by remaining_depth
+        {
+            transition remaining_depth > 0u64 {
+                false -> {},
+                true -> {
+                    let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+                    match root_index < remaining_after_root {
+                        false -> {},
+                        true -> {
+                            let tail_count: u64 = remaining_after_root - root_index;
+                            let left_child: u64 = heap_size - tail_count;
+                            let largest_child: u64 = match tail_count > 1u64 {
+                                true -> {
+                                    let right_child: u64 = heap_size - (tail_count - 1u64);
+                                    match commitment_order_lt(exps, heap[left_child], heap[right_child]) {
+                                        true -> right_child,
+                                        false -> left_child
+                                    }
+                                },
+                                false -> left_child
+                            };
+                            match commitment_order_lt(exps, heap[root_index], heap[largest_child]) {
+                                true -> {
+                                    let saved: u64 = heap[root_index];
+                                    heap[root_index] = heap[largest_child];
+                                    heap[largest_child] = saved;
+                                    sift_down_commitment(exps, heap, heap_size, largest_child, remaining_depth - 1u64)
+                                },
+                                false -> {}
+                            }
+                        }
                     }
+                }
+            }
+        }
+
+        machine build_max_heap_commitment(
+            exps: @[ComponentExportSpec],
+            heap: @mutable [u64],
+            heap_size: u64,
+            parent_index: u64
+        )
+            requires heap_size <= heap.length && parent_index < heap_size
+            terminates by parent_index
+        {
+            sift_down_commitment(exps, heap, heap_size, parent_index, 64u64);
+            transition parent_index > 0u64 {
+                false -> {},
+                true -> build_max_heap_commitment(exps, heap, heap_size, parent_index - 1u64)
+            }
+        }
+
+        machine drain_max_heap_commitment(
+            exps: @[ComponentExportSpec],
+            heap: @mutable [u64],
+            heap_size: u64
+        )
+            requires heap_size <= heap.length && heap_size >= 1u64
+            terminates by heap_size
+        {
+            transition heap_size > 1u64 {
+                false -> {},
+                true -> {
+                    let next_size: u64 = heap_size - 1u64;
+                    let saved: u64 = heap[0u64];
+                    heap[0u64] = heap[next_size];
+                    heap[next_size] = saved;
+                    sift_down_commitment(exps, heap, next_size, 0u64, 64u64);
+                    drain_max_heap_commitment(exps, heap, next_size)
                 }
             }
         }
@@ -1428,7 +1488,7 @@ public machine emit_component_export_directory(
                     true -> true,
                     false -> {
                         fill_identity_order(order, 0u64);
-                        sort_order_by_commitment(exps, order, 1u64);
+                        sort_order_by_commitment(exps, order);
                         sorted_commitments_distinct(exps, @order[..], 1u64)
                     }
                 }
@@ -1452,52 +1512,115 @@ public machine emit_component_export_directory(
         }
     }
 
-    machine sort_order_by_name(
+    machine export_name_order_lt(
         pool: @[u8],
         exps: @[ComponentExportSpec],
-        order: @mutable [u64],
-        idx: u64
-    )
-        requires order.length == exps.length && idx <= order.length
-        terminates by order.length - idx
-    {
-        transition idx < order.length {
-            false -> {},
-            true -> {
-                let key_idx: u64 = order[idx];
-                match key_idx < exps.length {
-                    true -> insert_by_name(pool, exps, order, idx, key_idx),
-                    false -> {}
-                };
-                sort_order_by_name(pool, exps, order, idx + 1u64)
-            }
+        left_slot: u64,
+        right_slot: u64
+    ) -> bool {
+        transition left_slot < exps.length && right_slot < exps.length {
+            false -> false,
+            true -> export_name_lt(pool, exps, left_slot, right_slot)
         }
     }
 
-    machine insert_by_name(
+    machine sort_order_by_name(
         pool: @[u8],
         exps: @[ComponentExportSpec],
-        order: @mutable [u64],
-        hole: u64,
-        key_idx: u64
+        order: @mutable [u64]
     )
-        requires hole < order.length && key_idx < exps.length
-        terminates by hole
+        requires order.length == exps.length
     {
-        transition hole > 0u64 {
+        let count: u64 = order.length;
+        transition count <= 1u64 {
+            true -> {},
             false -> {
-                order[0u64] = key_idx;
-            },
-            true -> {
-                let prev_idx: u64 = order[hole - 1u64];
-                transition prev_idx < exps.length && export_name_lt(pool, exps, key_idx, prev_idx) {
-                    false -> {
-                        order[hole] = key_idx;
-                    },
-                    true -> {
-                        order[hole] = prev_idx;
-                        insert_by_name(pool, exps, order, hole - 1u64, key_idx)
+                let last_parent: u64 = (count - 2u64) / 2u64;
+                build_max_heap_name(pool, exps, order, count, last_parent);
+                drain_max_heap_name(pool, exps, order, count);
+            }
+        }
+
+        machine sift_down_name(
+            pool: @[u8],
+            exps: @[ComponentExportSpec],
+            heap: @mutable [u64],
+            heap_size: u64,
+            root_index: u64,
+            remaining_depth: u64
+        )
+            requires heap_size <= heap.length && root_index < heap_size
+            terminates by remaining_depth
+        {
+            transition remaining_depth > 0u64 {
+                false -> {},
+                true -> {
+                    let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+                    match root_index < remaining_after_root {
+                        false -> {},
+                        true -> {
+                            let tail_count: u64 = remaining_after_root - root_index;
+                            let left_child: u64 = heap_size - tail_count;
+                            let largest_child: u64 = match tail_count > 1u64 {
+                                true -> {
+                                    let right_child: u64 = heap_size - (tail_count - 1u64);
+                                    match export_name_order_lt(pool, exps, heap[left_child], heap[right_child]) {
+                                        true -> right_child,
+                                        false -> left_child
+                                    }
+                                },
+                                false -> left_child
+                            };
+                            match export_name_order_lt(pool, exps, heap[root_index], heap[largest_child]) {
+                                true -> {
+                                    let saved: u64 = heap[root_index];
+                                    heap[root_index] = heap[largest_child];
+                                    heap[largest_child] = saved;
+                                    sift_down_name(pool, exps, heap, heap_size, largest_child, remaining_depth - 1u64)
+                                },
+                                false -> {}
+                            }
+                        }
                     }
+                }
+            }
+        }
+
+        machine build_max_heap_name(
+            pool: @[u8],
+            exps: @[ComponentExportSpec],
+            heap: @mutable [u64],
+            heap_size: u64,
+            parent_index: u64
+        )
+            requires heap_size <= heap.length && parent_index < heap_size
+            terminates by parent_index
+        {
+            sift_down_name(pool, exps, heap, heap_size, parent_index, 64u64);
+            transition parent_index > 0u64 {
+                false -> {},
+                true -> build_max_heap_name(pool, exps, heap, heap_size, parent_index - 1u64)
+            }
+        }
+
+        machine drain_max_heap_name(
+            pool: @[u8],
+            exps: @[ComponentExportSpec],
+            heap: @mutable [u64],
+            heap_size: u64
+        )
+            requires heap_size <= heap.length && heap_size >= 1u64
+            terminates by heap_size
+        {
+            transition heap_size > 1u64 {
+                false -> {},
+                true -> {
+                    let next_size: u64 = heap_size - 1u64;
+                    let saved: u64 = heap[0u64];
+                    heap[0u64] = heap[next_size];
+                    heap[next_size] = saved;
+                    sift_down_name(pool, exps, heap, next_size, 0u64, 64u64);
+                    drain_max_heap_name(pool, exps, heap, next_size)
                 }
             }
         }
