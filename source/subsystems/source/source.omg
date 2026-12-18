@@ -1206,6 +1206,18 @@ public machine preflight_complexity_request(
     }
 }
 
+public machine extract_requires_upper_bound_with_scratch(
+    clauses: @[|source_requires|::RequiresProposition],
+    root_start: u64,
+    root_len: u64,
+    subject_id: u64,
+    step_budget: u64,
+    max_visit_groups: u64,
+    pending_groups: @mutable [|source_requires|::ClauseSpan]
+) -> |source_requires|::UpperBoundOutcome {
+    |source_requires|::literal_scalar_upper_bound_with_scratch(clauses, root_start, root_len, subject_id, step_budget, max_visit_groups, pending_groups)
+}
+
 public machine extract_requires_upper_bound_with(
     clauses: @[|source_requires|::RequiresProposition],
     root_start: u64,

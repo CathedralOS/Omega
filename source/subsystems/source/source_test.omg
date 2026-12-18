@@ -1020,6 +1020,54 @@ public machine test_requires_literal_scalar_upper_bound(
     bad_span[1u64] = |req|::prop_conjunction(5u64, 2u64);
     let invalid: |req|::UpperBoundOutcome = |src|::extract_requires_upper_bound(@bad_span[..], 0u64, 2u64, 1u64);
     require_true(invalid.status == |req|::REQUIRES_INVALID_SPAN && !invalid.found);
+
+    // 5. 70-way conjunction fan-out exceeds the legacy 64-slot stack when given a caller-owned slice.
+    // Clauses [0..70]: 70 conjunctions pointing at leaves [70..140], where leaf 139 gives x1 <= 3.
+    mutable wide_clauses: [|req|::RequiresProposition; 140];
+    fill_wide_conjunction_fanout(@mutable wide_clauses[..], 0u64, 70u64);
+    mutable wide_pending: [|req|::ClauseSpan; 80];
+    let wide_ok: |req|::UpperBoundOutcome = |src|::extract_requires_upper_bound_with_scratch(
+        @wide_clauses[..],
+        0u64,
+        70u64,
+        1u64,
+        1024u64,
+        256u64,
+        @mutable wide_pending[..]
+    );
+    require_true(wide_ok.status == |req|::REQUIRES_OK && wide_ok.found && wide_ok.upper_bound == 3u64);
+
+    // Legacy 64-slot fixed wrapper and undersized / empty caller slices fail closed on 70-way fan-out.
+    let legacy_overflow: |req|::UpperBoundOutcome = |src|::extract_requires_upper_bound(@wide_clauses[..], 0u64, 70u64, 1u64);
+    require_true(legacy_overflow.status == |req|::REQUIRES_INVALID_SPAN && !legacy_overflow.found);
+    let empty_pending: |req|::UpperBoundOutcome = |src|::extract_requires_upper_bound_with_scratch(
+        @wide_clauses[..],
+        0u64,
+        70u64,
+        1u64,
+        1024u64,
+        256u64,
+        @mutable wide_pending[0u64..0u64]
+    );
+    require_true(empty_pending.status == |req|::REQUIRES_INVALID_SPAN && !empty_pending.found);
+
+    machine fill_wide_conjunction_fanout(
+        clauses: @mutable [|req|::RequiresProposition],
+        branch_cursor: u64,
+        branch_count: u64
+    )
+        requires branch_count == 70u64 && clauses.length >= 140u64 && branch_cursor <= branch_count
+        terminates by branch_count - branch_cursor
+    {
+        transition (branch_cursor < branch_count) {
+            false -> {},
+            true -> {
+                clauses[branch_cursor] = |req|::prop_conjunction(70u64 + branch_cursor, 1u64);
+                clauses[70u64 + branch_cursor] = |req|::prop_less_or_equal(1u64, 72u64 - branch_cursor, true);
+                fill_wide_conjunction_fanout(clauses, branch_cursor + 1u64, branch_count)
+            }
+        }
+    }
 }
 
 public machine test_wired_all_source_entrypoints(
