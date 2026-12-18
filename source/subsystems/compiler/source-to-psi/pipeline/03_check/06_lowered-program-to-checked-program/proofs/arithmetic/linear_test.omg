@@ -6,6 +6,7 @@
 // refusals, and acyclic value-equality filtering.
 
 use linear.omg as linear_prover;
+use arithmetic_entrypoints.omg as arith_ep;
 
 public trait LinearArithmeticTests {
     machine run()
@@ -1125,7 +1126,7 @@ public machine test_unbounded_linear_slices_and_pivot_swap()
 
     mutable atoms_slice: [|linear_prover|::AtomDescriptor; 4];
     mutable deep_frames: [|linear_prover|::ExprWorkFrame; 64];
-    let slice_deep: |linear_prover|::ExprNormalizeResult = |linear_prover|::linear_form_from_expr_slice(
+    let slice_deep: |linear_prover|::ExprNormalizeResult = |arith_ep|::arithmetic_linear_form_from_expr_slice(
         @deep_nodes[..],
         42u64,
         41u64,
@@ -1137,7 +1138,7 @@ public machine test_unbounded_linear_slices_and_pivot_swap()
     assert_condition(slice_deep.succeeded && slice_deep.next_atom_count == 1u64);
     assert_condition(slice_deep.form.term_count == 1u64 && slice_deep.form.constant == 40i64);
 
-    let existing_deep: |linear_prover|::LinearFormResult = |linear_prover|::linear_form_from_existing_expr_slice(
+    let existing_deep: |linear_prover|::LinearFormResult = |arith_ep|::arithmetic_linear_form_from_existing_expr_slice(
         @deep_nodes[..],
         42u64,
         41u64,
@@ -1149,7 +1150,7 @@ public machine test_unbounded_linear_slices_and_pivot_swap()
     assert_condition(existing_deep.succeeded && existing_deep.form.term_count == 1u64 && existing_deep.form.constant == 40i64);
 
     // Fail-closed twins for undersized frame slice and zero step budget.
-    let empty_frames_fail: |linear_prover|::ExprNormalizeResult = |linear_prover|::linear_form_from_expr_slice(
+    let empty_frames_fail: |linear_prover|::ExprNormalizeResult = |arith_ep|::arithmetic_linear_form_from_expr_slice(
         @deep_nodes[..],
         42u64,
         41u64,
@@ -1159,7 +1160,7 @@ public machine test_unbounded_linear_slices_and_pivot_swap()
         512u64
     );
     assert_condition(!empty_frames_fail.succeeded);
-    let zero_steps_fail: |linear_prover|::LinearFormResult = |linear_prover|::linear_form_from_existing_expr_slice(
+    let zero_steps_fail: |linear_prover|::LinearFormResult = |arith_ep|::arithmetic_linear_form_from_existing_expr_slice(
         @deep_nodes[..],
         42u64,
         41u64,
@@ -1176,7 +1177,7 @@ public machine test_unbounded_linear_slices_and_pivot_swap()
     build_deep_add_chain(@mutable deep_scalar_nodes[..], 0u64, 42u64, 2u64, true);
     mutable scalar_atoms: [|linear_prover|::AtomDescriptor; 8];
     assert_condition(!|linear_prover|::is_linear_scalar_expr(@deep_scalar_nodes[..], 42u64, 41u64));
-    assert_condition(|linear_prover|::is_linear_scalar_expr_slice(
+    assert_condition(|arith_ep|::arithmetic_is_linear_scalar_expr_slice(
         @deep_scalar_nodes[..],
         42u64,
         41u64,
@@ -1184,7 +1185,7 @@ public machine test_unbounded_linear_slices_and_pivot_swap()
         @mutable deep_frames[..],
         512u64
     ));
-    assert_condition(!|linear_prover|::is_linear_scalar_expr_slice(
+    assert_condition(!|arith_ep|::arithmetic_is_linear_scalar_expr_slice(
         @deep_scalar_nodes[..],
         42u64,
         41u64,
@@ -1213,7 +1214,7 @@ public machine test_unbounded_linear_slices_and_pivot_swap()
     fill_i64_dirty(@mutable flat_contradiction_uses[..], 99i64, 0u64);
     fill_i64_dirty(@mutable flat_exact_coeffs[..], 99i64, 0u64);
 
-    let flat_built: |linear_prover|::BasisBuildSliceResult = |linear_prover|::build_linear_basis_slice(
+    let flat_built: |linear_prover|::BasisBuildSliceResult = |arith_ep|::arithmetic_build_linear_basis_slice(
         @chain_eqs[..],
         40u64,
         @mutable flat_basis[..],
@@ -1225,7 +1226,7 @@ public machine test_unbounded_linear_slices_and_pivot_swap()
 
     let atom_39: |linear_prover|::LinearForm = |linear_prover|::linear_form_atom(39u64);
     let atom_38: |linear_prover|::LinearForm = |linear_prover|::linear_form_atom(38u64);
-    let val_39: |linear_prover|::OptionalI64 = |linear_prover|::solve_linear_constant_slice(
+    let val_39: |linear_prover|::OptionalI64 = |arith_ep|::arithmetic_solve_linear_constant_slice(
         @flat_basis[..],
         @flat_basis_uses[..],
         flat_built.basis_count,
@@ -1238,7 +1239,7 @@ public machine test_unbounded_linear_slices_and_pivot_swap()
 
     // Proving a_39 == 49 needs all 40 equations -> exceeds real Rust MAX_CHAIN_EQUATIONS = 32 -> must fail closed!
     let const_49: |linear_prover|::LinearForm = |linear_prover|::linear_form_constant(49i64);
-    let over_chain_eq: |linear_prover|::TargetReductionSliceResult = |linear_prover|::solve_linear_equality_from_basis_slice(
+    let over_chain_eq: |linear_prover|::TargetReductionSliceResult = |arith_ep|::arithmetic_solve_linear_equality_from_basis_slice(
         @flat_basis[..],
         @flat_basis_uses[..],
         flat_built.basis_count,
@@ -1254,7 +1255,7 @@ public machine test_unbounded_linear_slices_and_pivot_swap()
     let one_const: |linear_prover|::LinearForm = |linear_prover|::linear_form_constant(1i64);
     let atom_38_plus_1: |linear_prover|::LinearFormResult = |linear_prover|::linear_form_add(@atom_38, @one_const);
     assert_condition(atom_38_plus_1.succeeded);
-    let local_eq: |linear_prover|::TargetReductionSliceResult = |linear_prover|::solve_linear_equality_from_basis_slice(
+    let local_eq: |linear_prover|::TargetReductionSliceResult = |arith_ep|::arithmetic_solve_linear_equality_from_basis_slice(
         @flat_basis[..],
         @flat_basis_uses[..],
         flat_built.basis_count,
@@ -1268,7 +1269,7 @@ public machine test_unbounded_linear_slices_and_pivot_swap()
     assert_condition(flat_exact_coeffs[39u64] != 0i64 && flat_exact_coeffs[0u64] == 0i64);
 
     // Strict order a_38 < a_39 (uses 1 equation) and contradiction a_39 == 50.
-    let local_order: |linear_prover|::TargetReductionSliceResult = |linear_prover|::solve_linear_order_from_basis_slice(
+    let local_order: |linear_prover|::TargetReductionSliceResult = |arith_ep|::arithmetic_solve_linear_order_from_basis_slice(
         @flat_basis[..],
         @flat_basis_uses[..],
         flat_built.basis_count,
@@ -1282,7 +1283,7 @@ public machine test_unbounded_linear_slices_and_pivot_swap()
     assert_condition(local_order.solved && local_order.residual == -1i64 && local_order.used_equation_count == 1u64);
 
     let const_50: |linear_prover|::LinearForm = |linear_prover|::linear_form_constant(50i64);
-    assert_condition(|linear_prover|::check_linear_equality_contradiction_slice(
+    assert_condition(|arith_ep|::arithmetic_check_linear_equality_contradiction_slice(
         @flat_basis[..],
         @flat_basis_uses[..],
         flat_built.basis_count,
@@ -1294,7 +1295,7 @@ public machine test_unbounded_linear_slices_and_pivot_swap()
     ));
 
     // Fail-closed twins for undersized basis_uses, working_uses, and exact_coefficients.
-    let short_uses_build: |linear_prover|::BasisBuildSliceResult = |linear_prover|::build_linear_basis_slice(
+    let short_uses_build: |linear_prover|::BasisBuildSliceResult = |arith_ep|::arithmetic_build_linear_basis_slice(
         @chain_eqs[..],
         40u64,
         @mutable flat_basis[..],
@@ -1303,7 +1304,7 @@ public machine test_unbounded_linear_slices_and_pivot_swap()
         @mutable flat_contradiction_uses[..]
     );
     assert_condition(!short_uses_build.succeeded);
-    let short_work_reduce: |linear_prover|::TargetReductionSliceResult = |linear_prover|::reduce_linear_target_slice(
+    let short_work_reduce: |linear_prover|::TargetReductionSliceResult = |arith_ep|::arithmetic_reduce_linear_target_slice(
         @flat_basis[..],
         @flat_basis_uses[..],
         flat_built.basis_count,
@@ -1335,7 +1336,7 @@ public machine test_unbounded_linear_slices_and_pivot_swap()
     fill_u64_dirty(@mutable seen_buf[..], 8888u64, 0u64);
     fill_u64_dirty(@mutable kept_facts_buf[..], 8888u64, 0u64);
 
-    let filtered_ok: |linear_prover|::AcyclicFilterResult = |linear_prover|::filter_acyclic_value_equalities_slice(
+    let filtered_ok: |linear_prover|::AcyclicFilterResult = |arith_ep|::arithmetic_filter_acyclic_value_equalities_slice(
         @chain_defs[..],
         73u64,
         true,
@@ -1348,7 +1349,7 @@ public machine test_unbounded_linear_slices_and_pivot_swap()
     assert_condition(kept_facts_buf[0u64] == 100u64 && kept_facts_buf[71u64] == 171u64);
 
     // Fail-closed twins for undersized kept_defs_buf and seen_buf.
-    let short_kept_fail: |linear_prover|::AcyclicFilterResult = |linear_prover|::filter_acyclic_value_equalities_slice(
+    let short_kept_fail: |linear_prover|::AcyclicFilterResult = |arith_ep|::arithmetic_filter_acyclic_value_equalities_slice(
         @chain_defs[..],
         73u64,
         true,
@@ -1358,7 +1359,7 @@ public machine test_unbounded_linear_slices_and_pivot_swap()
         @mutable kept_facts_buf[..]
     );
     assert_condition(!short_kept_fail.succeeded);
-    let short_seen_fail: |linear_prover|::AcyclicFilterResult = |linear_prover|::filter_acyclic_value_equalities_slice(
+    let short_seen_fail: |linear_prover|::AcyclicFilterResult = |arith_ep|::arithmetic_filter_acyclic_value_equalities_slice(
         @chain_defs[..],
         73u64,
         true,
