@@ -6,8 +6,8 @@
 use {compiler_foundation}/numerics/integer_carrier.omg;
 use {compiler_foundation}/numerics/intrinsics.omg as numeric_intrinsics;
 use {backend_target}/target_profile.omg;
-use {backend_runtime_abi}/borrowed_storage.omg;
-use {backend_runtime_abi}/descriptor_io.omg;
+use {backend_runtime_abi}/host/descriptor_io.omg;
+use {backend_runtime_abi}/storage/borrowed_storage.omg;
 use {native_intrinsics}/intrinsics.omg as native_intrinsics;
 use {backend_register_environment}/register_environment.omg;
 use {backend_calling_conventions}/vocabulary.omg as calling_vocabulary;

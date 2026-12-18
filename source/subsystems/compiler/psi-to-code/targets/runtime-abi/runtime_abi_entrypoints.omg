@@ -4,16 +4,16 @@
 // `static_interrupts`, and `windows_provider`.
 
 use {wire}/hashes/digest_encoder.omg as dde;
-use activation_owners.omg as ao;
-use borrowed_storage.omg as bs;
-use descriptor_io.omg as dio;
-use host_cpu_features.omg as hcf;
-use host_numeric.omg as hn;
-use network_address.omg as na;
+use host/descriptor_io.omg as dio;
+use host/host_cpu_features.omg as hcf;
+use host/host_numeric.omg as hn;
+use host/network_address.omg as na;
+use host/static_interrupts.omg as si;
+use host/windows_provider.omg as wp;
 use runtime_abi.omg as ra;
-use scalar_reference.omg as sr;
-use static_interrupts.omg as si;
-use windows_provider.omg as wp;
+use storage/activation_owners.omg as ao;
+use storage/borrowed_storage.omg as bs;
+use storage/scalar_reference.omg as sr;
 
 public machine rabi_execution_owner_home_for_target(
     ty: u64,
