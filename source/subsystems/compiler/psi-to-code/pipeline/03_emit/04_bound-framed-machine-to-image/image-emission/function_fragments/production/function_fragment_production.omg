@@ -241,3 +241,98 @@ public machine validate_fragment_replay_attachment(
         }
     }
 }
+
+public const STATUS_INTERVAL_OVERLAP: u32 = 5u32;
+
+public data IntervalCompactResult [copy] {
+    status: u32;
+    count: u64;
+}
+
+// Dense SoA in-place attribution interval compaction over parallel `@mutable [u64]`
+// columns mirroring `attribution.rs::produce_current`: merges contiguous intervals
+// sharing a `site_id`, rejects overlaps with `STATUS_INTERVAL_OVERLAP`, and rejects
+// arithmetic overflow with `STATUS_OVERFLOW`.
+public machine compact_sorted_attribution_intervals_soa(
+    site_ids: @mutable [u64],
+    code_offsets: @mutable [u64],
+    byte_counts: @mutable [u64]
+) -> IntervalCompactResult
+    requires site_ids.length == code_offsets.length
+    requires site_ids.length == byte_counts.length
+    ensures result.count <= site_ids.length
+{
+    compact_loop(site_ids, code_offsets, byte_counts, 0u64, 0u64)
+
+    machine compact_loop(
+        site_ids: @mutable [u64],
+        code_offsets: @mutable [u64],
+        byte_counts: @mutable [u64],
+        read_idx: u64,
+        write_idx: u64
+    ) -> IntervalCompactResult
+        requires site_ids.length == code_offsets.length
+        requires site_ids.length == byte_counts.length
+        requires write_idx <= read_idx && read_idx <= site_ids.length
+        ensures result.count <= site_ids.length
+        terminates by site_ids.length - read_idx
+    {
+        transition read_idx < site_ids.length {
+            false -> IntervalCompactResult { status: STATUS_OK, count: write_idx },
+            true -> {
+                let cur_site: u64 = site_ids[read_idx];
+                let cur_off: u64 = code_offsets[read_idx];
+                let cur_len: u64 = byte_counts[read_idx];
+                match write_idx > 0u64 {
+                    false -> {
+                        site_ids[write_idx] = cur_site;
+                        code_offsets[write_idx] = cur_off;
+                        byte_counts[write_idx] = cur_len;
+                        compact_loop(site_ids, code_offsets, byte_counts, read_idx + 1u64, write_idx + 1u64)
+                    },
+                    true -> {
+                        let prev_idx: u64 = write_idx - 1u64;
+                        match site_ids[prev_idx] == cur_site {
+                            false -> {
+                                site_ids[write_idx] = cur_site;
+                                code_offsets[write_idx] = cur_off;
+                                byte_counts[write_idx] = cur_len;
+                                compact_loop(site_ids, code_offsets, byte_counts, read_idx + 1u64, write_idx + 1u64)
+                            },
+                            true -> {
+                                let prev_off: u64 = code_offsets[prev_idx];
+                                let prev_len: u64 = byte_counts[prev_idx];
+                                match prev_off <= MAX_U64 - prev_len {
+                                    false -> IntervalCompactResult { status: STATUS_OVERFLOW, count: write_idx },
+                                    true -> {
+                                        let prev_end: u64 = prev_off + prev_len;
+                                        match cur_off < prev_end {
+                                            true -> IntervalCompactResult { status: STATUS_INTERVAL_OVERLAP, count: write_idx },
+                                            false ->
+                                                match cur_off == prev_end {
+                                                    true ->
+                                                        match prev_len <= MAX_U64 - cur_len {
+                                                            false -> IntervalCompactResult { status: STATUS_OVERFLOW, count: write_idx },
+                                                            true -> {
+                                                                byte_counts[prev_idx] = prev_len + cur_len;
+                                                                compact_loop(site_ids, code_offsets, byte_counts, read_idx + 1u64, write_idx)
+                                                            }
+                                                        },
+                                                    false -> {
+                                                        site_ids[write_idx] = cur_site;
+                                                        code_offsets[write_idx] = cur_off;
+                                                        byte_counts[write_idx] = cur_len;
+                                                        compact_loop(site_ids, code_offsets, byte_counts, read_idx + 1u64, write_idx + 1u64)
+                                                    }
+                                                }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
