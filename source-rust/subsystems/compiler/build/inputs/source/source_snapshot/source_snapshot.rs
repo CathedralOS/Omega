@@ -420,15 +420,13 @@ fn capture_scoped_rows<T>(
             let children = std::fs::read_dir(path).map_err(|error| {
                 format!("could not enumerate canonical Source metadata directory: {error}")
             })?;
-            let mut child_count = 0usize;
             let mut child_relative = Vec::new();
-            for child in children {
+            for (child_count, child) in children.enumerate() {
                 if child_count >= CANONICAL_FILESYSTEM_METADATA_ROW_LIMIT {
                     return Err(format!(
                         "Source metadata exceeds the {CANONICAL_FILESYSTEM_METADATA_ROW_LIMIT}-row limit"
                     ));
                 }
-                child_count += 1;
                 let child = child.map_err(|error| {
                     format!("could not enumerate canonical Source metadata entry: {error}")
                 })?;
