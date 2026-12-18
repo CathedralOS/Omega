@@ -328,56 +328,98 @@ public machine component_references_requirement(
 // Sort & dedup helpers for u64, ImportSlotRow, OutgoingAuthorityRow, ObligationRow
 // ---------------------------------------------------------------------------
 
-machine shift_u64_loop(
-    buf: @mutable [u64],
+machine heapsort_u64_range(
+    values: @mutable [u64],
     base: u64,
-    count: u64,
-    key: u64,
-    pos: u64
+    count: u64
 )
-    requires base < buf.length && count <= buf.length - base && pos < count
-    terminates by pos
+    requires base <= values.length && count <= values.length - base
 {
-    transition pos > 0u64 {
+    transition count <= 1u64 {
+        true -> {},
         false -> {
-            buf[base] = key;
-        },
-        true -> {
-            let prev_idx: u64 = base + (pos - 1u64);
-            match prev_idx < buf.length {
-                false -> {},
-                true -> {
-                    let prev: u64 = buf[prev_idx];
-                    match prev > key {
-                        false -> {
-                            buf[base + pos] = key;
-                        },
-                        true -> {
-                            buf[base + pos] = prev;
-                            shift_u64_loop(buf, base, count, key, pos - 1u64)
+            let subslice: @mutable [u64] = @mutable values[base..base + count];
+            let last_parent: u64 = (count - 2u64) / 2u64;
+            build_max_heap(subslice, count, last_parent);
+            drain_max_heap(subslice, count);
+        }
+    }
+
+    machine sift_down(
+        heap: @mutable [u64],
+        heap_size: u64,
+        root_index: u64,
+        remaining_depth: u64
+    )
+        requires heap_size <= heap.length && root_index < heap_size
+        terminates by remaining_depth
+    {
+        transition remaining_depth > 0u64 {
+            false -> {},
+            true -> {
+                let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+                match root_index < remaining_after_root {
+                    false -> {},
+                    true -> {
+                        let tail_count: u64 = remaining_after_root - root_index;
+                        let left_child: u64 = heap_size - tail_count;
+                        let largest_child: u64 = match tail_count > 1u64 {
+                            true -> {
+                                let right_child: u64 = heap_size - (tail_count - 1u64);
+                                match heap[left_child] < heap[right_child] {
+                                    true -> right_child,
+                                    false -> left_child
+                                }
+                            },
+                            false -> left_child
+                        };
+                        match heap[root_index] < heap[largest_child] {
+                            true -> {
+                                let saved: u64 = heap[root_index];
+                                heap[root_index] = heap[largest_child];
+                                heap[largest_child] = saved;
+                                sift_down(heap, heap_size, largest_child, remaining_depth - 1u64)
+                            },
+                            false -> {}
                         }
                     }
                 }
             }
         }
     }
-}
 
-machine sort_u64_range_loop(
-    buf: @mutable [u64],
-    base: u64,
-    idx: u64,
-    count: u64
-)
-    requires base <= buf.length && count <= buf.length - base && idx <= count
-    terminates by count - idx
-{
-    transition idx < count {
-        false -> {},
-        true -> {
-            let key: u64 = buf[base + idx];
-            shift_u64_loop(buf, base, count, key, idx);
-            sort_u64_range_loop(buf, base, idx + 1u64, count)
+    machine build_max_heap(
+        heap: @mutable [u64],
+        heap_size: u64,
+        parent_index: u64
+    )
+        requires heap_size <= heap.length && parent_index < heap_size
+        terminates by parent_index
+    {
+        sift_down(heap, heap_size, parent_index, 64u64);
+        transition parent_index > 0u64 {
+            false -> {},
+            true -> build_max_heap(heap, heap_size, parent_index - 1u64)
+        }
+    }
+
+    machine drain_max_heap(
+        heap: @mutable [u64],
+        heap_size: u64
+    )
+        requires heap_size <= heap.length && heap_size >= 1u64
+        terminates by heap_size
+    {
+        transition heap_size > 1u64 {
+            false -> {},
+            true -> {
+                let next_size: u64 = heap_size - 1u64;
+                let saved: u64 = heap[0u64];
+                heap[0u64] = heap[next_size];
+                heap[next_size] = saved;
+                sift_down(heap, next_size, 0u64, 64u64);
+                drain_max_heap(heap, next_size)
+            }
         }
     }
 }
@@ -422,47 +464,99 @@ machine cmp_import_slot(
     }
 }
 
-machine shift_import_loop(
-    buf: @mutable [ImportSlotRow],
-    key: ImportSlotRow,
-    pos: u64
+machine heapsort_imports_prefix(
+    values: @mutable [ImportSlotRow],
+    count: u64
 )
-    requires pos < buf.length
-    terminates by pos
+    requires count <= values.length
 {
-    transition pos > 0u64 {
+    transition count <= 1u64 {
+        true -> {},
         false -> {
-            buf[0u64] = key;
-        },
-        true -> {
-            let prev: ImportSlotRow = buf[pos - 1u64];
-            match cmp_import_slot(@prev, @key) == CMP_GT {
-                false -> {
-                    buf[pos] = key;
-                },
-                true -> {
-                    buf[pos] = prev;
-                    shift_import_loop(buf, key, pos - 1u64)
+            let last_parent: u64 = (count - 2u64) / 2u64;
+            build_max_heap(values, count, last_parent);
+            drain_max_heap(values, count);
+        }
+    }
+
+    machine sift_down(
+        heap: @mutable [ImportSlotRow],
+        heap_size: u64,
+        root_index: u64,
+        remaining_depth: u64
+    )
+        requires heap_size <= heap.length && root_index < heap_size
+        terminates by remaining_depth
+    {
+        transition remaining_depth > 0u64 {
+            false -> {},
+            true -> {
+                let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+                match root_index < remaining_after_root {
+                    false -> {},
+                    true -> {
+                        let tail_count: u64 = remaining_after_root - root_index;
+                        let left_child: u64 = heap_size - tail_count;
+                        let largest_child: u64 = match tail_count > 1u64 {
+                            true -> {
+                                let right_child: u64 = heap_size - (tail_count - 1u64);
+                                let left_item: ImportSlotRow = heap[left_child];
+                                let right_item: ImportSlotRow = heap[right_child];
+                                match cmp_import_slot(@left_item, @right_item) == CMP_LT {
+                                    true -> right_child,
+                                    false -> left_child
+                                }
+                            },
+                            false -> left_child
+                        };
+                        let root_item: ImportSlotRow = heap[root_index];
+                        let child_item: ImportSlotRow = heap[largest_child];
+                        match cmp_import_slot(@root_item, @child_item) == CMP_LT {
+                            true -> {
+                                heap[root_index] = child_item;
+                                heap[largest_child] = root_item;
+                                sift_down(heap, heap_size, largest_child, remaining_depth - 1u64)
+                            },
+                            false -> {}
+                        }
+                    }
                 }
             }
         }
     }
-}
 
-machine sort_imports_loop(
-    buf: @mutable [ImportSlotRow],
-    idx: u64,
-    count: u64
-)
-    requires idx <= count && count <= buf.length
-    terminates by count - idx
-{
-    transition idx < count {
-        false -> {},
-        true -> {
-            let key: ImportSlotRow = buf[idx];
-            shift_import_loop(buf, key, idx);
-            sort_imports_loop(buf, idx + 1u64, count)
+    machine build_max_heap(
+        heap: @mutable [ImportSlotRow],
+        heap_size: u64,
+        parent_index: u64
+    )
+        requires heap_size <= heap.length && parent_index < heap_size
+        terminates by parent_index
+    {
+        sift_down(heap, heap_size, parent_index, 64u64);
+        transition parent_index > 0u64 {
+            false -> {},
+            true -> build_max_heap(heap, heap_size, parent_index - 1u64)
+        }
+    }
+
+    machine drain_max_heap(
+        heap: @mutable [ImportSlotRow],
+        heap_size: u64
+    )
+        requires heap_size <= heap.length && heap_size >= 1u64
+        terminates by heap_size
+    {
+        transition heap_size > 1u64 {
+            false -> {},
+            true -> {
+                let next_size: u64 = heap_size - 1u64;
+                let saved: ImportSlotRow = heap[0u64];
+                heap[0u64] = heap[next_size];
+                heap[next_size] = saved;
+                sift_down(heap, next_size, 0u64, 64u64);
+                drain_max_heap(heap, next_size)
+            }
         }
     }
 }
@@ -496,47 +590,99 @@ machine cmp_outgoing(
     }
 }
 
-machine shift_outgoing_loop(
-    buf: @mutable [OutgoingAuthorityRow],
-    key: OutgoingAuthorityRow,
-    pos: u64
+machine heapsort_outgoing_prefix(
+    values: @mutable [OutgoingAuthorityRow],
+    count: u64
 )
-    requires pos < buf.length
-    terminates by pos
+    requires count <= values.length
 {
-    transition pos > 0u64 {
+    transition count <= 1u64 {
+        true -> {},
         false -> {
-            buf[0u64] = key;
-        },
-        true -> {
-            let prev: OutgoingAuthorityRow = buf[pos - 1u64];
-            match cmp_outgoing(@prev, @key) == CMP_GT {
-                false -> {
-                    buf[pos] = key;
-                },
-                true -> {
-                    buf[pos] = prev;
-                    shift_outgoing_loop(buf, key, pos - 1u64)
+            let last_parent: u64 = (count - 2u64) / 2u64;
+            build_max_heap(values, count, last_parent);
+            drain_max_heap(values, count);
+        }
+    }
+
+    machine sift_down(
+        heap: @mutable [OutgoingAuthorityRow],
+        heap_size: u64,
+        root_index: u64,
+        remaining_depth: u64
+    )
+        requires heap_size <= heap.length && root_index < heap_size
+        terminates by remaining_depth
+    {
+        transition remaining_depth > 0u64 {
+            false -> {},
+            true -> {
+                let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+                match root_index < remaining_after_root {
+                    false -> {},
+                    true -> {
+                        let tail_count: u64 = remaining_after_root - root_index;
+                        let left_child: u64 = heap_size - tail_count;
+                        let largest_child: u64 = match tail_count > 1u64 {
+                            true -> {
+                                let right_child: u64 = heap_size - (tail_count - 1u64);
+                                let left_item: OutgoingAuthorityRow = heap[left_child];
+                                let right_item: OutgoingAuthorityRow = heap[right_child];
+                                match cmp_outgoing(@left_item, @right_item) == CMP_LT {
+                                    true -> right_child,
+                                    false -> left_child
+                                }
+                            },
+                            false -> left_child
+                        };
+                        let root_item: OutgoingAuthorityRow = heap[root_index];
+                        let child_item: OutgoingAuthorityRow = heap[largest_child];
+                        match cmp_outgoing(@root_item, @child_item) == CMP_LT {
+                            true -> {
+                                heap[root_index] = child_item;
+                                heap[largest_child] = root_item;
+                                sift_down(heap, heap_size, largest_child, remaining_depth - 1u64)
+                            },
+                            false -> {}
+                        }
+                    }
                 }
             }
         }
     }
-}
 
-machine sort_outgoing_loop(
-    buf: @mutable [OutgoingAuthorityRow],
-    idx: u64,
-    count: u64
-)
-    requires idx <= count && count <= buf.length
-    terminates by count - idx
-{
-    transition idx < count {
-        false -> {},
-        true -> {
-            let key: OutgoingAuthorityRow = buf[idx];
-            shift_outgoing_loop(buf, key, idx);
-            sort_outgoing_loop(buf, idx + 1u64, count)
+    machine build_max_heap(
+        heap: @mutable [OutgoingAuthorityRow],
+        heap_size: u64,
+        parent_index: u64
+    )
+        requires heap_size <= heap.length && parent_index < heap_size
+        terminates by parent_index
+    {
+        sift_down(heap, heap_size, parent_index, 64u64);
+        transition parent_index > 0u64 {
+            false -> {},
+            true -> build_max_heap(heap, heap_size, parent_index - 1u64)
+        }
+    }
+
+    machine drain_max_heap(
+        heap: @mutable [OutgoingAuthorityRow],
+        heap_size: u64
+    )
+        requires heap_size <= heap.length && heap_size >= 1u64
+        terminates by heap_size
+    {
+        transition heap_size > 1u64 {
+            false -> {},
+            true -> {
+                let next_size: u64 = heap_size - 1u64;
+                let saved: OutgoingAuthorityRow = heap[0u64];
+                heap[0u64] = heap[next_size];
+                heap[next_size] = saved;
+                sift_down(heap, next_size, 0u64, 64u64);
+                drain_max_heap(heap, next_size)
+            }
         }
     }
 }
@@ -558,47 +704,99 @@ machine cmp_obligation(
     }
 }
 
-machine shift_obligation_loop(
-    buf: @mutable [InstallationObligationRow],
-    key: InstallationObligationRow,
-    pos: u64
+machine heapsort_obligations_prefix(
+    values: @mutable [InstallationObligationRow],
+    count: u64
 )
-    requires pos < buf.length
-    terminates by pos
+    requires count <= values.length
 {
-    transition pos > 0u64 {
+    transition count <= 1u64 {
+        true -> {},
         false -> {
-            buf[0u64] = key;
-        },
-        true -> {
-            let prev: InstallationObligationRow = buf[pos - 1u64];
-            match cmp_obligation(@prev, @key) == CMP_GT {
-                false -> {
-                    buf[pos] = key;
-                },
-                true -> {
-                    buf[pos] = prev;
-                    shift_obligation_loop(buf, key, pos - 1u64)
+            let last_parent: u64 = (count - 2u64) / 2u64;
+            build_max_heap(values, count, last_parent);
+            drain_max_heap(values, count);
+        }
+    }
+
+    machine sift_down(
+        heap: @mutable [InstallationObligationRow],
+        heap_size: u64,
+        root_index: u64,
+        remaining_depth: u64
+    )
+        requires heap_size <= heap.length && root_index < heap_size
+        terminates by remaining_depth
+    {
+        transition remaining_depth > 0u64 {
+            false -> {},
+            true -> {
+                let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+                match root_index < remaining_after_root {
+                    false -> {},
+                    true -> {
+                        let tail_count: u64 = remaining_after_root - root_index;
+                        let left_child: u64 = heap_size - tail_count;
+                        let largest_child: u64 = match tail_count > 1u64 {
+                            true -> {
+                                let right_child: u64 = heap_size - (tail_count - 1u64);
+                                let left_item: InstallationObligationRow = heap[left_child];
+                                let right_item: InstallationObligationRow = heap[right_child];
+                                match cmp_obligation(@left_item, @right_item) == CMP_LT {
+                                    true -> right_child,
+                                    false -> left_child
+                                }
+                            },
+                            false -> left_child
+                        };
+                        let root_item: InstallationObligationRow = heap[root_index];
+                        let child_item: InstallationObligationRow = heap[largest_child];
+                        match cmp_obligation(@root_item, @child_item) == CMP_LT {
+                            true -> {
+                                heap[root_index] = child_item;
+                                heap[largest_child] = root_item;
+                                sift_down(heap, heap_size, largest_child, remaining_depth - 1u64)
+                            },
+                            false -> {}
+                        }
+                    }
                 }
             }
         }
     }
-}
 
-machine sort_obligations_loop(
-    buf: @mutable [InstallationObligationRow],
-    idx: u64,
-    count: u64
-)
-    requires idx <= count && count <= buf.length
-    terminates by count - idx
-{
-    transition idx < count {
-        false -> {},
-        true -> {
-            let key: InstallationObligationRow = buf[idx];
-            shift_obligation_loop(buf, key, idx);
-            sort_obligations_loop(buf, idx + 1u64, count)
+    machine build_max_heap(
+        heap: @mutable [InstallationObligationRow],
+        heap_size: u64,
+        parent_index: u64
+    )
+        requires heap_size <= heap.length && parent_index < heap_size
+        terminates by parent_index
+    {
+        sift_down(heap, heap_size, parent_index, 64u64);
+        transition parent_index > 0u64 {
+            false -> {},
+            true -> build_max_heap(heap, heap_size, parent_index - 1u64)
+        }
+    }
+
+    machine drain_max_heap(
+        heap: @mutable [InstallationObligationRow],
+        heap_size: u64
+    )
+        requires heap_size <= heap.length && heap_size >= 1u64
+        terminates by heap_size
+    {
+        transition heap_size > 1u64 {
+            false -> {},
+            true -> {
+                let next_size: u64 = heap_size - 1u64;
+                let saved: InstallationObligationRow = heap[0u64];
+                heap[0u64] = heap[next_size];
+                heap[next_size] = saved;
+                sift_down(heap, next_size, 0u64, 64u64);
+                drain_max_heap(heap, next_size)
+            }
         }
     }
 }
@@ -814,7 +1012,7 @@ machine retain_providers_loop(
                                     let dedup_count: u64 = match filt.written > 1u64 {
                                         false -> filt.written,
                                         true -> {
-                                            sort_u64_range_loop(out_req_ids, req_cursor, 1u64, filt.written);
+                                            heapsort_u64_range(out_req_ids, req_cursor, filt.written);
                                             dedup_u64_range_loop(out_req_ids, req_cursor, 0u64, 0u64, filt.written)
                                         }
                                     };
@@ -1352,10 +1550,9 @@ public machine describe_component_facts(
                                                                                                     let final_assumps: u64 = match c_ra.assumption_count > 1u64 {
                                                                                                         false -> c_ra.assumption_count,
                                                                                                         true -> {
-                                                                                                            sort_u64_range_loop(
+                                                                                                            heapsort_u64_range(
                                                                                                                 out_assumptions,
                                                                                                                 0u64,
-                                                                                                                1u64,
                                                                                                                 c_ra.assumption_count
                                                                                                             );
                                                                                                             dedup_u64_range_loop(
@@ -1369,9 +1566,8 @@ public machine describe_component_facts(
                                                                                                     };
                                                                                                     match c_called.import_count > 1u64 {
                                                                                                         true -> {
-                                                                                                            sort_imports_loop(
+                                                                                                            heapsort_imports_prefix(
                                                                                                                 out_imports,
-                                                                                                                1u64,
                                                                                                                 c_called.import_count
                                                                                                             );
                                                                                                         },
@@ -1379,16 +1575,15 @@ public machine describe_component_facts(
                                                                                                     };
                                                                                                     match c_sc.written > 1u64 {
                                                                                                         true -> {
-                                                                                                            sort_outgoing_loop(out_outgoing, 1u64, c_sc.written);
+                                                                                                            heapsort_outgoing_prefix(out_outgoing, c_sc.written);
                                                                                                         },
                                                                                                         false -> {}
                                                                                                     };
                                                                                                     let final_obs: u64 = match ob_cust.written > 1u64 {
                                                                                                         false -> ob_cust.written,
                                                                                                         true -> {
-                                                                                                            sort_obligations_loop(
+                                                                                                            heapsort_obligations_prefix(
                                                                                                                 out_obligations,
-                                                                                                                1u64,
                                                                                                                 ob_cust.written
                                                                                                             );
                                                                                                             dedup_obligations_loop(
