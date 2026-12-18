@@ -436,3 +436,273 @@ public machine test_props_equal_rejects_unknown_kind_and_out_of_range_handles()
     require_true(!|ed|::props_equal(@props[..], @prop_lists[..], 2u32, 2u32));
     require_true(!|ed|::props_equal(@props[..], @prop_lists[..], 99u32, 99u32));
 }
+
+machine init_wide_conj_atoms(
+    props: @mutable [|ed|::PropDesc],
+    prop_lists: @mutable [u32],
+    idx: u64,
+    count: u64
+)
+    requires count <= 24u64 && count + count <= props.length && count + count <= prop_lists.length && idx <= count
+    terminates by count - idx
+{
+    match idx >= count {
+        true -> {},
+        false -> {
+            let tag: u32 = 100u32 + (idx as u32);
+            props[idx] = |ed|::PropDesc {
+                kind: |ed|::PROP_ATOM,
+                lhs: tag,
+                rhs: 0u32,
+                slice_start: 0u32,
+                slice_len: 0u32
+            };
+            props[count + idx] = |ed|::PropDesc {
+                kind: |ed|::PROP_ATOM,
+                lhs: tag,
+                rhs: 0u32,
+                slice_start: 0u32,
+                slice_len: 0u32
+            };
+            prop_lists[idx] = idx as u32;
+            prop_lists[count + idx] = (count + idx) as u32;
+            init_wide_conj_atoms(props, prop_lists, idx + 1u64, count)
+        }
+    }
+}
+
+machine init_deep_imp_chains(
+    props: @mutable [|ed|::PropDesc],
+    base_a: u64,
+    base_b: u64,
+    depth: u64,
+    idx: u64
+)
+    requires base_a <= 1000u64 && base_b <= 1000u64 && depth <= 80u64 && base_a + depth < props.length && base_b + depth < props.length && idx <= depth
+    terminates by depth - idx
+{
+    match idx >= depth {
+        true -> {},
+        false -> {
+            // Left-nested implications so RHS stays on stack (grows stack depth to `depth + 1` > 16 and expansions to `depth` > 64).
+            let prev_a: u32 = (base_a + idx) as u32;
+            let prev_b: u32 = (base_b + idx) as u32;
+            let dst_a: u64 = base_a + idx + 1u64;
+            let dst_b: u64 = base_b + idx + 1u64;
+            let atom_a: u32 = 0u32;
+            let atom_b: u32 = 24u32;
+            match dst_a < props.length && dst_b < props.length {
+                true -> {
+                    props[dst_a] = |ed|::PropDesc {
+                        kind: |ed|::PROP_IMPLICATION,
+                        lhs: prev_a,
+                        rhs: atom_a,
+                        slice_start: 0u32,
+                        slice_len: 0u32
+                    };
+                    props[dst_b] = |ed|::PropDesc {
+                        kind: |ed|::PROP_IMPLICATION,
+                        lhs: prev_b,
+                        rhs: atom_b,
+                        slice_start: 0u32,
+                        slice_len: 0u32
+                    };
+                },
+                false -> {}
+            };
+            init_deep_imp_chains(props, base_a, base_b, depth, idx + 1u64)
+        }
+    }
+}
+
+public machine test_elaboration_driver_unbounded_slices()
+    satisfies ElaborationDriverTests::run
+    crashes? Trap
+{
+    // Layout of props[220]:
+    // 0..24: atoms A (tags 100..124)
+    // 24..48: distinct duplicate atoms B (tags 100..124)
+    // 48: 24-way Conjunction A (prop_lists[0..24])
+    // 49: 24-way Conjunction B (prop_lists[24..48])
+    // 50..121: 70-deep left-nested implication chain A (root at 120, leaf at 50)
+    // 121..192: 70-deep left-nested implication chain B (root at 191, leaf at 121)
+    mutable props: [|ed|::PropDesc; 220];
+    mutable prop_lists: [u32; 48];
+    init_wide_conj_atoms(@mutable props[..], @mutable prop_lists[..], 0u64, 24u64);
+    props[48u64] = |ed|::PropDesc {
+        kind: |ed|::PROP_CONJUNCTION,
+        lhs: 0u32,
+        rhs: 0u32,
+        slice_start: 0u32,
+        slice_len: 24u32
+    };
+    props[49u64] = |ed|::PropDesc {
+        kind: |ed|::PROP_CONJUNCTION,
+        lhs: 0u32,
+        rhs: 0u32,
+        slice_start: 24u32,
+        slice_len: 24u32
+    };
+
+    props[50u64] = |ed|::PropDesc {
+        kind: |ed|::PROP_ATOM,
+        lhs: 777u32,
+        rhs: 0u32,
+        slice_start: 0u32,
+        slice_len: 0u32
+    };
+    props[121u64] = |ed|::PropDesc {
+        kind: |ed|::PROP_ATOM,
+        lhs: 777u32,
+        rhs: 0u32,
+        slice_start: 0u32,
+        slice_len: 0u32
+    };
+    init_deep_imp_chains(@mutable props[..], 50u64, 121u64, 70u64, 0u64);
+
+    mutable eq_stack_a: [u32; 128];
+    mutable eq_stack_b: [u32; 128];
+
+    // 1. 24-way conjunction exceeds legacy 16-entry stack cap, succeeds with caller slice.
+    require_true(!|ed|::props_equal(@props[..], @prop_lists[..], 48u32, 49u32));
+    let conj_ok: |ed|::PropsEqualResult = |ed|::props_equal_slice(
+        @props[..],
+        @prop_lists[..],
+        48u32,
+        49u32,
+        64u32,
+        @mutable eq_stack_a[..],
+        @mutable eq_stack_b[..]
+    );
+    require_true(conj_ok.ok && conj_ok.equal);
+    // Fail-closed on undersized 16-entry stack and empty stack.
+    let conj_small: |ed|::PropsEqualResult = |ed|::props_equal_slice(
+        @props[..],
+        @prop_lists[..],
+        48u32,
+        49u32,
+        64u32,
+        @mutable eq_stack_a[0u64..16u64],
+        @mutable eq_stack_b[0u64..16u64]
+    );
+    require_true(!conj_small.ok && !conj_small.equal);
+    let conj_empty: |ed|::PropsEqualResult = |ed|::props_equal_slice(
+        @props[..],
+        @prop_lists[..],
+        48u32,
+        49u32,
+        64u32,
+        @mutable eq_stack_a[0u64..0u64],
+        @mutable eq_stack_b[0u64..0u64]
+    );
+    require_true(!conj_empty.ok && !conj_empty.equal);
+
+    // 2. 70-deep implication chain exceeds BOTH legacy 16-entry stack and 64-expansion caps.
+    let imp_ok: |ed|::PropsEqualResult = |ed|::props_equal_slice(
+        @props[..],
+        @prop_lists[..],
+        120u32,
+        191u32,
+        128u32,
+        @mutable eq_stack_a[..],
+        @mutable eq_stack_b[..]
+    );
+    require_true(imp_ok.ok && imp_ok.equal);
+    // Fail-closed on low expansion budget (16 < 70).
+    let imp_low_exp: |ed|::PropsEqualResult = |ed|::props_equal_slice(
+        @props[..],
+        @prop_lists[..],
+        120u32,
+        191u32,
+        16u32,
+        @mutable eq_stack_a[..],
+        @mutable eq_stack_b[..]
+    );
+    require_true(!imp_low_exp.ok && !imp_low_exp.equal);
+    // Genuine inequality at deepest leaf reports ok == true, equal == false.
+    props[121u64].lhs = 888u32;
+    let imp_neq: |ed|::PropsEqualResult = |ed|::props_equal_slice(
+        @props[..],
+        @prop_lists[..],
+        120u32,
+        191u32,
+        128u32,
+        @mutable eq_stack_a[..],
+        @mutable eq_stack_b[..]
+    );
+    require_true(imp_neq.ok && !imp_neq.equal);
+
+    // 3. elaborate_proof_dag_slice succeeds on 24-way conjunction assumption where legacy elaborate_proof_dag fails.
+    let nodes: [|ed|::ProofNodeDesc; 1] = [|ed|::ProofNodeDesc { rule: |ed|::RULE_ASSUMPTION, conclusion: 49u32, index_param: 0u32, child0: 0u32, child1: 0u32, child2: 0u32, child_slice_start: 0u32, child_slice_len: 0u32 }];
+    let child_lists: [u32; 1] = [0u32];
+    let ambient_assumptions: [u32; 1] = [48u32];
+    let axioms: [u32; 1] = [0u32];
+    mutable terms: [|ed|::TermNode; 16];
+    mutable pending: [|ed|::PendingFrame; 8];
+    mutable local_roster: [u32; 4];
+    mutable local_positions: [u32; 4];
+    mutable scoped_cache: [|ed|::ScopedCacheRow; 8];
+    mutable ambient_cache: [|ed|::AmbientCacheRow; 8];
+
+    let legacy_fail: |ed|::ElaborationOutcome = |ed|::elaborate_proof_dag(
+        @props[..],
+        @prop_lists[..],
+        @nodes[..],
+        @child_lists[..],
+        @ambient_assumptions[..],
+        @axioms[0u64..0u64],
+        0u32,
+        @mutable terms[..],
+        @mutable pending[..],
+        @mutable local_roster[..],
+        @mutable local_positions[..],
+        @mutable scoped_cache[..],
+        @mutable ambient_cache[..]
+    );
+    require_true(legacy_fail.status == |ed|::ELAB_ERR_ASSUMPTION_MISMATCH);
+
+    let slice_ok: |ed|::ElaborationOutcome = |ed|::elaborate_proof_dag_slice(
+        @props[..],
+        @prop_lists[..],
+        @nodes[..],
+        @child_lists[..],
+        @ambient_assumptions[..],
+        @axioms[0u64..0u64],
+        0u32,
+        @mutable terms[..],
+        @mutable pending[..],
+        @mutable local_roster[..],
+        @mutable local_positions[..],
+        @mutable scoped_cache[..],
+        @mutable ambient_cache[..],
+        8192u64,
+        32768u64,
+        128u32,
+        @mutable eq_stack_a[..],
+        @mutable eq_stack_b[..]
+    );
+    require_true(slice_ok.status == |ed|::ELAB_OK);
+
+    // Zero max_steps fails closed with ELAB_ERR_DEPTH_LIMIT.
+    let step_fail: |ed|::ElaborationOutcome = |ed|::elaborate_proof_dag_slice(
+        @props[..],
+        @prop_lists[..],
+        @nodes[..],
+        @child_lists[..],
+        @ambient_assumptions[..],
+        @axioms[0u64..0u64],
+        0u32,
+        @mutable terms[..],
+        @mutable pending[..],
+        @mutable local_roster[..],
+        @mutable local_positions[..],
+        @mutable scoped_cache[..],
+        @mutable ambient_cache[..],
+        0u64,
+        32768u64,
+        128u32,
+        @mutable eq_stack_a[..],
+        @mutable eq_stack_b[..]
+    );
+    require_true(step_fail.status == |ed|::ELAB_ERR_DEPTH_LIMIT);
+}
