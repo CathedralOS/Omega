@@ -1,8 +1,16 @@
 use runtime_scalar_custody.omg as rsc;
 
+public data RuntimeScalarCustodyTestFn = machine() crashes? Trap;
+
 public trait RuntimeScalarCustodyTests {
     machine run()
         crashes? Trap;
+}
+
+public machine run_runtime_scalar_custody_test<const Test: RuntimeScalarCustodyTestFn>()
+    crashes? Trap
+{
+    Test();
 }
 
 machine assert_true(
@@ -122,6 +130,14 @@ public machine test_process_exit_custody_positive_and_negative_twins()
     assert_true(|rsc|::process_exit_bytes_are_exact(|rsc|::TARGET_LINUX_X64, x64_exit, 64u64, decoded_x64));
     assert_true(|rsc|::process_exit_bytes_are_exact(|rsc|::TARGET_MACOS_X64, x64_exit, 64u64, decoded_x64));
     assert_true(!|rsc|::process_exit_bytes_are_exact(|rsc|::TARGET_LINUX_ARM64, x64_exit, 64u64, decoded_x64));
+
+    // x86-64 RDI argument avoids the mov edi, reg prefix and requires 9 bytes (rejecting 12).
+    let x64_rdi_exit: |rsc|::RuntimeScalarSettlement = make_process_exit_settlement(9u64, |rsc|::X86_REGISTER_RDI);
+    let decoded_x64_rdi: |rsc|::DecodedProcessExit = |rsc|::DecodedProcessExit { valid: true, register_id: |rsc|::X86_REGISTER_RDI };
+    assert_true(|rsc|::process_exit_bytes_are_exact(|rsc|::TARGET_LINUX_X64, x64_rdi_exit, 64u64, decoded_x64_rdi));
+    assert_true(|rsc|::process_exit_bytes_are_exact(|rsc|::TARGET_MACOS_X64, x64_rdi_exit, 64u64, decoded_x64_rdi));
+    let x64_rdi_wrong_len: |rsc|::RuntimeScalarSettlement = make_process_exit_settlement(12u64, |rsc|::X86_REGISTER_RDI);
+    assert_true(!|rsc|::process_exit_bytes_are_exact(|rsc|::TARGET_LINUX_X64, x64_rdi_wrong_len, 64u64, decoded_x64_rdi));
 
     let arm64_exit: |rsc|::RuntimeScalarSettlement = make_process_exit_settlement(16u64, 0u32);
     let decoded_arm64: |rsc|::DecodedProcessExit = |rsc|::DecodedProcessExit { valid: true, register_id: 0u32 };

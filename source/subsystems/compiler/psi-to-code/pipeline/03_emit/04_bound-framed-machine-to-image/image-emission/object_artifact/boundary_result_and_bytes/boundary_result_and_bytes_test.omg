@@ -1,8 +1,16 @@
 use boundary_result_and_bytes.omg as brb;
 
+public data BoundaryResultAndBytesTestFn = machine() crashes? Trap;
+
 public trait BoundaryResultAndBytesTests {
     machine run()
         crashes? Trap;
+}
+
+public machine run_boundary_result_and_bytes_test<const Test: BoundaryResultAndBytesTestFn>()
+    crashes? Trap
+{
+    Test();
 }
 
 machine require_true(
@@ -248,4 +256,28 @@ public machine test_linux_write_line_custody_x86_64_and_aarch64()
     // Non-zero alignment padding byte must be rejected.
     arm_stub[51u64] = 1u8;
     require_true(!|brb|::linux_write_line_custody_is_exact(@arm_settlement, @arm_stub[..], true, @literal[..]));
+}
+
+public machine test_block_attribution_range_soa()
+    satisfies BoundaryResultAndBytesTests::run
+    crashes? Trap
+{
+    let machines: [u64; 5] = [1u64, 1u64, 1u64, 2u64, 2u64];
+    let offsets: [u64; 5] = [0u64, 4u64, 12u64, 0u64, 8u64];
+    require_true(|brb|::attribution_offsets_sorted_soa(@machines[..], @offsets[..]));
+
+    let range_m1: |brb|::AttributionRange = |brb|::find_block_attribution_range_soa(@machines[..], @offsets[..], 1u64, 4u64, 16u64);
+    require_true(range_m1.start == 1u64 && range_m1.end == 3u64);
+
+    let range_m2: |brb|::AttributionRange = |brb|::find_block_attribution_range_soa(@machines[..], @offsets[..], 2u64, 0u64, 8u64);
+    require_true(range_m2.start == 3u64 && range_m2.end == 4u64);
+
+    let empty_range: |brb|::AttributionRange = |brb|::find_block_attribution_range_soa(@machines[..], @offsets[..], 1u64, 8u64, 12u64);
+    require_true(empty_range.start == empty_range.end);
+
+    let unsorted_machines: [u64; 2] = [2u64, 1u64];
+    let unsorted_offsets: [u64; 2] = [0u64, 0u64];
+    require_true(!|brb|::attribution_offsets_sorted_soa(@unsorted_machines[..], @unsorted_offsets[..]));
+    let bad_range: |brb|::AttributionRange = |brb|::find_block_attribution_range_soa(@unsorted_machines[..], @unsorted_offsets[..], 1u64, 0u64, 8u64);
+    require_true(bad_range.start == 0u64 && bad_range.end == 0u64);
 }
