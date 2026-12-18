@@ -711,43 +711,37 @@ public machine validate_telescope(
     machine sift_down_ordinal(
         buf: @mutable [NativePosEntry],
         heap_len: u64,
-        root: u64,
-        fuel: u64
+        root: u64
     )
         requires heap_len <= buf.length && root < heap_len
-        terminates by fuel
+        terminates by heap_len - root
     {
-        transition fuel > 0u64 {
-            false -> {},
+        let tail_count: u64 = heap_len - root;
+        transition tail_count > root + 1u64 {
             true -> {
-                let rem_m1: u64 = (heap_len - root) - 1u64;
-                match root < rem_m1 {
-                    false -> {},
+                let rem_after_left: u64 = tail_count - (root + 1u64);
+                let left: u64 = heap_len - rem_after_left;
+                let best: u64 = match rem_after_left > 1u64 {
                     true -> {
-                        let tail: u64 = rem_m1 - root;
-                        let left: u64 = heap_len - tail;
-                        let best: u64 = match tail > 1u64 {
-                            true -> {
-                                let right: u64 = heap_len - (tail - 1u64);
-                                match buf[left].native_ordinal < buf[right].native_ordinal {
-                                    true -> right,
-                                    false -> left
-                                }
-                            },
+                        let right: u64 = heap_len - (rem_after_left - 1u64);
+                        match buf[left].native_ordinal < buf[right].native_ordinal {
+                            true -> right,
                             false -> left
-                        };
-                        match buf[root].native_ordinal < buf[best].native_ordinal {
-                            false -> {},
-                            true -> {
-                                let tmp: NativePosEntry = buf[root];
-                                buf[root] = buf[best];
-                                buf[best] = tmp;
-                                sift_down_ordinal(buf, heap_len, best, fuel - 1u64)
-                            }
                         }
-                    }
+                    },
+                    false -> left
+                };
+                match best > root && heap_len - best < heap_len - root && buf[root].native_ordinal < buf[best].native_ordinal {
+                    true -> {
+                        let tmp: NativePosEntry = buf[root];
+                        buf[root] = buf[best];
+                        buf[best] = tmp;
+                        sift_down_ordinal(buf, heap_len, best)
+                    },
+                    false -> {}
                 }
-            }
+            },
+            false -> {}
         }
     }
 
@@ -763,7 +757,7 @@ public machine validate_telescope(
             false -> {},
             true -> {
                 let root: u64 = remaining - 1u64;
-                sift_down_ordinal(buf, len, root, 64u64);
+                sift_down_ordinal(buf, len, root);
                 heapify_ordinal(buf, len, root)
             }
         }
@@ -783,7 +777,7 @@ public machine validate_telescope(
                 let tmp: NativePosEntry = buf[0u64];
                 buf[0u64] = buf[last];
                 buf[last] = tmp;
-                sift_down_ordinal(buf, last, 0u64, 64u64);
+                sift_down_ordinal(buf, last, 0u64);
                 extract_ordinal(buf, last)
             }
         }
@@ -843,43 +837,37 @@ public machine validate_telescope(
     machine sift_down_identity(
         buf: @mutable [NativePosEntry],
         heap_len: u64,
-        root: u64,
-        fuel: u64
+        root: u64
     )
         requires heap_len <= buf.length && root < heap_len
-        terminates by fuel
+        terminates by heap_len - root
     {
-        transition fuel > 0u64 {
-            false -> {},
+        let tail_count: u64 = heap_len - root;
+        transition tail_count > root + 1u64 {
             true -> {
-                let rem_m1: u64 = (heap_len - root) - 1u64;
-                match root < rem_m1 {
-                    false -> {},
+                let rem_after_left: u64 = tail_count - (root + 1u64);
+                let left: u64 = heap_len - rem_after_left;
+                let best: u64 = match rem_after_left > 1u64 {
                     true -> {
-                        let tail: u64 = rem_m1 - root;
-                        let left: u64 = heap_len - tail;
-                        let best: u64 = match tail > 1u64 {
-                            true -> {
-                                let right: u64 = heap_len - (tail - 1u64);
-                                match buf[left].identity < buf[right].identity {
-                                    true -> right,
-                                    false -> left
-                                }
-                            },
+                        let right: u64 = heap_len - (rem_after_left - 1u64);
+                        match buf[left].identity < buf[right].identity {
+                            true -> right,
                             false -> left
-                        };
-                        match buf[root].identity < buf[best].identity {
-                            false -> {},
-                            true -> {
-                                let tmp: NativePosEntry = buf[root];
-                                buf[root] = buf[best];
-                                buf[best] = tmp;
-                                sift_down_identity(buf, heap_len, best, fuel - 1u64)
-                            }
                         }
-                    }
+                    },
+                    false -> left
+                };
+                match best > root && heap_len - best < heap_len - root && buf[root].identity < buf[best].identity {
+                    true -> {
+                        let tmp: NativePosEntry = buf[root];
+                        buf[root] = buf[best];
+                        buf[best] = tmp;
+                        sift_down_identity(buf, heap_len, best)
+                    },
+                    false -> {}
                 }
-            }
+            },
+            false -> {}
         }
     }
 
@@ -895,7 +883,7 @@ public machine validate_telescope(
             false -> {},
             true -> {
                 let root: u64 = remaining - 1u64;
-                sift_down_identity(buf, len, root, 64u64);
+                sift_down_identity(buf, len, root);
                 heapify_identity(buf, len, root)
             }
         }
@@ -915,7 +903,7 @@ public machine validate_telescope(
                 let tmp: NativePosEntry = buf[0u64];
                 buf[0u64] = buf[last];
                 buf[last] = tmp;
-                sift_down_identity(buf, last, 0u64, 64u64);
+                sift_down_identity(buf, last, 0u64);
                 extract_identity(buf, last)
             }
         }
