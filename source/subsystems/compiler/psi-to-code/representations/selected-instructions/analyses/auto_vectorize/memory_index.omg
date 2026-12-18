@@ -3,7 +3,7 @@
 // for selected-instruction auto-vectorization.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/src/auto_vectorize/memory_index.rs` 1:1.
 
-use auto_vectorize_disjointness.omg as avd;
+use auto_vectorize/disjointness.omg as avd;
 
 // BlockPredecessor tags.
 public const PRED_NONE: u8 = 0u8;

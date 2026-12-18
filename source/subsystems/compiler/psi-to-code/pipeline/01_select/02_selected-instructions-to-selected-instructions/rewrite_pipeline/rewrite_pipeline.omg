@@ -2,7 +2,7 @@
 // instruction stream is the input to register allocation.
 
 use pack_selected_blocks.omg as packing;
-use {selected_analyses_dataflow}/reachability.omg;
+use {selected_analyses_dataflow}/dataflow/reachability.omg;
 use {selected_constant_condition_rewrites}/constant_boolean.omg as boolean;
 use {compiler_foundation}/optimization-selections/catalog.omg;
 use {compiler_foundation}/optimization-selections/selections.omg;

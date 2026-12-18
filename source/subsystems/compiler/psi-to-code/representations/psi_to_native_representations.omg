@@ -29,7 +29,7 @@ use {post_allocation_machine}/adapters.omg as rep_27;
 use {program_entry_contracts}/entry_signature.omg as rep_28;
 use {register_homes}/literal_fold.omg as rep_29;
 use {selected_analyses_admission}/legality_policies.omg as rep_30;
-use {selected_analyses_dataflow}/register_writes.omg as rep_31;
+use {selected_analyses_dataflow}/dataflow/register_writes.omg as rep_31;
 use {selected_analyses_live_ranges}/constraints_and_affinities.omg as rep_32;
 use {selected_liveness_flow}/liveness_flow.omg as rep_33;
 use {selected_analyses_precolored}/fixed_precolored_segment_homes.omg as rep_34;
