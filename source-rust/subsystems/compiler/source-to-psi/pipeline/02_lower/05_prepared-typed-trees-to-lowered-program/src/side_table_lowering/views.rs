@@ -259,7 +259,7 @@ pub(super) fn placed(
             accessor,
             accessor_leaf: accessor,
             byte_offset,
-            leaf_byte_size: policy::width(field).ok_or_else(fail)?.into(),
+            leaf_byte_size: policy::layout(context, field).ok_or_else(fail)?.0,
             operations,
         });
     }
@@ -584,8 +584,13 @@ impl BodyLowerer<'_, '_> {
                         machine,
                         rejection_origin,
                         format!(
-                            "field `{}` is not {denied_verb} under its access policy",
-                            field.view_field_identity
+                            "field `{}` is not {denied_verb} under its access policy{}",
+                            field.view_field_identity,
+                            if accessor_kind == TerminalAccessorKind::Write {
+                                " (the access policy does not authorize a write)"
+                            } else {
+                                ""
+                            }
                         ),
                     )
                 })?
@@ -607,7 +612,7 @@ impl BodyLowerer<'_, '_> {
                 .rows
                 .get(boundary)
                 .ok_or_else(fail)?;
-            let expected_scalar = match accessor_kind {
+            let leaf_type = match accessor_kind {
                 TerminalAccessorKind::Read | TerminalAccessorKind::Take => row.signature.result,
                 TerminalAccessorKind::Write | TerminalAccessorKind::Swap => {
                     row.signature.parameters.get(1).copied()
@@ -615,23 +620,38 @@ impl BodyLowerer<'_, '_> {
             }
             .ok_or_else(fail)?;
             let result_type = row.signature.result;
-            let scalar = super::scalar_identity(expected_scalar).ok_or_else(fail)?;
-            let same_scalar = [element, argument_type].iter().all(|argument| {
+            let same_type = [element, argument_type].iter().all(|argument| {
                 let [name] = argument.path.as_ref() else {
                     return false;
                 };
-                argument.application.is_none()
-                    && application_identity::type_identity::compiler_type_identity(
-                        name.as_str(self.context.syntax),
-                    ) == scalar
+                if argument.application.is_some() {
+                    return false;
+                }
+                match leaf_type {
+                    ValueType::Record(record, ..) => self
+                        .context
+                        .record_metadata_for(record)
+                        .and_then(|metadata| metadata.owner)
+                        .is_some_and(|owner| {
+                            self.context
+                                .resolved
+                                .static_argument_symbol(self.context.dense_index, argument)
+                                == Some(owner)
+                        }),
+                    _ => super::scalar_identity(leaf_type).is_some_and(|scalar| {
+                        application_identity::type_identity::compiler_type_identity(
+                            name.as_str(self.context.syntax),
+                        ) == scalar
+                    }),
+                }
             });
             if !library_member(self.context, &accessor.path, LAYOUT, "Accessor")
                 || application.member.is_valid()
                 || !application.lifetime_arguments.is_empty()
                 || lowered_value
                     .as_ref()
-                    .is_some_and(|value| value.result != Some(expected_scalar))
-                || !same_scalar
+                    .is_some_and(|value| value.result != Some(leaf_type))
+                || !same_type
             {
                 return Err(fail());
             }

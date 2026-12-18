@@ -96,6 +96,86 @@ fn check_additive_pipeline(
 }
 
 #[test]
+fn resource_rejections_identify_the_failed_obligation() {
+    let root = repo_root();
+    let library = root.join("source/library");
+    for (sample, reason) in [
+        (
+            "resources/indexed_element_mut_loan/invalid_local",
+            "state `bump` receives `@mutable rooms[selected]` as mutable more than once (conflicting loans)",
+        ),
+        (
+            "resources/guarded_line_loan/invalid_local",
+            "state `receive` receives `@mutable line` as mutable more than once while local borrow `held` is still active",
+        ),
+        (
+            "resources/placed_linear_field_refill/invalid_placed_second_take",
+            "owned storage is used after its value was transferred or consumed",
+        ),
+        (
+            "resources/shared_byte_view_rebinding/invalid_local",
+            "requires mutable source access",
+        ),
+        (
+            "resources/reference_arrival_handoff/invalid_local",
+            "owned storage is used after its value was transferred or consumed",
+        ),
+        (
+            "verification/erased_array_evidence/runtime_read",
+            "runtime use of an erased binding",
+        ),
+        (
+            "verification/predicate_array_copy/invalid_local",
+            "domain `[u16; 4]::ZeroTail` requires `self[3] == 0`",
+        ),
+        (
+            "verification/erased_reference_contract/invalid_local",
+            "record.value == 7",
+        ),
+    ] {
+        let path = format!("samples/spec/{sample}/main.omg");
+        let Err(errors) = publish_sample_entry_with_imports(&root, &path, &library) else {
+            panic!("published {path}");
+        };
+        assert!(
+            errors.iter().any(|error| error.message.contains(reason)),
+            "{path}: {errors:?}"
+        );
+    }
+}
+
+#[test]
+fn erased_reference_observations_keep_field_order_and_runtime_slots() {
+    let source = r#"
+data Evidence { left: i32; right: i32; }
+machine keep(record [erased]: @Evidence, runtime: i32, last [erased]: @i32) -> i32
+requires record.left == 3
+requires record.right == 5
+requires $last == 7 { runtime }
+public machine main() -> bool {
+    let record: Evidence = Evidence { left: 3, right: 5 };
+    let last: i32 = 7;
+    keep(@record, 41, @last) == 41
+}
+"#;
+    assert_main_returns_true(source);
+    for (before, after, reason) in [
+        ("left: 3", "left: 5", "record.left == 3"),
+        ("right: 5", "right: 3", "record.right == 5"),
+        ("last: i32 = 7", "last: i32 = 5", "last == 7"),
+    ] {
+        let invalid = source.replace(before, after);
+        let Err(errors) = check_additive_pipeline(&invalid) else {
+            panic!("accepted {after}");
+        };
+        assert!(
+            errors.iter().any(|error| error.message.contains(reason)),
+            "{after}: {errors:?}"
+        );
+    }
+}
+
+#[test]
 fn source_obligations_keep_the_declaring_names() {
     let root = repo_root();
     let library = root.join("source/library");
