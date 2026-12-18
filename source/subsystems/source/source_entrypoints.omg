@@ -21,15 +21,53 @@ public machine source_is_word_token(
     |lex|::is_word_token(kind)
 }
 
+public machine source_lex_slice(
+    src_bytes: @[u8],
+    ts: @mutable |lex|::TokenStream
+) -> bool {
+    |lex|::lex_slice(src_bytes, ts)
+}
+
+public machine source_lex_slice_small(
+    src_bytes: @[u8],
+    ts: @mutable |lex|::SmallTokenStream
+) -> bool {
+    |lex|::lex_slice_small(src_bytes, ts)
+}
+
 public machine source_requires_prop_other(
 ) -> |req|::RequiresProposition {
     |req|::prop_other()
+}
+
+public machine source_literal_scalar_upper_bound_with_scratch(
+    clauses: @[|req|::RequiresProposition],
+    root_start: u64,
+    root_len: u64,
+    subject_id: u64,
+    step_budget: u64,
+    max_visit_groups: u64,
+    pending_groups: @mutable [|req|::ClauseSpan]
+) -> |req|::UpperBoundOutcome {
+    |req|::literal_scalar_upper_bound_with_scratch(clauses, root_start, root_len, subject_id, step_budget, max_visit_groups, pending_groups)
 }
 
 public machine source_validate_encoding(
     bytes: @[u8]
 ) -> |src|::SourceEncoding {
     |src|::validate_source_encoding(bytes)
+}
+
+public machine source_extract_requires_upper_bound_with_scratch(
+    clauses: @[|req|::RequiresProposition],
+    root_start: u64,
+    root_len: u64,
+    subject_id: u64,
+    step_budget: u64,
+    max_visit_groups: u64,
+    pending_groups: @mutable [|req|::ClauseSpan]
+) -> |req|::UpperBoundOutcome {
+    |src|::extract_requires_upper_bound_with_scratch(clauses, root_start, root_len, subject_id, step_budget, max_visit_groups, pending_groups)
 }
 
 public machine source_validate_utf8_span(

@@ -59,6 +59,8 @@ public data SourceTestWorkspace {
     placement_work: [|an_order|::Placement; 8];
     order_work: [u32; 8];
     dp_work: [|an_order|::SubsetBest; 64];
+    lex_stream: |lex|::TokenStream;
+    small_lex_stream: |lex|::SmallTokenStream;
 }
 
 public trait SourceFacadeTests {
@@ -1026,7 +1028,7 @@ public machine test_requires_literal_scalar_upper_bound(
     mutable wide_clauses: [|req|::RequiresProposition; 140];
     fill_wide_conjunction_fanout(@mutable wide_clauses[..], 0u64, 70u64);
     mutable wide_pending: [|req|::ClauseSpan; 80];
-    let wide_ok: |req|::UpperBoundOutcome = |src|::extract_requires_upper_bound_with_scratch(
+    let wide_ok: |req|::UpperBoundOutcome = |entry|::source_extract_requires_upper_bound_with_scratch(
         @wide_clauses[..],
         0u64,
         70u64,
@@ -1037,10 +1039,32 @@ public machine test_requires_literal_scalar_upper_bound(
     );
     require_true(wide_ok.status == |req|::REQUIRES_OK && wide_ok.found && wide_ok.upper_bound == 3u64);
 
+    // Direct `requires.omg::literal_scalar_upper_bound_with_scratch` via facade matches & fails closed on empty scratch.
+    let direct_req_ok: |req|::UpperBoundOutcome = |entry|::source_literal_scalar_upper_bound_with_scratch(
+        @wide_clauses[..],
+        0u64,
+        70u64,
+        1u64,
+        1024u64,
+        256u64,
+        @mutable wide_pending[..]
+    );
+    require_true(direct_req_ok.status == |req|::REQUIRES_OK && direct_req_ok.found && direct_req_ok.upper_bound == 3u64);
+    let direct_req_empty: |req|::UpperBoundOutcome = |entry|::source_literal_scalar_upper_bound_with_scratch(
+        @wide_clauses[..],
+        0u64,
+        70u64,
+        1u64,
+        1024u64,
+        256u64,
+        @mutable wide_pending[0u64..0u64]
+    );
+    require_true(direct_req_empty.status == |req|::REQUIRES_INVALID_SPAN && !direct_req_empty.found);
+
     // Legacy 64-slot fixed wrapper and undersized / empty caller slices fail closed on 70-way fan-out.
     let legacy_overflow: |req|::UpperBoundOutcome = |src|::extract_requires_upper_bound(@wide_clauses[..], 0u64, 70u64, 1u64);
     require_true(legacy_overflow.status == |req|::REQUIRES_INVALID_SPAN && !legacy_overflow.found);
-    let empty_pending: |req|::UpperBoundOutcome = |src|::extract_requires_upper_bound_with_scratch(
+    let empty_pending: |req|::UpperBoundOutcome = |entry|::source_extract_requires_upper_bound_with_scratch(
         @wide_clauses[..],
         0u64,
         70u64,
@@ -1071,7 +1095,7 @@ public machine test_requires_literal_scalar_upper_bound(
 }
 
 public machine test_wired_all_source_entrypoints(
-    _workspace: @mutable SourceTestWorkspace
+    workspace: @mutable SourceTestWorkspace
 )
     satisfies SourceFacadeTests::run
     crashes? Trap
@@ -1089,4 +1113,17 @@ public machine test_wired_all_source_entrypoints(
     require_true(valid_enc);
     let u8_out: |utf8|::Utf8ValidationOutcome = |entry|::source_validate_utf8_span("hello");
     require_true(u8_out.ok);
+
+    // Lexer slice entrypoints via facade: valid source succeeds, unterminated string fails closed.
+    let good_lex: [u8; 17] = "machine m() { 1 }";
+    let bad_lex: [u8; 12] = "let s = \"abc";
+    require_true(|entry|::source_lex_slice(@good_lex[..], @mutable workspace.lex_stream));
+    require_true(workspace.lex_stream.ok && workspace.lex_stream.count == 7u64);
+    require_true(!|entry|::source_lex_slice(@bad_lex[..], @mutable workspace.lex_stream));
+    require_true(!workspace.lex_stream.ok);
+
+    require_true(|entry|::source_lex_slice_small(@good_lex[..], @mutable workspace.small_lex_stream));
+    require_true(workspace.small_lex_stream.ok && workspace.small_lex_stream.count == 7u64);
+    require_true(!|entry|::source_lex_slice_small(@bad_lex[..], @mutable workspace.small_lex_stream));
+    require_true(!workspace.small_lex_stream.ok);
 }
