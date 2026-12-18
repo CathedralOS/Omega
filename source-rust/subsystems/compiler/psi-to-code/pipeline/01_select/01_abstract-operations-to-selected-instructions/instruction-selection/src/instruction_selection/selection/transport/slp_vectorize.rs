@@ -207,42 +207,124 @@ impl ImplicitUnitSet {
     }
 }
 
+enum MemoryIndex<'a> {
+    Direct(&'a [SelectedMemoryAccess]),
+    Sorted(Vec<&'a SelectedMemoryAccess>),
+}
+
+impl<'a> MemoryIndex<'a> {
+    fn new(accesses: &'a [SelectedMemoryAccess]) -> Self {
+        if accesses.is_sorted_by_key(|access| access.instruction.0) {
+            Self::Direct(accesses)
+        } else {
+            let mut sorted: Vec<_> = accesses.iter().collect();
+            sorted.sort_unstable_by_key(|access| access.instruction.0);
+            Self::Sorted(sorted)
+        }
+    }
+
+    fn count(&self, id: selected_instructions::SelectedInstructionId) -> usize {
+        match self {
+            Self::Direct(accesses) => {
+                let start = accesses.partition_point(|access| access.instruction.0 < id.0);
+                accesses[start..].partition_point(|access| access.instruction == id)
+            }
+            Self::Sorted(accesses) => {
+                let start = accesses.partition_point(|access| access.instruction.0 < id.0);
+                accesses[start..].partition_point(|access| access.instruction == id)
+            }
+        }
+    }
+
+    fn single(
+        &self,
+        id: selected_instructions::SelectedInstructionId,
+    ) -> Option<&'a SelectedMemoryAccess> {
+        match self {
+            Self::Direct(accesses) => {
+                let start = accesses.partition_point(|access| access.instruction.0 < id.0);
+                if accesses
+                    .get(start)
+                    .is_some_and(|access| access.instruction == id)
+                    && !accesses
+                        .get(start + 1)
+                        .is_some_and(|access| access.instruction == id)
+                {
+                    Some(&accesses[start])
+                } else {
+                    None
+                }
+            }
+            Self::Sorted(accesses) => {
+                let start = accesses.partition_point(|access| access.instruction.0 < id.0);
+                if accesses
+                    .get(start)
+                    .is_some_and(|access| access.instruction == id)
+                    && !accesses
+                        .get(start + 1)
+                        .is_some_and(|access| access.instruction == id)
+                {
+                    Some(accesses[start])
+                } else {
+                    None
+                }
+            }
+        }
+    }
+}
+
+fn resolved_memory_origin(
+    origin: selected_instructions::SelectedMemoryAccessOrigin,
+    row: &SelectedInstruction,
+    block: &selected_instructions::SelectedBlock,
+) -> selected_instructions::SelectedMemoryAccessOrigin {
+    // Independent statements have different operation IDs. A packed access
+    // belongs to their common source block only when the instruction records
+    // its own operation. apply() carries the complete union onto the store.
+    if let selected_instructions::SelectedBlockOrigin::Source(source) = block.origin
+        && let selected_instructions::SelectedMemoryAccessOrigin::Operation(operation) = origin
+        && row.provenance.operations.contains(&operation)
+    {
+        selected_instructions::SelectedMemoryAccessOrigin::Block(source)
+    } else {
+        origin
+    }
+}
+
 // Instruction identities may have holes after earlier selection rewrites.
 struct Facts<'a> {
     occurrences: Vec<u8>,
-    memory: Vec<&'a SelectedMemoryAccess>,
+    memory: MemoryIndex<'a>,
     anchors: Vec<(u32, VirtualRegisterId)>,
     implicit_reads: ImplicitUnitSet,
 }
 
-impl Facts<'_> {
-    fn accesses(
-        &self,
-        id: selected_instructions::SelectedInstructionId,
-    ) -> &[&SelectedMemoryAccess] {
-        let start = self.memory.partition_point(|a| a.instruction.0 < id.0);
-        let count = self.memory[start..].partition_point(|a| a.instruction == id);
-        &self.memory[start..start + count]
+impl<'a> Facts<'a> {
+    fn access_count(&self, id: selected_instructions::SelectedInstructionId) -> usize {
+        self.memory.count(id)
     }
+
+    fn single_memory(
+        &self,
+        row: &SelectedInstruction,
+        block: &selected_instructions::SelectedBlock,
+    ) -> Option<(
+        &'a SelectedMemoryAccess,
+        selected_instructions::SelectedMemoryAccessOrigin,
+    )> {
+        let access = self.memory.single(row.id)?;
+        let origin = resolved_memory_origin(access.origin, row, block);
+        Some((access, origin))
+    }
+
     fn memory(
         &self,
         row: &SelectedInstruction,
         block: &selected_instructions::SelectedBlock,
     ) -> Option<SelectedMemoryAccess> {
-        let [access] = self.accesses(row.id) else {
-            return None;
-        };
-        let mut packed = (*access).clone();
-        // Independent statements have different operation IDs. A packed access
-        // belongs to their common source block only when the instruction records
-        // its own operation. apply() carries the complete union onto the store.
-        if let selected_instructions::SelectedBlockOrigin::Source(source) = block.origin
-            && let selected_instructions::SelectedMemoryAccessOrigin::Operation(operation) =
-                packed.origin
-            && row.provenance.operations.contains(&operation)
-        {
-            packed.origin = selected_instructions::SelectedMemoryAccessOrigin::Block(source);
-        }
+        let (access, origin) = self.single_memory(row, block)?;
+        let mut packed = access.clone();
+        packed.origin = origin;
         Some(packed)
     }
 }
@@ -299,17 +381,17 @@ impl Window<'_> {
             {
                 return None;
             }
-            let a = self.facts.memory(r, self.block)?;
-            if a.byte_offset != offset
-                || a.byte_count != self.width
-                || a.role != SelectedMemoryAccessRole::ReadPlace
+            let (access, origin) = self.facts.single_memory(r, self.block)?;
+            if access.byte_offset != offset
+                || access.byte_count != self.width
+                || access.role != SelectedMemoryAccessRole::ReadPlace
             {
                 return None;
             }
             // For a shared base, prove physical byte ranges disjoint. Distinct
             // pointers require exclusive structural parameter ownership.
             if base == self.dst {
-                if a.place != self.store.place
+                if access.place != self.store.place
                     || !(offset.checked_add(self.width)? <= self.store.byte_offset
                         || self.store.byte_offset.checked_add(16)? <= offset)
                 {
@@ -318,7 +400,7 @@ impl Window<'_> {
             } else if !selected_instruction_analyses::auto_vectorize::proves_stage03_disjointness(
                 self.function.structural.as_ref(),
                 self.store.place,
-                &[a.place],
+                &[access.place],
             ) {
                 return None;
             }
@@ -326,6 +408,8 @@ impl Window<'_> {
                 if !encodable_offset(offset) {
                     return None;
                 }
+                let mut packed_access = access.clone();
+                packed_access.origin = origin;
                 packs.push(Pack {
                     kind: Kind::PackedLoad128 {
                         byte_offset: offset,
@@ -335,14 +419,14 @@ impl Window<'_> {
                     input_count: 1,
                     scalar: index,
                     output: Some(value),
-                    access: Some(a.clone()),
+                    access: Some(packed_access),
                 });
             }
             return tree_arena.push(FlatTreeNode::Load {
                 base,
                 offset,
-                place: a.place,
-                origin: a.origin,
+                place: access.place,
+                origin,
             });
         }
         // Normalizing a wrapping result above the stored lane width is
@@ -419,26 +503,36 @@ fn candidate(
     };
     if !matches!(first.kind, Kind::Store { .. })
         || !matches!(size, 1 | 2 | 4 | 8)
+        || first.operands.len() != 2
         || !encodable_offset(offset)
     {
         return None;
     }
     let lanes = PACK_BYTES / size;
     let stores = rows.get(store..store.checked_add(lanes)?)?;
-    let base = first.operands.first()?.virtual_register;
-    let a = facts.memory(first, &function.blocks[block])?;
+    let base = first.operands[0].virtual_register;
     let width = size as u32;
-    for (lane, row) in stores.iter().enumerate() {
+    let a = facts.memory(first, &function.blocks[block])?;
+    if a.role != SelectedMemoryAccessRole::WritePlace
+        || a.byte_offset != offset
+        || a.byte_count != width
+    {
+        return None;
+    }
+    for (lane, row) in stores.iter().enumerate().skip(1) {
         let displacement = lane as u32 * width;
         let expected_offset = offset.checked_add(displacement)?;
-        let access = facts.memory(row, &function.blocks[block])?;
         if !matches!(row.kind, Kind::Store { .. })
             || row.kind.pointer_access() != Some((true, expected_offset, size))
             || row.operands.len() != 2
             || row.operands[0].virtual_register != base
-            || access.role != SelectedMemoryAccessRole::WritePlace
+        {
+            return None;
+        }
+        let (access, origin) = facts.single_memory(row, &function.blocks[block])?;
+        if access.role != SelectedMemoryAccessRole::WritePlace
             || access.place != a.place
-            || access.origin != a.origin
+            || origin != a.origin
             || access.byte_offset != expected_offset
             || access.byte_count != width
         {
@@ -512,7 +606,7 @@ fn candidate(
     }
     for r in &rows[start..end] {
         let expected = usize::from(r.kind.pointer_access().is_some());
-        if facts.accesses(r.id).len() != expected {
+        if facts.access_count(r.id) != expected {
             return None;
         }
         let first = facts.anchors.partition_point(|(id, _)| *id < r.id.0);
@@ -530,17 +624,39 @@ fn candidate(
         }
     }
     // An address used by this window must be live on entry to it.
+    let mut live_bases = [base; 16];
+    let mut live_base_count = 1usize;
+    let mut live_bases_overflow = false;
+    let mut has_load = false;
     for p in &packs {
         if let Some(load) = &p.access {
-            let addr = p.inputs[0];
-            if rows[start..store].iter().any(|r| {
-                r.operands
-                    .last()
-                    .is_some_and(|o| o.virtual_register == addr || o.virtual_register == base)
-            }) {
-                return None;
-            }
+            has_load = true;
             load.byte_offset.checked_add(15)?;
+            let addr = p.inputs[0];
+            if !live_bases[..live_base_count].contains(&addr) {
+                if live_base_count < live_bases.len() {
+                    live_bases[live_base_count] = addr;
+                    live_base_count += 1;
+                } else {
+                    live_bases_overflow = true;
+                }
+            }
+        }
+    }
+    if has_load {
+        let checked_bases = &live_bases[..live_base_count];
+        for r in &rows[start..store] {
+            if let Some(last) = r.operands.last() {
+                let reg = last.virtual_register;
+                if checked_bases.contains(&reg)
+                    || (live_bases_overflow
+                        && packs
+                            .iter()
+                            .any(|p| p.access.is_some() && p.inputs[0] == reg))
+                {
+                    return None;
+                }
+            }
         }
     }
     for p in &mut packs {
@@ -679,10 +795,7 @@ pub(crate) fn vectorize(
             }
         }
     }
-    let mut memory: Vec<_> = function.memory_accesses.iter().collect();
-    if !memory.is_sorted_by_key(|access| access.instruction.0) {
-        memory.sort_unstable_by_key(|access| access.instruction.0);
-    }
+    let memory = MemoryIndex::new(&function.memory_accesses);
     let mut anchors: Vec<_> = function
         .virtual_registers
         .iter()
@@ -1609,5 +1722,43 @@ mod tests {
 
         arena.clear();
         assert!(!arena.is_binary(add0));
+    }
+
+    #[test]
+    fn memory_index_handles_sorted_and_unsorted_accesses_identically() {
+        let (mut function, constraints, catalog) = fixture(4, true, false);
+        assert!(matches!(
+            MemoryIndex::new(&function.memory_accesses),
+            MemoryIndex::Direct(_)
+        ));
+        function.memory_accesses.reverse();
+        let unsorted_index = MemoryIndex::new(&function.memory_accesses);
+        assert!(matches!(unsorted_index, MemoryIndex::Sorted(_)));
+        assert_eq!(unsorted_index.count(SelectedInstructionId(0)), 1);
+        assert_eq!(
+            unsorted_index
+                .single(SelectedInstructionId(0))
+                .map(|access| access.byte_offset),
+            Some(0)
+        );
+        assert_eq!(unsorted_index.count(SelectedInstructionId(999)), 0);
+        assert!(unsorted_index.single(SelectedInstructionId(999)).is_none());
+
+        vectorize(&mut function, &constraints, &catalog).unwrap();
+        let after: Vec<_> = function.instructions().map(|row| row.kind).collect();
+        assert_eq!(
+            after,
+            [
+                Kind::PackedLoad128 { byte_offset: 0 },
+                Kind::PackedLoad128 { byte_offset: 16 },
+                Kind::PackedAddU32x4Reg,
+                Kind::PackedStore128 { byte_offset: 32 },
+            ]
+        );
+        verify_selected_function_invariants_with_scratch(
+            &function,
+            &mut SelectedInvariantScratch::new(),
+        )
+        .unwrap();
     }
 }
