@@ -17,10 +17,19 @@ public const SELECT_EXECUTE_NEW: u64 = 0u64;
 public const SELECT_REUSE_EXISTING: u64 = 1u64;
 public const SELECT_ERR_CONFLICT: u64 = 2u64;
 
+public const SCOPE_OK: u64 = 0u64;
+public const SCOPE_ERR_BOUNDS: u64 = 1u64;
+public const SCOPE_ERR_CAPACITY: u64 = 2u64;
+
 public data ScopeEdge [copy] {
     requester: u64;
     target: u64;
     is_product: bool;
+}
+
+public data ScopeReachResult [copy] {
+    status: u64;
+    reachable_count: u64;
 }
 
 public data SelectOutcome [copy] {
@@ -57,52 +66,55 @@ public machine resolve_scope_root_role(
     }
 }
 
-machine scope_edges_in_bounds_loop(
-    edges: @[ScopeEdge; 8],
-    count: u64,
+machine init_scope_scratch_loop(
+    visited_out: @mutable [bool],
+    head_scratch: @mutable [u64],
+    node_count: u64,
+    edge_count: u64,
     idx: u64
-) -> bool
-    requires count <= 8u64
-    requires idx <= count
-    terminates by count - idx
+)
+    requires node_count <= visited_out.length && node_count <= head_scratch.length && idx <= node_count
+    terminates by node_count - idx
 {
-    transition (idx >= count) {
-        true -> true,
+    transition (idx >= node_count) {
+        true -> {},
         false -> {
-            let e: ScopeEdge = edges[idx];
-            transition (e.requester < 8u64 && e.target < 8u64) {
-                true -> scope_edges_in_bounds_loop(edges, count, idx + 1u64),
-                false -> false
-            }
+            visited_out[idx] = false;
+            head_scratch[idx] = edge_count;
+            init_scope_scratch_loop(visited_out, head_scratch, node_count, edge_count, idx + 1u64)
         }
     }
 }
 
-machine relax_edges_loop(
-    edges: @[ScopeEdge; 8],
-    count: u64,
-    idx: u64,
+machine build_visible_adj_loop(
+    edges: @[ScopeEdge],
+    edge_count: u64,
+    node_count: u64,
     scope_root_id: u64,
-    visited_mask: u64
-) -> u64
-    requires count <= 8u64
-    requires idx <= count
-    terminates by count - idx
+    head_scratch: @mutable [u64],
+    next_scratch: @mutable [u64],
+    idx: u64
+) -> bool
+    requires edge_count <= edges.length && edge_count <= next_scratch.length && node_count <= head_scratch.length && idx <= edge_count
+    terminates by edge_count - idx
 {
-    transition (idx >= count) {
-        true -> visited_mask,
+    transition (idx >= edge_count) {
+        true -> true,
         false -> {
             let e: ScopeEdge = edges[idx];
-            transition (e.requester < 8u64 && e.target < 8u64) {
-                false -> 0u64,
+            transition (e.requester < node_count && e.target < node_count) {
+                false -> false,
                 true -> {
-                    let req_bit: u64 = 1u64 << e.requester;
-                    let tgt_bit: u64 = 1u64 << e.target;
-                    let req_visited: bool = (visited_mask & req_bit) != 0u64;
-                    let visible: bool = edge_visible_in_scope(e.is_product, e.requester, scope_root_id);
-                    transition (req_visited && visible) {
-                        true -> relax_edges_loop(edges, count, idx + 1u64, scope_root_id, visited_mask | tgt_bit),
-                        false -> relax_edges_loop(edges, count, idx + 1u64, scope_root_id, visited_mask)
+                    transition (edge_visible_in_scope(e.is_product, e.requester, scope_root_id)) {
+                        true -> {
+                            next_scratch[idx] = head_scratch[e.requester];
+                            head_scratch[e.requester] = idx;
+                            build_visible_adj_loop(edges, edge_count, node_count, scope_root_id, head_scratch, next_scratch, idx + 1u64)
+                        },
+                        false -> {
+                            next_scratch[idx] = edge_count;
+                            build_visible_adj_loop(edges, edge_count, node_count, scope_root_id, head_scratch, next_scratch, idx + 1u64)
+                        }
                     }
                 }
             }
@@ -110,25 +122,124 @@ machine relax_edges_loop(
     }
 }
 
-machine reachability_fixpoint_loop(
-    edges: @[ScopeEdge; 8],
-    count: u64,
-    scope_root_id: u64,
-    visited_mask: u64,
-    round: u64
+machine visit_neighbors_loop(
+    edges: @[ScopeEdge],
+    edge_count: u64,
+    node_count: u64,
+    next_scratch: @[u64],
+    visited_out: @mutable [bool],
+    queue_scratch: @mutable [u64],
+    edge_idx: u64,
+    q_tail: u64
 ) -> u64
-    requires count <= 8u64
-    requires round <= 8u64
-    terminates by 8u64 - round
+    requires edge_count <= edges.length && edge_count <= next_scratch.length && node_count <= visited_out.length && node_count <= queue_scratch.length
+    requires edge_idx < edge_count && q_tail <= node_count
+    ensures result >= q_tail && result <= node_count
+    terminates by edge_idx
 {
-    transition (round >= 8u64) {
-        true -> visited_mask,
+    let tgt: u64 = edges[edge_idx].target;
+    let next_edge: u64 = next_scratch[edge_idx];
+    let next_tail: u64 = match (tgt < node_count && !visited_out[tgt] && q_tail < node_count) {
+        true -> {
+            visited_out[tgt] = true;
+            queue_scratch[q_tail] = tgt;
+            q_tail + 1u64
+        },
+        false -> q_tail
+    };
+    transition (next_edge < edge_idx) {
+        true -> visit_neighbors_loop(edges, edge_count, node_count, next_scratch, visited_out, queue_scratch, next_edge, next_tail),
+        false -> next_tail
+    }
+}
+
+machine bfs_scope_loop(
+    edges: @[ScopeEdge],
+    edge_count: u64,
+    node_count: u64,
+    head_scratch: @[u64],
+    next_scratch: @[u64],
+    visited_out: @mutable [bool],
+    queue_scratch: @mutable [u64],
+    q_head: u64,
+    q_tail: u64
+) -> u64
+    requires edge_count <= edges.length && edge_count <= next_scratch.length && node_count <= head_scratch.length
+    requires node_count <= visited_out.length && node_count <= queue_scratch.length
+    requires q_head <= q_tail && q_tail <= node_count
+    ensures result <= node_count
+    terminates by node_count - q_head
+{
+    transition (q_head >= q_tail) {
+        true -> q_tail,
         false -> {
-            let next_mask: u64 = relax_edges_loop(edges, count, 0u64, scope_root_id, visited_mask);
-            transition (next_mask == visited_mask) {
-                true -> visited_mask,
-                false -> reachability_fixpoint_loop(edges, count, scope_root_id, next_mask, round + 1u64)
+            let u: u64 = queue_scratch[q_head];
+            let next_tail: u64 = match (u < node_count) {
+                true -> {
+                    let first_edge: u64 = head_scratch[u];
+                    match (first_edge < edge_count) {
+                        true -> visit_neighbors_loop(edges, edge_count, node_count, next_scratch, visited_out, queue_scratch, first_edge, q_tail),
+                        false -> q_tail
+                    }
+                },
+                false -> q_tail
+            };
+            bfs_scope_loop(edges, edge_count, node_count, head_scratch, next_scratch, visited_out, queue_scratch, q_head + 1u64, next_tail)
+        }
+    }
+}
+
+public machine compute_reachable_scope_with_scratch(
+    edges: @[ScopeEdge],
+    edge_count: u64,
+    node_count: u64,
+    scope_root_id: u64,
+    visited_out: @mutable [bool],
+    queue_scratch: @mutable [u64],
+    head_scratch: @mutable [u64],
+    next_scratch: @mutable [u64]
+) -> ScopeReachResult {
+    transition (edge_count > edges.length || node_count == 0u64 || scope_root_id >= node_count) {
+        true -> ScopeReachResult { status: SCOPE_ERR_BOUNDS, reachable_count: 0u64 },
+        false -> {
+            transition (visited_out.length < node_count || queue_scratch.length < node_count || head_scratch.length < node_count || next_scratch.length < edge_count) {
+                true -> ScopeReachResult { status: SCOPE_ERR_CAPACITY, reachable_count: 0u64 },
+                false -> {
+                    init_scope_scratch_loop(visited_out, head_scratch, node_count, edge_count, 0u64);
+                    let adj_ok: bool = build_visible_adj_loop(edges, edge_count, node_count, scope_root_id, head_scratch, next_scratch, 0u64);
+                    transition (!adj_ok) {
+                        true -> ScopeReachResult { status: SCOPE_ERR_BOUNDS, reachable_count: 0u64 },
+                        false -> {
+                            visited_out[scope_root_id] = true;
+                            queue_scratch[0u64] = scope_root_id;
+                            let head_ro: @[u64] = @head_scratch[..];
+                            let next_ro: @[u64] = @next_scratch[..];
+                            let count: u64 = bfs_scope_loop(edges, edge_count, node_count, head_ro, next_ro, visited_out, queue_scratch, 0u64, 1u64);
+                            ScopeReachResult { status: SCOPE_OK, reachable_count: count }
+                        }
+                    }
+                }
             }
+        }
+    }
+}
+
+machine pack_visited_mask8_loop(
+    visited: @[bool; 8],
+    idx: u64,
+    acc: u64
+) -> u64
+    requires idx <= 8u64
+    terminates by 8u64 - idx
+{
+    transition (idx >= 8u64) {
+        true -> acc,
+        false -> {
+            let next_acc: u64 = match (visited[idx]) {
+                true -> acc | (1u64 << idx),
+                false -> acc
+            };
+            pack_visited_mask8_loop(visited, idx + 1u64, next_acc)
         }
     }
 }
@@ -141,12 +252,23 @@ public machine compute_reachable_scope(
     transition (raw_count > 8u64 || scope_root_id >= 8u64) {
         true -> 0u64,
         false -> {
-            transition (scope_edges_in_bounds_loop(edges, raw_count, 0u64)) {
-                false -> 0u64,
-                true -> {
-                    let init_mask: u64 = 1u64 << scope_root_id;
-                    reachability_fixpoint_loop(edges, raw_count, scope_root_id, init_mask, 0u64)
-                }
+            mutable visited: [bool; 8] = [false, false, false, false, false, false, false, false];
+            mutable queue: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+            mutable head: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+            mutable next: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+            let res: ScopeReachResult = compute_reachable_scope_with_scratch(
+                @edges[..],
+                raw_count,
+                8u64,
+                scope_root_id,
+                @mutable visited[..],
+                @mutable queue[..],
+                @mutable head[..],
+                @mutable next[..]
+            );
+            transition (res.status != SCOPE_OK) {
+                true -> 0u64,
+                false -> pack_visited_mask8_loop(@visited, 0u64, 0u64)
             }
         }
     }

@@ -160,3 +160,332 @@ public machine test_fail_closed_scope_bounds_and_roles()
     assert_eq_u64(|cibr|::resolve_scope_root_role(0u64, 0u64, 99u64), |cibr|::ROLE_INVALID);
     assert_eq_u64(|cibr|::resolve_scope_root_role(1u64, 0u64, 99u64), |cibr|::ROLE_INVALID);
 }
+
+machine zero_bool_72(
+) -> [bool; 72] {
+    [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+    ]
+}
+
+machine zero_u64_72(
+) -> [u64; 72] {
+    [
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ]
+}
+
+machine zero_edges_72(
+) -> [|cibr|::ScopeEdge; 72] {
+    let e0: |cibr|::ScopeEdge = |cibr|::ScopeEdge { requester: 0u64, target: 0u64, is_product: false };
+    [
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0
+    ]
+}
+
+machine fill_chain_edges_loop(
+    edges: @mutable [|cibr|::ScopeEdge],
+    idx: u64,
+    limit: u64
+)
+    requires limit <= 69u64 && limit <= edges.length && idx <= limit
+    terminates by limit - idx
+{
+    transition (idx >= limit) {
+        true -> {},
+        false -> {
+            edges[idx] = |cibr|::ScopeEdge { requester: idx, target: idx + 1u64, is_product: idx != 0u64 };
+            fill_chain_edges_loop(edges, idx + 1u64, limit)
+        }
+    }
+}
+
+public machine test_compute_reachable_scope_with_scratch_72_nodes()
+    satisfies CompilerInputAndBuildResolutionTests::run
+    crashes? Trap
+{
+    // 72 nodes (> 64-bit bitmask ceiling and 9x legacy 8-node cap):
+    //   0 --(Build)--> 1 --(Product)--> 2 --> ... --> 69
+    //   1 --(Build)--> 70 --(Product)--> 71
+    mutable edges: [|cibr|::ScopeEdge; 72] = zero_edges_72();
+    fill_chain_edges_loop(@mutable edges[..], 0u64, 69u64);
+    edges[69u64] = |cibr|::ScopeEdge { requester: 1u64, target: 70u64, is_product: false };
+    edges[70u64] = |cibr|::ScopeEdge { requester: 70u64, target: 71u64, is_product: true };
+
+    mutable visited: [bool; 72] = zero_bool_72();
+    mutable queue: [u64; 72] = zero_u64_72();
+    mutable head: [u64; 72] = zero_u64_72();
+    mutable next: [u64; 72] = zero_u64_72();
+
+    // Rooted at 0: reaches 0..=69 (70 nodes), excludes 1's build dep 70 and 71
+    let r0: |cibr|::ScopeReachResult = |cibr|::compute_reachable_scope_with_scratch(
+        @edges[..],
+        71u64,
+        72u64,
+        0u64,
+        @mutable visited[..],
+        @mutable queue[..],
+        @mutable head[..],
+        @mutable next[..]
+    );
+    assert_eq_u64(r0.status, |cibr|::SCOPE_OK);
+    assert_eq_u64(r0.reachable_count, 70u64);
+    assert_true(visited[0u64] && visited[1u64] && visited[69u64]);
+    assert_true(!visited[70u64] && !visited[71u64]);
+
+    // Re-rooted at 1: reaches 1..=71 (71 nodes), excludes 0, includes 1's build dep 70 and 71
+    let r1: |cibr|::ScopeReachResult = |cibr|::compute_reachable_scope_with_scratch(
+        @edges[..],
+        71u64,
+        72u64,
+        1u64,
+        @mutable visited[..],
+        @mutable queue[..],
+        @mutable head[..],
+        @mutable next[..]
+    );
+    assert_eq_u64(r1.status, |cibr|::SCOPE_OK);
+    assert_eq_u64(r1.reachable_count, 71u64);
+    assert_true(!visited[0u64]);
+    assert_true(visited[1u64] && visited[69u64] && visited[70u64] && visited[71u64]);
+
+    // Undersized scratch fails closed with SCOPE_ERR_CAPACITY
+    let cap_err: |cibr|::ScopeReachResult = |cibr|::compute_reachable_scope_with_scratch(
+        @edges[..],
+        71u64,
+        72u64,
+        0u64,
+        @mutable visited[0u64..71u64],
+        @mutable queue[..],
+        @mutable head[..],
+        @mutable next[..]
+    );
+    assert_eq_u64(cap_err.status, |cibr|::SCOPE_ERR_CAPACITY);
+
+    // Out-of-bounds edge fails closed with SCOPE_ERR_BOUNDS
+    edges[70u64] = |cibr|::ScopeEdge { requester: 70u64, target: 72u64, is_product: true };
+    let bounds_err: |cibr|::ScopeReachResult = |cibr|::compute_reachable_scope_with_scratch(
+        @edges[..],
+        71u64,
+        72u64,
+        0u64,
+        @mutable visited[..],
+        @mutable queue[..],
+        @mutable head[..],
+        @mutable next[..]
+    );
+    assert_eq_u64(bounds_err.status, |cibr|::SCOPE_ERR_BOUNDS);
+}
