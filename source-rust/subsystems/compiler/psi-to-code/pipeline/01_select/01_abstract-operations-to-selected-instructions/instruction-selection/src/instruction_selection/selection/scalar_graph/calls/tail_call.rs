@@ -286,7 +286,7 @@ pub(crate) fn promote_with_register_flags(
 
     let catalog = environment.constraints();
     let physical = environment.physical();
-    let use_counts = count_vreg_uses(function);
+    let mut use_counts = None;
     let has_mem_access = if function.memory_accesses.is_empty() {
         Vec::new()
     } else {
@@ -347,6 +347,7 @@ pub(crate) fn promote_with_register_flags(
                 let [ret_op] = ret_inst.operands.as_slice() else {
                     continue;
                 };
+                let use_counts = use_counts.get_or_insert_with(|| count_vreg_uses(function));
                 let mut cur_reg = ret_op.virtual_register;
                 let mut cursor = insts.len();
                 let mut single_use_ok = true;
@@ -531,8 +532,25 @@ pub(crate) fn promote_with_register_flags(
             continue;
         }
 
-        // All invariants verified — rewrite this block's tail call in place.
-        let mut tail_inst = call_inst.clone();
+        // For a self jump the destination is this exact entry ABI. Keep all
+        // sources live at one instruction so fixed-use allocation sees a
+        // parallel copy (including permutations and repeated arguments).
+        // Sequential writes here could destroy a source in an argument swap.
+        if callee == function.machine
+            && (call.call_plan.parameters != source.call_plan.parameters
+                || !parallel_inputs(&call_inst.operands[..expected_inputs], physical.model()))
+        {
+            continue;
+        }
+
+        // Retain the original instruction identity and argument vector. The
+        // tail terminator owns the jump and still settles the return edge.
+        let block = &mut function.blocks[block_index];
+        block.instructions.truncate(call_idx + 1);
+        let mut tail_inst = block
+            .instructions
+            .pop()
+            .ok_or_else(SelectedInstructionError::custody)?;
         tail_inst.kind = SelectedInstructionKind::TailCall {
             target: SelectedCallTarget::Machine(callee),
         };
@@ -543,8 +561,6 @@ pub(crate) fn promote_with_register_flags(
         tail_inst.clobbers = tail_constraint.clobbers;
         tail_inst.provenance = partitioned.tail;
 
-        let block = &mut function.blocks[block_index];
-        block.instructions.truncate(call_idx);
         if let Some(updated_prev) = relocated_prev_provenance {
             let prev = block
                 .instructions
@@ -567,6 +583,26 @@ pub(crate) fn promote_with_register_flags(
         selected_instructions::compaction::renumber_function(function);
     }
     Ok(())
+}
+
+fn parallel_inputs(
+    inputs: &[selected_instructions::SelectedOperand],
+    model: &register_model::PhysicalRegisterModel,
+) -> bool {
+    inputs.iter().enumerate().all(|(index, input)| {
+        let Some(view) = input.fixed_view.and_then(|id| model.view(id)) else {
+            return false;
+        };
+        view.class == input.class
+            && input.tied_to.is_none()
+            && !input.early_clobber
+            && inputs[..index].iter().all(|previous| {
+                previous
+                    .fixed_view
+                    .and_then(|id| model.view(id))
+                    .is_some_and(|other| !view.footprints_overlap(other))
+            })
+    })
 }
 
 #[cfg(test)]
@@ -670,5 +706,31 @@ mod tests {
         assert!(
             partition_tail_provenance(&call_prov, owner_op, std::iter::once(&ret_prov)).is_none()
         );
+    }
+    #[test]
+    fn self_jump_accepts_swapped_inputs_but_refuses_overlapping_destinations() {
+        let environment = register_environment::baseline_target_register_environment(
+            target::NativeTarget::linux_x64(),
+        )
+        .unwrap();
+        let model = environment.physical().model();
+        let argument = |operand, source, name| {
+            let view = model.view_named(name).unwrap();
+            selected_instructions::SelectedOperand {
+                operand,
+                virtual_register: super::VirtualRegisterId(source),
+                access: super::RegisterOperandAccess::Use,
+                class: view.class,
+                fixed_view: Some(view.id),
+                tied_to: None,
+                early_clobber: false,
+            }
+        };
+        let mut inputs = [argument(0, 1, "rdi"), argument(1, 0, "rsi")];
+        assert!(super::parallel_inputs(&inputs, model));
+        inputs[1].fixed_view = inputs[0].fixed_view;
+        assert!(!super::parallel_inputs(&inputs, model));
+        inputs[1].fixed_view = None;
+        assert!(!super::parallel_inputs(&inputs, model));
     }
 }
