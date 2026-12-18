@@ -15,8 +15,27 @@ pub(crate) struct IssuedDomain {
     pub carrier: ValueType,
     pub routes: Vec<Issuer>,
     pub restricted: bool,
+    pub readers: Vec<AccessRule>,
+    pub writers: Vec<AccessRule>,
     pub predicate: Proposition,
     pub content: Option<super::contracts::content::Definition>,
+}
+
+pub(crate) struct AccessRule {
+    pub region: PolicyRegion,
+    pub callers: Vec<Issuer>,
+}
+
+#[derive(Clone)]
+pub(crate) enum PolicyRegion {
+    Subject,
+    Field { owner: String, field: String },
+}
+
+pub(super) struct AccessPolicyPlan {
+    pub issuance: Issuance,
+    pub readers: Vec<(PolicyRegion, Vec<ExpressionHandle>)>,
+    pub writers: Vec<(PolicyRegion, Vec<ExpressionHandle>)>,
 }
 
 pub(crate) struct Issuer {
@@ -127,17 +146,20 @@ pub(super) enum Issuance {
     Only(Vec<ExpressionHandle>),
 }
 
-fn routes(context: &SideTableContext<'_>, policy: &StaticMachineArgument) -> Option<Issuance> {
+fn policy_plan(
+    context: &SideTableContext<'_>,
+    policy: &StaticMachineArgument,
+) -> Option<AccessPolicyPlan> {
     let Some(application) = policy.application.as_ref() else {
-        return super::views::issuer_plan(context, policy);
+        return super::views::policy_plan(context, policy);
     };
     if application.member.is_valid() || !application.lifetime_arguments.is_empty() {
         return None;
     }
     let layout = &["language", "core", "memory", "layout"];
-    match application.arguments.as_ref() {
+    let issuance = match application.arguments.as_ref() {
         [route] if library_member(context, &policy.path, layout, "IssuedBy") => {
-            Some(Issuance::Only(vec![argument_value(context, route)?]))
+            Issuance::Only(vec![argument_value(context, route)?])
         }
         [count, list] if library_member(context, &policy.path, layout, "IssuedByAny") => {
             let count = count.const_literal.as_ref()?.value_u64()?;
@@ -149,10 +171,15 @@ fn routes(context: &SideTableContext<'_>, policy: &StaticMachineArgument) -> Opt
             };
             let values = expressions.expression_handles(*elements);
             (count == values.len() as u64 && !values.is_empty())
-                .then(|| Issuance::Only(values.to_vec()))
+                .then(|| Issuance::Only(values.to_vec()))?
         }
-        _ => None,
-    }
+        _ => return None,
+    };
+    Some(AccessPolicyPlan {
+        issuance,
+        readers: Vec::new(),
+        writers: Vec::new(),
+    })
 }
 
 /// A qualified requirement must resolve to a unique admitted sibling module.
@@ -248,7 +275,7 @@ fn issuer(context: &SideTableContext<'_>, route: ExpressionHandle) -> Option<Iss
                     || !sibling_source(context, source, declared_source)))
                 || !declaration.type_parameters.is_empty()
                 || !requirement.type_parameters.is_empty()
-                || !requirement.lifetime_parameters.is_empty()
+                || (!declaration.is_boundary && !requirement.lifetime_parameters.is_empty())
             {
                 return None;
             }
@@ -272,14 +299,21 @@ fn issuer(context: &SideTableContext<'_>, route: ExpressionHandle) -> Option<Iss
                     requirement_schema(&format!("{owner}::{method}"), &formals, &result)?,
                 ));
             }
+            let formal_types = syntax
+                .items
+                .state_parameters(requirement.parameters)
+                .iter()
+                .map(|&handle| {
+                    context.type_reference_type(syntax.items.state_parameter(handle).type_reference)
+                })
+                .collect::<Vec<_>>();
+            let result_type = context.type_reference_type(requirement.return_type);
             for plan in &context.machine_plans {
                 let machine = context.machine_decl(plan.source)?;
-                if machine.name.source_span().source_id != declared_source {
-                    continue;
-                }
+                let same_source = machine.name.source_span().source_id == declared_source;
                 let implements = match plan.source {
                     MachineSource::TraitDefault { .. } => {
-                        machine.name.source_span() == requirement.name.source_span()
+                        same_source && machine.name.source_span() == requirement.name.source_span()
                     }
                     MachineSource::Item(_) => syntax
                         .items
@@ -318,10 +352,29 @@ fn issuer(context: &SideTableContext<'_>, route: ExpressionHandle) -> Option<Iss
                 };
                 if implements && plan.state_index == 0 {
                     let state = context.machine_state(plan.source, plan.state_index)?;
-                    if !machine.type_parameters.is_empty()
-                        || parameters(state.parameters) != formals
-                        || context.format_schema_type_reference(state.return_type) != result
-                    {
+                    let signature_matches = if same_source {
+                        parameters(state.parameters) == formals
+                            && context.format_schema_type_reference(state.return_type) == result
+                    } else {
+                        let impl_params = syntax
+                            .items
+                            .state_parameters(state.parameters)
+                            .iter()
+                            .map(|&handle| {
+                                context.type_reference_type(
+                                    syntax.items.state_parameter(handle).type_reference,
+                                )
+                            })
+                            .collect::<Vec<_>>();
+                        impl_params.len() == formal_types.len()
+                            && impl_params
+                                .iter()
+                                .zip(&formal_types)
+                                .all(|(left, right)| left.is_some() && left == right)
+                            && result_type.is_some()
+                            && context.type_reference_type(state.return_type) == result_type
+                    };
+                    if !machine.type_parameters.is_empty() || !signature_matches {
                         return None;
                     }
                     bodies.push(plan.machine_id);
@@ -338,8 +391,8 @@ fn issuer(context: &SideTableContext<'_>, route: ExpressionHandle) -> Option<Iss
             let Item::Machine(declaration) = syntax.items.item(handle) else {
                 return None;
             };
-            if declaration.name.source_span().source_id != source
-                || !declaration.type_parameters.is_empty()
+            let declared_source = declaration.name.source_span().source_id;
+            if (declared_source != source && !sibling_source(context, source, declared_source))
                 || !syntax.root_item_handles().contains(&handle)
             {
                 return None;
@@ -392,7 +445,15 @@ pub(super) fn publish_conformers(
     domains: &[IssuedDomain],
 ) -> Checked<()> {
     use terminal_psi::{ClosedConformanceCallableResult as ResultKind, TerminalMachineResult};
-    for issuer in domains.iter().flat_map(|domain| &domain.routes) {
+    for issuer in domains.iter().flat_map(|domain| {
+        domain.routes.iter().chain(
+            domain
+                .readers
+                .iter()
+                .chain(&domain.writers)
+                .flat_map(|rule| &rule.callers),
+        )
+    }) {
         let Some((owner, schema)) = &issuer.schema else {
             continue;
         };
@@ -452,12 +513,18 @@ pub(super) fn publish_conformers(
     Ok(())
 }
 
-fn issuance(context: &SideTableContext<'_>, definition: &DomainDefinition) -> Option<Issuance> {
+fn domain_policy_plan(
+    context: &SideTableContext<'_>,
+    definition: &DomainDefinition,
+) -> Option<AccessPolicyPlan> {
     if let Some(policy) = definition.access_policy.as_deref() {
-        routes(context, policy)
+        policy_plan(context, policy)
     } else {
-        super::contracts::content::has_projection(context, definition)
-            .then_some(Issuance::Unrestricted)
+        super::contracts::content::has_projection(context, definition).then_some(AccessPolicyPlan {
+            issuance: Issuance::Unrestricted,
+            readers: Vec::new(),
+            writers: Vec::new(),
+        })
     }
 }
 
@@ -469,15 +536,41 @@ pub(super) fn needs_membership(
         || super::contracts::content::has_projection(context, definition)
 }
 
+pub(super) fn generic_type_domain_matches(
+    context: &SideTableContext<'_>,
+    definition: &DomainDefinition,
+    argument_count: usize,
+) -> bool {
+    let params = context
+        .syntax
+        .items
+        .type_parameters(definition.type_parameters);
+    !params.is_empty()
+        && params.len() == argument_count
+        && definition.facts.is_empty()
+        && params
+            .iter()
+            .all(|param| matches!(param.kind, syntax_trees::item::TypeParameterKind::Type))
+}
+
 pub(super) fn instance(
     context: &SideTableContext<'_>,
     definition: &DomainDefinition,
     machine: MachineId,
 ) -> Checked<DomainInstance> {
-    if !definition.type_parameters.is_empty()
-        || !definition.index_arguments.is_empty()
+    let params = context
+        .syntax
+        .items
+        .type_parameters(definition.type_parameters);
+    let generic_type_only = !params.is_empty()
+        && definition.facts.is_empty()
+        && params
+            .iter()
+            .all(|param| matches!(param.kind, syntax_trees::item::TypeParameterKind::Type));
+    if (!generic_type_only
+        && (!definition.type_parameters.is_empty() || !definition.index_arguments.is_empty()))
         || definition.cleanup_selection.is_some()
-        || issuance(context, definition).is_none()
+        || domain_policy_plan(context, definition).is_none()
     {
         return Err(unsupported(machine));
     }
@@ -509,7 +602,7 @@ pub(super) fn has_no_issuers(context: &SideTableContext<'_>, domain: DomainInsta
     };
     matches!(context.syntax.items.item(handle), Item::Domain(definition)
         if definition.access_policy.as_deref().is_some_and(|policy|
-            matches!(super::views::issuer_plan(context, policy), Some(Issuance::Only(operands)) if operands.is_empty())))
+            matches!(super::views::policy_plan(context, policy), Some(ref plan) if matches!(plan.issuance, Issuance::Only(ref operands) if operands.is_empty()))))
 }
 
 /// The admission of a boundary call establishes its routed result. The provider
@@ -547,10 +640,13 @@ pub(super) fn declarations(
     signatures: &arena::IdTable<MachineId, crate::body::Signature>,
     machine: MachineId,
 ) -> Checked<Vec<IssuedDomain>> {
-    fn projections(term: &crate::body::ProjectedContent, used: &mut Vec<DomainInstance>) {
+    fn projections(
+        term: &crate::body::ProjectedContent,
+        used: &mut Vec<(DomainInstance, Option<ValueType>)>,
+    ) {
         use crate::body::ProjectedContent;
         match term {
-            ProjectedContent::Projection { domain, .. } => used.push(*domain),
+            ProjectedContent::Projection { domain, .. } => used.push((*domain, None)),
             ProjectedContent::Separate(terms) => {
                 for nested in terms {
                     projections(nested, used)
@@ -574,39 +670,99 @@ pub(super) fn declarations(
                 .iter()
                 .chain(&signature.membership_ensures)
                 .chain(&signature.termination_premises)
-                .map(|fact| fact.domain),
+                .map(|fact| {
+                    let carrier = match &fact.subject {
+                        crate::body::RuntimeMembershipSubject::Structural { carrier, .. } => {
+                            Some(ValueType::record(*carrier))
+                        }
+                        crate::body::RuntimeMembershipSubject::Scalar(_) => None,
+                    };
+                    (fact.domain, carrier)
+                }),
         );
         for equation in &signature.content_ensures {
             projections(&equation.left, &mut used);
             projections(&equation.right, &mut used);
         }
     }
-    used.sort_unstable_by_key(|domain| domain.identity.0);
-    used.dedup();
-    for instance in used {
+    let mut entries: Vec<(
+        DomainInstance,
+        Option<semantic_vocabulary::StructuralTypeId>,
+    )> = Vec::new();
+    for (instance, carrier) in used {
         let handle = context
             .item_for_symbol(instance.identity.0)
             .ok_or_else(|| unsupported(machine))?;
         let Item::Domain(definition) = syntax.items.item(handle) else {
             return Err(unsupported(machine));
         };
-        let (restricted, operands) =
-            match issuance(context, definition).ok_or_else(|| unsupported(machine))? {
-                Issuance::Only(routes) => (true, routes),
-                Issuance::Unrestricted => (false, Vec::new()),
-            };
+        if definition.type_parameters.is_empty() {
+            entries.push((instance, None));
+        } else if let Some(ValueType::Record(record, _, _)) = carrier {
+            entries.push((instance, Some(record)));
+        }
+    }
+    entries.sort_unstable_by_key(|(domain, record)| {
+        (
+            domain.identity.0,
+            record.map(semantic_vocabulary::StructuralTypeId::get),
+        )
+    });
+    entries.dedup();
+    for (instance, concrete_record) in entries {
+        let handle = context
+            .item_for_symbol(instance.identity.0)
+            .ok_or_else(|| unsupported(machine))?;
+        let Item::Domain(definition) = syntax.items.item(handle) else {
+            return Err(unsupported(machine));
+        };
+        let plan = domain_policy_plan(context, definition).ok_or_else(|| unsupported(machine))?;
+        let (restricted, operands) = match plan.issuance {
+            Issuance::Only(routes) => (true, routes),
+            Issuance::Unrestricted => (false, Vec::new()),
+        };
         let name = definition.name.as_str(syntax).to_owned();
-        let target = context
-            .type_reference_type(definition.target_type)
-            .ok_or_else(|| unsupported(machine))?;
-        let carrier = context
-            .lower_type(machine, target, &[])?
-            .ok_or_else(|| unsupported(machine))?;
+        let carrier = if let Some(record) = concrete_record {
+            ValueType::record(record)
+        } else {
+            let target = context
+                .type_reference_type(definition.target_type)
+                .ok_or_else(|| unsupported(machine))?;
+            context
+                .lower_type(machine, target, &[])?
+                .ok_or_else(|| unsupported(machine))?
+        };
         let predicate = super::contracts::domain_predicate(context, machine, definition, carrier)?;
         let routes = operands
             .into_iter()
             .map(|route| issuer(context, route).ok_or_else(|| unsupported(machine)))
             .collect::<Checked<Vec<_>>>()?;
+        let target_name = context.format_schema_type_reference(definition.target_type);
+        let target_short = target_name
+            .rsplit("::")
+            .next()
+            .unwrap_or(target_name.as_str());
+        let lower_rules =
+            |rules: Vec<(PolicyRegion, Vec<ExpressionHandle>)>| -> Checked<Vec<AccessRule>> {
+                rules
+                    .into_iter()
+                    .map(|(region, callers)| {
+                        if let PolicyRegion::Field { ref owner, .. } = region
+                            && owner != &target_name
+                            && owner != target_short
+                        {
+                            return Err(unsupported(machine));
+                        }
+                        let callers = callers
+                            .into_iter()
+                            .map(|route| issuer(context, route).ok_or_else(|| unsupported(machine)))
+                            .collect::<Checked<Vec<_>>>()?;
+                        Ok(AccessRule { region, callers })
+                    })
+                    .collect()
+            };
+        let readers = lower_rules(plan.readers)?;
+        let writers = lower_rules(plan.writers)?;
         let content = super::contracts::content::projection(context, definition, machine)?;
         domains.push(IssuedDomain {
             instance,
@@ -615,6 +771,8 @@ pub(super) fn declarations(
             predicate,
             routes,
             restricted,
+            readers,
+            writers,
             content,
         });
     }
@@ -689,15 +847,24 @@ pub(super) fn application(
         let Item::Domain(definition) = context.syntax.items.item(handle) else {
             return Err(unsupported(machine));
         };
-        if let Some(Issuance::Only(routes)) = issuance(context, definition)
-            && routes
+        if let Some(plan) = domain_policy_plan(context, definition) {
+            let invalid_issuance = matches!(plan.issuance, Issuance::Only(ref routes) if routes
+                .iter()
+                .any(|&route| issuer(context, route).is_none()));
+            let invalid_rules = plan
+                .readers
                 .into_iter()
-                .any(|route| issuer(context, route).is_none())
-        {
-            return Err(unsupported(machine));
+                .chain(plan.writers)
+                .flat_map(|(_, callers)| callers)
+                .any(|route| issuer(context, route).is_none());
+            if invalid_issuance || invalid_rules {
+                return Err(unsupported(machine));
+            }
         }
     }
-    context.issued_domains.extend(set.members());
+    context
+        .issued_domains
+        .extend(set.members().map(|domain| (domain, carrier)));
     if let Some(alias) = &definition.alias {
         let Some(ValueType::Record(record, ..)) = carrier else {
             return Err(unsupported(machine));
@@ -788,7 +955,10 @@ pub(super) fn qualify(
         let Some(definition) = carrier_domain(context, ty, name) else {
             continue;
         };
-        if !constraint.arguments.is_empty() && needs_membership(context, definition) {
+        if !constraint.arguments.is_empty()
+            && needs_membership(context, definition)
+            && !generic_type_domain_matches(context, definition, constraint.arguments.len())
+        {
             return Err(unsupported(machine));
         }
         let set = application(

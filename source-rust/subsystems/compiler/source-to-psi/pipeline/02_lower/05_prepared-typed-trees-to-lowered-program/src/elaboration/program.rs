@@ -322,7 +322,13 @@ pub(super) fn lower_program_with_parallel(
         &plain_primitives,
     )?;
     qualifications.declare_applications(diagnostic, domains)?;
-    qualifications.declare_issued_domains(diagnostic, issued_domains, declarations, records)?;
+    qualifications.declare_issued_domains(
+        diagnostic,
+        issued_domains,
+        declarations,
+        records,
+        &mut module.types.structural_types,
+    )?;
     for (_, record) in records.iter() {
         for field in record
             .fields()
