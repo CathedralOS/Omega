@@ -861,3 +861,307 @@ public machine test_heapsort_and_sole_store_bsearch_large_inputs()
     require_true(!|paa|::facts_is_deferred_establish(@facts, 1000u32, 500u32));
     require_true(!|paa|::facts_is_immutable_source(@facts, 500u32));
 }
+
+machine fill_large_scale_params(
+    params: @mutable [|paa|::PaFuncParam],
+    idx: u64
+)
+    requires params.length == 180u64 && idx <= params.length
+    terminates by params.length - idx
+{
+    transition idx < params.length {
+        false -> {},
+        true -> {
+            // 0..139: MutableBorrow (140 mutated & other_mutated > former 128 cap).
+            // 140..179: SharedBorrow (40 pointer-backed sources for deferred locals).
+            let is_mut: bool = idx < 140u64;
+            params[idx] = |paa|::PaFuncParam {
+                place_id: (idx + 1u64) as u32,
+                access: match is_mut {
+                    true -> |paa|::PaAccess::MutableBorrow,
+                    false -> |paa|::PaAccess::SharedBorrow
+                },
+                multiplicity: |paa|::PaMultiplicity::Unrestricted,
+                is_view_descriptor: false,
+                byte_size: 16u32,
+                alignment: 8u16
+            };
+            fill_large_scale_params(params, idx + 1u64)
+        }
+    }
+}
+
+machine fill_large_scale_blocks_and_insts(
+    blocks: @mutable [|paa|::PaBlock],
+    insts: @mutable [|paa|::PaInstruction],
+    block_idx: u64
+)
+    requires
+    blocks.length == 40u64 && insts.length == 280u64 && block_idx <=
+    blocks.length
+    terminates by
+    blocks.length - block_idx
+{
+    transition block_idx < blocks.length {
+        false -> {},
+        true -> {
+            // Each of the 40 blocks (> former 32 cap) holds 7 instructions (280 total):
+            //   0: EstablishLocal (deferred local, dest = 1000 + b)
+            //   1: StoreStructuralField (non-streaming full store from SharedBorrow param 141 + b)
+            //   2: EstablishLocal (streaming overwritten local, dest = 2000 + b)
+            //   3: StoreStructuralField (streaming full store from SharedBorrow param 141 + b)
+            //   4: StructuralLeafCopy (op = 5000 + b, dest = 3000 + b, src = 141 + b)
+            //   5: DirectScalarRead (reads leaf copy 3000 + b, canonical off=0 sz=8)
+            //   6: EstablishRecord (op = 6000 + b, dest = 4000 + b, returned directly by block b)
+            let base: u64 = block_idx * 7u64;
+            let b32: u32 = block_idx as u32;
+            let src_param: u32 = 141u32 + b32;
+            let def_dest: u32 = 1000u32 + b32;
+            let ovw_dest: u32 = 2000u32 + b32;
+            let leaf_dest: u32 = 3000u32 + b32;
+            let ret_dest: u32 = 4000u32 + b32;
+
+            mutable blk: |paa|::PaBlock = make_empty_pa_block(b32, block_idx == 0u64, base, 7u64);
+            blk.term_kind = |paa|::PaTermKind::Return;
+            blk.return_is_op_result = true;
+            blk.return_producer_op = 6000u32 + b32;
+            blk.return_place_id = ret_dest;
+            blocks[block_idx] = blk;
+
+            mutable i0: |paa|::PaInstruction = make_empty_pa_inst();
+            i0.operation_id = 1000u32 + b32;
+            i0.kind = |paa|::PaInstKind::EstablishLocal;
+            i0.has_result_place = true;
+            i0.result_place_id = def_dest;
+            i0.result_byte_size = 16u32;
+            i0.result_alignment = 8u16;
+            insts[base] = i0;
+
+            mutable i1: |paa|::PaInstruction = make_empty_pa_inst();
+            i1.operation_id = 2000u32 + b32;
+            i1.kind = |paa|::PaInstKind::StoreStructuralField;
+            i1.has_result_place = true;
+            i1.result_place_id = def_dest;
+            i1.result_byte_size = 16u32;
+            i1.result_alignment = 8u16;
+            i1.has_src_0 = true;
+            i1.src_place_0 = src_param;
+            i1.is_owned_result_dest = true;
+            i1.is_streaming = false;
+            insts[base + 1u64] = i1;
+
+            mutable i2: |paa|::PaInstruction = make_empty_pa_inst();
+            i2.operation_id = 3000u32 + b32;
+            i2.kind = |paa|::PaInstKind::EstablishLocal;
+            i2.has_result_place = true;
+            i2.result_place_id = ovw_dest;
+            i2.result_byte_size = 16u32;
+            i2.result_alignment = 8u16;
+            insts[base + 2u64] = i2;
+
+            mutable i3: |paa|::PaInstruction = make_empty_pa_inst();
+            i3.operation_id = 4000u32 + b32;
+            i3.kind = |paa|::PaInstKind::StoreStructuralField;
+            i3.has_result_place = true;
+            i3.result_place_id = ovw_dest;
+            i3.result_byte_size = 16u32;
+            i3.result_alignment = 8u16;
+            i3.has_src_0 = true;
+            i3.src_place_0 = src_param;
+            i3.is_owned_result_dest = true;
+            i3.is_streaming = true;
+            insts[base + 3u64] = i3;
+
+            mutable i4: |paa|::PaInstruction = make_empty_pa_inst();
+            i4.operation_id = 5000u32 + b32;
+            i4.kind = |paa|::PaInstKind::StructuralLeafCopy;
+            i4.has_result_place = true;
+            i4.result_place_id = leaf_dest;
+            i4.result_byte_size = 16u32;
+            i4.result_alignment = 8u16;
+            i4.has_src_0 = true;
+            i4.src_place_0 = src_param;
+            insts[base + 4u64] = i4;
+
+            mutable i5: |paa|::PaInstruction = make_empty_pa_inst();
+            i5.operation_id = 5500u32 + b32;
+            i5.kind = |paa|::PaInstKind::DirectScalarRead;
+            i5.has_src_0 = true;
+            i5.src_place_0 = leaf_dest;
+            i5.byte_offset = 0u32;
+            i5.direct_read_canonical = true;
+            i5.direct_read_size = 8u32;
+            insts[base + 5u64] = i5;
+
+            mutable i6: |paa|::PaInstruction = make_empty_pa_inst();
+            i6.operation_id = 6000u32 + b32;
+            i6.kind = |paa|::PaInstKind::EstablishRecord;
+            i6.has_result_place = true;
+            i6.result_place_id = ret_dest;
+            i6.result_byte_size = 16u32;
+            i6.result_alignment = 8u16;
+            insts[base + 6u64] = i6;
+
+            fill_large_scale_blocks_and_insts(blocks, insts, block_idx + 1u64)
+        }
+    }
+}
+
+public machine test_unbounded_place_aliasing_slices_and_fail_closed_overflow()
+    satisfies PlaceAliasingTests::run
+    crashes? Trap
+{
+    let fn_in: |paa|::PaFunctionInput = |paa|::PaFunctionInput {
+        has_structural: true,
+        has_indirect_return: true,
+        return_shape_byte_size: 16u32,
+        return_shape_alignment: 8u16,
+        return_placement_fragment_ok: true
+    };
+    mutable params: [|paa|::PaFuncParam; 180];
+    fill_large_scale_params(@mutable params[..], 0u64);
+    mutable blocks: [|paa|::PaBlock; 40];
+    mutable insts: [|paa|::PaInstruction; 280];
+    fill_large_scale_blocks_and_insts(@mutable blocks[..], @mutable insts[..], 0u64);
+
+    let empty_args: [|paa|::PaCallArg; 0] = [];
+    let empty_u32: [u32; 0] = [];
+
+    mutable mutated: [u32; 256];
+    mutable needs_home: [u32; 256];
+    mutable deferred_locals: [|paa|::DeferredLocalAlias; 64];
+    mutable overwritten: [|paa|::OpPlacePair; 64];
+    mutable direct_returns: [|paa|::OpPlacePair; 64];
+    mutable leaf_copies: [|paa|::OpPlacePair; 64];
+    mutable mentions: [|pa|::PlaceMentionEntry; 1024];
+    mutable opaque: [|pa|::OpaqueMentionSite; 128];
+    mutable pred_counts: [u32; 64];
+    mutable other_mutated: [u32; 256];
+    mutable stored_places: [u32; 256];
+    mutable pointer_backed: [|paa|::PointerBackedEntry; 256];
+    mutable visited_stamp: [u32; 64];
+
+    let hdr: |paa|::PlaceAliasingFactsHeader = |ep|::place_aliasing_analyze_slices(
+        fn_in,
+        @params[..],
+        @blocks[..],
+        @insts[..],
+        @empty_args[..],
+        @empty_u32[..],
+        @empty_u32[..],
+        @empty_u32[..],
+        @empty_u32[..],
+        @mutable mutated[..],
+        @mutable needs_home[..],
+        @mutable deferred_locals[..],
+        @mutable overwritten[..],
+        @mutable direct_returns[..],
+        @mutable leaf_copies[..],
+        @mutable mentions[..],
+        @mutable opaque[..],
+        @mutable pred_counts[..],
+        @mutable other_mutated[..],
+        @mutable stored_places[..],
+        @mutable pointer_backed[..],
+        @mutable visited_stamp[..]
+    );
+
+    // Every table exceeds its former fixed cap (128 / 32 / 256) with zero overflow.
+    require_true(!hdr.overflowed);
+    require_true(hdr.mutated_len == 220u64);
+    require_true(hdr.deferred_len == 40u64);
+    require_true(hdr.overwritten_len == 40u64);
+    require_true(hdr.direct_return_len == 40u64);
+    require_true(hdr.same_block_leaf_len == 40u64);
+    require_true(hdr.pred_count_len == 40u64);
+    require_true(hdr.mention_len > 256u64);
+
+    // Spot-check first and last (index 0 and index 39) beyond every former fixed cap.
+    require_true(!|ep|::place_aliasing_facts_is_immutable_result_slices(hdr, @mutated[..], 140u32));
+    require_true(|ep|::place_aliasing_facts_is_immutable_result_slices(hdr, @mutated[..], 4039u32));
+    require_true(|ep|::place_aliasing_facts_is_fragment_eligible_slices(hdr, @mutated[..], @needs_home[..], 4039u32));
+    require_true(!|ep|::place_aliasing_facts_is_fragment_eligible_slices(hdr, @mutated[..], @needs_home[..], 1039u32));
+    require_true(|ep|::place_aliasing_facts_is_immutable_source_slices(hdr, @mutated[..], @deferred_locals[..], 1039u32));
+    require_true(|ep|::place_aliasing_facts_is_deferred_establish_slices(hdr, @deferred_locals[..], 1039u32, 1039u32));
+    require_true(|ep|::place_aliasing_facts_is_deferred_store_slices(hdr, @deferred_locals[..], 2039u32, 1039u32, 180u32));
+    require_true(|ep|::place_aliasing_facts_is_overwritten_before_read_slices(hdr, @overwritten[..], 3039u32, 2039u32));
+    require_true(|ep|::place_aliasing_facts_is_same_block_unmutated_leaf_copy_slices(hdr, @leaf_copies[..], 5039u32, 3039u32));
+    require_true(|ep|::place_aliasing_facts_is_direct_indirect_return_record_slices(hdr, @direct_returns[..], 6039u32, 4039u32));
+
+    // Negative twin 1: undersized mutated slice latches overflowed and fails closed on every query.
+    mutable tiny_mutated: [u32; 16];
+    let hdr_mut_ovf: |paa|::PlaceAliasingFactsHeader = |ep|::place_aliasing_analyze_slices(
+        fn_in,
+        @params[..],
+        @blocks[..],
+        @insts[..],
+        @empty_args[..],
+        @empty_u32[..],
+        @empty_u32[..],
+        @empty_u32[..],
+        @empty_u32[..],
+        @mutable tiny_mutated[..],
+        @mutable needs_home[..],
+        @mutable deferred_locals[..],
+        @mutable overwritten[..],
+        @mutable direct_returns[..],
+        @mutable leaf_copies[..],
+        @mutable mentions[..],
+        @mutable opaque[..],
+        @mutable pred_counts[..],
+        @mutable other_mutated[..],
+        @mutable stored_places[..],
+        @mutable pointer_backed[..],
+        @mutable visited_stamp[..]
+    );
+    require_true(hdr_mut_ovf.overflowed);
+    require_true(!|ep|::place_aliasing_facts_is_immutable_result_slices(hdr_mut_ovf, @tiny_mutated[..], 4039u32));
+    require_true(!|ep|::place_aliasing_facts_is_fragment_eligible_slices(hdr_mut_ovf, @tiny_mutated[..], @needs_home[..], 4039u32));
+    require_true(!|ep|::place_aliasing_facts_is_immutable_source_slices(hdr_mut_ovf, @tiny_mutated[..], @deferred_locals[..], 4039u32));
+    require_true(!|ep|::place_aliasing_facts_is_direct_indirect_return_record_slices(hdr_mut_ovf, @direct_returns[..], 6039u32, 4039u32));
+
+    // Negative twin 2: undersized pred_counts slice latches overflowed and fails closed.
+    mutable tiny_preds: [u32; 8];
+    let hdr_pred_ovf: |paa|::PlaceAliasingFactsHeader = |ep|::place_aliasing_analyze_slices(
+        fn_in,
+        @params[..],
+        @blocks[..],
+        @insts[..],
+        @empty_args[..],
+        @empty_u32[..],
+        @empty_u32[..],
+        @empty_u32[..],
+        @empty_u32[..],
+        @mutable mutated[..],
+        @mutable needs_home[..],
+        @mutable deferred_locals[..],
+        @mutable overwritten[..],
+        @mutable direct_returns[..],
+        @mutable leaf_copies[..],
+        @mutable mentions[..],
+        @mutable opaque[..],
+        @mutable tiny_preds[..],
+        @mutable other_mutated[..],
+        @mutable stored_places[..],
+        @mutable pointer_backed[..],
+        @mutable visited_stamp[..]
+    );
+    require_true(hdr_pred_ovf.overflowed);
+    require_true(!|ep|::place_aliasing_facts_is_deferred_establish_slices(hdr_pred_ovf, @deferred_locals[..], 1039u32, 1039u32));
+
+    // Negative twin 3: legacy fixed-cap PlaceAliasingFacts latches overflowed instead of silently misclassifying.
+    let legacy_ovf: |paa|::PlaceAliasingFacts = |paa|::analyze_place_aliasing(
+        fn_in,
+        @params[..],
+        @blocks[..],
+        @insts[..],
+        @empty_args[..],
+        @empty_u32[..],
+        @empty_u32[..],
+        @empty_u32[..],
+        @empty_u32[..]
+    );
+    require_true(legacy_ovf.overflowed);
+    require_true(!|paa|::facts_is_immutable_result(@legacy_ovf, 4039u32));
+    require_true(!|paa|::facts_is_fragment_eligible(@legacy_ovf, 4039u32));
+}
