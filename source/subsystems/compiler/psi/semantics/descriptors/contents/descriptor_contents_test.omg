@@ -304,3 +304,116 @@ public machine test_wired_all_descriptor_contents_entrypoints()
     let sel_bad: |im|::IncomingSelectResult = |ep|::select_element_memberships(|im|::INC_SHAPE_OTHER, 3u64, 3u64, 8u64, @proj[..], @mutable out[..]);
     assert_true(!sel_bad.valid);
 }
+
+machine dirty_seen_words_step(
+    words: @mutable [u64],
+    word_cursor: u64
+)
+    requires word_cursor <= words.length
+    terminates by words.length - word_cursor
+{
+    transition (word_cursor == words.length) {
+        true -> {},
+        false -> {
+            words[word_cursor] = 18446744073709551615u64;
+            dirty_seen_words_step(words, word_cursor + 1u64)
+        }
+    }
+}
+
+machine populate_full_coverage_rows_step(
+    rows: @mutable [|im|::ProjectedQualRow],
+    element_cursor: u64,
+    array_length: u64
+)
+    requires element_cursor <= array_length
+    requires array_length <= 70u64
+    requires rows.length >= 71u64
+    terminates by array_length - element_cursor
+{
+    transition (element_cursor == array_length) {
+        true -> {},
+        false -> {
+            rows[element_cursor] = |im|::ProjectedQualRow {
+                kind: |im|::QUAL_FIXED_INDEX,
+                index: element_cursor,
+                domain_id: 500u64
+            };
+            populate_full_coverage_rows_step(rows, element_cursor + 1u64, array_length)
+        }
+    }
+}
+
+public machine incoming_memberships_unbounded_scratch_past_4096_test()
+    satisfies PsiSemanticsDescriptorContentsTests::run
+    crashes? Trap
+{
+    mutable out: [u64; 4];
+    // 80 words = 5120 bits, exceeding the legacy 64-word / 4096-element cap.
+    mutable seen_words: [u64; 80];
+    dirty_seen_words_step(@mutable seen_words[..], 0u64);
+
+    // 1. Non-uniform 5000-element FixedArray succeeds with caller-owned 80-word scratch
+    //    even when pre-dirtied with all-ones, while undersized 64-word scratch fails closed.
+    let sparse_5000: [|im|::ProjectedQualRow; 3] = [
+        |im|::ProjectedQualRow { kind: |im|::QUAL_ALL_ELEMENTS, index: 0u64, domain_id: 88u64 },
+        |im|::ProjectedQualRow { kind: |im|::QUAL_FIXED_INDEX, index: 7u64, domain_id: 99u64 },
+        |im|::ProjectedQualRow {
+            kind: |im|::QUAL_FIXED_INDEX,
+            index: 4999u64,
+            domain_id: 99u64
+        }
+    ];
+    let wide_ok: |im|::IncomingSelectResult = |ep|::select_element_memberships_with_scratch(
+        |im|::INC_SHAPE_FIXED_ARRAY,
+        5u64,
+        5u64,
+        5000u64,
+        @sparse_5000[..],
+        @mutable out[..],
+        @mutable seen_words[..]
+    );
+    assert_true(wide_ok.valid && !wide_ok.used_uniform_fast_path && wide_ok.qual_count == 1u64 && out[0u64] == 88u64);
+
+    mutable undersized_words: [u64; 64];
+    let wide_fail: |im|::IncomingSelectResult = |ep|::select_element_memberships_with_scratch(
+        |im|::INC_SHAPE_FIXED_ARRAY,
+        5u64,
+        5u64,
+        5000u64,
+        @sparse_5000[..],
+        @mutable out[..],
+        @mutable undersized_words[..]
+    );
+    assert_true(!wide_fail.valid);
+
+    // 2. Uniform fast path succeeds even with a zero-length seen_words scratch slice.
+    let uniform_only: [|im|::ProjectedQualRow; 1] = [|im|::ProjectedQualRow { kind: |im|::QUAL_ALL_ELEMENTS, index: 0u64, domain_id: 77u64 }];
+    mutable empty_words: [u64; 0];
+    let fast_ok: |im|::IncomingSelectResult = |ep|::select_element_memberships_with_scratch(
+        |im|::INC_SHAPE_FIXED_ARRAY,
+        5u64,
+        5u64,
+        10000u64,
+        @uniform_only[..],
+        @mutable out[..],
+        @mutable empty_words[..]
+    );
+    assert_true(fast_ok.valid && fast_ok.used_uniform_fast_path && fast_ok.qual_count == 1u64 && out[0u64] == 77u64);
+
+    // 3. Full coverage over a multi-word (70-element) array with dirty scratch retains only full-coverage domain 500.
+    mutable full_70: [|im|::ProjectedQualRow; 71];
+    populate_full_coverage_rows_step(@mutable full_70[..], 0u64, 70u64);
+    full_70[70u64] = |im|::ProjectedQualRow { kind: |im|::QUAL_FIXED_INDEX, index: 0u64, domain_id: 600u64 };
+    dirty_seen_words_step(@mutable seen_words[..], 0u64);
+    let full_ok: |im|::IncomingSelectResult = |ep|::select_element_memberships_with_scratch(
+        |im|::INC_SHAPE_FIXED_ARRAY,
+        5u64,
+        5u64,
+        70u64,
+        @full_70[..],
+        @mutable out[..],
+        @mutable seen_words[..]
+    );
+    assert_true(full_ok.valid && !full_ok.used_uniform_fast_path && full_ok.qual_count == 1u64 && out[0u64] == 500u64);
+}
