@@ -361,6 +361,24 @@ machine bind_import_fields_loop(
     }
 }
 
+machine import_keys_sorted_loop(
+    items: @[NormalizedImportDecl],
+    count: u64,
+    index: u64
+) -> bool
+    requires count <= items.length && index <= count && count <= 1073741824u64
+    terminates by count - index
+{
+    match index + 1u64 >= count {
+        true -> true,
+        false ->
+            match key_gt(items[index], items[index + 1u64]) {
+                true -> false,
+                false -> import_keys_sorted_loop(items, count, index + 1u64)
+            }
+    }
+}
+
 public machine build_normalized_imports_and_bindings(
     function_count: u64,
     fields: @[ForeignFieldRow],
@@ -400,7 +418,7 @@ public machine build_normalized_imports_and_bindings(
                                     match counts.ok && counts.import_fields <= out_imports.length {
                                         false -> fail,
                                         true -> {
-                                            match counts.import_fields > 1u64 {
+                                            match counts.import_fields > 1u64 && !import_keys_sorted_loop(@out_imports[..], counts.import_fields, 0u64) {
                                                 true -> sort_import_keys_heapsort(out_imports, counts.import_fields),
                                                 false -> {}
                                             };
@@ -435,6 +453,261 @@ public machine build_normalized_imports_and_bindings(
                     }
                 }
             }
+    }
+}
+
+machine validate_imports_canonical_loop(
+    function_count: u64,
+    imports: @[NormalizedImportDecl],
+    index: u64
+) -> bool
+    requires index <= imports.length && function_count <= 0xffffffffu64 && imports.length <= 1073741824u64
+    terminates by imports.length - index
+{
+    match index >= imports.length {
+        true -> true,
+        false -> {
+            let cur: NormalizedImportDecl = imports[index];
+            let expected_sym: u64 = function_count + index + 1u64;
+            match cur.symbol == expected_sym {
+                false -> false,
+                true -> {
+                    let order_ok: bool = match index == 0u64 {
+                        true -> true,
+                        false -> key_gt(cur, imports[index - 1u64])
+                    };
+                    match order_ok {
+                        false -> false,
+                        true -> validate_imports_canonical_loop(function_count, imports, index + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine clear_seen_overflow_loop(
+    seen: @mutable [bool],
+    count: u64,
+    index: u64
+)
+    requires count <= seen.length && index <= count
+    terminates by count - index
+{
+    match index >= count {
+        true -> {},
+        false -> {
+            seen[index] = false;
+            clear_seen_overflow_loop(seen, count, index + 1u64)
+        }
+    }
+}
+
+machine validate_bound_fields_loop(
+    function_count: u64,
+    fields: @[ForeignFieldRow],
+    imports: @[NormalizedImportDecl],
+    bindings: @[BoundImportField],
+    expected_fixed_activation_count: u64,
+    seen_overflow: @mutable [bool],
+    field_idx: u64,
+    bound_idx: u64,
+    fixed_seen: u64,
+    used_inline: u64,
+    used_count: u64
+) -> bool
+    requires field_idx <= fields.length
+        && bound_idx <= bindings.length
+        && fixed_seen <= fields.length
+        && used_count <= imports.length
+        && function_count <= 0xffffffffu64
+        && fields.length <= 1073741824u64
+        && imports.length <= 1073741824u64
+        && bindings.length <= 1073741824u64
+        && (imports.length <= 64u64 || imports.length <= seen_overflow.length)
+    terminates by fields.length - field_idx
+{
+    match field_idx >= fields.length {
+        true -> bound_idx == bindings.length && fixed_seen == expected_fixed_activation_count && used_count == imports.length,
+        false -> {
+            let row: ForeignFieldRow = fields[field_idx];
+            match row.state == STATE_IMPORT {
+                true ->
+                    match bound_idx < bindings.length {
+                        false -> false,
+                        true -> {
+                            let binding: BoundImportField = bindings[bound_idx];
+                            let import_base: u64 = function_count + 1u64;
+                            match binding.field_index == field_idx && binding.symbol >= import_base {
+                                false -> false,
+                                true -> {
+                                    let imp_idx: u64 = binding.symbol - import_base;
+                                    match imp_idx < imports.length {
+                                        false -> false,
+                                        true -> {
+                                            let imp: NormalizedImportDecl = imports[imp_idx];
+                                            match imp.boundary == row.boundary && imp.ordinal == row.ordinal {
+                                                false -> false,
+                                                true ->
+                                                    match imports.length <= 64u64 {
+                                                        true -> {
+                                                            let bit: u64 = 1u64 << (imp_idx & 63u64);
+                                                            match (used_inline & bit) == 0u64 {
+                                                                true ->
+                                                                    match used_count < imports.length {
+                                                                        false -> false,
+                                                                        true ->
+                                                                            validate_bound_fields_loop(
+                                                                                function_count,
+                                                                                fields,
+                                                                                imports,
+                                                                                bindings,
+                                                                                expected_fixed_activation_count,
+                                                                                seen_overflow,
+                                                                                field_idx + 1u64,
+                                                                                bound_idx + 1u64,
+                                                                                fixed_seen,
+                                                                                used_inline | bit,
+                                                                                used_count + 1u64
+                                                                            )
+                                                                    },
+                                                                false ->
+                                                                    validate_bound_fields_loop(
+                                                                        function_count,
+                                                                        fields,
+                                                                        imports,
+                                                                        bindings,
+                                                                        expected_fixed_activation_count,
+                                                                        seen_overflow,
+                                                                        field_idx + 1u64,
+                                                                        bound_idx + 1u64,
+                                                                        fixed_seen,
+                                                                        used_inline,
+                                                                        used_count
+                                                                    )
+                                                            }
+                                                        },
+                                                        false ->
+                                                            match seen_overflow[imp_idx] {
+                                                                false ->
+                                                                    match used_count < imports.length {
+                                                                        false -> false,
+                                                                        true -> {
+                                                                            seen_overflow[imp_idx] = true;
+                                                                            validate_bound_fields_loop(
+                                                                                function_count,
+                                                                                fields,
+                                                                                imports,
+                                                                                bindings,
+                                                                                expected_fixed_activation_count,
+                                                                                seen_overflow,
+                                                                                field_idx + 1u64,
+                                                                                bound_idx + 1u64,
+                                                                                fixed_seen,
+                                                                                used_inline,
+                                                                                used_count + 1u64
+                                                                            )
+                                                                        }
+                                                                    },
+                                                                true ->
+                                                                    validate_bound_fields_loop(
+                                                                        function_count,
+                                                                        fields,
+                                                                        imports,
+                                                                        bindings,
+                                                                        expected_fixed_activation_count,
+                                                                        seen_overflow,
+                                                                        field_idx + 1u64,
+                                                                        bound_idx + 1u64,
+                                                                        fixed_seen,
+                                                                        used_inline,
+                                                                        used_count
+                                                                    )
+                                                            }
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                false ->
+                    match row.state == STATE_FIXED_ACTIVATION && fixed_seen < fields.length {
+                        false -> false,
+                        true ->
+                            validate_bound_fields_loop(
+                                function_count,
+                                fields,
+                                imports,
+                                bindings,
+                                expected_fixed_activation_count,
+                                seen_overflow,
+                                field_idx + 1u64,
+                                bound_idx,
+                                fixed_seen + 1u64,
+                                used_inline,
+                                used_count
+                            )
+                    }
+            }
+        }
+    }
+}
+
+public machine validate_bound_imports_from_fields(
+    function_count: u64,
+    fields: @[ForeignFieldRow],
+    imports: @[NormalizedImportDecl],
+    bindings: @[BoundImportField],
+    expected_fixed_activation_count: u64,
+    seen_overflow: @mutable [bool]
+) -> bool {
+    match function_count <= 0xffffffffu64 && fields.length <= 1073741824u64 && imports.length <= 1073741824u64 && bindings.length <= 1073741824u64 {
+        false -> false,
+        true ->
+            match imports.length <= 64u64 || imports.length <= seen_overflow.length {
+                false -> false,
+                true ->
+                    match validate_imports_canonical_loop(function_count, imports, 0u64) {
+                        false -> false,
+                        true -> {
+                            match imports.length > 64u64 {
+                                true -> clear_seen_overflow_loop(seen_overflow, imports.length, 0u64),
+                                false -> {}
+                            };
+                            validate_bound_fields_loop(
+                                function_count,
+                                fields,
+                                imports,
+                                bindings,
+                                expected_fixed_activation_count,
+                                seen_overflow,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64
+                            )
+                        }
+                    }
+            }
+    }
+}
+
+public machine validate_bound_imports_inline(
+    function_count: u64,
+    fields: @[ForeignFieldRow],
+    imports: @[NormalizedImportDecl],
+    bindings: @[BoundImportField],
+    expected_fixed_activation_count: u64
+) -> bool {
+    match imports.length <= 64u64 {
+        false -> false,
+        true -> {
+            mutable empty_seen: [bool; 1] = [false];
+            validate_bound_imports_from_fields(function_count, fields, imports, bindings, expected_fixed_activation_count, @mutable empty_seen[0u64..0u64])
+        }
     }
 }
 

@@ -5,6 +5,14 @@ public trait TextSectionAndImportsTests {
         crashes? Trap;
 }
 
+public data TextSectionAndImportsTestFn = machine() crashes? Trap;
+
+public machine run_text_section_and_imports_test<const Test: TextSectionAndImportsTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine assert_true(
     cond: bool
 )
@@ -42,6 +50,7 @@ public machine test_sorted_imports_and_field_bindings()
     assert_true(bindings[0u64].symbol == 3u64 && bindings[0u64].field_index == 0u64);
     assert_true(bindings[1u64].symbol == 2u64 && bindings[1u64].field_index == 2u64);
     assert_true(bindings[2u64].symbol == 3u64 && bindings[2u64].field_index == 3u64);
+    assert_true(|tsi|::validate_bound_imports_inline(1u64, @fields[..], @imports[0u64..2u64], @bindings[0u64..3u64], 1u64));
 }
 
 public machine test_import_stubs_and_helper_short_branches()
@@ -108,4 +117,101 @@ public machine test_import_stubs_and_helper_short_branches()
     );
     assert_true(!ovf_res.ok && ovf_res.fixed_activation_count == 0u64);
     assert_true(imports_guard[0u64].symbol == 777u64 && tiny_bindings[0u64].symbol == 888u64);
+}
+
+machine fill_sorted_fields_loop(
+    out_fields: @mutable [|tsi|::ForeignFieldRow],
+    index: u64
+)
+    requires index <= out_fields.length
+    terminates by out_fields.length - index
+{
+    match index >= out_fields.length {
+        true -> {},
+        false -> {
+            out_fields[index] = |tsi|::ForeignFieldRow { state: |tsi|::STATE_IMPORT, boundary: 5u64, ordinal: index };
+            fill_sorted_fields_loop(out_fields, index + 1u64)
+        }
+    }
+}
+
+public machine test_direct_import_validation_and_overflow_over_64()
+    satisfies TextSectionAndImportsTests::run
+    crashes? Trap
+{
+    // Positive & fail-closed twins for direct inline validation.
+    let fields: [|tsi|::ForeignFieldRow; 3] = [
+        |tsi|::ForeignFieldRow { state: |tsi|::STATE_IMPORT, boundary: 2u64, ordinal: 1u64 },
+        |tsi|::ForeignFieldRow {
+            state: |tsi|::STATE_FIXED_ACTIVATION,
+            boundary: 9u64,
+            ordinal: 0u64
+        },
+        |tsi|::ForeignFieldRow { state: |tsi|::STATE_IMPORT, boundary: 2u64, ordinal: 4u64 }
+    ];
+    mutable imports: [|tsi|::NormalizedImportDecl; 3];
+    mutable bindings: [|tsi|::BoundImportField; 3];
+    let res: |tsi|::BuildImportsResult = |tsi|::build_normalized_imports_and_bindings(4u64, @fields[..], @mutable imports[..], @mutable bindings[..]);
+    assert_true(res.ok && res.import_count == 2u64 && res.field_count == 2u64 && res.fixed_activation_count == 1u64);
+    assert_true(|tsi|::validate_bound_imports_inline(4u64, @fields[..], @imports[0u64..2u64], @bindings[0u64..2u64], 1u64));
+
+    // Wrong fixed-activation count fails closed.
+    assert_true(!|tsi|::validate_bound_imports_inline(4u64, @fields[..], @imports[0u64..2u64], @bindings[0u64..2u64], 0u64));
+
+    // Wrong bound symbol fails closed.
+    mutable bad_bindings: [|tsi|::BoundImportField; 2] = [bindings[0u64], bindings[1u64]];
+    bad_bindings[1u64] = |tsi|::BoundImportField {
+        symbol: bindings[0u64].symbol,
+        field_index: bindings[1u64].field_index
+    };
+    assert_true(!|tsi|::validate_bound_imports_inline(4u64, @fields[..], @imports[0u64..2u64], @bad_bindings[..], 1u64));
+
+    // Unsorted imports fail closed.
+    let unsorted_imports: [|tsi|::NormalizedImportDecl; 2] = [
+        |tsi|::NormalizedImportDecl { symbol: 5u64, boundary: 2u64, ordinal: 4u64 },
+        |tsi|::NormalizedImportDecl { symbol: 6u64, boundary: 2u64, ordinal: 1u64 }
+    ];
+    assert_true(!|tsi|::validate_bound_imports_inline(4u64, @fields[..], @unsorted_imports[..], @bindings[0u64..2u64], 1u64));
+
+    // Unused extra declared import fails closed.
+    let extra_imports: [|tsi|::NormalizedImportDecl; 3] = [
+        imports[0u64],
+        imports[1u64],
+        |tsi|::NormalizedImportDecl { symbol: 7u64, boundary: 2u64, ordinal: 9u64 }
+    ];
+    assert_true(!|tsi|::validate_bound_imports_inline(4u64, @fields[..], @extra_imports[..], @bindings[0u64..2u64], 1u64));
+
+    // Exercise > 64 imports (70 sorted imports): exercises sorted fast-path skip + seen_overflow tracking.
+    mutable many_fields: [|tsi|::ForeignFieldRow; 70];
+    fill_sorted_fields_loop(@mutable many_fields[..], 0u64);
+    mutable many_imports: [|tsi|::NormalizedImportDecl; 70];
+    mutable many_bindings: [|tsi|::BoundImportField; 70];
+    let many_res: |tsi|::BuildImportsResult = |tsi|::build_normalized_imports_and_bindings(
+        10u64,
+        @many_fields[..],
+        @mutable many_imports[..],
+        @mutable many_bindings[..]
+    );
+    assert_true(many_res.ok && many_res.import_count == 70u64 && many_res.field_count == 70u64 && many_res.fixed_activation_count == 0u64);
+    assert_true(many_imports[69u64].symbol == 80u64 && many_imports[69u64].ordinal == 69u64);
+
+    // Inline helper refuses > 64 imports; explicit seen_overflow succeeds and clears stale bits.
+    assert_true(!|tsi|::validate_bound_imports_inline(10u64, @many_fields[..], @many_imports[..], @many_bindings[..], 0u64));
+    mutable seen_overflow: [bool; 70];
+    seen_overflow[69u64] = true;
+    assert_true(|tsi|::validate_bound_imports_from_fields(10u64, @many_fields[..], @many_imports[..], @many_bindings[..], 0u64, @mutable seen_overflow[..]));
+
+    // Undersized seen_overflow fails closed.
+    mutable short_seen: [bool; 64];
+    assert_true(!|tsi|::validate_bound_imports_from_fields(10u64, @many_fields[..], @many_imports[..], @many_bindings[..], 0u64, @mutable short_seen[..]));
+
+    // Dropping the last binding leaves import 69 unused and fails closed.
+    assert_true(!|tsi|::validate_bound_imports_from_fields(
+        10u64,
+        @many_fields[0u64..69u64],
+        @many_imports[..],
+        @many_bindings[0u64..69u64],
+        0u64,
+        @mutable seen_overflow[..]
+    ));
 }

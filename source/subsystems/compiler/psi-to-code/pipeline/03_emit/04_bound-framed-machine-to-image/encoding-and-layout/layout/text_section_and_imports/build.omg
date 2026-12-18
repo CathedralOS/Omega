@@ -4,5 +4,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "encoding_and_layout_text_section_and_imports" };
-    _ = builder.tests.group::<|tsitest|::TextSectionAndImportsTests::run>();
+    _ = builder.tests.group::<|tsitest|::TextSectionAndImportsTests::run, |tsitest|::run_text_section_and_imports_test>();
 }
