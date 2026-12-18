@@ -24,7 +24,7 @@ pub fn ieee_float_arithmetic_size(form: IeeeFloatArithmeticForm) -> MachineSizeK
     // Each pair gives `(low_bank_bytes, high_bank_bytes)` for one format.
     let (binary32, binary64) = match form.operation {
         Add | Subtract | Multiply | Divide | Minimum | Maximum => ((16, 19), (19, 19)),
-        Negate => ((20, 22), (23, 23)),
+        Negate => ((21, 23), (23, 23)),
         SquareRoot => ((12, 14), (14, 14)),
         ConvertFormat => ((13, 14), (13, 14)),
         FromInteger(I32) => ((8, 10), (9, 10)),
