@@ -259,13 +259,73 @@ public machine riscv64_select_float_predicate_into(
     dest: |bnd|::RvRegSpec,
     src: |bnd|::RvRegSpec,
     precision: u8,
-    pred_op: u8,
+    pred_op: u8
+) -> u64
+    requires count <= out.length
+    ensures result <= out.length
+{
+    |fsel|::rv_select_float_predicate_into(out, count, dest, src, precision, pred_op)
+}
+
+public machine riscv64_select_float_classify_word_into(
+    out: @mutable [|bnd|::RvSelectedInst],
+    count: u64,
+    precision: u8,
+    src: |bnd|::RvRegSpec,
+    dest: |bnd|::RvRegSpec
+) -> u64
+    requires count <= out.length
+    ensures result <= out.length
+{
+    |fsel|::rv_select_float_classify_word_into(out, count, precision, src, dest)
+}
+
+public machine riscv64_select_float_result_policy_into(
+    out: @mutable [|bnd|::RvSelectedInst],
+    count: u64,
+    precision: u8,
+    policy_kind: u8,
+    raw: |bnd|::RvRegSpec,
+    eligible: |bnd|::RvRegSpec,
+    dest: |bnd|::RvRegSpec,
+    label_id: u64
+) -> u64
+    requires count <= out.length
+    ensures result <= out.length
+{
+    |fsel|::rv_select_float_result_policy_into(out, count, precision, policy_kind, raw, eligible, dest, label_id)
+}
+
+public machine riscv64_select_float_minmax_into(
+    out: @mutable [|bnd|::RvSelectedInst],
+    count: u64,
+    is_min: bool,
+    precision: u8,
+    dest: |bnd|::RvRegSpec,
+    left: |bnd|::RvRegSpec,
+    right: |bnd|::RvRegSpec,
     done_label_id: u64
 ) -> u64
     requires count <= out.length
     ensures result <= out.length
 {
-    |fsel|::rv_select_float_predicate_into(out, count, dest, src, precision, pred_op, done_label_id)
+    |fsel|::rv_select_float_minmax_into(out, count, is_min, precision, dest, left, right, done_label_id)
+}
+
+public machine riscv64_select_truncate_float_to_integer_into(
+    out: @mutable [|bnd|::RvSelectedInst],
+    count: u64,
+    dest: |bnd|::RvRegSpec,
+    precision: u8,
+    carrier: u8,
+    domain: u8,
+    src: |bnd|::RvRegSpec,
+    label_base: u64
+) -> u64
+    requires count <= out.length && label_base <= 18446744073709551610u64
+    ensures result <= out.length
+{
+    |fsel|::rv_select_truncate_float_to_integer_into(out, count, dest, precision, carrier, domain, src, label_base)
 }
 
 public machine riscv64_select_float_nearest_op_into(

@@ -235,9 +235,14 @@ impl Selector<'_> {
         }
     }
 
-    /// Encode the 64-bit `FloatClass` word: low 32 bits hold the 5-case ordinal
-    /// (`0` NaN, `1` Infinite, `2` Normal, `3` Subnormal, `4` Zero), and byte 4
-    /// (bit 32) holds the sign bit (`1` for negative, `0` for non-negative and NaN).
+    /// Encode the 64-bit `FloatClass` word branchlessly: low 32 bits hold the
+    /// 5-case ordinal (`0` NaN, `1` Infinite, `2` Normal, `3` Subnormal,
+    /// `4` Zero), and byte 4 (bit 32) holds the sign bit (`1` for negative,
+    /// `0` for non-negative and NaN).
+    ///
+    /// For any masked subset `x = fclass & mask` (`0 <= x <= 0x3ff`),
+    /// `(0 - x) >>> 63` is `1` iff `x != 0`, avoiding all 6 branches, 3 jumps,
+    /// and the 64-bit `1 << 32` constant materialization.
     pub(super) fn emit_float_classify_word(
         &mut self,
         format: IeeeFloatFormat,
@@ -245,85 +250,38 @@ impl Selector<'_> {
         destination: Register,
     ) {
         let prec = precision(format);
-        // TEMP = 10-bit RV64 fclass mask:
+        // TEMP = 10-bit one-hot RV64 fclass mask:
         // bit 0: -inf, bit 1: -normal, bit 2: -subnormal, bit 3: -0,
         // bit 4: +0,   bit 5: +subnormal, bit 6: +normal, bit 7: +inf,
         // bit 8: sNaN, bit 9: qNaN.
         self.unary(Operation::FloatClassify(prec), TEMP, source);
 
-        let not_nan = self.label();
-        let not_inf = self.label();
-        let not_normal = self.label();
-        let not_subnormal = self.label();
-        let pack_sign = self.label();
-        let done = self.label();
+        // Ordinal bit 2 (Zero: bits 3, 4 = 0x018).
+        self.unary(Operation::AndImmediate(0x018), SECOND, TEMP);
+        self.emit(Operation::Binary(Alu::Sub), SECOND, NONE, SECOND);
+        self.unary(Operation::ShiftRight(63, false), SECOND, SECOND);
 
-        // Check NaN (bits 8..=9 = 0x300).
-        self.unary(Operation::AndImmediate(0x300), SECOND, TEMP);
-        self.emit(
-            Operation::Branch(Condition::Equal, not_nan),
-            NONE,
-            SECOND,
-            NONE,
-        );
-        self.constant(SECOND, 0);
-        self.simple(Operation::Jump(done));
-
-        // Check Infinite (bits 0, 7 = 0x081).
-        self.simple(Operation::Label(not_nan));
-        self.unary(Operation::AndImmediate(0x081), SECOND, TEMP);
-        self.emit(
-            Operation::Branch(Condition::Equal, not_inf),
-            NONE,
-            SECOND,
-            NONE,
-        );
-        self.constant(SECOND, 1);
-        self.simple(Operation::Jump(pack_sign));
-
-        // Check Normal (bits 1, 6 = 0x042).
-        self.simple(Operation::Label(not_inf));
-        self.unary(Operation::AndImmediate(0x042), SECOND, TEMP);
-        self.emit(
-            Operation::Branch(Condition::Equal, not_normal),
-            NONE,
-            SECOND,
-            NONE,
-        );
-        self.constant(SECOND, 2);
-        self.simple(Operation::Jump(pack_sign));
-
-        // Check Subnormal (bits 2, 5 = 0x024).
-        self.simple(Operation::Label(not_normal));
-        self.unary(Operation::AndImmediate(0x024), SECOND, TEMP);
-        self.emit(
-            Operation::Branch(Condition::Equal, not_subnormal),
-            NONE,
-            SECOND,
-            NONE,
-        );
-        self.constant(SECOND, 3);
-        self.simple(Operation::Jump(pack_sign));
-
-        // Otherwise Zero (bits 3, 4 = 0x018).
-        self.simple(Operation::Label(not_subnormal));
-        self.constant(SECOND, 4);
-
-        // Pack sign bit into bit 32 when negative (fclass bits 0..=3 = 0x00f).
-        self.simple(Operation::Label(pack_sign));
-        self.unary(Operation::AndImmediate(0x00f), THIRD, TEMP);
-        let non_negative = self.label();
-        self.emit(
-            Operation::Branch(Condition::Equal, non_negative),
-            NONE,
-            THIRD,
-            NONE,
-        );
-        self.constant(THIRD, 1i64 << 32);
+        // Ordinal bit 1 (Normal | Subnormal: bits 1, 2, 5, 6 = 0x066).
+        self.unary(Operation::AndImmediate(0x066), THIRD, TEMP);
+        self.emit(Operation::Binary(Alu::Sub), THIRD, NONE, THIRD);
+        self.unary(Operation::ShiftRight(63, false), THIRD, THIRD);
+        self.unary(Operation::ShiftLeft(1), SECOND, SECOND);
         self.emit(Operation::Binary(Alu::Or), SECOND, SECOND, THIRD);
-        self.simple(Operation::Label(non_negative));
-        self.simple(Operation::Label(done));
-        self.copy(destination, SECOND);
+
+        // Ordinal bit 0 (Infinite | Subnormal: bits 0, 2, 5, 7 = 0x0a5).
+        self.unary(Operation::AndImmediate(0x0a5), THIRD, TEMP);
+        self.emit(Operation::Binary(Alu::Sub), THIRD, NONE, THIRD);
+        self.unary(Operation::ShiftRight(63, false), THIRD, THIRD);
+        self.unary(Operation::ShiftLeft(1), SECOND, SECOND);
+        self.emit(Operation::Binary(Alu::Or), SECOND, SECOND, THIRD);
+
+        // Sign bit into bit 32 when negative (bits 0..=3 = 0x00f); safe even
+        // when `destination == TEMP` because `TEMP` is read before being written.
+        self.unary(Operation::AndImmediate(0x00f), THIRD, TEMP);
+        self.emit(Operation::Binary(Alu::Sub), THIRD, NONE, THIRD);
+        self.unary(Operation::ShiftRight(63, false), THIRD, THIRD);
+        self.unary(Operation::ShiftLeft(32), THIRD, THIRD);
+        self.emit(Operation::Binary(Alu::Or), destination, SECOND, THIRD);
     }
 
     pub(super) fn float_result_policy(
@@ -388,12 +346,20 @@ impl Selector<'_> {
         arguments: &[ValueId],
         result: LegalizedValueDefinition,
     ) -> Result<(), String> {
+        self.nearest_float_arithmetic_to(realization, arguments, Value(result.value))
+    }
+
+    fn nearest_float_arithmetic_to(
+        &mut self,
+        realization: NearestIeeeFloatArithmeticRealization,
+        arguments: &[ValueId],
+        destination: Register,
+    ) -> Result<(), String> {
         if realization.x86_scalar_fma.is_some() {
             return Err("linux_riscv64 does not accept x86 FMA provider receipts".into());
         }
         let format = realization.format;
         let prec = precision(format);
-        let destination = Value(result.value);
         match realization.operation {
             IeeeFloatArithmeticOperation::Add
             | IeeeFloatArithmeticOperation::Subtract
@@ -475,7 +441,6 @@ impl Selector<'_> {
                 let [left, right] = *arguments else {
                     return Err("RISC-V float min/max requires 2 arguments".into());
                 };
-                let pick_left = self.label();
                 let done = self.label();
                 if realization.operation == IeeeFloatArithmeticOperation::Minimum {
                     self.emit(
@@ -492,15 +457,8 @@ impl Selector<'_> {
                         Value(left),
                     );
                 }
-                self.emit(
-                    Operation::Branch(Condition::NotEqual, pick_left),
-                    NONE,
-                    TEMP,
-                    NONE,
-                );
                 self.float_copy(F_TEMP0, Value(right));
-                self.simple(Operation::Jump(done));
-                self.simple(Operation::Label(pick_left));
+                self.emit(Operation::Branch(Condition::Equal, done), NONE, TEMP, NONE);
                 self.float_copy(F_TEMP0, Value(left));
                 self.simple(Operation::Label(done));
                 self.float_copy(destination, F_TEMP0);
@@ -590,13 +548,12 @@ impl Selector<'_> {
                 };
                 let mask = float_predicate_mask(realization.operation)
                     .expect("classified float predicate");
+                // Branchless booleanization: `0 <= (fclass & mask) <= 0x300`, so
+                // `(0 - (fclass & mask)) >>> 63` is `1` iff any masked bit is set.
                 self.unary(Operation::FloatClassify(prec), TEMP, Value(operand));
                 self.unary(Operation::AndImmediate(mask), TEMP, TEMP);
-                let done = self.label();
-                self.emit(Operation::Branch(Condition::Equal, done), NONE, TEMP, NONE);
-                self.constant(TEMP, 1);
-                self.simple(Operation::Label(done));
-                self.copy(destination, TEMP);
+                self.emit(Operation::Binary(Alu::Sub), TEMP, NONE, TEMP);
+                self.unary(Operation::ShiftRight(63, false), destination, TEMP);
             }
             IeeeFloatArithmeticOperation::Classify => {
                 let [operand] = *arguments else {
@@ -645,7 +602,8 @@ impl Selector<'_> {
             IeeeFloatToIntegerDomain::Saturating => {
                 // RISC-V fcvt saturates out-of-range finite/Inf values to [MIN, MAX] for 64-bit,
                 // EXCEPT NaN converts to +MAX in hardware, whereas Omega saturates NaN to 0.
-                let not_nan = self.label();
+                // `feq TEMP, source, source` yields 0 on NaN, so jumping directly to `done`
+                // leaves `TEMP == 0` while keeping the common non-NaN path branch-free fallthrough.
                 let done = self.label();
                 self.emit(
                     Operation::FloatCompare(prec, FloatCompareOp::Equal),
@@ -653,16 +611,7 @@ impl Selector<'_> {
                     source,
                     source,
                 );
-                self.emit(
-                    Operation::Branch(Condition::NotEqual, not_nan),
-                    NONE,
-                    TEMP,
-                    NONE,
-                );
-                self.constant(TEMP, 0);
-                self.simple(Operation::Jump(done));
-
-                self.simple(Operation::Label(not_nan));
+                self.emit(Operation::Branch(Condition::Equal, done), NONE, TEMP, NONE);
                 self.unary(
                     Operation::FloatConvert(cvt, RoundingMode::TowardZero),
                     TEMP,
@@ -711,27 +660,15 @@ impl Selector<'_> {
                 self.copy(destination, TEMP);
             }
             IeeeFloatToIntegerDomain::Trapping => {
-                // Reject NaN and Inf first via fclass (bits 1..=6 = 0x07e are finite).
-                self.unary(Operation::FloatClassify(prec), TEMP, source);
-                self.unary(Operation::AndImmediate(0x07e), TEMP, TEMP);
-                let finite = self.label();
-                self.emit(
-                    Operation::Branch(Condition::NotEqual, finite),
-                    NONE,
-                    TEMP,
-                    NONE,
-                );
-                self.simple(Operation::Trap);
-                self.simple(Operation::Label(finite));
-
                 // Check exact range bounds against the float value before truncation:
                 // - Unsigned: must have source > -1.0 (i.e., trunc(source) >= 0) and source < 2^bits.
                 // - Signed: must have source > -(2^(bits-1)) - 1.0 (for bits < 64, or >= -2^63 for i64)
                 //   and source < 2^(bits-1).
+                // RV64FD `flt`/`fle` return 0 for NaN, `-Inf` (lower check), and `+Inf` (upper check),
+                // so combining both checks with `and` subsumes the finiteness check into a single trap.
                 let (lower_bits, lower_strict, upper_bits) =
                     trapping_float_to_int_bounds(format, is_signed, bits)
                         .expect("fixed integer carrier width");
-                // Lower bound check: if strict, require lower < source; else require lower <= source.
                 self.float_constant(F_TEMP0, format, lower_bits);
                 let lower_cmp = if lower_strict {
                     FloatCompareOp::Less
@@ -740,21 +677,11 @@ impl Selector<'_> {
                 };
                 self.emit(
                     Operation::FloatCompare(prec, lower_cmp),
-                    TEMP,
+                    SECOND,
                     F_TEMP0,
                     source,
                 );
-                let lower_ok = self.label();
-                self.emit(
-                    Operation::Branch(Condition::NotEqual, lower_ok),
-                    NONE,
-                    TEMP,
-                    NONE,
-                );
-                self.simple(Operation::Trap);
-                self.simple(Operation::Label(lower_ok));
 
-                // Upper bound check: require source < upper.
                 self.float_constant(F_TEMP0, format, upper_bits);
                 self.emit(
                     Operation::FloatCompare(prec, FloatCompareOp::Less),
@@ -762,15 +689,16 @@ impl Selector<'_> {
                     source,
                     F_TEMP0,
                 );
-                let upper_ok = self.label();
+                self.emit(Operation::Binary(Alu::And), TEMP, TEMP, SECOND);
+                let in_range = self.label();
                 self.emit(
-                    Operation::Branch(Condition::NotEqual, upper_ok),
+                    Operation::Branch(Condition::NotEqual, in_range),
                     NONE,
                     TEMP,
                     NONE,
                 );
                 self.simple(Operation::Trap);
-                self.simple(Operation::Label(upper_ok));
+                self.simple(Operation::Label(in_range));
 
                 self.unary(
                     Operation::FloatConvert(cvt, RoundingMode::TowardZero),
@@ -846,5 +774,536 @@ mod tests {
             trapping_float_to_int_bounds(IeeeFloatFormat::Binary64, true, 12),
             None
         );
+    }
+
+    fn make_selector<'a>(data: &'a mut Vec<Vec<u8>>) -> Selector<'a> {
+        Selector {
+            machine: MachineId::new(1).unwrap(),
+            code: Vec::new(),
+            locals: Vec::new(),
+            local_layouts: Vec::new(),
+            sret_slot: None,
+            parallel_scalar_slots: Vec::new(),
+            parallel_structural_slots: Vec::new(),
+            float_values: Vec::new(),
+            value_types: Vec::new(),
+            resolver: None,
+            layouts: None,
+            data,
+            label_count: 0,
+        }
+    }
+
+    fn fclass_f64(value: f64) -> u64 {
+        if value.is_nan() {
+            return if (value.to_bits() & (1u64 << 51)) != 0 {
+                1 << 9
+            } else {
+                1 << 8
+            };
+        }
+        let neg = value.is_sign_negative();
+        match value.classify() {
+            std::num::FpCategory::Infinite => {
+                if neg {
+                    1 << 0
+                } else {
+                    1 << 7
+                }
+            }
+            std::num::FpCategory::Normal => {
+                if neg {
+                    1 << 1
+                } else {
+                    1 << 6
+                }
+            }
+            std::num::FpCategory::Subnormal => {
+                if neg {
+                    1 << 2
+                } else {
+                    1 << 5
+                }
+            }
+            std::num::FpCategory::Zero => {
+                if neg {
+                    1 << 3
+                } else {
+                    1 << 4
+                }
+            }
+            std::num::FpCategory::Nan => unreachable!(),
+        }
+    }
+
+    fn fclass_f32(value: f32) -> u64 {
+        if value.is_nan() {
+            return if (value.to_bits() & (1u32 << 22)) != 0 {
+                1 << 9
+            } else {
+                1 << 8
+            };
+        }
+        let neg = value.is_sign_negative();
+        match value.classify() {
+            std::num::FpCategory::Infinite => {
+                if neg {
+                    1 << 0
+                } else {
+                    1 << 7
+                }
+            }
+            std::num::FpCategory::Normal => {
+                if neg {
+                    1 << 1
+                } else {
+                    1 << 6
+                }
+            }
+            std::num::FpCategory::Subnormal => {
+                if neg {
+                    1 << 2
+                } else {
+                    1 << 5
+                }
+            }
+            std::num::FpCategory::Zero => {
+                if neg {
+                    1 << 3
+                } else {
+                    1 << 4
+                }
+            }
+            std::num::FpCategory::Nan => unreachable!(),
+        }
+    }
+
+    fn sim_selected_float(
+        code: &[Selected],
+        init_ints: &[(Register, u64)],
+        init_floats: &[(Register, u64)],
+        out_reg: Register,
+    ) -> Result<u64, ()> {
+        let mut ints = std::collections::HashMap::<usize, u64>::new();
+        let mut floats = std::collections::HashMap::<usize, u64>::new();
+        let key = |r: Register| -> usize {
+            match r {
+                Register::Fixed(n) => n as usize,
+                Register::FixedFloat(n) => 100 + n as usize,
+                Register::Value(id) => 200 + id.get() as usize,
+                _ => panic!("unexpected reg {r:?}"),
+            }
+        };
+        for &(r, v) in init_ints {
+            ints.insert(key(r), v);
+        }
+        for &(r, v) in init_floats {
+            floats.insert(key(r), v);
+        }
+        let read_int = |ints: &std::collections::HashMap<usize, u64>, r: Register| -> u64 {
+            if r == NONE {
+                0
+            } else {
+                *ints.get(&key(r)).unwrap_or(&0)
+            }
+        };
+        let read_float = |floats: &std::collections::HashMap<usize, u64>, r: Register| -> u64 {
+            *floats.get(&key(r)).unwrap_or(&0)
+        };
+        let mut labels = std::collections::BTreeMap::<Label, usize>::new();
+        for (i, inst) in code.iter().enumerate() {
+            if let Operation::Label(l) = inst.operation {
+                labels.insert(l, i);
+            }
+        }
+        let mut pc = 0usize;
+        let mut steps = 0usize;
+        while pc < code.len() {
+            steps += 1;
+            assert!(steps < 500, "infinite loop in simulated float code");
+            let inst = code[pc];
+            match inst.operation {
+                Operation::Label(_) => pc += 1,
+                Operation::Trap => return Err(()),
+                Operation::Jump(l) => pc = labels[&l],
+                Operation::Branch(cond, l) => {
+                    let a = read_int(&ints, inst.left);
+                    let b = read_int(&ints, inst.right);
+                    let take = match cond {
+                        Condition::Equal => a == b,
+                        Condition::NotEqual => a != b,
+                        Condition::Less => (a as i64) < (b as i64),
+                        Condition::GreaterEqual => (a as i64) >= (b as i64),
+                        Condition::LessUnsigned => a < b,
+                        Condition::GreaterEqualUnsigned => a >= b,
+                    };
+                    pc = if take { labels[&l] } else { pc + 1 };
+                }
+                Operation::Constant(v) => {
+                    if inst.destination != NONE {
+                        ints.insert(key(inst.destination), v as u64);
+                    }
+                    pc += 1;
+                }
+                Operation::AddImmediate(imm) => {
+                    let v = read_int(&ints, inst.left).wrapping_add(imm as u64);
+                    if inst.destination != NONE {
+                        ints.insert(key(inst.destination), v);
+                    }
+                    pc += 1;
+                }
+                Operation::AndImmediate(imm) => {
+                    let v = read_int(&ints, inst.left) & (imm as i64 as u64);
+                    if inst.destination != NONE {
+                        ints.insert(key(inst.destination), v);
+                    }
+                    pc += 1;
+                }
+                Operation::ShiftLeft(sh) => {
+                    let v = read_int(&ints, inst.left).wrapping_shl(u32::from(sh));
+                    if inst.destination != NONE {
+                        ints.insert(key(inst.destination), v);
+                    }
+                    pc += 1;
+                }
+                Operation::ShiftRight(sh, signed) => {
+                    let raw = read_int(&ints, inst.left);
+                    let v = if signed {
+                        ((raw as i64) >> sh) as u64
+                    } else {
+                        raw >> sh
+                    };
+                    if inst.destination != NONE {
+                        ints.insert(key(inst.destination), v);
+                    }
+                    pc += 1;
+                }
+                Operation::Binary(alu) => {
+                    let a = read_int(&ints, inst.left);
+                    let b = read_int(&ints, inst.right);
+                    let v = match alu {
+                        Alu::Sub => a.wrapping_sub(b),
+                        Alu::And => a & b,
+                        Alu::Or => a | b,
+                        _ => panic!("unhandled alu {alu:?}"),
+                    };
+                    if inst.destination != NONE {
+                        ints.insert(key(inst.destination), v);
+                    }
+                    pc += 1;
+                }
+                Operation::FloatBinary(_, FloatBinaryOp::SignInject, _) => {
+                    let v = read_float(&floats, inst.left);
+                    floats.insert(key(inst.destination), v);
+                    pc += 1;
+                }
+                Operation::FloatMove(op) => {
+                    match op {
+                        FloatMoveOp::SingleFromInt => {
+                            let bits = (read_int(&ints, inst.left) as u32) as u64;
+                            floats.insert(key(inst.destination), bits | 0xffff_ffff_0000_0000);
+                        }
+                        FloatMoveOp::DoubleFromInt => {
+                            let bits = read_int(&ints, inst.left);
+                            floats.insert(key(inst.destination), bits);
+                        }
+                        FloatMoveOp::IntFromSingle => {
+                            let bits = read_float(&floats, inst.left) as u32 as i32 as i64 as u64;
+                            ints.insert(key(inst.destination), bits);
+                        }
+                        FloatMoveOp::IntFromDouble => {
+                            let bits = read_float(&floats, inst.left);
+                            ints.insert(key(inst.destination), bits);
+                        }
+                    }
+                    pc += 1;
+                }
+                Operation::FloatClassify(prec) => {
+                    let bits = read_float(&floats, inst.left);
+                    let mask = match prec {
+                        FloatPrecision::Single => fclass_f32(f32::from_bits(bits as u32)),
+                        FloatPrecision::Double => fclass_f64(f64::from_bits(bits)),
+                    };
+                    ints.insert(key(inst.destination), mask);
+                    pc += 1;
+                }
+                Operation::FloatCompare(prec, cmp) => {
+                    let lb = read_float(&floats, inst.left);
+                    let rb = read_float(&floats, inst.right);
+                    let res = match prec {
+                        FloatPrecision::Single => {
+                            let l = f32::from_bits(lb as u32);
+                            let r = f32::from_bits(rb as u32);
+                            match cmp {
+                                FloatCompareOp::Equal => l == r,
+                                FloatCompareOp::Less => l < r,
+                                FloatCompareOp::LessOrEqual => l <= r,
+                            }
+                        }
+                        FloatPrecision::Double => {
+                            let l = f64::from_bits(lb);
+                            let r = f64::from_bits(rb);
+                            match cmp {
+                                FloatCompareOp::Equal => l == r,
+                                FloatCompareOp::Less => l < r,
+                                FloatCompareOp::LessOrEqual => l <= r,
+                            }
+                        }
+                    };
+                    ints.insert(key(inst.destination), u64::from(res));
+                    pc += 1;
+                }
+                Operation::FloatConvert(op, RoundingMode::TowardZero) => {
+                    let bits = read_float(&floats, inst.left);
+                    // Hardware RV64FD saturates NaN to +MAX, +/-Inf to +/-MAX (or 0 for unsigned -Inf).
+                    let out = match op {
+                        FloatConvertOp::LongFromSingle => {
+                            let f = f32::from_bits(bits as u32);
+                            if f.is_nan() {
+                                i64::MAX as u64
+                            } else {
+                                (f as i64) as u64
+                            }
+                        }
+                        FloatConvertOp::UnsignedLongFromSingle => {
+                            let f = f32::from_bits(bits as u32);
+                            if f.is_nan() { u64::MAX } else { f as u64 }
+                        }
+                        FloatConvertOp::LongFromDouble => {
+                            let f = f64::from_bits(bits);
+                            if f.is_nan() {
+                                i64::MAX as u64
+                            } else {
+                                (f as i64) as u64
+                            }
+                        }
+                        FloatConvertOp::UnsignedLongFromDouble => {
+                            let f = f64::from_bits(bits);
+                            if f.is_nan() { u64::MAX } else { f as u64 }
+                        }
+                        _ => panic!("unhandled convert {op:?}"),
+                    };
+                    ints.insert(key(inst.destination), out);
+                    pc += 1;
+                }
+                other => panic!("unhandled op {other:?}"),
+            }
+        }
+        Ok(match out_reg {
+            Register::FixedFloat(_) => read_float(&floats, out_reg),
+            _ => {
+                if floats.contains_key(&key(out_reg)) && !ints.contains_key(&key(out_reg)) {
+                    read_float(&floats, out_reg)
+                } else {
+                    read_int(&ints, out_reg)
+                }
+            }
+        })
+    }
+
+    #[test]
+    fn branchless_classify_word_and_predicates_match_ieee754() {
+        let v1 = ValueId::new(1).unwrap();
+        let v2 = ValueId::new(2).unwrap();
+        let src = Value(v1);
+        let dst = Value(v2);
+        let mut data = Vec::new();
+        let mut sel = make_selector(&mut data);
+        sel.emit_float_classify_word(IeeeFloatFormat::Binary64, src, TEMP);
+        assert!(
+            sel.code.iter().all(|inst| !matches!(
+                inst.operation,
+                Operation::Branch(..) | Operation::Jump(_) | Operation::Label(_)
+            )),
+            "emit_float_classify_word must be branchless"
+        );
+        assert_eq!(sel.code.len(), 19);
+
+        let f64_cases: &[(f64, u64)] = &[
+            (f64::NEG_INFINITY, (1u64 << 32) | 1),
+            (-1.5, (1u64 << 32) | 2),
+            (-f64::from_bits(1), (1u64 << 32) | 3),
+            (-0.0, (1u64 << 32) | 4),
+            (0.0, 4),
+            (f64::from_bits(1), 3),
+            (42.0, 2),
+            (f64::INFINITY, 1),
+            (f64::from_bits(0x7ff0_0000_0000_0001), 0), // sNaN
+            (f64::NAN, 0),                              // qNaN
+            (f64::from_bits(0xfff8_0000_0000_0001), 0), // negative qNaN
+        ];
+        for &(val, expected) in f64_cases {
+            let actual = sim_selected_float(&sel.code, &[], &[(src, val.to_bits())], TEMP).unwrap();
+            assert_eq!(actual, expected, "classify word mismatch for {val:?}");
+        }
+
+        let preds: [(IeeeFloatArithmeticOperation, fn(f64) -> bool); 5] = [
+            (IeeeFloatArithmeticOperation::IsNan, f64::is_nan),
+            (IeeeFloatArithmeticOperation::IsInfinite, f64::is_infinite),
+            (IeeeFloatArithmeticOperation::IsFinite, f64::is_finite),
+            (IeeeFloatArithmeticOperation::IsNormal, f64::is_normal),
+            (IeeeFloatArithmeticOperation::IsSubnormal, f64::is_subnormal),
+        ];
+        for (op, expected_fn) in preds {
+            let mut data = Vec::new();
+            let mut sel = make_selector(&mut data);
+            let realization = NearestIeeeFloatArithmeticRealization {
+                format: IeeeFloatFormat::Binary64,
+                operation: op,
+                x86_scalar_fma: None,
+            };
+            sel.nearest_float_arithmetic_to(realization, &[v1], dst)
+                .unwrap();
+            assert_eq!(
+                sel.code.len(),
+                4,
+                "predicate {op:?} must be 4 branchless ops"
+            );
+            for &(val, _) in f64_cases {
+                let actual =
+                    sim_selected_float(&sel.code, &[], &[(src, val.to_bits())], dst).unwrap();
+                assert_eq!(
+                    actual,
+                    u64::from(expected_fn(val)),
+                    "predicate {op:?} mismatch for {val:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn optimized_minmax_and_saturating_trapping_truncates_match_semantics() {
+        let v1 = ValueId::new(1).unwrap();
+        let v2 = ValueId::new(2).unwrap();
+        let v3 = ValueId::new(3).unwrap();
+        let left = Value(v1);
+        let right = Value(v2);
+        let dst = Value(v3);
+
+        for (op, is_min) in [
+            (IeeeFloatArithmeticOperation::Minimum, true),
+            (IeeeFloatArithmeticOperation::Maximum, false),
+        ] {
+            let mut data = Vec::new();
+            let mut sel = make_selector(&mut data);
+            sel.nearest_float_arithmetic_to(
+                NearestIeeeFloatArithmeticRealization {
+                    format: IeeeFloatFormat::Binary64,
+                    operation: op,
+                    x86_scalar_fma: None,
+                },
+                &[v1, v2],
+                dst,
+            )
+            .unwrap();
+            assert!(
+                sel.code
+                    .iter()
+                    .all(|inst| !matches!(inst.operation, Operation::Jump(_))),
+                "min/max should not emit unconditional jumps"
+            );
+            for (a, b) in [
+                (1.5f64, 3.0),
+                (3.0, 1.5),
+                (-2.0, -2.0),
+                (f64::NAN, 5.0),
+                (5.0, f64::NAN),
+            ] {
+                let pick_left = if is_min { a < b } else { b < a };
+                let expected = if pick_left { a } else { b }.to_bits();
+                let actual = sim_selected_float(
+                    &sel.code,
+                    &[],
+                    &[(left, a.to_bits()), (right, b.to_bits())],
+                    dst,
+                )
+                .unwrap();
+                assert_eq!(actual, expected, "{op:?}({a}, {b})");
+            }
+        }
+
+        // Trapping float-to-int must emit a single Trap and no FloatClassify.
+        let mut data = Vec::new();
+        let mut sel = make_selector(&mut data);
+        sel.truncate_float_to_integer(
+            dst,
+            IeeeFloatFormat::Binary64,
+            IeeeFloatIntegerCarrier::I8,
+            IeeeFloatToIntegerDomain::Trapping,
+            left,
+        );
+        assert_eq!(
+            sel.code
+                .iter()
+                .filter(|inst| matches!(inst.operation, Operation::Trap))
+                .count(),
+            1
+        );
+        assert!(
+            sel.code
+                .iter()
+                .all(|inst| !matches!(inst.operation, Operation::FloatClassify(_)))
+        );
+        for (input, expected) in [
+            (-128.999f64, Ok((-128i64) as u64)),
+            (127.999, Ok(127u64)),
+            (-0.0, Ok(0u64)),
+            (-129.0, Err(())),
+            (128.0, Err(())),
+            (f64::NAN, Err(())),
+            (f64::NEG_INFINITY, Err(())),
+            (f64::INFINITY, Err(())),
+        ] {
+            let actual = sim_selected_float(&sel.code, &[], &[(left, input.to_bits())], dst);
+            assert_eq!(actual, expected, "trapping f64->i8({input})");
+        }
+
+        // Saturating f64 -> u64 / i8: NaN saturates to 0, out-of-range clamps cleanly.
+        let mut data = Vec::new();
+        let mut sel = make_selector(&mut data);
+        sel.truncate_float_to_integer(
+            dst,
+            IeeeFloatFormat::Binary64,
+            IeeeFloatIntegerCarrier::U64,
+            IeeeFloatToIntegerDomain::Saturating,
+            left,
+        );
+        assert!(
+            sel.code
+                .iter()
+                .all(|inst| !matches!(inst.operation, Operation::Jump(_))),
+            "64-bit saturating truncate should be jump-free"
+        );
+        for (input, expected) in [
+            (f64::NAN, 0u64),
+            (f64::NEG_INFINITY, 0u64),
+            (-5.0, 0u64),
+            (42.9, 42u64),
+            (f64::INFINITY, u64::MAX),
+        ] {
+            let actual =
+                sim_selected_float(&sel.code, &[], &[(left, input.to_bits())], dst).unwrap();
+            assert_eq!(actual, expected, "saturating f64->u64({input})");
+        }
+
+        let mut data = Vec::new();
+        let mut sel = make_selector(&mut data);
+        sel.truncate_float_to_integer(
+            dst,
+            IeeeFloatFormat::Binary64,
+            IeeeFloatIntegerCarrier::I8,
+            IeeeFloatToIntegerDomain::Saturating,
+            left,
+        );
+        for (input, expected) in [
+            (f64::NAN, 0u64),
+            (-999.0, (-128i64) as u64),
+            (999.0, 127u64),
+            (-42.7, (-42i64) as u64),
+        ] {
+            let actual =
+                sim_selected_float(&sel.code, &[], &[(left, input.to_bits())], dst).unwrap();
+            assert_eq!(actual, expected, "saturating f64->i8({input})");
+        }
     }
 }
