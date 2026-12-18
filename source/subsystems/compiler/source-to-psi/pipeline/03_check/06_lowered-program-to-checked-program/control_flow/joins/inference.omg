@@ -574,27 +574,35 @@ machine copy_entry_rows_step(
 
 machine partition_op_rows_step(
     low_index: u64,
-    high_index: u64,
+    remaining_span: u64,
     op_rows: @[BlockOpRow],
-    used_position: u64,
-    steps_remaining: u64
+    used_position: u64
 ) -> u64
-    requires low_index <= high_index
-    requires high_index <= op_rows.length
+    requires low_index <= op_rows.length
+    requires remaining_span <= op_rows.length - low_index
     ensures result <= op_rows.length
-    terminates by steps_remaining
+    terminates by remaining_span
 {
-    transition low_index == high_index || steps_remaining == 0u64 {
+    transition remaining_span == 0u64 {
         true -> low_index,
         false -> {
-            let mid_index: u64 = low_index + (high_index - low_index) / 2u64;
-            match low_index <= mid_index && mid_index < high_index {
+            let half_span: u64 = remaining_span / 2u64;
+            match half_span < remaining_span && half_span <= op_rows.length - low_index {
                 false -> low_index,
-                true ->
+                true -> {
+                    let mid_index: u64 = low_index + half_span;
                     match op_rows[mid_index].op_position <= used_position {
-                        true -> partition_op_rows_step(mid_index + 1u64, high_index, op_rows, used_position, steps_remaining - 1u64),
-                        false -> partition_op_rows_step(low_index, mid_index, op_rows, used_position, steps_remaining - 1u64)
+                        true -> {
+                            let next_low: u64 = mid_index + 1u64;
+                            let next_span: u64 = (remaining_span - half_span) - 1u64;
+                            match next_low <= op_rows.length && next_span <= op_rows.length - next_low && next_span < remaining_span {
+                                true -> partition_op_rows_step(next_low, next_span, op_rows, used_position),
+                                false -> next_low
+                            }
+                        },
+                        false -> partition_op_rows_step(low_index, half_span, op_rows, used_position)
                     }
+                }
             }
         }
     }
@@ -648,7 +656,7 @@ public machine collect_block_dominating_rows(
         false -> op_rows.length
     };
     let op_limit: u64 = match is_used_block {
-        true -> partition_op_rows_step(0u64, op_total, op_rows, used_position, op_total),
+        true -> partition_op_rows_step(0u64, op_total, op_rows, used_position),
         false -> op_total
     };
     copy_op_rows_step(0u64, op_limit, op_rows, out_rows, after_entries)
@@ -797,28 +805,38 @@ machine collect_intrusive_entry_list_step(
 
 machine partition_op_rows_u32_step(
     low_index: u64,
-    high_index: u64,
+    upper_bound: u64,
+    remaining_span: u64,
     op_rows: @[BlockOpRowU32],
-    used_position: u32,
-    steps_remaining: u64
+    used_position: u32
 ) -> u64
-    requires low_index <= high_index
-    requires high_index <= op_rows.length
-    ensures low_index <= result && result <= high_index
+    requires upper_bound <= op_rows.length
+    requires low_index <= upper_bound
+    requires remaining_span <= upper_bound - low_index
+    ensures low_index <= result && result <= upper_bound
     ensures result <= op_rows.length
-    terminates by steps_remaining
+    terminates by remaining_span
 {
-    transition low_index == high_index || steps_remaining == 0u64 {
+    transition remaining_span == 0u64 {
         true -> low_index,
         false -> {
-            let mid_index: u64 = low_index + (high_index - low_index) / 2u64;
-            match low_index <= mid_index && mid_index < high_index {
+            let half_span: u64 = remaining_span / 2u64;
+            match half_span < remaining_span && half_span <= upper_bound - low_index {
                 false -> low_index,
-                true ->
+                true -> {
+                    let mid_index: u64 = low_index + half_span;
                     match op_rows[mid_index].op_position <= used_position {
-                        true -> partition_op_rows_u32_step(mid_index + 1u64, high_index, op_rows, used_position, steps_remaining - 1u64),
-                        false -> partition_op_rows_u32_step(low_index, mid_index, op_rows, used_position, steps_remaining - 1u64)
+                        true -> {
+                            let next_low: u64 = mid_index + 1u64;
+                            let next_span: u64 = (remaining_span - half_span) - 1u64;
+                            match next_low <= upper_bound && next_span <= upper_bound - next_low && next_span < remaining_span {
+                                true -> partition_op_rows_u32_step(next_low, upper_bound, next_span, op_rows, used_position),
+                                false -> next_low
+                            }
+                        },
+                        false -> partition_op_rows_u32_step(low_index, upper_bound, half_span, op_rows, used_position)
                     }
+                }
             }
         }
     }
@@ -926,7 +944,7 @@ machine collect_dominating_chain_step(
                                         false -> DominanceCollectResult { ok: false, count: after_entry.count },
                                         true -> {
                                             let op_limit: u64 = match cur_block == used_block {
-                                                true -> partition_op_rows_u32_step(row_start, row_end, block_row_entries, used_position, row_end - row_start),
+                                                true -> partition_op_rows_u32_step(row_start, row_end, row_end - row_start, block_row_entries, used_position),
                                                 false -> row_end
                                             };
                                             let after_ops: DominanceCollectResult = copy_op_rows_u32_range_step(

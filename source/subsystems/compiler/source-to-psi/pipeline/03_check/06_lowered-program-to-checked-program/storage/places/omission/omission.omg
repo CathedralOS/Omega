@@ -638,36 +638,36 @@ machine transfers_is_sorted_loop(
 machine transfers_sift_down(
     transfers: @mutable [TransferRow],
     root: u64,
-    heap_len: u64,
-    steps_remaining: u64
+    heap_len: u64
 )
     requires heap_len <= transfers.length && root < heap_len
-    terminates by steps_remaining
+    terminates by heap_len - root
 {
-    transition steps_remaining > 0u64 && root < 4611686018427387903u64 {
+    let remaining_after_root: u64 = (heap_len - root) - 1u64;
+    transition root < remaining_after_root {
         true -> {
-            let left: u64 = root * 2u64 + 1u64;
-            let right: u64 = left + 1u64;
-            let best_left: u64 = match left < heap_len {
-                true -> match transfers[root].operand < transfers[left].operand {
-                    true -> left,
-                    false -> root
-                },
+            let tail_count: u64 = remaining_after_root - root;
+            let left: u64 = heap_len - tail_count;
+            let best_left: u64 = match transfers[root].operand < transfers[left].operand {
+                true -> left,
                 false -> root
             };
-            let best: u64 = match right < heap_len {
-                true -> match transfers[best_left].operand < transfers[right].operand {
-                    true -> right,
-                    false -> best_left
+            let best: u64 = match tail_count > 1u64 {
+                true -> {
+                    let right: u64 = heap_len - (tail_count - 1u64);
+                    match transfers[best_left].operand < transfers[right].operand {
+                        true -> right,
+                        false -> best_left
+                    }
                 },
                 false -> best_left
             };
-            match best != root {
+            match best != root && best < heap_len && heap_len - best < heap_len - root {
                 true -> {
                     let tmp: TransferRow = transfers[root];
                     transfers[root] = transfers[best];
                     transfers[best] = tmp;
-                    transfers_sift_down(transfers, best, heap_len, steps_remaining - 1u64)
+                    transfers_sift_down(transfers, best, heap_len)
                 },
                 false -> {}
             }
@@ -687,7 +687,7 @@ machine transfers_heapify_loop(
     transition idx > 0u64 {
         true -> {
             let parent: u64 = idx - 1u64;
-            transfers_sift_down(transfers, parent, count, 64u64);
+            transfers_sift_down(transfers, parent, count);
             transfers_heapify_loop(transfers, parent, count)
         },
         false -> {}
@@ -707,7 +707,7 @@ machine transfers_extract_loop(
             let tmp: TransferRow = transfers[0u64];
             transfers[0u64] = transfers[last];
             transfers[last] = tmp;
-            transfers_sift_down(transfers, 0u64, last, 64u64);
+            transfers_sift_down(transfers, 0u64, last);
             transfers_extract_loop(transfers, last)
         },
         false -> {}
