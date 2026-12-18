@@ -20,7 +20,7 @@ use {backend_target_lowering}/target_lowering.omg as stage01_tl;
 use {backend_instruction_selection}/instruction_selection.omg as stage01_is;
 use {selected_slp_vectorize}/slp_vectorize.omg as stage01_slp;
 use {admitted_native_inputs_to_abstract_operations}/admit_entrypoints.omg as stage00_admit;
-use {backend_image_emission}/final_image_validation.omg as final_img;
+use {backend_image_emission}/validation/final_image_validation.omg as final_img;
 use {backend_native_artifact}/native_artifact.omg as nat_art;
 use {backend_target_abi_driver}/target_abi_driver.omg as target_abi;
 use {backend_target_abi_driver}/target_abi_driver_entrypoints.omg as target_abi_ep;

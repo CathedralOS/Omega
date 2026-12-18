@@ -1,12 +1,11 @@
 use callback_stack.omg as cs;
-use attribution_and_receipts.omg as ar;
-use final_image_validation.omg as fiv;
-use final_image_targets.omg as fit;
-use terminal_image_validation.omg as tiv;
-use unwind_check.omg as uw;
+use validation/attribution_and_receipts.omg as ar;
+use validation/final_image_validation.omg as fiv;
+use validation/final_image_targets.omg as fit;
+use validation/terminal_image_validation.omg as tiv;
+use validation/unwind_check.omg as uw;
 use image_emission.omg as ie;
 use {backend_target}/target_profile.omg;
-use image_emission_entrypoints.omg as ieep;
 use {image_emission_body_footprint}/body_footprint.omg as ie_bf;
 use {image_emission_completion_receipts}/completion_receipts.omg as ie_cr;
 use {image_emission_hosted_boundary_settlements}/hosted_boundary_settlements.omg as ie_hbs;
@@ -2057,98 +2056,21 @@ public machine test_wired_all_image_emission_direct_modules(
     );
     require_ok(tiv_res.status == |tiv|::TIV_ERR_NOT_ORDINARY_ROOT);
 
-    // 6. unwind_check
+    // 6. unwind_check + Mach-O target/validation wrappers
+    let macho_ok: |fit|::MachoImportPaddedResult = |ie|::ie_macho_referenced_import_data_len(0u8, 16u64, @empty_bytes[..], @empty_relocs[..], @mutable seen[..]);
+    require_ok(macho_ok.status == |fit|::FIT_OK && macho_ok.referenced_imports == 0u64);
+    let pad_ok: |fiv|::TargetAddrResult = |ie|::ie_macho_import_padded_data_len(16u64, 2u64);
+    require_ok(pad_ok.status == |fiv|::FIV_OK && pad_ok.address >= 16u64);
     let rva_ok: |uw|::PeTextRvaResult = |ie|::ie_compute_pe_text_rva(0x140001000u64, 0x140000000u64);
     require_ok(rva_ok.status == |uw|::UW_OK && rva_ok.text_rva == 0x1000u32);
     let rva_bad: |uw|::PeTextRvaResult = |ie|::ie_compute_pe_text_rva(0x1000u64, 0x140000000u64);
     require_ok(rva_bad.status != |uw|::UW_OK);
+    let reg_ok: |uw|::UnwindRegResult = |ie|::ie_parse_unwind_register("rbx");
+    require_ok(reg_ok.status == |uw|::UW_OK);
+    let reg_bad: |uw|::UnwindRegResult = |ie|::ie_parse_unwind_register("not_a_reg");
+    require_ok(reg_bad.status != |uw|::UW_OK);
     let _touch_bufs: u64 = bufs.dedup_out.length;
     require_ok(_touch_bufs > 0u64);
-}
-
-public machine test_image_emission_entrypoints_facade(
-    bufs: @mutable IeTestBufs
-)
-    satisfies ImageEmissionTests::run
-    crashes? Trap
-{
-    // attribution_and_receipts
-    let empty_attr: [|ar|::SemanticAttributionRow; 0] = [];
-    require_ok(|ieep|::validate_attributions_canonical(@empty_attr[..], 0u64));
-
-    // callback_stack
-    let cb_in: [u64; 3] = [4u64, 4u64, 9u64];
-    let cb_n: u64 = |ieep|::dedup_callbacks(@cb_in[..], @mutable bufs.dedup_out[..]);
-    require_ok(cb_n == 2u64 && bufs.dedup_out[0u64] == 4u64 && bufs.dedup_out[1u64] == 9u64);
-
-    // final_image_targets
-    let empty_bytes: [u8; 0] = [];
-    let empty_relocs: [|fit|::ObjectRelocationRow; 0] = [];
-    mutable seen: [u8; 1] = [0u8];
-    let macho_ok: |fit|::MachoImportPaddedResult = |ieep|::macho_referenced_import_data_len(0u8, 16u64, @empty_bytes[..], @empty_relocs[..], @mutable seen[..]);
-    require_ok(macho_ok.status == |fit|::FIT_OK && macho_ok.referenced_imports == 0u64);
-
-    // final_image_validation
-    let x86_rel: [u8; 4] = [4u8, 0u8, 0u8, 0u8];
-    let tgt_ok: |fiv|::TargetAddrResult = |ieep|::decode_x86_relative_target(0x1000u64, @x86_rel[..], 0u64);
-    require_ok(tgt_ok.status == |fiv|::FIV_OK && tgt_ok.address == 0x1008u64);
-    require_ok(|ieep|::decode_x86_relative_target(0x1000u64, @x86_rel[..], 2u64).status != |fiv|::FIV_OK);
-    let pad_ok: |fiv|::TargetAddrResult = |ieep|::macho_import_padded_data_len(16u64, 2u64);
-    require_ok(pad_ok.status == |fiv|::FIV_OK && pad_ok.address >= 16u64);
-
-    // image_emission + unwind_check
-    let ie_rva: |uw|::PeTextRvaResult = |ieep|::ie_compute_pe_text_rva(0x140001000u64, 0x140000000u64);
-    require_ok(ie_rva.status == |uw|::UW_OK && ie_rva.text_rva == 0x1000u32);
-    let direct_rva_bad: |uw|::PeTextRvaResult = |ieep|::compute_pe_text_rva(0x1000u64, 0x140000000u64);
-    require_ok(direct_rva_bad.status != |uw|::UW_OK);
-    let reg_ok: |uw|::UnwindRegResult = |ieep|::parse_unwind_register("rbx");
-    require_ok(reg_ok.status == |uw|::UW_OK);
-    let reg_bad: |uw|::UnwindRegResult = |ieep|::parse_unwind_register("not_a_reg");
-    require_ok(reg_bad.status != |uw|::UW_OK);
-
-    // terminal_image_validation (fail-closed on non-ordinary root)
-    mutable inp: |tiv|::TerminalImageValidationInput;
-    inp.is_ordinary_image_root = false;
-    let empty_placed: [|tiv|::PlacedExecutableRegionRow; 0] = [];
-    let empty_fns: [|fit|::ObjectFunctionRow; 0] = [];
-    let empty_priv_fns: [|tiv|::PrivateFunctionValidationRow; 0] = [];
-    let empty_priv_helpers: [|tiv|::PrivateHelperRow; 0] = [];
-    let empty_ns: [|tiv|::NamespaceTargetsSlice; 0] = [];
-    let empty_cd_addrs: [|fit|::CodeDescriptorAddressRow; 0] = [];
-    let empty_cd_descs: [|fit|::CodeDescriptorRow; 0] = [];
-    let empty_cd_cells: [|fit|::CodeDescriptorCellRow; 0] = [];
-    let empty_nl_layouts: [|fit|::NativeCodeLayoutRow; 0] = [];
-    let empty_u64: [u64; 0] = [];
-    let empty_nl_addrs: [|fit|::NativeCodeLayoutAddressRow; 0] = [];
-    let empty_bl_addrs: [|fit|::ByteLiteralAddressRow; 0] = [];
-    let empty_cb_calls: [|fit|::CallbackForeignCallRow; 0] = [];
-    let empty_cb_addrs: [|fit|::CallbackAddressRow; 0] = [];
-    let tiv_res: |tiv|::TerminalImageValidationResult = |ieep|::validate_terminal_image(
-        @inp,
-        @empty_bytes[..],
-        @empty_relocs[..],
-        @empty_placed[..],
-        @empty_fns[..],
-        @empty_priv_fns[..],
-        @empty_priv_helpers[..],
-        @empty_ns[..],
-        @empty_cd_addrs[..],
-        @empty_cd_descs[..],
-        @empty_cd_cells[..],
-        @empty_nl_layouts[..],
-        @empty_u64[..],
-        @empty_u64[..],
-        @empty_nl_addrs[..],
-        @empty_bl_addrs[..],
-        @empty_cb_calls[..],
-        @empty_cb_addrs[..],
-        @empty_fns[..],
-        @empty_bytes[..],
-        @empty_bytes[..],
-        @empty_bytes[..],
-        @mutable seen[..]
-    );
-    require_ok(tiv_res.status == |tiv|::TIV_ERR_NOT_ORDINARY_ROOT);
 }
 
 public machine test_direct_call_relocation(
@@ -2289,7 +2211,7 @@ public machine test_callback_stack_unbounded_96_nodes_hash_dedup_and_fail_closed
     mutable dedup_out: [u64; 40];
     mutable buckets: [u64; 128];
     fill_dedup_inputs(@mutable raw_ids[..], 0u64);
-    let unique_count: u64 = |ieep|::dedup_callbacks_unbounded(@raw_ids[..], @mutable dedup_out[..], @mutable buckets[..]);
+    let unique_count: u64 = |ie|::ie_dedup_callbacks_unbounded(@raw_ids[..], @mutable dedup_out[..], @mutable buckets[..]);
     require_ok(unique_count == 24u64);
     verify_dedup_order(@dedup_out[..], 0u64);
 
@@ -2314,7 +2236,7 @@ public machine test_callback_stack_unbounded_96_nodes_hash_dedup_and_fail_closed
     mutable node_bytes: [u64; 96];
     mutable node_align: [u64; 96];
     mutable sorted_index: [u64; 96];
-    let sorted_res: |cs|::CallbackStackUnboundedResult = |ieep|::derive_callback_stack_demand_unbounded(
+    let sorted_res: |cs|::CallbackStackUnboundedResult = |ie|::ie_derive_callback_stack_demand_unbounded(
         @roster[..],
         @edges[..],
         0u64,
@@ -2330,7 +2252,7 @@ public machine test_callback_stack_unbounded_96_nodes_hash_dedup_and_fail_closed
     require_ok(sorted_res.status == |cs|::STATUS_OK && sorted_res.total_bytes == 3024u64 && sorted_res.stack_alignment == 16u64);
 
     // 3. Fail-closed: undersized states slice returns STATUS_CAPACITY.
-    let small_states: |cs|::CallbackStackUnboundedResult = |ieep|::derive_callback_stack_demand_unbounded(
+    let small_states: |cs|::CallbackStackUnboundedResult = |ie|::ie_derive_callback_stack_demand_unbounded(
         @roster[..],
         @edges[..],
         0u64,
@@ -2357,7 +2279,7 @@ public machine test_callback_stack_unbounded_96_nodes_hash_dedup_and_fail_closed
         callback_count: 0u64
     };
     // Fail-closed when sorted_index is omitted on an unsorted >8 roster.
-    let no_idx_unsorted: |cs|::CallbackStackUnboundedResult = |ieep|::derive_callback_stack_demand_unbounded(
+    let no_idx_unsorted: |cs|::CallbackStackUnboundedResult = |ie|::ie_derive_callback_stack_demand_unbounded(
         @roster[..],
         @edges[..],
         94u64,
@@ -2371,7 +2293,7 @@ public machine test_callback_stack_unbounded_96_nodes_hash_dedup_and_fail_closed
     );
     require_ok(no_idx_unsorted.status == |cs|::STATUS_CAPACITY);
 
-    let unsorted_res: |cs|::CallbackStackUnboundedResult = |ieep|::derive_callback_stack_demand_unbounded(
+    let unsorted_res: |cs|::CallbackStackUnboundedResult = |ie|::ie_derive_callback_stack_demand_unbounded(
         @roster[..],
         @edges[..],
         94u64,
@@ -2389,7 +2311,7 @@ public machine test_callback_stack_unbounded_96_nodes_hash_dedup_and_fail_closed
     edges[94u64] = 1000u64;
     roster[0u64].callback_start = 94u64;
     roster[0u64].callback_count = 1u64;
-    let cyc_res: |cs|::CallbackStackUnboundedResult = |ieep|::derive_callback_stack_demand_unbounded(
+    let cyc_res: |cs|::CallbackStackUnboundedResult = |ie|::ie_derive_callback_stack_demand_unbounded(
         @roster[..],
         @edges[..],
         94u64,
@@ -2405,7 +2327,7 @@ public machine test_callback_stack_unbounded_96_nodes_hash_dedup_and_fail_closed
 
     // 6. Fail-closed: missing target identity reports STATUS_MISSING_BODY.
     edges[94u64] = 999999u64;
-    let miss_res: |cs|::CallbackStackUnboundedResult = |ieep|::derive_callback_stack_demand_unbounded(
+    let miss_res: |cs|::CallbackStackUnboundedResult = |ie|::ie_derive_callback_stack_demand_unbounded(
         @roster[..],
         @edges[..],
         94u64,
@@ -2422,7 +2344,7 @@ public machine test_callback_stack_unbounded_96_nodes_hash_dedup_and_fail_closed
     // 7. Fail-closed: invalid non-power-of-two alignment reports STATUS_INVALID_ALIGNMENT.
     roster[0u64].callback_count = 0u64;
     roster[0u64].stack_alignment = 12u64;
-    let bad_align: |cs|::CallbackStackUnboundedResult = |ieep|::derive_callback_stack_demand_unbounded(
+    let bad_align: |cs|::CallbackStackUnboundedResult = |ie|::ie_derive_callback_stack_demand_unbounded(
         @roster[..],
         @edges[..],
         94u64,
