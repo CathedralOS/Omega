@@ -99,7 +99,7 @@ public machine scan_straight_line_deferred_local(
     walk_stamp: u32
 ) -> DeferredLocalWalkResult
     requires
-    blocks.length <= 256u64
+    blocks.length <= 4294967295u64
     requires visited_stamp.length ==
     blocks.length
 {
