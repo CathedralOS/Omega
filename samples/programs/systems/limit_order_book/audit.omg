@@ -1,0 +1,138 @@
+use book.omg;
+
+// A read-only level query sums all orders, including partially filled ones.
+public machine depth(
+    ledger: @|book|::Book,
+    buy: bool,
+    price: u64
+) -> u64
+    terminates?
+    crashes? Trap
+{
+    transition {
+        _ -> scan(ledger, buy, price, 0, 0)
+    }
+    machine scan(
+        ledger: @|book|::Book,
+        buy: bool,
+        price: u64,
+        slot: u64,
+        total: u64
+    ) -> u64
+        terminates?
+        crashes? Trap
+    {
+        transition slot < 12 {
+            true -> level(ledger, buy, price, slot, total),
+            _ -> total
+        }
+    }
+    machine level(
+        ledger: @|book|::Book,
+        buy: bool,
+        price: u64,
+        slot: u64,
+        total: u64
+    ) -> u64
+        requires slot < 12
+        terminates?
+        crashes? Trap
+    {
+        let order: |book|::Order = ledger.orders[slot];
+        let units: u64 = match order.buy == buy && order.price == price {
+            true -> order.open_units,
+            _ -> 0
+        };
+        transition {
+            _ -> scan(ledger, buy, price, slot + 1, |book|::add(total, units))
+        }
+    }
+}
+
+data Totals [copy] {
+    bought: u64;
+    sold: u64;
+    paid: u64;
+    received: u64;
+    resting: u64;
+}
+
+// Reconstruct both sides independently from the order histories.
+public machine balanced(
+    ledger: @|book|::Book,
+    volume: u64,
+    cents: u64,
+    outstanding: u64
+) -> bool
+    terminates?
+    crashes? Trap
+{
+    let expected: Totals = Totals {
+        bought: volume,
+        sold: volume,
+        paid: cents,
+        received: cents,
+        resting: outstanding
+    };
+    let initial: Totals = Totals { bought: 0, sold: 0, paid: 0, received: 0, resting: 0 };
+    transition {
+        _ -> scan(ledger, expected, 0, initial)
+    }
+    machine scan(
+        ledger: @|book|::Book,
+        expected: Totals,
+        slot: u64,
+        sums: Totals
+    ) -> bool
+        terminates?
+        crashes? Trap
+    {
+        transition slot < 12 {
+            true -> check(ledger, expected, slot, sums),
+            _ -> finish(expected, sums)
+        }
+    }
+    machine check(
+        ledger: @|book|::Book,
+        expected: Totals,
+        slot: u64,
+        sums: Totals
+    ) -> bool
+        requires slot < 12
+        terminates?
+        crashes? Trap
+    {
+        let order: |book|::Order = ledger.orders[slot];
+        let closed: u64 = |book|::add(order.filled, order.removed);
+        let accounted: u64 = |book|::add(closed, order.open_units);
+        let resting: u64 = |book|::add(sums.resting, order.open_units);
+        let next: Totals = match order.buy {
+            true ->
+                Totals {
+                    bought: |book|::add(sums.bought, order.filled),
+                    sold: sums.sold,
+                    paid: |book|::add(sums.paid, order.cents),
+                    received: sums.received,
+                    resting: resting
+                },
+            _ ->
+                Totals {
+                    bought: sums.bought,
+                    sold: |book|::add(sums.sold, order.filled),
+                    paid: sums.paid,
+                    received: |book|::add(sums.received, order.cents),
+                    resting: resting
+                }
+        };
+        transition accounted == order.entered && (order.price > 0 || order.open_units == 0) {
+            true -> scan(ledger, expected, slot + 1, next),
+            _ -> false
+        }
+    }
+    machine finish(
+        expected: Totals,
+        sums: Totals
+    ) -> bool {
+        sums.bought == expected.bought && sums.sold == expected.sold && sums.paid == expected.paid && sums.received == expected.received && sums.resting == expected.resting
+    }
+}
