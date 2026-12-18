@@ -324,3 +324,219 @@ public machine test_availability_protocol()
     let lead_zero: |proto|::AvailabilityResult = |proto|::parse_availability_response(@oid, 40u64, true, @out, 49u64, 0u64);
     assert_true(lead_zero.err == |proto|::ERR_INVALID_AVAILABILITY);
 }
+
+machine write_repeated_slice_loop(
+    buf: @mutable [u8],
+    offset: u64,
+    byte: u8,
+    pos: u64,
+    count: u64
+)
+    requires pos <= count && offset <= buf.length && count <= buf.length - offset
+    terminates by count - pos
+{
+    transition (pos < count) {
+        true -> {
+            buf[offset + pos] = byte;
+            write_repeated_slice_loop(buf, offset, byte, pos + 1u64, count)
+        },
+        false -> {}
+    }
+}
+
+machine init_batch_12_loop(
+    entries: @mutable [|proto|::BatchEntry],
+    idx: u64
+)
+    requires entries.length >= 12u64 && idx <= 12u64
+    terminates by 12u64 - idx
+{
+    transition (idx < 12u64) {
+        true -> {
+            match idx == 0u64 || idx == 6u64 {
+                true -> {
+                    entries[idx] = |proto|::BatchEntry {
+                        kind: |proto|::KIND_TREE,
+                        oid: make_oid(97u8, 40u64),
+                        oid_len: 40u64,
+                        size: 999u64,
+                        payload_start: 0u64,
+                        payload_end: 0u64
+                    };
+                },
+                false -> {
+                    let b: u8 = 97u8 + ((idx % 6u64) as u8);
+                    entries[idx] = |proto|::BatchEntry {
+                        kind: |proto|::KIND_FILE,
+                        oid: make_oid(b, 40u64),
+                        oid_len: 40u64,
+                        size: 4u64,
+                        payload_start: 0u64,
+                        payload_end: 0u64
+                    };
+                }
+            };
+            init_batch_12_loop(entries, idx + 1u64)
+        },
+        false -> {}
+    }
+}
+
+// Each blob frame: <40*oid> + " blob 4\n" (8 bytes) + "wxyz\n" (5 bytes) = 53 bytes.
+machine build_batch_10_output_loop(
+    entries: @[|proto|::BatchEntry],
+    buf: @mutable [u8],
+    idx: u64,
+    pos: u64
+) -> u64
+    requires entries.length >= 12u64 && idx <= 12u64 && pos <= buf.length && buf.length >= 600u64
+    ensures result <= buf.length
+    terminates by 12u64 - idx
+{
+    transition (idx < 12u64) {
+        false -> pos,
+        true -> {
+            let e: |proto|::BatchEntry = entries[idx];
+            match |proto|::carries_blob(e.kind) {
+                false -> build_batch_10_output_loop(entries, buf, idx + 1u64, pos),
+                true -> {
+                    transition (pos <= buf.length - 53u64) {
+                        false -> pos,
+                        true -> {
+                            write_repeated_slice_loop(buf, pos, e.oid[0u64], 0u64, 40u64);
+                            buf[pos + 40u64] = 32u8;
+                            buf[pos + 41u64] = 98u8;
+                            buf[pos + 42u64] = 108u8;
+                            buf[pos + 43u64] = 111u8;
+                            buf[pos + 44u64] = 98u8;
+                            buf[pos + 45u64] = 32u8;
+                            buf[pos + 46u64] = 52u8;
+                            buf[pos + 47u64] = 10u8;
+                            buf[pos + 48u64] = 119u8;
+                            buf[pos + 49u64] = 120u8;
+                            buf[pos + 50u64] = 121u8;
+                            buf[pos + 51u64] = 122u8;
+                            buf[pos + 52u64] = 10u8;
+                            build_batch_10_output_loop(entries, buf, idx + 1u64, pos + 53u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine verify_batch_10_assigned_loop(
+    entries: @[|proto|::BatchEntry],
+    idx: u64,
+    blob_num: u64
+)
+    requires entries.length >= 12u64 && idx <= 12u64 && blob_num <= idx
+    terminates by 12u64 - idx
+    crashes? Trap
+{
+    transition (idx < 12u64) {
+        false -> {},
+        true -> {
+            let e: |proto|::BatchEntry = entries[idx];
+            match |proto|::carries_blob(e.kind) {
+                false -> verify_batch_10_assigned_loop(entries, idx + 1u64, blob_num),
+                true -> {
+                    let expected_start: u64 = (blob_num * 53u64) + 48u64;
+                    assert_true(e.payload_start == expected_start);
+                    assert_true(e.payload_end == expected_start + 4u64);
+                    verify_batch_10_assigned_loop(entries, idx + 1u64, blob_num + 1u64)
+                }
+            }
+        }
+    }
+}
+
+public machine test_unbounded_slice_batch_protocol_and_u64_max()
+    satisfies GitBatchProtocolTests::run
+    crashes? Trap
+{
+    // 12 entries (10 blobs + 2 trees) exceed legacy 4-entry and 128-byte caps.
+    mutable entries: [|proto|::BatchEntry; 12];
+    init_batch_12_loop(@mutable entries[..], 0u64);
+
+    // 10 blobs * 53 bytes = 530 bytes; payload = 40 bytes.
+    let lim: |proto|::BatchLimitResult = |proto|::git_batch_output_limit_in_slice(@entries[..], 12u64, 40u64);
+    assert_true(lim.err == |proto|::ERR_OK);
+    assert_true(lim.output_bytes == 530u64);
+
+    let lim_over: |proto|::BatchLimitResult = |proto|::git_batch_output_limit_in_slice(@entries[..], 12u64, 39u64);
+    assert_true(lim_over.err == |proto|::ERR_TOO_MANY_BYTES);
+
+    // Request bytes: 10 * 41 = 410 bytes (> 128 legacy cap).
+    mutable small_req: [u8; 200];
+    let cap_fail: |proto|::BatchRequestSliceResult = |proto|::git_batch_request_bytes_into(@entries[..], 12u64, @mutable small_req[..]);
+    assert_true(cap_fail.err == |proto|::ERR_OVERFLOW);
+    assert_true(cap_fail.exact_capacity == 410u64);
+
+    mutable req_buf: [u8; 512];
+    let req_ok: |proto|::BatchRequestSliceResult = |proto|::git_batch_request_bytes_into(@entries[..], 12u64, @mutable req_buf[..]);
+    assert_true(req_ok.err == |proto|::ERR_OK);
+    assert_true(req_ok.len == 410u64);
+    assert_true(req_ok.exact_capacity == 410u64);
+    assert_true(req_buf[0u64] == 98u8 && req_buf[40u64] == 10u8 && req_buf[409u64] == 10u8);
+
+    // Build 530-byte batch output (> 128 legacy cap) and assign all 10 blobs atomically.
+    mutable out_buf: [u8; 600];
+    let out_len: u64 = build_batch_10_output_loop(@entries[..], @mutable out_buf[..], 0u64, 0u64);
+    assert_true(out_len == 530u64);
+
+    let assign_ok: |proto|::BatchAssignResult = |proto|::assign_git_batch_output_in_slice(@mutable entries[..], 12u64, @out_buf[0u64..out_len]);
+    assert_true(assign_ok.err == |proto|::ERR_OK);
+    assert_true(assign_ok.blob_entries == 10u64);
+    verify_batch_10_assigned_loop(@entries[..], 0u64, 0u64);
+
+    // Corrupting the 10th blob header fails atomically without mutating entry 1.
+    entries[1u64].payload_start = 999u64;
+    out_buf[530u64 - 7u64] = 57u8;
+    let assign_bad: |proto|::BatchAssignResult = |proto|::assign_git_batch_output_in_slice(@mutable entries[..], 12u64, @out_buf[0u64..out_len]);
+    assert_true(assign_bad.err == |proto|::ERR_HEADER_MISMATCH);
+    assert_true(entries[1u64].payload_start == 999u64);
+
+    // 64-byte SHA-256 OID + full u64::MAX (18446744073709551615) in parse_availability_response_slice.
+    let oid64: [u8; 64] = make_oid(102u8, 64u64);
+    mutable avail: [u8; 160];
+    write_repeated_slice_loop(@mutable avail[..], 0u64, 102u8, 0u64, 64u64);
+    // " blob 18446744073709551615\n" (27 bytes -> total 91 bytes)
+    avail[64u64] = 32u8;
+    avail[65u64] = 98u8;
+    avail[66u64] = 108u8;
+    avail[67u64] = 111u8;
+    avail[68u64] = 98u8;
+    avail[69u64] = 32u8;
+    avail[70u64] = 49u8;
+    avail[71u64] = 56u8;
+    avail[72u64] = 52u8;
+    avail[73u64] = 52u8;
+    avail[74u64] = 54u8;
+    avail[75u64] = 55u8;
+    avail[76u64] = 52u8;
+    avail[77u64] = 52u8;
+    avail[78u64] = 48u8;
+    avail[79u64] = 55u8;
+    avail[80u64] = 51u8;
+    avail[81u64] = 55u8;
+    avail[82u64] = 48u8;
+    avail[83u64] = 57u8;
+    avail[84u64] = 53u8;
+    avail[85u64] = 53u8;
+    avail[86u64] = 49u8;
+    avail[87u64] = 54u8;
+    avail[88u64] = 49u8;
+    avail[89u64] = 53u8;
+    avail[90u64] = 10u8;
+    let max_ok: |proto|::AvailabilityResult = |proto|::parse_availability_response_slice(@oid64[..], true, @avail[0u64..91u64], 0u64);
+    assert_true(max_ok.err == |proto|::ERR_OK);
+    assert_true(max_ok.present && max_ok.kind == |proto|::OBJ_BLOB);
+    assert_true(max_ok.size == 18446744073709551615u64);
+
+    // u64::MAX + 1 (18446744073709551616) fails closed.
+    avail[89u64] = 54u8;
+    let max_over: |proto|::AvailabilityResult = |proto|::parse_availability_response_slice(@oid64[..], true, @avail[0u64..91u64], 0u64);
+    assert_true(max_over.err == |proto|::ERR_INVALID_AVAILABILITY);
+}
