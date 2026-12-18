@@ -1303,7 +1303,7 @@ data IndirectArgInfo [copy] {
     copy_stack_offset: u64;
 }
 
-data PlannedArgFragment [copy] {
+public data PlannedArgFragment [copy] {
     value_byte_offset: u64;
     byte_size: u64;
     has_reg: bool;
@@ -2232,7 +2232,7 @@ machine emit_planned_arg_fragments_loop(
     }
 }
 
-public machine emit_aggregate_argument(
+public machine emit_aggregate_argument_into(
     st: @mutable AggState,
     insts: @mutable [AggInst],
     regs: @mutable [AggRegRecord],
@@ -2243,7 +2243,8 @@ public machine emit_aggregate_argument(
     fragments: @[AggFragment],
     spec: AggregateArgSpec,
     locations: @[AggLocationSpec],
-    out_regs: @mutable [u64]
+    out_regs: @mutable [u64],
+    planned_scratch: @mutable [PlannedArgFragment]
 ) -> AggregateArgResult {
     match spec.empty_aggregate && spec.shape_matches_dest {
         true -> AggregateArgResult { ok: st.ok, reg_count: 0u64, error_code: st.error_code },
@@ -2388,13 +2389,11 @@ public machine emit_aggregate_argument(
                     let has_vec128: bool = can_mem_copy && st.caps.allow_vector128_copy && is_arch_x86_or_aarch64(st.caps.arch) && st.caps.has_packed_load_128
                         && st.caps.has_packed_store_128;
 
-                    mutable planned: [PlannedArgFragment; 64];
                     let planned_len: u64 = match !st.ok {
                         true -> 0u64,
                         false ->
                             match ind.is_indirect {
-                                true ->
-                                    push_stack_chunks(st, @mutable planned[..], 0u64, 0u64, 0u64, spec.shape_byte_size, has_copy_bytes, has_vec256, has_vec128),
+                                true -> push_stack_chunks(st, planned_scratch, 0u64, 0u64, 0u64, spec.shape_byte_size, has_copy_bytes, has_vec256, has_vec128),
                                 false ->
                                     plan_direct_arg_fragments_loop(
                                         st,
@@ -2408,7 +2407,7 @@ public machine emit_aggregate_argument(
                                         0u64,
                                         0u64,
                                         0u64,
-                                        @mutable planned[..],
+                                        planned_scratch,
                                         0u64
                                     )
                             }
@@ -2429,7 +2428,7 @@ public machine emit_aggregate_argument(
                         has_copy_bytes,
                         has_vec256,
                         has_vec128,
-                        @planned[..],
+                        @planned_scratch[..],
                         planned_len,
                         0u64,
                         out_regs,
@@ -2478,4 +2477,21 @@ public machine emit_aggregate_argument(
                 }
             }
     }
+}
+
+public machine emit_aggregate_argument(
+    st: @mutable AggState,
+    insts: @mutable [AggInst],
+    regs: @mutable [AggRegRecord],
+    mems: @mutable [AggMemAccess],
+    out_slots: @mutable [AggOutgoingSlot],
+    local_slots: @[AggLocalSlot],
+    pointers: @[AggPlacePointer],
+    fragments: @[AggFragment],
+    spec: AggregateArgSpec,
+    locations: @[AggLocationSpec],
+    out_regs: @mutable [u64]
+) -> AggregateArgResult {
+    mutable planned_scratch: [PlannedArgFragment; 64];
+    emit_aggregate_argument_into(st, insts, regs, mems, out_slots, local_slots, pointers, fragments, spec, locations, out_regs, @mutable planned_scratch[..])
 }

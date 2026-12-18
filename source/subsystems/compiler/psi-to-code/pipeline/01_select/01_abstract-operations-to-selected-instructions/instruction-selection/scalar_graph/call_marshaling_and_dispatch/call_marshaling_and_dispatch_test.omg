@@ -1816,3 +1816,109 @@ public machine test_wired_all_call_marshaling_and_dispatch_entrypoints()
     let st: |aal|::AggState = |cmde|::cmd_init_agg_state(caps);
     assert_true(st.inst_len == 0u64 && st.scalar_def_len == 0u64);
 }
+
+public machine test_unbounded_aggregate_argument_planned_scratch_into()
+    satisfies CallMarshalingAndDispatchTests::run
+    crashes? Trap
+{
+    // Scalar-only capabilities without CopyBytes or vector128/256 force 8-byte stack copy chunks:
+    // a 640-byte indirect aggregate plans 80 PlannedArgFragments (> legacy 64 cap).
+    let caps: |aal|::AggCapabilities = |aal|::AggCapabilities {
+        arch: |aal|::AggArch::X86_64,
+        policy: |aal|::AggCallingPolicy::SystemV,
+        allow_vector128_copy: false,
+        has_copy_bytes: false,
+        has_packed_load_128: false,
+        has_packed_store_128: false,
+        has_packed_copy_128: false,
+        has_packed_load_256: false,
+        has_packed_store_256: false,
+        has_load_packed: false,
+        has_store_packed: false,
+        has_return_aggregate_keys: true,
+        accepts_stack_parameters: true
+    };
+    let local_slots: [|aal|::AggLocalSlot; 0] = [];
+    let pointers: [|aal|::AggPlacePointer; 1] = [|aal|::AggPlacePointer { place_id: 30u64, pointer_reg: 500u64 }];
+    let fragments: [|aal|::AggFragment; 0] = [];
+    let locs: [|aal|::AggLocationSpec; 1] = [|aal|::AggLocationSpec { kind: |aal|::AggLocKind::IndirectReg, reg_bank: |aal|::AggRegBank::Gpr, value_byte_offset: 0u64, byte_size: 640u64, stack_byte_offset: 0u64, alignment: 8u64, copy_stack_byte_offset: 16u64 }];
+    let spec640: |aal|::AggregateArgSpec = |aal|::AggregateArgSpec {
+        invocation_site: 5u64,
+        argument_index: 0u64,
+        place_id: 30u64,
+        empty_aggregate: false,
+        shape_matches_dest: true,
+        owned_placement_valid: true,
+        shape_byte_size: 640u64,
+        shape_alignment: 8u64,
+        source_byte_offset: 0u64,
+        is_vector128_dest: false,
+        has_candidate_slot: false,
+        candidate_slot_id: 0u64,
+        storage_shape_byte_size: 640u64,
+        storage_shape_alignment: 8u64,
+        has_runtime_indices: false,
+        pointer_byte_offset: 0u64,
+        has_descriptor_words: false,
+        desc_word0: 0u64,
+        desc_word1: 0u64
+    };
+
+    mutable st_ok: |aal|::AggState = |cmde|::cmd_init_agg_state(caps);
+    mutable insts200: [|aal|::AggInst; 200];
+    mutable regs128: [|aal|::AggRegRecord; 128];
+    mutable mems200: [|aal|::AggMemAccess; 200];
+    mutable out_slots4: [|aal|::AggOutgoingSlot; 4];
+    mutable out_regs4: [u64; 4];
+    mutable planned80: [|aal|::PlannedArgFragment; 80];
+
+    let r_ok: |aal|::AggregateArgResult = |cmde|::cmd_emit_aggregate_argument_into(
+        @mutable st_ok,
+        @mutable insts200[..],
+        @mutable regs128[..],
+        @mutable mems200[..],
+        @mutable out_slots4[..],
+        @local_slots[..],
+        @pointers[..],
+        @fragments[..],
+        spec640,
+        @locs[..],
+        @mutable out_regs4[..],
+        @mutable planned80[..]
+    );
+    assert_true(r_ok.ok && r_ok.reg_count == 1u64 && r_ok.error_code == |aal|::AGG_ERR_NONE);
+
+    // Negative twins: undersized 64-entry planned_scratch and legacy emit_aggregate_argument fail closed with AGG_ERR_CAPACITY.
+    mutable st_short: |aal|::AggState = |cmde|::cmd_init_agg_state(caps);
+    let r_short: |aal|::AggregateArgResult = |cmde|::cmd_emit_aggregate_argument_into(
+        @mutable st_short,
+        @mutable insts200[..],
+        @mutable regs128[..],
+        @mutable mems200[..],
+        @mutable out_slots4[..],
+        @local_slots[..],
+        @pointers[..],
+        @fragments[..],
+        spec640,
+        @locs[..],
+        @mutable out_regs4[..],
+        @mutable planned80[0u64..64u64]
+    );
+    assert_true(!r_short.ok && r_short.error_code == |aal|::AGG_ERR_CAPACITY);
+
+    mutable st_leg: |aal|::AggState = |cmde|::cmd_init_agg_state(caps);
+    let r_leg: |aal|::AggregateArgResult = |aal|::emit_aggregate_argument(
+        @mutable st_leg,
+        @mutable insts200[..],
+        @mutable regs128[..],
+        @mutable mems200[..],
+        @mutable out_slots4[..],
+        @local_slots[..],
+        @pointers[..],
+        @fragments[..],
+        spec640,
+        @locs[..],
+        @mutable out_regs4[..]
+    );
+    assert_true(!r_leg.ok && r_leg.error_code == |aal|::AGG_ERR_CAPACITY);
+}
