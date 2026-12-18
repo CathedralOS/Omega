@@ -3972,10 +3972,7 @@ machine main() { }
         let build_span =
             source_text::SourceSpan::new(build_source_id, source_text::Span::new(8, 13));
         let provider_req = Arc::new(ProductDeclarationRequest {
-            source_span: source_text::SourceSpan::new(
-                build_source_id,
-                source_text::Span::new(0, 5),
-            ),
+            source_span: build_span,
             operation: BuildOperation::ProviderSelection,
             operands: vec![
                 ProductDeclarationOperand {

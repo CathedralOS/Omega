@@ -262,10 +262,7 @@ data RawHandle { raw: u64; }
         let build_span =
             source_text::SourceSpan::new(build_source_id, source_text::Span::new(8, 13));
         let audit_req = Arc::new(ProductDeclarationRequest {
-            source_span: source_text::SourceSpan::new(
-                build_source_id,
-                source_text::Span::new(0, 5),
-            ),
+            source_span: build_span,
             operation: BuildOperation::ServiceAudit,
             operands: vec![ProductDeclarationOperand {
                 path: "Clock".to_owned(),
@@ -275,10 +272,7 @@ data RawHandle { raw: u64; }
             .into_boxed_slice(),
         });
         let grant_req = Arc::new(ProductDeclarationRequest {
-            source_span: source_text::SourceSpan::new(
-                build_source_id,
-                source_text::Span::new(6, 10),
-            ),
+            source_span: build_span,
             operation: BuildOperation::BoundaryAcceptance,
             operands: vec![ProductDeclarationOperand {
                 path: "host_tick".to_owned(),
@@ -288,10 +282,7 @@ data RawHandle { raw: u64; }
             .into_boxed_slice(),
         });
         let opaque_req = Arc::new(ProductDeclarationRequest {
-            source_span: source_text::SourceSpan::new(
-                build_source_id,
-                source_text::Span::new(11, 15),
-            ),
+            source_span: build_span,
             operation: BuildOperation::RepresentationSelection,
             operands: vec![
                 ProductDeclarationOperand {
@@ -308,10 +299,7 @@ data RawHandle { raw: u64; }
             .into_boxed_slice(),
         });
         let native_req = Arc::new(ProductDeclarationRequest {
-            source_span: source_text::SourceSpan::new(
-                build_source_id,
-                source_text::Span::new(16, 18),
-            ),
+            source_span: build_span,
             operation: BuildOperation::NativeBinding,
             operands: vec![ProductDeclarationOperand {
                 path: "Clock::now".to_owned(),

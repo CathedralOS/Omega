@@ -490,7 +490,7 @@ public data LocalCarrier { bits: u64 }",
         let resolved = syntax_trees_to_symbol_resolved_trees::resolve_to_side_table(req);
         assert!(resolved.is_ok());
 
-        let occ = SourceSpan::new(build_id, Span::new(0, 6));
+        let occ = SourceSpan::new(build_id, Span::new(15, 26));
         let activation = SymbolId::new(1).unwrap();
         let make_req = |opaque: &str, carrier: &str| {
             Arc::new(ProductDeclarationRequest {

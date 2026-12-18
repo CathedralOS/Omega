@@ -1460,7 +1460,7 @@ use {omega}/language/core/process/external_binding.omg as native;
 const linux_x86_64: u64 = 1;
 machine build(builder: @mutable Build) {
     Build::select_provider::<|entries|::Output, |entries|::Writer>(builder, linux_x86_64);
-    Build::select_representation::<|entries|::Handle, |entries|::Word>(builder, linux_x86_64);
+    Build::select_representation::<|entries|::Handle, |entries|::Word>(builder);
     Build::bind_native::<|entries|::Output::write>(builder, linux_x86_64, |native|::ForeignBinding::<0, 0, 0>::Syscall { number: 1 });
     Build::accept_boundary::<|entries|::Output>(builder);
     Build::bind(builder, linux_x86_64::ProgramEntry, |entries|::one);
@@ -1559,6 +1559,17 @@ machine build(builder: @mutable Build) {
             };
             widened_stage.compile_side_table_with_timings(&mut CompileTimings::default())
         };
+        let targeted_representation =
+            widened_build.replace("::Word>(builder)", "::Word>(builder, linux_x86_64)");
+        let errors = compile_selection(&targeted_representation)
+            .err()
+            .expect("representation selection is not target-specific");
+        assert!(
+            errors.iter().any(|error| error
+                .message
+                .contains("invalid targeted Build selection arguments")),
+            "{errors:?}"
+        );
         compile_selection(widened_build)
             .expect("widened Build::* operations must compile cleanly via side tables");
         for operands in [
