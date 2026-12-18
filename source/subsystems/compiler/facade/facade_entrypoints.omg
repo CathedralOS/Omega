@@ -1,0 +1,132 @@
+// Canonical package entrypoint facade for `source/subsystems/compiler/facade/`.
+// Wires all three modules (`request_outcome.omg`, `runtime_consent.omg`, and
+// `compiler.omg`) behind a single package-level boundary.
+
+use request_outcome.omg as outcome;
+use runtime_consent.omg as consent;
+use compiler.omg as facade;
+use {compiler_build_manifest_planner}/manifest_planner.omg;
+
+public machine classify_refusal_outcome(
+    diagnostics: @[|outcome|::DiagnosticRecord]
+) -> |outcome|::CompilerRequestOutcome
+    reaches none
+{
+    |outcome|::outcome_of_refusal(diagnostics)
+}
+
+public machine classify_stage_validation_outcome(
+    error_kind: u8,
+    diagnostics: @[|outcome|::DiagnosticRecord]
+) -> |outcome|::CompilerRequestOutcome
+    reaches none
+{
+    |outcome|::outcome_of_stage_validation(error_kind, diagnostics)
+}
+
+public machine halt_value_of_outcome(
+    request_outcome: |outcome|::CompilerRequestOutcome
+) -> u8
+    reaches none
+{
+    |outcome|::outcome_halt_value(request_outcome)
+}
+
+public machine verify_provider_grants_for_target(
+    selected: @[|consent|::RootProviderGrantRow],
+    authored: @[|consent|::RootProviderGrantRow],
+    target_profile_id: u64
+) -> bool
+    reaches none
+{
+    |consent|::verify_selected_provider_grants(selected, authored, target_profile_id)
+}
+
+public machine resolve_reviewed_service_declaration(
+    candidates: @[|consent|::ReviewedServiceCandidate],
+    candidate_text_pool: @[u8],
+    binding: |consent|::AcceptedSemanticBinding,
+    binding_text_pool: @[u8]
+) -> |consent|::ReviewedServiceDeclarationResult
+    reaches none
+{
+    |consent|::reviewed_service_declaration_from(candidates, candidate_text_pool, binding, binding_text_pool)
+}
+
+public machine compare_runtime_consent_lock(
+    accepted: @|consent|::TerminalPermissionAcceptance,
+    accepted_text_pool: @[u8],
+    has_product_package: bool,
+    product_package: |consent|::Digest32,
+    target_profile_id: u64,
+    selected_grants: @[|consent|::RootProviderGrantRow],
+    authored_root_grants: @[|consent|::RootProviderGrantRow],
+    proposal_permissions: @[|consent|::ServiceTerminalAuthorityPermission],
+    proposal_identities: @[|consent|::TextSpan],
+    proposal_text_pool: @[u8],
+    components: @|consent|::ComponentAssumptionList,
+    bindings: @[|consent|::AcceptedSemanticBinding],
+    binding_identities: @[|consent|::TextSpan],
+    binding_text_pool: @[u8],
+    service_declarations: @[|consent|::RuntimeServiceDeclarationRecord],
+    declaration_text_pool: @[u8]
+) -> |consent|::ConsentComparisonResult
+    reaches none
+{
+    |consent|::compare_runtime_consent(
+        accepted,
+        accepted_text_pool,
+        has_product_package,
+        product_package,
+        target_profile_id,
+        selected_grants,
+        authored_root_grants,
+        proposal_permissions,
+        proposal_identities,
+        proposal_text_pool,
+        components,
+        bindings,
+        binding_identities,
+        binding_text_pool,
+        service_declarations,
+        declaration_text_pool
+    )
+}
+
+public machine admit_deployment_target_name(
+    requested_target_name: @[u8],
+    require_native_executable: bool
+) -> |facade|::TargetAdmissionResult {
+    |facade|::admit_target_profile_name(requested_target_name, require_native_executable)
+}
+
+public machine evaluate_consent_policy_decision(
+    decision: |facade|::RuntimeConsentDecision
+) -> |outcome|::DiagnosticRecord
+    reaches none
+{
+    |facade|::evaluate_runtime_consent_decision(decision)
+}
+
+public machine compile_descriptor_with_timings(
+    request_kind: u8,
+    calling_targets: @[u64],
+    program: |facade|::ProgramDescriptor,
+    validators: |facade|::StageValidatorRequest,
+    timings: @mutable |facade|::CompileTimingsRecorder,
+    output: @mutable |facade|::CompileOutput
+)
+    reaches none
+{
+    |facade|::compile_with_timings(request_kind, calling_targets, program, validators, timings, output);
+}
+
+public machine plan_manifest_request(
+    manifest: @|manifest_planner|::ParsedBuildManifest,
+    manifest_relative_path: @[u8],
+    requested_target_name: @[u8],
+    request: |manifest_planner|::BuildPlanRequest,
+    validated_plan: @mutable |manifest_planner|::ValidatedBuildPlan
+) -> |facade|::FacadeBuildPlanResult {
+    |facade|::plan_build_request(manifest, manifest_relative_path, requested_target_name, request, validated_plan)
+}
