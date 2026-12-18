@@ -614,3 +614,720 @@ public machine canonical_id_needs_write(
         false -> next_has && current_canonical != next_canonical
     }
 }
+
+// ============================================================================
+// Unbounded flat-CSR slice-backed counterparts (lifting 32-domain / 32-byte /
+// 32-row / 8-service caps and replacing O(N^2) insertion with O(N log N) heapsort).
+// ============================================================================
+
+public data DomainNameSpan [copy] {
+    start: u64;
+    len: u64;
+}
+
+public data SdtSliceInitResult [copy] {
+    ok: bool;
+    domain_count: u64;
+    byte_len: u64;
+}
+
+public data SdtSliceInternResult [copy] {
+    ok: bool;
+    id: u32;
+    next_domain_count: u64;
+    next_byte_len: u64;
+}
+
+public data ServiceSliceNormResult [copy] {
+    ok: bool;
+    count: u64;
+}
+
+public data ServiceReachRowSpan [copy] {
+    kind: u8;
+    service_start: u64;
+    service_len: u64;
+    abstract_bound: u32;
+}
+
+public data SrrSliceInternResult [copy] {
+    ok: bool;
+    id: u32;
+    next_row_count: u64;
+    next_service_len: u64;
+}
+
+public data SrrSliceResolveResult [copy] {
+    ok: bool;
+    count: u64;
+}
+
+machine copy_bytes_into(
+    src: @[u8],
+    dst: @mutable [u8],
+    dst_start: u64,
+    i: u64
+)
+    requires dst_start <= dst.length
+    requires src.length <= dst.length - dst_start
+    requires i <= src.length
+    terminates by src.length - i
+{
+    transition i < src.length {
+        false -> {},
+        true -> {
+            dst[dst_start + i] = src[i];
+            copy_bytes_into(src, dst, dst_start, i + 1u64)
+        }
+    }
+}
+
+machine bytes_span_eq(
+    pool: @[u8],
+    span_start: u64,
+    span_len: u64,
+    target: @[u8]
+) -> bool {
+    transition span_len != target.length || span_start > pool.length || span_len > pool.length - span_start {
+        true -> false,
+        false -> walk(pool, span_start, target, 0u64)
+    }
+
+    machine walk(
+        p: @[u8],
+        st: u64,
+        t: @[u8],
+        i: u64
+    ) -> bool
+        requires st <= p.length && t.length <= p.length - st && i <= t.length
+        terminates by t.length - i
+    {
+        transition i < t.length {
+            false -> true,
+            true ->
+                match p[st + i] == t[i] {
+                    true -> walk(p, st, t, i + 1u64),
+                    false -> false
+                }
+        }
+    }
+}
+
+// Seeds Wrapping (1), Saturating (2), and Trapping (3) into caller slices.
+// Fails closed (`ok: false`) if `spans.length < 3` or `byte_pool.length < 26`.
+public machine sdt_slice_init_default(
+    spans: @mutable [DomainNameSpan],
+    byte_pool: @mutable [u8]
+) -> SdtSliceInitResult {
+    transition spans.length < 3u64 || byte_pool.length < 26u64 {
+        true -> SdtSliceInitResult { ok: false, domain_count: 0u64, byte_len: 0u64 },
+        false -> {
+            let s_wrap: @[u8] = "Wrapping";
+            let s_sat: @[u8] = "Saturating";
+            let s_trap: @[u8] = "Trapping";
+            copy_bytes_into(s_wrap, byte_pool, 0u64, 0u64);
+            spans[0u64] = DomainNameSpan { start: 0u64, len: 8u64 };
+            copy_bytes_into(s_sat, byte_pool, 8u64, 0u64);
+            spans[1u64] = DomainNameSpan { start: 8u64, len: 10u64 };
+            copy_bytes_into(s_trap, byte_pool, 18u64, 0u64);
+            spans[2u64] = DomainNameSpan { start: 18u64, len: 8u64 };
+            SdtSliceInitResult { ok: true, domain_count: 3u64, byte_len: 26u64 }
+        }
+    }
+}
+
+// Returns 1-based SemanticDomainId from caller slices, or 0 if not present or malformed.
+public machine sdt_slice_lookup(
+    spans: @[DomainNameSpan],
+    domain_count: u64,
+    byte_pool: @[u8],
+    byte_len: u64,
+    name: @[u8]
+) -> u32 {
+    transition domain_count > spans.length || byte_len > byte_pool.length || domain_count >= 4294967295u64 {
+        true -> 0u32,
+        false -> scan(spans, domain_count, byte_pool, byte_len, name, 0u64)
+    }
+
+    machine scan(
+        sp: @[DomainNameSpan],
+        lim: u64,
+        pool: @[u8],
+        blim: u64,
+        target: @[u8],
+        i: u64
+    ) -> u32
+        requires lim <= sp.length && blim <= pool.length && lim < 4294967295u64 && i <= lim
+        terminates by lim - i
+    {
+        transition i < lim {
+            false -> 0u32,
+            true -> {
+                let row: DomainNameSpan = sp[i];
+                let valid_span: bool = row.start <= blim && row.len <= blim - row.start;
+                let matched: bool = match valid_span {
+                    true -> bytes_span_eq(pool, row.start, row.len, target),
+                    false -> false
+                };
+                match matched {
+                    true -> (i + 1u64) as u32,
+                    false -> scan(sp, lim, pool, blim, target, i + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// Unbounded semantic-domain interning into caller slices (no 32-domain or 32-byte cap).
+// Fails closed (`ok: false, id: 0u32`) on capacity exhaustion or invalid counts.
+public machine sdt_slice_intern(
+    spans: @mutable [DomainNameSpan],
+    domain_count: u64,
+    byte_pool: @mutable [u8],
+    byte_len: u64,
+    name: @[u8]
+) -> SdtSliceInternResult {
+    transition domain_count > spans.length || byte_len > byte_pool.length || domain_count >= 4294967295u64 {
+        true -> SdtSliceInternResult {
+                ok: false,
+                id: 0u32,
+                next_domain_count: domain_count,
+                next_byte_len: byte_len
+            },
+        false -> {
+            let existing: u32 = sdt_slice_lookup(spans, domain_count, byte_pool, byte_len, name);
+            match existing != 0u32 {
+                true -> SdtSliceInternResult {
+                        ok: true,
+                        id: existing,
+                        next_domain_count: domain_count,
+                        next_byte_len: byte_len
+                    },
+                false ->
+                    match domain_count < spans.length && name.length <= byte_pool.length - byte_len {
+                        false -> SdtSliceInternResult {
+                                ok: false,
+                                id: 0u32,
+                                next_domain_count: domain_count,
+                                next_byte_len: byte_len
+                            },
+                        true -> {
+                            copy_bytes_into(name, byte_pool, byte_len, 0u64);
+                            spans[domain_count] = DomainNameSpan { start: byte_len, len: name.length };
+                            SdtSliceInternResult {
+                                ok: true,
+                                id: (domain_count + 1u64) as u32,
+                                next_domain_count: domain_count + 1u64,
+                                next_byte_len: byte_len + name.length
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine service_slice_is_strictly_sorted(
+    ids: @[u32],
+    len: u64
+) -> bool {
+    transition len > ids.length {
+        true -> false,
+        false -> {
+            transition len <= 1u64 {
+                true -> true,
+                false -> check(ids, len, 0u64)
+            }
+        }
+    }
+
+    machine check(
+        s: @[u32],
+        lim: u64,
+        idx: u64
+    ) -> bool
+        requires lim <= s.length && lim >= 2u64 && idx <= lim - 1u64
+        terminates by lim - idx
+    {
+        transition idx < lim - 1u64 {
+            false -> true,
+            true ->
+                match s[idx] < s[idx + 1u64] {
+                    true -> check(s, lim, idx + 1u64),
+                    false -> false
+                }
+        }
+    }
+}
+
+machine copy_u32_into(
+    src: @[u32],
+    src_start: u64,
+    count: u64,
+    dst: @mutable [u32],
+    dst_start: u64,
+    i: u64
+)
+    requires src_start <= src.length && count <= src.length - src_start
+    requires dst_start <= dst.length && count <= dst.length - dst_start
+    requires i <= count
+    terminates by count - i
+{
+    transition i < count {
+        false -> {},
+        true -> {
+            dst[dst_start + i] = src[src_start + i];
+            copy_u32_into(src, src_start, count, dst, dst_start, i + 1u64)
+        }
+    }
+}
+
+machine u32_span_eq(
+    a: @[u32],
+    a_start: u64,
+    b: @[u32],
+    b_start: u64,
+    count: u64,
+    i: u64
+) -> bool
+    requires a_start <= a.length && count <= a.length - a_start
+    requires b_start <= b.length && count <= b.length - b_start
+    requires i <= count
+    terminates by count - i
+{
+    transition i < count {
+        false -> true,
+        true ->
+            match a[a_start + i] == b[b_start + i] {
+                true -> u32_span_eq(a, a_start, b, b_start, count, i + 1u64),
+                false -> false
+            }
+    }
+}
+
+machine heapsort_u32_sift_down(
+    buf: @mutable [u32],
+    root: u64,
+    end: u64,
+    steps_remaining: u64
+)
+    requires end <= buf.length
+    requires root <= end
+    terminates by steps_remaining
+{
+    transition steps_remaining > 0u64 && root < 4611686018427387903u64 {
+        false -> {},
+        true -> {
+            let left: u64 = root * 2u64 + 1u64;
+            match left < end && root < end {
+                false -> {},
+                true -> {
+                    let right: u64 = left + 1u64;
+                    let largest_child: u64 = match right < end {
+                        true ->
+                            match buf[right] > buf[left] {
+                                true -> right,
+                                false -> left
+                            },
+                        false -> left
+                    };
+                    match buf[largest_child] > buf[root] {
+                        false -> {},
+                        true -> {
+                            let tmp: u32 = buf[root];
+                            buf[root] = buf[largest_child];
+                            buf[largest_child] = tmp;
+                            heapsort_u32_sift_down(buf, largest_child, end, steps_remaining - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine heapsort_u32_build(
+    buf: @mutable [u32],
+    len: u64,
+    next_i: u64
+)
+    requires len <= buf.length && next_i <= len
+    terminates by next_i
+{
+    transition next_i > 0u64 {
+        false -> {},
+        true -> {
+            let i: u64 = next_i - 1u64;
+            heapsort_u32_sift_down(buf, i, len, 64u64);
+            heapsort_u32_build(buf, len, i)
+        }
+    }
+}
+
+machine heapsort_u32_extract(
+    buf: @mutable [u32],
+    end: u64
+)
+    requires end <= buf.length
+    terminates by end
+{
+    transition end > 1u64 {
+        false -> {},
+        true -> {
+            let last: u64 = end - 1u64;
+            let tmp: u32 = buf[0u64];
+            buf[0u64] = buf[last];
+            buf[last] = tmp;
+            heapsort_u32_sift_down(buf, 0u64, last, 64u64);
+            heapsort_u32_extract(buf, last)
+        }
+    }
+}
+
+machine dedup_sorted_u32(
+    buf: @mutable [u32],
+    len: u64
+) -> u64
+    requires len <= buf.length
+    ensures result <= len
+{
+    transition len <= 1u64 {
+        true -> len,
+        false -> walk(buf, len, 1u64, 1u64)
+    }
+
+    machine walk(
+        b: @mutable [u32],
+        n: u64,
+        read: u64,
+        write: u64
+    ) -> u64
+        requires n <= b.length && write >= 1u64 && write <= read && read <= n
+        ensures result <= n
+        terminates by n - read
+    {
+        transition read < n {
+            false -> write,
+            true -> {
+                let v: u32 = b[read];
+                match v == b[write - 1u64] {
+                    true -> walk(b, n, read + 1u64, write),
+                    false -> {
+                        b[write] = v;
+                        walk(b, n, read + 1u64, write + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Normalizes `raw` service IDs (sorted ascending, unique) into `out` using an
+// O(N) strictly-sorted fast path or O(N log N) in-place heapsort + linear dedup.
+// Fails closed (`ok: false`) if `raw.length > out.length` (never silently truncates).
+public machine service_slice_normalize_into(
+    raw: @[u32],
+    out: @mutable [u32]
+) -> ServiceSliceNormResult {
+    transition raw.length > out.length {
+        true -> ServiceSliceNormResult { ok: false, count: 0u64 },
+        false -> {
+            copy_u32_into(raw, 0u64, raw.length, out, 0u64, 0u64);
+            match service_slice_is_strictly_sorted(out, raw.length) {
+                true -> ServiceSliceNormResult { ok: true, count: raw.length },
+                false -> {
+                    heapsort_u32_build(out, raw.length, raw.length / 2u64);
+                    heapsort_u32_extract(out, raw.length);
+                    let uniq_len: u64 = dedup_sorted_u32(out, raw.length);
+                    ServiceSliceNormResult { ok: true, count: uniq_len }
+                }
+            }
+        }
+    }
+}
+
+machine srr_slice_find_concrete(
+    rows: @[ServiceReachRowSpan],
+    row_count: u64,
+    service_pool: @[u32],
+    service_len: u64,
+    norm: @[u32],
+    norm_len: u64,
+    i: u64
+) -> u32
+    requires row_count <= rows.length && row_count < 4294967295u64
+    requires service_len <= service_pool.length
+    requires norm_len <= norm.length
+    requires i <= row_count
+    terminates by row_count - i
+{
+    transition i < row_count {
+        false -> 0u32,
+        true -> {
+            let r: ServiceReachRowSpan = rows[i];
+            let matched: bool = match r.kind == SRR_KIND_CONCRETE && r.service_len == norm_len && r.service_start <= service_len
+                    && r.service_len <= service_len - r.service_start && r.service_start <= service_pool.length
+                    && norm_len <= service_pool.length - r.service_start {
+                true -> u32_span_eq(service_pool, r.service_start, norm, 0u64, norm_len, 0u64),
+                false -> false
+            };
+            match matched {
+                true -> (i + 1u64) as u32,
+                false -> srr_slice_find_concrete(rows, row_count, service_pool, service_len, norm, norm_len, i + 1u64)
+            }
+        }
+    }
+}
+
+// Unbounded flat-CSR concrete service reach row interning (lifts 32-row & 8-service caps).
+// Fails closed (`ok: false, id: 0u32`) on undersized `rows`, `service_pool`, or `norm_scratch`.
+public machine srr_slice_intern_concrete(
+    rows: @mutable [ServiceReachRowSpan],
+    row_count: u64,
+    service_pool: @mutable [u32],
+    service_len: u64,
+    raw_services: @[u32],
+    norm_scratch: @mutable [u32]
+) -> SrrSliceInternResult {
+    transition row_count > rows.length || service_len > service_pool.length || rows.length == 0u64 || row_count >= 4294967295u64 {
+        true -> SrrSliceInternResult {
+                ok: false,
+                id: 0u32,
+                next_row_count: row_count,
+                next_service_len: service_len
+            },
+        false -> {
+            let cur_rows: u64 = match row_count == 0u64 {
+                true -> {
+                    rows[0u64] = ServiceReachRowSpan {
+                        kind: SRR_KIND_CONCRETE,
+                        service_start: 0u64,
+                        service_len: 0u64,
+                        abstract_bound: 0u32
+                    };
+                    1u64
+                },
+                false -> row_count
+            };
+            match raw_services.length == 0u64 {
+                true -> SrrSliceInternResult {
+                        ok: true,
+                        id: SRR_EMPTY_ROW,
+                        next_row_count: cur_rows,
+                        next_service_len: service_len
+                    },
+                false -> {
+                    let norm: ServiceSliceNormResult = service_slice_normalize_into(raw_services, norm_scratch);
+                    match !norm.ok || norm.count > norm_scratch.length {
+                        true -> SrrSliceInternResult {
+                                ok: false,
+                                id: 0u32,
+                                next_row_count: cur_rows,
+                                next_service_len: service_len
+                            },
+                        false -> {
+                            let existing: u32 = srr_slice_find_concrete(rows, cur_rows, service_pool, service_len, norm_scratch, norm.count, 0u64);
+                            match existing != 0u32 {
+                                true -> SrrSliceInternResult {
+                                        ok: true,
+                                        id: existing,
+                                        next_row_count: cur_rows,
+                                        next_service_len: service_len
+                                    },
+                                false ->
+                                    match cur_rows < rows.length && cur_rows < 4294967295u64 && norm.count <= service_pool.length - service_len {
+                                        false -> SrrSliceInternResult {
+                                                ok: false,
+                                                id: 0u32,
+                                                next_row_count: cur_rows,
+                                                next_service_len: service_len
+                                            },
+                                        true -> {
+                                            copy_u32_into(norm_scratch, 0u64, norm.count, service_pool, service_len, 0u64);
+                                            rows[cur_rows] = ServiceReachRowSpan {
+                                                kind: SRR_KIND_CONCRETE,
+                                                service_start: service_len,
+                                                service_len: norm.count,
+                                                abstract_bound: 0u32
+                                            };
+                                            SrrSliceInternResult {
+                                                ok: true,
+                                                id: (cur_rows + 1u64) as u32,
+                                                next_row_count: cur_rows + 1u64,
+                                                next_service_len: service_len + norm.count
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine srr_slice_find_abstract(
+    rows: @[ServiceReachRowSpan],
+    row_count: u64,
+    bound: u32,
+    i: u64
+) -> u32
+    requires row_count <= rows.length && row_count < 4294967295u64 && i <= row_count
+    terminates by row_count - i
+{
+    transition i < row_count {
+        false -> 0u32,
+        true ->
+            match rows[i].kind == SRR_KIND_ABSTRACT_BOUNDED && rows[i].abstract_bound == bound {
+                true -> (i + 1u64) as u32,
+                false -> srr_slice_find_abstract(rows, row_count, bound, i + 1u64)
+            }
+    }
+}
+
+// Unbounded flat-CSR abstract-bounded service reach row interning.
+public machine srr_slice_intern_abstract(
+    rows: @mutable [ServiceReachRowSpan],
+    row_count: u64,
+    service_len: u64,
+    bound: u32
+) -> SrrSliceInternResult {
+    transition row_count > rows.length || rows.length == 0u64 || row_count >= 4294967295u64 {
+        true -> SrrSliceInternResult {
+                ok: false,
+                id: 0u32,
+                next_row_count: row_count,
+                next_service_len: service_len
+            },
+        false -> {
+            let cur_rows: u64 = match row_count == 0u64 {
+                true -> {
+                    rows[0u64] = ServiceReachRowSpan {
+                        kind: SRR_KIND_CONCRETE,
+                        service_start: 0u64,
+                        service_len: 0u64,
+                        abstract_bound: 0u32
+                    };
+                    1u64
+                },
+                false -> row_count
+            };
+            let existing: u32 = srr_slice_find_abstract(rows, cur_rows, bound, 0u64);
+            match existing != 0u32 {
+                true -> SrrSliceInternResult {
+                        ok: true,
+                        id: existing,
+                        next_row_count: cur_rows,
+                        next_service_len: service_len
+                    },
+                false ->
+                    match cur_rows < rows.length && cur_rows < 4294967295u64 {
+                        false -> SrrSliceInternResult {
+                                ok: false,
+                                id: 0u32,
+                                next_row_count: cur_rows,
+                                next_service_len: service_len
+                            },
+                        true -> {
+                            rows[cur_rows] = ServiceReachRowSpan {
+                                kind: SRR_KIND_ABSTRACT_BOUNDED,
+                                service_start: 0u64,
+                                service_len: 0u64,
+                                abstract_bound: bound
+                            };
+                            SrrSliceInternResult {
+                                ok: true,
+                                id: (cur_rows + 1u64) as u32,
+                                next_row_count: cur_rows + 1u64,
+                                next_service_len: service_len
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine clear_srr_visited(
+    visited: @mutable [bool],
+    count: u64,
+    i: u64
+)
+    requires count <= visited.length && i <= count
+    terminates by count - i
+{
+    transition i < count {
+        false -> {},
+        true -> {
+            visited[i] = false;
+            clear_srr_visited(visited, count, i + 1u64)
+        }
+    }
+}
+
+// Resolves `row_id` through an unbounded abstract-bounded chain to its concrete
+// service slice in `out_services`. Clears `visited[0..row_count]` on entry for
+// hot scratch reuse and fails closed on cycles, invalid IDs, or undersized buffers.
+public machine srr_slice_resolve_services(
+    rows: @[ServiceReachRowSpan],
+    row_count: u64,
+    service_pool: @[u32],
+    service_len: u64,
+    row_id: u32,
+    visited: @mutable [bool],
+    out_services: @mutable [u32]
+) -> SrrSliceResolveResult {
+    transition row_count > rows.length || service_len > service_pool.length || visited.length < row_count || row_id == 0u32 {
+        true -> SrrSliceResolveResult { ok: false, count: 0u64 },
+        false -> {
+            clear_srr_visited(visited, row_count, 0u64);
+            chase(rows, row_count, service_pool, service_len, row_id, visited, row_count, out_services)
+        }
+    }
+
+    machine chase(
+        rs: @[ServiceReachRowSpan],
+        lim: u64,
+        pool: @[u32],
+        plim: u64,
+        cur_id: u32,
+        vis: @mutable [bool],
+        rem_unvisited: u64,
+        dst: @mutable [u32]
+    ) -> SrrSliceResolveResult
+        requires lim <= rs.length && plim <= pool.length && lim <= vis.length && rem_unvisited <= lim
+        terminates by rem_unvisited
+    {
+        transition rem_unvisited == 0u64 || cur_id == 0u32 {
+            true -> SrrSliceResolveResult { ok: false, count: 0u64 },
+            false -> {
+                let idx: u64 = (cur_id - 1u32) as u64;
+                transition idx < lim {
+                    false -> SrrSliceResolveResult { ok: false, count: 0u64 },
+                    true ->
+                        match vis[idx] {
+                            true -> SrrSliceResolveResult { ok: false, count: 0u64 },
+                            false -> {
+                                vis[idx] = true;
+                                let row: ServiceReachRowSpan = rs[idx];
+                                match row.kind == SRR_KIND_CONCRETE {
+                                    true ->
+                                        match row.service_start <= plim && row.service_len <= plim - row.service_start
+                                                && row.service_start <= pool.length && row.service_len <= pool.length - row.service_start
+                                                && row.service_len <= dst.length {
+                                            false -> SrrSliceResolveResult { ok: false, count: 0u64 },
+                                            true -> {
+                                                copy_u32_into(pool, row.service_start, row.service_len, dst, 0u64, 0u64);
+                                                SrrSliceResolveResult { ok: true, count: row.service_len }
+                                            }
+                                        },
+                                    false -> chase(rs, lim, pool, plim, row.abstract_bound, vis, rem_unvisited - 1u64, dst)
+                                }
+                            }
+                        }
+                }
+            }
+        }
+    }
+}
