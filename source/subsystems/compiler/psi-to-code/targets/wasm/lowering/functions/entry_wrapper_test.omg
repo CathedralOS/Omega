@@ -2,8 +2,8 @@ use {backend_wasm_emit_and_component_wrap}/emit_and_component_wrap.omg as emit_w
 use binary/leb128.omg as leb;
 use binary/module_codec.omg as mc;
 use lowering/atomics_and_memory64.omg as am;
-use lowering/entry_wrapper.omg as ew;
-use lowering/peephole.omg as peep;
+use lowering/functions/entry_wrapper.omg as ew;
+use lowering/scalar/peephole.omg as peep;
 use wasm_entrypoints.omg as entry;
 
 public data EntryWrapperTestBufs {

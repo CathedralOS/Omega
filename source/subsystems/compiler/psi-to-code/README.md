@@ -56,7 +56,7 @@ The encoder receives the register assignments from the preceding stage.
 The [Wasm emitter](targets/wasm/emit.omg) reads typed signatures, operations, call operands
 and edge bindings from the admitted program. The [stackifier](targets/wasm/lowering/cfg/structure.omg)
 turns the [reachable graph](targets/wasm/lowering/cfg/graph.omg) into nested
-blocks and loops. The emitter handles [parallel copies](targets/wasm/lowering/cfg_stackifier.omg)
+blocks and loops. The emitter handles [parallel copies](targets/wasm/lowering/cfg/cfg_stackifier.omg)
 before each transfer and uses a `br_table` over reachable blocks when the scopes cannot nest.
 
 The [stack driver](driver/canonical_native_pipeline/stack.omg) admits the

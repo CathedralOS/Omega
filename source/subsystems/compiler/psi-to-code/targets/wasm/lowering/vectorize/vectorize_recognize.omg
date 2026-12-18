@@ -8,9 +8,9 @@
 
 use {native_abstract_operations}/abstract_operation_program.omg as ir;
 use integer_arithmetic.omg as int_op;
-use lowering/vectorize_diff.omg as vdiff;
-use lowering/vectorize_emit.omg as vemit;
-use lowering/vectorize_schedule.omg as vs;
+use lowering/vectorize/vectorize_diff.omg as vdiff;
+use lowering/vectorize/vectorize_emit.omg as vemit;
+use lowering/vectorize/vectorize_schedule.omg as vs;
 use simd/simd_emit.omg as semit;
 use simd/simd_v128.omg as simd;
 

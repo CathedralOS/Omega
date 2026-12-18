@@ -5,7 +5,7 @@ use {native_abstract_operations}/abstract_operation_program.omg as ir;
 use lowering/atomics_and_memory64.omg as am;
 use lowering/cfg/graph.omg as cfgg;
 use lowering/cfg/structure.omg as cfgs;
-use lowering/cfg_stackifier.omg as cfgst;
+use lowering/cfg/cfg_stackifier.omg as cfgst;
 use lowering/lower_activation.omg as lact;
 
 public trait WasmEnvelopeTests {

@@ -7,7 +7,7 @@
 // reduction accumulator folding, horizontal `i32x4` sum, and induction writeback.
 
 use lowering/atomics_and_memory64.omg as am;
-use lowering/vectorize_schedule.omg as vs;
+use lowering/vectorize/vectorize_schedule.omg as vs;
 use simd/simd_emit.omg as semit;
 use simd/simd_v128.omg as simd;
 

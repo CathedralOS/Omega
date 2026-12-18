@@ -7,7 +7,7 @@
 
 use lowering/atomics_and_memory64.omg as am;
 use lowering/lower_activation.omg as lact;
-use lowering/ops_views_and_refs.omg as ovr;
+use lowering/operations/ops_views_and_refs.omg as ovr;
 
 public const PROJ_FIELD: u8 = 0u8;
 public const PROJ_FIXED_INDEX: u8 = 1u8;

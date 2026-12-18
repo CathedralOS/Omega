@@ -1,5 +1,5 @@
 use lowering/atomics_and_memory64.omg as am;
-use lowering/function_projections.omg as fp;
+use lowering/functions/function_projections.omg as fp;
 use lowering/lower_activation.omg as lact;
 use lowering/memory_layout.omg as mlay;
 use wasm_entrypoints.omg as entry;
