@@ -98,3 +98,94 @@ public machine test_compressed_interference_runs_sort_and_search(
     require_true(!|intf|::intf_push(@mutable bufs.table, |intf|::VirtualInterference { lower: 5u32, higher: 6u32 }));
     require_true(!|intf|::intf_extend_lower_run(@mutable bufs.table, 5u32, @h2[..]));
 }
+
+machine fill_unbounded_interference_runs(
+    lower_ids: @mutable [u32],
+    run_ends: @mutable [u64],
+    higher_ids: @mutable [u32],
+    cursors: @mutable |intf|::InterferenceCursors,
+    rem: u64
+)
+    requires lower_ids.length == run_ends.length && cursors.run_count <= lower_ids.length && cursors.edge_count <= higher_ids.length && rem <= 256u64
+    ensures cursors.run_count <= lower_ids.length && cursors.edge_count <= higher_ids.length
+    terminates by rem
+    crashes? Trap
+{
+    transition rem > 0u64 {
+        false -> {},
+        true -> {
+            let low: u32 = (rem - 1u64) as u32;
+            let row: [u32; 5] = [
+                low + 400u32,
+                low + 100u32,
+                low + 200u32,
+                low + 100u32,
+                low + 300u32
+            ];
+            require_true(|intf|::intf_extend_lower_run_into(lower_ids, run_ends, higher_ids, cursors, low, @row[..]));
+            fill_unbounded_interference_runs(lower_ids, run_ends, higher_ids, cursors, rem - 1u64)
+        }
+    }
+}
+
+public machine test_unbounded_interference_slices_past_caps(
+    bufs: @mutable InterferenceTestBufs
+)
+    satisfies InterferenceTests::run
+    crashes? Trap
+{
+    // 160 runs (> legacy INTF_MAX_RUNS=128) x 5 raw edges (800 > INTF_MAX_EDGES=512), deduping to 640 unique edges.
+    mutable lower_ids: [u32; 160];
+    mutable run_ends: [u64; 160];
+    mutable higher_ids: [u32; 800];
+    mutable scratch: [|intf|::VirtualInterference; 800];
+    mutable cursors: |intf|::InterferenceCursors = |intf|::intf_cursors_init();
+
+    fill_unbounded_interference_runs(@mutable lower_ids[..], @mutable run_ends[..], @mutable higher_ids[..], @mutable cursors, 160u64);
+    require_true(cursors.run_count == 160u64 && cursors.edge_count == 800u64);
+    require_true(!|intf|::intf_is_strictly_sorted_from(@lower_ids[..], @run_ends[..], @higher_ids[..], cursors.run_count, cursors.edge_count));
+
+    // Negative twin: pushing a 161st distinct run into a full 160-run / 800-edge slice fails closed.
+    require_true(!|intf|::intf_push_into(
+        @mutable lower_ids[..],
+        @mutable run_ends[..],
+        @mutable higher_ids[..],
+        @mutable cursors,
+        |intf|::VirtualInterference { lower: 999u32, higher: 1000u32 }
+    ));
+
+    // Sort and dedup: 160 runs x 4 unique edges = 640 edges (>512).
+    |intf|::intf_sort_and_dedup_into(@mutable lower_ids[..], @mutable run_ends[..], @mutable higher_ids[..], @mutable cursors, @mutable scratch[..]);
+    require_true(cursors.run_count == 160u64 && cursors.edge_count == 640u64);
+    require_true(|intf|::intf_is_strictly_sorted_from(@lower_ids[..], @run_ends[..], @higher_ids[..], cursors.run_count, cursors.edge_count));
+
+    // Verify indexed lookup and two-level binary search past index 512 and run 128.
+    let last: |intf|::OptionalInterference = |intf|::intf_get_from(
+        @lower_ids[..],
+        @run_ends[..],
+        @higher_ids[..],
+        cursors.run_count,
+        cursors.edge_count,
+        639u64
+    );
+    require_true(last.present && last.pair.lower == 159u32 && last.pair.higher == 559u32);
+    let hit: |intf|::BinarySearchResult = |intf|::intf_binary_search_sorted_from(
+        @lower_ids[..],
+        @run_ends[..],
+        @higher_ids[..],
+        cursors.run_count,
+        cursors.edge_count,
+        |intf|::VirtualInterference { lower: 150u32, higher: 450u32 }
+    );
+    require_true(hit.found && hit.index == 602u64);
+    let miss: |intf|::BinarySearchResult = |intf|::intf_binary_search_sorted_from(
+        @lower_ids[..],
+        @run_ends[..],
+        @higher_ids[..],
+        cursors.run_count,
+        cursors.edge_count,
+        |intf|::VirtualInterference { lower: 150u32, higher: 400u32 }
+    );
+    require_true(!miss.found && miss.index == 602u64);
+    |intf|::intf_init(@mutable bufs.table);
+}
