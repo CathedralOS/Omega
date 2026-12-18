@@ -294,41 +294,35 @@ machine build_sorted_canonical_invariant_index(
     machine sift_down(
         heap: @mutable [CanonicalInvariantEntry],
         heap_size: u64,
-        root_index: u64,
-        remaining_depth: u64
+        root_index: u64
     )
         requires heap_size <= heap.length && root_index < heap_size
-        terminates by remaining_depth
+        terminates by heap_size - root_index
     {
-        transition remaining_depth > 0u64 {
+        let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+        match root_index < remaining_after_root {
             false -> {},
             true -> {
-                let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-                match root_index < remaining_after_root {
-                    false -> {},
+                let tail_count: u64 = remaining_after_root - root_index;
+                let left_child: u64 = heap_size - tail_count;
+                let largest_child: u64 = match tail_count > 1u64 {
                     true -> {
-                        let tail_count: u64 = remaining_after_root - root_index;
-                        let left_child: u64 = heap_size - tail_count;
-                        let largest_child: u64 = match tail_count > 1u64 {
-                            true -> {
-                                let right_child: u64 = heap_size - (tail_count - 1u64);
-                                match canonical_entry_sort_less(heap[left_child], heap[right_child]) {
-                                    true -> right_child,
-                                    false -> left_child
-                                }
-                            },
+                        let right_child: u64 = heap_size - (tail_count - 1u64);
+                        match canonical_entry_sort_less(heap[left_child], heap[right_child]) {
+                            true -> right_child,
                             false -> left_child
-                        };
-                        match canonical_entry_sort_less(heap[root_index], heap[largest_child]) {
-                            true -> {
-                                let saved: CanonicalInvariantEntry = heap[root_index];
-                                heap[root_index] = heap[largest_child];
-                                heap[largest_child] = saved;
-                                sift_down(heap, heap_size, largest_child, remaining_depth - 1u64)
-                            },
-                            false -> {}
                         }
-                    }
+                    },
+                    false -> left_child
+                };
+                match canonical_entry_sort_less(heap[root_index], heap[largest_child]) && largest_child < heap_size && heap_size - largest_child < heap_size - root_index {
+                    true -> {
+                        let saved: CanonicalInvariantEntry = heap[root_index];
+                        heap[root_index] = heap[largest_child];
+                        heap[largest_child] = saved;
+                        sift_down(heap, heap_size, largest_child)
+                    },
+                    false -> {}
                 }
             }
         }
@@ -346,7 +340,7 @@ machine build_sorted_canonical_invariant_index(
             false -> {},
             true -> {
                 let root_index: u64 = remaining_roots - 1u64;
-                sift_down(heap, heap_size, root_index, 64u64);
+                sift_down(heap, heap_size, root_index);
                 build_max_heap(heap, heap_size, root_index)
             }
         }
@@ -366,7 +360,7 @@ machine build_sorted_canonical_invariant_index(
                 let saved: CanonicalInvariantEntry = heap[0u64];
                 heap[0u64] = heap[last_index];
                 heap[last_index] = saved;
-                sift_down(heap, last_index, 0u64, 64u64);
+                sift_down(heap, last_index, 0u64);
                 drain_max_heap(heap, last_index)
             }
         }
@@ -415,29 +409,28 @@ machine lookup_sorted_canonical_invariant(
         access_kind: slot.access_kind,
         canonical_slot_index: 0u64
     };
-    bsearch(table, table_count, needle, 0u64, table_count, 64u64)
+    bsearch(table, table_count, needle, 0u64, table_count)
 
     machine bsearch(
         table: @[CanonicalInvariantEntry],
         count: u64,
         needle: CanonicalInvariantEntry,
-        low: u64,
-        high: u64,
-        remaining_depth: u64
+        low_index: u64,
+        remaining_span: u64
     ) -> CanonicalLookupResult
         requires count <= table.length
-        requires low <= high
-        requires high <= count
-        terminates by remaining_depth
+        requires low_index <= count
+        requires remaining_span <= count - low_index
+        terminates by remaining_span
     {
-        transition low == high || remaining_depth == 0u64 {
+        transition remaining_span == 0u64 {
             true -> CanonicalLookupResult { found: false, canonical_slot_index: 0u64 },
             false -> {
-                let half: u64 = (high - low) / 2u64;
-                transition half < high - low {
+                let half_span: u64 = remaining_span / 2u64;
+                transition half_span < remaining_span && half_span < count - low_index {
                     false -> CanonicalLookupResult { found: false, canonical_slot_index: 0u64 },
                     true -> {
-                        let mid: u64 = low + half;
+                        let mid: u64 = low_index + half_span;
                         let entry: CanonicalInvariantEntry = table[mid];
                         let cmp: u8 = canonical_entry_key_compare(entry, needle);
                         match cmp == KEY_CMP_EQUAL {
@@ -447,8 +440,15 @@ machine lookup_sorted_canonical_invariant(
                                 },
                             false ->
                                 match cmp == KEY_CMP_LESS {
-                                    true -> bsearch(table, count, needle, mid + 1u64, high, remaining_depth - 1u64),
-                                    false -> bsearch(table, count, needle, low, mid, remaining_depth - 1u64)
+                                    true -> {
+                                        let next_low: u64 = mid + 1u64;
+                                        let next_span: u64 = remaining_span - half_span - 1u64;
+                                        transition next_low <= count && next_span <= count - next_low && next_span < remaining_span {
+                                            true -> bsearch(table, count, needle, next_low, next_span),
+                                            false -> CanonicalLookupResult { found: false, canonical_slot_index: 0u64 }
+                                        }
+                                    },
+                                    false -> bsearch(table, count, needle, low_index, half_span)
                                 }
                         }
                     }

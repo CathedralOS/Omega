@@ -319,33 +319,34 @@ public machine is_range_covered_into(
     machine sift_down_interval(
         intervals: @mutable [ClippedInterval],
         heap_len: u64,
-        root: u64,
-        steps_remaining: u64
+        root: u64
     )
         requires heap_len <= intervals.length && root < heap_len
-        terminates by steps_remaining
+        terminates by heap_len - root
     {
-        transition steps_remaining > 0u64 && root < 4611686018427387903u64 {
+        let remaining_after_root: u64 = (heap_len - root) - 1u64;
+        transition root < remaining_after_root {
             false -> {},
             true -> {
-                let left: u64 = root * 2u64 + 1u64;
-                match left < heap_len {
-                    false -> {},
+                let tail_count: u64 = remaining_after_root - root;
+                let left: u64 = heap_len - tail_count;
+                let best: u64 = match tail_count > 1u64 {
                     true -> {
-                        let right: u64 = left + 1u64;
-                        let best: u64 = match right < heap_len && interval_less(intervals[left], intervals[right]) {
+                        let right: u64 = heap_len - (tail_count - 1u64);
+                        match interval_less(intervals[left], intervals[right]) {
                             true -> right,
                             false -> left
-                        };
-                        match interval_less(intervals[root], intervals[best]) {
-                            false -> {},
-                            true -> {
-                                let tmp: ClippedInterval = intervals[root];
-                                intervals[root] = intervals[best];
-                                intervals[best] = tmp;
-                                sift_down_interval(intervals, heap_len, best, steps_remaining - 1u64)
-                            }
                         }
+                    },
+                    false -> left
+                };
+                match interval_less(intervals[root], intervals[best]) && best < heap_len && heap_len - best < heap_len - root {
+                    false -> {},
+                    true -> {
+                        let tmp: ClippedInterval = intervals[root];
+                        intervals[root] = intervals[best];
+                        intervals[best] = tmp;
+                        sift_down_interval(intervals, heap_len, best)
                     }
                 }
             }
@@ -364,7 +365,7 @@ public machine is_range_covered_into(
             true -> {},
             false -> {
                 let root: u64 = next_root - 1u64;
-                sift_down_interval(intervals, heap_len, root, 64u64);
+                sift_down_interval(intervals, heap_len, root);
                 build_interval_heap(intervals, heap_len, root)
             }
         }
@@ -384,7 +385,7 @@ public machine is_range_covered_into(
                 let top: ClippedInterval = intervals[0u64];
                 intervals[0u64] = intervals[last];
                 intervals[last] = top;
-                sift_down_interval(intervals, last, 0u64, 64u64);
+                sift_down_interval(intervals, last, 0u64);
                 extract_interval_heap(intervals, last)
             }
         }

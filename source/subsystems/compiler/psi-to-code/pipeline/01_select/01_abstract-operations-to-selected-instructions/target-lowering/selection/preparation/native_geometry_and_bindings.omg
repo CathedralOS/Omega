@@ -235,28 +235,34 @@ machine scalar_entry_equal(
 machine search_closed_scalar_loop(
     catalog: @[ClosedScalarEntry],
     low_index: u64,
-    high_index: u64,
-    query: ClosedScalarEntry,
-    remaining_steps: u64
+    remaining_span: u64,
+    query: ClosedScalarEntry
 ) -> bool
-    requires low_index <= high_index && high_index <= catalog.length
-    terminates by remaining_steps
+    requires low_index <= catalog.length && remaining_span <= catalog.length - low_index
+    terminates by remaining_span
 {
-    transition remaining_steps > 0u64 && low_index < high_index {
-        false -> false,
+    transition remaining_span == 0u64 {
+        true -> false,
         _ -> {
-            let span: u64 = high_index - low_index;
-            let midpoint: u64 = low_index + (span / 2u64);
-            match midpoint < high_index {
+            let half_span: u64 = remaining_span / 2u64;
+            match half_span < remaining_span && half_span < catalog.length - low_index {
                 false -> false,
                 _ -> {
+                    let midpoint: u64 = low_index + half_span;
                     let current_entry: ClosedScalarEntry = catalog[midpoint];
                     match scalar_entry_equal(current_entry, query) {
                         true -> true,
                         _ ->
                             match scalar_entry_less_than(current_entry, query) {
-                                true -> search_closed_scalar_loop(catalog, midpoint + 1u64, high_index, query, remaining_steps - 1u64),
-                                _ -> search_closed_scalar_loop(catalog, low_index, midpoint, query, remaining_steps - 1u64)
+                                true -> {
+                                    let next_low: u64 = midpoint + 1u64;
+                                    let next_span: u64 = remaining_span - half_span - 1u64;
+                                    match next_low <= catalog.length && next_span <= catalog.length - next_low && next_span < remaining_span {
+                                        true -> search_closed_scalar_loop(catalog, next_low, next_span, query),
+                                        _ -> false
+                                    }
+                                },
+                                _ -> search_closed_scalar_loop(catalog, low_index, half_span, query)
                             }
                     }
                 }
@@ -284,7 +290,7 @@ public machine accepted_closed_type(
         _ ->
             match query.kind == SCALAR_KIND_INTEGER && query.bits == 0u16 {
                 true -> false,
-                _ -> search_closed_scalar_loop(catalog, 0u64, catalog_count, query, 65u64)
+                _ -> search_closed_scalar_loop(catalog, 0u64, catalog_count, query)
             }
     }
 }
@@ -727,55 +733,59 @@ machine provider_row_less_than_key(
 machine find_installed_provider_loop(
     installed_providers: @[InstalledProviderRow],
     low_index: u64,
-    high_index: u64,
+    remaining_span: u64,
     caller_machine: u32,
     site_kind: u8,
     site_identifier: u32,
     boundary_identifier: u32,
-    not_found_index: u64,
-    remaining_steps: u64
+    not_found_index: u64
 ) -> u64
-    requires low_index <= high_index && high_index <= installed_providers.length
+    requires low_index <= installed_providers.length && remaining_span <= installed_providers.length - low_index
     requires not_found_index <= installed_providers.length
     ensures result <= installed_providers.length
-    terminates by remaining_steps
+    terminates by remaining_span
 {
-    transition remaining_steps > 0u64 && low_index < high_index {
-        false -> not_found_index,
+    transition remaining_span == 0u64 {
+        true -> not_found_index,
         _ -> {
-            let span: u64 = high_index - low_index;
-            let midpoint: u64 = low_index + (span / 2u64);
-            match midpoint < high_index {
+            let half_span: u64 = remaining_span / 2u64;
+            match half_span < remaining_span && half_span < installed_providers.length - low_index {
                 false -> not_found_index,
                 _ -> {
+                    let midpoint: u64 = low_index + half_span;
                     let current_provider: InstalledProviderRow = installed_providers[midpoint];
                     match provider_row_matches_key(current_provider, caller_machine, site_kind, site_identifier, boundary_identifier) {
                         true -> midpoint,
                         _ ->
                             match provider_row_less_than_key(current_provider, caller_machine, site_kind, site_identifier, boundary_identifier) {
-                                true ->
-                                    find_installed_provider_loop(
-                                        installed_providers,
-                                        midpoint + 1u64,
-                                        high_index,
-                                        caller_machine,
-                                        site_kind,
-                                        site_identifier,
-                                        boundary_identifier,
-                                        not_found_index,
-                                        remaining_steps - 1u64
-                                    ),
+                                true -> {
+                                    let next_low: u64 = midpoint + 1u64;
+                                    let next_span: u64 = remaining_span - half_span - 1u64;
+                                    match next_low <= installed_providers.length && next_span <= installed_providers.length - next_low && next_span < remaining_span {
+                                        true ->
+                                            find_installed_provider_loop(
+                                                installed_providers,
+                                                next_low,
+                                                next_span,
+                                                caller_machine,
+                                                site_kind,
+                                                site_identifier,
+                                                boundary_identifier,
+                                                not_found_index
+                                            ),
+                                        _ -> not_found_index
+                                    }
+                                },
                                 _ ->
                                     find_installed_provider_loop(
                                         installed_providers,
                                         low_index,
-                                        midpoint,
+                                        half_span,
                                         caller_machine,
                                         site_kind,
                                         site_identifier,
                                         boundary_identifier,
-                                        not_found_index,
-                                        remaining_steps - 1u64
+                                        not_found_index
                                     )
                             }
                     }
@@ -1030,8 +1040,7 @@ machine validate_boundary_calls_loop(
                                         site_kind,
                                         call_row.psi_operation,
                                         call_row.boundary_identifier,
-                                        installed_count,
-                                        65u64
+                                        installed_count
                                     );
                                     match boundaries_agree && provider_index < installed_count {
                                         false -> AUDIT_INVALID_CALL_ORIGIN,

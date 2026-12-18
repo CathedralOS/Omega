@@ -756,37 +756,34 @@ public machine plan_dead_pure_materialization_deletions(
 machine sift_down_u64_slice(
     values: @mutable [u64],
     root_index: u64,
-    heap_count: u64,
-    steps_remaining: u64
+    heap_count: u64
 )
     requires heap_count <= values.length && root_index < heap_count
-    terminates by steps_remaining
+    terminates by heap_count - root_index
 {
-    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+    let remaining_after_root: u64 = (heap_count - root_index) - 1u64;
+    match root_index < remaining_after_root {
         false -> {},
         true -> {
-            let left_child: u64 = root_index * 2u64 + 1u64;
-            match left_child < heap_count && left_child < values.length {
+            let tail_count: u64 = remaining_after_root - root_index;
+            let left_child: u64 = heap_count - tail_count;
+            let best_child: u64 = match tail_count > 1u64 {
+                true -> {
+                    let right_child: u64 = heap_count - (tail_count - 1u64);
+                    match values[left_child] < values[right_child] {
+                        true -> right_child,
+                        false -> left_child
+                    }
+                },
+                false -> left_child
+            };
+            match values[root_index] < values[best_child] && best_child < heap_count && heap_count - best_child < heap_count - root_index {
                 false -> {},
                 true -> {
-                    let right_child: u64 = left_child + 1u64;
-                    let best_child: u64 = match right_child < heap_count && right_child < values.length {
-                        true ->
-                            match values[left_child] < values[right_child] {
-                                true -> right_child,
-                                false -> left_child
-                            },
-                        false -> left_child
-                    };
-                    match values[root_index] < values[best_child] {
-                        false -> {},
-                        true -> {
-                            let saved_root: u64 = values[root_index];
-                            values[root_index] = values[best_child];
-                            values[best_child] = saved_root;
-                            sift_down_u64_slice(values, best_child, heap_count, steps_remaining - 1u64)
-                        }
-                    }
+                    let saved_root: u64 = values[root_index];
+                    values[root_index] = values[best_child];
+                    values[best_child] = saved_root;
+                    sift_down_u64_slice(values, best_child, heap_count)
                 }
             }
         }
@@ -805,7 +802,7 @@ machine build_u64_slice_heap(
         true -> {},
         false -> {
             let root_index: u64 = remaining_roots - 1u64;
-            sift_down_u64_slice(values, root_index, value_count, 64u64);
+            sift_down_u64_slice(values, root_index, value_count);
             build_u64_slice_heap(values, root_index, value_count)
         }
     }
@@ -825,7 +822,7 @@ machine drain_u64_slice_heap(
             let top_value: u64 = values[0u64];
             values[0u64] = values[last_index];
             values[last_index] = top_value;
-            sift_down_u64_slice(values, 0u64, last_index, 64u64);
+            sift_down_u64_slice(values, 0u64, last_index);
             drain_u64_slice_heap(values, last_index)
         }
     }
@@ -861,37 +858,34 @@ machine loop_range_is_inner_first(
 machine sift_down_natural_loops(
     loops: @mutable [NaturalLoopRange],
     root_index: u64,
-    heap_count: u64,
-    steps_remaining: u64
+    heap_count: u64
 )
     requires heap_count <= loops.length && root_index < heap_count
-    terminates by steps_remaining
+    terminates by heap_count - root_index
 {
-    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+    let remaining_after_root: u64 = (heap_count - root_index) - 1u64;
+    match root_index < remaining_after_root {
         false -> {},
         true -> {
-            let left_child: u64 = root_index * 2u64 + 1u64;
-            match left_child < heap_count && left_child < loops.length {
+            let tail_count: u64 = remaining_after_root - root_index;
+            let left_child: u64 = heap_count - tail_count;
+            let best_child: u64 = match tail_count > 1u64 {
+                true -> {
+                    let right_child: u64 = heap_count - (tail_count - 1u64);
+                    match loop_range_is_inner_first(loops[left_child], loops[right_child]) {
+                        true -> right_child,
+                        false -> left_child
+                    }
+                },
+                false -> left_child
+            };
+            match loop_range_is_inner_first(loops[root_index], loops[best_child]) && best_child < heap_count && heap_count - best_child < heap_count - root_index {
                 false -> {},
                 true -> {
-                    let right_child: u64 = left_child + 1u64;
-                    let best_child: u64 = match right_child < heap_count && right_child < loops.length {
-                        true ->
-                            match loop_range_is_inner_first(loops[left_child], loops[right_child]) {
-                                true -> right_child,
-                                false -> left_child
-                            },
-                        false -> left_child
-                    };
-                    match loop_range_is_inner_first(loops[root_index], loops[best_child]) {
-                        false -> {},
-                        true -> {
-                            let saved_root: NaturalLoopRange = loops[root_index];
-                            loops[root_index] = loops[best_child];
-                            loops[best_child] = saved_root;
-                            sift_down_natural_loops(loops, best_child, heap_count, steps_remaining - 1u64)
-                        }
-                    }
+                    let saved_root: NaturalLoopRange = loops[root_index];
+                    loops[root_index] = loops[best_child];
+                    loops[best_child] = saved_root;
+                    sift_down_natural_loops(loops, best_child, heap_count)
                 }
             }
         }
@@ -910,7 +904,7 @@ machine build_natural_loops_heap(
         true -> {},
         false -> {
             let root_index: u64 = remaining_roots - 1u64;
-            sift_down_natural_loops(loops, root_index, loop_count, 64u64);
+            sift_down_natural_loops(loops, root_index, loop_count);
             build_natural_loops_heap(loops, root_index, loop_count)
         }
     }
@@ -930,7 +924,7 @@ machine drain_natural_loops_heap(
             let top_loop: NaturalLoopRange = loops[0u64];
             loops[0u64] = loops[last_index];
             loops[last_index] = top_loop;
-            sift_down_natural_loops(loops, 0u64, last_index, 64u64);
+            sift_down_natural_loops(loops, 0u64, last_index);
             drain_natural_loops_heap(loops, last_index)
         }
     }
@@ -4018,37 +4012,34 @@ public machine candidate_has_higher_priority(
 machine sift_down_candidates(
     candidates: @mutable [FloatConstantCandidate],
     root_index: u64,
-    heap_count: u64,
-    steps_remaining: u64
+    heap_count: u64
 )
     requires heap_count <= candidates.length && root_index < heap_count
-    terminates by steps_remaining
+    terminates by heap_count - root_index
 {
-    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+    let remaining_after_root: u64 = (heap_count - root_index) - 1u64;
+    match root_index < remaining_after_root {
         false -> {},
         true -> {
-            let left_child: u64 = root_index * 2u64 + 1u64;
-            match left_child < heap_count && left_child < candidates.length {
+            let tail_count: u64 = remaining_after_root - root_index;
+            let left_child: u64 = heap_count - tail_count;
+            let best_child: u64 = match tail_count > 1u64 {
+                true -> {
+                    let right_child: u64 = heap_count - (tail_count - 1u64);
+                    match candidate_has_higher_priority(candidates[left_child], candidates[right_child]) {
+                        true -> right_child,
+                        false -> left_child
+                    }
+                },
+                false -> left_child
+            };
+            match candidate_has_higher_priority(candidates[root_index], candidates[best_child]) && best_child < heap_count && heap_count - best_child < heap_count - root_index {
                 false -> {},
                 true -> {
-                    let right_child: u64 = left_child + 1u64;
-                    let best_child: u64 = match right_child < heap_count && right_child < candidates.length {
-                        true ->
-                            match candidate_has_higher_priority(candidates[left_child], candidates[right_child]) {
-                                true -> right_child,
-                                false -> left_child
-                            },
-                        false -> left_child
-                    };
-                    match candidate_has_higher_priority(candidates[root_index], candidates[best_child]) {
-                        false -> {},
-                        true -> {
-                            let saved_root: FloatConstantCandidate = candidates[root_index];
-                            candidates[root_index] = candidates[best_child];
-                            candidates[best_child] = saved_root;
-                            sift_down_candidates(candidates, best_child, heap_count, steps_remaining - 1u64)
-                        }
-                    }
+                    let saved_root: FloatConstantCandidate = candidates[root_index];
+                    candidates[root_index] = candidates[best_child];
+                    candidates[best_child] = saved_root;
+                    sift_down_candidates(candidates, best_child, heap_count)
                 }
             }
         }
@@ -4067,7 +4058,7 @@ machine build_candidates_heap(
         true -> {},
         false -> {
             let root_index: u64 = remaining_roots - 1u64;
-            sift_down_candidates(candidates, root_index, candidate_count, 64u64);
+            sift_down_candidates(candidates, root_index, candidate_count);
             build_candidates_heap(candidates, root_index, candidate_count)
         }
     }
@@ -4087,7 +4078,7 @@ machine drain_candidates_heap(
             let top_candidate: FloatConstantCandidate = candidates[0u64];
             candidates[0u64] = candidates[last_index];
             candidates[last_index] = top_candidate;
-            sift_down_candidates(candidates, 0u64, last_index, 64u64);
+            sift_down_candidates(candidates, 0u64, last_index);
             drain_candidates_heap(candidates, last_index)
         }
     }
@@ -4128,37 +4119,34 @@ machine removal_position_eq(
 machine sift_down_removals(
     removals: @mutable [RemovalPosition],
     root_index: u64,
-    heap_count: u64,
-    steps_remaining: u64
+    heap_count: u64
 )
     requires heap_count <= removals.length && root_index < heap_count
-    terminates by steps_remaining
+    terminates by heap_count - root_index
 {
-    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+    let remaining_after_root: u64 = (heap_count - root_index) - 1u64;
+    match root_index < remaining_after_root {
         false -> {},
         true -> {
-            let left_child: u64 = root_index * 2u64 + 1u64;
-            match left_child < heap_count && left_child < removals.length {
+            let tail_count: u64 = remaining_after_root - root_index;
+            let left_child: u64 = heap_count - tail_count;
+            let best_child: u64 = match tail_count > 1u64 {
+                true -> {
+                    let right_child: u64 = heap_count - (tail_count - 1u64);
+                    match removal_position_lt(removals[left_child], removals[right_child]) {
+                        true -> right_child,
+                        false -> left_child
+                    }
+                },
+                false -> left_child
+            };
+            match removal_position_lt(removals[root_index], removals[best_child]) && best_child < heap_count && heap_count - best_child < heap_count - root_index {
                 false -> {},
                 true -> {
-                    let right_child: u64 = left_child + 1u64;
-                    let best_child: u64 = match right_child < heap_count && right_child < removals.length {
-                        true ->
-                            match removal_position_lt(removals[left_child], removals[right_child]) {
-                                true -> right_child,
-                                false -> left_child
-                            },
-                        false -> left_child
-                    };
-                    match removal_position_lt(removals[root_index], removals[best_child]) {
-                        false -> {},
-                        true -> {
-                            let saved_root: RemovalPosition = removals[root_index];
-                            removals[root_index] = removals[best_child];
-                            removals[best_child] = saved_root;
-                            sift_down_removals(removals, best_child, heap_count, steps_remaining - 1u64)
-                        }
-                    }
+                    let saved_root: RemovalPosition = removals[root_index];
+                    removals[root_index] = removals[best_child];
+                    removals[best_child] = saved_root;
+                    sift_down_removals(removals, best_child, heap_count)
                 }
             }
         }
@@ -4177,7 +4165,7 @@ machine build_removals_heap(
         true -> {},
         false -> {
             let root_index: u64 = remaining_roots - 1u64;
-            sift_down_removals(removals, root_index, removal_count, 64u64);
+            sift_down_removals(removals, root_index, removal_count);
             build_removals_heap(removals, root_index, removal_count)
         }
     }
@@ -4197,7 +4185,7 @@ machine drain_removals_heap(
             let top_removal: RemovalPosition = removals[0u64];
             removals[0u64] = removals[last_index];
             removals[last_index] = top_removal;
-            sift_down_removals(removals, 0u64, last_index, 64u64);
+            sift_down_removals(removals, 0u64, last_index);
             drain_removals_heap(removals, last_index)
         }
     }
