@@ -332,3 +332,90 @@ public machine test_from_saved_shared_library_validation(
     require_true(ok.labels_written == 1u64);
     require_true(bufs.out_labels[0u64].boundary_id == 3u32)
 }
+
+machine fill_reverse_duplicate_boundaries(
+    boundaries: @mutable [u32],
+    slot_index: u64
+)
+    requires boundaries.length <= 1000u64 && slot_index <= boundaries.length
+    terminates by boundaries.length - slot_index
+{
+    transition slot_index < boundaries.length {
+        false -> {},
+        true -> {
+            let reverse_index: u64 = boundaries.length - 1u64 - slot_index;
+            boundaries[slot_index] = ((reverse_index % 40u64) + 10u64) as u32;
+            fill_reverse_duplicate_boundaries(boundaries, slot_index + 1u64)
+        }
+    }
+}
+
+machine check_boundaries_strictly_ascending_from_ten(
+    boundaries: @[u32],
+    count: u64,
+    slot_index: u64
+) -> bool
+    requires count <= boundaries.length && count <= 1000u64 && slot_index <= count
+    terminates by count - slot_index
+{
+    transition slot_index < count {
+        false -> true,
+        true ->
+            match boundaries[slot_index] == (slot_index + 10u64) as u32 {
+                false -> false,
+                true -> check_boundaries_strictly_ascending_from_ten(boundaries, count, slot_index + 1u64)
+            }
+    }
+}
+
+public machine test_heapsort_large_boundaries_dedup(
+    bufs: @mutable ProviderDemandTestBufs
+)
+    satisfies ProviderDemandTests::run
+    crashes? Trap
+{
+    mutable large_boundaries: [u32; 80];
+    fill_reverse_duplicate_boundaries(@mutable large_boundaries[..], 0u64);
+    let dedup_count: u64 = |pd|::sort_and_dedup_boundaries(@mutable large_boundaries[..], 80u64);
+    require_true(dedup_count == 40u64);
+    require_true(check_boundaries_strictly_ascending_from_ten(@large_boundaries[..], 40u64, 0u64));
+
+    // Also exercise through from_saved_shared_library end-to-end with 80 reverse-ordered boundaries.
+    fill_reverse_duplicate_boundaries(@mutable large_boundaries[..], 0u64);
+    let art: |pd|::ArtifactPublicationHeader = sample_artifact(true, false);
+    let inst: |pd|::ProviderInstallationHandle = |pd|::ProviderInstallationHandle {
+        artifact: art.manifest_identity,
+        profile: 2u32,
+        bindings_start: 0u64,
+        bindings_len: 0u64,
+        has_package_permissions: true,
+        semantic_bindings_start: 0u64,
+        semantic_bindings_len: 0u64
+    };
+    bufs.boundary_machines[0u64] = |pd|::BoundaryMachineRecord {
+        boundary_id: 10u32,
+        identity_id: 100u32,
+        has_identity_text: true
+    };
+    bufs.boundary_machines[1u64] = |pd|::BoundaryMachineRecord {
+        boundary_id: 49u32,
+        identity_id: 490u32,
+        has_identity_text: true
+    };
+    let res: |pd|::IssuedDemandOutcome = |pd|::from_saved_shared_library(
+        art,
+        2u32,
+        1u64,
+        inst,
+        @bufs.boundary_machines[0u64..2u64],
+        @mutable large_boundaries[..],
+        80u64,
+        55u64,
+        @mutable bufs.out_labels[..]
+    );
+    require_true(res.status == |pd|::DEMAND_OK);
+    require_true(res.requested_boundaries_len == 40u64);
+    require_true(check_boundaries_strictly_ascending_from_ten(@large_boundaries[..], 40u64, 0u64));
+    require_true(res.labels_written == 2u64);
+    require_true(bufs.out_labels[0u64].boundary_id == 10u32 && bufs.out_labels[1u64].boundary_id == 49u32);
+}
