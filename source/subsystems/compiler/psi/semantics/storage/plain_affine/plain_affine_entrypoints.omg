@@ -156,6 +156,17 @@ public machine pa_borrowed_address_is_live(
     |lv|::borrowed_address_is_live(block_end, has_last_use, last_use_pos, query_pos)
 }
 
+public machine pa_compute_live_entries_csr(
+    block_count: u64,
+    uses_masks: @[u64],
+    def_masks: @[u64],
+    succ_offsets: @[u64],
+    succ_targets: @[u64],
+    live_out: @mutable [u64]
+) -> bool {
+    |lv|::compute_live_entries_csr(block_count, uses_masks, def_masks, succ_offsets, succ_targets, live_out)
+}
+
 // Wires direct module `permissions`.
 public machine pa_declared_multiplicity(
     decl_mult: u32,
@@ -172,4 +183,22 @@ public machine pa_requires_carried_affine_multiplicity(
     shape: u32
 ) -> bool {
     |pm|::requires_carried_affine_multiplicity(is_block_param, access, multiplicity, is_copyable, shape)
+}
+
+public machine pa_validate_type_permissions_unbounded(
+    types: @[|pm|::TypePermDesc],
+    num_types: u64,
+    children: @[u64]
+) -> u32 {
+    |pm|::validate_type_permissions_unbounded(types, num_types, children)
+}
+
+public machine pa_prepare_disposition_with_scratch(
+    types: @[|pm|::TypePermDesc],
+    num_types: u64,
+    children: @[u64],
+    ty_id: u64,
+    rows_scratch: @mutable [u32]
+) -> u32 {
+    |pm|::prepare_disposition_with_scratch(types, num_types, children, ty_id, rows_scratch)
 }
