@@ -25,7 +25,6 @@ use super::bounded_git_fetch_arguments;
 use super::exact_objects::exact_revision_needs_fetch;
 use super::selection::GitRevisionSelection;
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn inspect_verified_git_cache_entry<Evidence>(
     executor: &GitExecutor,
     cache_directory: &CapabilityDirectory,

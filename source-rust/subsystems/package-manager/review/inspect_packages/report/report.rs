@@ -104,7 +104,6 @@ pub(super) fn render(
     Ok(output.text)
 }
 
-#[allow(clippy::too_many_arguments)]
 fn contents(
     output: &mut Output,
     target: TargetProfile,

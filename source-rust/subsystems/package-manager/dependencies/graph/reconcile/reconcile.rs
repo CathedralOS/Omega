@@ -596,7 +596,6 @@ fn paths_to_package(
     paths
 }
 
-#[allow(clippy::too_many_arguments)]
 fn collect_paths(
     root: &PackageKey,
     current_index: usize,

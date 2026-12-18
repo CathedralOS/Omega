@@ -102,7 +102,6 @@ impl VerifiedGitRepository {
         .map(|(verified, _)| verified)
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn open_with_config(
         cache_parent: &CapabilityDirectory,
         entry_name: &OsStr,

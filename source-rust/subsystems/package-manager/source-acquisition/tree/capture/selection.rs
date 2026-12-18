@@ -644,7 +644,6 @@ fn list_and_partition_directory(
     Ok((child_dirs, child_leaves))
 }
 
-#[allow(clippy::too_many_arguments)]
 fn run_capture_task(
     task: CaptureTask,
     root_directory: &CapabilityDirectory,
@@ -714,7 +713,6 @@ fn run_capture_task(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn process_child(
     item: ChildWork,
     root_directory: &CapabilityDirectory,

@@ -37,7 +37,6 @@ pub(crate) use providers::{
 pub use terminal_permissions::{
     PackagePolicyTerminalPermission, PackagePolicyTerminalPermissions, PackagePolicyTerminalService,
 };
-#[allow(clippy::module_inception)]
 mod provider_policy;
 mod providers;
 mod terminal_permissions;

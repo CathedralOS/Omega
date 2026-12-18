@@ -23,22 +23,10 @@ pub(crate) use data::{
     encode_data_field, encode_data_member, encode_data_properties, encode_optional_u64,
     encode_relevance,
 };
-#[allow(
-    unused_imports,
-    reason = "retain every established declaration encoder entry point"
-)]
 pub(crate) use dependency_trust::{
     encode_dangerous_authority, encode_dangerous_authority_slack, semantic_dependency_kind_tag,
 };
-#[allow(
-    unused_imports,
-    reason = "retain every established declaration encoder entry point"
-)]
 pub(crate) use domains::encode_domain_establishment_route;
-#[allow(
-    unused_imports,
-    reason = "retain every established declaration encoder entry point"
-)]
 pub(crate) use traits::encode_trait_parent;
 
 // Canonical encoding for conformance bounds in declaration signatures.

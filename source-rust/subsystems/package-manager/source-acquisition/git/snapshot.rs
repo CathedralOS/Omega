@@ -133,7 +133,6 @@ fn tree_publication_name(tree: &str) -> String {
     name
 }
 
-#[allow(clippy::too_many_arguments)]
 fn resolve_git_snapshot_in_collection(
     executor: &GitExecutor,
     kind: StorageCustodyKind,
