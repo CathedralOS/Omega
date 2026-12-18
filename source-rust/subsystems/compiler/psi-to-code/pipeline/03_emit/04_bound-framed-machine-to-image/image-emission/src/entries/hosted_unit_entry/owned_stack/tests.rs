@@ -58,6 +58,12 @@ fn stack_switch_replay_rejects_changed_backing_call_restore_and_completion() {
             bytes[field..field + 4].copy_from_slice(&displacement.to_le_bytes());
         }
         validate_x86_64(target, &bytes, address, entry, bss, partitions).unwrap();
+        if target == target::NativeTarget::linux_x64() {
+            assert_eq!(&bytes[26..28], &[0x31, 0xff]);
+            let mut overlong = bytes.clone();
+            overlong.splice(26..28, [0xbf, 0, 0, 0, 0]);
+            assert!(validate_x86_64(target, &overlong, address, entry, bss, partitions).is_err());
+        }
         for bit in 0..bytes.len() * 8 {
             let mut changed = bytes.clone();
             changed[bit / 8] ^= 1 << (bit % 8);

@@ -1,9 +1,9 @@
 //! Inspect the ABI frame, body call and completion of an emitted hosted loader entry.
 use target::NativeTarget;
 
-// mov edi, 0; mov eax, __NR_exit_group; syscall; ud2
+// xor edi, edi; mov eax, __NR_exit_group; syscall; ud2
 pub(crate) const LINUX_X64_EXIT_ZERO: &[u8] =
-    &[0xbf, 0, 0, 0, 0, 0xb8, 231, 0, 0, 0, 0x0f, 5, 0x0f, 0x0b];
+    &[0x31, 0xff, 0xb8, 231, 0, 0, 0, 0x0f, 5, 0x0f, 0x0b];
 
 pub(crate) fn matches_entry(
     target: NativeTarget,

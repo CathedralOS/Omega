@@ -308,7 +308,7 @@ pub(super) fn optimize_x86_64_region(
         if region[i].bytes.is_empty() {
             continue;
         }
-        if let Some(dst) = match_mov_r32_zero(&region[i].bytes)
+        if let Some((dst, 0)) = match_mov_imm_to_gpr(&region[i].bytes)
             && flags_cursor.is_dead_from(region, i + 1, flags_dead_at_end)
         {
             encode_xor_r32_self(dst, &mut region[i].bytes);
@@ -326,6 +326,23 @@ pub(super) fn optimize_x86_64_region(
     let mut i = 0;
     while i < len {
         if region[i].bytes.is_empty() {
+            i += 1;
+            continue;
+        }
+        // Scalar selection can put both instructions in a single span. Match
+        // the entire suffix and keep the original instruction identity.
+        let bytes = &region[i].bytes;
+        if bytes.len() >= 6
+            && let Some((source, destination)) = match_mov_r64_r64(&bytes[..3])
+            && source != destination
+            && destination != 4
+            && let Some(lea) = try_fold_mov_and_alu_to_lea(&bytes[3..], source, destination)
+            && lea.len() < bytes.len()
+            && flags_cursor.is_dead_from(region, i + 1, flags_dead_at_end)
+        {
+            region[i].bytes = lea;
+            changed = true;
+            flags_cursor.valid = false;
             i += 1;
             continue;
         }
@@ -1394,21 +1411,6 @@ fn try_fold_mov_r64_into_scalar_mem_op(bytes: &[u8], src: u8, dst: u8) -> Option
     out.extend_from_slice(&bytes[op_start..modrm_idx]);
     new_addr.emit(new_reg & 7, &mut out);
     Some((out, overwrites_dst))
-}
-
-/// Match `mov r32, 0` (`b8..bf 00 00 00 00`, `41 b8..bf 00 00 00 00`) or
-/// `movq $0, r64` (`48|49 c7 c0..c7 00 00 00 00`).
-fn match_mov_r32_zero(bytes: &[u8]) -> Option<u8> {
-    match bytes {
-        [op @ 0xb8..=0xbf, 0, 0, 0, 0] => Some(op - 0xb8),
-        [0x41, op @ 0xb8..=0xbf, 0, 0, 0, 0] => Some(8 + (op - 0xb8)),
-        [rex @ (0x48 | 0x49), 0xc7, modrm, 0, 0, 0, 0]
-            if (*modrm >> 6) == 3 && ((*modrm >> 3) & 7) == 0 =>
-        {
-            Some((modrm & 7) | ((rex & 1) << 3))
-        }
-        _ => None,
-    }
 }
 
 fn encode_xor_r32_self(reg: u8, out: &mut Vec<u8>) {

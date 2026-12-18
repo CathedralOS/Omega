@@ -2895,3 +2895,36 @@ fn aarch64_fail_closed_encoders_and_unallocated_immediate_and_bitfield_encodings
     assert!(!decode_aarch64(0x5300_1c20).is_barrier); // ubfm w0, w1, #0, #7 (uxtb)
     assert!(!decode_aarch64(0xd340_1c20).is_barrier); // ubfm x0, x1, #0, #7
 }
+
+#[test]
+fn x86_single_span_folds_require_dead_flags_and_exact_operands() {
+    use super::x86_peephole::optimize_x86_64_region;
+
+    let optimize = |bytes: &[u8], flags_dead| {
+        let mut fragment = make_x86_single_block_fragment(&[bytes]);
+        let rows = &mut fragment.blocks[0].instructions;
+        optimize_x86_64_region(rows, flags_dead, u16::MAX);
+        rows[0].bytes.clone()
+    };
+    // movabs $0, %r9
+    let zero = [0x49, 0xb9, 0, 0, 0, 0, 0, 0, 0, 0];
+    assert_eq!(optimize(&zero, true), [0x45, 0x31, 0xc9]);
+    assert_eq!(optimize(&zero, false), zero);
+    let mut high_bit = zero;
+    high_bit[9] = 0x80;
+    assert_eq!(optimize(&high_bit, true), high_bit);
+
+    // mov %r12, %r9 followed by shl $1, %r9
+    let double = [0x4d, 0x89, 0xe1, 0x49, 0xd1, 0xe1];
+    assert_eq!(optimize(&double, true), [0x4f, 0x8d, 0x0c, 0x24]);
+    assert_eq!(optimize(&double, false), double);
+    let mut other_register = double;
+    other_register[5] = 0xe2;
+    assert_eq!(optimize(&other_register, true), other_register);
+    // A scaled index with no base needs a disp32 and would grow this span.
+    let quadruple = [0x4d, 0x89, 0xe1, 0x49, 0xc1, 0xe1, 2];
+    assert_eq!(optimize(&quadruple, true), quadruple);
+    let add = [0x48, 0x89, 0xf8, 0x48, 0x01, 0xf0];
+    assert_eq!(optimize(&add, true), [0x48, 0x8d, 0x04, 0x37]);
+    assert_eq!(optimize(&add, false), add);
+}
