@@ -3428,7 +3428,7 @@ fn lower_from_side_tables_internal(
         })
         .collect();
 
-    let conformance_members: Vec<SideTableLoweredConformanceMember> = context
+    let mut conformance_members: Vec<SideTableLoweredConformanceMember> = context
         .machine_plans
         .iter()
         .filter(|plan| plan.state_index == 0)
@@ -3456,6 +3456,18 @@ fn lower_from_side_tables_internal(
             })
         })
         .collect();
+
+    for method in &context.selected_provider_methods {
+        // Unreached defaults have no machine in this Product.
+        if let Some(machine_id) = context.machine_for_item_handle(method.implementation) {
+            conformance_members.push(SideTableLoweredConformanceMember {
+                conformance_symbol_id: method.conformance.raw(),
+                requirement: Some(method.requirement),
+                machine_id,
+                boundary_id: None,
+            });
+        }
+    }
 
     let mut machine_sources: arena::IdTable<MachineId, _> = arena::IdTable::default();
     if sources.is_some() || !extra_root_machines.is_empty() {
