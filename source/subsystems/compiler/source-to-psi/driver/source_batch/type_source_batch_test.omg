@@ -1414,6 +1414,49 @@ public machine test_integer_array_literals_check_each_receiving_element()
     }
 }
 
+public machine test_byte_domain_retains_the_sealed_observation_on_its_page()
+    satisfies TypeSourceBatchTests::run
+    crashes? Trap
+{
+    let bytes: @[u8] = "use {omega}/language/core/collections/byte_observation.omg as obs; domain[u8]::Text requires |obs|::valid_utf8(@self[..]); domain[u8]::Other;core/collections/byte_observation.omgpublic machine valid_utf8<'input>(bytes: @'input [u8]) -> bool reaches none;";
+    let entry: @[u8] = @bytes[..141];
+    let files: [|custody|::SourceFile; 2] = [
+        file(0, 0, entry.length),
+        |custody|::SourceFile {
+            source_id: |source_text|::source_id_new(1),
+            origin: |custody|::SOURCE_ORIGIN_TOOLCHAIN,
+            path: |custody|::TextSpan { start: entry.length, len: 37 },
+            source: |custody|::TextSpan { start: 178, len: 76 },
+            ..
+        }
+    ];
+    let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
+    mutable pages: [|batch|::ParsedSource; 2];
+    mutable bindings: [|resolve_batch|::ResolvedPage; 2];
+    mutable resolved: |side|::ResolvedSyntaxSideTable;
+    mutable typed: |types|::TypedSyntaxSideTable;
+    mutable output: [|type_batch|::TypedPage; 2];
+    check(|batch|::parse_selected(@files[..], bytes, @all, 5u32, @mutable pages[..]) in |batch|::BatchResult::Complete);
+    check(|resolve_batch|::resolve_module_pages(bytes, @pages[..], @mutable bindings[..], @mutable resolved) in |resolve_batch|::ModuleResult::Complete);
+    check(|type_batch|::type_with_entry(
+        entry,
+        @pages[0].parsed.roots,
+        @bindings[0],
+        bytes,
+        @pages[1..],
+        @bindings[1..],
+        @mutable resolved,
+        @mutable typed,
+        @mutable output[..]
+    ) in |type_batch|::ModuleResult::Complete);
+    check(resolved.domain_count == 2);
+    let text: u64 = resolved.domains[0].symbol as u64;
+    let other: u64 = resolved.domains[1].symbol as u64;
+    check(text > 0 && text <= typed.domain_predicates.length && other > 0 && other <= typed.domain_predicates.length);
+    check(typed.domain_predicates[text - 1].byte_mask == 1);
+    check(typed.domain_predicates[other - 1].byte_mask == 0);
+}
+
 public machine test_shared_byte_view_selects_its_own_slice_domain()
     satisfies TypeSourceBatchTests::run
     crashes? Trap

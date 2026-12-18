@@ -1,7 +1,6 @@
-// byte_predicates.rs::domain_byte_predicate_fact. The installed calling
-// vocabulary shares no expression slots with the policy body. Retain the
-// primitive while the original declaration and its import page are live.
-// Resolution separately checks the direct [u8] carrier at each field use.
+// byte_predicates.rs::domain_byte_predicate_fact. Capture the sealed
+// observation while the declaring page still owns its imports and facts.
+// Both ordinary typing and installed calling policies verify the carrier.
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use driver/source_batch/entry/entry_calling.omg as calling;
 use {syntax_trees_text}/declarations.omg as decl;
