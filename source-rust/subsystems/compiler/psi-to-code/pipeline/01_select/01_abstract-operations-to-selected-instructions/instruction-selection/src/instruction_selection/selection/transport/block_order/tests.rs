@@ -90,3 +90,17 @@ fn ready_blocks_preserve_a_long_reverse_chain() {
         Some((0..count).rev().collect())
     );
 }
+
+#[test]
+fn ordered_blocks_csr_rejects_malformed_csr_and_matches_valid_graphs() {
+    // Valid diamond: 0 -> {2, 1}, 1 -> {3}, 2 -> {3}, 3 -> {}.
+    assert_eq!(
+        super::ordered_blocks_csr(4, &[0, 2, 3, 4, 4], &[2, 1, 3, 3], 0),
+        Some(vec![0, 1, 2, 3])
+    );
+    // Reject wrong offset length, trailing length mismatch, non-monotonic offsets, and OOB target.
+    assert_eq!(super::ordered_blocks_csr(2, &[0, 1], &[1], 0), None);
+    assert_eq!(super::ordered_blocks_csr(2, &[0, 1, 2], &[1], 0), None);
+    assert_eq!(super::ordered_blocks_csr(2, &[2, 1, 2], &[1, 0], 0), None);
+    assert_eq!(super::ordered_blocks_csr(2, &[0, 1, 1], &[2], 0), None);
+}
