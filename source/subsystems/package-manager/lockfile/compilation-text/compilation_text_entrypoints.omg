@@ -27,6 +27,46 @@ public machine comp_budget_elements(
     |ct|::comp_budget_elements(b, count)
 }
 
+public machine decode_lower_hex_bytes_into(
+    hex_buf: @[u8],
+    out_buf: @mutable [u8],
+    budget: @mutable |ct|::CompBudget
+) -> |ct|::DecodeHexOutcome {
+    |ct|::decode_lower_hex_bytes_into(hex_buf, out_buf, budget)
+}
+
+public machine validate_compilation_record_in_slice(
+    text_len: u64,
+    compiler_hi: u64,
+    compiler_lo: u64,
+    parsed_coords: |ct|::CompCoordinates,
+    expected_coords: |ct|::CompCoordinates,
+    bindings: @[|ct|::SemanticBindingRow],
+    binding_count: u64,
+    perms: @[|ct|::PermissionRow],
+    has_native_row: bool,
+    native_hex: @[u8],
+    native_decoded_nonempty: bool,
+    native_out: @mutable [u8],
+    budget: @mutable |ct|::CompBudget
+) -> |ct|::CompReadOutcome {
+    |ct|::validate_compilation_record_in_slice(
+        text_len,
+        compiler_hi,
+        compiler_lo,
+        parsed_coords,
+        expected_coords,
+        bindings,
+        binding_count,
+        perms,
+        has_native_row,
+        native_hex,
+        native_decoded_nonempty,
+        native_out,
+        budget
+    )
+}
+
 public machine is_valid_role_tag(
     role_tag: u64
 ) -> bool {
