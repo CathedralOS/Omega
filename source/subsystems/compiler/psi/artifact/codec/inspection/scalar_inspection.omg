@@ -1,3 +1,4 @@
+use {psi_artifact_wire}/codecs/machines/scalar_intervals.omg as ranges;
 // Close the checked declarations, machine bodies, and direct calls of a named scalar program.
 use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as record_types;
 use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
@@ -516,7 +517,7 @@ machine linked(
     reach: @mutable Reachability,
     summary: @ScalarProgram,
     params: @[|scalar|::ScalarValue],
-    ops: @[|scalar|::ScalarOperation],
+    ops: @mutable [|scalar|::ScalarOperation],
     arguments: @[u64],
     machine_index: u64
 ) -> bool
@@ -528,15 +529,16 @@ machine linked(
         machine_index >= summary.machines.length -> false,
         _ -> {
             let row: MachineSummary = summary.machines[machine_index];
-            transition (row.body.requirements.count == 0 || !matches_entry(summary.entry, row.id)) && row.first_operation <= ops.length && row.first_parameter <= params.length
-                    && (row.body.tail_count == 0 || linked_heads(graph, reach, summary, params, machine_index, row.body.block_count)) && check_calls(
+            transition (row.body.requirements.count == 0 || !matches_entry(summary.entry, row.id)) && row.first_operation <= ops.length && row.body.operation_count <= ops.length - row.first_operation
+                    && row.first_parameter <= params.length && row.body.parameter_count <= params.length - row.first_parameter && (row.body.tail_count == 0
+                    || linked_heads(graph, reach, summary, params, machine_index, row.body.block_count)) && check_calls(
                     bytes,
                     graph,
                     reach,
                     summary,
                     params,
-                    @params[row.first_parameter..params.length],
-                    @ops[row.first_operation..ops.length],
+                    @params[row.first_parameter..row.first_parameter + row.body.parameter_count],
+                    @mutable ops[row.first_operation..row.first_operation + row.body.operation_count],
                     arguments,
                     row,
                     row.body.origins,
@@ -608,7 +610,7 @@ machine check_calls(
     summary: @ScalarProgram,
     params: @[|scalar|::ScalarValue],
     caller_params: @[|scalar|::ScalarValue],
-    caller_ops: @[|scalar|::ScalarOperation],
+    caller_ops: @mutable [|scalar|::ScalarOperation],
     arguments: @[u64],
     caller: MachineSummary,
     origins: |inputs|::Origins,
@@ -619,13 +621,28 @@ machine check_calls(
     terminates by caller.body.operation_count - operation_index
 {
     transition {
-        operation_index == caller.body.operation_count -> |inputs|::complete(@origins),
+        operation_index == caller.body.operation_count ->
+            |inputs|::complete(@origins) && |scalar|::proves_normal_bound(bytes, @caller.body, @summary.blocks, caller_params, @caller_ops[..]),
         operation_index >= caller_ops.length -> false,
         // The native reader checks record operations against their places
         // and trapping operations against the caller's Trap route.
         // Keep every other non-leaf subject to the direct-call checks below.
-        (caller_ops[operation_index].kind >= |scalar|::INTEGER_CONSTANT && caller_ops[operation_index].kind <= |scalar|::INTEGER_WIDEN) || |scalar|::native_checked_integer(caller_ops[operation_index].kind) || |scalar|::local_record_operation(caller_ops[operation_index].kind) || (caller.body.has_trapping_integer && |scalar|::is_trapping_integer(@caller_ops[operation_index])) ->
-            check_calls(bytes, graph, reach, summary, params, caller_params, caller_ops, arguments, caller, origins, operation_index + 1, ordinal),
+        (caller_ops[operation_index].kind >= |scalar|::INTEGER_CONSTANT && caller_ops[operation_index].kind <= |scalar|::INTEGER_WIDEN) || |scalar|::native_checked_integer(caller_ops[operation_index].kind) || |scalar|::local_record_operation(caller_ops[operation_index].kind) || (caller.body.has_trapping_integer && |scalar|::is_trapping_integer(@caller_ops[operation_index])) -> {
+            match caller.body.result_bound.present || caller.body.call_obligation_count != 0 {
+                true -> {
+                    let derived: |ranges|::ScalarInterval = |scalar|::result_interval(
+                        bytes,
+                        caller.body.requirements,
+                        caller_params,
+                        @caller_ops[..operation_index],
+                        caller_ops[operation_index]
+                    );
+                    caller_ops[operation_index].result_interval = derived;
+                },
+                false -> {}
+            };
+            check_calls(bytes, graph, reach, summary, params, caller_params, caller_ops, arguments, caller, origins, operation_index + 1, ordinal)
+        },
         !|scalar|::direct_call(caller_ops[operation_index].kind) -> false,
         _ -> {
             let op: |scalar|::ScalarOperation = caller_ops[operation_index];
@@ -649,7 +666,7 @@ machine check_calls(
                             callee.body,
                             @summary.blocks,
                             caller_params,
-                            caller_ops,
+                            @caller_ops[..],
                             @params[callee.first_parameter..params.length],
                             arguments,
                             operation_index,
@@ -669,7 +686,13 @@ machine check_calls(
                             callee.body.layout.parameters.span,
                             op.record_arguments.count as u64
                         ) {
-                        true ->
+                        true -> {
+                            // Use a postcondition only after validating this invocation.
+                            // The whole graph must close, without circular guarantees.
+                            caller_ops[operation_index].result_interval = match !recursive && callee.body.result_bound.present {
+                                true -> callee.body.result_bound.range,
+                                false -> |ranges|::full_range(op.result.scalar_type)
+                            };
                             check_calls(
                                 bytes,
                                 graph,
@@ -683,7 +706,8 @@ machine check_calls(
                                 resolved,
                                 operation_index + 1,
                                 ordinal +| 1
-                            ),
+                            )
+                        },
                         _ -> false
                     }
                 }

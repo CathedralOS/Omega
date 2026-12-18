@@ -7721,8 +7721,11 @@ machine build_identities(
                         scratch.call_count[machine_index] = count_calls_in_machine(input, spec, 0, 0);
                         scratch.crash_count[machine_index] = count_crashes_in_machine(input, spec, 0, 0);
                         // A machine can also own obligations for results, operations or argument transfers.
-                        scratch.obligation_owners[machine_index] = match input.guarantees[machine_index].value_id != 0 || scratch.crash_count[machine_index] != 0
-                                || has_block_obligations(input, spec, spec.block_count) {
+                        scratch.obligation_owners[machine_index] = match spec.contract_ensure_count != 0 || has_result_bound(
+                                input,
+                                machine_index,
+                                spec.result.id
+                            ) || scratch.crash_count[machine_index] != 0 || has_block_obligations(input, spec, spec.block_count) {
                             true -> 1,
                             false -> 0
                         };
