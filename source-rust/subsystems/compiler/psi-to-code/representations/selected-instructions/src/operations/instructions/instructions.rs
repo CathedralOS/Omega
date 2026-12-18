@@ -686,6 +686,7 @@ pub enum SelectedInstructionKind {
         lanes: [u8; 8],
     },
     PackedWidenU8x8ToI16x8Reg,
+    PackedWidenHighU8x16ToI16x8Reg,
     PackedNarrowI16x8ToU8x8SaturatingReg,
     PackedAddU8x16Reg,
     PackedMinI16x8Reg,
@@ -949,9 +950,13 @@ pub enum SelectedInstructionKind {
     PackedWidenAddU8x8ToI16x8Reg,
     PackedWidenAddHighU8x16ToI16x8Reg,
     PackedWidenMulU8x8ToU16x8Reg,
+    PackedWidenMulHighU8x16ToU16x8Reg,
     PackedWidenMulAddU8x8ToU16x8Reg,
+    PackedWidenMulAddHighU8x16ToU16x8Reg,
     PackedWidenMulI16x4ToI32x4Reg,
+    PackedWidenMulHighI16x8ToI32x4Reg,
     PackedWidenMulAddI16x4ToI32x4Reg,
+    PackedWidenMulAddHighI16x8ToI32x4Reg,
     PackedUdotAddU8x16ToU32x4Reg,
     PackedSdotAddI8x16ToI32x4Reg,
     PackedUsdotAddU8I8x16ToI32x4Reg,
@@ -1634,6 +1639,7 @@ macro_rules! dedicated_selected_forms {
             | $crate::SelectedInstructionKind::PackedShiftRightArithmeticI16x8Reg { .. }
             | $crate::SelectedInstructionKind::PackedShuffleI16x8Reg { .. }
             | $crate::SelectedInstructionKind::PackedWidenU8x8ToI16x8Reg
+            | $crate::SelectedInstructionKind::PackedWidenHighU8x16ToI16x8Reg
             | $crate::SelectedInstructionKind::PackedNarrowI16x8ToU8x8SaturatingReg
             | $crate::SelectedInstructionKind::PackedAddU8x16Reg
             | $crate::SelectedInstructionKind::PackedMinI16x8Reg
@@ -1858,9 +1864,13 @@ macro_rules! dedicated_selected_forms {
             | $crate::SelectedInstructionKind::PackedWidenAddU8x8ToI16x8Reg
             | $crate::SelectedInstructionKind::PackedWidenAddHighU8x16ToI16x8Reg
             | $crate::SelectedInstructionKind::PackedWidenMulU8x8ToU16x8Reg
+            | $crate::SelectedInstructionKind::PackedWidenMulHighU8x16ToU16x8Reg
             | $crate::SelectedInstructionKind::PackedWidenMulAddU8x8ToU16x8Reg
+            | $crate::SelectedInstructionKind::PackedWidenMulAddHighU8x16ToU16x8Reg
             | $crate::SelectedInstructionKind::PackedWidenMulI16x4ToI32x4Reg
+            | $crate::SelectedInstructionKind::PackedWidenMulHighI16x8ToI32x4Reg
             | $crate::SelectedInstructionKind::PackedWidenMulAddI16x4ToI32x4Reg
+            | $crate::SelectedInstructionKind::PackedWidenMulAddHighI16x8ToI32x4Reg
             | $crate::SelectedInstructionKind::PackedUdotAddU8x16ToU32x4Reg
             | $crate::SelectedInstructionKind::PackedSdotAddI8x16ToI32x4Reg
             | $crate::SelectedInstructionKind::PackedUsdotAddU8I8x16ToI32x4Reg

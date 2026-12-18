@@ -162,6 +162,9 @@ fn build_aarch64_selected_constraint_keys(target: NativeTarget) -> Option<Select
             packed_shift_right_i16x8_reg: Some(crate::AARCH64_PACKED_SHIFT_RIGHT_I16X8_REG),
             packed_shuffle_i16x8_reg: Some(crate::AARCH64_PACKED_SHUFFLE_I16X8_REG),
             packed_widen_u8x8_to_i16x8_reg: Some(crate::AARCH64_PACKED_WIDEN_U8X8_TO_I16X8_REG),
+            packed_widen_high_u8x16_to_i16x8_reg: Some(
+                crate::AARCH64_PACKED_WIDEN_U8X8_TO_I16X8_REG,
+            ),
             packed_narrow_i16x8_to_u8x8_saturating_reg: Some(
                 crate::AARCH64_PACKED_NARROW_I16X8_TO_U8X8_SATURATING_REG,
             ),
@@ -426,11 +429,17 @@ fn build_aarch64_selected_constraint_keys(target: NativeTarget) -> Option<Select
             packed_fma_f32x4_reg: Some(crate::AARCH64_PACKED_FMA_F32X4_REG),
             packed_mul_add_i16x8_reg: Some(crate::AARCH64_PACKED_MUL_ADD_I16X8_REG),
             packed_widen_mul_add_i16x4_to_i32x4_reg: Some(crate::AARCH64_PACKED_MUL_ADD_I16X8_REG),
+            packed_widen_mul_add_high_u8x16_to_u16x8_reg: Some(
+                crate::AARCH64_PACKED_MUL_ADD_I16X8_REG,
+            ),
             packed_fma_f64x2_reg: Some(crate::AARCH64_PACKED_FMA_F64X2_REG),
             packed_table_lookup_2_u8x16_reg: Some(crate::AARCH64_PACKED_TABLE_LOOKUP_2_U8X16_REG),
             packed_abs_diff_i16x8_reg: Some(crate::AARCH64_PACKED_ABS_DIFF_I16X8_REG),
             packed_difference_reg: Some(crate::AARCH64_PACKED_ABS_DIFF_I16X8_REG),
             packed_widen_mul_i16x4_to_i32x4_reg: Some(crate::AARCH64_PACKED_ABS_DIFF_I16X8_REG),
+            packed_widen_mul_high_u8x16_to_u16x8_reg: Some(
+                crate::AARCH64_PACKED_ABS_DIFF_I16X8_REG,
+            ),
             packed_bit_select_i16x8_reg: Some(crate::AARCH64_PACKED_BIT_SELECT_I16X8_REG),
             packed_mul_i16x8_reg: Some(crate::AARCH64_PACKED_MUL_I16X8_REG),
             packed_tbl_u8x16_reg: Some(crate::AARCH64_PACKED_TBL_U8X16_REG),

@@ -613,6 +613,15 @@ impl SelectedConstraintKeys {
             MachineSemanticKind::PackedShuffleI16x8Reg => {
                 return self.rows.packed_shuffle_i16x8_reg;
             }
+            MachineSemanticKind::PackedWidenHighU8x16ToI16x8Reg => {
+                return self.rows.packed_widen_high_u8x16_to_i16x8_reg;
+            }
+            MachineSemanticKind::PackedWidenMulHighU8x16ToU16x8Reg => {
+                return self.rows.packed_widen_mul_high_u8x16_to_u16x8_reg;
+            }
+            MachineSemanticKind::PackedWidenMulAddHighU8x16ToU16x8Reg => {
+                return self.rows.packed_widen_mul_add_high_u8x16_to_u16x8_reg;
+            }
             MachineSemanticKind::PackedWidenU8x8ToI16x8Reg => {
                 return self.rows.packed_widen_u8x8_to_i16x8_reg;
             }
@@ -898,10 +907,12 @@ impl SelectedConstraintKeys {
             MachineSemanticKind::PackedWidenHighI16x8ToI32x4Reg => {
                 return self.rows.packed_widen_high_i16x8_to_i32x4_reg;
             }
-            MachineSemanticKind::PackedWidenMulI16x4ToI32x4Reg => {
+            MachineSemanticKind::PackedWidenMulI16x4ToI32x4Reg
+            | MachineSemanticKind::PackedWidenMulHighI16x8ToI32x4Reg => {
                 return self.rows.packed_widen_mul_i16x4_to_i32x4_reg;
             }
-            MachineSemanticKind::PackedWidenMulAddI16x4ToI32x4Reg => {
+            MachineSemanticKind::PackedWidenMulAddI16x4ToI32x4Reg
+            | MachineSemanticKind::PackedWidenMulAddHighI16x8ToI32x4Reg => {
                 return self.rows.packed_widen_mul_add_i16x4_to_i32x4_reg;
             }
             MachineSemanticKind::PackedMulAddI32x4Reg => return self.rows.packed_fma_f32x4_reg,

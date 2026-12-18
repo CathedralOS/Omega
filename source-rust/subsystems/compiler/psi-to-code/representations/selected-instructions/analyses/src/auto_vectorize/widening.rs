@@ -34,6 +34,51 @@ impl Operation {
         }
     }
 
+    /// Each slot represents one vector of final results. Byte-to-word maps
+    /// share a widened halfword register between two consecutive slots.
+    pub(super) fn output_span(self, destination_bytes: u8) -> usize {
+        match self {
+            Self::Extend(Extension::UnsignedByte, _) => usize::from(destination_bytes / 2),
+            _ => 1,
+        }
+    }
+
+    pub(super) fn half_instruction(
+        self,
+        constraints: &SelectedSelectionConstraints,
+        high: bool,
+    ) -> Option<(Kind, RegisterConstraintKey)> {
+        let (low, key) = self.instruction(constraints)?;
+        if !high {
+            return Some((low, key));
+        }
+        use Extension::*;
+        Some(match self {
+            Self::Extend(UnsignedByte, _) => (
+                Kind::PackedWidenHighU8x16ToI16x8Reg,
+                constraints.keys.packed_widen_high_u8x16_to_i16x8_reg?,
+            ),
+            Self::Extend(SignedHalfword, _) => (
+                Kind::PackedWidenHighI16x8ToI32x4Reg,
+                constraints.keys.packed_widen_high_i16x8_to_i32x4_reg?,
+            ),
+            Self::Product(UnsignedByte, _) => (
+                Kind::PackedWidenMulHighU8x16ToU16x8Reg,
+                constraints.keys.packed_widen_mul_high_u8x16_to_u16x8_reg?,
+            ),
+            Self::Product(SignedHalfword, _) => (Kind::PackedWidenMulHighI16x8ToI32x4Reg, key),
+            Self::Accumulate(UnsignedByte, _) => (
+                Kind::PackedWidenMulAddHighU8x16ToU16x8Reg,
+                constraints
+                    .keys
+                    .packed_widen_mul_add_high_u8x16_to_u16x8_reg?,
+            ),
+            Self::Accumulate(SignedHalfword, _) => {
+                (Kind::PackedWidenMulAddHighI16x8ToI32x4Reg, key)
+            }
+        })
+    }
+
     pub(super) fn instruction(
         self,
         constraints: &SelectedSelectionConstraints,

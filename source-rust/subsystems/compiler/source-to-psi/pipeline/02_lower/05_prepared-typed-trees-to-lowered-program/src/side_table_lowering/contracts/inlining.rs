@@ -1221,7 +1221,11 @@ fn forwards_identity(
     {
         return false;
     }
-    let Some((parameters, body)) = resolve_inline_callable_body(context, scope, expression, call)
+    let Some(InlineBody {
+        parameters,
+        expression: body,
+        ..
+    }) = resolve_inline_callable_body(context, scope, expression, call)
     else {
         return false;
     };

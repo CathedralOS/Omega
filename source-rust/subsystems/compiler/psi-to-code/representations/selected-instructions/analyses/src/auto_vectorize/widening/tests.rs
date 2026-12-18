@@ -477,3 +477,161 @@ fn a_shared_input_address_is_biased_by_each_access_width() {
         Kind::AddShiftedLeftI64 { shift: 1 },
     );
 }
+
+#[test]
+fn four_vectors_share_narrow_inputs_and_pair_only_adjacent_transfers() {
+    for (source, destination, kernel, high) in [
+        (
+            2,
+            4,
+            Kernel::Multiply,
+            Kind::PackedWidenMulHighI16x8ToI32x4Reg,
+        ),
+        (
+            2,
+            4,
+            Kernel::Accumulate,
+            Kind::PackedWidenMulAddHighI16x8ToI32x4Reg,
+        ),
+        (
+            1,
+            2,
+            Kernel::Multiply,
+            Kind::PackedWidenMulHighU8x16ToU16x8Reg,
+        ),
+        (
+            1,
+            2,
+            Kernel::Accumulate,
+            Kind::PackedWidenMulAddHighU8x16ToU16x8Reg,
+        ),
+        (1, 4, Kernel::Copy, Kind::PackedWidenHighI16x8ToI32x4Reg),
+    ] {
+        let mut sample = fixture(source, destination, kernel);
+        sample.select(true);
+        let main = sample
+            .function
+            .blocks
+            .iter()
+            .find(|block| {
+                block
+                    .instructions
+                    .iter()
+                    .any(|instruction| instruction.kind == high)
+            })
+            .expect("high half in main loop");
+        let count = |kind| {
+            main.instructions
+                .iter()
+                .filter(|instruction| instruction.kind == kind)
+                .count()
+        };
+        assert_eq!(count(high), 2);
+        for byte_offset in [0, 32] {
+            assert_eq!(
+                count(Kind::PackedStore128Pair {
+                    byte_offset,
+                    streaming: false
+                }),
+                1
+            );
+        }
+        if kernel == Kernel::Copy {
+            assert_eq!(count(Kind::PackedLoad128 { byte_offset: 0 }), 1);
+            assert_eq!(count(Kind::PackedWidenHighU8x16ToI16x8Reg), 1);
+        } else {
+            assert_eq!(
+                count(Kind::PackedLoad128Pair { byte_offset: 0 }),
+                2 + usize::from(kernel == Kernel::Accumulate)
+            );
+        }
+        for instruction in &main.instructions {
+            if let Some(access) = sample
+                .function
+                .memory_accesses
+                .iter()
+                .find(|access| access.instruction == instruction.id)
+            {
+                let expected = if matches!(instruction.kind, Kind::PackedLoad128 { .. }) {
+                    16
+                } else {
+                    32
+                };
+                assert_eq!(access.byte_count, expected);
+            }
+        }
+    }
+}
+
+#[test]
+fn two_word_vectors_read_only_eight_bytes_before_the_scalar_remainder() {
+    let mut sample = fixture(1, 4, Kernel::Copy);
+    let compare = &mut sample.function.blocks[0].instructions[0];
+    *compare = build_inst(
+        compare.id,
+        Kind::CompareI64Immediate {
+            immediate: IntegerValue::Unsigned(11),
+        },
+        sample.constraints.keys.compare_i64_immediate,
+        &[compare.operands[0].virtual_register],
+        &sample.catalog,
+        compare.provenance.clone(),
+    )
+    .unwrap();
+    sample.select(true);
+    let main = sample
+        .function
+        .blocks
+        .iter()
+        .find(|block| {
+            block
+                .instructions
+                .iter()
+                .any(|instruction| instruction.kind == Kind::PackedWidenHighI16x8ToI32x4Reg)
+        })
+        .expect("two word vectors");
+    let load = main
+        .instructions
+        .iter()
+        .find(|instruction| instruction.kind == Kind::PackedLoad64ZeroExtend { byte_offset: 0 })
+        .unwrap();
+    assert!(
+        sample
+            .function
+            .memory_accesses
+            .iter()
+            .any(|access| access.instruction == load.id && access.byte_count == 8)
+    );
+    assert!(
+        main.instructions
+            .iter()
+            .all(|instruction| instruction.kind != Kind::PackedWidenHighU8x16ToI16x8Reg)
+    );
+    assert!(
+        main.instructions
+            .iter()
+            .any(|instruction| instruction.kind == Kind::WrappingAddI64Immediate { offset: 2 })
+    );
+}
+
+#[test]
+fn missing_high_half_keeps_the_exact_single_vector_code() {
+    let mut sample = fixture(1, 2, Kernel::Accumulate);
+    sample
+        .constraints
+        .keys
+        .packed_widen_mul_add_high_u8x16_to_u16x8_reg = None;
+    sample.select(true);
+    assert!(
+        sample
+            .function
+            .instructions()
+            .any(|instruction| instruction.kind == Kind::PackedWidenMulAddU8x8ToU16x8Reg)
+    );
+    assert!(
+        !sample
+            .function
+            .instructions()
+            .any(|instruction| matches!(instruction.kind, Kind::PackedStore128Pair { .. }))
+    );
+}

@@ -189,6 +189,7 @@ fn is_packed_neon(kind: Kind) -> bool {
             | Kind::PackedShiftRightArithmeticI16x8Reg { .. }
             | Kind::PackedShuffleI16x8Reg { .. }
             | Kind::PackedWidenU8x8ToI16x8Reg
+            | Kind::PackedWidenHighU8x16ToI16x8Reg
             | Kind::PackedNarrowI16x8ToU8x8SaturatingReg
             | Kind::PackedAddU8x16Reg
             | Kind::PackedUnpackLowBytesU8x16Reg
@@ -316,9 +317,13 @@ fn is_packed_neon(kind: Kind) -> bool {
             | Kind::PackedWidenAddU8x8ToI16x8Reg
             | Kind::PackedWidenAddHighU8x16ToI16x8Reg
             | Kind::PackedWidenMulU8x8ToU16x8Reg
+            | Kind::PackedWidenMulHighU8x16ToU16x8Reg
             | Kind::PackedWidenMulAddU8x8ToU16x8Reg
+            | Kind::PackedWidenMulAddHighU8x16ToU16x8Reg
             | Kind::PackedWidenMulI16x4ToI32x4Reg
+            | Kind::PackedWidenMulHighI16x8ToI32x4Reg
             | Kind::PackedWidenMulAddI16x4ToI32x4Reg
+            | Kind::PackedWidenMulAddHighI16x8ToI32x4Reg
             | Kind::PackedUdotAddU8x16ToU32x4Reg
             | Kind::PackedSdotAddI8x16ToI32x4Reg
             | Kind::PackedUsdotAddU8I8x16ToI32x4Reg

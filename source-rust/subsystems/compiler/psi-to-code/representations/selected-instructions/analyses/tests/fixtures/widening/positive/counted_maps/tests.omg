@@ -21,26 +21,26 @@ machine check(
 }
 
 machine signed_mac(
-    output: @mutable [i32; 13],
-    left: @[i16; 13],
-    right: @[i16; 13],
+    output: @mutable [i32; 45],
+    left: @[i16; 45],
+    right: @[i16; 45],
     start: u64,
     end: u64
 )
     terminates?
 {
-    transition end <= 13u64 {
+    transition end <= 45u64 {
         true -> walk(output, left, right, start, end),
         false -> {}
     }
     machine walk(
-        output: @mutable [i32; 13],
-        left: @[i16; 13],
-        right: @[i16; 13],
+        output: @mutable [i32; 45],
+        left: @[i16; 45],
+        right: @[i16; 45],
         lane: u64,
         end: u64
     )
-        requires end <= 13u64
+        requires end <= 45u64
         terminates?
     {
         transition lane < end {
@@ -49,13 +49,13 @@ machine signed_mac(
         }
     }
     machine step(
-        output: @mutable [i32; 13],
-        left: @[i16; 13],
-        right: @[i16; 13],
+        output: @mutable [i32; 45],
+        left: @[i16; 45],
+        right: @[i16; 45],
         lane: u64,
         end: u64
     )
-        requires lane < end && end <= 13u64
+        requires lane < end && end <= 45u64
         terminates?
     {
         output[lane] = ((left[lane] as i32) *% (right[lane] as i32)) +% output[lane];
@@ -66,26 +66,26 @@ machine signed_mac(
 }
 
 machine byte_mac(
-    output: @mutable [u16; 13],
-    left: @[u8; 13],
-    right: @[u8; 13],
+    output: @mutable [u16; 45],
+    left: @[u8; 45],
+    right: @[u8; 45],
     start: u64,
     end: u64
 )
     terminates?
 {
-    transition end <= 13u64 {
+    transition end <= 45u64 {
         true -> walk(output, left, right, start, end),
         false -> {}
     }
     machine walk(
-        output: @mutable [u16; 13],
-        left: @[u8; 13],
-        right: @[u8; 13],
+        output: @mutable [u16; 45],
+        left: @[u8; 45],
+        right: @[u8; 45],
         lane: u64,
         end: u64
     )
-        requires end <= 13u64
+        requires end <= 45u64
         terminates?
     {
         transition lane < end {
@@ -94,13 +94,13 @@ machine byte_mac(
         }
     }
     machine step(
-        output: @mutable [u16; 13],
-        left: @[u8; 13],
-        right: @[u8; 13],
+        output: @mutable [u16; 45],
+        left: @[u8; 45],
+        right: @[u8; 45],
         lane: u64,
         end: u64
     )
-        requires lane < end && end <= 13u64
+        requires lane < end && end <= 45u64
         terminates?
     {
         output[lane] = output[lane] +% ((left[lane] as u16) *% (right[lane] as u16));
@@ -111,8 +111,8 @@ machine byte_mac(
 }
 
 machine scale_add(
-    output: @mutable [i32; 13],
-    source: @[u8; 13],
+    output: @mutable [i32; 45],
+    source: @[u8; 45],
     factor: i32,
     bias: i32,
     start: u64,
@@ -120,19 +120,19 @@ machine scale_add(
 )
     terminates?
 {
-    transition end <= 13u64 {
+    transition end <= 45u64 {
         true -> walk(output, source, factor, bias, start, end),
         false -> {}
     }
     machine walk(
-        output: @mutable [i32; 13],
-        source: @[u8; 13],
+        output: @mutable [i32; 45],
+        source: @[u8; 45],
         factor: i32,
         bias: i32,
         lane: u64,
         end: u64
     )
-        requires end <= 13u64
+        requires end <= 45u64
         terminates?
     {
         transition lane < end {
@@ -141,14 +141,14 @@ machine scale_add(
         }
     }
     machine step(
-        output: @mutable [i32; 13],
-        source: @[u8; 13],
+        output: @mutable [i32; 45],
+        source: @[u8; 45],
         factor: i32,
         bias: i32,
         lane: u64,
         end: u64
     )
-        requires lane < end && end <= 13u64
+        requires lane < end && end <= 45u64
         terminates?
     {
         output[lane] = ((source[lane] as i32) *% factor) +% bias;
@@ -163,7 +163,7 @@ public machine main()
     terminates?
     crashes? Trap
 {
-    let samples: [i16; 13] = [
+    let samples: [i16; 45] = [
         1i16,
         -32768i16,
         32767i16,
@@ -176,9 +176,41 @@ public machine main()
         6i16,
         -32768i16,
         7i16,
-        1i16
+        1i16,
+        -13i16,
+        -14i16,
+        -15i16,
+        -16i16,
+        -17i16,
+        -18i16,
+        -19i16,
+        -20i16,
+        -21i16,
+        -22i16,
+        -23i16,
+        -24i16,
+        -25i16,
+        -26i16,
+        -27i16,
+        -28i16,
+        -29i16,
+        -30i16,
+        -31i16,
+        -32i16,
+        -33i16,
+        -34i16,
+        -35i16,
+        -36i16,
+        -37i16,
+        -38i16,
+        -39i16,
+        -40i16,
+        -41i16,
+        -42i16,
+        -43i16,
+        -44i16
     ];
-    let weights: [i16; 13] = [
+    let weights: [i16; 45] = [
         1i16,
         -32768i16,
         -1i16,
@@ -191,9 +223,41 @@ public machine main()
         7i16,
         2i16,
         8i16,
-        1i16
+        1i16,
+        3i16,
+        3i16,
+        3i16,
+        3i16,
+        3i16,
+        3i16,
+        3i16,
+        3i16,
+        3i16,
+        3i16,
+        3i16,
+        3i16,
+        3i16,
+        3i16,
+        3i16,
+        3i16,
+        3i16,
+        3i16,
+        3i16,
+        3i16,
+        3i16,
+        3i16,
+        3i16,
+        3i16,
+        3i16,
+        3i16,
+        3i16,
+        3i16,
+        3i16,
+        3i16,
+        3i16,
+        3i16
     ];
-    let bytes: [u8; 13] = [
+    let bytes: [u8; 45] = [
         3u8,
         255u8,
         0u8,
@@ -206,9 +270,41 @@ public machine main()
         6u8,
         7u8,
         255u8,
-        2u8
+        2u8,
+        13u8,
+        14u8,
+        15u8,
+        16u8,
+        17u8,
+        18u8,
+        19u8,
+        20u8,
+        21u8,
+        22u8,
+        23u8,
+        24u8,
+        25u8,
+        26u8,
+        27u8,
+        28u8,
+        29u8,
+        30u8,
+        31u8,
+        32u8,
+        33u8,
+        34u8,
+        35u8,
+        36u8,
+        37u8,
+        38u8,
+        39u8,
+        40u8,
+        41u8,
+        42u8,
+        43u8,
+        44u8
     ];
-    mutable words: [i32; 13] = [
+    mutable words: [i32; 45] = [
         50i32,
         2147483647i32,
         2i32,
@@ -221,9 +317,41 @@ public machine main()
         9i32,
         10i32,
         11i32,
-        51i32
+        51i32,
+        13i32,
+        14i32,
+        15i32,
+        16i32,
+        17i32,
+        18i32,
+        19i32,
+        20i32,
+        21i32,
+        22i32,
+        23i32,
+        24i32,
+        25i32,
+        26i32,
+        27i32,
+        28i32,
+        29i32,
+        30i32,
+        31i32,
+        32i32,
+        33i32,
+        34i32,
+        35i32,
+        36i32,
+        37i32,
+        38i32,
+        39i32,
+        40i32,
+        41i32,
+        42i32,
+        43i32,
+        44i32
     ];
-    mutable halves: [u16; 13] = [
+    mutable halves: [u16; 45] = [
         50u16,
         65535u16,
         2u16,
@@ -236,7 +364,39 @@ public machine main()
         9u16,
         10u16,
         11u16,
-        51u16
+        51u16,
+        13u16,
+        14u16,
+        15u16,
+        16u16,
+        17u16,
+        18u16,
+        19u16,
+        20u16,
+        21u16,
+        22u16,
+        23u16,
+        24u16,
+        25u16,
+        26u16,
+        27u16,
+        28u16,
+        29u16,
+        30u16,
+        31u16,
+        32u16,
+        33u16,
+        34u16,
+        35u16,
+        36u16,
+        37u16,
+        38u16,
+        39u16,
+        40u16,
+        41u16,
+        42u16,
+        43u16,
+        44u16
     ];
 
     signed_mac(@mutable words, @samples, @weights, 1u64, 12u64);
@@ -256,4 +416,21 @@ public machine main()
     check(words[3] == -8388734i32 && words[4] == -65535i32 && words[5] == -131072i32);
     check(words[6] == -196609i32 && words[7] == -262146i32 && words[8] == -327683i32);
     check(words[9] == -393220i32 && words[10] == -458757i32 && words[11] == -16711933i32 && words[12] == 51i32);
+
+    // Start one lane in. The 43 updates leave two complete word vectors
+    // (one halfword vector) and three scalars after the four-vector groups.
+    signed_mac(@mutable words, @samples, @weights, 1u64, 44u64);
+    check(words[0] == 50i32 && words[1] == 1057029891i32 && words[44] == 44i32);
+    check(words[13] == -26i32 && words[16] == -32i32 && words[17] == -34i32);
+    check(words[32] == -64i32 && words[33] == -66i32 && words[40] == -80i32 && words[43] == -86i32);
+
+    byte_mac(@mutable halves, @bytes, @bytes, 1u64, 44u64);
+    check(halves[0] == 50u16 && halves[1] == 64513u16 && halves[44] == 44u16);
+    check(halves[16] == 272u16 && halves[17] == 306u16 && halves[32] == 1056u16);
+    check(halves[33] == 1122u16 && halves[40] == 1640u16 && halves[43] == 1892u16);
+
+    scale_add(@mutable words, @bytes, -3i32, 7i32, 1u64, 44u64);
+    check(words[0] == 50i32 && words[1] == -758i32 && words[44] == 44i32);
+    check(words[16] == -41i32 && words[17] == -44i32 && words[32] == -89i32);
+    check(words[33] == -92i32 && words[40] == -113i32 && words[43] == -122i32);
 }

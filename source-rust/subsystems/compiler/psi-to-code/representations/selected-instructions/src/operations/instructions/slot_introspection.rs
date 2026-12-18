@@ -278,6 +278,7 @@ macro_rules! non_slot_instruction_kinds {
         | SelectedInstructionKind::PackedShiftRightArithmeticI16x8Reg { .. }
         | SelectedInstructionKind::PackedShuffleI16x8Reg { .. }
         | SelectedInstructionKind::PackedWidenU8x8ToI16x8Reg
+        | SelectedInstructionKind::PackedWidenHighU8x16ToI16x8Reg
         | SelectedInstructionKind::PackedNarrowI16x8ToU8x8SaturatingReg
         | SelectedInstructionKind::PackedAddU8x16Reg
         | SelectedInstructionKind::PackedMinI16x8Reg
@@ -484,9 +485,13 @@ macro_rules! non_slot_instruction_kinds {
         | SelectedInstructionKind::PackedWidenAddU8x8ToI16x8Reg
         | SelectedInstructionKind::PackedWidenAddHighU8x16ToI16x8Reg
         | SelectedInstructionKind::PackedWidenMulU8x8ToU16x8Reg
+        | SelectedInstructionKind::PackedWidenMulHighU8x16ToU16x8Reg
         | SelectedInstructionKind::PackedWidenMulAddU8x8ToU16x8Reg
+        | SelectedInstructionKind::PackedWidenMulAddHighU8x16ToU16x8Reg
         | SelectedInstructionKind::PackedWidenMulI16x4ToI32x4Reg
+        | SelectedInstructionKind::PackedWidenMulHighI16x8ToI32x4Reg
         | SelectedInstructionKind::PackedWidenMulAddI16x4ToI32x4Reg
+        | SelectedInstructionKind::PackedWidenMulAddHighI16x8ToI32x4Reg
         | SelectedInstructionKind::PackedUdotAddU8x16ToU32x4Reg
         | SelectedInstructionKind::PackedSdotAddI8x16ToI32x4Reg
         | SelectedInstructionKind::PackedUsdotAddU8I8x16ToI32x4Reg

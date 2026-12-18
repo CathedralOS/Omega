@@ -1,5 +1,73 @@
 # Widening integer maps on Apple M4
 
+[PR #21863](https://github.com/CathedralOS/Omega/pull/21863) cuts the fixed 256-element signed MAC from 74.13 to **49.81 cycles** and byte scale-add from 74.12 to **43.13 cycles**. Apple Clang -O3 took 47.44 and 41.24 cycles in the same run. Both fixed cases take about 5% more cycles than Clang. The largest remaining gap is scale-add at 251 elements, where Omega takes 9.99 more cycles.
+
+## Unrolling on M4
+
+The experiment used the original kernels, Clang 21.0.0 reference and driver described [below](#measurement). The one-vector control built from `238fb2bf933` with the stale inline-body destructuring corrected produced the exact library bytes from #21248. All three libraries passed 12,288 oracle checks in total. Each row reports the median of all 240 rounds. Other compiler jobs ran on the host.
+
+| Operation | Elements | 1× | 4× with cleanup | Clang | 4× p10–p90 | Instructions (1× / 4× / Clang) |
+|---|---|---:|---:|---:|---:|---:|
+| i16 MAC | fixed 256 | 74.13 | 49.81 | 47.44 | 48.88–50.15 | 544 / 293 / 168 |
+| i16 MAC | runtime 256 | 77.12 | 50.62 | 48.11 | 50.49–51.10 | 549 / 298 / 193 |
+| i16 MAC | runtime 251 | 83.62 | 56.12 | 51.59 | 55.12–57.14 | 572 / 337 / 252 |
+| i16 MAC | runtime 241–256 | 91.97 | 51.82 | 49.95 | 51.58–52.19 | 552 / 316 / 238 |
+| u8 scale-add | fixed 256 | 74.12 | 43.13 | 41.24 | 42.12–43.54 | 609 / 390 / 275 |
+| u8 scale-add | runtime 256 | 75.13 | 44.12 | 39.16 | 43.13–47.12 | 614 / 395 / 306 |
+| u8 scale-add | runtime 251 | 84.13 | 51.12 | 41.13 | 48.13–54.13 | 629 / 424 / 333 |
+| u8 scale-add | runtime 241–256 | 89.95 | 49.45 | 44.49 | 48.88–50.49 | 612 / 406 / 322 |
+
+### How the selector chose four vectors
+
+The [unroller](../../source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/src/auto_vectorize/unroll.rs) counts narrow loads and shared extensions once per input register. Each paired memory instruction still consumes two transfer slots. A diagnostic build recorded the following costs for both fixed and runtime bounds. Each cell gives quarter cycles and instruction count for one body. These scores rank steady-state alternatives and exclude entry, cleanup and call overhead.
+
+| Operation | 1× | 2× paired | 4× paired | Choice |
+|---|---:|---:|---:|---|
+| i16 MAC | 4 / 8 | 6 / 12 | 12 / 16 | 4× paired |
+| u8 scale-add | 6 / 9 | 10 / 14 | 20 / 22 | 4× paired |
+
+For equal work, two 2× bodies tie one 4× body on throughput. Four vectors win on instruction count in both cases. At 251 elements the loop executes 15 groups of 16, two groups of four and three scalar steps. When a fixed upper bound permits only two or three word vectors, a 2× body needs only an eight-byte source load. The single-vector cleanup reads four bytes.
+
+The first 4× MAC recomputed the destination address for the stores. It took 51.26 cycles and 310 instructions at fixed 256. Sharing that address saves one instruction on each of 16 trips. Comparing the group count directly at entry saves one more. The first run had a wide p10–p90 interval of 50.42–101.25 cycles, so the instruction reduction is stronger evidence than the small timing difference.
+
+The complete fixed MAC body from `otool -tvV` processes 16 elements.
+
+```asm
+add	x11, x6, x9, lsl #3
+ldp	q5, q0, [x11]
+add	x11, x7, x9, lsl #3
+ldp	q6, q1, [x11]
+add	x11, x8, x9, lsl #4
+ldp	q3, q7, [x11]
+ldp	q4, q2, [x11, #0x20]
+smlal.4s	v3, v5, v6
+smlal2.4s	v7, v5, v6
+smlal.4s	v4, v0, v1
+smlal2.4s	v2, v0, v1
+stp	q3, q7, [x11]
+stp	q4, q2, [x11, #0x20]
+add	x9, x9, #0x4
+cmp	x9, x10
+b.lo	0x100000290
+```
+
+The scale-add body reads 16 bytes once. The zero-shift forms below are UXTL, UXTL2, SXTL and SXTL2. The remaining instructions copy the invariant bias for each MLA and store two pairs of Q registers.
+
+```asm
+add	x11, x7, x9, lsl #2
+ldr	q3, [x11]
+ushll.8h	v2, v3, #0x0
+ushll2.8h	v3, v3, #0x0
+sshll.4s	v6, v2, #0x0
+sshll2.4s	v5, v2, #0x0
+sshll.4s	v2, v3, #0x0
+sshll2.4s	v3, v3, #0x0
+```
+
+The [registered fixture](../../source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/tests/fixtures/widening/positive/counted_maps/tests.omg) preserves the 11-element case and adds 43 updates starting at lane one. The latter exercises both cleanup paths for word and halfword results and checks untouched guards.
+
+## Original single-vector results
+
 On 256 elements, widening signed multiply-accumulate fell from 331.83 to 74.18 cycles per call. Unsigned byte scale-add fell from 318.15 to 74.15. Apple Clang took 48.14 and 41.28 cycles respectively. [PR #21248](https://github.com/CathedralOS/Omega/pull/21248) groups four word results or eight halfword results. The scalar loop branched once per element. Each vector load now reads only the number of input elements that fit the wider output. This matters at the last complete group, where a 16-byte source read could run past the end.
 
 ## Which values can use a long multiply?

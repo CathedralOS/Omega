@@ -812,7 +812,9 @@ pub(super) fn encode(
         | Kind::PackedWidenAddU8x8ToI16x8Reg
         | Kind::PackedWidenAddHighU8x16ToI16x8Reg
         | Kind::PackedWidenMulU8x8ToU16x8Reg
+        | Kind::PackedWidenMulHighU8x16ToU16x8Reg
         | Kind::PackedWidenMulI16x4ToI32x4Reg
+        | Kind::PackedWidenMulHighI16x8ToI32x4Reg
         | Kind::PackedCmpGeU16x8Reg
         | Kind::PackedCmpGtU16x8Reg
         | Kind::PackedSubHalvingU16x8Reg
@@ -894,7 +896,9 @@ pub(super) fn encode(
                 Kind::PackedWidenAddU8x8ToI16x8Reg => Fam::PackedWidenAddU8x8ToI16x8Reg,
                 Kind::PackedWidenAddHighU8x16ToI16x8Reg => Fam::PackedWidenAddHighU8x16ToI16x8Reg,
                 Kind::PackedWidenMulU8x8ToU16x8Reg => Fam::PackedWidenMulU8x8ToU16x8Reg,
+                Kind::PackedWidenMulHighU8x16ToU16x8Reg => Fam::PackedWidenMulHighU8x16ToU16x8Reg,
                 Kind::PackedWidenMulI16x4ToI32x4Reg => Fam::PackedWidenMulI16x4ToI32x4Reg,
+                Kind::PackedWidenMulHighI16x8ToI32x4Reg => Fam::PackedWidenMulHighI16x8ToI32x4Reg,
                 Kind::PackedCmpGeU16x8Reg => Fam::PackedCmpGeU16x8Reg,
                 Kind::PackedCmpGtU16x8Reg => Fam::PackedCmpGtU16x8Reg,
                 Kind::PackedSubHalvingU16x8Reg => Fam::PackedSubHalvingU16x8Reg,
@@ -995,8 +999,10 @@ pub(super) fn encode(
                 Kind::PackedWidenAddHighU8x16ToI16x8Reg => neon_rrr(0x6e20_0000, d, l, r),
                 // umull.8h vd, vl.8b, vr.8b
                 Kind::PackedWidenMulU8x8ToU16x8Reg => neon_rrr(0x2e20_c000, d, l, r),
+                Kind::PackedWidenMulHighU8x16ToU16x8Reg => neon_rrr(0x6e20_c000, d, l, r),
                 // smull vd.4s, vl.4h, vr.4h
                 Kind::PackedWidenMulI16x4ToI32x4Reg => neon_rrr(0x0e60_c000, d, l, r),
+                Kind::PackedWidenMulHighI16x8ToI32x4Reg => neon_rrr(0x4e60_c000, d, l, r),
                 // cmhs.8h vd, vl.8h, vr.8h
                 Kind::PackedCmpGeU16x8Reg => neon_rrr(0x6e60_3c00, d, l, r),
                 // cmhi.8h vd, vl.8h, vr.8h
@@ -1068,6 +1074,8 @@ pub(super) fn encode(
         | Kind::PackedMulAddI16x8Reg
         | Kind::PackedMulSubI16x8Reg
         | Kind::PackedWidenMulAddU8x8ToU16x8Reg
+        | Kind::PackedWidenMulAddHighU8x16ToU16x8Reg
+        | Kind::PackedWidenMulAddHighI16x8ToI32x4Reg
         | Kind::PackedWidenMulAddI16x4ToI32x4Reg => {
             let (fam, acc_op) = match kind {
                 Kind::PackedMulAddI32x4Reg => (Fam::PackedMulAddI32x4Reg, 0x4ea0_9400_u32), // mla vd.4s, va.4s, vb.4s
@@ -1076,8 +1084,14 @@ pub(super) fn encode(
                 Kind::PackedWidenMulAddI16x4ToI32x4Reg => {
                     (Fam::PackedWidenMulAddI16x4ToI32x4Reg, 0x0e60_8000_u32) // smlal vd.4s, va.4h, vb.4h
                 }
+                Kind::PackedWidenMulAddHighI16x8ToI32x4Reg => {
+                    (Fam::PackedWidenMulAddHighI16x8ToI32x4Reg, 0x4e60_8000_u32) // smlal2 vd.4s, va.8h, vb.8h
+                }
                 Kind::PackedWidenMulAddU8x8ToU16x8Reg => {
                     (Fam::PackedWidenMulAddU8x8ToU16x8Reg, 0x2e20_8000_u32) // umlal vd.8h, va.8b, vb.8b
+                }
+                Kind::PackedWidenMulAddHighU8x16ToU16x8Reg => {
+                    (Fam::PackedWidenMulAddHighU8x16ToU16x8Reg, 0x6e20_8000_u32) // umlal2 vd.8h, va.16b, vb.16b
                 }
                 Kind::PackedFmaF32x4Reg => (Fam::PackedFmaF32x4Reg, 0x4e20_cc00_u32), // fmla vd.4s, va.4s, vb.4s
                 Kind::PackedFmaF64x2Reg => (Fam::PackedFmaF64x2Reg, 0x4e60_cc00_u32), // fmla vd.2d, va.2d, vb.2d
@@ -1802,6 +1816,7 @@ pub(super) fn encode(
         | Kind::PackedShiftLeftU64x2Reg { .. }
         | Kind::PackedShiftRightLogicalU64x2Reg { .. }
         | Kind::PackedWidenU8x8ToI16x8Reg
+        | Kind::PackedWidenHighU8x16ToI16x8Reg
         | Kind::PackedWidenI16x4ToI32x4Reg
         | Kind::PackedWidenLowI16x8ToI32x4Reg
         | Kind::PackedWidenHighI16x8ToI32x4Reg
@@ -1847,6 +1862,7 @@ pub(super) fn encode(
                     Fam::PackedShiftRightLogicalU64x2Reg
                 }
                 Kind::PackedWidenU8x8ToI16x8Reg => Fam::PackedWidenU8x8ToI16x8Reg,
+                Kind::PackedWidenHighU8x16ToI16x8Reg => Fam::PackedWidenHighU8x16ToI16x8Reg,
                 Kind::PackedWidenI16x4ToI32x4Reg => Fam::PackedWidenI16x4ToI32x4Reg,
                 Kind::PackedWidenLowI16x8ToI32x4Reg => Fam::PackedWidenLowI16x8ToI32x4Reg,
                 Kind::PackedWidenHighI16x8ToI32x4Reg => Fam::PackedWidenHighI16x8ToI32x4Reg,
@@ -2008,6 +2024,7 @@ pub(super) fn encode(
                     }
                 }
                 Kind::PackedWidenU8x8ToI16x8Reg => neon_rr(0x2f08_a400, d, s),
+                Kind::PackedWidenHighU8x16ToI16x8Reg => neon_rr(0x6f08_a400, d, s),
                 Kind::PackedWidenI16x4ToI32x4Reg | Kind::PackedWidenLowI16x8ToI32x4Reg => {
                     neon_rr(0x0f10_a400, d, s)
                 }

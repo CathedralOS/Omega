@@ -165,6 +165,7 @@ fn keys() -> SelectedConstraintKeys {
             packed_shift_right_i16x8_reg: Some(instruction(941)),
             packed_shuffle_i16x8_reg: Some(instruction(942)),
             packed_widen_u8x8_to_i16x8_reg: Some(instruction(943)),
+            packed_widen_high_u8x16_to_i16x8_reg: Some(instruction(943)),
             packed_narrow_i16x8_to_u8x8_saturating_reg: Some(instruction(944)),
             packed_add_u8x16: Some(instruction(945)),
             packed_min_i16x8: Some(instruction(946)),
@@ -208,6 +209,7 @@ fn keys() -> SelectedConstraintKeys {
             packed_fma_f32x4_reg: Some(instruction(973)),
             packed_mul_add_i16x8_reg: Some(instruction(1258)),
             packed_widen_mul_add_i16x4_to_i32x4_reg: Some(instruction(1258)),
+            packed_widen_mul_add_high_u8x16_to_u16x8_reg: Some(instruction(1258)),
             packed_abs_diff_i16x8: Some(instruction(974)),
             packed_mul_i16x8: Some(instruction(975)),
             packed_tbl_u8x16: Some(instruction(976)),
@@ -219,6 +221,7 @@ fn keys() -> SelectedConstraintKeys {
             packed_abs_diff_i16x8_reg: Some(instruction(982)),
             packed_difference_reg: Some(instruction(982)),
             packed_widen_mul_i16x4_to_i32x4_reg: Some(instruction(982)),
+            packed_widen_mul_high_u8x16_to_u16x8_reg: Some(instruction(982)),
             packed_bit_select_i16x8_reg: Some(instruction(983)),
             packed_mul_i16x8_reg: Some(instruction(984)),
             packed_tbl_u8x16_reg: Some(instruction(985)),
@@ -1147,7 +1150,7 @@ macro_rules! row {
     };
 }
 
-const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 645] = [
+const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 650] = [
     (MachineAlternativeFamily::InterruptControl, 256),
     (MachineAlternativeFamily::MemoryFence, 257),
     (MachineAlternativeFamily::CpuPause, 1902),
@@ -1756,6 +1759,26 @@ const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 645] = [
     (
         MachineAlternativeFamily::PackedWidenMulAddI16x4ToI32x4Reg,
         1973,
+    ),
+    (
+        MachineAlternativeFamily::PackedWidenHighU8x16ToI16x8Reg,
+        1974,
+    ),
+    (
+        MachineAlternativeFamily::PackedWidenMulHighU8x16ToU16x8Reg,
+        1975,
+    ),
+    (
+        MachineAlternativeFamily::PackedWidenMulAddHighU8x16ToU16x8Reg,
+        1976,
+    ),
+    (
+        MachineAlternativeFamily::PackedWidenMulHighI16x8ToI32x4Reg,
+        1977,
+    ),
+    (
+        MachineAlternativeFamily::PackedWidenMulAddHighI16x8ToI32x4Reg,
+        1978,
     ),
     (MachineAlternativeFamily::Load64Pair, 647),
     (MachineAlternativeFamily::Store64Pair, 648),
