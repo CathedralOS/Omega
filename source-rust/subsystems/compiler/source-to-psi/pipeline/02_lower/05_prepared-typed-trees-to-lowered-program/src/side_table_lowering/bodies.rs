@@ -2791,19 +2791,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                 Some(StorageShape::Reference { .. })
                             )
                     );
-                    if is_slice_view_local
-                        && matches!(
-                            init_expr.kind,
-                            ExpressionKind::Borrow { ref place, .. }
-                                if matches!(
-                                    place.kind,
-                                    ExpressionKind::CollectionView { .. }
-                                        | ExpressionKind::CollectionSubslice { .. }
-                                )
-                        )
-                        && let ExpressionKind::Borrow { place, .. } = init_expr.kind
-                    {
-                        init_expr = *place;
+                    if is_slice_view_local {
+                        let source = init_expr.source;
+                        self.coerce_reference_field_value(&mut init_expr, value_type, source);
                     }
                     if let Some(ValueType::Scalar(carrier, qualification)) = init_expr.result
                         && !qualification.domains.is_empty()

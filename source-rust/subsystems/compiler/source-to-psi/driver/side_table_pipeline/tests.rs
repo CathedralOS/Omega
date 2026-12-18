@@ -1891,8 +1891,9 @@ fn qualified_record_array_keeps_issued_elements_through_a_stored_borrow() {
     let root = repo_root();
     let library = root.join("source/library");
     let family = "samples/spec/resources/linear_owner_borrowed_projection";
-    publish_sample_entry_with_imports(&root, &format!("{family}/local/main.omg"), &library)
-        .expect("the stored array reference preserves issued element memberships");
+    let _artifact =
+        publish_sample_entry_with_imports(&root, &format!("{family}/local/main.omg"), &library)
+            .expect("the stored array reference preserves issued element memberships");
     let errors = publish_sample_entry_with_imports(
         &root,
         &format!("{family}/invalid_local/main.omg"),
@@ -1913,8 +1914,9 @@ fn returned_mutable_slice_preserves_extent_across_a_local_write() {
     let root = repo_root();
     let library = root.join("source/library");
     let family = "samples/spec/resources/mutable_slice_element_write_bound";
-    publish_sample_entry_with_imports(&root, &format!("{family}/local/main.omg"), &library)
-        .expect("writing index one preserves the two-element lower bound");
+    let _artifact =
+        publish_sample_entry_with_imports(&root, &format!("{family}/local/main.omg"), &library)
+            .expect("writing index one preserves the two-element lower bound");
     let errors = publish_sample_entry_with_imports(
         &root,
         &format!("{family}/invalid_local/main.omg"),
