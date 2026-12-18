@@ -528,3 +528,111 @@ public machine mprov_encode_scalar_bytes(
 ) -> |vi|::EncodedScalarBytes {
     |vi|::encode_scalar_bytes(bits, width, little_endian)
 }
+
+public machine mprov_domain_slice_contains(
+    domains: @[u64],
+    count: u64,
+    target_domain: u64
+) -> bool {
+    |lc|::domain_slice_contains(domains, count, target_domain)
+}
+
+public machine mprov_insert_transported_claim_slice(
+    entries: @mutable [|lc|::TransportedClaim],
+    count: u64,
+    path_hash: u64,
+    claim_id: u64
+) -> |lc|::SliceCountOutcome
+    ensures result.count <= entries.length
+{
+    |lc|::insert_transported_claim_slice(entries, count, path_hash, claim_id)
+}
+
+public machine mprov_remove_transported_claim_slice(
+    entries: @mutable [|lc|::TransportedClaim],
+    count: u64,
+    path_hash: u64
+) -> |lc|::SliceRemoveOutcome
+    ensures result.count <= entries.length
+{
+    |lc|::remove_transported_claim_slice(entries, count, path_hash)
+}
+
+public machine mprov_insert_received_claim_slice(
+    claim_ids: @mutable [u64],
+    count: u64,
+    claim_id: u64
+) -> |lc|::SliceCountOutcome
+    ensures result.count <= claim_ids.length
+{
+    |lc|::insert_received_claim_slice(claim_ids, count, claim_id)
+}
+
+public machine mprov_complete_access_initialization_plan(
+    input: |lc|::InitializationPlanInput,
+    extent_domains: |lc|::DomainSet,
+    backing_state: |pb|::BackingState,
+    residents: @[|ps|::ResidentSlotMeta]
+) -> |lc|::InitializationPlanOutcome {
+    |lc|::complete_access_initialization_plan(input, extent_domains, backing_state, residents)
+}
+
+public machine mprov_capture_resource_profile_call_with_domains(
+    plan_matched: bool,
+    boundary_id: u64,
+    provider_machine_id: u64,
+    result_type_id: u64,
+    argument_count: u64,
+    argument_access: u8,
+    actual_carrier_type_id: u64,
+    expected_carrier_type_id: u64,
+    storage_domains: @[u64],
+    storage_domain_count: u64,
+    granted_domain: u64,
+    has_existing_backing: bool,
+    existing_backing: |ps|::ProviderStorageBinding,
+    is_live_owner: bool,
+    has_resolved_backing: bool,
+    resolved_backing: |ps|::ProviderStorageBinding
+) -> |prof|::CaptureProfileOutcome
+    requires storage_domain_count <= storage_domains.length
+{
+    |prof|::capture_resource_profile_call_with_domains(
+        plan_matched,
+        boundary_id,
+        provider_machine_id,
+        result_type_id,
+        argument_count,
+        argument_access,
+        actual_carrier_type_id,
+        expected_carrier_type_id,
+        storage_domains,
+        storage_domain_count,
+        granted_domain,
+        has_existing_backing,
+        existing_backing,
+        is_live_owner,
+        has_resolved_backing,
+        resolved_backing
+    )
+}
+
+public machine mprov_structural_paths_equal_slices(
+    left: @[|rf|::PathSegment],
+    left_length: u64,
+    right: @[|rf|::PathSegment],
+    right_length: u64
+) -> bool
+    requires left_length <= left.length
+    requires right_length <= right.length
+{
+    |rf|::structural_paths_equal_slices(left, left_length, right, right_length)
+}
+
+public machine mprov_require_complete_resident_slices(
+    binding: |ps|::ProviderStorageBinding,
+    residents: @[|ps|::ResidentSlotMeta],
+    vacancy_count: u64
+) -> u8 {
+    |rf|::require_complete_resident_slices(binding, residents, vacancy_count)
+}
