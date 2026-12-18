@@ -20,6 +20,52 @@ public machine ou_dom_contains(
     |ou_dom|::dom_contains(sets, target_block, candidate_dom)
 }
 
+public machine ou_dom_solve_slices(
+    blocks: @[u64],
+    has_entry: bool,
+    entry_block: u64,
+    inc_offsets: @[u32],
+    inc_sources: @[u32],
+    out_offsets: @mutable [u32],
+    out_cursor: @mutable [u32],
+    out_targets: @mutable [u32],
+    order: @mutable [u32],
+    seen: @mutable [bool],
+    stack_node: @mutable [u32],
+    stack_edge: @mutable [u32],
+    dirty: @mutable [bool],
+    next_row: @mutable [u64],
+    rows: @mutable [u64]
+) -> bool {
+    |ou_dom|::dom_solve_slices(
+        blocks,
+        has_entry,
+        entry_block,
+        inc_offsets,
+        inc_sources,
+        out_offsets,
+        out_cursor,
+        out_targets,
+        order,
+        seen,
+        stack_node,
+        stack_edge,
+        dirty,
+        next_row,
+        rows
+    )
+}
+
+public machine ou_dom_contains_slices(
+    blocks: @[u64],
+    word_count: u64,
+    rows: @[u64],
+    target_block: u64,
+    candidate_dom: u64
+) -> bool {
+    |ou_dom|::dom_contains_slices(blocks, word_count, rows, target_block, candidate_dom)
+}
+
 public machine ou_function_index(
     functions: @[|ou_gq|::FunctionIndexRow],
     machine_id: u64
