@@ -42,6 +42,12 @@ public data ProgramEntryReceiptRequest [copy] {
     artifact_semantic: |cm|::TerminalPsiIdentity;
 }
 
+public data AttachedApplicationRootsSummary [copy] {
+    status: u8;
+    root_count: u64;
+    entry_receipt: ProgramEntryReceiptRequest;
+}
+
 public data AttachedApplicationRoots [copy] {
     status: u8;
     root_count: u64;
@@ -172,17 +178,18 @@ machine project_root(
     }
 }
 
-public machine attach_application_roots(
+public machine attach_application_roots_into(
     custody: @TerminalApplicationCustody,
     view: @|cm|::ClosedTerminalModuleMeta,
     artifact_ok: bool,
     artifact_error: u8,
     artifact_meta: @|cm|::ClosedTerminalModuleMeta,
     callback_roots: @[TerminalAdmissionRoot],
-    out: @mutable AttachedApplicationRoots
+    out_roots: @mutable [TerminalAdmissionRoot],
+    out_summary: @mutable AttachedApplicationRootsSummary
 ) -> u8 {
-    out.root_count = 0u64;
-    out.entry_receipt = ProgramEntryReceiptRequest {
+    out_summary.root_count = 0u64;
+    out_summary.entry_receipt = ProgramEntryReceiptRequest {
         present: false,
         entry: custody.entry,
         source_signature_identity: custody.entry_identity,
@@ -192,44 +199,44 @@ public machine attach_application_roots(
     };
     match !custody.has_entry {
         true -> {
-            out.status = ENTRY_OK;
+            out_summary.status = ENTRY_OK;
             ENTRY_OK
         },
         _ ->
             match !custody.entry_ok {
                 true -> {
-                    out.status = ENTRY_ERR_MISSING_DECL;
+                    out_summary.status = ENTRY_ERR_MISSING_DECL;
                     ENTRY_ERR_MISSING_DECL
                 },
                 _ ->
                     match artifact_ok && !|cm|::closed_same_custody(artifact_meta, view) {
                         true -> {
-                            out.status = ENTRY_ERR_CUSTODY_MISMATCH;
+                            out_summary.status = ENTRY_ERR_CUSTODY_MISMATCH;
                             ENTRY_ERR_CUSTODY_MISMATCH
                         },
                         _ -> {
-                            let extra_adapter: u64 = match custody.has_physical_adapter {
+                            let adapter_root_count: u64 = match custody.has_physical_adapter {
                                 true -> 1u64,
                                 _ -> 0u64
                             };
-                            let max_callbacks: u64 = MAX_ATTACHED_ROOTS - 1u64 - extra_adapter;
-                            match custody.has_composition && callback_roots.length > max_callbacks {
+                            let base_root_count: u64 = 1u64 + adapter_root_count;
+                            match custody.has_composition && (out_roots.length < base_root_count || callback_roots.length > out_roots.length - base_root_count) {
                                 true -> {
-                                    out.root_count = 0u64;
-                                    out.status = ENTRY_ERR_ROOT_CAPACITY;
+                                    out_summary.root_count = 0u64;
+                                    out_summary.status = ENTRY_ERR_ROOT_CAPACITY;
                                     ENTRY_ERR_ROOT_CAPACITY
                                 },
                                 _ -> {
                                     match custody.has_composition {
                                         true -> {
-                                            out.roots[0u64] = project_root(custody.entry);
-                                            out.root_count = 1u64;
-                                            let after_cb: u64 = copy_callbacks(out, callback_roots, 0u64, 1u64);
-                                            out.root_count = after_cb;
-                                            match custody.has_physical_adapter && after_cb < MAX_ATTACHED_ROOTS {
+                                            out_roots[0u64] = project_root(custody.entry);
+                                            out_summary.root_count = 1u64;
+                                            let after_callbacks: u64 = copy_callbacks(out_roots, callback_roots, 0u64, 1u64);
+                                            out_summary.root_count = after_callbacks;
+                                            match custody.has_physical_adapter && after_callbacks < out_roots.length {
                                                 true -> {
-                                                    out.roots[after_cb] = project_root(custody.physical_adapter);
-                                                    out.root_count = after_cb + 1u64;
+                                                    out_roots[after_callbacks] = project_root(custody.physical_adapter);
+                                                    out_summary.root_count = after_callbacks + 1u64;
                                                 },
                                                 _ -> {}
                                             };
@@ -238,7 +245,7 @@ public machine attach_application_roots(
                                     };
                                     match custody.has_entry_identity {
                                         true -> {
-                                            out.entry_receipt = ProgramEntryReceiptRequest {
+                                            out_summary.entry_receipt = ProgramEntryReceiptRequest {
                                                 present: true,
                                                 entry: custody.entry,
                                                 source_signature_identity: custody.entry_identity,
@@ -249,7 +256,7 @@ public machine attach_application_roots(
                                         },
                                         _ -> {}
                                     };
-                                    out.status = ENTRY_OK;
+                                    out_summary.status = ENTRY_OK;
                                     ENTRY_OK
                                 }
                             }
@@ -259,22 +266,48 @@ public machine attach_application_roots(
     }
 
     machine copy_callbacks(
-        out: @mutable AttachedApplicationRoots,
+        out_roots: @mutable [TerminalAdmissionRoot],
         callbacks: @[TerminalAdmissionRoot],
-        i: u64,
-        pos: u64
+        callback_index: u64,
+        write_position: u64
     ) -> u64
-        requires i <= callbacks.length && pos <= MAX_ATTACHED_ROOTS
-        terminates by callbacks.length - i
+        requires callback_index <= callbacks.length && write_position <= out_roots.length
+        terminates by callbacks.length - callback_index
     {
-        transition i < callbacks.length && pos < MAX_ATTACHED_ROOTS {
+        transition callback_index < callbacks.length && write_position < out_roots.length {
             true -> {
-                out.roots[pos] = callbacks[i];
-                copy_callbacks(out, callbacks, i + 1u64, pos + 1u64)
+                out_roots[write_position] = callbacks[callback_index];
+                copy_callbacks(out_roots, callbacks, callback_index + 1u64, write_position + 1u64)
             },
-            _ -> pos
+            _ -> write_position
         }
     }
+}
+
+public machine attach_application_roots(
+    custody: @TerminalApplicationCustody,
+    view: @|cm|::ClosedTerminalModuleMeta,
+    artifact_ok: bool,
+    artifact_error: u8,
+    artifact_meta: @|cm|::ClosedTerminalModuleMeta,
+    callback_roots: @[TerminalAdmissionRoot],
+    out: @mutable AttachedApplicationRoots
+) -> u8 {
+    mutable summary: AttachedApplicationRootsSummary;
+    let status: u8 = attach_application_roots_into(
+        custody,
+        view,
+        artifact_ok,
+        artifact_error,
+        artifact_meta,
+        callback_roots,
+        @mutable out.roots[..],
+        @mutable summary
+    );
+    out.status = summary.status;
+    out.root_count = summary.root_count;
+    out.entry_receipt = summary.entry_receipt;
+    status
 }
 
 public machine check_entry_receipt_request(
