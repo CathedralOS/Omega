@@ -2855,6 +2855,32 @@ mod tests {
     }
 
     #[test]
+    fn generic_intrinsics_retain_one_identity_across_body_scopes() {
+        use symbol_resolved_trees::side_table::IntrinsicDeclaration;
+        let mut index = SideTableSymbolIndex::new();
+        for (name, intrinsic) in [
+            ("u", IntrinsicDeclaration::Unsigned),
+            ("i", IntrinsicDeclaration::Signed),
+            ("Atomic", IntrinsicDeclaration::Atomic),
+        ] {
+            index.begin_body_scope();
+            let first = index
+                .lexical_candidate(SymbolId::ROOT, name, NS_TYPE)
+                .unwrap();
+            index.reset_body_scope();
+            index.begin_body_scope();
+            assert_eq!(
+                index.lexical_candidate(SymbolId::ROOT, name, NS_TYPE),
+                Some(first)
+            );
+            index.reset_body_scope();
+            let mut resolved = ResolvedSideTable::default();
+            index.publish_intrinsics(&mut resolved);
+            assert_eq!(resolved.intrinsic(first.raw()), Some(intrinsic));
+        }
+    }
+
+    #[test]
     fn transient_body_scope_resets_dirty_buckets_and_bloom_across_machines() {
         let mut index = SideTableSymbolIndex::new();
         let source = SourceId(1);

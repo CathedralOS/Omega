@@ -94,3 +94,10 @@ framework or a list of unimplemented features.
 - Saw: At `5533d7cac049`, run `mbx xtask sample-gate --filter samples/programs/basics/text_greeting --no-cache` on Windows x86-64. Package update refuses machine 0, tag 152 in system before running the sample. The same happens for linear_drag with either Windows or Linux x86-64 selected. Direct Linux-target Psi and Windows native builds run linear_drag successfully.
 - Cost: The gate cannot compare these console programs. Trace which callback applications reach package review and preserve admission checks for any executable callbacks.
 - Reported: 2026-12-15, Codex, while testing linear drag.
+
+### Package review loses builtin and mathematical declaration identities
+- Category: Re-deriving.
+- Where: [Signature constructors](source-rust/subsystems/compiler/build/planning/package_review/callables.rs#L763) and [contract targets](source-rust/subsystems/compiler/build/planning/package_review/contracts.rs#L481)
+- Saw: Review searches root items for the builtin Atomic constructor in atomic_param_swap_and_bool/positive and cannot retain the named mathematical call in proposition_surface.
+- Cost: Package update blocks both full sample gates even though direct Linux x86-64 native and Psi executions exit 0. Preserve the checked identities in review.
+- Reported: 2026-12-18, Codex, while checking generic constructors and predicate aliases.

@@ -99,7 +99,7 @@ struct ClauseScope<'a> {
 #[derive(Clone, Default)]
 struct SubstitutionFrames {
     entries: Vec<(String, ExpressionHandle, usize)>,
-    frame_starts: Vec<u32>,
+    frame_starts: Vec<(u32, usize)>,
 }
 
 impl SubstitutionFrames {
@@ -107,9 +107,9 @@ impl SubstitutionFrames {
         self.frame_starts.len()
     }
 
-    fn push_frame(&mut self, frame: &[(String, ExpressionHandle, usize)]) {
+    fn push_frame(&mut self, frame: &[(String, ExpressionHandle, usize)], constants: usize) {
         let start = u32::try_from(self.entries.len()).expect("substitution frame pool fits in u32");
-        self.frame_starts.push(start);
+        self.frame_starts.push((start, constants));
         self.entries.extend_from_slice(frame);
     }
 
@@ -120,11 +120,11 @@ impl SubstitutionFrames {
         if self.frame_starts.len() <= target_depth {
             return None;
         }
-        let target_start = self.frame_starts[target_depth] as usize;
+        let target_start = self.frame_starts[target_depth].0 as usize;
         let target_end = self
             .frame_starts
             .get(target_depth + 1)
-            .map_or(self.entries.len(), |&offset| offset as usize);
+            .map_or(self.entries.len(), |&(offset, _)| offset as usize);
         self.frame_starts.truncate(target_depth);
         self.entries.truncate(target_end);
         Some(self.entries.drain(target_start..).collect())
@@ -413,7 +413,7 @@ impl<'a> ClauseScope<'a> {
         let caller_depth = self.parent_substitutions.depth();
         let mut next = self.clone();
         next.parent_substitutions
-            .push_frame(&self.arg_substitutions);
+            .push_frame(&self.arg_substitutions, self.const_bindings.len());
         next.arg_substitutions = bindings
             .into_iter()
             .map(|(param, expr)| (param, expr, caller_depth))
@@ -429,7 +429,7 @@ impl<'a> ClauseScope<'a> {
         let current_depth = self.parent_substitutions.depth();
         let mut next = self.clone();
         next.parent_substitutions
-            .push_frame(&self.arg_substitutions);
+            .push_frame(&self.arg_substitutions, self.const_bindings.len());
         next.arg_substitutions
             .retain(|(param, _, _)| param != &name);
         next.arg_substitutions.push((name, expr, current_depth));
@@ -443,6 +443,10 @@ impl<'a> ClauseScope<'a> {
             .iter()
             .find_map(|(param, expr, depth)| (param == name).then_some((*expr, *depth)))?;
         let mut eval_scope = self.clone();
+        // Value arguments are evaluated in the caller's constant environment.
+        let (_, count) = *self.parent_substitutions.frame_starts.get(eval_depth)?;
+        let added = eval_scope.const_bindings.len().checked_sub(count)?;
+        eval_scope.const_bindings.drain(..added);
         if let Some(frame) = eval_scope.parent_substitutions.pop_to_depth(eval_depth) {
             eval_scope.arg_substitutions = frame;
         }
