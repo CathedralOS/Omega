@@ -713,11 +713,21 @@ public data FormalInputKey [copy] {
     param_pos: u64;
 }
 
+public data FormalInputSliceMeta [copy] {
+    len: u64;
+    using_open_slots: bool;
+}
+
 public data FormalInputTable [copy] {
     entries: [FormalInputKey; 16];
     len: u64;
     using_open_slots: bool;
     slots: [u64; 32];
+}
+
+public machine formal_input_slice_meta_init(
+) -> FormalInputSliceMeta {
+    FormalInputSliceMeta { len: 0u64, using_open_slots: false }
 }
 
 machine formal_key_eq(
@@ -752,18 +762,18 @@ machine formal_clear_slots(
     }
 }
 
-machine formal_place_slot(
+machine formal_place_slot_slice(
     slots: @mutable [u64],
     slot_index: u64,
     probes_done: u64,
     entry_index: u64
 ) -> bool
-    requires slots.length == FORMAL_SLOT_COUNT
-    requires slot_index < FORMAL_SLOT_COUNT
-    requires probes_done <= FORMAL_SLOT_COUNT
-    terminates by FORMAL_SLOT_COUNT - probes_done
+    requires slots.length > 0u64
+    requires slot_index < slots.length
+    requires probes_done <= slots.length
+    terminates by slots.length - probes_done
 {
-    transition probes_done < FORMAL_SLOT_COUNT {
+    transition probes_done < slots.length {
         false -> false,
         true ->
             match slots[slot_index] == FORMAL_EMPTY_SLOT {
@@ -771,26 +781,33 @@ machine formal_place_slot(
                     slots[slot_index] = entry_index;
                     true
                 },
-                false -> formal_place_slot(slots, (slot_index + 1u64) & 31u64, probes_done + 1u64, entry_index)
+                false -> {
+                    let next_slot: u64 = match slot_index + 1u64 < slots.length {
+                        true -> slot_index + 1u64,
+                        false -> 0u64
+                    };
+                    formal_place_slot_slice(slots, next_slot, probes_done + 1u64, entry_index)
+                }
             }
     }
 }
 
-machine formal_rebuild_slots(
-    table: @mutable FormalInputTable,
+machine formal_rebuild_slots_slice(
+    entries: @[FormalInputKey],
+    slots: @mutable [u64],
     entry_index: u64,
     entry_count: u64
 ) -> bool
-    requires entry_count <= FORMAL_MAX_ENTRIES && entry_index <= entry_count
+    requires slots.length > 0u64 && entry_count <= entries.length && entry_index <= entry_count
     terminates by entry_count - entry_index
 {
     transition entry_index < entry_count {
         false -> true,
         true -> {
-            let start_slot: u64 = formal_key_hash(table.entries[entry_index]) & 31u64;
-            match formal_place_slot(@mutable table.slots[..], start_slot, 0u64, entry_index) {
+            let start_slot: u64 = formal_key_hash(entries[entry_index]) % slots.length;
+            match formal_place_slot_slice(slots, start_slot, 0u64, entry_index) {
                 false -> false,
-                true -> formal_rebuild_slots(table, entry_index + 1u64, entry_count)
+                true -> formal_rebuild_slots_slice(entries, slots, entry_index + 1u64, entry_count)
             }
         }
     }
@@ -815,7 +832,7 @@ machine formal_linear_lookup(
     }
 }
 
-machine formal_open_lookup(
+machine formal_open_lookup_slice(
     entries: @[FormalInputKey],
     len: u64,
     slots: @[u64],
@@ -823,28 +840,120 @@ machine formal_open_lookup(
     probes_done: u64,
     key: FormalInputKey
 ) -> LookupResult
-    requires entries.length == FORMAL_MAX_ENTRIES
-    requires len <= FORMAL_MAX_ENTRIES
-    requires slots.length == FORMAL_SLOT_COUNT
-    requires slot_index < FORMAL_SLOT_COUNT
-    requires probes_done <= FORMAL_SLOT_COUNT
-    terminates by FORMAL_SLOT_COUNT - probes_done
+    requires len <= entries.length
+    requires slots.length > 0u64
+    requires slot_index < slots.length
+    requires probes_done <= slots.length
+    terminates by slots.length - probes_done
 {
-    transition probes_done < FORMAL_SLOT_COUNT {
-        false -> LookupResult { found: false, index: FORMAL_MAX_ENTRIES },
+    transition probes_done < slots.length {
+        false -> LookupResult { found: false, index: len },
         true -> {
             let entry_index: u64 = slots[slot_index];
             match entry_index == FORMAL_EMPTY_SLOT {
-                true -> LookupResult { found: false, index: FORMAL_MAX_ENTRIES },
+                true -> LookupResult { found: false, index: len },
                 false ->
                     match entry_index < len {
-                        false -> LookupResult { found: false, index: FORMAL_MAX_ENTRIES },
+                        false -> LookupResult { found: false, index: len },
                         true ->
                             match formal_key_eq(entries[entry_index], key) {
                                 true -> LookupResult { found: true, index: entry_index },
-                                false -> formal_open_lookup(entries, len, slots, (slot_index + 1u64) & 31u64, probes_done + 1u64, key)
+                                false -> {
+                                    let next_slot: u64 = match slot_index + 1u64 < slots.length {
+                                        true -> slot_index + 1u64,
+                                        false -> 0u64
+                                    };
+                                    formal_open_lookup_slice(entries, len, slots, next_slot, probes_done + 1u64, key)
+                                }
                             }
                     }
+            }
+        }
+    }
+}
+
+// Caller-owned slice lookup supporting arbitrary/prime slot counts and 100% load factor.
+public machine formal_input_lookup_slices(
+    meta: FormalInputSliceMeta,
+    entries: @[FormalInputKey],
+    slots: @[u64],
+    key: FormalInputKey
+) -> LookupResult {
+    let len: u64 = meta.len;
+    match len <= entries.length {
+        false -> LookupResult { found: false, index: 0u64 },
+        true ->
+            match meta.using_open_slots {
+                true ->
+                    match slots.length == 0u64 {
+                        true -> LookupResult { found: false, index: len },
+                        false -> {
+                            let start_slot: u64 = formal_key_hash(key) % slots.length;
+                            formal_open_lookup_slice(entries, len, slots, start_slot, 0u64, key)
+                        }
+                    },
+                false -> formal_linear_lookup(entries, len, 0u64, key)
+            }
+    }
+}
+
+// Caller-owned slice insert supporting arbitrary/prime slot counts, dirty-scratch promotion,
+// 100% load factor, and fail-closed capacity / corrupt-table enforcement.
+public machine formal_input_insert_slices(
+    meta: @mutable FormalInputSliceMeta,
+    entries: @mutable [FormalInputKey],
+    slots: @mutable [u64],
+    key: FormalInputKey
+) -> LookupResult {
+    let hit: LookupResult = formal_input_lookup_slices($meta, @entries[..], @slots[..], key);
+    match hit.found {
+        true -> hit,
+        false -> {
+            let len: u64 = meta.len;
+            match len < entries.length && len < FORMAL_EMPTY_SLOT {
+                false -> LookupResult { found: false, index: len },
+                true -> {
+                    entries[len] = key;
+                    let next_len: u64 = len + 1u64;
+                    match meta.using_open_slots {
+                        true ->
+                            match slots.length == 0u64 {
+                                true -> LookupResult { found: false, index: len },
+                                false -> {
+                                    let start_slot: u64 = formal_key_hash(key) % slots.length;
+                                    match formal_place_slot_slice(slots, start_slot, 0u64, len) {
+                                        true -> {
+                                            meta.len = next_len;
+                                            LookupResult { found: true, index: len }
+                                        },
+                                        false -> LookupResult { found: false, index: len }
+                                    }
+                                }
+                            },
+                        false ->
+                            match next_len > FORMAL_INLINE_LIMIT {
+                                true ->
+                                    match slots.length == 0u64 {
+                                        true -> LookupResult { found: false, index: len },
+                                        false -> {
+                                            formal_clear_slots(slots, 0u64);
+                                            match formal_rebuild_slots_slice(@entries[..], slots, 0u64, next_len) {
+                                                true -> {
+                                                    meta.len = next_len;
+                                                    meta.using_open_slots = true;
+                                                    LookupResult { found: true, index: len }
+                                                },
+                                                false -> LookupResult { found: false, index: len }
+                                            }
+                                        }
+                                    },
+                                false -> {
+                                    meta.len = next_len;
+                                    LookupResult { found: true, index: len }
+                                }
+                            }
+                    }
+                }
             }
         }
     }
@@ -854,66 +963,17 @@ public machine formal_input_lookup(
     table: @FormalInputTable,
     key: FormalInputKey
 ) -> LookupResult {
-    let len: u64 = table.len;
-    match len <= FORMAL_MAX_ENTRIES {
-        false -> LookupResult { found: false, index: 0u64 },
-        true ->
-            match table.using_open_slots {
-                true -> {
-                    let start_slot: u64 = formal_key_hash(key) & 31u64;
-                    formal_open_lookup(@table.entries[..], len, @table.slots[..], start_slot, 0u64, key)
-                },
-                false -> formal_linear_lookup(@table.entries[..], len, 0u64, key)
-            }
-    }
+    let meta: FormalInputSliceMeta = FormalInputSliceMeta { len: table.len, using_open_slots: table.using_open_slots };
+    formal_input_lookup_slices(meta, @table.entries[..], @table.slots[..], key)
 }
 
 public machine formal_input_insert(
     table: @mutable FormalInputTable,
     key: FormalInputKey
 ) -> LookupResult {
-    let hit: LookupResult = formal_input_lookup(table, key);
-    match hit.found {
-        true -> hit,
-        false -> {
-            let len: u64 = table.len;
-            match len < FORMAL_MAX_ENTRIES {
-                false -> LookupResult { found: false, index: len },
-                true -> {
-                    table.entries[len] = key;
-                    let next_len: u64 = len + 1u64;
-                    match table.using_open_slots {
-                        true -> {
-                            let start_slot: u64 = formal_key_hash(key) & 31u64;
-                            match formal_place_slot(@mutable table.slots[..], start_slot, 0u64, len) {
-                                true -> {
-                                    table.len = next_len;
-                                    LookupResult { found: true, index: len }
-                                },
-                                false -> LookupResult { found: false, index: len }
-                            }
-                        },
-                        false ->
-                            match next_len > FORMAL_INLINE_LIMIT {
-                                true -> {
-                                    formal_clear_slots(@mutable table.slots[..], 0u64);
-                                    match formal_rebuild_slots(table, 0u64, next_len) {
-                                        true -> {
-                                            table.len = next_len;
-                                            table.using_open_slots = true;
-                                            LookupResult { found: true, index: len }
-                                        },
-                                        false -> LookupResult { found: false, index: len }
-                                    }
-                                },
-                                false -> {
-                                    table.len = next_len;
-                                    LookupResult { found: true, index: len }
-                                }
-                            }
-                    }
-                }
-            }
-        }
-    }
+    mutable meta: FormalInputSliceMeta = FormalInputSliceMeta { len: table.len, using_open_slots: table.using_open_slots };
+    let result: LookupResult = formal_input_insert_slices(@mutable meta, @mutable table.entries[..], @mutable table.slots[..], key);
+    table.len = meta.len;
+    table.using_open_slots = meta.using_open_slots;
+    result
 }

@@ -321,3 +321,115 @@ public machine test_fail_closed_unsorted_unknown_tags_and_corrupt_open_slots()
     let failed_ins: |cv|::LookupResult = |cv|::formal_input_insert(@mutable corrupt, ghost_key);
     assert_true(!failed_ins.found && corrupt.len == 0u64);
 }
+
+public machine test_formal_input_slices_exceed_legacy_16_cap_prime_100pct_and_fail_closed()
+    satisfies CallableValuesCoreAndValidationTests::run
+    crashes? Trap
+{
+    // 61 unique keys (> 16 legacy entry cap, > 32 legacy slot cap) into prime 61-slot dirty scratch at exact 100% load.
+    mutable meta: |cv|::FormalInputSliceMeta = |cv|::formal_input_slice_meta_init();
+    mutable entries: [|cv|::FormalInputKey; 61];
+    mutable slots: [u64; 61];
+    dirty_fill(@mutable slots[..], 0u64);
+
+    // Insert 8 inline keys: stays in inline mode.
+    insert_range(@mutable meta, @mutable entries[..], @mutable slots[..], 0u64, 8u64);
+    assert_true(meta.len == 8u64 && !meta.using_open_slots);
+
+    // Insert keys 8..61: promotes to dirty prime 61-slot open-addressing at key 8 and fills to 100% load!
+    insert_range(@mutable meta, @mutable entries[..], @mutable slots[..], 8u64, 61u64);
+    assert_true(meta.len == 61u64 && meta.using_open_slots);
+    verify_range(meta, @entries[..], @slots[..], 0u64, 61u64);
+
+    // Missing key at 100% load returns found = false cleanly without infinite probing.
+    let missing: |cv|::FormalInputKey = |cv|::FormalInputKey {
+        machine_id: 9999u64,
+        contract_id: 9999u64,
+        param_kind: 1u8,
+        param_pos: 3u64
+    };
+    assert_true(!|cv|::formal_input_lookup_slices(meta, @entries[..], @slots[..], missing).found);
+
+    // Negative twin: 62nd key fails closed when entries slice is full.
+    let overflow_entries: |cv|::LookupResult = |cv|::formal_input_insert_slices(@mutable meta, @mutable entries[..], @mutable slots[..], missing);
+    assert_true(!overflow_entries.found && meta.len == 61u64);
+
+    // Negative twin: promotion into undersized 8-slot table (for 9 keys) fails closed without mutating meta.
+    mutable small_meta: |cv|::FormalInputSliceMeta = |cv|::formal_input_slice_meta_init();
+    mutable small_entries: [|cv|::FormalInputKey; 10];
+    mutable small_slots: [u64; 8];
+    insert_range(@mutable small_meta, @mutable small_entries[..], @mutable small_slots[..], 0u64, 8u64);
+    let ninth_fail: |cv|::LookupResult = |cv|::formal_input_insert_slices(@mutable small_meta, @mutable small_entries[..], @mutable small_slots[..], missing);
+    assert_true(!ninth_fail.found && small_meta.len == 8u64 && !small_meta.using_open_slots);
+
+    machine dirty_fill(
+        buf: @mutable [u64],
+        idx: u64
+    )
+        requires idx <= buf.length
+        terminates by buf.length - idx
+    {
+        transition idx < buf.length {
+            false -> {},
+            true -> {
+                buf[idx] = 424242u64;
+                dirty_fill(buf, idx + 1u64)
+            }
+        }
+    }
+
+    machine insert_range(
+        meta: @mutable |cv|::FormalInputSliceMeta,
+        entries: @mutable [|cv|::FormalInputKey],
+        slots: @mutable [u64],
+        idx: u64,
+        end: u64
+    )
+        crashes? Trap
+        requires idx <= end && end <= 61u64
+        terminates by end - idx
+    {
+        transition idx < end {
+            false -> {},
+            true -> {
+                let key: |cv|::FormalInputKey = |cv|::FormalInputKey {
+                    machine_id: 100u64 + idx,
+                    contract_id: 200u64 + idx,
+                    param_kind: (idx & 1u64) as u8,
+                    param_pos: idx & 7u64
+                };
+                let first: |cv|::LookupResult = |cv|::formal_input_insert_slices(meta, entries, slots, key);
+                let dup: |cv|::LookupResult = |cv|::formal_input_insert_slices(meta, entries, slots, key);
+                assert_true(first.found && dup.found && first.index == idx && dup.index == idx);
+                insert_range(meta, entries, slots, idx + 1u64, end)
+            }
+        }
+    }
+
+    machine verify_range(
+        meta: |cv|::FormalInputSliceMeta,
+        entries: @[|cv|::FormalInputKey],
+        slots: @[u64],
+        idx: u64,
+        end: u64
+    )
+        crashes? Trap
+        requires idx <= end && end <= 61u64
+        terminates by end - idx
+    {
+        transition idx < end {
+            false -> {},
+            true -> {
+                let key: |cv|::FormalInputKey = |cv|::FormalInputKey {
+                    machine_id: 100u64 + idx,
+                    contract_id: 200u64 + idx,
+                    param_kind: (idx & 1u64) as u8,
+                    param_pos: idx & 7u64
+                };
+                let hit: |cv|::LookupResult = |cv|::formal_input_lookup_slices(meta, entries, slots, key);
+                assert_true(hit.found && hit.index == idx);
+                verify_range(meta, entries, slots, idx + 1u64, end)
+            }
+        }
+    }
+}
