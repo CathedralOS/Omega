@@ -11,6 +11,14 @@ public machine retain_revision(
     |anonymous_owner|::retain_revision(inputs, revision)
 }
 
+public machine retain_revision_in_slice(
+    rows: @mutable [[u8; 32]],
+    count: @mutable u64,
+    revision: [u8; 32]
+) -> bool {
+    |anonymous_owner|::retain_revision_in_slice(rows, count, revision)
+}
+
 public machine require_canonical_mode(
     raw_mode: u32,
     expected_mode: u32

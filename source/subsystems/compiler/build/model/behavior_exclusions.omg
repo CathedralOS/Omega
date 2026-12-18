@@ -221,3 +221,199 @@ public machine publish_behavior_exclusions_batch(
         }
     }
 }
+
+public data AuthoredBehaviorExclusionSpan [copy] {
+    kind: u8;
+    tag: u8;
+    target_symbol: u32;
+    selecting_machine: u32;
+    service_identity_start: u64;
+    service_identity_len: u64;
+    service_name_start: u64;
+    service_name_len: u64;
+    source_span: SourceSpanRecord;
+}
+
+public data PublishedBehaviorExclusionSpan [copy] {
+    kind: u8;
+    tag: u8;
+    service_identity_start: u64;
+    service_identity_len: u64;
+    source_span: SourceSpanRecord;
+}
+
+public data PublishExclusionSpanResult [copy] {
+    ok: bool;
+    exclusion: PublishedBehaviorExclusionSpan;
+}
+
+machine span_bytes_eq(
+    xs: @[u8],
+    x_start: u64,
+    ys: @[u8],
+    y_start: u64,
+    n: u64,
+    i: u64
+) -> bool
+    requires x_start <= xs.length && n <= xs.length - x_start
+    requires y_start <= ys.length && n <= ys.length - y_start
+    requires i <= n
+    terminates by n - i
+{
+    transition i < n {
+        true ->
+            match xs[x_start + i] == ys[y_start + i] {
+                true -> span_bytes_eq(xs, x_start, ys, y_start, n, i + 1u64),
+                _ -> false
+            },
+        _ -> true
+    }
+}
+
+/// Unbounded byte-pool counterpart of `publish_behavior_exclusion`: lifts the
+/// fixed 128-byte `service_identity` and 64-byte `service_name` limits while
+/// validating non-empty in-bounds identity spans fail-closed.
+public machine publish_behavior_exclusion_span(
+    pool: @[u8],
+    authored: @AuthoredBehaviorExclusionSpan
+) -> PublishExclusionSpanResult {
+    let empty_out: PublishedBehaviorExclusionSpan = PublishedBehaviorExclusionSpan {
+        kind: 0u8,
+        tag: 0u8,
+        service_identity_start: 0u64,
+        service_identity_len: 0u64,
+        source_span: authored.source_span
+    };
+    match authored.kind {
+        0u8 ->
+            PublishExclusionSpanResult {
+                ok: true,
+                exclusion: PublishedBehaviorExclusionSpan {
+                    kind: EXCLUSION_CRASH_CAUSE,
+                    tag: authored.tag,
+                    service_identity_start: 0u64,
+                    service_identity_len: 0u64,
+                    source_span: authored.source_span
+                }
+            },
+        1u8 ->
+            PublishExclusionSpanResult {
+                ok: true,
+                exclusion: PublishedBehaviorExclusionSpan {
+                    kind: EXCLUSION_PHYSICAL_AUTHORITY_CLASS,
+                    tag: authored.tag,
+                    service_identity_start: 0u64,
+                    service_identity_len: 0u64,
+                    source_span: authored.source_span
+                }
+            },
+        2u8 -> {
+            let start: u64 = authored.service_identity_start;
+            let len: u64 = authored.service_identity_len;
+            match len >= 1u64 && start <= pool.length && len <= pool.length - start {
+                true ->
+                    PublishExclusionSpanResult {
+                        ok: true,
+                        exclusion: PublishedBehaviorExclusionSpan {
+                            kind: EXCLUSION_SERVICE,
+                            tag: 0u8,
+                            service_identity_start: start,
+                            service_identity_len: len,
+                            source_span: authored.source_span
+                        }
+                    },
+                _ -> PublishExclusionSpanResult { ok: false, exclusion: empty_out }
+            }
+        },
+        _ -> PublishExclusionSpanResult { ok: false, exclusion: empty_out }
+    }
+}
+
+public machine published_exclusion_span_kind_eq(
+    pool_a: @[u8],
+    a: @PublishedBehaviorExclusionSpan,
+    pool_b: @[u8],
+    b: @PublishedBehaviorExclusionSpan
+) -> bool {
+    match a.kind != b.kind {
+        true -> false,
+        _ ->
+            match a.kind {
+                0u8 -> a.tag == b.tag,
+                1u8 -> a.tag == b.tag,
+                2u8 -> {
+                    let la: u64 = a.service_identity_len;
+                    let sa: u64 = a.service_identity_start;
+                    let sb: u64 = b.service_identity_start;
+                    match la == b.service_identity_len && la >= 1u64 && sa <= pool_a.length && la <= pool_a.length - sa && sb <= pool_b.length
+                            && la <= pool_b.length - sb {
+                        true -> span_bytes_eq(pool_a, sa, pool_b, sb, la, 0u64),
+                        _ -> false
+                    }
+                },
+                _ -> false
+            }
+    }
+}
+
+public machine published_exclusion_span_eq(
+    pool_a: @[u8],
+    a: @PublishedBehaviorExclusionSpan,
+    pool_b: @[u8],
+    b: @PublishedBehaviorExclusionSpan
+) -> bool {
+    source_span_eq(a.source_span, b.source_span) && published_exclusion_span_kind_eq(pool_a, a, pool_b, b)
+}
+
+public machine publish_behavior_exclusions_span_batch(
+    pool: @[u8],
+    authored: @[AuthoredBehaviorExclusionSpan],
+    out: @mutable [PublishedBehaviorExclusionSpan]
+) -> PublishBatchResult {
+    match authored.length > out.length || !validate_span_loop(pool, authored, 0u64) {
+        true -> PublishBatchResult { ok: false, count: 0u64 },
+        _ -> copy_span_loop(pool, authored, out, 0u64)
+    }
+
+    machine validate_span_loop(
+        pool: @[u8],
+        src: @[AuthoredBehaviorExclusionSpan],
+        i: u64
+    ) -> bool
+        requires i <= src.length
+        terminates by src.length - i
+    {
+        transition i < src.length {
+            true ->
+                match publish_behavior_exclusion_span(pool, @src[i]).ok {
+                    true -> validate_span_loop(pool, src, i + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+
+    machine copy_span_loop(
+        pool: @[u8],
+        src: @[AuthoredBehaviorExclusionSpan],
+        dst: @mutable [PublishedBehaviorExclusionSpan],
+        i: u64
+    ) -> PublishBatchResult
+        requires src.length <= dst.length && i <= src.length
+        terminates by src.length - i
+    {
+        transition i < src.length {
+            true -> {
+                let res: PublishExclusionSpanResult = publish_behavior_exclusion_span(pool, @src[i]);
+                match res.ok {
+                    true -> {
+                        dst[i] = res.exclusion;
+                        copy_span_loop(pool, src, dst, i + 1u64)
+                    },
+                    _ -> PublishBatchResult { ok: false, count: 0u64 }
+                }
+            },
+            _ -> PublishBatchResult { ok: true, count: src.length }
+        }
+    }
+}

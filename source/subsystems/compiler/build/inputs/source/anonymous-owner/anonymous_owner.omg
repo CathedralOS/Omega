@@ -44,59 +44,91 @@ public data SemanticInputs {
     count: u64;
 }
 
-public machine retain_revision(
-    inputs: @mutable SemanticInputs,
+/// Unbounded slice-backed counterpart of `retain_revision`: lifts the
+/// `MAX_SEMANTIC_INPUTS = 256` cap and locates the sorted insertion/dedup
+/// position via O(log N) binary search.
+public machine retain_revision_in_slice(
+    rows: @mutable [[u8; 32]],
+    count: @mutable u64,
     revision: [u8; 32]
 ) -> bool {
-    let n: u64 = inputs.count;
-    transition n <= MAX_SEMANTIC_INPUTS {
-        true -> find(inputs, revision, 0, n),
-        _ -> false
+    let n: u64 = $count;
+    transition n <= rows.length {
+        false -> false,
+        true -> {
+            let at: u64 = lower_bound(@rows[..], 0u64, n, revision, n);
+            let is_dup: bool = match at < n {
+                true -> |tree|::cmp_bytes(@rows[at][..], @revision[..]) == 0i8,
+                false -> false
+            };
+            transition {
+                is_dup -> true,
+                n < rows.length -> {
+                    shift(rows, at, n);
+                    rows[at] = revision;
+                    $count = n + 1u64;
+                    true
+                },
+                _ -> false
+            }
+        }
     }
 
-    machine find(
-        inputs: @mutable SemanticInputs,
+    machine lower_bound(
+        rows: @[[u8; 32]],
+        lo: u64,
+        hi: u64,
         revision: [u8; 32],
-        at: u64,
-        n: u64
-    ) -> bool
-        requires at <= n, n <= MAX_SEMANTIC_INPUTS
-        terminates by n - at
+        remaining_steps: u64
+    ) -> u64
+        requires lo <= hi && hi <= rows.length
+        ensures result >= lo && result <= hi
+        terminates by remaining_steps
     {
-        let order: i8 = match at < n {
-            true -> |tree|::cmp_bytes(@inputs.rows[at][..], @revision[..]),
-            _ -> 1i8
-        };
-        transition {
-            order == 0 -> true,
-            at < n && order < 0 -> find(inputs, revision, at + 1, n),
-            n < MAX_SEMANTIC_INPUTS -> {
-                shift(inputs, at, n);
-                inputs.rows[at] = revision;
-                inputs.count = n + 1;
-                true
-            },
-            _ -> false
+        transition remaining_steps == 0u64 || lo >= hi {
+            true -> lo,
+            false -> {
+                let span: u64 = hi - lo;
+                let half: u64 = span / 2u64;
+                match half < span {
+                    false -> lo,
+                    true -> {
+                        let mid: u64 = lo + half;
+                        let order: i8 = |tree|::cmp_bytes(@rows[mid][..], @revision[..]);
+                        match order < 0i8 {
+                            true -> lower_bound(rows, mid + 1u64, hi, revision, remaining_steps - 1u64),
+                            false -> lower_bound(rows, lo, mid, revision, remaining_steps - 1u64)
+                        }
+                    }
+                }
+            }
         }
     }
 
     machine shift(
-        inputs: @mutable SemanticInputs,
+        rows: @mutable [[u8; 32]],
         start: u64,
         i: u64
     )
-        requires start <= i, i < MAX_SEMANTIC_INPUTS
+        requires start <= i && i < rows.length
         terminates by i - start
     {
         transition i > start {
             true -> {
-                let prev: [u8; 32] = inputs.rows[i - 1];
-                inputs.rows[i] = prev;
-                shift(inputs, start, i - 1)
+                let prev: [u8; 32] = rows[i - 1u64];
+                rows[i] = prev;
+                shift(rows, start, i - 1u64)
             },
             _ -> {}
         }
     }
+}
+
+public machine retain_revision(
+    inputs: @mutable SemanticInputs,
+    revision: [u8; 32]
+) -> bool {
+    retain_revision_in_slice(@mutable inputs.rows[..], @mutable inputs.count, revision)
 }
 
 machine is_zero_digest(

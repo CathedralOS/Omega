@@ -37,6 +37,30 @@ public machine bm_source_span_eq(
     |be|::source_span_eq(a, b)
 }
 
+public machine bm_publish_behavior_exclusion_span(
+    pool: @[u8],
+    authored: @|be|::AuthoredBehaviorExclusionSpan
+) -> |be|::PublishExclusionSpanResult {
+    |be|::publish_behavior_exclusion_span(pool, authored)
+}
+
+public machine bm_published_exclusion_span_eq(
+    pool_a: @[u8],
+    a: @|be|::PublishedBehaviorExclusionSpan,
+    pool_b: @[u8],
+    b: @|be|::PublishedBehaviorExclusionSpan
+) -> bool {
+    |be|::published_exclusion_span_eq(pool_a, a, pool_b, b)
+}
+
+public machine bm_publish_behavior_exclusions_span_batch(
+    pool: @[u8],
+    authored: @[|be|::AuthoredBehaviorExclusionSpan],
+    out: @mutable [|be|::PublishedBehaviorExclusionSpan]
+) -> |be|::PublishBatchResult {
+    |be|::publish_behavior_exclusions_span_batch(pool, authored, out)
+}
+
 public machine bm_measurement_current(
 ) -> |c|::EvaluationMeasurementIdentity {
     |c|::measurement_current()
