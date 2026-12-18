@@ -370,3 +370,149 @@ public machine place_recipe_residences(
         }
     }
 }
+
+machine validate_residences_soa_loop(
+    alignments: @[u64],
+    contents_lens: @[u64],
+    observation_header_lens: @[u64],
+    index: u64,
+    cursor: u64
+) -> U64Result
+    requires alignments.length == contents_lens.length && alignments.length == observation_header_lens.length && index <= alignments.length
+    terminates by alignments.length - index
+{
+    match index >= alignments.length {
+        true -> U64Result { ok: true, value: cursor },
+        false -> {
+            let align: u64 = alignments[index];
+            match align == 0u64 {
+                true -> U64Result { ok: false, value: 0u64 },
+                false -> {
+                    let mask: u64 = align - 1u64;
+                    match (align & mask) != 0u64 {
+                        true -> U64Result { ok: false, value: 0u64 },
+                        false ->
+                            match mask <= MAX_U64 - cursor {
+                                false -> U64Result { ok: false, value: 0u64 },
+                                true -> {
+                                    let original: u64 = (cursor + mask) & (MAX_U64 ^ mask);
+                                    let header_res: U64Result = checked_add_u64(original, contents_lens[index]);
+                                    match !header_res.ok {
+                                        true -> U64Result { ok: false, value: 0u64 },
+                                        false -> {
+                                            let next_res: U64Result = checked_add_u64(header_res.value, observation_header_lens[index]);
+                                            match !next_res.ok {
+                                                true -> U64Result { ok: false, value: 0u64 },
+                                                false ->
+                                                    validate_residences_soa_loop(
+                                                        alignments,
+                                                        contents_lens,
+                                                        observation_header_lens,
+                                                        index + 1u64,
+                                                        next_res.value
+                                                    )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine place_residences_soa_loop(
+    alignments: @[u64],
+    contents_lens: @[u64],
+    observation_header_lens: @[u64],
+    index: u64,
+    cursor: u64,
+    out_originals: @mutable [u64],
+    out_headers: @mutable [u64]
+) -> U64Result
+    requires alignments.length == contents_lens.length && alignments.length == observation_header_lens.length && index <= alignments.length
+    requires alignments.length <= out_originals.length && alignments.length <= out_headers.length
+    terminates by alignments.length - index
+{
+    match index >= alignments.length {
+        true -> U64Result { ok: true, value: cursor },
+        false -> {
+            let align: u64 = alignments[index];
+            match align == 0u64 {
+                true -> U64Result { ok: false, value: 0u64 },
+                false -> {
+                    let mask: u64 = align - 1u64;
+                    match (align & mask) != 0u64 {
+                        true -> U64Result { ok: false, value: 0u64 },
+                        false ->
+                            match mask <= MAX_U64 - cursor {
+                                false -> U64Result { ok: false, value: 0u64 },
+                                true -> {
+                                    let original: u64 = (cursor + mask) & (MAX_U64 ^ mask);
+                                    let header_res: U64Result = checked_add_u64(original, contents_lens[index]);
+                                    match !header_res.ok {
+                                        true -> U64Result { ok: false, value: 0u64 },
+                                        false -> {
+                                            let next_res: U64Result = checked_add_u64(header_res.value, observation_header_lens[index]);
+                                            match !next_res.ok {
+                                                true -> U64Result { ok: false, value: 0u64 },
+                                                false -> {
+                                                    out_originals[index] = original;
+                                                    out_headers[index] = header_res.value;
+                                                    place_residences_soa_loop(
+                                                        alignments,
+                                                        contents_lens,
+                                                        observation_header_lens,
+                                                        index + 1u64,
+                                                        next_res.value,
+                                                        out_originals,
+                                                        out_headers
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine place_recipe_residences_soa(
+    receiver_address: u64,
+    expected_end_address: u64,
+    alignments: @[u64],
+    contents_lens: @[u64],
+    observation_header_lens: @[u64],
+    out_originals: @mutable [u64],
+    out_headers: @mutable [u64]
+) -> bool {
+    let cols_ok: bool = alignments.length == contents_lens.length && alignments.length == observation_header_lens.length && out_originals.length >= alignments.length
+        && out_headers.length >= alignments.length;
+    match !cols_ok {
+        true -> false,
+        false -> {
+            let check_res: U64Result = validate_residences_soa_loop(alignments, contents_lens, observation_header_lens, 0u64, receiver_address);
+            match check_res.ok && check_res.value == expected_end_address {
+                false -> false,
+                true -> {
+                    let end_res: U64Result = place_residences_soa_loop(
+                        alignments,
+                        contents_lens,
+                        observation_header_lens,
+                        0u64,
+                        receiver_address,
+                        out_originals,
+                        out_headers
+                    );
+                    end_res.ok && end_res.value == expected_end_address
+                }
+            }
+        }
+    }
+}

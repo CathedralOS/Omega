@@ -1,8 +1,16 @@
 use hosted_receiver_instructions.omg as hri;
 
+public data HostedReceiverInstructionsTestFn = machine() crashes? Trap;
+
 public trait HostedReceiverInstructionsTests {
     machine run()
         crashes? Trap;
+}
+
+public machine run_hosted_receiver_instructions_test<const Test: HostedReceiverInstructionsTestFn>()
+    crashes? Trap
+{
+    Test();
 }
 
 machine assert_true(
@@ -121,4 +129,38 @@ public machine test_aarch64_instruction_decoders()
     assert_true(!|hri|::verify_aarch64_branch26(0x1000u64, 0x14000008u32, true, 0x1020u64));
     assert_true(|hri|::verify_aarch64_branch26(0x1000u64, 0x17fffffcu32, false, 0x0ff0u64));
     assert_true(!|hri|::verify_aarch64_branch26(0x1002u64, 0x94000008u32, true, 0x1022u64));
+}
+
+public machine test_place_recipe_residences_soa()
+    satisfies HostedReceiverInstructionsTests::run
+    crashes? Trap
+{
+    let alignments: [u64; 2] = [16u64, 32u64];
+    let contents: [u64; 2] = [24u64, 32u64];
+    let headers: [u64; 2] = [8u64, 8u64];
+    mutable out_orig: [u64; 2] = [0u64, 0u64];
+    mutable out_hdr: [u64; 2] = [0u64, 0u64];
+    assert_true(|hri|::place_recipe_residences_soa(
+        0x200a0u64,
+        0x200e8u64,
+        @alignments[..],
+        @contents[..],
+        @headers[..],
+        @mutable out_orig[..],
+        @mutable out_hdr[..]
+    ));
+    assert_true(out_orig[0] == 0x200a0u64 && out_hdr[0] == 0x200b8u64);
+    assert_true(out_orig[1] == 0x200c0u64 && out_hdr[1] == 0x200e0u64);
+
+    // Mismatched expected end leaves outputs untouched.
+    assert_true(!|hri|::place_recipe_residences_soa(
+        0x200a0u64,
+        0x200f0u64,
+        @alignments[..],
+        @contents[..],
+        @headers[..],
+        @mutable out_orig[..],
+        @mutable out_hdr[..]
+    ));
+    assert_true(out_orig[0] == 0x200a0u64 && out_hdr[1] == 0x200e0u64);
 }
