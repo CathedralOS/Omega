@@ -6443,7 +6443,7 @@ machine operand_range(
     {
         transition {
             count == 0 -> true,
-            table.count > table.arms.length || first >= table.count || count > table.count - first -> false,
+            first >= table.arms.length || count > table.arms.length - first || first >= table.count || count > table.count - first -> false,
             _ -> {
                 let arm: |cases|::Arm = table.arms[first + count - 1];
                 let index: u64 = arm.first +| formal.position;
