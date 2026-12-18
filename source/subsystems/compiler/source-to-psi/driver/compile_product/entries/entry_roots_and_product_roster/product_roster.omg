@@ -59,6 +59,23 @@ public data InspectionRootResult [copy] {
     selected: |roots_mod|::EntrySymbolKey;
 }
 
+public data ProgramRootsOutcome [copy] {
+    status: u8;
+    count: u64;
+}
+
+public data TargetPolicyOutcome [copy] {
+    status: u8;
+    has_address_model: bool;
+    address_bits: u64;
+    policy_count: u64;
+}
+
+public data SelectedFrontierOutcome [copy] {
+    status: u8;
+    count: u64;
+}
+
 machine symbol_key_less_than(
     left: |roots_mod|::EntrySymbolKey,
     right: |roots_mod|::EntrySymbolKey
@@ -68,43 +85,157 @@ machine symbol_key_less_than(
     left.arena_index < right.arena_index || (left.arena_index == right.arena_index && left.generation < right.generation)
 }
 
-machine frontier_contains(
-    output: @SelectedFrontierResult,
+machine frontier_contains_in_slice(
+    selected: @[|roots_mod|::EntrySymbolKey],
     remaining: u64,
     candidate: |roots_mod|::EntrySymbolKey
 ) -> bool
     reaches none
-    requires remaining <= MAX_FRONTIER_SYMBOLS
+    requires remaining <= selected.length
     terminates by remaining
 {
     match remaining == 0u64 {
         true -> false,
         false -> {
             let symbol_index: u64 = remaining - 1u64;
-            match |roots_mod|::entry_symbol_equals(output.selected[symbol_index], candidate) {
+            match |roots_mod|::entry_symbol_equals(selected[symbol_index], candidate) {
                 true -> true,
-                false -> frontier_contains(output, symbol_index, candidate)
+                false -> frontier_contains_in_slice(selected, symbol_index, candidate)
             }
         }
     }
 }
 
-machine policy_list_contains(
-    summary: @TargetPolicySummary,
+machine policy_list_contains_in_slice(
+    policies: @[u64],
     remaining: u64,
     candidate: u64
 ) -> bool
     reaches none
-    requires remaining <= MAX_POLICIES
+    requires remaining <= policies.length
     terminates by remaining
 {
     match remaining == 0u64 {
         true -> false,
         false -> {
             let policy_index: u64 = remaining - 1u64;
-            match summary.cpu_feature_policies[policy_index] == candidate {
+            match policies[policy_index] == candidate {
                 true -> true,
-                false -> policy_list_contains(summary, policy_index, candidate)
+                false -> policy_list_contains_in_slice(policies, policy_index, candidate)
+            }
+        }
+    }
+}
+
+public machine program_roots_with_scratch(
+    bindings: @[|roots_mod|::EntryRootBinding],
+    sorted_scratch: @mutable [|roots_mod|::EntrySymbolKey],
+    out_roots: @mutable [|roots_mod|::EntrySymbolKey]
+) -> ProgramRootsOutcome
+    reaches none
+{
+    match bindings.length == 0u64 {
+        true -> ProgramRootsOutcome { status: ROSTER_POLICY_OK, count: 0u64 },
+        false ->
+            match bindings.length == 1u64 {
+                true ->
+                    match out_roots.length == 0u64 {
+                        true -> ProgramRootsOutcome { status: ROSTER_POLICY_CAPACITY_EXCEEDED, count: 0u64 },
+                        false -> {
+                            out_roots[0u64] = bindings[0u64].implementation_symbol;
+                            ProgramRootsOutcome { status: ROSTER_POLICY_OK, count: 1u64 }
+                        }
+                    },
+                false ->
+                    match bindings.length > sorted_scratch.length {
+                        true -> ProgramRootsOutcome { status: ROSTER_POLICY_CAPACITY_EXCEEDED, count: 0u64 },
+                        false -> {
+                            insert_all_roots(bindings, 0u64, sorted_scratch);
+                            dedup_sorted_roots(@sorted_scratch[..], 0u64, bindings.length, out_roots, 0u64)
+                        }
+                    }
+            }
+    }
+
+    machine shift_and_insert(
+        sorted: @mutable [|roots_mod|::EntrySymbolKey],
+        insert_index: u64,
+        candidate: |roots_mod|::EntrySymbolKey
+    )
+        reaches none
+        requires insert_index < sorted.length
+        terminates by insert_index
+    {
+        match insert_index == 0u64 {
+            true -> {
+                sorted[0u64] = candidate;
+            },
+            false -> {
+                let previous_index: u64 = insert_index - 1u64;
+                match symbol_key_less_than(candidate, sorted[previous_index]) {
+                    false -> {
+                        sorted[insert_index] = candidate;
+                    },
+                    true -> {
+                        sorted[insert_index] = sorted[previous_index];
+                        shift_and_insert(sorted, previous_index, candidate)
+                    }
+                }
+            }
+        }
+    }
+
+    machine insert_all_roots(
+        bindings: @[|roots_mod|::EntryRootBinding],
+        binding_index: u64,
+        sorted: @mutable [|roots_mod|::EntrySymbolKey]
+    )
+        reaches none
+        requires bindings.length <= sorted.length
+        requires binding_index <= bindings.length
+        terminates by bindings.length - binding_index
+    {
+        match binding_index == bindings.length {
+            true -> {},
+            false -> {
+                shift_and_insert(sorted, binding_index, bindings[binding_index].implementation_symbol);
+                insert_all_roots(bindings, binding_index + 1u64, sorted)
+            }
+        }
+    }
+
+    machine dedup_sorted_roots(
+        sorted: @[|roots_mod|::EntrySymbolKey],
+        read_index: u64,
+        total_count: u64,
+        deduped: @mutable [|roots_mod|::EntrySymbolKey],
+        dedup_count: u64
+    ) -> ProgramRootsOutcome
+        reaches none
+        requires total_count <= sorted.length
+        requires read_index <= total_count
+        requires dedup_count <= deduped.length
+        terminates by total_count - read_index
+    {
+        match read_index == total_count {
+            true -> ProgramRootsOutcome { status: ROSTER_POLICY_OK, count: dedup_count },
+            false -> {
+                let current: |roots_mod|::EntrySymbolKey = sorted[read_index];
+                let should_keep: bool = match dedup_count == 0u64 {
+                    true -> true,
+                    false -> !|roots_mod|::entry_symbol_equals(deduped[dedup_count - 1u64], current)
+                };
+                match should_keep {
+                    false -> dedup_sorted_roots(sorted, read_index + 1u64, total_count, deduped, dedup_count),
+                    true ->
+                        match dedup_count >= deduped.length {
+                            true -> ProgramRootsOutcome { status: ROSTER_POLICY_CAPACITY_EXCEEDED, count: dedup_count },
+                            false -> {
+                                deduped[dedup_count] = current;
+                                dedup_sorted_roots(sorted, read_index + 1u64, total_count, deduped, dedup_count + 1u64)
+                            }
+                        }
+                }
             }
         }
     }
@@ -117,109 +248,80 @@ public machine program_roots(
     reaches none
     requires bindings.length <= |roots_mod|::MAX_ROOT_SLOTS
 {
-    output.count = 0u64;
-    match bindings.length == 0u64 {
-        true -> {},
-        false ->
-            match bindings.length == 1u64 {
-                true -> {
-                    output.roots[0u64] = bindings[0u64].implementation_symbol;
-                    output.count = 1u64;
-                },
-                false -> {
-                    mutable sorted: ProgramRootsResult;
-                    sorted.count = 0u64;
-                    insert_all_roots(bindings, 0u64, @mutable sorted);
-                    dedup_sorted_roots(@sorted, 0u64, bindings.length, output);
-                }
-            }
-    }
+    mutable sorted_scratch: [|roots_mod|::EntrySymbolKey; 8];
+    let outcome: ProgramRootsOutcome = program_roots_with_scratch(bindings, @mutable sorted_scratch[..], @mutable output.roots[..]);
+    output.count = outcome.count;
+}
 
-    machine shift_and_insert(
-        sorted: @mutable ProgramRootsResult,
-        insert_index: u64,
-        candidate: |roots_mod|::EntrySymbolKey
-    )
+public machine collect_target_policies_and_address_model_into(
+    profiles: @[TargetPolicyProfile],
+    out_policies: @mutable [u64]
+) -> TargetPolicyOutcome
+    reaches none
+{
+    walk_profiles(profiles, 0u64, false, 0u64, out_policies, 0u64)
+
+    machine walk_profiles(
+        profiles: @[TargetPolicyProfile],
+        profile_index: u64,
+        has_address_model: bool,
+        address_bits: u64,
+        out_policies: @mutable [u64],
+        policy_count: u64
+    ) -> TargetPolicyOutcome
         reaches none
-        requires insert_index < |roots_mod|::MAX_ROOT_SLOTS
-        terminates by insert_index
+        requires profile_index <= profiles.length
+        requires policy_count <= out_policies.length
+        terminates by profiles.length - profile_index
     {
-        match insert_index == 0u64 {
-            true -> {
-                sorted.roots[0u64] = candidate;
-            },
+        match profile_index == profiles.length {
+            true ->
+                TargetPolicyOutcome {
+                    status: ROSTER_POLICY_OK,
+                    has_address_model: has_address_model,
+                    address_bits: address_bits,
+                    policy_count: policy_count
+                },
             false -> {
-                let previous_index: u64 = insert_index - 1u64;
-                match symbol_key_less_than(candidate, sorted.roots[previous_index]) {
+                let profile: TargetPolicyProfile = profiles[profile_index];
+                let already_present: bool = policy_list_contains_in_slice(@out_policies[..], policy_count, profile.cpu_feature_policy_id);
+                match !already_present && policy_count >= out_policies.length {
+                    true ->
+                        TargetPolicyOutcome {
+                            status: ROSTER_POLICY_CAPACITY_EXCEEDED,
+                            has_address_model: has_address_model,
+                            address_bits: address_bits,
+                            policy_count: policy_count
+                        },
                     false -> {
-                        sorted.roots[insert_index] = candidate;
-                    },
-                    true -> {
-                        sorted.roots[insert_index] = sorted.roots[previous_index];
-                        shift_and_insert(sorted, previous_index, candidate)
+                        let next_policy_count: u64 = match already_present {
+                            true -> policy_count,
+                            false -> {
+                                out_policies[policy_count] = profile.cpu_feature_policy_id;
+                                policy_count + 1u64
+                            }
+                        };
+                        match profile.has_address_model {
+                            false -> walk_profiles(profiles, profile_index + 1u64, has_address_model, address_bits, out_policies, next_policy_count),
+                            true ->
+                                match has_address_model {
+                                    false -> walk_profiles(profiles, profile_index + 1u64, true, profile.address_bits, out_policies, next_policy_count),
+                                    true ->
+                                        match address_bits != profile.address_bits {
+                                            true ->
+                                                TargetPolicyOutcome {
+                                                    status: ROSTER_POLICY_MIXED_ADDRESS_WIDTH,
+                                                    has_address_model: has_address_model,
+                                                    address_bits: address_bits,
+                                                    policy_count: next_policy_count
+                                                },
+                                            false ->
+                                                walk_profiles(profiles, profile_index + 1u64, has_address_model, address_bits, out_policies, next_policy_count)
+                                        }
+                                }
+                        }
                     }
                 }
-            }
-        }
-    }
-
-    machine insert_all_roots(
-        bindings: @[|roots_mod|::EntryRootBinding],
-        binding_index: u64,
-        sorted: @mutable ProgramRootsResult
-    )
-        reaches none
-        requires bindings.length <= |roots_mod|::MAX_ROOT_SLOTS
-        requires binding_index <= bindings.length
-        terminates by bindings.length - binding_index
-    {
-        match binding_index == bindings.length {
-            true -> {
-                sorted.count = bindings.length;
-            },
-            false -> {
-                shift_and_insert(sorted, binding_index, bindings[binding_index].implementation_symbol);
-                insert_all_roots(bindings, binding_index + 1u64, sorted)
-            }
-        }
-    }
-
-    machine dedup_sorted_roots(
-        sorted: @ProgramRootsResult,
-        read_index: u64,
-        total_count: u64,
-        deduped: @mutable ProgramRootsResult
-    )
-        reaches none
-        requires total_count <= |roots_mod|::MAX_ROOT_SLOTS
-        requires read_index <= total_count
-        terminates by total_count - read_index
-    {
-        match read_index == total_count {
-            true -> {},
-            false -> {
-                let current: |roots_mod|::EntrySymbolKey = sorted.roots[read_index];
-                let should_keep: bool = match deduped.count == 0u64 {
-                    true -> true,
-                    false ->
-                        match deduped.count <= |roots_mod|::MAX_ROOT_SLOTS {
-                            true -> !|roots_mod|::entry_symbol_equals(deduped.roots[deduped.count - 1u64], current),
-                            false -> false
-                        }
-                };
-                match should_keep {
-                    true ->
-                        match deduped.count < |roots_mod|::MAX_ROOT_SLOTS {
-                            true -> {
-                                let write_index: u64 = deduped.count;
-                                deduped.roots[write_index] = current;
-                                deduped.count = write_index + 1u64;
-                            },
-                            false -> {}
-                        },
-                    false -> {}
-                };
-                dedup_sorted_roots(sorted, read_index + 1u64, total_count, deduped)
             }
         }
     }
@@ -231,62 +333,111 @@ public machine collect_target_policies_and_address_model(
 ) -> u8
     reaches none
 {
-    summary.status = ROSTER_POLICY_OK;
-    summary.has_address_model = false;
-    summary.address_bits = 0u64;
-    summary.policy_count = 0u64;
-    let final_status: u8 = walk_profiles(profiles, 0u64, summary);
-    summary.status = final_status;
-    final_status
+    let outcome: TargetPolicyOutcome = collect_target_policies_and_address_model_into(profiles, @mutable summary.cpu_feature_policies[..]);
+    summary.status = outcome.status;
+    summary.has_address_model = outcome.has_address_model;
+    summary.address_bits = outcome.address_bits;
+    summary.policy_count = outcome.policy_count;
+    outcome.status
+}
 
-    machine walk_profiles(
-        profiles: @[TargetPolicyProfile],
-        profile_index: u64,
-        summary: @mutable TargetPolicySummary
-    ) -> u8
-        reaches none
-        requires profile_index <= profiles.length
-        terminates by profiles.length - profile_index
-    {
-        match profile_index == profiles.length {
-            true -> ROSTER_POLICY_OK,
-            false -> {
-                let profile: TargetPolicyProfile = profiles[profile_index];
-                let bounded_policies: u64 = match summary.policy_count <= MAX_POLICIES {
-                    true -> summary.policy_count,
-                    false -> MAX_POLICIES
-                };
-                let policy_status: u8 = match policy_list_contains(summary, bounded_policies, profile.cpu_feature_policy_id) {
-                    true -> ROSTER_POLICY_OK,
-                    false ->
-                        match summary.policy_count >= MAX_POLICIES {
-                            true -> ROSTER_POLICY_CAPACITY_EXCEEDED,
-                            false -> {
-                                let write_index: u64 = summary.policy_count;
-                                summary.cpu_feature_policies[write_index] = profile.cpu_feature_policy_id;
-                                summary.policy_count = write_index + 1u64;
-                                ROSTER_POLICY_OK
-                            }
-                        }
-                };
-                match policy_status != ROSTER_POLICY_OK {
-                    true -> policy_status,
-                    false ->
-                        match profile.has_address_model {
-                            false -> walk_profiles(profiles, profile_index + 1u64, summary),
-                            true ->
-                                match summary.has_address_model {
-                                    false -> {
-                                        summary.has_address_model = true;
-                                        summary.address_bits = profile.address_bits;
-                                        walk_profiles(profiles, profile_index + 1u64, summary)
+public machine collect_selected_with_exports_into(
+    base_selected: @[|roots_mod|::EntrySymbolKey],
+    exported_machines: @[|roots_mod|::EntrySymbolKey],
+    has_inspection_root: bool,
+    inspection_root: |roots_mod|::EntrySymbolKey,
+    out_selected: @mutable [|roots_mod|::EntrySymbolKey]
+) -> SelectedFrontierOutcome
+    reaches none
+{
+    let after_base: SelectedFrontierOutcome = copy_base(base_selected, 0u64, out_selected, 0u64);
+    match after_base.status != ROSTER_POLICY_OK {
+        true -> after_base,
+        false ->
+            match after_base.count > out_selected.length {
+                true -> SelectedFrontierOutcome {
+                        status: ROSTER_POLICY_CAPACITY_EXCEEDED,
+                        count: out_selected.length
+                    },
+                false -> {
+                    let after_exports: SelectedFrontierOutcome = append_unique(exported_machines, 0u64, out_selected, after_base.count);
+                    match after_exports.status != ROSTER_POLICY_OK {
+                        true -> after_exports,
+                        false ->
+                            match after_exports.count > out_selected.length {
+                                true -> SelectedFrontierOutcome {
+                                        status: ROSTER_POLICY_CAPACITY_EXCEEDED,
+                                        count: out_selected.length
                                     },
-                                    true ->
-                                        match summary.address_bits != profile.address_bits {
-                                            true -> ROSTER_POLICY_MIXED_ADDRESS_WIDTH,
-                                            false -> walk_profiles(profiles, profile_index + 1u64, summary)
-                                        }
-                                }
+                                false ->
+                                    match has_inspection_root && !frontier_contains_in_slice(@out_selected[..], after_exports.count, inspection_root) {
+                                        false -> after_exports,
+                                        true ->
+                                            match after_exports.count >= out_selected.length {
+                                                true -> SelectedFrontierOutcome {
+                                                        status: ROSTER_POLICY_CAPACITY_EXCEEDED,
+                                                        count: after_exports.count
+                                                    },
+                                                false -> {
+                                                    out_selected[after_exports.count] = inspection_root;
+                                                    SelectedFrontierOutcome { status: ROSTER_POLICY_OK, count: after_exports.count + 1u64 }
+                                                }
+                                            }
+                                    }
+                            }
+                    }
+                }
+            }
+    }
+
+    machine copy_base(
+        base_selected: @[|roots_mod|::EntrySymbolKey],
+        base_index: u64,
+        out_selected: @mutable [|roots_mod|::EntrySymbolKey],
+        count: u64
+    ) -> SelectedFrontierOutcome
+        reaches none
+        requires base_index <= base_selected.length
+        requires count <= out_selected.length
+        terminates by base_selected.length - base_index
+    {
+        match base_index == base_selected.length {
+            true -> SelectedFrontierOutcome { status: ROSTER_POLICY_OK, count: count },
+            false ->
+                match count >= out_selected.length {
+                    true -> SelectedFrontierOutcome { status: ROSTER_POLICY_CAPACITY_EXCEEDED, count: count },
+                    false -> {
+                        out_selected[count] = base_selected[base_index];
+                        copy_base(base_selected, base_index + 1u64, out_selected, count + 1u64)
+                    }
+                }
+        }
+    }
+
+    machine append_unique(
+        exported_machines: @[|roots_mod|::EntrySymbolKey],
+        export_index: u64,
+        out_selected: @mutable [|roots_mod|::EntrySymbolKey],
+        count: u64
+    ) -> SelectedFrontierOutcome
+        reaches none
+        requires export_index <= exported_machines.length
+        requires count <= out_selected.length
+        terminates by exported_machines.length - export_index
+    {
+        match export_index == exported_machines.length {
+            true -> SelectedFrontierOutcome { status: ROSTER_POLICY_OK, count: count },
+            false -> {
+                let candidate: |roots_mod|::EntrySymbolKey = exported_machines[export_index];
+                match frontier_contains_in_slice(@out_selected[..], count, candidate) {
+                    true -> append_unique(exported_machines, export_index + 1u64, out_selected, count),
+                    false ->
+                        match count >= out_selected.length {
+                            true -> SelectedFrontierOutcome { status: ROSTER_POLICY_CAPACITY_EXCEEDED, count: count },
+                            false -> {
+                                out_selected[count] = candidate;
+                                append_unique(exported_machines, export_index + 1u64, out_selected, count + 1u64)
+                            }
                         }
                 }
             }
@@ -303,76 +454,14 @@ public machine collect_selected_with_exports(
 )
     reaches none
 {
-    output.count = 0u64;
-    copy_base(base_selected, 0u64, output);
-    append_unique(exported_machines, 0u64, output);
-    let bounded_count: u64 = match output.count <= MAX_FRONTIER_SYMBOLS {
-        true -> output.count,
-        false -> MAX_FRONTIER_SYMBOLS
-    };
-    match has_inspection_root && !frontier_contains(output, bounded_count, inspection_root) && output.count < MAX_FRONTIER_SYMBOLS {
-        true -> {
-            let write_index: u64 = output.count;
-            output.selected[write_index] = inspection_root;
-            output.count = write_index + 1u64;
-        },
-        false -> {}
-    }
-
-    machine copy_base(
-        base_selected: @[|roots_mod|::EntrySymbolKey],
-        base_index: u64,
-        output: @mutable SelectedFrontierResult
-    )
-        reaches none
-        requires base_index <= base_selected.length
-        terminates by base_selected.length - base_index
-    {
-        match base_index == base_selected.length {
-            true -> {},
-            false -> {
-                match output.count < MAX_FRONTIER_SYMBOLS {
-                    true -> {
-                        let write_index: u64 = output.count;
-                        output.selected[write_index] = base_selected[base_index];
-                        output.count = write_index + 1u64;
-                    },
-                    false -> {}
-                };
-                copy_base(base_selected, base_index + 1u64, output)
-            }
-        }
-    }
-
-    machine append_unique(
-        exported_machines: @[|roots_mod|::EntrySymbolKey],
-        export_index: u64,
-        output: @mutable SelectedFrontierResult
-    )
-        reaches none
-        requires export_index <= exported_machines.length
-        terminates by exported_machines.length - export_index
-    {
-        match export_index == exported_machines.length {
-            true -> {},
-            false -> {
-                let candidate: |roots_mod|::EntrySymbolKey = exported_machines[export_index];
-                let bounded_current: u64 = match output.count <= MAX_FRONTIER_SYMBOLS {
-                    true -> output.count,
-                    false -> MAX_FRONTIER_SYMBOLS
-                };
-                match !frontier_contains(output, bounded_current, candidate) && output.count < MAX_FRONTIER_SYMBOLS {
-                    true -> {
-                        let write_index: u64 = output.count;
-                        output.selected[write_index] = candidate;
-                        output.count = write_index + 1u64;
-                    },
-                    false -> {}
-                };
-                append_unique(exported_machines, export_index + 1u64, output)
-            }
-        }
-    }
+    let outcome: SelectedFrontierOutcome = collect_selected_with_exports_into(
+        base_selected,
+        exported_machines,
+        has_inspection_root,
+        inspection_root,
+        @mutable output.selected[..]
+    );
+    output.count = outcome.count;
 }
 
 public machine resolve_inspection_root(
