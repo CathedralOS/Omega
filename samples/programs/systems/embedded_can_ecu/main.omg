@@ -1,0 +1,118 @@
+// Expected exit: 0.
+use frame.omg;
+use controller.omg;
+use {omega}/language/core/authority/process_authority.omg as streams;
+use {omega}/language/core/numeric/numeric_policy.omg as policy;
+use {system}/console.omg;
+
+data Bench {
+    motor: |controller|::Controller;
+    speed: i32 in |policy|::Wrapping;
+    mailbox: i32 in |policy|::Wrapping;
+}
+
+public machine main()
+    terminates?
+    reaches |streams|::StandardOutput
+{
+    mutable bench: Bench;
+    bench.motor.estimate = 60 as + |policy|::Wrapping;
+    bench.motor.variance = 800 as + |policy|::Wrapping;
+    bench.motor.drive = 4 as + |policy|::Wrapping;
+    bench.speed = 60 as + |policy|::Wrapping;
+
+    // Known wire bytes BC FA DE 1F, independent of the live feedback loop.
+    let payload: i32 in |policy|::Wrapping = |frame|::pack(2748 as + |policy|::Wrapping, 3567 as + |policy|::Wrapping, 15 as + |policy|::Wrapping, true);
+    let check: |frame|::Readings = |frame|::unpack(534706876 as + |policy|::Wrapping);
+    transition {
+        payload == 534706876 && check.wheel == 2748 && check.radar == 3567 && check.counter == 15 && check.fault -> start(@mutable bench),
+        _ -> bad_frame()
+    }
+
+    machine bad_frame() {
+        |console|::Console::write_line("unexpected CAN layout");
+    }
+
+    machine start(
+        bench: @mutable Bench
+    )
+        terminates?
+    {
+        |console|::Console::write_line("seq speed estimate variance drive mode");
+        transition {
+            _ -> cycle(bench, 0 as + |policy|::Wrapping)
+        }
+    }
+
+    machine cycle(
+        bench: @mutable Bench,
+        tick: i32 in |policy|::Wrapping
+    )
+        terminates?
+    {
+        let expected: i32 in |policy|::Wrapping = (tick + 14) & 15;
+        // A load step coincides with the first missed deadline.
+        let drag: i32 = match tick == 3 {
+            true -> 11,
+            false -> 4
+        };
+        bench.speed = bench.speed + bench.motor.drive - (drag as + |policy|::Wrapping);
+        let incoming: i32 in |policy|::Wrapping = |frame|::pack(bench.speed + 2, bench.speed - 3, expected, tick == 6);
+        bench.mailbox = match tick == 3 || tick == 4 || tick == 10 {
+            true -> bench.mailbox,
+            false -> incoming
+        };
+        let readings: |frame|::Readings = |frame|::unpack(bench.mailbox);
+        |controller|::tick(@mutable bench.motor, @readings, expected);
+        report(bench, expected);
+        transition {
+            tick < 13 -> cycle(bench, tick + 1),
+            _ -> done()
+        }
+    }
+
+    machine done() {
+    }
+}
+
+machine report(
+    bench: @Bench,
+    expected: i32 in |policy|::Wrapping
+)
+    reaches |streams|::StandardOutput
+{
+    column(expected);
+    column(bench.speed);
+    column(bench.motor.estimate);
+    column(bench.motor.variance);
+    column(bench.motor.drive);
+    transition bench.motor.mode {
+        |controller|::Mode::Drive -> driving(),
+        |controller|::Mode::Hold -> holding(),
+        |controller|::Mode::Safe -> stopped(),
+        |controller|::Mode::Recover -> recovering()
+    }
+    machine driving() {
+        |console|::Console::write_line("drive");
+    }
+    machine holding() {
+        |console|::Console::write_line("hold");
+    }
+    machine stopped() {
+        |console|::Console::write_line("safe");
+    }
+    machine recovering() {
+        |console|::Console::write_line("recover");
+    }
+}
+
+machine column(
+    number: i32 in |policy|::Wrapping
+)
+    reaches |streams|::StandardOutput
+{
+    |console|::Console::write_byte((number / 100 + 48) as - |policy|::Wrapping);
+    |console|::Console::write_byte((number / 10 % 10 + 48) as - |policy|::Wrapping);
+    |console|::Console::write_byte((number % 10 + 48) as - |policy|::Wrapping);
+    |console|::Console::write_byte(32);
+}

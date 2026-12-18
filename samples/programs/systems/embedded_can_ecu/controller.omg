@@ -1,0 +1,110 @@
+use frame.omg;
+use {omega}/language/core/numeric/numeric_policy.omg as policy;
+
+public data Mode {
+    case Drive;
+    case Hold;
+    case Safe;
+    case Recover;
+}
+
+public data Controller {
+    mode: Mode;
+    estimate: i32 in |policy|::Wrapping;
+    variance: i32 in |policy|::Wrapping;
+    drive: i32 in |policy|::Wrapping;
+}
+
+// Hold the last output for one missed deadline. Two misses cut power.
+// Re-enable only after two consecutive healthy frames.
+machine watchdog(
+    mode: Mode,
+    fresh: bool
+) -> Mode {
+    transition {
+        fresh && mode == Mode::Safe -> Mode::Recover,
+        fresh -> Mode::Drive,
+        mode == Mode::Drive -> Mode::Hold,
+        _ -> Mode::Safe
+    }
+}
+
+// Scalar Kalman update. Apply the gain to the innovation before dividing
+// to retain precision. Covariances are in hundredths of a squared speed unit.
+machine correct(
+    controller: @mutable Controller,
+    speed: i32 in |policy|::Wrapping,
+    noise: i32 in |policy|::Wrapping
+) {
+    let prior: i32 in |policy|::Wrapping = controller.variance;
+    let denominator: i32 in |policy|::Wrapping = prior + noise;
+    transition denominator > 0 {
+        true -> update(controller, speed, prior, noise, denominator),
+        _ -> invalid(controller)
+    }
+
+    machine update(
+        controller: @mutable Controller,
+        speed: i32 in |policy|::Wrapping,
+        prior: i32 in |policy|::Wrapping,
+        noise: i32 in |policy|::Wrapping,
+        denominator: i32 in |policy|::Wrapping
+    )
+        requires denominator > 0
+    {
+        controller.estimate = controller.estimate + prior * (speed - controller.estimate) / denominator;
+        controller.variance = prior * noise / denominator;
+    }
+
+    machine invalid(
+        controller: @mutable Controller
+    ) {
+        controller.mode = Mode::Safe;
+    }
+}
+
+public machine tick(
+    controller: @mutable Controller,
+    readings: @|frame|::Readings,
+    expected: i32 in |policy|::Wrapping
+) {
+    let fresh: bool = readings.counter == expected && !readings.fault;
+    controller.mode = watchdog(controller.mode, fresh);
+    // Predict the previous motor impulse minus rolling drag, even on a miss.
+    controller.estimate = controller.estimate + controller.drive - 4;
+    controller.variance = controller.variance + 100;
+    transition fresh {
+        true -> fuse(controller, readings),
+        _ -> output(controller)
+    }
+
+    machine fuse(
+        controller: @mutable Controller,
+        readings: @|frame|::Readings
+    ) {
+        correct(controller, readings.wheel, 400 as + |policy|::Wrapping);
+        correct(controller, readings.radar, 900 as + |policy|::Wrapping);
+        transition {
+            _ -> output(controller)
+        }
+    }
+
+    machine output(
+        controller: @mutable Controller
+    ) {
+        let requested: i32 in |policy|::Wrapping = (120 as + |policy|::Wrapping) - controller.estimate;
+        let limited: i32 in |policy|::Wrapping = match requested > 20 {
+            true -> 20 as + |policy|::Wrapping,
+            false -> requested
+        };
+        let command: i32 in |policy|::Wrapping = match limited < 0 {
+            true -> 0 as + |policy|::Wrapping,
+            false -> limited
+        };
+        controller.drive = match controller.mode {
+            Mode::Drive -> command,
+            Mode::Hold -> controller.drive,
+            _ -> 0 as + |policy|::Wrapping
+        };
+    }
+}
