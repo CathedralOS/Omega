@@ -428,3 +428,281 @@ public machine discount_conditional_cold_call_depths(
         }
     }
 }
+
+// Sentinel marking an unreachable block in Euler dominator entry/exit tables,
+// matching `BlockDominance::UNREACHED` in `dominance.rs` and `DOM_NO_TIME` in
+// `control_flow_and_calls.omg`.
+public const DOM_UNREACHED: u32 = 4294967295u32;
+
+machine euler_intervals_valid(
+    block_count: u64,
+    dom_tin: @[u32],
+    dom_tout: @[u32],
+    block_index: u64
+) -> bool
+    requires block_count <= dom_tin.length && block_count <= dom_tout.length && block_index <= block_count
+    terminates by block_count - block_index
+{
+    transition block_index < block_count {
+        false -> true,
+        true -> {
+            let tin: u32 = dom_tin[block_index];
+            let tout: u32 = dom_tout[block_index];
+            let tin_unreached: bool = tin == DOM_UNREACHED;
+            let tout_unreached: bool = tout == DOM_UNREACHED;
+            let interval_ok: bool = (tin_unreached == tout_unreached) && (tin_unreached || tin <= tout);
+            match interval_ok {
+                true -> euler_intervals_valid(block_count, dom_tin, dom_tout, block_index + 1u64),
+                false -> false
+            }
+        }
+    }
+}
+
+machine euler_dominates(
+    dom_tin: @[u32],
+    dom_tout: @[u32],
+    dominator: u64,
+    target: u64
+) -> bool
+    requires dominator < dom_tin.length && dominator < dom_tout.length && target < dom_tin.length && target < dom_tout.length
+{
+    let td: u32 = dom_tin[dominator];
+    let tt: u32 = dom_tin[target];
+    td != DOM_UNREACHED && tt != DOM_UNREACHED && td <= tt && dom_tout[target] <= dom_tout[dominator]
+}
+
+// Collect natural-loop back-edge latch block indices from a CSR successor graph
+// and Euler dominator intervals, matching `discount_conditional_cold_call_blocks_csr`
+// in `candidates.rs` without a 64-block limit. Fails closed (`some: false`) on
+// malformed Euler intervals, non-monotonic or out-of-bounds CSR offsets/targets,
+// or if `latches_out` cannot hold all discovered latches.
+public machine collect_natural_loop_latches_csr(
+    block_count: u64,
+    succ_offsets: @[u32],
+    succ_targets: @[u32],
+    dom_tin: @[u32],
+    dom_tout: @[u32],
+    latches_out: @mutable [u32]
+) -> |cb|::OptU64
+    requires block_count <= 4294967295u64 && block_count + 1u64 <= succ_offsets.length && block_count <= dom_tin.length && block_count <= dom_tout.length
+    ensures result.value <= latches_out.length
+{
+    match euler_intervals_valid(block_count, dom_tin, dom_tout, 0u64) {
+        false -> |cb|::OptU64 { some: false, value: 0u64 },
+        true -> scan_blocks(block_count, succ_offsets, succ_targets, dom_tin, dom_tout, latches_out, 0u64, 0u64)
+    }
+
+    // Status: 0 = ok, not a latch; 1 = ok, is a latch; 2 = malformed target.
+    machine scan_succ_edges(
+        block_count: u64,
+        block_index: u64,
+        succ_targets: @[u32],
+        dom_tin: @[u32],
+        dom_tout: @[u32],
+        edge_idx: u64,
+        edge_end: u64,
+        found_backedge: bool
+    ) -> u8
+        requires block_index < block_count
+            && block_count <= dom_tin.length
+            && block_count <= dom_tout.length
+            && edge_end <= succ_targets.length
+            && edge_idx <= edge_end
+        terminates by edge_end - edge_idx
+    {
+        transition edge_idx < edge_end {
+            false ->
+                match found_backedge {
+                    true -> 1u8,
+                    false -> 0u8
+                },
+            true -> {
+                let header: u64 = succ_targets[edge_idx] as u64;
+                match header < block_count {
+                    false -> 2u8,
+                    true -> {
+                        let is_back: bool = found_backedge || euler_dominates(dom_tin, dom_tout, header, block_index);
+                        scan_succ_edges(block_count, block_index, succ_targets, dom_tin, dom_tout, edge_idx + 1u64, edge_end, is_back)
+                    }
+                }
+            }
+        }
+    }
+
+    machine scan_blocks(
+        block_count: u64,
+        succ_offsets: @[u32],
+        succ_targets: @[u32],
+        dom_tin: @[u32],
+        dom_tout: @[u32],
+        latches_out: @mutable [u32],
+        block_index: u64,
+        written: u64
+    ) -> |cb|::OptU64
+        requires block_count <= 4294967295u64
+            && block_count + 1u64 <= succ_offsets.length
+            && block_count <= dom_tin.length
+            && block_count <= dom_tout.length
+            && block_index <= block_count
+            && written <= latches_out.length
+        ensures result.value <= latches_out.length
+        terminates by block_count - block_index
+    {
+        transition block_index < block_count {
+            false -> |cb|::OptU64 { some: true, value: written },
+            true -> {
+                let edge_start: u64 = succ_offsets[block_index] as u64;
+                let edge_end: u64 = succ_offsets[block_index + 1u64] as u64;
+                match edge_start <= edge_end && edge_end <= succ_targets.length {
+                    false -> |cb|::OptU64 { some: false, value: written },
+                    true -> {
+                        let status: u8 = scan_succ_edges(block_count, block_index, succ_targets, dom_tin, dom_tout, edge_start, edge_end, false);
+                        match status {
+                            2u8 -> |cb|::OptU64 { some: false, value: written },
+                            1u8 ->
+                                match written < latches_out.length {
+                                    false -> |cb|::OptU64 { some: false, value: written },
+                                    true -> {
+                                        latches_out[written] = block_index as u32;
+                                        scan_blocks(block_count, succ_offsets, succ_targets, dom_tin, dom_tout, latches_out, block_index + 1u64, written + 1u64)
+                                    }
+                                },
+                            _ -> scan_blocks(block_count, succ_offsets, succ_targets, dom_tin, dom_tout, latches_out, block_index + 1u64, written)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Unbounded Euler-interval counterpart to `discount_conditional_cold_call_depths`.
+// Matches `discount_conditional_cold_call_blocks_csr` in `candidates.rs` for
+// functions with arbitrarily many blocks (> 64): discounts by 1 the loop depth
+// of any loop block containing a call that does not dominate any natural-loop
+// back-edge latch. Fails closed (leaving `depths` unchanged) if `latch_count == 0`,
+// any Euler interval is malformed, or any latch index is out of bounds or unreachable.
+public machine discount_conditional_cold_call_depths_euler(
+    block_count: u64,
+    has_call: @[bool],
+    latches: @[u32],
+    latch_count: u64,
+    dom_tin: @[u32],
+    dom_tout: @[u32],
+    depths: @mutable [u32]
+)
+    requires block_count <= has_call.length
+        && latch_count <= latches.length
+        && block_count <= dom_tin.length
+        && block_count <= dom_tout.length
+        && block_count <= depths.length
+{
+    let inputs_valid: bool = latch_count > 0u64 && euler_intervals_valid(block_count, dom_tin, dom_tout, 0u64) && latches_valid(
+        block_count,
+        latches,
+        latch_count,
+        dom_tin,
+        0u64
+    );
+    match inputs_valid {
+        false -> {},
+        true -> scan_blocks_euler(block_count, has_call, latches, latch_count, dom_tin, dom_tout, depths, 0u64)
+    }
+
+    machine latches_valid(
+        block_count: u64,
+        latches: @[u32],
+        latch_count: u64,
+        dom_tin: @[u32],
+        idx: u64
+    ) -> bool
+        requires latch_count <= latches.length && block_count <= dom_tin.length && idx <= latch_count
+        terminates by latch_count - idx
+    {
+        transition idx < latch_count {
+            false -> true,
+            true -> {
+                let latch_blk: u64 = latches[idx] as u64;
+                match latch_blk < block_count {
+                    false -> false,
+                    true ->
+                        match dom_tin[latch_blk] != DOM_UNREACHED {
+                            true -> latches_valid(block_count, latches, latch_count, dom_tin, idx + 1u64),
+                            false -> false
+                        }
+                }
+            }
+        }
+    }
+
+    machine dominates_any_latch_euler(
+        block_count: u64,
+        candidate_block: u64,
+        latches: @[u32],
+        latch_count: u64,
+        dom_tin: @[u32],
+        dom_tout: @[u32],
+        idx: u64
+    ) -> bool
+        requires candidate_block < block_count
+            && latch_count <= latches.length
+            && block_count <= dom_tin.length
+            && block_count <= dom_tout.length
+            && idx <= latch_count
+        terminates by latch_count - idx
+    {
+        transition idx < latch_count {
+            false -> false,
+            true -> {
+                let latch_blk: u64 = latches[idx] as u64;
+                let doms: bool = match latch_blk < block_count {
+                    true -> euler_dominates(dom_tin, dom_tout, candidate_block, latch_blk),
+                    false -> false
+                };
+                match doms {
+                    true -> true,
+                    false -> dominates_any_latch_euler(block_count, candidate_block, latches, latch_count, dom_tin, dom_tout, idx + 1u64)
+                }
+            }
+        }
+    }
+
+    machine scan_blocks_euler(
+        block_count: u64,
+        has_call: @[bool],
+        latches: @[u32],
+        latch_count: u64,
+        dom_tin: @[u32],
+        dom_tout: @[u32],
+        depths: @mutable [u32],
+        block_index: u64
+    )
+        requires block_count <= has_call.length
+            && latch_count <= latches.length
+            && block_count <= dom_tin.length
+            && block_count <= dom_tout.length
+            && block_count <= depths.length
+            && block_index <= block_count
+        terminates by block_count - block_index
+    {
+        transition block_index < block_count {
+            false -> {},
+            true -> {
+                let cur_depth: u32 = depths[block_index];
+                match cur_depth > 0u32 && has_call[block_index] {
+                    true -> {
+                        match !dominates_any_latch_euler(block_count, block_index, latches, latch_count, dom_tin, dom_tout, 0u64) {
+                            true -> {
+                                depths[block_index] = cur_depth - 1u32;
+                            },
+                            false -> {}
+                        };
+                    },
+                    false -> {}
+                };
+                scan_blocks_euler(block_count, has_call, latches, latch_count, dom_tin, dom_tout, depths, block_index + 1u64)
+            }
+        }
+    }
+}
