@@ -1,3 +1,5 @@
+use codecs/machines/scalar_policies.omg as policies;
+use codecs/sections/contracts/prelude_and_proof_scope_catalog.omg as prelude;
 use codecs/machines/record_requirements.omg as record_rules;
 use codecs/machines/structural_guarantees.omg as guarantees;
 use foundation_validation/foundation_validation.omg as foundation;
@@ -172,6 +174,7 @@ public data ScalarType [copy] {
     signed: bool;
     is_address: bool;
     contract_id: u64;
+    qualifications: u64;
 }
 
 public data ScalarValue [copy] {
@@ -239,6 +242,15 @@ machine fixed_integer(
     // Leaf shape checks also serve publication. The execution reader
     // admits only single-word values through admitted_type below.
     value.tag == |places|::SCALAR_INTEGER && !value.is_address && value.width > 0 && (value.width <= 64 || value.width == 128)
+}
+
+// Arithmetic and layout compare carriers. Value transfers across a
+// signature must preserve the nominal qualification set as well.
+public machine same_qualified_type(
+    a: ScalarType,
+    b: ScalarType
+) -> bool {
+    same_type(a, b) && a.qualifications == b.qualifications
 }
 
 public machine same_type(
@@ -398,6 +410,50 @@ machine field_layout(
                 false -> {}
             };
             field_layout(locals, out, index + 1)
+        }
+    }
+}
+
+// Members retain wire field IDs even when a nested record has been
+// flattened into its enclosing native layout.
+machine field_memberships(
+    rows: @|prelude|::QualificationRows,
+    locals: @|local_records|::Locals,
+    out: @mutable FieldLayout,
+    left: u64
+) -> bool
+    terminates by left
+{
+    transition {
+        left == 0 || rows.field_count == 0 -> true,
+        left > locals.members.length -> false,
+        _ -> {
+            let member: |local_records|::Member = locals.members[left - 1];
+            transition apply(rows, member, out, rows.field_count) {
+                true -> field_memberships(rows, locals, out, left - 1),
+                false -> false
+            }
+        }
+    }
+
+    machine apply(
+        rows: @|prelude|::QualificationRows,
+        member: |local_records|::Member,
+        out: @mutable FieldLayout,
+        left: u64
+    ) -> bool
+        terminates by left
+    {
+        transition {
+            left == 0 -> true,
+            left > rows.fields.length -> false,
+            rows.fields[left - 1].id != member.id -> apply(rows, member, out, left - 1),
+            member.storage != 0 || member.first >= out.field_count || member.first >= out.fields.length -> false,
+            !same_type(admitted_type(rows.fields[left - 1].carrier), out.fields[member.first]) -> false,
+            _ -> {
+                out.fields[member.first].qualifications = rows.fields[left - 1].set;
+                true
+            }
         }
     }
 }
@@ -595,6 +651,7 @@ machine empty_lists(
 }
 
 machine value_decl(
+    rows: @|prelude|::QualificationRows,
     bytes: @[u8],
     pos: @mutable |cursor|::Cursor
 ) -> ScalarValue {
@@ -603,10 +660,15 @@ machine value_decl(
     let ty: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(@mutable reader, bytes);
     pos.offset = reader.offset;
     let qualifications: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
-    let scalar_type: ScalarType = admitted_type(ty.value);
-    transition id.ok && id.value != 0 && ty.status == |err|::CODEC_OK && scalar_type.tag != 0 && qualifications.ok && qualifications.value == 0 {
+    mutable scalar_type: ScalarType = admitted_type(ty.value);
+    scalar_type.qualifications = qualifications.value;
+    transition id.ok && id.value != 0 && ty.status == |err|::CODEC_OK && scalar_type.tag != 0 && qualifications.ok && |policies|::admits(
+            rows,
+            qualifications.value,
+            ty.value
+        ) {
         true -> ScalarValue { id: id.value, scalar_type: scalar_type },
-        _ -> ScalarValue { id: 0, scalar_type: unknown_type() }
+        false -> ScalarValue { .. }
     }
 }
 
@@ -723,7 +785,7 @@ public machine write_value_decl(
             writer.offset = w_id.next_pos;
             let st: u8 = |places|::encode_scalar_type_wire(@mutable writer, out, scalar_type_to_wire(value.scalar_type));
             transition st == |err|::CODEC_OK {
-                true -> |codec_bytes|::write_u64(out, writer.offset, 0u64),
+                true -> |codec_bytes|::write_u64(out, writer.offset, value.scalar_type.qualifications),
                 _ -> |codec_bytes|::WriteResult { ok: false, next_pos: offset }
             }
         }
@@ -1280,6 +1342,7 @@ machine storage_operation(
 }
 
 machine read_operations(
+    qualifications: @|prelude|::QualificationRows,
     locals: @mutable |local_records|::Locals,
     bytes: @[u8],
     pos: @mutable |cursor|::Cursor,
@@ -1318,7 +1381,7 @@ machine read_operations(
                     };
                     let result: ScalarValue = match unit || storage {
                         true -> ScalarValue { id: 0, scalar_type: unit_result_type() },
-                        _ -> value_decl(bytes, pos)
+                        _ -> value_decl(qualifications, bytes, pos)
                     };
                     let kind: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, pos);
                     let next_site: u64 = body.site_count;
@@ -1354,10 +1417,11 @@ machine read_operations(
                         !kind.ok || unit != unit_operation(op.kind) || storage != storage_operation(op.kind) || (!unit && !storage && result.id == 0) -> false,
                         (call && (site.block != block_id || next_site >= sites.length || boundary != (site.boundary != 0))) || (site.location.tag == |formation|::TAG_CALL_SITE_OPERATION && site.location.id == op.id) != call || !read_operands(bytes, pos, @mutable op, site, records, arguments, locals, @produced, @mutable body.layout, block_id == body.entry_block) || !byte_is(bytes, pos, 0) ->
                             false,
+                        !call && op.kind != |structural|::OP_SCALAR_STRUCTURAL_FIELD && op.result.scalar_type.qualifications != 0 -> false,
                         !admit_operation(body, op, arguments.length, boundary) -> false,
                         _ -> {
                             rows[op_index] = op;
-                            read_operations(locals, bytes, pos, rows, sites, block_id, body, records, arguments, count, op_index + 1)
+                            read_operations(qualifications, locals, bytes, pos, rows, sites, block_id, body, records, arguments, count, op_index + 1)
                         }
                     }
                 }
@@ -2672,6 +2736,7 @@ machine block_formals(
 }
 
 machine read_blocks(
+    qualifications: @|prelude|::QualificationRows,
     locals: @mutable |local_records|::Locals,
     bytes: @[u8],
     pos: @mutable |cursor|::Cursor,
@@ -2689,10 +2754,11 @@ machine read_blocks(
     transition {
         !entry.ok || entry.value == 0 || !count.ok || body.block_count == 0 -> false,
         table.count > MAX_BLOCKS || body.block_count > MAX_BLOCKS - table.count -> false,
-        _ -> walk(locals, bytes, pos, ops, sites, arguments, table, body, count.value as u64)
+        _ -> walk(qualifications, locals, bytes, pos, ops, sites, arguments, table, body, count.value as u64)
     }
 
     machine walk(
+        qualifications: @|prelude|::QualificationRows,
         locals: @mutable |local_records|::Locals,
         bytes: @[u8],
         pos: @mutable |cursor|::Cursor,
@@ -2724,7 +2790,7 @@ machine read_blocks(
                 transition {
                     decoded.code != |blocks|::OK || row.first_param > MAX_BLOCK_PARAMS || row.param_count > MAX_BLOCK_PARAMS - row.first_param -> false,
                     !|local_records|::enter_branch(locals, row.id) -> false,
-                    !formals(bytes, pos, table, row.param_count) || !empty_lists(bytes, pos, 2) || !block_formals(bytes, pos, row.id, locals, @mutable body.layout, @mutable table.records, @mutable transfers.parameters) ->
+                    !formals(qualifications, bytes, pos, table, row.param_count) || !empty_lists(bytes, pos, 2) || !block_formals(bytes, pos, row.id, locals, @mutable body.layout, @mutable table.records, @mutable transfers.parameters) ->
                         false,
                     _ -> {
                         let count: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, pos);
@@ -2734,7 +2800,20 @@ machine read_blocks(
                         transition count.ok && end >= start && end <= ops.length {
                             false -> false,
                             _ -> {
-                                let ok: bool = read_operations(locals, bytes, pos, ops, sites, row.id, body, @mutable table.records, arguments, end, start);
+                                let ok: bool = read_operations(
+                                    qualifications,
+                                    locals,
+                                    bytes,
+                                    pos,
+                                    ops,
+                                    sites,
+                                    row.id,
+                                    body,
+                                    @mutable table.records,
+                                    arguments,
+                                    end,
+                                    start
+                                );
                                 mutable guards: CrashGuards = CrashGuards { .. };
                                 transition ok && locals.vacant == 0 && read_exit(
                                         ops,
@@ -2773,7 +2852,7 @@ machine read_blocks(
                                         table.guards[index] = guards;
                                         table.count = index + 1;
                                         body.operation_count = start +| row.op_count;
-                                        walk(locals, bytes, pos, ops, sites, arguments, table, body, remaining - 1)
+                                        walk(qualifications, locals, bytes, pos, ops, sites, arguments, table, body, remaining - 1)
                                     },
                                     _ -> false
                                 }
@@ -2786,6 +2865,7 @@ machine read_blocks(
     }
 
     machine formals(
+        qualifications: @|prelude|::QualificationRows,
         bytes: @[u8],
         pos: @mutable |cursor|::Cursor,
         table: @mutable ScalarBlocks,
@@ -2798,11 +2878,11 @@ machine read_blocks(
             remaining == 0 -> true,
             index >= MAX_BLOCK_PARAMS -> false,
             _ -> {
-                let param: ScalarValue = value_decl(bytes, pos);
+                let param: ScalarValue = value_decl(qualifications, bytes, pos);
                 table.params[index] = param;
                 table.param_count = index + 1;
                 transition param.id != 0 {
-                    true -> formals(bytes, pos, table, remaining - 1),
+                    true -> formals(qualifications, bytes, pos, table, remaining - 1),
                     _ -> false
                 }
             }
@@ -3077,6 +3157,7 @@ machine equal_fields(
 }
 
 machine scalar_parameters(
+    qualifications: @|prelude|::QualificationRows,
     bytes: @[u8],
     pos: @mutable |cursor|::Cursor,
     values: @mutable [ScalarValue],
@@ -3090,12 +3171,12 @@ machine scalar_parameters(
         param_index == count -> true,
         param_index >= values.length -> false,
         _ -> {
-            let value: ScalarValue = value_decl(bytes, pos);
+            let value: ScalarValue = value_decl(qualifications, bytes, pos);
             transition {
                 value.id == 0 || parameter_type(values, param_index, value.id).tag != 0 -> false,
                 _ -> {
                     values[param_index] = value;
-                    scalar_parameters(bytes, pos, values, count, param_index + 1)
+                    scalar_parameters(qualifications, bytes, pos, values, count, param_index + 1)
                 }
             }
         }
@@ -3707,6 +3788,7 @@ machine parameter_order(
 }
 
 machine signature_parameters(
+    qualifications: @|prelude|::QualificationRows,
     bytes: @[u8],
     identities: @[|names|::IdentitySlot],
     pos: @mutable |cursor|::Cursor,
@@ -3726,7 +3808,7 @@ machine signature_parameters(
             let count: u64 = arity - records;
             body.parameter_count = count;
             transition {
-                count > values.length || !count_is(bytes, pos, count) || !scalar_parameters(bytes, pos, values, count, 0) -> false,
+                count > values.length || !count_is(bytes, pos, count) || !scalar_parameters(qualifications, bytes, pos, values, count, 0) -> false,
                 !count_is(bytes, pos, arity) || !parameter_order(bytes, identities, pos, @mutable types[..arity], @table.rows[first..end], 0, 0) -> false,
                 records == 0 -> count_is(bytes, pos, 0),
                 pos.offset != parameter.start || parameter.end <= parameter.start || parameter.end > bytes.length -> false,
@@ -3793,6 +3875,7 @@ public machine result_origins(
 }
 
 machine signature(
+    qualifications: @|prelude|::QualificationRows,
     services: u64,
     bytes: @[u8],
     identities: @[|names|::IdentitySlot],
@@ -3819,7 +3902,7 @@ machine signature(
                 decl.status != |declaration|::CALLABLE_OK || decl.next_offset < start || decl.next_offset - start != size -> false,
                 decl.declaration.has_specialization || decl.declaration.published_may_suspend || decl.declaration.published_may_block -> false,
                 !equal_fields(bytes, first, start, size) || !byte_is(bytes, pos, 0) -> false,
-                !signature_parameters(bytes, identities, pos, types, values, table, body) -> false,
+                !signature_parameters(qualifications, bytes, identities, pos, types, values, table, body) -> false,
                 _ -> {
                     let kind: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, pos);
                     transition {
@@ -3842,7 +3925,7 @@ machine signature(
                             contract_tail(services, bytes, pos, values, locals, body)
                         },
                         kind.value == |contract|::MACHINE_RESULT_SCALAR -> {
-                            body.result = value_decl(bytes, pos);
+                            body.result = value_decl(qualifications, bytes, pos);
                             body.result.id != 0 && contract_tail(services, bytes, pos, values, locals, body)
                         },
                         _ -> false
@@ -4499,13 +4582,15 @@ machine valid_arms(
         transition {
             remaining == 0 -> true,
             field >= table.cases.used || field >= table.cases.fields.length || param >= table.param_count || param >= table.params.length -> false,
-            !same_type(local_field_type(layout, source, table.cases.fields[field] as u64), table.params[param].scalar_type) -> false,
+            !same_qualified_type(local_field_type(layout, source, table.cases.fields[field] as u64), table.params[param].scalar_type) -> false,
             _ -> bind(table, layout, source, field + 1, param + 1, remaining - 1)
         }
     }
 }
 
 machine check_transfer(
+    bindings: @mutable |policies|::Bindings,
+    jump: bool,
     table: @ScalarBlocks,
     body: @ScalarBodyResult,
     block_slot: u64,
@@ -4522,7 +4607,12 @@ machine check_transfer(
         _ -> {
             let target: ScalarBlock = table.rows[index];
             |inputs|::matches(@table.records, records, table.transfers[index].parameters) && target.param_count == successor.argument_count && target.first_param <= MAX_BLOCK_PARAMS
-                && target.param_count <= MAX_BLOCK_PARAMS - target.first_param && argument_types(
+                && target.param_count <= MAX_BLOCK_PARAMS - target.first_param && bindings.total <= bindings.changes.length && argument_types(
+                @mutable bindings.changes[..bindings.total],
+                match jump {
+                    true -> successor.edge,
+                    false -> 0u64
+                },
                 table,
                 block_slot,
                 params,
@@ -4973,6 +5063,7 @@ machine valid_guards(
 }
 
 machine check_values(
+    bindings: @mutable |policies|::Bindings,
     bytes: @[u8],
     locals: @|local_records|::Locals,
     table: @ScalarBlocks,
@@ -5015,11 +5106,16 @@ machine check_values(
                         ScalarExit::ReturnStructural { .. } -> body.record_result.storage != 0,
                         ScalarExit::ReturnUnit { edge as _ } -> body.record_result.storage == 0 && body.result.id == 0,
                         ScalarExit::Return { edge as _, value } ->
-                            body.record_result.storage == 0 && same_type(visible_type(table, block_slot, params, body, ops, at, value), body.result.scalar_type),
+                            body.record_result.storage == 0 && same_qualified_type(
+                                visible_type(table, block_slot, params, body, ops, at, value),
+                                body.result.scalar_type
+                            ),
                         ScalarExit::Jump { successor } ->
-                            check_transfer(table, body, block_slot, params, ops, arguments, at, successor, table.transfers[block_slot].taken),
+                            check_transfer(bindings, true, table, body, block_slot, params, ops, arguments, at, successor, table.transfers[block_slot].taken),
                         ScalarExit::Conditional { condition, when_true, when_false } ->
                             is_boolean(visible_type(table, block_slot, params, body, ops, at, condition)) && check_transfer(
+                                bindings,
+                                false,
                                 table,
                                 body,
                                 block_slot,
@@ -5029,7 +5125,19 @@ machine check_values(
                                 at,
                                 when_true,
                                 table.transfers[block_slot].taken
-                            ) && check_transfer(table, body, block_slot, params, ops, arguments, at, when_false, table.transfers[block_slot].other),
+                            ) && check_transfer(
+                                bindings,
+                                false,
+                                table,
+                                body,
+                                block_slot,
+                                params,
+                                ops,
+                                arguments,
+                                at,
+                                when_false,
+                                table.transfers[block_slot].other
+                            ),
                         ScalarExit::StructuralCase { dispatch } -> native_admission && valid_arms(table, body, dispatch.source, dispatch.first, dispatch.count),
                         ScalarExit::Crash { edge as _, cause } ->
                             match guards.first.value == 0 {
@@ -5042,7 +5150,7 @@ machine check_values(
                             }
                     };
                     transition unique && valid_rows && valid && index < body.block_count {
-                        true -> check_values(bytes, locals, table, body, params, ops, arguments, native_admission, index + 1),
+                        true -> check_values(bindings, bytes, locals, table, body, params, ops, arguments, native_admission, index + 1),
                         _ -> false
                     }
                 }
@@ -5126,7 +5234,7 @@ machine valid_initializers(
                 _ -> admitted_type(locals.slots[op.left - 1].element)
             };
             let value: u64 = arguments[base + field];
-            transition expected.tag != 0 && same_type(visible_type(table, block_slot, params, body, ops, prior, value), expected) {
+            transition expected.tag != 0 && same_qualified_type(visible_type(table, block_slot, params, body, ops, prior, value), expected) {
                 false -> false,
                 true -> valid_initializers(locals, table, body, params, ops, arguments, block_slot, prior, op, field + 1)
             }
@@ -5164,7 +5272,9 @@ machine valid_ops(
             transition {
                 reserved_obligation(body, op.obligation) || reserved_obligation(body, op.runtime_index.obligation) -> false,
                 (!op.invoke_no_normal && known_op(ops, index, op.id)) || value_type(params, body.parameter_count, ops, index, op.result.id).tag != 0 -> false,
-                op.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE && !same_type(visible_type(table, block_slot, params, body, ops, index, op.right), local_field_type(@body.layout, op.left, op.constant)) ->
+                op.kind == |structural|::OP_SCALAR_STRUCTURAL_FIELD && !same_qualified_type(op.result.scalar_type, local_field_type(@body.layout, op.left, op.constant)) ->
+                    false,
+                op.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE && !same_qualified_type(visible_type(table, block_slot, params, body, ops, index, op.right), local_field_type(@body.layout, op.left, op.constant)) ->
                     false,
                 local_constructor(op.kind) && !valid_initializers(locals, table, body, params, ops, arguments, block_slot, index, op, 0) -> false,
                 local_record_operation(op.kind) -> valid_ops(locals, table, body, params, ops, arguments, block_slot, index + 1, remaining - 1),
@@ -5378,8 +5488,10 @@ public machine read_for_target(
 ) -> ScalarBodyResult {
     mutable none: [|record_types|::StructuralRow; 1];
     mutable no_names: [|names|::IdentitySlot; 0];
+    mutable empty: |prelude|::QualificationRows;
     mutable body: ScalarBodyResult = read_with_records(
         bytes,
+        @empty,
         @no_names[..],
         start,
         machine_id,
@@ -5410,6 +5522,7 @@ public machine read_for_target(
 
 public machine read_with_records(
     bytes: @[u8],
+    qualifications: @|prelude|::QualificationRows,
     identities: @[|names|::IdentitySlot],
     start: u64,
     machine_id: u64,
@@ -5453,6 +5566,7 @@ public machine read_with_records(
         result_bound: ResultBound { .. },
         ..
     };
+    mutable bindings: |policies|::Bindings;
     mutable tails: TailSites;
     mutable arrays: ArrayDefinitions;
     mutable locals: |local_records|::Locals;
@@ -5464,19 +5578,21 @@ public machine read_with_records(
         !byte_is(bytes, @mutable pos, 0) || !byte_is(bytes, @mutable pos, 0) || !byte_is(bytes, @mutable pos, 0) || !record_declarations(bytes, @mutable pos, records, @mutable locals, @mutable table.records, @mutable body.layout.parameters) || !empty_lists(bytes, @mutable pos, 1) ->
             body,
         !native_admission && locals.count != 0 -> body,
-        !field_layout(@locals, @mutable body.layout, 0) -> body,
+        !field_layout(@locals, @mutable body.layout, 0) || !field_memberships(qualifications, @locals, @mutable body.layout, locals.member_count) -> body,
         !read_formations(bytes, @mutable pos, sites, machine_id, @mutable tails, native_admission) || !empty_lists(bytes, @mutable pos, 3) -> body,
-        !read_blocks(@mutable locals, bytes, @mutable pos, operations, sites, arguments, table, @mutable body) || locals.established +| match locals.result_place != 0 { true -> 1u64, false -> 0u64 } != locals.count || !|sets|::empty(locals.roots) ->
+        !read_blocks(qualifications, @mutable locals, bytes, @mutable pos, operations, sites, arguments, table, @mutable body) || locals.established +| match locals.result_place != 0 { true -> 1u64, false -> 0u64 } != locals.count || !|sets|::empty(locals.roots) ->
             body,
         locals.ordered && !ordered_homes(table, body.first_block, body.entry_block, body.block_count) -> body,
-        !signature(contract.services, bytes, identities, @mutable pos, decl_start, decl_end, parameter_types, parameters, @table.records, @locals, records, @mutable body) ->
+        !signature(qualifications, contract.services, bytes, identities, @mutable pos, decl_start, decl_end, parameter_types, parameters, @table.records, @locals, records, @mutable body) ->
             body,
         !prepare_flow(table, @mutable body) || (locals.count != 0 && body.cyclic) -> body,
         body.operation_count > operations.length || body.parameter_count > parameters.length -> body,
         !normal_clauses(@locals, table, parameters, operations, bytes, @mutable pos, @mutable body) || !count_is(bytes, @mutable pos, 0) -> body,
         locals.count != 0 && !define_array_parameters(table, @body, @locals, @mutable arrays, locals.count) -> body,
         locals.count != 0 && !check_array_reads(parameters, table, @body, @mutable operations[..body.operation_count], @mutable arrays, 0) -> body,
-        !check_values(bytes, @locals, table, @body, parameters, operations, arguments, native_admission, 0) -> body,
+        !|policies|::resolve(bytes, identities, qualifications, machine_id, @mutable bindings) -> body,
+        !check_values(@mutable bindings, bytes, @locals, table, @body, parameters, operations, arguments, native_admission, 0) || !|policies|::complete(@bindings) ->
+            body,
         (locals.has_requirements || body.result_bound.present) && !local_ranges(bytes, @body, table, arguments, @parameters[..body.parameter_count], @mutable operations[..body.operation_count], @locals, 0) ->
             body,
         tails.count != 0 && body.layout.parameters.span.count != 0 -> body,
@@ -5692,7 +5808,7 @@ public machine signature_matches(
         count != row.param_count -> false,
         i == count -> true,
         i >= params.length || i >= MAX_BLOCK_PARAMS || row.first_param >= MAX_BLOCK_PARAMS - i -> false,
-        !same_type(table.params[row.first_param + i].scalar_type, params[i].scalar_type) -> false,
+        !same_qualified_type(table.params[row.first_param + i].scalar_type, params[i].scalar_type) -> false,
         _ -> signature_matches(table, row, params, count, i + 1)
     }
 }
@@ -5798,12 +5914,12 @@ machine call_result(
 ) -> bool {
     transition {
         op.invoke_no_normal ->
-            callee.declared_must_crash && callee.record_result.storage == 0 && op.kind == UNIT_CALL && op.result.id == 0 && same_type(
+            callee.declared_must_crash && callee.record_result.storage == 0 && op.kind == UNIT_CALL && op.result.id == 0 && same_qualified_type(
                 op.result.scalar_type,
                 unit_result_type()
             ),
         _ ->
-            direct_call(op.kind) && (op.kind == UNIT_CALL) == (callee.result.id == 0 && callee.record_result.storage == 0) && same_type(
+            direct_call(op.kind) && (op.kind == UNIT_CALL) == (callee.result.id == 0 && callee.record_result.storage == 0) && same_qualified_type(
                 op.result.scalar_type,
                 callee.result.scalar_type
             )
@@ -5824,6 +5940,7 @@ public machine call_at(
     op_index: u64,
     recursive: bool
 ) -> bool {
+    mutable none: [|prelude|::Coercion; 0];
     let block: u64 = owner(table, @caller, op_index, caller.block_count);
     transition {
         !caller.ok || !callee.ok || block >= MAX_BLOCKS -> false,
@@ -5841,6 +5958,8 @@ public machine call_at(
         ops[op_index].requirements.count != callee.requirements.count -> false,
         _ ->
             argument_types(
+                @mutable none[..],
+                0,
                 table,
                 block,
                 params,
@@ -5892,13 +6011,15 @@ machine matching_record_results(
     {
         transition {
             count == 0 -> true,
-            count > actual.length || count > expected.length || !same_type(actual[count - 1], expected[count - 1]) -> false,
+            count > actual.length || count > expected.length || !same_qualified_type(actual[count - 1], expected[count - 1]) -> false,
             _ -> matches(actual, expected, count - 1)
         }
     }
 }
 
 machine argument_types(
+    changes: @mutable [|prelude|::Coercion],
+    edge: u64,
     table: @ScalarBlocks,
     block_slot: u64,
     params: @[ScalarValue],
@@ -5915,9 +6036,24 @@ machine argument_types(
 {
     transition {
         arg_index == count -> true,
-        arg_index >= expected.length || arg_index >= arguments.length || !same_type(visible_type(table, block_slot, params, body, ops, at, arguments[arg_index]), expected[arg_index].scalar_type) ->
-            false,
-        _ -> argument_types(table, block_slot, params, body, ops, at, expected, arguments, count, arg_index + 1)
+        arg_index >= expected.length || arg_index >= arguments.length -> false,
+        _ -> {
+            let source: u64 = arguments[arg_index];
+            let actual: ScalarType = visible_type(table, block_slot, params, body, ops, at, source);
+            let dest: ScalarValue = expected[arg_index];
+            transition same_type(actual, dest.scalar_type) && |policies|::transfer(
+                    changes,
+                    edge,
+                    arg_index,
+                    source,
+                    dest.id,
+                    actual.qualifications,
+                    dest.scalar_type.qualifications
+                ) {
+                true -> argument_types(changes, edge, table, block_slot, params, body, ops, at, expected, arguments, count, arg_index + 1),
+                false -> false
+            }
+        }
     }
 }
 

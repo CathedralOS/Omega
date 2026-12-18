@@ -1017,7 +1017,7 @@ public machine test_declaration_graph_obligation_owners()
         output: @mutable |scalar_scope|::ScalarGraph
     ) -> bool {
         mutable parameters: [u32; 1];
-        mutable pos: |cursor|::Cursor = |cursor|::Cursor { offset: 9 };
+        mutable pos: |cursor|::Cursor = |cursor|::Cursor { offset: 102 };
         let names: [|prefix|::IdentitySlot; 2] = [
             |prefix|::IdentitySlot { start: 4, end: 4 },
             |prefix|::IdentitySlot { start: 8, end: 9 }
@@ -1053,6 +1053,11 @@ machine check_call_location(
     tables.unoptimized_behavior[0].operation_count = 1;
     tables.unoptimized_behavior[0].operations_start = 317;
     tables.unoptimized_behavior[0].end = raw.length;
+    tables.proof_scope_start = 8;
+    require_true(!bind(@raw[..], @tables, graph));
+    tables.proof_scope_start = 317;
+    require_true(!bind(@raw[..], @tables, graph));
+    tables.proof_scope_start = 102;
     require_true(bind(@raw[..], @tables, graph));
     require_true(graph.sites[0].location.tag == |formation|::TAG_CALL_SITE_EDGE && graph.sites[0].location.id == 9);
     raw[327] = 0;
@@ -1196,7 +1201,7 @@ machine check_boundary_scope(
         output: @mutable |scalar_scope|::ScalarGraph
     ) -> bool {
         mutable parameters: [u32; 1];
-        mutable pos: |cursor|::Cursor = |cursor|::Cursor { offset: 9 };
+        mutable pos: |cursor|::Cursor = |cursor|::Cursor { offset: 102 };
         let names: [|prefix|::IdentitySlot; 3] = [
             |prefix|::IdentitySlot { start: 4, end: 4 },
             |prefix|::IdentitySlot { start: 8, end: 9 },

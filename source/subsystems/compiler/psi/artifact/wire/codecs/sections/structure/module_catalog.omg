@@ -204,6 +204,8 @@ public const MAX_STRUCTURAL_TYPES: u64 = 512;
 
 public data ModuleCatalogTables {
     scalar_invariant_offsets: [u64; 512];
+    qualifications: |prelude|::QualificationRows;
+    proof_scope_start: u64;
     proof_scope_end: u64;
     proof_callable_associations: |prelude|::CallableAssociations;
     path_scratch: [|paths|::CanonicalStructuralSegment; 256];
@@ -1032,6 +1034,8 @@ public machine decode_module_catalog_with_sites(
                     counts.proof_call_summary_count = prelude_result.proof_call_summary_count;
                     counts.proof_pending_evaluation_condition_count = prelude_result.proof_pending_evaluation_condition_count;
                     counts.proof_recursive_component_count = prelude_result.proof_recursive_component_count;
+                    tables.qualifications = prelude_result.rows;
+                    tables.proof_scope_start = prelude_result.proof_scope_start;
                     tables.proof_scope_end = prelude_result.next;
                     tables.proof_callable_associations = prelude_result.proof_callable_associations;
                     let structural_offset: u64 = prelude_result.next;
