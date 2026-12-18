@@ -10,7 +10,7 @@ use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use {checked_program}/checked_program_verdict.omg as checked;
 use {stage06_effects}/ceilings.omg;
 
-public const MAX_CALL_EDGES: u64 = 1024u64;
+public const MAX_CALL_EDGES: u64 = |checked|::MAX_CALL_EDGES;
 
 const EDGE_NONE: u8 = 0u8;
 const EDGE_STRICT: u8 = 1u8;
@@ -27,18 +27,14 @@ public data CallGraph {
     tail_callers: [u16; |ir|::MAX_LOWERED_BLOCKS];
     component: [u64; |ir|::MAX_LOWERED_MACHINES];
     compared_limit: u64;
-    has_edges: bool;
     has_preserving_edges: bool;
     has_unproved_edges: bool;
     overflowed: bool;
     // 1-based head edge index per caller slot (0 = no outgoing edges).
     head: [u16; |ir|::MAX_LOWERED_MACHINES];
-    // 1-based edge pool indexed by `edge_id - 1` (0..edge_count).
-    edge_from: [u16; MAX_CALL_EDGES];
-    edge_to: [u16; MAX_CALL_EDGES];
+    // Progress scratch indexes the checked edge pool by one-based ID.
     edge_next: [u16; MAX_CALL_EDGES];
     edge_kind: [u8; MAX_CALL_EDGES];
-    edge_count: u64;
 }
 
 data Rank [copy] {
@@ -260,13 +256,13 @@ machine compare(
 // flat CSR adjacency list (`EDGE_STRICT < EDGE_PRESERVE < EDGE_UNPROVED`).
 machine add_csr_edge(
     graph: @mutable CallGraph,
+    calls: @mutable |checked|::CheckedCalls,
     caller_slot: u64,
     callee_slot: u64,
     kind: u8
 )
     requires caller_slot < |ir|::MAX_LOWERED_MACHINES && callee_slot < |ir|::MAX_LOWERED_MACHINES
 {
-    graph.has_edges = true;
     match {
         kind == EDGE_PRESERVE -> {
             graph.has_preserving_edges = true;
@@ -277,7 +273,7 @@ machine add_csr_edge(
         _ -> {}
     };
     let head_edge: u64 = graph.head[caller_slot] as u64;
-    let existing: u64 = find_edge(graph, head_edge, callee_slot, MAX_CALL_EDGES);
+    let existing: u64 = find_edge(graph, calls, head_edge, callee_slot, MAX_CALL_EDGES);
     transition existing > 0u64 && existing <= MAX_CALL_EDGES {
         true -> {
             let slot: u64 = existing - 1u64;
@@ -289,14 +285,16 @@ machine add_csr_edge(
             };
         },
         false -> {
-            let next_slot: u64 = graph.edge_count;
+            let next_slot: u64 = calls.count;
             transition next_slot < MAX_CALL_EDGES {
                 true -> {
-                    graph.edge_from[next_slot] = caller_slot as u16;
-                    graph.edge_to[next_slot] = callee_slot as u16;
+                    calls.edges[next_slot] = |checked|::CheckedCall {
+                        caller_slot: caller_slot as u16,
+                        callee_slot: callee_slot as u16
+                    };
                     graph.edge_next[next_slot] = graph.head[caller_slot];
                     graph.edge_kind[next_slot] = kind;
-                    graph.edge_count = next_slot + 1u64;
+                    calls.count = next_slot + 1u64;
                     graph.head[caller_slot] = (next_slot + 1u64) as u16;
                 },
                 false -> {
@@ -308,6 +306,7 @@ machine add_csr_edge(
 
     machine find_edge(
         graph: @CallGraph,
+        calls: @|checked|::CheckedCalls,
         edge_id: u64,
         target: u64,
         remaining: u64
@@ -318,9 +317,9 @@ machine add_csr_edge(
             true -> 0u64,
             false -> {
                 let slot: u64 = edge_id - 1u64;
-                transition (graph.edge_to[slot] as u64) == target {
+                transition (calls.edges[slot].callee_slot as u64) == target {
                     true -> edge_id,
-                    false -> find_edge(graph, graph.edge_next[slot] as u64, target, remaining - 1u64)
+                    false -> find_edge(graph, calls, graph.edge_next[slot] as u64, target, remaining - 1u64)
                 }
             }
         }
@@ -388,7 +387,7 @@ public machine record(
                     }
                 }
             };
-            add_csr_edge(graph, caller_slot, callee_slot, kind);
+            add_csr_edge(graph, @mutable verdict.calls, caller_slot, callee_slot, kind);
             // A divergence opt-out is represented as strict in the graph,
             // but cannot supply an ordinary progress proof to a consumer.
             match kind != EDGE_UNPROVED && !program.progress[caller_slot].may_diverge {
@@ -876,19 +875,17 @@ public machine check(
 {
     transition {
         !|checked|::is_ok(verdict) -> {},
-        graph.overflowed -> |checked|::record_refusal(verdict, |checked|::CHECK_REFUSAL_CAPACITY, 0u32, 0u32, 0u32, 0u32),
+        graph.overflowed || verdict.calls.count > MAX_CALL_EDGES ->
+            |checked|::record_refusal(verdict, |checked|::CHECK_REFUSAL_CAPACITY, 0u32, 0u32, 0u32, 0u32),
         // Strict edges need full components when exporting progress evidence.
-        !graph.has_edges || (!need_components && graph.compared_limit == 0 && !graph.has_unproved_edges && !graph.has_preserving_edges) -> {},
+        verdict.calls.count == 0 || (!need_components && graph.compared_limit == 0 && !graph.has_unproved_edges && !graph.has_preserving_edges) -> {},
         _ -> {
-            let edge_count: u64 = match graph.edge_count <= MAX_CALL_EDGES {
-                true -> graph.edge_count,
-                false -> MAX_CALL_EDGES
-            };
+            let edge_count: u64 = verdict.calls.count;
             mutable head_u64: [u64; |ir|::MAX_LOWERED_MACHINES];
             mutable edge_to_u64: [u64; MAX_CALL_EDGES];
             mutable edge_next_u64: [u64; MAX_CALL_EDGES];
             copy_heads(graph, 0u64, count, @mutable head_u64[..]);
-            copy_edges(graph, 0u64, edge_count, @mutable edge_to_u64[..], @mutable edge_next_u64[..]);
+            copy_edges(graph, @verdict.calls, 0u64, edge_count, @mutable edge_to_u64[..], @mutable edge_next_u64[..]);
 
             mutable disc: [u64; |ir|::MAX_LOWERED_MACHINES];
             mutable low: [u64; |ir|::MAX_LOWERED_MACHINES];
@@ -920,7 +917,7 @@ public machine check(
                         @mutable scc_size[..]
                     );
                     match graph.has_unproved_edges {
-                        true -> mark_unproved_cycles(graph, 0u64, edge_count, count, @graph.component[..], @mutable cyclic_fail[..]),
+                        true -> mark_unproved_cycles(graph, @verdict.calls, 0u64, edge_count, count, @graph.component[..], @mutable cyclic_fail[..]),
                         false -> {}
                     };
                 },
@@ -947,7 +944,7 @@ public machine check(
                         @mutable scc_size[..]
                     );
                     mark_preserving_sccs(0u64, count, @scc_id[..], @scc_size[..], @mutable cyclic_fail[..]);
-                    mark_preserving_self_loops(graph, 0u64, edge_count, count, @mutable cyclic_fail[..]);
+                    mark_preserving_self_loops(graph, @verdict.calls, 0u64, edge_count, count, @mutable cyclic_fail[..]);
                 },
                 false -> {}
             };
@@ -1013,6 +1010,7 @@ public machine check(
 
     machine copy_edges(
         graph: @CallGraph,
+        calls: @|checked|::CheckedCalls,
         slot: u64,
         limit: u64,
         out_to: @mutable [u64],
@@ -1023,9 +1021,9 @@ public machine check(
     {
         transition slot < limit {
             true -> {
-                out_to[slot] = graph.edge_to[slot] as u64;
+                out_to[slot] = calls.edges[slot].callee_slot as u64;
                 out_next[slot] = graph.edge_next[slot] as u64;
-                copy_edges(graph, slot + 1u64, limit, out_to, out_next)
+                copy_edges(graph, calls, slot + 1u64, limit, out_to, out_next)
             },
             false -> {}
         }
@@ -1033,6 +1031,7 @@ public machine check(
 
     machine mark_unproved_cycles(
         graph: @CallGraph,
+        calls: @|checked|::CheckedCalls,
         slot: u64,
         edge_count: u64,
         node_count: u64,
@@ -1046,8 +1045,8 @@ public machine check(
             true -> {
                 match graph.edge_kind[slot] == EDGE_UNPROVED {
                     true -> {
-                        let caller: u64 = graph.edge_from[slot] as u64;
-                        let callee: u64 = graph.edge_to[slot] as u64;
+                        let caller: u64 = calls.edges[slot].caller_slot as u64;
+                        let callee: u64 = calls.edges[slot].callee_slot as u64;
                         match caller < node_count && callee < node_count && caller < scc_id.length && callee < scc_id.length && callee < cyclic_fail.length
                                 && scc_id[caller] != 0u64 && scc_id[caller] == scc_id[callee] {
                             true -> {
@@ -1058,7 +1057,7 @@ public machine check(
                     },
                     false -> {}
                 };
-                mark_unproved_cycles(graph, slot + 1u64, edge_count, node_count, scc_id, cyclic_fail)
+                mark_unproved_cycles(graph, calls, slot + 1u64, edge_count, node_count, scc_id, cyclic_fail)
             },
             false -> {}
         }
@@ -1091,6 +1090,7 @@ public machine check(
 
     machine mark_preserving_self_loops(
         graph: @CallGraph,
+        calls: @|checked|::CheckedCalls,
         slot: u64,
         edge_count: u64,
         node_count: u64,
@@ -1103,8 +1103,8 @@ public machine check(
             true -> {
                 match graph.edge_kind[slot] == EDGE_PRESERVE {
                     true -> {
-                        let caller: u64 = graph.edge_from[slot] as u64;
-                        let callee: u64 = graph.edge_to[slot] as u64;
+                        let caller: u64 = calls.edges[slot].caller_slot as u64;
+                        let callee: u64 = calls.edges[slot].callee_slot as u64;
                         match caller == callee && callee < node_count && callee < cyclic_fail.length {
                             true -> {
                                 cyclic_fail[callee] = true;
@@ -1114,7 +1114,7 @@ public machine check(
                     },
                     false -> {}
                 };
-                mark_preserving_self_loops(graph, slot + 1u64, edge_count, node_count, cyclic_fail)
+                mark_preserving_self_loops(graph, calls, slot + 1u64, edge_count, node_count, cyclic_fail)
             },
             false -> {}
         }

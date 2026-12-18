@@ -7074,6 +7074,18 @@ public machine test_selected_boundary_provider_edge_refuses_unranked_cycle_and_a
     program.boundary_provider_selections[0].provider_machine = 3u32;
     |checker|::check_lowered_program(@program, @typed, @mutable verdict);
     require_ok(verdict.admitted);
+    require_ok(verdict.calls.count == 2);
+    require_ok(verdict.calls.edges[0].caller_slot == 0 && verdict.calls.edges[0].callee_slot == 1);
+    require_ok(verdict.calls.edges[1].caller_slot == 1 && verdict.calls.edges[1].callee_slot == 2);
+
+    // A repeated selection still gives one edge. Rechecking without
+    // a provider must retire that edge, even with reused verdict storage.
+    |lpir|::record_boundary_provider_selection(@mutable program, boundary_req, 3u32);
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(verdict.admitted && verdict.calls.count == 2);
+    program.boundary_provider_selection_count = 0;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(verdict.admitted && verdict.calls.count == 1 && verdict.calls.edges[0].callee_slot == 1);
 }
 
 public machine test_sparse_definitions_across_shrinking_and_growing_machines()
