@@ -440,3 +440,140 @@ public machine test_rejects_invalid_tags_wrapping_spans_and_unknown_type_ref_kin
     );
     require_true(!r_wrap_members.ok);
 }
+
+machine fill_wide_recast_graph(
+    nodes: @mutable [|s|::TypeRefNode],
+    members: @mutable [|s|::DataMemberRef],
+    idx: u64
+)
+    requires nodes.length == 162u64 && members.length == 160u64 && idx <= 160u64
+    terminates by 160u64 - idx
+{
+    transition idx < 160u64 {
+        false -> {},
+        true -> {
+            let node_idx: u64 = idx + 1u64;
+            members[idx] = |s|::DataMemberRef { is_erased: false, type_ref: node_idx };
+            nodes[node_idx] = |s|::TypeRefNode {
+                canonical_id: node_idx,
+                arena_index: node_idx as u32,
+                generation: 1u32,
+                kind: |s|::TYPE_REF_LAYOUT_STORAGE,
+                can_plan_storage: true,
+                storage_id: 1000u64 + idx,
+                semantic_or_elem_ref: 161u64,
+                has_closed_data: false,
+                members_start: 0u64,
+                members_len: 0u64
+            };
+            fill_wide_recast_graph(nodes, members, idx + 1u64)
+        }
+    }
+}
+
+public machine test_recast_storage_unbounded_stack_and_indexed_dfs()
+    satisfies CompileTimeFixedLayoutsSchemaTests::run
+    crashes? Trap
+{
+    // Wide closed data root (node 0) with 160 non-erased LayoutStorage members (> MAX_RECAST_STACK = 128),
+    // each pointing to shared terminal node 161 (tests stack depth > 128 and shared-node deduplication).
+    mutable nodes: [|s|::TypeRefNode; 162];
+    mutable members: [|s|::DataMemberRef; 160];
+    nodes[0u64] = |s|::TypeRefNode {
+        canonical_id: 0u64,
+        arena_index: 0u32,
+        generation: 1u32,
+        kind: |s|::TYPE_REF_NAMED_OR_GENERIC,
+        can_plan_storage: false,
+        storage_id: 0u64,
+        semantic_or_elem_ref: 0u64,
+        has_closed_data: true,
+        members_start: 0u64,
+        members_len: 160u64
+    };
+    nodes[161u64] = |s|::TypeRefNode {
+        canonical_id: 161u64,
+        arena_index: 161u32,
+        generation: 1u32,
+        kind: |s|::TYPE_REF_OTHER,
+        can_plan_storage: false,
+        storage_id: 0u64,
+        semantic_or_elem_ref: 0u64,
+        has_closed_data: false,
+        members_start: 0u64,
+        members_len: 0u64
+    };
+    fill_wide_recast_graph(@mutable nodes[..], @mutable members[..], 0u64);
+
+    mutable pending: [u64; 164];
+    mutable visited_keys: [|s|::VisitedTypeKey; 162];
+    mutable visited_flags: [bool; 162];
+    mutable out_ids_key: [u64; 160];
+    mutable out_ids_idx: [u64; 160];
+
+    // 1. collect_recast_storage lifts MAX_RECAST_STACK = 128 and collects all 160 storage IDs in LIFO order.
+    let res_key: |s|::RecastStorageOutcome = |s|::collect_recast_storage(
+        @nodes[..],
+        @members[..],
+        0u64,
+        @mutable pending[..],
+        @mutable visited_keys[..],
+        @mutable out_ids_key[..]
+    );
+    require_true(res_key.ok && res_key.count == 160u64);
+    require_true(out_ids_key[0u64] == 1159u64 && out_ids_key[159u64] == 1000u64);
+
+    // 2. O(V + E) collect_recast_storage_indexed resets pre-dirtied visited_flags and matches identically.
+    visited_flags[0u64] = true;
+    visited_flags[160u64] = true;
+    let res_idx: |s|::RecastStorageOutcome = |s|::collect_recast_storage_indexed(
+        @nodes[..],
+        @members[..],
+        0u64,
+        @mutable pending[..],
+        @mutable visited_flags[..],
+        @mutable out_ids_idx[..]
+    );
+    require_true(res_idx.ok && res_idx.count == 160u64);
+    require_true(out_ids_idx[0u64] == 1159u64 && out_ids_idx[159u64] == 1000u64);
+
+    // 3. Negative twin 1: undersized pending_buf (128 < 160) fails closed in both entrypoints.
+    require_true(!|s|::collect_recast_storage(
+        @nodes[..],
+        @members[..],
+        0u64,
+        @mutable pending[0u64..128u64],
+        @mutable visited_keys[..],
+        @mutable out_ids_key[..]
+    ).ok);
+    require_true(!|s|::collect_recast_storage_indexed(
+        @nodes[..],
+        @members[..],
+        0u64,
+        @mutable pending[0u64..128u64],
+        @mutable visited_flags[..],
+        @mutable out_ids_idx[..]
+    ).ok);
+
+    // 4. Negative twin 2: undersized visited_flags (< nodes.length) fails closed.
+    require_true(!|s|::collect_recast_storage_indexed(
+        @nodes[..],
+        @members[..],
+        0u64,
+        @mutable pending[..],
+        @mutable visited_flags[0u64..161u64],
+        @mutable out_ids_idx[..]
+    ).ok);
+
+    // 5. Negative twin 3: unknown node kind past index 128 fails closed.
+    nodes[150u64].kind = 99u8;
+    require_true(!|s|::collect_recast_storage_indexed(
+        @nodes[..],
+        @members[..],
+        0u64,
+        @mutable pending[..],
+        @mutable visited_flags[..],
+        @mutable out_ids_idx[..]
+    ).ok);
+}
+
