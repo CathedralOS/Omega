@@ -12,6 +12,7 @@ use lowering/lower_activation.omg as la;
 use lowering/lower_storage_and_scalar.omg as lss;
 use binary/memory_arena_and_validator.omg as mav;
 use lowering/memory_layout.omg as mlay;
+use lowering/reductions.omg as red;
 use lowering/rotate.omg as rot;
 use binary/module_codec.omg as mc;
 use simd/simd_v128.omg as simd;
@@ -2801,4 +2802,199 @@ public machine test_wasm_rotate_selection(
     require_ok(bufs.ops[4u64].kind == |am|::OP_LOCAL_GET && bufs.ops[4u64].imm_u32 == 0u32);
     require_ok(bufs.ops[5u64].kind == |am|::OP_LOCAL_GET && bufs.ops[5u64].imm_u32 == 2u32);
     require_ok(bufs.ops[6u64].kind == |am|::OP_I32_ROTL && bufs.ops[7u64].kind == |am|::OP_RETURN);
+}
+
+machine build_word_reduction_ops(
+    ops: @mutable [|am|::WasmOp],
+    word_count: u32,
+    op_kind: u8
+) -> u64
+    requires ops.length >= 128u64 && word_count <= 10u32
+    ensures result <= ops.length
+{
+    let after_words: u64 = step(ops, 0u32, word_count, op_kind, 0u64);
+    transition after_words + 2u64 <= ops.length && word_count >= 2u32 {
+        true -> {
+            ops[after_words] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, 30u32 + word_count - 1u32);
+            ops[after_words + 1u64] = |am|::wasm_op_simple(|am|::OP_RETURN);
+            after_words + 2u64
+        },
+        false -> after_words
+    }
+
+    machine step(
+        dst: @mutable [|am|::WasmOp],
+        idx: u32,
+        total: u32,
+        kind: u8,
+        cursor: u64
+    ) -> u64
+        requires dst.length >= 128u64 && total <= 10u32 && idx <= total && cursor <= (idx as u64) * 9u64
+        ensures result <= 90u64
+        terminates by total - idx
+    {
+        transition idx >= total {
+            true -> cursor,
+            false -> {
+                let word_local: u32 = idx + 1u32;
+                dst[cursor] = |am|::wasm_op_i64(|am|::OP_I64_CONST, idx as u64);
+                dst[cursor + 1u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_SET, 60u32 + idx);
+                dst[cursor + 2u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, 0u32);
+                dst[cursor + 3u64] = |am|::wasm_op_mem(|am|::OP_I64_LOAD, 0u32, 8u64 * (idx as u64));
+                dst[cursor + 4u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_SET, word_local);
+                transition idx == 0u32 {
+                    true -> step(dst, idx + 1u32, total, kind, cursor + 5u64),
+                    false -> {
+                        let prev_local: u32 = match idx == 1u32 {
+                            true -> 1u32,
+                            false -> 30u32 + idx - 1u32
+                        };
+                        dst[cursor + 5u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, prev_local);
+                        dst[cursor + 6u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, word_local);
+                        dst[cursor + 7u64] = |am|::wasm_op_simple(kind);
+                        dst[cursor + 8u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_SET, 30u32 + idx);
+                        step(dst, idx + 1u32, total, kind, cursor + 9u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine test_wasm_reduction_lowering(
+    bufs: @mutable WasmTestBufs
+)
+    satisfies WasmTests::run
+    crashes? Trap
+{
+    require_ok(|entry|::wasm_reduction_vector_subop(|am|::OP_I64_ADD) == |simd|::SUBOP_I64X2_ADD);
+    require_ok(|entry|::wasm_reduction_vector_subop(|am|::OP_I64_XOR) == |simd|::SUBOP_V128_XOR);
+    require_ok(|entry|::wasm_reduction_vector_subop(|am|::OP_I64_OR) == |simd|::SUBOP_V128_OR);
+    require_ok(|entry|::wasm_reduction_vector_subop(|am|::OP_I64_AND) == |simd|::SUBOP_V128_AND);
+    require_ok(|entry|::wasm_reduction_vector_subop(|am|::OP_I64_SUB) == 0u32);
+
+    mutable read_counts: [u8; 81] = zero_value::<[u8; 81]>();
+    mutable terms: [|red|::ReductionTerm; 64] = zero_value::<[|red|::ReductionTerm; 64]>();
+    mutable out_ops: [|am|::WasmOp; 128] = zero_value::<[|am|::WasmOp; 128]>();
+
+    // 1. Private 8-word contiguous i64.add reduction packs into 4 v128.load pairs.
+    let w8_len: u64 = build_word_reduction_ops(@mutable bufs.ops[..], 8u32, |am|::OP_I64_ADD);
+    let r_priv: |red|::ReductionLowerOutcome = |entry|::wasm_lower_reductions_into(
+        @bufs.ops[..],
+        w8_len,
+        81u32,
+        false,
+        @mutable read_counts[..],
+        @mutable terms[..],
+        @mutable out_ops[..]
+    );
+    require_ok(r_priv.ok && r_priv.rewritten && r_priv.allocated_v128_local && r_priv.v128_local_index == 81u32);
+    // 4 pairs (8 ops) + 3 i64x2.add + tee/lane0/get/lane1/i64.add/local.set + local.get/return = 19 ops.
+    require_ok(r_priv.written == 19u64);
+    require_ok(out_ops[1u64].kind == |am|::OP_PREFIXED && out_ops[1u64].subopcode == |simd|::SUBOP_V128_LOAD && out_ops[1u64].mem_offset == 0u64);
+    require_ok(out_ops[3u64].kind == |am|::OP_PREFIXED && out_ops[3u64].subopcode == |simd|::SUBOP_V128_LOAD && out_ops[3u64].mem_offset == 16u64);
+    require_ok(out_ops[4u64].kind == |am|::OP_PREFIXED && out_ops[4u64].subopcode == |simd|::SUBOP_I64X2_ADD);
+    require_ok(out_ops[6u64].kind == |am|::OP_PREFIXED && out_ops[6u64].subopcode == |simd|::SUBOP_V128_LOAD && out_ops[6u64].mem_offset == 32u64);
+    require_ok(out_ops[8u64].kind == |am|::OP_PREFIXED && out_ops[8u64].subopcode == |simd|::SUBOP_V128_LOAD && out_ops[8u64].mem_offset == 48u64);
+    require_ok(out_ops[11u64].kind == |am|::OP_LOCAL_TEE && out_ops[11u64].imm_u32 == 81u32);
+    require_ok(out_ops[12u64].kind == |am|::OP_PREFIXED && out_ops[12u64].subopcode == |simd|::SUBOP_I64X2_EXTRACT_LANE && out_ops[12u64].imm0 == 0u8);
+    require_ok(out_ops[14u64].kind == |am|::OP_PREFIXED && out_ops[14u64].subopcode == |simd|::SUBOP_I64X2_EXTRACT_LANE && out_ops[14u64].imm0 == 1u8);
+    require_ok(out_ops[15u64].kind == |am|::OP_I64_ADD && out_ops[16u64].kind == |am|::OP_LOCAL_SET && out_ops[16u64].imm_u32 == 37u32);
+
+    // Verify canonical binary encoding for OP_I64_LOAD (0x29) and emitted v128.load (0xFD 0x00).
+    let enc_load: |leb|::EncodeResult = |mc|::encode_wasm_op(@mutable bufs.bytes_buf[..], 0u64, bufs.ops[3u64]);
+    require_ok(enc_load.status == |leb|::CODEC_OK && enc_load.next_cursor == 3u64 && bufs.bytes_buf[0u64] == 0x29u8);
+    let enc_v128: |leb|::EncodeResult = |mc|::encode_wasm_op(@mutable bufs.bytes_buf[..], 0u64, out_ops[3u64]);
+    require_ok(enc_v128.status == |leb|::CODEC_OK && bufs.bytes_buf[0u64] == 0xFDu8 && bufs.bytes_buf[1u64] == 0x00u8);
+
+    // Shared memory must NOT widen loads to v128.
+    let r_shared: |red|::ReductionLowerOutcome = |entry|::wasm_lower_reductions_into(
+        @bufs.ops[..],
+        w8_len,
+        81u32,
+        true,
+        @mutable read_counts[..],
+        @mutable terms[..],
+        @mutable out_ops[..]
+    );
+    require_ok(r_shared.ok && !r_shared.rewritten && !r_shared.allocated_v128_local);
+}
+
+public machine test_wasm_reduction_balanced_and_square(
+    bufs: @mutable WasmTestBufs
+)
+    satisfies WasmTests::run
+    crashes? Trap
+{
+    mutable read_counts: [u8; 81] = zero_value::<[u8; 81]>();
+    mutable terms: [|red|::ReductionTerm; 64] = zero_value::<[|red|::ReductionTerm; 64]>();
+    mutable out_ops: [|am|::WasmOp; 128] = zero_value::<[|am|::WasmOp; 128]>();
+
+    // 2. Four-term scalar reduction balances to ((1 + 2) + (3 + 4)).
+    bufs.ops[0u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, 1u32);
+    bufs.ops[1u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, 2u32);
+    bufs.ops[2u64] = |am|::wasm_op_simple(|am|::OP_I64_ADD);
+    bufs.ops[3u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_SET, 5u32);
+    bufs.ops[4u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, 5u32);
+    bufs.ops[5u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, 3u32);
+    bufs.ops[6u64] = |am|::wasm_op_simple(|am|::OP_I64_ADD);
+    bufs.ops[7u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_SET, 6u32);
+    bufs.ops[8u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, 6u32);
+    bufs.ops[9u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, 4u32);
+    bufs.ops[10u64] = |am|::wasm_op_simple(|am|::OP_I64_ADD);
+    bufs.ops[11u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_SET, 7u32);
+    bufs.ops[12u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, 7u32);
+    bufs.ops[13u64] = |am|::wasm_op_simple(|am|::OP_RETURN);
+
+    let r_bal: |red|::ReductionLowerOutcome = |entry|::wasm_lower_reductions_into(
+        @bufs.ops[..],
+        14u64,
+        16u32,
+        false,
+        @mutable read_counts[..],
+        @mutable terms[..],
+        @mutable out_ops[..]
+    );
+    require_ok(r_bal.ok && r_bal.rewritten && !r_bal.allocated_v128_local && r_bal.written == 10u64);
+    require_ok(out_ops[0u64].imm_u32 == 1u32 && out_ops[1u64].imm_u32 == 2u32 && out_ops[2u64].kind == |am|::OP_I64_ADD);
+    require_ok(out_ops[3u64].imm_u32 == 3u32 && out_ops[4u64].imm_u32 == 4u32 && out_ops[5u64].kind == |am|::OP_I64_ADD);
+    require_ok(out_ops[6u64].kind == |am|::OP_I64_ADD && out_ops[7u64].kind == |am|::OP_LOCAL_SET && out_ops[7u64].imm_u32 == 7u32);
+
+    // 3. Schoolbook square column (1*3) + (2*2) + (3*1) -> ((1*3) << 1) + (2*2).
+    bufs.ops[0u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, 1u32);
+    bufs.ops[1u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, 3u32);
+    bufs.ops[2u64] = |am|::wasm_op_simple(|am|::OP_I64_MUL);
+    bufs.ops[3u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_SET, 4u32);
+    bufs.ops[4u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, 2u32);
+    bufs.ops[5u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, 2u32);
+    bufs.ops[6u64] = |am|::wasm_op_simple(|am|::OP_I64_MUL);
+    bufs.ops[7u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_SET, 5u32);
+    bufs.ops[8u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, 4u32);
+    bufs.ops[9u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, 5u32);
+    bufs.ops[10u64] = |am|::wasm_op_simple(|am|::OP_I64_ADD);
+    bufs.ops[11u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_SET, 6u32);
+    bufs.ops[12u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, 3u32);
+    bufs.ops[13u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, 1u32);
+    bufs.ops[14u64] = |am|::wasm_op_simple(|am|::OP_I64_MUL);
+    bufs.ops[15u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_SET, 7u32);
+    bufs.ops[16u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, 6u32);
+    bufs.ops[17u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, 7u32);
+    bufs.ops[18u64] = |am|::wasm_op_simple(|am|::OP_I64_ADD);
+    bufs.ops[19u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_SET, 8u32);
+    bufs.ops[20u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, 8u32);
+    bufs.ops[21u64] = |am|::wasm_op_simple(|am|::OP_RETURN);
+
+    let r_sq: |red|::ReductionLowerOutcome = |entry|::wasm_lower_reductions_into(
+        @bufs.ops[..],
+        22u64,
+        16u32,
+        false,
+        @mutable read_counts[..],
+        @mutable terms[..],
+        @mutable out_ops[..]
+    );
+    require_ok(r_sq.ok && r_sq.rewritten && r_sq.written == 12u64);
+    require_ok(out_ops[2u64].kind == |am|::OP_I64_MUL && out_ops[3u64].kind == |am|::OP_I64_CONST && out_ops[3u64].imm_u64 == 1u64);
+    require_ok(out_ops[4u64].kind == |am|::OP_I64_SHL && out_ops[7u64].kind == |am|::OP_I64_MUL && out_ops[8u64].kind == |am|::OP_I64_ADD);
+    require_ok(out_ops[9u64].kind == |am|::OP_LOCAL_SET && out_ops[9u64].imm_u32 == 8u32);
 }

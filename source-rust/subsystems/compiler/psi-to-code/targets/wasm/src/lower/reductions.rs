@@ -59,7 +59,7 @@ fn tree(terms: &[Term], operation: &Instruction, output: &mut Vec<Instruction>) 
     }
 }
 
-fn vector_opcode(operation: &Instruction) -> Option<u32> {
+const fn vector_opcode(operation: &Instruction) -> Option<u32> {
     match operation {
         I64Add => Some(SUBOP_I64X2_ADD),
         I64Xor => Some(SUBOP_V128_XOR),
@@ -67,6 +67,16 @@ fn vector_opcode(operation: &Instruction) -> Option<u32> {
         I64And => Some(SUBOP_V128_AND),
         _ => None,
     }
+}
+
+fn has_reduction_window(code: &[Instruction]) -> bool {
+    code.windows(4).any(|window| {
+        matches!(
+            window,
+            [LocalGet(_), LocalGet(_), operation, LocalSet(_)]
+                if vector_opcode(operation).is_some()
+        )
+    })
 }
 
 struct Region<'a> {
@@ -178,7 +188,9 @@ impl Region<'_> {
         while terms.len() < MAX_TERMS && self.reads[accumulator as usize] == 1 {
             let (term, operand, combine) = if let Some(next) = self.term(index) {
                 next
-            } else if let [LocalGet(_), LocalGet(right), ..] = self.code[index..] {
+            } else if let [LocalGet(previous), LocalGet(right), ..] = self.code[index..]
+                && previous == accumulator
+            {
                 (Term::Plain(Input::Local(right)), right, index)
             } else {
                 break;
@@ -215,9 +227,12 @@ fn square_column(terms: &[Term], operation: &Instruction) -> bool {
             .zip(terms.iter().rev())
             .take(terms.len() / 2)
             .all(|(first, last)| {
-                matches!((first,last),
-            (Term::Product(left,right), Term::Product(other_right,other_left))
-                if left==other_left && right==other_right)
+                matches!(
+                    (first, last),
+                    (Term::Product(left, right), Term::Product(other_left, other_right))
+                        if (left == other_right && right == other_left)
+                            || (left == other_left && right == other_right)
+                )
             })
 }
 
@@ -261,15 +276,11 @@ pub(super) fn lower_reductions(
     shared: bool,
 ) {
     let mut reads = Vec::new();
-    let mut terms = Vec::new();
+    let mut terms = Vec::with_capacity(MAX_TERMS);
     let mut output = Vec::new();
     for function in functions {
         let code = &function.body;
-        if code.len() < 12
-            || !code
-                .iter()
-                .any(|instruction| vector_opcode(instruction).is_some())
-        {
+        if code.len() < 12 || !has_reduction_window(code) {
             continue;
         }
         let locals = types[function.type_idx as usize].params.len() + function.locals.len();
@@ -291,6 +302,12 @@ pub(super) fn lower_reductions(
         let mut index = 0;
         output.clear();
         while index < code.len() {
+            let can_start = matches!(code[index], LocalGet(_))
+                || (!shared && matches!(code[index], I64Const(_) | I32Const(_)));
+            if !can_start {
+                index += 1;
+                continue;
+            }
             let Some((end, result, operation)) = region.reduction(index, &mut terms) else {
                 index += 1;
                 continue;
@@ -487,6 +504,10 @@ mod tests {
                 Return
             ]
         );
+        let mut commuted = code.clone();
+        commuted[12] = LocalGet(1);
+        commuted[13] = LocalGet(3);
+        assert_eq!(lower(commuted, false).body, lower(code.clone(), false).body);
         let mut different = code;
         different[13] = LocalGet(2);
         let result = lower(different, false);

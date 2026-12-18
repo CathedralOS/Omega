@@ -539,21 +539,13 @@ machine simple_op_opcode_tail(
 machine store_op_opcode(
     kind: u8
 ) -> u16 {
-    match kind == |am|::OP_I32_STORE {
-        true -> 0x36u16,
-        _ ->
-            match kind == |am|::OP_I64_STORE {
-                true -> 0x37u16,
-                _ ->
-                    match kind == |am|::OP_I32_STORE8 {
-                        true -> 0x3Au16,
-                        _ ->
-                            match kind == |am|::OP_I32_STORE16 {
-                                true -> 0x3Bu16,
-                                _ -> SIMPLE_OP_NONE
-                            }
-                    }
-            }
+    match kind {
+        |am|::OP_I64_LOAD -> 0x29u16,
+        |am|::OP_I32_STORE -> 0x36u16,
+        |am|::OP_I64_STORE -> 0x37u16,
+        |am|::OP_I32_STORE8 -> 0x3Au16,
+        |am|::OP_I32_STORE16 -> 0x3Bu16,
+        _ -> SIMPLE_OP_NONE
     }
 }
 
