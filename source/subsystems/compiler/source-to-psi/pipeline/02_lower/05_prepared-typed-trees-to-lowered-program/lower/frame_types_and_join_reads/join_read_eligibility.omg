@@ -42,6 +42,30 @@ public machine classify_join_read_eligibility(
     leaf_place_handle: u32,
     branch_written_places: @[u32]
 ) -> u32 {
+    classify_join_read_eligibility_impl(context, projection_steps, place_rows, leaf_place_handle, branch_written_places, false)
+}
+
+// Sorted variant for ascending `branch_written_places`, reducing ancestor lookup
+// from O(D * W) to O(D log W) via 64-step binary search while keeping full
+// unbounded cycle-safe ancestor walks over `place_rows.length`.
+public machine classify_join_read_eligibility_sorted(
+    context: JoinReadContext,
+    projection_steps: @[JoinProjectionStep],
+    place_rows: @[PlaceHierarchyRow],
+    leaf_place_handle: u32,
+    sorted_branch_written_places: @[u32]
+) -> u32 {
+    classify_join_read_eligibility_impl(context, projection_steps, place_rows, leaf_place_handle, sorted_branch_written_places, true)
+}
+
+machine classify_join_read_eligibility_impl(
+    context: JoinReadContext,
+    projection_steps: @[JoinProjectionStep],
+    place_rows: @[PlaceHierarchyRow],
+    leaf_place_handle: u32,
+    branch_written_places: @[u32],
+    written_places_sorted: bool
+) -> u32 {
     let basic_match: bool = context.is_integer_carrier && context.current_block_matches_join && context.root_identifier <= context.roots_before_split;
     match basic_match {
         false -> JOIN_READ_INELIGIBLE,
@@ -52,7 +76,7 @@ public machine classify_join_read_eligibility(
                     match context.join_has_structural_parameters || context.join_has_non_constant_operations {
                         true -> JOIN_READ_INVALIDATE_JOIN,
                         false ->
-                            match ancestor_written_in_arms(place_rows, leaf_place_handle, branch_written_places, 64u32) {
+                            match ancestor_written_in_arms(place_rows, leaf_place_handle, branch_written_places, written_places_sorted, place_rows.length) {
                                 true -> JOIN_READ_LIFT_TO_BLOCK_PARAMETER,
                                 false -> JOIN_READ_NOT_WRITTEN_IN_ARMS
                             }
@@ -80,7 +104,7 @@ public machine classify_join_read_eligibility(
         }
     }
 
-    machine slice_contains_place(
+    machine slice_contains_place_linear(
         branch_written_places: @[u32],
         target_place: u32,
         write_index: u64
@@ -93,8 +117,42 @@ public machine classify_join_read_eligibility(
             false ->
                 match branch_written_places[write_index] == target_place {
                     true -> true,
-                    false -> slice_contains_place(branch_written_places, target_place, write_index + 1u64)
+                    false -> slice_contains_place_linear(branch_written_places, target_place, write_index + 1u64)
                 }
+        }
+    }
+
+    machine slice_contains_place_bsearch(
+        sorted_places: @[u32],
+        target_place: u32,
+        low: u64,
+        high: u64,
+        steps: u64
+    ) -> bool
+        requires low <= high && high <= sorted_places.length
+        terminates by steps
+    {
+        match low < high && steps > 0u64 {
+            false -> false,
+            true -> {
+                let diff: u64 = high - low;
+                let half: u64 = diff / 2u64;
+                match half < diff {
+                    false -> false,
+                    true -> {
+                        let mid: u64 = low + half;
+                        let candidate: u32 = sorted_places[mid];
+                        match candidate == target_place {
+                            true -> true,
+                            false ->
+                                match candidate < target_place {
+                                    true -> slice_contains_place_bsearch(sorted_places, target_place, mid + 1u64, high, steps - 1u64),
+                                    false -> slice_contains_place_bsearch(sorted_places, target_place, low, mid, steps - 1u64)
+                                }
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -102,18 +160,31 @@ public machine classify_join_read_eligibility(
         place_rows: @[PlaceHierarchyRow],
         current_place: u32,
         branch_written_places: @[u32],
-        remaining_steps: u32
+        use_bsearch: bool,
+        remaining_steps: u64
     ) -> bool
         terminates by remaining_steps
     {
         let place_slot: u64 = current_place as u64;
-        transition remaining_steps == 0u32 || current_place == PLACE_PARENT_ABSENT || place_slot >= place_rows.length {
+        transition remaining_steps == 0u64 || current_place == PLACE_PARENT_ABSENT || place_slot >= place_rows.length {
             true -> false,
-            false ->
-                match slice_contains_place(branch_written_places, current_place, 0u64) {
+            false -> {
+                let found: bool = match use_bsearch {
+                    true -> slice_contains_place_bsearch(branch_written_places, current_place, 0u64, branch_written_places.length, 64u64),
+                    false -> slice_contains_place_linear(branch_written_places, current_place, 0u64)
+                };
+                match found {
                     true -> true,
-                    false -> ancestor_written_in_arms(place_rows, place_rows[place_slot].parent_place_handle, branch_written_places, remaining_steps - 1u32)
+                    false ->
+                        ancestor_written_in_arms(
+                            place_rows,
+                            place_rows[place_slot].parent_place_handle,
+                            branch_written_places,
+                            use_bsearch,
+                            remaining_steps - 1u64
+                        )
                 }
+            }
         }
     }
 }

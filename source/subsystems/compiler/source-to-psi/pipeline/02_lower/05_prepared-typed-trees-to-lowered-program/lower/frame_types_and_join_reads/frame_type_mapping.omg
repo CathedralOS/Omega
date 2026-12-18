@@ -206,7 +206,7 @@ public machine insert_mapped_identifier(
         requires entry_count <= entries.length
         ensures result.new_count <= entries.length
     {
-        let pos: u64 = find_insert_pos(entries, entry_count, 0u64, source_identifier);
+        let pos: u64 = find_insert_pos(@entries[..], entry_count, source_identifier);
         match pos < entry_count && entries[pos].source_identifier == source_identifier {
             true -> {
                 entries[pos] = IdentifierMappingEntry {
@@ -233,20 +233,41 @@ public machine insert_mapped_identifier(
     machine find_insert_pos(
         entries: @[IdentifierMappingEntry],
         entry_count: u64,
-        cursor: u64,
         source_identifier: u32
     ) -> u64
-        requires cursor <= entry_count, entry_count <= entries.length
+        requires entry_count <= entries.length
         ensures result <= entry_count
-        terminates by entry_count - cursor
     {
-        transition cursor < entry_count {
-            false -> cursor,
-            true ->
-                match entries[cursor].source_identifier >= source_identifier {
-                    true -> cursor,
-                    false -> find_insert_pos(entries, entry_count, cursor + 1u64, source_identifier)
+        bsearch_lower(entries, 0u64, entry_count, source_identifier, 64u64)
+
+        machine bsearch_lower(
+            arr: @[IdentifierMappingEntry],
+            low: u64,
+            high: u64,
+            key: u32,
+            steps: u64
+        ) -> u64
+            requires low <= high && high <= arr.length
+            ensures result <= high
+            terminates by steps
+        {
+            match low < high && steps > 0u64 {
+                false -> low,
+                true -> {
+                    let diff: u64 = high - low;
+                    let half: u64 = diff / 2u64;
+                    match half < diff {
+                        false -> low,
+                        true -> {
+                            let mid: u64 = low + half;
+                            match arr[mid].source_identifier < key {
+                                true -> bsearch_lower(arr, mid + 1u64, high, key, steps - 1u64),
+                                false -> bsearch_lower(arr, low, mid, key, steps - 1u64)
+                            }
+                        }
+                    }
                 }
+            }
         }
     }
 
@@ -263,6 +284,163 @@ public machine insert_mapped_identifier(
             true -> {
                 entries[write_index] = entries[write_index - 1u64];
                 shift_right_loop(entries, stop_pos, write_index - 1u64)
+            }
+        }
+    }
+}
+
+machine mapping_entry_less(
+    left: IdentifierMappingEntry,
+    right: IdentifierMappingEntry
+) -> bool {
+    left.source_identifier < right.source_identifier || (left.source_identifier == right.source_identifier && left.target_identifier < right.target_identifier)
+}
+
+machine mapping_entries_strictly_ascending(
+    entries: @[IdentifierMappingEntry],
+    idx: u64,
+    count: u64
+) -> bool
+    requires idx >= 1u64 && idx <= count && count <= entries.length
+    terminates by count - idx
+{
+    match idx < count {
+        false -> true,
+        true ->
+            match entries[idx - 1u64].source_identifier < entries[idx].source_identifier {
+                false -> false,
+                true -> mapping_entries_strictly_ascending(entries, idx + 1u64, count)
+            }
+    }
+}
+
+machine sift_down_mapping_entries(
+    entries: @mutable [IdentifierMappingEntry],
+    root: u64,
+    end: u64,
+    steps_remaining: u64
+)
+    requires root < end && end <= entries.length
+    terminates by steps_remaining
+{
+    match steps_remaining > 0u64 {
+        false -> {},
+        true -> {
+            let remaining_after_root: u64 = (end - root) - 1u64;
+            match root < remaining_after_root {
+                false -> {},
+                true -> {
+                    let tail_count: u64 = remaining_after_root - root;
+                    let left: u64 = end - tail_count;
+                    let largest: u64 = match tail_count > 1u64 {
+                        false -> left,
+                        true -> {
+                            let right: u64 = end - (tail_count - 1u64);
+                            match mapping_entry_less(entries[left], entries[right]) {
+                                true -> right,
+                                false -> left
+                            }
+                        }
+                    };
+                    match mapping_entry_less(entries[root], entries[largest]) {
+                        false -> {},
+                        true -> {
+                            let tmp: IdentifierMappingEntry = entries[root];
+                            entries[root] = entries[largest];
+                            entries[largest] = tmp;
+                            sift_down_mapping_entries(entries, largest, end, steps_remaining - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Bulk O(N log N) in-place builder (O(N) when already strictly ascending by
+// `source_identifier`) that sorts and deduplicates `entries[0..count]`, keeping
+// the greatest `target_identifier` deterministically on duplicate keys.
+public machine build_sorted_identifier_mapping(
+    entries: @mutable [IdentifierMappingEntry],
+    count: u64
+) -> u64
+    requires count <= entries.length
+    ensures result <= count
+{
+    match count <= 1u64 {
+        true -> count,
+        false ->
+            match mapping_entries_strictly_ascending(@entries[..], 1u64, count) {
+                true -> count,
+                false -> {
+                    build_heap(entries, count, count / 2u64);
+                    drain_heap(entries, count);
+                    dedup_sorted(entries, 1u64, 1u64, count)
+                }
+            }
+    }
+
+    machine build_heap(
+        arr: @mutable [IdentifierMappingEntry],
+        n: u64,
+        rem: u64
+    )
+        requires n <= arr.length && rem <= n
+        terminates by rem
+    {
+        match rem > 0u64 {
+            false -> {},
+            true -> {
+                sift_down_mapping_entries(arr, rem - 1u64, n, 64u64);
+                build_heap(arr, n, rem - 1u64)
+            }
+        }
+    }
+
+    machine drain_heap(
+        arr: @mutable [IdentifierMappingEntry],
+        end: u64
+    )
+        requires end <= arr.length
+        terminates by end
+    {
+        match end > 1u64 {
+            false -> {},
+            true -> {
+                let last: u64 = end - 1u64;
+                let tmp: IdentifierMappingEntry = arr[0u64];
+                arr[0u64] = arr[last];
+                arr[last] = tmp;
+                sift_down_mapping_entries(arr, 0u64, last, 64u64);
+                drain_heap(arr, last)
+            }
+        }
+    }
+
+    machine dedup_sorted(
+        arr: @mutable [IdentifierMappingEntry],
+        read_idx: u64,
+        write_idx: u64,
+        total: u64
+    ) -> u64
+        requires total <= arr.length && write_idx >= 1u64 && write_idx <= read_idx && read_idx <= total
+        ensures result <= total
+        terminates by total - read_idx
+    {
+        match read_idx < total {
+            false -> write_idx,
+            true -> {
+                let cur: IdentifierMappingEntry = arr[read_idx];
+                match arr[write_idx - 1u64].source_identifier == cur.source_identifier {
+                    true -> {
+                        arr[write_idx - 1u64] = cur;
+                        dedup_sorted(arr, read_idx + 1u64, write_idx, total)
+                    },
+                    false -> {
+                        arr[write_idx] = cur;
+                        dedup_sorted(arr, read_idx + 1u64, write_idx + 1u64, total)
+                    }
+                }
             }
         }
     }
