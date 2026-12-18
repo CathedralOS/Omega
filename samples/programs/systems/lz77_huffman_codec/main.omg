@@ -1,0 +1,281 @@
+// Expected exit: 0.
+use bits.omg;
+use encode.omg;
+use decode.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
+use {system}/console.omg;
+
+machine equal(
+    left: @[u8],
+    right: @[u8]
+) -> bool
+    terminates?
+{
+    transition left.length == right.length {
+        true -> scan(left, right, 0),
+        _ -> false
+    }
+    machine scan(
+        left: @[u8],
+        right: @[u8],
+        index: u64
+    ) -> bool
+        terminates?
+    {
+        transition index < left.length && index < right.length {
+            true -> compare(left, right, index),
+            _ -> true
+        }
+    }
+    machine compare(
+        left: @[u8],
+        right: @[u8],
+        index: u64
+    ) -> bool
+        requires index < left.length && index < right.length
+        terminates?
+    {
+        transition left[index] == right[index] {
+            true -> scan(left, right, index + 1),
+            _ -> false
+        }
+    }
+}
+
+machine verify(
+    input: @[u8],
+    expected: @[u8],
+    bit_count: u64
+) -> bool
+    terminates?
+{
+    mutable writer: |bits|::Writer;
+    let encoded: bool = |encode|::compress(input, @mutable writer);
+    transition encoded && writer.count == bit_count && expected.length <= 90 && input.length <= 64 {
+        true -> check(input, expected, @writer),
+        _ -> false
+    }
+    machine check(
+        input: @[u8],
+        expected: @[u8],
+        writer: @|bits|::Writer
+    ) -> bool
+        requires expected.length <= 90 && input.length <= 64
+        terminates?
+    {
+        mutable output: [u8; 64];
+        let exact: bool = equal(@writer.bytes[..expected.length], expected);
+        let decoded: bool = |decode|::decompress(@writer.bytes[..expected.length], @mutable output[..input.length]);
+        let restored: bool = equal(input, @output[..input.length]);
+        transition {
+            _ -> exact && decoded && restored
+        }
+    }
+}
+
+machine entry_start()
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput
+    terminates?
+{
+    let mixed_input: [u8; 48] = [
+        0,
+        255,
+        65,
+        66,
+        67,
+        68,
+        69,
+        70,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        65,
+        66,
+        67,
+        68,
+        65,
+        66,
+        67,
+        68,
+        65,
+        66,
+        67,
+        68,
+        255,
+        255,
+        255,
+        255
+    ];
+    let mixed_packed: [u8; 20] = [
+        48,
+        246,
+        220,
+        130,
+        66,
+        33,
+        145,
+        8,
+        164,
+        109,
+        7,
+        192,
+        68,
+        18,
+        17,
+        12,
+        137,
+        26,
+        248,
+        0
+    ];
+    let mixed_ok: bool = verify(@mixed_input[..], @mixed_packed[..], 158);
+    let run_input: [u8; 40] = [
+        255,
+        255,
+        255,
+        255,
+        255,
+        255,
+        255,
+        255,
+        255,
+        255,
+        255,
+        255,
+        255,
+        255,
+        255,
+        255,
+        255,
+        255,
+        255,
+        255,
+        255,
+        255,
+        255,
+        255,
+        255,
+        255,
+        255,
+        255,
+        255,
+        255,
+        255,
+        255,
+        255,
+        255,
+        255,
+        255,
+        255,
+        255,
+        255,
+        255
+    ];
+    let run_packed: [u8; 6] = [40, 237, 129, 224, 240, 0];
+    let run_ok: bool = verify(@run_input[..], @run_packed[..], 45);
+    let window_input: [u8; 32] = [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15
+    ];
+    let window_packed: [u8; 21] = [
+        32,
+        246,
+        192,
+        16,
+        16,
+        12,
+        8,
+        5,
+        3,
+        1,
+        193,
+        0,
+        144,
+        80,
+        44,
+        24,
+        13,
+        7,
+        3,
+        239,
+        208
+    ];
+    let window_ok: bool = verify(@window_input[..], @window_packed[..], 164);
+    let empty_input: [u8; 1] = [0];
+    let empty_packed: [u8; 2] = [0, 170];
+    let empty_ok: bool = verify(@empty_input[..0], @empty_packed[..], 16);
+    mutable scratch: [u8; 40];
+    let truncated: bool = |decode|::decompress(@run_packed[..5], @mutable scratch[..]);
+    let bad_padding: [u8; 6] = [40, 237, 129, 224, 240, 1];
+    let padded: bool = |decode|::decompress(@bad_padding[..], @mutable scratch[..]);
+    let early_match: [u8; 4] = [3, 170, 192, 0];
+    let invalid: bool = |decode|::decompress(@early_match[..], @mutable scratch[..3]);
+    let bad_lengths: [u8; 2] = [0, 85];
+    let oversubscribed: bool = |decode|::decompress(@bad_lengths[..], @mutable scratch[..0]);
+    let trailing: [u8; 3] = [0, 170, 0];
+    let extra: bool = |decode|::decompress(@trailing[..], @mutable scratch[..0]);
+    transition mixed_ok && run_ok && window_ok && empty_ok && truncated == false && padded == false && invalid == false && oversubscribed == false
+            && extra == false {
+        true -> pass(),
+        _ -> fail()
+    }
+    machine pass() {
+        |console|::Console::write_line("LZ77 + canonical Huffman: 4 bit-exact round trips, 5 malformed streams rejected");
+        |process_exit|::ProcessExit::exit_process(0);
+    }
+    machine fail() {
+        |process_exit|::ProcessExit::exit_process(1);
+    }
+}

@@ -1,0 +1,235 @@
+use bits.omg;
+use huffman.omg;
+
+data Decoder {
+    reader: |bits|::Reader;
+    book: |huffman|::Book;
+    size: u64;
+}
+
+machine lookup(
+    book: @|huffman|::Book,
+    width: u64,
+    code: u64,
+    symbol: u64
+) -> u64
+    terminates?
+{
+    transition symbol < 4 {
+        true -> compare(book, width, code, symbol),
+        _ -> 4
+    }
+    machine compare(
+        book: @|huffman|::Book,
+        width: u64,
+        code: u64,
+        symbol: u64
+    ) -> u64
+        requires symbol < 4
+        terminates?
+    {
+        transition book.lengths[symbol] == width && book.codes[symbol] == code {
+            true -> symbol,
+            _ -> lookup(book, width, code, symbol + 1)
+        }
+    }
+}
+
+public machine decompress(
+    bytes: @[u8],
+    output: @mutable [u8]
+) -> bool
+    terminates?
+{
+    mutable state: Decoder;
+    state.size = |bits|::take(bytes, @mutable state.reader, 8);
+    state.book.lengths[0] = |bits|::take(bytes, @mutable state.reader, 2);
+    state.book.lengths[1] = |bits|::take(bytes, @mutable state.reader, 2);
+    state.book.lengths[2] = |bits|::take(bytes, @mutable state.reader, 2);
+    state.book.lengths[3] = |bits|::take(bytes, @mutable state.reader, 2);
+    let valid: bool = |huffman|::canonical(@mutable state.book);
+    transition valid && state.size == output.length && state.size <= 64 {
+        true -> next(bytes, output, @mutable state, 0),
+        _ -> false
+    }
+    machine next(
+        bytes: @[u8],
+        output: @mutable [u8],
+        state: @mutable Decoder,
+        position: u64
+    ) -> bool
+        terminates?
+    {
+        transition state.reader.failed {
+            true -> false,
+            _ -> check(bytes, output, state, position)
+        }
+    }
+    machine check(
+        bytes: @[u8],
+        output: @mutable [u8],
+        state: @mutable Decoder,
+        position: u64
+    ) -> bool
+        terminates?
+    {
+        transition position < output.length {
+            true -> prefix(bytes, output, state, position, 0, 0),
+            _ -> padding(bytes, state)
+        }
+    }
+    machine padding(
+        bytes: @[u8],
+        state: @mutable Decoder
+    ) -> bool
+        terminates?
+    {
+        let width: u64 = (8 - state.reader.count % 8) % 8;
+        let tail: u64 = |bits|::take(bytes, @mutable state.reader, width);
+        transition {
+            _ -> tail == 0 && state.reader.failed == false && state.reader.count / 8 == bytes.length
+        }
+    }
+    machine prefix(
+        bytes: @[u8],
+        output: @mutable [u8],
+        state: @mutable Decoder,
+        position: u64,
+        width: u64,
+        code: u64
+    ) -> bool
+        terminates?
+    {
+        transition width < 3 && code < 4 {
+            true -> extend(bytes, output, state, position, width + 1, code),
+            _ -> false
+        }
+    }
+    machine extend(
+        bytes: @[u8],
+        output: @mutable [u8],
+        state: @mutable Decoder,
+        position: u64,
+        width: u64,
+        code: u64
+    ) -> bool
+        requires code < 4
+        terminates?
+    {
+        let bit: u64 = |bits|::take(bytes, @mutable state.reader, 1);
+        let value: u64 = (code << 1) | bit;
+        let symbol: u64 = lookup(@state.book, width, value, 0);
+        transition symbol {
+            0 -> literal(bytes, output, state, position, 0),
+            1 -> literal(bytes, output, state, position, 255),
+            2 -> raw(bytes, output, state, position),
+            3 -> reference(bytes, output, state, position),
+            _ -> prefix(bytes, output, state, position, width, value)
+        }
+    }
+    machine raw(
+        bytes: @[u8],
+        output: @mutable [u8],
+        state: @mutable Decoder,
+        position: u64
+    ) -> bool
+        terminates?
+    {
+        let value: u64 = |bits|::take(bytes, @mutable state.reader, 8);
+        transition value < 256 {
+            true -> literal(bytes, output, state, position, value as u8),
+            _ -> false
+        }
+    }
+    machine literal(
+        bytes: @[u8],
+        output: @mutable [u8],
+        state: @mutable Decoder,
+        position: u64,
+        value: u8
+    ) -> bool
+        terminates?
+    {
+        transition position < output.length {
+            true -> append(bytes, output, state, position, value),
+            _ -> false
+        }
+    }
+    machine append(
+        bytes: @[u8],
+        output: @mutable [u8],
+        state: @mutable Decoder,
+        position: u64,
+        value: u8
+    ) -> bool
+        requires position < output.length
+        terminates?
+    {
+        output[position] = value;
+        transition {
+            _ -> next(bytes, output, state, position + 1)
+        }
+    }
+    machine reference(
+        bytes: @[u8],
+        output: @mutable [u8],
+        state: @mutable Decoder,
+        position: u64
+    ) -> bool
+        terminates?
+    {
+        let offset: u64 = |bits|::take(bytes, @mutable state.reader, 4);
+        let extra: u64 = |bits|::take(bytes, @mutable state.reader, 4);
+        transition offset < position && offset < 16 && extra < 16 {
+            true -> expand(bytes, output, state, position, offset + 1, extra + 3),
+            _ -> false
+        }
+    }
+    machine expand(
+        bytes: @[u8],
+        output: @mutable [u8],
+        state: @mutable Decoder,
+        position: u64,
+        distance: u64,
+        remaining: u64
+    ) -> bool
+        terminates?
+    {
+        transition remaining == 0 {
+            true -> next(bytes, output, state, position),
+            _ -> bounds(bytes, output, state, position, distance, remaining)
+        }
+    }
+    machine bounds(
+        bytes: @[u8],
+        output: @mutable [u8],
+        state: @mutable Decoder,
+        position: u64,
+        distance: u64,
+        remaining: u64
+    ) -> bool
+        terminates?
+    {
+        transition position < output.length && distance <= position && remaining > 0 {
+            true -> copy_byte(bytes, output, state, position, distance, remaining),
+            _ -> false
+        }
+    }
+    machine copy_byte(
+        bytes: @[u8],
+        output: @mutable [u8],
+        state: @mutable Decoder,
+        position: u64,
+        distance: u64,
+        remaining: u64
+    ) -> bool
+        requires position < output.length && distance <= position && remaining > 0
+        terminates?
+    {
+        let value: u8 = output[position - distance];
+        output[position] = value;
+        transition {
+            _ -> expand(bytes, output, state, position + 1, distance, remaining - 1)
+        }
+    }
+}

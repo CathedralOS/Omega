@@ -1,0 +1,120 @@
+public data Writer {
+    bytes: [u8; 90];
+    count: u64;
+    failed: bool;
+}
+
+public data Reader {
+    count: u64;
+    failed: bool;
+}
+
+public machine put(
+    writer: @mutable Writer,
+    value: u64,
+    width: u64
+)
+    terminates?
+{
+    transition width == 0 {
+        true -> done(),
+        _ -> check(writer, value, width)
+    }
+    machine check(
+        writer: @mutable Writer,
+        value: u64,
+        width: u64
+    )
+        terminates?
+    {
+        transition writer.count < 720 && width > 0 && width <= 8 {
+            true -> emit(writer, value, width),
+            _ -> fail(writer)
+        }
+    }
+    machine emit(
+        writer: @mutable Writer,
+        value: u64,
+        width: u64
+    )
+        requires writer.count < 720 && width > 0 && width <= 8
+        terminates?
+    {
+        let slot: u64 = writer.count / 8;
+        let bit: u64 = (value >>(width - 1)) & 1;
+        writer.bytes[slot] = writer.bytes[slot] | ((bit << (7 - writer.count % 8)) as u8);
+        writer.count = writer.count + 1;
+        transition {
+            _ -> put(writer, value, width - 1)
+        }
+    }
+    machine fail(
+        writer: @mutable Writer
+    ) {
+        writer.failed = true;
+    }
+    machine done() {
+    }
+}
+
+public machine take(
+    bytes: @[u8],
+    reader: @mutable Reader,
+    width: u64
+) -> u64
+    terminates?
+{
+    transition {
+        _ -> collect(bytes, reader, width, 0)
+    }
+    machine collect(
+        bytes: @[u8],
+        reader: @mutable Reader,
+        width: u64,
+        value: u64
+    ) -> u64
+        terminates?
+    {
+        transition width == 0 {
+            true -> value,
+            _ -> check(bytes, reader, width, value)
+        }
+    }
+    machine check(
+        bytes: @[u8],
+        reader: @mutable Reader,
+        width: u64,
+        value: u64
+    ) -> u64
+        terminates?
+    {
+        transition reader.count < 720 && reader.count / 8 < bytes.length && width > 0 && width <= 8 && value < 128 {
+            true -> consume(bytes, reader, width, value),
+            _ -> fail(reader)
+        }
+    }
+    machine consume(
+        bytes: @[u8],
+        reader: @mutable Reader,
+        width: u64,
+        value: u64
+    ) -> u64
+        requires reader.count < 720 && reader.count / 8 < bytes.length && width > 0 && width <= 8 && value < 128
+        terminates?
+    {
+        let octet: u64 = bytes[reader.count / 8] as u64;
+        let bit: u64 = (octet >>(7 - reader.count % 8)) & 1;
+        reader.count = reader.count + 1;
+        transition {
+            _ -> collect(bytes, reader, width - 1, (value << 1) | bit)
+        }
+    }
+    machine fail(
+        reader: @mutable Reader
+    ) -> u64 {
+        reader.failed = true;
+        transition {
+            _ -> 0
+        }
+    }
+}
