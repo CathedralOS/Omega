@@ -9,7 +9,6 @@ public machine partial_affine_is_path_syntax(
     path: |pa|::PathSlice,
     allow_empty: bool
 ) -> bool
-    requires segments.length <= |pa|::MAX_SEGMENT_BUFFER
     reaches none
 {
     |pa|::is_partial_affine_path_syntax(segments, path, allow_empty)
@@ -20,7 +19,6 @@ public machine partial_affine_path_starts_with(
     path: |pa|::PathSlice,
     prefix: |pa|::PathSlice
 ) -> bool
-    requires segments.length <= |pa|::MAX_SEGMENT_BUFFER
     reaches none
 {
     |pa|::path_starts_with(segments, path, prefix)
@@ -31,8 +29,88 @@ public machine partial_affine_static_paths_overlap(
     left: |pa|::PathSlice,
     right: |pa|::PathSlice
 ) -> bool
-    requires segments.length <= |pa|::MAX_SEGMENT_BUFFER
     reaches none
 {
     |sv|::static_paths_overlap(segments, left, right)
+}
+
+public machine partial_affine_record_field_residuals_slices(
+    fields: @[|pa|::RecordFieldDesc],
+    field_count: u64,
+    moved_words: @[u64],
+    has_regions: bool,
+    region_words: @[u64],
+    max_residuals: u64,
+    output: @mutable [|pa|::ResidualItem]
+) -> |pa|::ResidualResult
+    requires field_count <= fields.length && max_residuals <= output.length
+    reaches none
+{
+    |pa|::record_field_residuals_slices(fields, field_count, moved_words, has_regions, region_words, max_residuals, output)
+}
+
+public machine partial_affine_fixed_array_residuals_slices(
+    array_length: u64,
+    element_type: u64,
+    moved_words: @[u64],
+    has_regions: bool,
+    region_words: @[u64],
+    max_residuals: u64,
+    output: @mutable [|pa|::ResidualItem]
+) -> |pa|::ResidualResult
+    requires max_residuals <= output.length
+    reaches none
+{
+    |pa|::fixed_array_residuals_slices(array_length, element_type, moved_words, has_regions, region_words, max_residuals, output)
+}
+
+public machine partial_affine_select_active_sum_case_slices(
+    segments: @[|pa|::PathSeg],
+    moved_paths: @[|pa|::PathSlice],
+    cases: @[|sv|::SumCaseDescriptor],
+    has_direct_fields: bool,
+    admitted_case_words: @[u64]
+) -> |sv|::CaseSelectionResult
+    reaches none
+{
+    |sv|::select_active_sum_case_slices(segments, moved_paths, cases, has_direct_fields, admitted_case_words)
+}
+
+public machine partial_affine_sum_and_mixed_residuals_slices(
+    segments: @[|pa|::PathSeg],
+    moved_paths: @[|pa|::PathSlice],
+    cases: @[|sv|::SumCaseDescriptor],
+    payload_fields: @[|pa|::RecordFieldDesc],
+    common_fields: @[|pa|::RecordFieldDesc],
+    has_direct_fields: bool,
+    admitted_case_words: @[u64],
+    payload_moved_words: @[u64],
+    common_moved_words: @[u64],
+    has_regions: bool,
+    requests_payload_region: bool,
+    payload_region_words: @[u64],
+    common_region_words: @[u64],
+    max_residuals: u64,
+    output_residuals: @mutable [|sv|::SumResidualItem]
+) -> |pa|::ResidualResult
+    requires max_residuals <= output_residuals.length
+    reaches none
+{
+    |sv|::sum_and_mixed_residuals_slices(
+        segments,
+        moved_paths,
+        cases,
+        payload_fields,
+        common_fields,
+        has_direct_fields,
+        admitted_case_words,
+        payload_moved_words,
+        common_moved_words,
+        has_regions,
+        requests_payload_region,
+        payload_region_words,
+        common_region_words,
+        max_residuals,
+        output_residuals
+    )
 }

@@ -45,7 +45,6 @@ public machine compare_path_slices(
     left: |core|::PathSlice,
     right: |core|::PathSlice
 ) -> i8
-    requires segments.length <= MAX_SEGMENT_BUFFER
     reaches none
 {
     |core|::compare_paths(segments, left, right).order
@@ -55,7 +54,6 @@ public machine is_strictly_sorted_prefix_free(
     segments: @[|core|::PathSeg],
     paths: @[|core|::PathSlice]
 ) -> bool
-    requires segments.length <= MAX_SEGMENT_BUFFER
     reaches none
 {
     |core|::is_prefix_free_sorted(segments, paths)
@@ -67,7 +65,6 @@ public machine static_paths_overlap(
     left: |core|::PathSlice,
     right: |core|::PathSlice
 ) -> bool
-    requires segments.length <= MAX_SEGMENT_BUFFER
     reaches none
 {
     |core|::compare_paths(segments, left, right).prefix_overlap
@@ -80,7 +77,6 @@ public machine check_region_vacancy_preflight(
     missing_paths: @[|core|::PathSlice],
     region: |core|::PathSlice
 ) -> u32
-    requires segments.length <= MAX_SEGMENT_BUFFER
     reaches none
 {
     transition {
@@ -96,7 +92,7 @@ public machine check_region_vacancy_preflight(
         path_index: u64,
         exact_match: bool
     ) -> u32
-        requires segments.length <= MAX_SEGMENT_BUFFER && path_index <= missing_paths.length
+        requires path_index <= missing_paths.length
         requires region.start <= segments.length && region.len <= segments.length - region.start
         reaches none
         terminates by missing_paths.length - path_index
@@ -127,7 +123,6 @@ public machine check_region_vacancy_preflight(
         absent: |core|::PathSlice,
         depth: u64
     ) -> u32
-        requires segments.length <= MAX_SEGMENT_BUFFER
         requires region.start <= segments.length && region.len <= segments.length - region.start
         requires absent.start <= segments.length && absent.len <= segments.length - absent.start
         requires depth <= region.len && depth <= absent.len
@@ -173,33 +168,30 @@ machine find_case_index_by_id(
     }
 }
 
-/// 1:1 port of active-case selection for `Sum` / `Mixed` types in `partial_affine::visit`.
-/// - `has_direct_fields` is true for `Mixed` and false for pure `Sum`.
-/// - `admitted_case_mask` sets bit `case_index` when `admitted_case(prefix, cases[case_index].case_id)` holds.
-public machine select_active_sum_case(
+/// Unbounded multi-word bitset variant of active-case selection for `Sum` /
+/// `Mixed` types in `partial_affine::visit`.
+public machine select_active_sum_case_slices(
     segments: @[|core|::PathSeg],
     moved_paths: @[|core|::PathSlice],
     cases: @[SumCaseDescriptor],
     has_direct_fields: bool,
-    admitted_case_mask: u64
+    admitted_case_words: @[u64]
 ) -> CaseSelectionResult
-    requires segments.length <= MAX_SEGMENT_BUFFER && cases.length <= MAX_SUM_CASES
     reaches none
 {
     // Zero means no move has selected a payload. Common fields preserve
     // the one-based case position without another declaration lookup.
-    scan_moved_cases(segments, moved_paths, cases, has_direct_fields, admitted_case_mask, 0u64, 0u64)
+    scan_moved_cases(segments, moved_paths, cases, has_direct_fields, admitted_case_words, 0u64, 0u64)
 
     machine scan_moved_cases(
         segments: @[|core|::PathSeg],
         moved_paths: @[|core|::PathSlice],
         cases: @[SumCaseDescriptor],
         has_direct_fields: bool,
-        admitted_case_mask: u64,
+        admitted_case_words: @[u64],
         path_index: u64,
         selected: u64
     ) -> CaseSelectionResult
-        requires segments.length <= MAX_SEGMENT_BUFFER && cases.length <= MAX_SUM_CASES
         requires path_index <= moved_paths.length && selected <= cases.length
         reaches none
         terminates by moved_paths.length - path_index
@@ -219,7 +211,7 @@ public machine select_active_sum_case(
                         let head: |core|::PathSeg = segments[path.start];
                         transition {
                             head.kind == |core|::SEG_FIELD && has_direct_fields ->
-                                scan_moved_cases(segments, moved_paths, cases, has_direct_fields, admitted_case_mask, path_index + 1u64, selected),
+                                scan_moved_cases(segments, moved_paths, cases, has_direct_fields, admitted_case_words, path_index + 1u64, selected),
                             head.kind != |core|::SEG_CASE -> invalid,
                             selected > 0u64 && cases[selected - 1u64].case_id != head.id ->
                                 CaseSelectionResult {
@@ -228,12 +220,12 @@ public machine select_active_sum_case(
                                     selected_case_index: cases.length
                                 },
                             selected > 0u64 ->
-                                scan_moved_cases(segments, moved_paths, cases, has_direct_fields, admitted_case_mask, path_index + 1u64, selected),
+                                scan_moved_cases(segments, moved_paths, cases, has_direct_fields, admitted_case_words, path_index + 1u64, selected),
                             _ -> {
                                 let index: u64 = find_case_index_by_id(cases, head.id, 0u64);
                                 match index < cases.length {
                                     true ->
-                                        scan_moved_cases(segments, moved_paths, cases, has_direct_fields, admitted_case_mask, path_index + 1u64, index + 1u64),
+                                        scan_moved_cases(segments, moved_paths, cases, has_direct_fields, admitted_case_words, path_index + 1u64, index + 1u64),
                                     false -> invalid
                                 }
                             }
@@ -241,7 +233,7 @@ public machine select_active_sum_case(
                     }
                 }
             },
-            selected == 0u64 -> select_unique_admitted_case(cases, admitted_case_mask),
+            selected == 0u64 -> select_unique_admitted_case_slices(cases, admitted_case_words),
             _ -> CaseSelectionResult {
                     status: CASE_SELECT_OK,
                     selected_case_id: cases[selected - 1u64].case_id,
@@ -250,65 +242,129 @@ public machine select_active_sum_case(
         }
     }
 
-    machine select_unique_admitted_case(
+    machine select_unique_admitted_case_slices(
         cases: @[SumCaseDescriptor],
-        admitted_case_mask: u64
+        admitted_case_words: @[u64]
     ) -> CaseSelectionResult
-        requires cases.length <= MAX_SUM_CASES
         reaches none
     {
-        let admitted: u64 = |core|::requested_positions(cases.length, true, admitted_case_mask);
-        let index: u64 = |integer|::trailing_zeros_u64(admitted);
-        match index < cases.length && admitted == |core|::bit_u64(index) {
-            true -> CaseSelectionResult {
-                    status: CASE_SELECT_OK,
-                    selected_case_id: cases[index].case_id,
-                    selected_case_index: index
-                },
-            false -> CaseSelectionResult {
-                    status: CASE_SELECT_AMBIGUOUS_OR_NONE,
-                    selected_case_id: 0u64,
-                    selected_case_index: cases.length
+        let needed_words: u64 = |core|::bitset_words_needed(cases.length);
+        let scan_limit: u64 = match admitted_case_words.length < needed_words {
+            true -> admitted_case_words.length,
+            false -> needed_words
+        };
+        scan_admitted_words(cases, admitted_case_words, scan_limit, 0u64, false, 0u64)
+
+        machine scan_admitted_words(
+            cases: @[SumCaseDescriptor],
+            admitted_case_words: @[u64],
+            scan_limit: u64,
+            word_index: u64,
+            found: bool,
+            found_index: u64
+        ) -> CaseSelectionResult
+            requires word_index <= scan_limit && scan_limit <= admitted_case_words.length
+            requires (!found) || found_index < cases.length
+            reaches none
+            terminates by scan_limit - word_index
+        {
+            let ambiguous: CaseSelectionResult = CaseSelectionResult {
+                status: CASE_SELECT_AMBIGUOUS_OR_NONE,
+                selected_case_id: 0u64,
+                selected_case_index: cases.length
+            };
+            transition word_index < scan_limit {
+                false ->
+                    match found && found_index < cases.length {
+                        true -> CaseSelectionResult {
+                                status: CASE_SELECT_OK,
+                                selected_case_id: cases[found_index].case_id,
+                                selected_case_index: found_index
+                            },
+                        false -> ambiguous
+                    },
+                true -> {
+                    let admitted: u64 = |core|::requested_word(cases.length, word_index, true, admitted_case_words);
+                    transition admitted == 0u64 {
+                        true -> scan_admitted_words(cases, admitted_case_words, scan_limit, word_index + 1u64, found, found_index),
+                        false -> {
+                            transition found {
+                                true -> ambiguous,
+                                false -> {
+                                    let bit: u64 = |integer|::trailing_zeros_u64(admitted);
+                                    transition bit < 64u64 && admitted == |core|::bit_u64(bit) && word_index <= 0x03FF_FFFF_FFFF_FFFFu64 {
+                                        true -> {
+                                            let base: u64 = word_index * 64u64;
+                                            transition base < cases.length && bit < cases.length - base {
+                                                true -> scan_admitted_words(cases, admitted_case_words, scan_limit, word_index + 1u64, true, base + bit),
+                                                false -> ambiguous
+                                            }
+                                        },
+                                        false -> ambiguous
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
+            }
         }
     }
 }
 
-/// 1:1 port of `Sum` / `Mixed` residual emission in `partial_affine::visit`.
-/// When `has_regions` is true and `requests_payload_region` is false, payload
-/// membership is not required or invented (common-field-only cleanup).
-public machine sum_and_mixed_residuals(
+/// 1:1 port of active-case selection for `Sum` / `Mixed` types in `partial_affine::visit`.
+/// - `has_direct_fields` is true for `Mixed` and false for pure `Sum`.
+/// - `admitted_case_mask` sets bit `case_index` when `admitted_case(prefix, cases[case_index].case_id)` holds.
+public machine select_active_sum_case(
+    segments: @[|core|::PathSeg],
+    moved_paths: @[|core|::PathSlice],
+    cases: @[SumCaseDescriptor],
+    has_direct_fields: bool,
+    admitted_case_mask: u64
+) -> CaseSelectionResult
+    requires cases.length <= MAX_SUM_CASES
+    reaches none
+{
+    let admitted_words: [u64; 1] = [admitted_case_mask];
+    select_active_sum_case_slices(segments, moved_paths, cases, has_direct_fields, @admitted_words[..])
+}
+
+/// Unbounded multi-word bitset variant of `Sum` / `Mixed` residual emission in
+/// `partial_affine::visit`. When `has_regions` is true and
+/// `requests_payload_region` is false, payload membership is not required or
+/// invented (common-field-only cleanup).
+public machine sum_and_mixed_residuals_slices(
     segments: @[|core|::PathSeg],
     moved_paths: @[|core|::PathSlice],
     cases: @[SumCaseDescriptor],
     payload_fields: @[|core|::RecordFieldDesc],
     common_fields: @[|core|::RecordFieldDesc],
     has_direct_fields: bool,
-    admitted_case_mask: u64,
-    payload_moved_mask: u64,
-    common_moved_mask: u64,
+    admitted_case_words: @[u64],
+    payload_moved_words: @[u64],
+    common_moved_words: @[u64],
     has_regions: bool,
     requests_payload_region: bool,
-    payload_region_mask: u64,
-    common_region_mask: u64,
+    payload_region_words: @[u64],
+    common_region_words: @[u64],
     max_residuals: u64,
     output_residuals: @mutable [SumResidualItem]
 ) -> |core|::ResidualResult
-    requires segments.length <= MAX_SEGMENT_BUFFER && cases.length <= MAX_SUM_CASES && common_fields.length <= 64u64 && max_residuals <= output_residuals.length
+    requires max_residuals <= output_residuals.length
     reaches none
 {
     let needs_payload: bool = (!has_regions) || requests_payload_region;
     let payload_result: |core|::ResidualResult = match needs_payload {
         false -> |core|::ResidualResult { status: |core|::PART_OK, count: 0u64 },
         true -> {
-            let selection: CaseSelectionResult = select_active_sum_case(segments, moved_paths, cases, has_direct_fields, admitted_case_mask);
+            let selection: CaseSelectionResult = select_active_sum_case_slices(segments, moved_paths, cases, has_direct_fields, admitted_case_words);
             match selection.status != CASE_SELECT_OK || selection.selected_case_index >= cases.length {
                 true -> |core|::ResidualResult { status: |core|::PART_ERR_INVALID, count: 0u64 },
                 false -> {
                     let chosen_case: SumCaseDescriptor = cases[selection.selected_case_index];
                     let field_start: u64 = chosen_case.field_start;
                     let field_count: u64 = chosen_case.field_count;
-                    match field_count <= 64u64 && field_start <= payload_fields.length && field_count <= payload_fields.length - field_start {
+                    match field_start <= payload_fields.length && field_count <= payload_fields.length - field_start {
                         false -> |core|::ResidualResult { status: |core|::PART_ERR_INVALID, count: 0u64 },
                         true -> {
                             let field_end: u64 = field_start + field_count;
@@ -316,9 +372,9 @@ public machine sum_and_mixed_residuals(
                                 @payload_fields[field_start..field_end],
                                 true,
                                 chosen_case.case_id,
-                                payload_moved_mask,
+                                payload_moved_words,
                                 has_regions,
-                                payload_region_mask,
+                                payload_region_words,
                                 max_residuals,
                                 output_residuals,
                                 field_count,
@@ -343,9 +399,9 @@ public machine sum_and_mixed_residuals(
                                 common_fields,
                                 false,
                                 0u64,
-                                common_moved_mask,
+                                common_moved_words,
                                 has_regions,
-                                common_region_mask,
+                                common_region_words,
                                 max_residuals,
                                 output_residuals,
                                 common_fields.length,
@@ -361,19 +417,19 @@ public machine sum_and_mixed_residuals(
         fields: @[|core|::RecordFieldDesc],
         is_payload_field: bool,
         case_id: u64,
-        moved_mask: u64,
+        moved_words: @[u64],
         has_regions: bool,
-        region_mask: u64,
+        region_words: @[u64],
         max_residuals: u64,
         output_residuals: @mutable [SumResidualItem],
         remaining_fields: u64,
         emitted_count: u64
     ) -> |core|::ResidualResult
-        requires remaining_fields <= 64u64 && remaining_fields <= fields.length && max_residuals <= output_residuals.length && emitted_count <= max_residuals
+        requires remaining_fields <= fields.length && max_residuals <= output_residuals.length && emitted_count <= max_residuals
         reaches none
         terminates by remaining_fields
     {
-        let position: u64 = |core|::next_cleanup_field(fields, remaining_fields, moved_mask, has_regions, region_mask);
+        let position: u64 = |core|::next_cleanup_field_slices(fields, remaining_fields, moved_words, has_regions, region_words);
         transition {
             position > remaining_fields -> |core|::ResidualResult { status: |core|::PART_ERR_INVALID, count: 0u64 },
             position > 0u64 -> {
@@ -393,9 +449,9 @@ public machine sum_and_mixed_residuals(
                             fields,
                             is_payload_field,
                             case_id,
-                            moved_mask,
+                            moved_words,
                             has_regions,
-                            region_mask,
+                            region_words,
                             max_residuals,
                             output_residuals,
                             index,
@@ -407,4 +463,51 @@ public machine sum_and_mixed_residuals(
             _ -> |core|::ResidualResult { status: |core|::PART_OK, count: emitted_count }
         }
     }
+}
+
+/// 1:1 port of `Sum` / `Mixed` residual emission in `partial_affine::visit`.
+/// When `has_regions` is true and `requests_payload_region` is false, payload
+/// membership is not required or invented (common-field-only cleanup).
+public machine sum_and_mixed_residuals(
+    segments: @[|core|::PathSeg],
+    moved_paths: @[|core|::PathSlice],
+    cases: @[SumCaseDescriptor],
+    payload_fields: @[|core|::RecordFieldDesc],
+    common_fields: @[|core|::RecordFieldDesc],
+    has_direct_fields: bool,
+    admitted_case_mask: u64,
+    payload_moved_mask: u64,
+    common_moved_mask: u64,
+    has_regions: bool,
+    requests_payload_region: bool,
+    payload_region_mask: u64,
+    common_region_mask: u64,
+    max_residuals: u64,
+    output_residuals: @mutable [SumResidualItem]
+) -> |core|::ResidualResult
+    requires cases.length <= MAX_SUM_CASES && common_fields.length <= 64u64 && max_residuals <= output_residuals.length
+    reaches none
+{
+    let admitted_words: [u64; 1] = [admitted_case_mask];
+    let payload_moved_words: [u64; 1] = [payload_moved_mask];
+    let common_moved_words: [u64; 1] = [common_moved_mask];
+    let payload_region_words: [u64; 1] = [payload_region_mask];
+    let common_region_words: [u64; 1] = [common_region_mask];
+    sum_and_mixed_residuals_slices(
+        segments,
+        moved_paths,
+        cases,
+        payload_fields,
+        common_fields,
+        has_direct_fields,
+        @admitted_words[..],
+        @payload_moved_words[..],
+        @common_moved_words[..],
+        has_regions,
+        requests_payload_region,
+        @payload_region_words[..],
+        @common_region_words[..],
+        max_residuals,
+        output_residuals
+    )
 }
