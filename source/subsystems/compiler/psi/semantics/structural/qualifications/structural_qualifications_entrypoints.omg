@@ -46,6 +46,42 @@ public machine sq_answer_key_cmp(
     |op|::answer_key_cmp(left, right)
 }
 
+public machine sq_answer_table_get_presorted(
+    entries: @[|op|::AnswerEntry],
+    count: u64,
+    key: |op|::AnswerKey
+) -> u8 {
+    |op|::answer_table_get_presorted(entries, count, key)
+}
+
+public machine sq_answer_table_upsert_presorted(
+    entries: @mutable [|op|::AnswerEntry],
+    count: @mutable u64,
+    key: |op|::AnswerKey,
+    state: u8
+) -> bool {
+    |op|::answer_table_upsert_presorted(entries, count, key, state)
+}
+
+public machine sq_collect_exposed_positions_sorted_edges(
+    edges: @[|op|::FlowEdge],
+    seeds: @[|op|::FlowPosition],
+    exposed: @mutable [|op|::FlowPosition],
+    exposed_count: @mutable u64,
+    worklist: @mutable [|op|::FlowPosition]
+) -> bool {
+    |op|::collect_exposed_positions_sorted_edges(edges, seeds, exposed, exposed_count, worklist)
+}
+
+public machine sq_retain_unexposed_candidates_checked(
+    candidates: @[|op|::FlowPosition],
+    exposed: @[|op|::FlowPosition],
+    exposed_count: u64,
+    out: @mutable [|op|::FlowPosition]
+) -> |op|::RetainUnexposedResult {
+    |op|::retain_unexposed_candidates_checked(candidates, exposed, exposed_count, out)
+}
+
 // 5. structural_qualifications.omg
 public machine sq_path_segment_eq(
     left: |sq|::PathSegment,

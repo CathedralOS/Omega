@@ -834,3 +834,117 @@ public machine test_wired_all_structural_qualifications_entrypoints()
     let ps: |sq|::PathSegment = |sq|::PathSegment { .. };
     assert_true(|sqe|::sq_path_segment_eq(ps, ps));
 }
+
+machine fill_64_sorted_flow_edges(
+    edges: @mutable [|op|::FlowEdge],
+    i: u64
+)
+    requires edges.length == 64u64 && i <= 64u64
+    terminates by 64u64 - i
+{
+    transition i < 64u64 {
+        false -> {},
+        true -> {
+            // Sorted by from_pos: (i, 0) -> (i+1, 0), with final back-edge (63, 0) -> (0, 0).
+            let next_block: u64 = match i + 1u64 < 64u64 {
+                true -> i + 1u64,
+                false -> 0u64
+            };
+            edges[i] = |op|::FlowEdge {
+                from_pos: |op|::FlowPosition { block_id: i, op_index: 0u64 },
+                to_pos: |op|::FlowPosition { block_id: next_block, op_index: 0u64 }
+            };
+            fill_64_sorted_flow_edges(edges, i + 1u64)
+        }
+    }
+}
+
+public machine test_sorted_edge_exposed_dfs_and_presorted_memo_tables()
+    satisfies PsiSemanticsStructuralQualificationsTests::run
+    crashes? Trap
+{
+    // 1. 64-node cyclic graph over sorted FlowEdges via O(log E + outdeg) binary-search DFS.
+    mutable edges: [|op|::FlowEdge; 64];
+    fill_64_sorted_flow_edges(@mutable edges[..], 0u64);
+    let seeds: [|op|::FlowPosition; 1] = [|op|::FlowPosition { block_id: 0u64, op_index: 0u64 }];
+    mutable exposed: [|op|::FlowPosition; 64];
+    mutable exposed_count: u64 = 0u64;
+    mutable worklist: [|op|::FlowPosition; 128];
+
+    assert_true(|sqe|::sq_collect_exposed_positions_sorted_edges(
+        @edges[..],
+        @seeds[..],
+        @mutable exposed[..],
+        @mutable exposed_count,
+        @mutable worklist[..]
+    ));
+    assert_true(exposed_count == 64u64);
+    assert_true(|op|::position_set_contains_presorted(@exposed[..], exposed_count, |op|::FlowPosition { block_id: 0u64, op_index: 0u64 }));
+    assert_true(|op|::position_set_contains_presorted(@exposed[..], exposed_count, |op|::FlowPosition { block_id: 63u64, op_index: 0u64 }));
+    assert_true(!|op|::position_set_contains_presorted(@exposed[..], exposed_count, |op|::FlowPosition { block_id: 99u64, op_index: 0u64 }));
+
+    // Negative twin: unsorted edges fail closed immediately.
+    let saved0: |op|::FlowEdge = edges[0u64];
+    edges[0u64] = edges[10u64];
+    edges[10u64] = saved0;
+    assert_true(!|sqe|::sq_collect_exposed_positions_sorted_edges(
+        @edges[..],
+        @seeds[..],
+        @mutable exposed[..],
+        @mutable exposed_count,
+        @mutable worklist[..]
+    ));
+    assert_true(exposed_count == 0u64);
+
+    // Restore sorted edges and re-collect for retain_unexposed_candidates_checked.
+    edges[10u64] = edges[0u64];
+    edges[0u64] = saved0;
+    assert_true(|sqe|::sq_collect_exposed_positions_sorted_edges(
+        @edges[..],
+        @seeds[..],
+        @mutable exposed[..],
+        @mutable exposed_count,
+        @mutable worklist[..]
+    ));
+
+    let candidates: [|op|::FlowPosition; 4] = [
+        |op|::FlowPosition { block_id: 10u64, op_index: 0u64 },
+        |op|::FlowPosition { block_id: 100u64, op_index: 0u64 },
+        |op|::FlowPosition { block_id: 200u64, op_index: 0u64 },
+        |op|::FlowPosition { block_id: 63u64, op_index: 0u64 }
+    ];
+    mutable out_ok: [|op|::FlowPosition; 2];
+    let ret_ok: |op|::RetainUnexposedResult = |sqe|::sq_retain_unexposed_candidates_checked(@candidates[..], @exposed[..], exposed_count, @mutable out_ok[..]);
+    assert_true(ret_ok.ok && ret_ok.count == 2u64);
+    assert_true(out_ok[0u64].block_id == 100u64 && out_ok[1u64].block_id == 200u64);
+
+    // Negative twin: undersized output buffer fails closed (`ok == false`) instead of silently truncating.
+    mutable out_small: [|op|::FlowPosition; 1];
+    let ret_bad: |op|::RetainUnexposedResult = |sqe|::sq_retain_unexposed_candidates_checked(@candidates[..], @exposed[..], exposed_count, @mutable out_small[..]);
+    assert_true(!ret_bad.ok);
+
+    // 2. Presorted O(log N) AnswerTable upsert + get roundtrip.
+    mutable memo: [|op|::AnswerEntry; 4];
+    mutable memo_len: u64 = 0u64;
+    let mk1: |op|::AnswerKey = |op|::AnswerKey {
+        machine_id: 1u64,
+        block_id: 5u64,
+        op_index: 0u64,
+        source_tag: 1u64,
+        granted: true,
+        encountered: true
+    };
+    let mk2: |op|::AnswerKey = |op|::AnswerKey {
+        machine_id: 1u64,
+        block_id: 2u64,
+        op_index: 0u64,
+        source_tag: 1u64,
+        granted: true,
+        encountered: true
+    };
+    assert_true(|sqe|::sq_answer_table_upsert_presorted(@mutable memo[..], @mutable memo_len, mk1, |op|::JUDGMENT_FOUND));
+    assert_true(|sqe|::sq_answer_table_upsert_presorted(@mutable memo[..], @mutable memo_len, mk2, |op|::JUDGMENT_DENIED));
+    assert_true(memo_len == 2u64);
+    assert_true(|sqe|::sq_answer_table_get_presorted(@memo[..], memo_len, mk1) == |op|::JUDGMENT_FOUND);
+    assert_true(|sqe|::sq_answer_table_get_presorted(@memo[..], memo_len, mk2) == |op|::JUDGMENT_DENIED);
+}
