@@ -747,6 +747,52 @@ public machine run_system_call_conformance(
     }
 }
 
+// Validate a single MachineEffectDeclaration against supervisor-call invariants.
+public machine validate_machine_effect_declaration(
+    row: MachineEffectDeclaration
+) -> bool
+    reaches none
+{
+    match row.constraint_family == |harness|::CONSTRAINT_FAMILY_SYSTEM_CALL {
+        false -> true,
+        true ->
+            row.semantic_kind == |harness|::SEMANTIC_KIND_NORMALIZED_FOREIGN_CALL && row.call_effect_kind == |harness|::CALL_EFFECT_SUPERVISOR_NORMAL_RETURN_V1
+                && row.encoded.control == |harness|::CONTROL_EFFECT_SUPERVISOR_CALL_V1 && row.encoded.memory.kind == |harness|::MEMORY_EFFECT_NONE_V1
+                && row.encoded.stack.kind == |harness|::STACK_EFFECT_UNCHANGED_V1 && |harness|::register_view_lists_equal(
+                row.encoded.implicit_unit_clobbers,
+                row.expected_clobbers
+            )
+    }
+}
+
+// Validate an arbitrary-length slice of MachineEffectDeclaration rows against
+// supervisor-call invariants.
+public machine validate_machine_effect_catalog_slice(
+    declarations: @[MachineEffectDeclaration]
+) -> bool
+    reaches none
+{
+    check_declarations(declarations, 0u64)
+
+    machine check_declarations(
+        rows: @[MachineEffectDeclaration],
+        declaration_index: u64
+    ) -> bool
+        reaches none
+        requires declaration_index <= rows.length
+        terminates by rows.length - declaration_index
+    {
+        match declaration_index < rows.length {
+            false -> true,
+            true ->
+                match validate_machine_effect_declaration(rows[declaration_index]) {
+                    false -> false,
+                    true -> check_declarations(rows, declaration_index + 1u64)
+                }
+        }
+    }
+}
+
 // Validate a MachineEffectCatalog against supervisor-call invariants.
 public machine validate_machine_effect_catalog(
     catalog: @MachineEffectCatalog
@@ -756,124 +802,83 @@ public machine validate_machine_effect_catalog(
     let count: u64 = catalog.declaration_count;
     match count <= MAX_CATALOG_DECLARATIONS {
         false -> false,
-        true -> check_declarations(catalog, 0u64, count)
-    }
-
-    machine check_declarations(
-        source_catalog: @MachineEffectCatalog,
-        declaration_index: u64,
-        total_declarations: u64
-    ) -> bool
-        reaches none
-        requires declaration_index <= total_declarations && total_declarations <= MAX_CATALOG_DECLARATIONS
-        terminates by total_declarations - declaration_index
-    {
-        match declaration_index < total_declarations {
-            false -> true,
-            true -> {
-                let row: MachineEffectDeclaration = source_catalog.declarations[declaration_index];
-                match row.constraint_family == |harness|::CONSTRAINT_FAMILY_SYSTEM_CALL {
-                    false -> check_declarations(source_catalog, declaration_index + 1u64, total_declarations),
-                    true -> {
-                        let valid_row: bool = row.semantic_kind == |harness|::SEMANTIC_KIND_NORMALIZED_FOREIGN_CALL && row.call_effect_kind == |harness|::CALL_EFFECT_SUPERVISOR_NORMAL_RETURN_V1
-                            && row.encoded.control == |harness|::CONTROL_EFFECT_SUPERVISOR_CALL_V1 && row.encoded.memory.kind == |harness|::MEMORY_EFFECT_NONE_V1
-                            && row.encoded.stack.kind == |harness|::STACK_EFFECT_UNCHANGED_V1 && |harness|::register_view_lists_equal(
-                            row.encoded.implicit_unit_clobbers,
-                            row.expected_clobbers
-                        );
-                        match valid_row {
-                            false -> false,
-                            true -> check_declarations(source_catalog, declaration_index + 1u64, total_declarations)
-                        }
-                    }
-                }
-            }
-        }
+        true -> validate_machine_effect_catalog_slice(catalog.declarations[0u64..count])
     }
 }
 
-// 1:1 port of `system_call::effects_conformance`: checks all syscall effect
-// declarations, verifies all 4 catalog corruptions are rejected, and checks
-// that the non-Linux catalog contains zero SystemCall normalized foreign keys.
-public machine run_system_call_effects_conformance(
-    catalog: @MachineEffectCatalog,
+// Unbounded 1:1 port of `system_call::effects_conformance`: checks all syscall
+// effect declarations over caller-owned slices, verifies all 4 single-row
+// corruptions are rejected without cloning the catalog, and checks that the
+// non-Linux normalized foreign family slice contains zero SystemCall entries.
+public machine run_system_call_effects_conformance_slice(
+    declarations: @[MachineEffectDeclaration],
     key_variants: @[u16],
     stack_pointer: u16,
-    other_catalog: @MachineEffectCatalog
+    other_normalized_foreign_families: @[u8]
 ) -> |harness|::ConformanceVerdict
     reaches none
 {
-    let keys_verdict: |harness|::ConformanceVerdict = check_keys(catalog, key_variants, stack_pointer, 0u64, 0u64, 0u64);
+    let keys_verdict: |harness|::ConformanceVerdict = check_keys(declarations, key_variants, stack_pointer, 0u64, 0u64, 0u64);
     match keys_verdict.passed {
         false -> keys_verdict,
-        true -> {
-            let other_count: u64 = other_catalog.normalized_foreign_count;
-            match other_count <= MAX_CATALOG_DECLARATIONS && check_other_has_no_syscall(other_catalog, 0u64, other_count) {
+        true ->
+            match check_other_has_no_syscall(other_normalized_foreign_families, 0u64) {
                 false ->
                     |harness|::verdict_fail(SYSCALL_ERR_OTHER_CATALOG_HAS_SYSCALL, 0u64, 0u64, 0u8, keys_verdict.checked_cases, keys_verdict.checked_mutations),
                 true -> keys_verdict
             }
-        }
     }
 
     machine find_declaration_slot(
-        source_catalog: @MachineEffectCatalog,
+        rows: @[MachineEffectDeclaration],
         variant: u16,
-        declaration_index: u64,
-        total_declarations: u64
+        declaration_index: u64
     ) -> u64
         reaches none
-        requires declaration_index <= total_declarations && total_declarations <= MAX_CATALOG_DECLARATIONS
-        terminates by total_declarations - declaration_index
+        requires declaration_index <= rows.length
+        ensures result <= rows.length
+        terminates by rows.length - declaration_index
     {
-        match declaration_index < total_declarations {
-            false -> MAX_CATALOG_DECLARATIONS,
+        match declaration_index < rows.length {
+            false -> rows.length,
             true -> {
-                let row: MachineEffectDeclaration = source_catalog.declarations[declaration_index];
+                let row: MachineEffectDeclaration = rows[declaration_index];
                 match row.constraint_family == |harness|::CONSTRAINT_FAMILY_SYSTEM_CALL && row.constraint_variant == variant {
                     true -> declaration_index,
-                    false -> find_declaration_slot(source_catalog, variant, declaration_index + 1u64, total_declarations)
+                    false -> find_declaration_slot(rows, variant, declaration_index + 1u64)
                 }
             }
         }
     }
 
-    machine copy_catalog(
-        source_catalog: @MachineEffectCatalog,
-        destination: @mutable MachineEffectCatalog
-    )
+    machine validate_catalog_with_override(
+        rows: @[MachineEffectDeclaration],
+        override_slot: u64,
+        override_row: MachineEffectDeclaration,
+        declaration_index: u64
+    ) -> bool
         reaches none
+        requires override_slot < rows.length
+        requires declaration_index <= rows.length
+        terminates by rows.length - declaration_index
     {
-        let count: u64 = source_catalog.declaration_count;
-        destination.declaration_count = count;
-        destination.normalized_foreign_count = source_catalog.normalized_foreign_count;
-        match count <= MAX_CATALOG_DECLARATIONS {
-            true -> copy_decls(source_catalog, destination, 0u64, count),
-            false -> {}
-        };
-
-        machine copy_decls(
-            from_catalog: @MachineEffectCatalog,
-            to_catalog: @mutable MachineEffectCatalog,
-            declaration_index: u64,
-            total_declarations: u64
-        )
-            reaches none
-            requires declaration_index <= total_declarations && total_declarations <= MAX_CATALOG_DECLARATIONS
-            terminates by total_declarations - declaration_index
-        {
-            match declaration_index < total_declarations {
-                false -> {},
-                true -> {
-                    to_catalog.declarations[declaration_index] = from_catalog.declarations[declaration_index];
-                    copy_decls(from_catalog, to_catalog, declaration_index + 1u64, total_declarations)
+        match declaration_index < rows.length {
+            false -> true,
+            true -> {
+                let row: MachineEffectDeclaration = match declaration_index == override_slot {
+                    true -> override_row,
+                    false -> rows[declaration_index]
+                };
+                match validate_machine_effect_declaration(row) {
+                    false -> false,
+                    true -> validate_catalog_with_override(rows, override_slot, override_row, declaration_index + 1u64)
                 }
             }
         }
     }
 
     machine check_four_corruptions(
-        source_catalog: @MachineEffectCatalog,
+        rows: @[MachineEffectDeclaration],
         slot: u64,
         sp_view: u16,
         key_index: u64,
@@ -882,41 +887,40 @@ public machine run_system_call_effects_conformance(
         checked_mutations: u64
     ) -> |harness|::ConformanceVerdict
         reaches none
-        requires slot < MAX_CATALOG_DECLARATIONS
+        requires slot < rows.length
         requires corruption_kind <= 4u64
         terminates by 4u64 - corruption_kind
     {
         match corruption_kind < 4u64 {
             false -> |harness|::verdict_pass(checked_cases, checked_mutations),
             true -> {
-                mutable forged: MachineEffectCatalog;
-                copy_catalog(source_catalog, @mutable forged);
+                mutable forged_row: MachineEffectDeclaration = rows[slot];
                 match corruption_kind == 0u64 {
                     true -> {
-                        forged.declarations[slot].call_effect_kind = |harness|::CALL_EFFECT_EXTERNAL_NORMAL_RETURN_V1;
-                        forged.declarations[slot].pre_call_stack_alignment = 16u16;
+                        forged_row.call_effect_kind = |harness|::CALL_EFFECT_EXTERNAL_NORMAL_RETURN_V1;
+                        forged_row.pre_call_stack_alignment = 16u16;
                     },
                     false ->
                         match corruption_kind == 1u64 {
                             true -> {
-                                forged.declarations[slot].encoded.control = |harness|::CONTROL_EFFECT_DIRECT_RELATIVE_CALL_V1;
+                                forged_row.encoded.control = |harness|::CONTROL_EFFECT_DIRECT_RELATIVE_CALL_V1;
                             },
                             false ->
                                 match corruption_kind == 2u64 {
                                     true -> {
-                                        forged.declarations[slot].encoded.stack = |harness|::stack_effect_call_return(sp_view, 8u16);
+                                        forged_row.encoded.stack = |harness|::stack_effect_call_return(sp_view, 8u16);
                                     },
                                     false -> {
-                                        forged.declarations[slot].encoded.implicit_unit_clobbers = |harness|::register_view_list_empty();
+                                        forged_row.encoded.implicit_unit_clobbers = |harness|::register_view_list_empty();
                                     }
                                 }
                         }
                 };
-                match validate_machine_effect_catalog(@forged) {
+                match validate_catalog_with_override(rows, slot, forged_row, 0u64) {
                     true -> |harness|::verdict_fail(SYSCALL_ERR_CATALOG_CORRUPTION_ACCEPTED, key_index, corruption_kind, 0u8, checked_cases, checked_mutations),
                     false ->
                         check_four_corruptions(
-                            source_catalog,
+                            rows,
                             slot,
                             sp_view,
                             key_index,
@@ -930,7 +934,7 @@ public machine run_system_call_effects_conformance(
     }
 
     machine check_keys(
-        source_catalog: @MachineEffectCatalog,
+        rows: @[MachineEffectDeclaration],
         variants: @[u16],
         sp_view: u16,
         key_index: u64,
@@ -944,23 +948,23 @@ public machine run_system_call_effects_conformance(
         match key_index < variants.length {
             false -> |harness|::verdict_pass(checked_cases, checked_mutations),
             true -> {
-                let count: u64 = source_catalog.declaration_count;
-                match count <= MAX_CATALOG_DECLARATIONS {
+                let slot: u64 = find_declaration_slot(rows, variants[key_index], 0u64);
+                match slot < rows.length {
                     false -> |harness|::verdict_fail(SYSCALL_ERR_CATALOG_ROW_MISSING, key_index, 0u64, 0u8, checked_cases, checked_mutations),
                     true -> {
-                        let slot: u64 = find_declaration_slot(source_catalog, variants[key_index], 0u64, count);
-                        match slot < MAX_CATALOG_DECLARATIONS {
-                            false -> |harness|::verdict_fail(SYSCALL_ERR_CATALOG_ROW_MISSING, key_index, 0u64, 0u8, checked_cases, checked_mutations),
-                            true -> {
-                                let row: MachineEffectDeclaration = source_catalog.declarations[slot];
-                                match row.semantic_kind == |harness|::SEMANTIC_KIND_NORMALIZED_FOREIGN_CALL {
-                                    false ->
-                                        |harness|::verdict_fail(SYSCALL_ERR_CATALOG_SEMANTIC_MISMATCH, key_index, 0u64, 0u8, checked_cases, checked_mutations),
-                                    true ->
-                                        match row.call_effect_kind == |harness|::CALL_EFFECT_SUPERVISOR_NORMAL_RETURN_V1 {
+                        let row: MachineEffectDeclaration = rows[slot];
+                        match row.semantic_kind == |harness|::SEMANTIC_KIND_NORMALIZED_FOREIGN_CALL {
+                            false -> |harness|::verdict_fail(SYSCALL_ERR_CATALOG_SEMANTIC_MISMATCH, key_index, 0u64, 0u8, checked_cases, checked_mutations),
+                            true ->
+                                match row.call_effect_kind == |harness|::CALL_EFFECT_SUPERVISOR_NORMAL_RETURN_V1 {
+                                    false -> |harness|::verdict_fail(SYSCALL_ERR_CATALOG_CALL_MISMATCH, key_index, 0u64, 0u8, checked_cases, checked_mutations),
+                                    true -> {
+                                        let encoded_ok: bool = row.encoded.control == |harness|::CONTROL_EFFECT_SUPERVISOR_CALL_V1 && row.encoded.memory.kind == |harness|::MEMORY_EFFECT_NONE_V1
+                                            && row.encoded.stack.kind == |harness|::STACK_EFFECT_UNCHANGED_V1;
+                                        match encoded_ok {
                                             false ->
                                                 |harness|::verdict_fail(
-                                                    SYSCALL_ERR_CATALOG_CALL_MISMATCH,
+                                                    SYSCALL_ERR_CATALOG_ENCODED_MISMATCH,
                                                     key_index,
                                                     0u64,
                                                     0u8,
@@ -968,46 +972,31 @@ public machine run_system_call_effects_conformance(
                                                     checked_mutations
                                                 ),
                                             true -> {
-                                                let encoded_ok: bool = row.encoded.control == |harness|::CONTROL_EFFECT_SUPERVISOR_CALL_V1 && row.encoded.memory.kind == |harness|::MEMORY_EFFECT_NONE_V1
-                                                    && row.encoded.stack.kind == |harness|::STACK_EFFECT_UNCHANGED_V1;
-                                                match encoded_ok {
-                                                    false ->
-                                                        |harness|::verdict_fail(
-                                                            SYSCALL_ERR_CATALOG_ENCODED_MISMATCH,
-                                                            key_index,
-                                                            0u64,
-                                                            0u8,
-                                                            checked_cases,
-                                                            checked_mutations
-                                                        ),
-                                                    true -> {
-                                                        let corr_verdict: |harness|::ConformanceVerdict = check_four_corruptions(
-                                                            source_catalog,
-                                                            slot,
+                                                let corr_verdict: |harness|::ConformanceVerdict = check_four_corruptions(
+                                                    rows,
+                                                    slot,
+                                                    sp_view,
+                                                    key_index,
+                                                    0u64,
+                                                    checked_cases,
+                                                    checked_mutations
+                                                );
+                                                match corr_verdict.passed {
+                                                    false -> corr_verdict,
+                                                    true ->
+                                                        check_keys(
+                                                            rows,
+                                                            variants,
                                                             sp_view,
-                                                            key_index,
-                                                            0u64,
-                                                            checked_cases,
-                                                            checked_mutations
-                                                        );
-                                                        match corr_verdict.passed {
-                                                            false -> corr_verdict,
-                                                            true ->
-                                                                check_keys(
-                                                                    source_catalog,
-                                                                    variants,
-                                                                    sp_view,
-                                                                    key_index + 1u64,
-                                                                    |harness|::saturating_add_u64(corr_verdict.checked_cases, 1u64),
-                                                                    corr_verdict.checked_mutations
-                                                                )
-                                                        }
-                                                    }
+                                                            key_index + 1u64,
+                                                            |harness|::saturating_add_u64(corr_verdict.checked_cases, 1u64),
+                                                            corr_verdict.checked_mutations
+                                                        )
                                                 }
                                             }
                                         }
+                                    }
                                 }
-                            }
                         }
                     }
                 }
@@ -1016,21 +1005,81 @@ public machine run_system_call_effects_conformance(
     }
 
     machine check_other_has_no_syscall(
-        alt_catalog: @MachineEffectCatalog,
-        key_index: u64,
-        total_keys: u64
+        families: @[u8],
+        key_index: u64
     ) -> bool
         reaches none
-        requires key_index <= total_keys && total_keys <= MAX_CATALOG_DECLARATIONS
-        terminates by total_keys - key_index
+        requires key_index <= families.length
+        terminates by families.length - key_index
     {
-        match key_index < total_keys {
+        match key_index < families.length {
             false -> true,
             true ->
-                match alt_catalog.normalized_foreign_families[key_index] == |harness|::CONSTRAINT_FAMILY_SYSTEM_CALL {
+                match families[key_index] == |harness|::CONSTRAINT_FAMILY_SYSTEM_CALL {
                     true -> false,
-                    false -> check_other_has_no_syscall(alt_catalog, key_index + 1u64, total_keys)
+                    false -> check_other_has_no_syscall(families, key_index + 1u64)
                 }
         }
+    }
+}
+
+// 1:1 port of `system_call::effects_conformance`: delegates to
+// `run_system_call_effects_conformance_slice` over the fixed-capacity catalog.
+public machine run_system_call_effects_conformance(
+    catalog: @MachineEffectCatalog,
+    key_variants: @[u16],
+    stack_pointer: u16,
+    other_catalog: @MachineEffectCatalog
+) -> |harness|::ConformanceVerdict
+    reaches none
+{
+    let count: u64 = catalog.declaration_count;
+    let other_count: u64 = other_catalog.normalized_foreign_count;
+    match count <= MAX_CATALOG_DECLARATIONS {
+        false ->
+            match key_variants.length > 0u64 {
+                true -> |harness|::verdict_fail(SYSCALL_ERR_CATALOG_ROW_MISSING, 0u64, 0u64, 0u8, 0u64, 0u64),
+                false ->
+                    match other_count <= MAX_CATALOG_DECLARATIONS {
+                        false -> |harness|::verdict_fail(SYSCALL_ERR_OTHER_CATALOG_HAS_SYSCALL, 0u64, 0u64, 0u8, 0u64, 0u64),
+                        true ->
+                            run_system_call_effects_conformance_slice(
+                                catalog.declarations[0u64..0u64],
+                                key_variants,
+                                stack_pointer,
+                                other_catalog.normalized_foreign_families[0u64..other_count]
+                            )
+                    }
+            },
+        true ->
+            match other_count <= MAX_CATALOG_DECLARATIONS {
+                true ->
+                    run_system_call_effects_conformance_slice(
+                        catalog.declarations[0u64..count],
+                        key_variants,
+                        stack_pointer,
+                        other_catalog.normalized_foreign_families[0u64..other_count]
+                    ),
+                false -> {
+                    let keys_only: |harness|::ConformanceVerdict = run_system_call_effects_conformance_slice(
+                        catalog.declarations[0u64..count],
+                        key_variants,
+                        stack_pointer,
+                        other_catalog.normalized_foreign_families[0u64..0u64]
+                    );
+                    match keys_only.passed {
+                        false -> keys_only,
+                        true ->
+                            |harness|::verdict_fail(
+                                SYSCALL_ERR_OTHER_CATALOG_HAS_SYSCALL,
+                                0u64,
+                                0u64,
+                                0u8,
+                                keys_only.checked_cases,
+                                keys_only.checked_mutations
+                            )
+                    }
+                }
+            }
     }
 }
