@@ -20,3 +20,49 @@ public machine zero_extended_width_for_constant(
 ) -> u8 {
     |lsf|::zero_extended_width_for_constant(is_negative, unsigned_magnitude)
 }
+
+public machine is_range_covered_into(
+    written: @[|lsf|::WrittenByteRange],
+    slot_id: u32,
+    start_offset: u32,
+    end_offset: u32,
+    clipped_scratch: @mutable [|lsf|::ClippedInterval]
+) -> bool {
+    |lsf|::is_range_covered_into(written, slot_id, start_offset, end_offset, clipped_scratch)
+}
+
+public machine eliminate_dead_stores_in_block_into(
+    insts: @[|dse|::DseInstruction],
+    inst_count: u64,
+    term_accepts_prov: bool,
+    has_host_inst: bool,
+    is_entry_pre_escape_block: bool,
+    entry_first_escape: @[u64],
+    escaped: @[bool],
+    never_elide: @[bool],
+    addr_clean: @[bool],
+    slot_reads: @[|dse|::ReadByteRange],
+    has_protected_origin: @[bool],
+    written_scratch: @mutable [|lsf|::WrittenByteRange],
+    clipped_scratch: @mutable [|lsf|::ClippedInterval],
+    deleted_out: @mutable [bool]
+) -> |dse|::DseBlockResult
+    requires inst_count <= insts.length
+{
+    |dse|::eliminate_dead_stores_in_block_into(
+        insts,
+        inst_count,
+        term_accepts_prov,
+        has_host_inst,
+        is_entry_pre_escape_block,
+        entry_first_escape,
+        escaped,
+        never_elide,
+        addr_clean,
+        slot_reads,
+        has_protected_origin,
+        written_scratch,
+        clipped_scratch,
+        deleted_out
+    )
+}
