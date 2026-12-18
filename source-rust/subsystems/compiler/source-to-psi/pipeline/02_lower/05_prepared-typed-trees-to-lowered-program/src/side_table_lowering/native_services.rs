@@ -113,6 +113,7 @@ pub struct LoweredRequirement {
 pub struct DeclaredBoundaryMethod {
     pub requirement: BoundaryRequirement,
     pub method_name: String,
+    pub requirement_owner: String,
     pub requirement_name: String,
     pub parameter_types: Vec<String>,
     pub result_type: Option<String>,
@@ -151,12 +152,91 @@ impl DeclaredBoundaryMethod {
                 Ok(Self {
                     requirement,
                     method_name: method_name.to_owned(),
+                    requirement_owner: owner_name.to_owned(),
                     requirement_name: format!("{owner_name}::{method_name}"),
                     parameter_types,
                     result_type,
                 })
             })
             .collect()
+    }
+
+    pub fn for_trait_with_parents(
+        syntax: &SyntaxTrees,
+        dense_index: &syntax_trees::DenseSyntaxIndex,
+        resolved: &symbol_resolved_trees::side_table::ResolvedSideTable,
+        owner: SymbolId,
+        definition: &syntax_trees::item::TraitDefinition,
+    ) -> Result<Vec<Self>, &'static str> {
+        let mut visited = Vec::new();
+        let mut methods = Vec::new();
+        Self::collect_with_parents(
+            syntax,
+            dense_index,
+            resolved,
+            owner,
+            definition,
+            &mut visited,
+            &mut methods,
+        )?;
+        Ok(methods)
+    }
+
+    fn collect_with_parents(
+        syntax: &SyntaxTrees,
+        dense_index: &syntax_trees::DenseSyntaxIndex,
+        resolved: &symbol_resolved_trees::side_table::ResolvedSideTable,
+        owner: SymbolId,
+        definition: &syntax_trees::item::TraitDefinition,
+        visited: &mut Vec<SymbolId>,
+        methods: &mut Vec<Self>,
+    ) -> Result<(), &'static str> {
+        if visited.contains(&owner) {
+            return Ok(());
+        }
+        visited.push(owner);
+        for method in Self::for_trait(syntax, owner, definition)? {
+            if !methods
+                .iter()
+                .any(|existing| existing.requirement == method.requirement)
+            {
+                methods.push(method);
+            }
+        }
+        for &parent in syntax
+            .type_references
+            .type_reference_handles(definition.parents)
+        {
+            let Some(parent_symbol) = resolved.type_symbol(dense_index, parent) else {
+                continue;
+            };
+            let Some(parent_definition) = syntax.root_item_handles().iter().find_map(|&handle| {
+                if resolved.item_symbol(dense_index, handle) != Some(parent_symbol) {
+                    return None;
+                }
+                match syntax.root_item(handle) {
+                    syntax_trees::item::Item::Trait(trait_def) if trait_def.is_boundary => {
+                        Some(trait_def)
+                    }
+                    _ => None,
+                }
+            }) else {
+                continue;
+            };
+            if parent_definition.name.as_str(syntax) == "Calling" {
+                continue;
+            }
+            Self::collect_with_parents(
+                syntax,
+                dense_index,
+                resolved,
+                parent_symbol,
+                parent_definition,
+                visited,
+                methods,
+            )?;
+        }
+        Ok(())
     }
 }
 
@@ -542,6 +622,7 @@ pub(super) fn complete_receiver(
     mut surface: ServiceSurface,
 ) -> Result<ServiceSurface, &'static str> {
     let trait_name = surface.trait_name;
+    let trait_name_text = surface.identity_text(trait_name).to_owned();
     let mut requirement_identities = surface
         .methods
         .iter()
@@ -563,6 +644,39 @@ pub(super) fn complete_receiver(
             lifetime_argument_identities: Vec::new(),
             requirement_identities,
         });
+    let mut parent_owners: Vec<String> = surface
+        .methods
+        .iter()
+        .filter(|method| method.requirement_owner != trait_name_text)
+        .map(|method| method.requirement_owner.clone())
+        .collect();
+    parent_owners.sort_unstable();
+    parent_owners.dedup();
+    for owner in parent_owners {
+        let mut parent_reqs: Vec<_> = surface
+            .methods
+            .iter()
+            .filter(|method| method.requirement_owner == owner)
+            .map(|method| method.requirement_identity)
+            .collect();
+        parent_reqs.sort_unstable_by(|left, right| {
+            surface
+                .identity_text(*left)
+                .cmp(surface.identity_text(*right))
+        });
+        parent_reqs.dedup();
+        let owner_id = surface.identities.intern(&owner);
+        surface
+            .receiver_applications
+            .push(ServiceReceiverApplication {
+                application: owner_id,
+                trait_name: owner_id,
+                trait_package_identity: surface.trait_package_identity,
+                argument_identities: Vec::new(),
+                lifetime_argument_identities: Vec::new(),
+                requirement_identities: parent_reqs,
+            });
+    }
     surface.validate_receiver_applications()?;
     Ok(surface)
 }
@@ -574,14 +688,25 @@ pub struct NativeServiceInput<'source> {
     pub custody: semantic_vocabulary::compiler_evaluation::DeclarationCustody,
 }
 
-/// Resolve the policy through the argument's declaration, including imported aliases.
-/// A declared policy that cannot supply its plan must never regain the default ABI.
-pub fn native_calling_policy(
+/// Calling policy attached to a boundary trait via `Calling<Policy>` or
+/// `Calling<GenericPolicy<...>>`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SideTableCallingPolicySpec {
+    pub owner_trait_symbol: u32,
+    pub policy_conformance_symbol: u32,
+    pub policy_member_symbol: SymbolId,
+    pub policy_argument: TypeReferenceHandle,
+}
+
+/// Resolve a `Calling<Policy>` parent on a boundary trait, supporting both
+/// monomorphic and generic `CallingPolicy` conformances.
+pub fn calling_policy_spec_for_trait(
     syntax: &SyntaxTrees,
     dense_index: &syntax_trees::DenseSyntaxIndex,
     resolved: &symbol_resolved_trees::side_table::ResolvedSideTable,
+    owner_trait_symbol: u32,
     definition: &syntax_trees::item::TraitDefinition,
-) -> Result<Option<symbol_resolved_trees::side_table::SymbolId>, &'static str> {
+) -> Result<Option<SideTableCallingPolicySpec>, &'static str> {
     use syntax_trees::item::{ConformanceMember, Item};
     let trait_declaration = |symbol: SymbolId| {
         syntax.root_item_handles().iter().find_map(|&handle| {
@@ -643,13 +768,114 @@ pub fn native_calling_policy(
         if machine.name.as_str(syntax) != "plan" || selected.is_some() {
             return Err("native Calling requires a unique plan machine");
         }
-        selected = Some(
-            resolved
-                .conformance_member_symbol(owner.raw(), 0)
-                .ok_or("native Calling lost its plan declaration")?,
-        );
+        let member_symbol = resolved
+            .conformance_member_symbol(owner.raw(), 0)
+            .ok_or("native Calling lost its plan declaration")?;
+        selected = Some(SideTableCallingPolicySpec {
+            owner_trait_symbol,
+            policy_conformance_symbol: owner.raw(),
+            policy_member_symbol: member_symbol,
+            policy_argument: argument,
+        });
     }
     Ok(selected)
+}
+
+/// Resolve the policy through the argument's declaration, including imported aliases.
+/// A declared policy that cannot supply its plan must never regain the default ABI.
+pub fn native_calling_policy(
+    syntax: &SyntaxTrees,
+    dense_index: &syntax_trees::DenseSyntaxIndex,
+    resolved: &symbol_resolved_trees::side_table::ResolvedSideTable,
+    definition: &syntax_trees::item::TraitDefinition,
+) -> Result<Option<symbol_resolved_trees::side_table::SymbolId>, &'static str> {
+    let Some(spec) = calling_policy_spec_for_trait(syntax, dense_index, resolved, 0, definition)?
+    else {
+        return Ok(None);
+    };
+    Ok(Some(spec.policy_member_symbol))
+}
+
+pub(super) fn build_calling_abi_storage_from_boundary(
+    module: &mut terminal_psi::TerminalModule,
+    identities: &mut terminal_psi::TerminalIdentityTableBuilder,
+    boundary: &terminal_psi::BoundaryMachineDeclaration,
+) -> Result<terminal_psi::CallingAbiStorage, &'static str> {
+    use semantic_vocabulary::NativeParameterId;
+    use terminal_psi::{
+        BoundaryMachineResult, BoundaryParameterKind, CallingAbiParameter, CallingAbiStorage,
+        CallingRuntimeFormal, CallingSignatureTelescope, StructuralAccess,
+    };
+    let parameter_order = boundary.parameter_order.clone();
+    let scalar_parameters = boundary.scalar_parameters.clone();
+    let structural_parameters = boundary.structural_parameters.clone();
+    let result = boundary.result.clone();
+    let mut scalar_iter = scalar_parameters.into_iter();
+    let mut structural_iter = structural_parameters.into_iter();
+    let mut abi_parameters = Vec::with_capacity(parameter_order.len());
+    let mut abi_formals = Vec::with_capacity(parameter_order.len());
+
+    for (parameter_index, kind) in parameter_order.iter().enumerate() {
+        match kind {
+            BoundaryParameterKind::Scalar => {
+                let Some(scalar) = scalar_iter.next() else {
+                    return Err("native requirement lost ABI storage");
+                };
+                let scalar_name =
+                    terminal_semantics::calls::owned_activation::scalar_identity(scalar)
+                        .ok_or("missing native scalar type")?;
+                let structural_type =
+                    ensure_side_table_structural_scalar(module, identities, scalar, &scalar_name);
+                abi_parameters.push(CallingAbiParameter {
+                    structural_type,
+                    callback_backing: Some(structural_type),
+                    access: StructuralAccess::Owned,
+                });
+            }
+            BoundaryParameterKind::Structural => {
+                let Some(parameter) = structural_iter.next() else {
+                    return Err("native requirement lost ABI storage");
+                };
+                abi_parameters.push(CallingAbiParameter {
+                    structural_type: parameter.structural_type,
+                    callback_backing: Some(parameter.structural_type),
+                    access: parameter.access,
+                });
+            }
+        }
+        abi_formals.push(CallingRuntimeFormal {
+            identity: NativeParameterId::new((parameter_index as u64) + 1)
+                .expect("nonzero native parameter id"),
+            native_ordinal: parameter_index as u32,
+        });
+    }
+    if scalar_iter.next().is_some() || structural_iter.next().is_some() {
+        return Err("unclaimed native parameter storage");
+    }
+    let abi_result = match result {
+        BoundaryMachineResult::Unit => None,
+        BoundaryMachineResult::Scalar(qualified) => {
+            let scalar_name =
+                terminal_semantics::calls::owned_activation::scalar_identity(qualified.scalar_type)
+                    .ok_or("missing native scalar result")?;
+            Some(ensure_side_table_structural_scalar(
+                module,
+                identities,
+                qualified.scalar_type,
+                &scalar_name,
+            ))
+        }
+        BoundaryMachineResult::Structural(structural) => Some(structural.structural_type),
+    };
+    Ok(CallingAbiStorage {
+        parameters: abi_parameters,
+        result: abi_result,
+        telescope: CallingSignatureTelescope {
+            parameters: abi_formals,
+            binders: Vec::new(),
+            direct_callbacks: Vec::new(),
+        },
+    })
 }
 
 pub fn attach_native_services(

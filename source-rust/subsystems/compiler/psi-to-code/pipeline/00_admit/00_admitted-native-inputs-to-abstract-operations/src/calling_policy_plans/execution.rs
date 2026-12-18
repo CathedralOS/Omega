@@ -64,19 +64,48 @@ pub(super) fn prepare_terminal_calling_policy<'input>(
     let requirements = program
         .execution_requirements_with_callable_analysis(Some(&installation), analysis)
         .map_err(|error| format!("calling policy demands: {error:?}"))?;
-    if let Some(boundary) = requirements.missing_providers.first() {
-        let declaration = artifact
-            .semantic_module()
-            .boundary_machine(*boundary)
+    let missing_boundary = requirements.missing_providers.first().copied().or_else(|| {
+        requirements.imports.iter().copied().find(|boundary| {
+            artifact
+                .semantic_module()
+                .boundary_machine(*boundary)
+                .is_some_and(|decl| {
+                    decl.kind == semantic_vocabulary::BoundaryRequirementKind::Trait
+                })
+        })
+    });
+    if let Some(boundary) = missing_boundary {
+        let module = artifact.semantic_module();
+        let declaration = module
+            .boundary_machine(boundary)
             .ok_or("calling policy's missing provider has no boundary declaration")?;
-        let identity = artifact
-            .semantic_module()
+        let identity = module
             .identities
             .text(declaration.identity)
             .ok_or("calling policy's missing provider has no callable identity")?;
+        let display = application_identity::type_identity::callable_display_path(identity);
+        let display = if !display.contains(".omg::")
+            && let Some(proof_decl) = module
+                .scalars
+                .scalar_applications
+                .proof_scope
+                .callable_declaration(TargetMachineCallable::Boundary(boundary))
+            && let Some(Ok(facts)) = module
+                .scalars
+                .scalar_applications
+                .proof_scope
+                .callable_headers
+                .iter()
+                .find(|(_, header)| header.declaration == proof_decl)
+                .map(|(_, header)| &header.compiler_evaluation)
+            && facts.name.contains(".omg::")
+        {
+            std::borrow::Cow::Borrowed(facts.name.as_str())
+        } else {
+            display
+        };
         return Err(format!(
-            "calling policy calls `{}` without a selected provider for target `{}`",
-            application_identity::type_identity::callable_display_path(identity),
+            "calling policy calls `{display}` without a selected provider for target `{}`",
             target.target_name(),
         ));
     }

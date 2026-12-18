@@ -26,6 +26,7 @@ pub(crate) fn lower_declarations_and_signatures(
     entry_specialization: Option<SpecId>,
     extra_root_symbols: &[u32],
     provider_conformance_symbols: &[(u32, bool)],
+    calling_policy_specs: &[super::SideTableCallingPolicySpec],
     seed_primary_file: bool,
 ) -> Checked<IdTable<MachineId, Signature>> {
     let bootstrap_machine = MachineId::new(1).expect("entry machine id");
@@ -247,6 +248,7 @@ pub(crate) fn lower_declarations_and_signatures(
             &machine_sources,
             extra_root_symbols,
             provider_conformance_symbols,
+            calling_policy_specs,
             seed_primary_file && !declaration_roots,
         ))
     } else {
@@ -775,6 +777,13 @@ pub(crate) fn lower_declarations_and_signatures(
         }
     }
 
+    plan_specialized_calling_policy_members(
+        context,
+        &mut signatures,
+        &machine_sources,
+        calling_policy_specs,
+    )?;
+
     // Pass 5: Wire `dropped by <cleanup>` selections onto their lowered `RecordType`s
     // after all machine signatures have been lowered, enforcing the spec cleanup signature
     // contract (exactly one owned value of the selected type and Unit return).
@@ -949,7 +958,7 @@ fn plan_specialized_provider_conformance_members(
                 plan.source == member_source
                     && plan.synthetic_spec.is_some_and(|idx| {
                         context.synthetic_conformance_specs[idx].boundary_id
-                            == boundary_spec.boundary_id
+                            == Some(boundary_spec.boundary_id)
                     })
             });
             if already_planned {
@@ -1015,7 +1024,8 @@ fn plan_specialized_provider_conformance_members(
                 .push(super::context::SyntheticConformanceSpec {
                     type_args: mapped_type_args,
                     const_overrides: mapped_const_overrides.clone(),
-                    boundary_id: boundary_spec.boundary_id,
+                    boundary_id: Some(boundary_spec.boundary_id),
+                    calling_policy_owner_trait: None,
                 });
             let prev_overrides =
                 std::mem::replace(&mut context.active_const_overrides, mapped_const_overrides);
@@ -1031,6 +1041,178 @@ fn plan_specialized_provider_conformance_members(
             context.active_const_overrides = prev_overrides;
             plan_result?;
         }
+    }
+    Ok(())
+}
+
+fn evaluate_calling_policy_const_argument(
+    context: &SideTableContext<'_>,
+    arg_ref: syntax_trees::types::TypeReferenceHandle,
+) -> Option<u64> {
+    match context.syntax.type_references.type_reference(arg_ref) {
+        syntax_trees::types::TypeReferenceNode::ConstExpression(expr_handle) => {
+            context.evaluate_const_u64_expression(*expr_handle, false, 0)
+        }
+        syntax_trees::types::TypeReferenceNode::Named(ident) => {
+            let symbol = context
+                .resolved
+                .type_symbol(context.dense_index, arg_ref)
+                .map(|id| id.raw())
+                .or_else(|| {
+                    let name = ident.as_str(context.syntax);
+                    let source_id = ident.source_span().source_id;
+                    context
+                        .syntax
+                        .root_item_handles()
+                        .iter()
+                        .find_map(|&handle| {
+                            let Item::Const(constant) = context.syntax.root_item(handle) else {
+                                return None;
+                            };
+                            if constant.name.as_str(context.syntax) == name
+                                && constant.name.source_span().source_id == source_id
+                            {
+                                context
+                                    .resolved
+                                    .item_symbol(context.dense_index, handle)
+                                    .map(|id| id.raw())
+                            } else {
+                                None
+                            }
+                        })
+                })?;
+            let item = context.item_for_symbol(symbol)?;
+            let Item::Const(constant) = context.syntax.items.item(item) else {
+                return None;
+            };
+            context.evaluate_const_u64_expression(constant.value(), false, 0)
+        }
+        _ => None,
+    }
+}
+
+fn plan_specialized_calling_policy_members(
+    context: &mut SideTableContext<'_>,
+    signatures: &mut IdTable<MachineId, Signature>,
+    machine_sources: &[(u32, MachineSource)],
+    calling_policy_specs: &[super::SideTableCallingPolicySpec],
+) -> Checked<()> {
+    if calling_policy_specs.is_empty() {
+        return Ok(());
+    }
+    let bootstrap_machine = MachineId::new(1).expect("entry machine id");
+    for spec in calling_policy_specs {
+        let Some(conformance_item) = context.item_for_symbol(spec.policy_conformance_symbol) else {
+            continue;
+        };
+        let Item::Conformance(conformance_def) = context.syntax.items.item(conformance_item) else {
+            continue;
+        };
+        let conformance_type_params = context
+            .syntax
+            .items
+            .type_parameters(conformance_def.type_parameters);
+        if conformance_type_params.is_empty() {
+            continue;
+        }
+        let Some((_, member_source)) = machine_sources
+            .iter()
+            .copied()
+            .find(|&(sym, _)| sym == spec.policy_member_symbol.raw())
+        else {
+            continue;
+        };
+        let already_planned = context.machine_plans.iter().any(|plan| {
+            plan.source == member_source
+                && plan.synthetic_spec.is_some_and(|idx| {
+                    context.synthetic_conformance_specs[idx].calling_policy_owner_trait
+                        == Some(spec.owner_trait_symbol)
+                })
+        });
+        if already_planned {
+            continue;
+        }
+        let syntax_trees::types::TypeReferenceNode::Generic { arguments, .. } = context
+            .syntax
+            .type_references
+            .type_reference(spec.policy_argument)
+        else {
+            return Err(refuse(
+                bootstrap_machine,
+                Construct::Machine,
+                Unserved::Machine("generic CallingPolicy requires explicit type/const arguments"),
+            ));
+        };
+        let policy_args = context
+            .syntax
+            .type_references
+            .type_reference_handles(*arguments);
+        if policy_args.len() != conformance_type_params.len() {
+            return Err(refuse(
+                bootstrap_machine,
+                Construct::Machine,
+                Unserved::Machine("generic CallingPolicy argument count mismatch"),
+            ));
+        }
+        let mut mapped_types = vec![0u32; conformance_type_params.len()];
+        let mut mapped_consts: Vec<(usize, u64)> = Vec::new();
+        for (param_idx, (param, &arg_ref)) in conformance_type_params
+            .iter()
+            .zip(policy_args.iter())
+            .enumerate()
+        {
+            match param.kind {
+                syntax_trees::item::TypeParameterKind::Const { .. } => {
+                    let Some(value) = evaluate_calling_policy_const_argument(context, arg_ref)
+                    else {
+                        return Err(refuse(
+                            bootstrap_machine,
+                            Construct::Machine,
+                            Unserved::Machine(
+                                "generic CallingPolicy const argument could not be evaluated",
+                            ),
+                        ));
+                    };
+                    mapped_consts.push((param_idx, value));
+                }
+                syntax_trees::item::TypeParameterKind::Type
+                | syntax_trees::item::TypeParameterKind::SomeType => {
+                    if let Some(slot) = context.dense_index.type_reference_slot(arg_ref)
+                        && let Some(ty) = context.typed.type_reference_type(slot)
+                    {
+                        mapped_types[param_idx] = ty.raw();
+                    }
+                }
+                _ => {
+                    return Err(refuse(
+                        bootstrap_machine,
+                        Construct::Machine,
+                        Unserved::Machine("unsupported generic CallingPolicy parameter kind"),
+                    ));
+                }
+            }
+        }
+        let synth_idx = context.synthetic_conformance_specs.len();
+        context
+            .synthetic_conformance_specs
+            .push(super::context::SyntheticConformanceSpec {
+                type_args: mapped_types,
+                const_overrides: mapped_consts.clone(),
+                boundary_id: None,
+                calling_policy_owner_trait: Some(spec.owner_trait_symbol),
+            });
+        let prev_overrides = std::mem::replace(&mut context.active_const_overrides, mapped_consts);
+        let plan_result = plan_machine_states(
+            context,
+            signatures,
+            member_source,
+            None,
+            Some(synth_idx),
+            spec.policy_member_symbol.raw(),
+            false,
+        );
+        context.active_const_overrides = prev_overrides;
+        plan_result?;
     }
     Ok(())
 }
@@ -2254,6 +2436,7 @@ fn collect_reachable_machine_sources(
     all_sources: &[(u32, MachineSource)],
     extra_root_symbols: &[u32],
     provider_conformance_symbols: &[(u32, bool)],
+    calling_policy_specs: &[super::SideTableCallingPolicySpec],
     seed_primary_file: bool,
 ) -> ReachableProgramInfo {
     let mut reachable: Vec<MachineSource> = Vec::new();
@@ -2304,6 +2487,15 @@ fn collect_reachable_machine_sources(
         {
             reachable.push(extra_source);
             worklist.push(extra_source);
+        }
+    }
+    for spec in calling_policy_specs {
+        if let Some(policy_source) =
+            context.machine_source_for_symbol(spec.policy_member_symbol.raw())
+            && !reachable.contains(&policy_source)
+        {
+            reachable.push(policy_source);
+            worklist.push(policy_source);
         }
     }
     // Explicit providers are roots. A dependency default enters the worklist
@@ -4463,7 +4655,7 @@ mod decl_tests {
             .bind_type_reference_type(dense.type_reference_slot(field_type).unwrap(), payload_type);
         let prepared = PreparedSideTable::new();
         let mut context = SideTableContext::new(&syntax, &dense, &resolved, &typed, &prepared);
-        lower_declarations_and_signatures(&mut context, None, &[], &[], true).unwrap();
+        lower_declarations_and_signatures(&mut context, None, &[], &[], &[], true).unwrap();
         let dependency = context.record_for_symbol(payload_symbol.raw()).unwrap();
         let owner = context.record_for_symbol(primary_symbol.raw()).unwrap();
         assert!(dependency < owner);
@@ -4806,7 +4998,7 @@ mod decl_tests {
 
         let mut context = SideTableContext::new(&syntax, &dense, &resolved, &typed, &prepared);
         let signatures =
-            lower_declarations_and_signatures(&mut context, Some(spec_id), &[], &[], true)
+            lower_declarations_and_signatures(&mut context, Some(spec_id), &[], &[], &[], true)
                 .expect("multi-param generic specialization must lower cleanly");
 
         let (_, sig) = signatures.iter().next().expect("lowered visit machine");
@@ -4907,7 +5099,7 @@ mod decl_tests {
 
         let mut context = SideTableContext::new(&syntax, &dense, &resolved, &typed, &prepared);
         let signatures =
-            lower_declarations_and_signatures(&mut context, Some(spec_id), &[], &[], true)
+            lower_declarations_and_signatures(&mut context, Some(spec_id), &[], &[], &[], true)
                 .expect("value type parameter machine must lower cleanly");
 
         let (_, sig) = signatures.iter().next().expect("lowered read_at signature");
@@ -5126,7 +5318,7 @@ mod decl_tests {
             &build_typed,
             &build_prepared,
         );
-        let _ = lower_declarations_and_signatures(&mut build_ctx, None, &[], &[], true)
+        let _ = lower_declarations_and_signatures(&mut build_ctx, None, &[], &[], &[], true)
             .expect("build prelude declarations must lower cleanly");
         assert!(build_ctx.boundary_for_name("Build::service").is_none());
         let request = build_ctx
@@ -5268,7 +5460,7 @@ mod decl_tests {
 
         let mut context = SideTableContext::new(&syntax, &dense, &resolved, &typed, &prepared);
         let signatures =
-            lower_declarations_and_signatures(&mut context, Some(spec_id), &[], &[], true)
+            lower_declarations_and_signatures(&mut context, Some(spec_id), &[], &[], &[], true)
                 .expect("borrowed slice signature must lower cleanly");
 
         let (_, sig) = signatures.iter().next().expect("lowered bound signature");
@@ -5363,7 +5555,7 @@ mod decl_tests {
             .expect("register imported spec");
 
         let mut context = SideTableContext::new(&syntax, &dense, &resolved, &typed, &prepared);
-        let signatures = lower_declarations_and_signatures(&mut context, None, &[], &[], true)
+        let signatures = lower_declarations_and_signatures(&mut context, None, &[], &[], &[], true)
             .expect("primary source machine without main must lower cleanly");
 
         assert_eq!(

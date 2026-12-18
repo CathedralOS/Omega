@@ -398,6 +398,7 @@ fn service_signatures_reject_missing_types_and_preserve_omitted_results() {
         let mut elaboration = lowered_addition();
         let methods = [super::SideTableProviderMethodInput {
             method_name: "send",
+            requirement_owner: "Port",
             requirement_name: "Port::send",
             candidate_machine: machine,
             boundary_id: None,
@@ -414,6 +415,8 @@ fn service_signatures_reject_missing_types_and_preserve_omitted_results() {
                 conformance_symbol_id: 2,
                 package: None,
                 custody: DeclarationCustody::Toolchain,
+                calling_policy: None,
+                selected: true,
                 methods: &methods,
             }],
         )?;
@@ -433,6 +436,144 @@ fn service_signatures_reject_missing_types_and_preserve_omitted_results() {
         service_surface::declared_type_signature(["u64"].into_iter(), "u32").unwrap()
     );
     assert!(attach(Some("")).unwrap_err().contains("result"));
+}
+
+#[test]
+fn attach_provider_selections_publishes_calling_policy_inherited_receivers_and_unselected_conformances()
+ {
+    use semantic_vocabulary::compiler_evaluation::DeclarationCustody;
+
+    let mut elaboration = lowered_addition();
+    let machine = elaboration.module.machines[0].id;
+    let boundary_id = semantic_vocabulary::BoundaryMachineId::new(1).unwrap();
+    let mut identities = std::mem::take(&mut elaboration.module.identities).into_builder();
+    let boundary_identity = identities.intern("ParentEntry::value");
+    elaboration.module.identities = identities.build();
+    elaboration.module.interfaces.boundary_machines.push(
+        terminal_psi::BoundaryMachineDeclaration {
+            id: boundary_id,
+            identity: boundary_identity,
+            owner: terminal_psi::NominalDeclarationIdentity::new(boundary_identity),
+            declaration: None,
+            numeric_intrinsic: None,
+            role: terminal_psi::BoundaryDeclarationRole::Callable,
+            kind: semantic_vocabulary::BoundaryRequirementKind::Trait,
+            completion: Default::default(),
+            unconditional_termination: true,
+            attachment: None,
+            parameter_order: Vec::new(),
+            scalar_parameters: Vec::new(),
+            crash_routes: Vec::new(),
+            structural_parameters: Vec::new(),
+            result: terminal_psi::BoundaryMachineResult::Unit,
+            result_reference_regions: Vec::new(),
+            result_lifetimes: Some(Vec::new()),
+            requires: Vec::new(),
+            normal_qualifications: Vec::new(),
+            scalar_domain_requirements: Vec::new(),
+            membership_requires: Vec::new(),
+            membership_ensures: Vec::new(),
+            scalar_requires: Vec::new(),
+            scalar_ensures: Vec::new(),
+            reference_outputs: Vec::new(),
+            program_local_root_introductions: Vec::new(),
+            content_guarantees: Vec::new(),
+            service_reach_is_installation_bound: false,
+            fixed_service_reach: Vec::new(),
+            owning_service: None,
+            published_service_ceiling: Vec::new(),
+            published_synchronous_entries: Vec::new(),
+        },
+    );
+    super::populate_side_table_proof_scope(&mut elaboration, DeclarationCustody::UnownedUser, None);
+
+    let methods = [super::SideTableProviderMethodInput {
+        method_name: "value",
+        requirement_owner: "ParentEntry",
+        requirement_name: "ParentEntry::value",
+        candidate_machine: machine,
+        boundary_id: Some(boundary_id),
+        parameter_types: &[],
+        result_type: Some("u64"),
+    }];
+    super::attach_side_table_provider_selections(
+        &mut elaboration,
+        &[
+            super::SideTableProviderSelectionInput {
+                target_name: "windows_x86_64",
+                schema_name: "LocalEntry",
+                trait_symbol_id: 1,
+                provider_name: "LocalMap",
+                conformance_symbol_id: 2,
+                package: None,
+                custody: DeclarationCustody::UnownedUser,
+                calling_policy: Some(machine),
+                selected: true,
+                methods: &methods,
+            },
+            super::SideTableProviderSelectionInput {
+                target_name: "",
+                schema_name: "LocalEntry",
+                trait_symbol_id: 1,
+                provider_name: "UnselectedBadMap",
+                conformance_symbol_id: 3,
+                package: None,
+                custody: DeclarationCustody::UnownedUser,
+                calling_policy: None,
+                selected: false,
+                methods: &methods,
+            },
+        ],
+    )
+    .expect("attaching selected policy and unselected conformance must succeed");
+
+    // Positive: custom calling policy emits canonical ABI signature and policy request.
+    assert_eq!(
+        elaboration.module.interfaces.calling_policy_requests.len(),
+        1
+    );
+    assert_eq!(
+        elaboration.module.interfaces.calling_abi_signatures.len(),
+        1
+    );
+    assert!(
+        !elaboration.module.interfaces.calling_abi_signatures[0].default_eligible,
+        "custom Calling policy must not be default_eligible"
+    );
+    assert!(
+        elaboration.module.interfaces.calling_abi_signatures[0]
+            .identity(&elaboration.module.identities)
+            .is_ok(),
+        "CallingAbiDeclaration compact id must match its canonical CallingAbiIdentity"
+    );
+
+    // Positive: inherited parent requirement emits both child and parent receiver applications
+    // and anchors StaticConformanceQuestion.application to the parent owner.
+    let surface = &elaboration.module.interfaces.service_schemas[0].surface;
+    assert_eq!(surface.receiver_applications.len(), 2);
+    assert!(
+        elaboration
+            .static_conformances
+            .iter()
+            .all(|question| question.application == "ParentEntry"),
+        "inherited conformance question must target the declaring parent trait"
+    );
+
+    // Negative twin: unselected conformance is still statically checked (provider: None)
+    // without being published as a selected provider.
+    assert_eq!(elaboration.module.interfaces.provider_selections.len(), 1);
+    assert_eq!(elaboration.static_conformances.len(), 2);
+    assert!(
+        elaboration
+            .static_conformances
+            .iter()
+            .any(|question| question.provider.is_some())
+            && elaboration
+                .static_conformances
+                .iter()
+                .any(|question| question.provider.is_none()),
+        "both selected and unselected conformances must be queued for Stage 06 checking"
+    );
 }
 
 #[test]
@@ -7351,8 +7492,11 @@ fn boundary_trait_invokes_populates_synchronous_entries_envelope_and_provider_su
                 conformance_symbol_id: 10,
                 package: None,
                 custody: semantic_vocabulary::compiler_evaluation::DeclarationCustody::Toolchain,
+                calling_policy: None,
+                selected: true,
                 methods: &[super::SideTableProviderMethodInput {
                     method_name: "observe_target",
+                    requirement_owner: "SelectedObserveTarget",
                     requirement_name: "SelectedObserveTarget::observe_target",
                     candidate_machine,
                     boundary_id: Some(boundary_id),
@@ -7663,6 +7807,7 @@ fn boundary_opaque_data_lowers_selected_carrier_or_stays_opaque() {
             },
             None,
             target,
+            &[],
             &[],
             &[],
             terminal_codec::TerminalPublication::Portable,
