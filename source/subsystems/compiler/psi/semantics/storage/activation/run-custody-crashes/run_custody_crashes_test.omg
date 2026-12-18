@@ -533,3 +533,121 @@ public machine test_run_custody_fails_closed_on_unknown_multiplicity_and_wrappin
     require_true(|rcc|::validate_run_descriptor(@bad_types[..], @fields[..], 1u64).status == |rcc|::ERR_RUN_FIELD_COUNT);
     require_true(|rcc|::validate_run_parts_record(@bad_types[..], @fields[..], 1u64, 0u64) == |rcc|::ERR_PARTS_INVALID);
 }
+
+machine init_zero_chain_loop(
+    types: @mutable [|rcc|::RunTypeRow],
+    active: @mutable [bool],
+    verified: @mutable [bool],
+    idx: u64
+)
+    requires idx <= types.length && types.length == active.length && types.length == verified.length
+    terminates by types.length - idx
+{
+    match idx < types.length {
+        false -> {},
+        true -> {
+            let shape: u64 = match idx == 0u64 {
+                true -> |rcc|::SHAPE_PRIMITIVE_ZEROABLE,
+                false -> |rcc|::SHAPE_FIXED_ARRAY
+            };
+            let child_type: u64 = match idx == 0u64 {
+                true -> 0u64,
+                false -> idx - 1u64
+            };
+            types[idx] = |rcc|::RunTypeRow {
+                shape: shape,
+                multiplicity: |rcc|::MULT_UNRESTRICTED,
+                owns_linear_claim: false,
+                has_nominal_cleanup: false,
+                no_code_affine_cleanup: true,
+                has_erased_lifetimes: false,
+                has_requires: false,
+                has_quotient: false,
+                has_scalar_restriction: false,
+                view_access: 0u64,
+                child_type: child_type,
+                field_start: 0u64,
+                field_len: 0u64,
+                first_case_valid: false,
+                first_case_field_start: 0u64,
+                first_case_field_len: 0u64
+            };
+            active[idx] = false;
+            verified[idx] = false;
+            init_zero_chain_loop(types, active, verified, idx + 1u64)
+        }
+    }
+}
+
+data LargeZeroChainScratch {
+    types: [|rcc|::RunTypeRow; 4200];
+    stack_ty: [u64; 4205];
+    stack_exit: [bool; 4205];
+    active: [bool; 4200];
+    verified: [bool; 4200];
+}
+
+public machine test_unbounded_4200_type_zero_init_chain_and_fuel()
+    satisfies RunCustodyCrashesTests::run
+    crashes? Trap
+{
+    mutable scratch: LargeZeroChainScratch;
+    let fields: [|rcc|::RunFieldRow; 1] = [|rcc|::RunFieldRow { id: 0u64, is_erased: false, kind: |rcc|::FIELD_SCALAR_U64, child_type: 0u64 }];
+    init_zero_chain_loop(@mutable scratch.types[..], @mutable scratch.active[..], @mutable scratch.verified[..], 0u64);
+
+    // Positive: 4,200-type chain exceeds the old 4096 stack/type cap and validates cleanly.
+    require_true(|rcc|::validate_zero_initializable_type(
+        @scratch.types[..],
+        @fields[..],
+        4199u64,
+        @mutable scratch.stack_ty[..],
+        @mutable scratch.stack_exit[..],
+        @mutable scratch.active[..],
+        @mutable scratch.verified[..],
+        10000u64
+    ) == |rcc|::ERR_OK);
+
+    // Negative twin 1: insufficient positive fuel must fail closed instead of ignoring fuel.
+    init_zero_chain_loop(@mutable scratch.types[..], @mutable scratch.active[..], @mutable scratch.verified[..], 0u64);
+    require_true(|rcc|::validate_zero_initializable_type(
+        @scratch.types[..],
+        @fields[..],
+        4199u64,
+        @mutable scratch.stack_ty[..],
+        @mutable scratch.stack_exit[..],
+        @mutable scratch.active[..],
+        @mutable scratch.verified[..],
+        100u64
+    ) == |rcc|::ERR_ZERO_CYCLE);
+
+    // Negative twin 2: non-zeroable leaf at the bottom of a 4,200-type chain is still caught.
+    init_zero_chain_loop(@mutable scratch.types[..], @mutable scratch.active[..], @mutable scratch.verified[..], 0u64);
+    scratch.types[0u64] = |rcc|::RunTypeRow {
+        shape: |rcc|::SHAPE_PRIMITIVE_CALLABLE,
+        multiplicity: |rcc|::MULT_UNRESTRICTED,
+        owns_linear_claim: false,
+        has_nominal_cleanup: false,
+        no_code_affine_cleanup: true,
+        has_erased_lifetimes: false,
+        has_requires: false,
+        has_quotient: false,
+        has_scalar_restriction: false,
+        view_access: 0u64,
+        child_type: 0u64,
+        field_start: 0u64,
+        field_len: 0u64,
+        first_case_valid: false,
+        first_case_field_start: 0u64,
+        first_case_field_len: 0u64
+    };
+    require_true(|rcc|::validate_zero_initializable_type(
+        @scratch.types[..],
+        @fields[..],
+        4199u64,
+        @mutable scratch.stack_ty[..],
+        @mutable scratch.stack_exit[..],
+        @mutable scratch.active[..],
+        @mutable scratch.verified[..],
+        10000u64
+    ) == |rcc|::ERR_ZERO_BAD_SCALAR);
+}
