@@ -767,8 +767,46 @@ pub(super) const BLOCK_MAY_CRASH: u16 = 1 << 6;
 pub(super) const BLOCK_MAY_BLOCK: u16 = 1 << 7;
 pub(super) const BLOCK_PRECEDED_BY_LATER_RPO_WAIT: u16 = 1 << 8;
 
+pub(super) trait BlockHeldStore {
+    fn union_held_entries(
+        &mut self,
+        block: usize,
+        incoming: &[(LockResource, SpinCondition)],
+    ) -> bool;
+}
+
+impl BlockHeldStore for [Vec<(LockResource, SpinCondition)>] {
+    fn union_held_entries(
+        &mut self,
+        block: usize,
+        incoming: &[(LockResource, SpinCondition)],
+    ) -> bool {
+        union_held(&mut self[block], incoming)
+    }
+}
+
+impl<const N: usize> BlockHeldStore for [Vec<(LockResource, SpinCondition)>; N] {
+    fn union_held_entries(
+        &mut self,
+        block: usize,
+        incoming: &[(LockResource, SpinCondition)],
+    ) -> bool {
+        union_held(&mut self[block], incoming)
+    }
+}
+
+impl BlockHeldStore for Vec<Vec<(LockResource, SpinCondition)>> {
+    fn union_held_entries(
+        &mut self,
+        block: usize,
+        incoming: &[(LockResource, SpinCondition)],
+    ) -> bool {
+        union_held(&mut self[block], incoming)
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
-pub(super) fn propagate_edge(
+pub(super) fn propagate_edge<H: BlockHeldStore + ?Sized>(
     successor: &terminal_psi::Block,
     succ_idx: usize,
     edge: &JoinEdge,
@@ -778,7 +816,7 @@ pub(super) fn propagate_edge(
     edge_stores: &[(LockResource, Scalar)],
     edge_mask: MaskState,
     block_flags: &mut [u16],
-    block_held: &mut [Vec<(LockResource, SpinCondition)>],
+    block_held: &mut H,
     block_stores: &mut [Option<Vec<(LockResource, Scalar)>>],
     block_mask: &mut [Option<MaskState>],
     block_places: &mut [Facts<PlaceId, LockBinding>],
@@ -813,7 +851,7 @@ pub(super) fn propagate_edge(
         block_places[succ_idx] = incoming.into_owned();
         true
     };
-    if union_held(&mut block_held[succ_idx], edge_held) {
+    if block_held.union_held_entries(succ_idx, edge_held) {
         changed = true;
     }
     if intersect_stores(&mut block_stores[succ_idx], edge_stores) {

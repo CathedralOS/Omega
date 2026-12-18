@@ -83,3 +83,65 @@ public machine test_interrupt_wait_subject_eligibility()
     let non_int: |loae|::InterruptWaitSummary = |loae|::compute_interrupt_wait_subjects(true, true, true, true, own_ok, false, callee_ok);
     assert_true(!non_int.admitted);
 }
+
+public machine test_flat_u32_incoming_edges_block_held_and_worker_ranges()
+    satisfies LockOrderAnalyzerEngineTests::run
+    crashes? Trap
+{
+    // 1. IncomingEdgeBuckets: dedup, sole-match detection, and capacity fail-closed.
+    mutable edge_heads: [u32; 4] = [
+        |loae|::BUCKET_EMPTY,
+        |loae|::BUCKET_EMPTY,
+        |loae|::BUCKET_EMPTY,
+        |loae|::BUCKET_EMPTY
+    ];
+    mutable edge_nodes: [|loae|::IncomingEdgeNode; 3] = zero_value::<[|loae|::IncomingEdgeNode; 3]>();
+
+    let e0: |loae|::BucketInsertOutcome = |loae|::incoming_edge_insert(@mutable edge_heads[..], @mutable edge_nodes[..], 0u64, 2u64, 0u32, 0u32);
+    assert_true(e0.ok && e0.inserted && e0.next_len == 1u64);
+    assert_true(|loae|::incoming_edge_is_sole_match(@edge_heads[..], @edge_nodes[..], e0.next_len, 2u64, 0u32, 0u32));
+    assert_true(!|loae|::incoming_edge_is_sole_match(@edge_heads[..], @edge_nodes[..], e0.next_len, 2u64, 1u32, 0u32));
+
+    let e0_dup: |loae|::BucketInsertOutcome = |loae|::incoming_edge_insert(@mutable edge_heads[..], @mutable edge_nodes[..], e0.next_len, 2u64, 0u32, 0u32);
+    assert_true(e0_dup.ok && !e0_dup.inserted && e0_dup.next_len == 1u64);
+
+    let e1: |loae|::BucketInsertOutcome = |loae|::incoming_edge_insert(@mutable edge_heads[..], @mutable edge_nodes[..], e0_dup.next_len, 2u64, 1u32, 3u32);
+    assert_true(e1.ok && e1.inserted && e1.next_len == 2u64);
+    assert_true(!|loae|::incoming_edge_is_sole_match(@edge_heads[..], @edge_nodes[..], e1.next_len, 2u64, 0u32, 0u32));
+    assert_true(|loae|::incoming_edge_contains(@edge_heads[..], @edge_nodes[..], e1.next_len, 2u64, 0u32, 0u32));
+    assert_true(|loae|::incoming_edge_contains(@edge_heads[..], @edge_nodes[..], e1.next_len, 2u64, 1u32, 3u32));
+    assert_true(!|loae|::incoming_edge_contains(@edge_heads[..], @edge_nodes[..], e1.next_len, 0u64, 0u32, 0u32));
+
+    let e2: |loae|::BucketInsertOutcome = |loae|::incoming_edge_insert(@mutable edge_heads[..], @mutable edge_nodes[..], e1.next_len, 3u64, 2u32, 1u32);
+    assert_true(e2.ok && e2.inserted && e2.next_len == 3u64);
+    let e_full: |loae|::BucketInsertOutcome = |loae|::incoming_edge_insert(@mutable edge_heads[..], @mutable edge_nodes[..], e2.next_len, 1u64, 0u32, 0u32);
+    assert_true(!e_full.ok && !e_full.inserted && e_full.next_len == 3u64);
+
+    // 2. BlockHeldBuckets: union deduplication and isolation across blocks.
+    mutable held_heads: [u32; 3] = [
+        |loae|::BUCKET_EMPTY,
+        |loae|::BUCKET_EMPTY,
+        |loae|::BUCKET_EMPTY
+    ];
+    mutable held_nodes: [|loae|::BlockHeldNode; 2] = zero_value::<[|loae|::BlockHeldNode; 2]>();
+
+    let h0: |loae|::BucketInsertOutcome = |loae|::block_held_union_entry(@mutable held_heads[..], @mutable held_nodes[..], 0u64, 1u64, 7u32, 1u32);
+    assert_true(h0.ok && h0.inserted && h0.next_len == 1u64);
+    let h0_dup: |loae|::BucketInsertOutcome = |loae|::block_held_union_entry(@mutable held_heads[..], @mutable held_nodes[..], h0.next_len, 1u64, 7u32, 1u32);
+    assert_true(h0_dup.ok && !h0_dup.inserted && h0_dup.next_len == 1u64);
+    let h1: |loae|::BucketInsertOutcome = |loae|::block_held_union_entry(@mutable held_heads[..], @mutable held_nodes[..], h0_dup.next_len, 1u64, 3u32, 1u32);
+    assert_true(h1.ok && h1.inserted && h1.next_len == 2u64);
+    assert_true(|loae|::block_held_contains(@held_heads[..], @held_nodes[..], h1.next_len, 1u64, 7u32, 1u32));
+    assert_true(|loae|::block_held_contains(@held_heads[..], @held_nodes[..], h1.next_len, 1u64, 3u32, 1u32));
+    assert_true(!|loae|::block_held_contains(@held_heads[..], @held_nodes[..], h1.next_len, 2u64, 7u32, 1u32));
+    let h_full: |loae|::BucketInsertOutcome = |loae|::block_held_union_entry(@mutable held_heads[..], @mutable held_nodes[..], h1.next_len, 2u64, 9u32, 1u32);
+    assert_true(!h_full.ok && !h_full.inserted);
+
+    // 3. BlockWorkerRange: empty/overflow fail-closed and non-empty commit.
+    let empty_r: |loae|::BlockWorkerRange = |loae|::commit_block_worker_range(0u64, 0u64, 16u64);
+    assert_true(!|loae|::block_worker_range_has_entries(empty_r));
+    let ok_r: |loae|::BlockWorkerRange = |loae|::commit_block_worker_range(4u64, 3u64, 16u64);
+    assert_true(|loae|::block_worker_range_has_entries(ok_r) && ok_r.start == 4u32 && ok_r.end == 7u32);
+    let bad_r: |loae|::BlockWorkerRange = |loae|::commit_block_worker_range(15u64, 3u64, 16u64);
+    assert_true(!|loae|::block_worker_range_has_entries(bad_r));
+}
