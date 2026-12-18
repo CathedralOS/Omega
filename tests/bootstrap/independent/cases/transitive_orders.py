@@ -28457,6 +28457,236 @@ def wildcard_let_full_subrange_extent_and_place_eq_disj_syllogism_cases():
     return pos, neg
 
 
+
+
+def transfer_const_upper_varsum_bounds_and_mut_record_contracts_cases():
+    """Verify transfer exit const-upper discharge against param/slice.length,
+    VariableSum in entry_order_path/formal_offset_bound/MatchExpr splitting,
+    and @mutable record parameter field-pair requires/ensures with guarded sum
+    and tag-13 call chaining."""
+    def neg_case(name, src, expected_status, needle):
+        pkt, _, _, rows = encode([("app", 1)], [], [(0, src)], 0, b"main", paths=["main.omg"])
+        return (name, pkt, (expected_status, rows[0][1] + src.index(needle)))
+
+    pos_all = (
+        b"data Admission [copy] { status: u8; count: u64; }\n"
+        b"machine refused(code: u8) -> Admission\n"
+        b"    ensures result.count == 0u64\n"
+        b"{\n"
+        b"    Admission { status: code, count: 0u64 }\n"
+        b"}\n"
+        b"machine admit(ok: bool, out: @mutable [u64]) -> Admission\n"
+        b"    ensures result.count <= out.length\n"
+        b"{\n"
+        b"    transition ok {\n"
+        b"        false -> refused(1u8),\n"
+        b"        true -> fill(out)\n"
+        b"    }\n"
+        b"    machine fill(dst: @mutable [u64]) -> Admission\n"
+        b"        ensures result.count <= dst.length\n"
+        b"    {\n"
+        b"        transition dst.length > 0u64 {\n"
+        b"            false -> refused(2u8),\n"
+        b"            true -> {\n"
+        b"                dst[0u64] = 9u64;\n"
+        b"                Admission { status: 0u8, count: 1u64 }\n"
+        b"            }\n"
+        b"        }\n"
+        b"    }\n"
+        b"}\n"
+        b"machine count_flags(flags: @[u8], total: u64) -> u64\n"
+        b"    requires total <= flags.length\n"
+        b"    ensures result <= total\n"
+        b"{\n"
+        b"    scan(flags, total, 0u64, total)\n"
+        b"    machine scan(arr: @[u8], rem: u64, acc: u64, tot: u64) -> u64\n"
+        b"        requires tot <= arr.length\n"
+        b"        requires rem <= tot\n"
+        b"        requires acc <= tot - rem\n"
+        b"        ensures result <= tot\n"
+        b"        terminates by rem\n"
+        b"    {\n"
+        b"        match rem == 0u64 {\n"
+        b"            true -> acc,\n"
+        b"            false -> {\n"
+        b"                let idx: u64 = rem - 1u64;\n"
+        b"                let next_acc: u64 = match arr[idx] == 1u8 {\n"
+        b"                    true -> acc + 1u64,\n"
+        b"                    false -> acc\n"
+        b"                };\n"
+        b"                scan(arr, idx, next_acc, tot)\n"
+        b"            }\n"
+        b"        }\n"
+        b"    }\n"
+        b"}\n"
+        b"data StreamState [copy] {\n"
+        b"    used: u64;\n"
+        b"    limit: u64;\n"
+        b"    agg: u64;\n"
+        b"    cap: u64;\n"
+        b"    trunc: bool;\n"
+        b"    flagged: bool;\n"
+        b"}\n"
+        b"machine step_stream(st: @mutable StreamState, n: u64) -> u64\n"
+        b"    requires st.used <= st.limit\n"
+        b"    requires st.agg <= st.cap\n"
+        b"    ensures st.used <= st.limit\n"
+        b"    ensures st.agg <= st.cap\n"
+        b"{\n"
+        b"    match st.trunc {\n"
+        b"        true -> {\n"
+        b"            match n > st.cap - st.agg {\n"
+        b"                true -> 0u64,\n"
+        b"                _ -> {\n"
+        b"                    st.agg = st.agg + n;\n"
+        b"                    let rem: u64 = st.limit - st.used;\n"
+        b"                    let keep: u64 = match n < rem {\n"
+        b"                        true -> n,\n"
+        b"                        _ -> rem\n"
+        b"                    };\n"
+        b"                    match keep < n {\n"
+        b"                        true -> { st.flagged = true; },\n"
+        b"                        _ -> {}\n"
+        b"                    };\n"
+        b"                    st.used = st.used + keep;\n"
+        b"                    keep\n"
+        b"                }\n"
+        b"            }\n"
+        b"        },\n"
+        b"        _ -> {\n"
+        b"            match n > st.limit - st.used {\n"
+        b"                true -> 0u64,\n"
+        b"                _ -> match n > st.cap - st.agg {\n"
+        b"                    true -> 0u64,\n"
+        b"                    _ -> {\n"
+        b"                        st.agg = st.agg + n;\n"
+        b"                        st.used = st.used + n;\n"
+        b"                        n\n"
+        b"                    }\n"
+        b"                }\n"
+        b"            }\n"
+        b"        }\n"
+        b"    }\n"
+        b"}\n"
+        b"machine main() -> u8 {\n"
+        b"    mutable out: [u64; 2];\n"
+        b"    let a1: Admission = admit(true, @mutable out[..]);\n"
+        b"    let a2: Admission = admit(false, @mutable out[0..0]);\n"
+        b"    let flags: [u8; 4] = [1u8, 0u8, 1u8, 1u8];\n"
+        b"    let cnt: u64 = count_flags(@flags[..], 4u64);\n"
+        b"    mutable st: StreamState = StreamState {\n"
+        b"        used: 0u64, limit: 10u64, agg: 0u64, cap: 20u64, trunc: true, flagged: false\n"
+        b"    };\n"
+        b"    let k1: u64 = step_stream(@mutable st, 15u64);\n"
+        b"    let k2: u64 = step_stream(@mutable st, 6u64);\n"
+        b"    match a1.count == 1u64 && a2.count == 0u64 && cnt == 3u64 && k1 == 10u64 && k2 == 0u64 && st.flagged {\n"
+        b"        true -> 42u8,\n"
+        b"        false -> 1u8\n"
+        b"    }\n"
+        b"}\n"
+    )
+
+    neg_transfer_nonzero = (
+        b"data Admission [copy] { count: u64; }\n"
+        b"machine one() -> Admission ensures result.count == 1u64 { Admission { count: 1u64 } }\n"
+        b"machine bad(out: @mutable [u64]) -> Admission\n"
+        b"    ensures result.count <= out.length\n"
+        b"{\n"
+        b"    transition true { true -> one() }\n"
+        b"}\n"
+        b"machine main() -> u8 { mutable buf: [u64; 1]; let _: Admission = bad(@mutable buf[..]); 0u8 }\n"
+    )
+
+    neg_transfer_strict_zero = (
+        b"data Admission [copy] { count: u64; }\n"
+        b"machine zero() -> Admission ensures result.count == 0u64 { Admission { count: 0u64 } }\n"
+        b"machine bad(out: @mutable [u64]) -> Admission\n"
+        b"    ensures result.count < out.length\n"
+        b"{\n"
+        b"    transition true { true -> zero() }\n"
+        b"}\n"
+        b"machine main() -> u8 { mutable buf: [u64; 1]; let _: Admission = bad(@mutable buf[..]); 0u8 }\n"
+    )
+
+    neg_varsum_no_rem_guard = (
+        b"machine bad(rem: u64, acc: u64, tot: u64) -> u64\n"
+        b"    requires rem <= tot\n"
+        b"    requires acc <= tot - rem\n"
+        b"{\n"
+        b"    acc + 1u64\n"
+        b"}\n"
+        b"machine main() -> u8 { let _: u64 = bad(0u64, 0u64, 0u64); 0u8 }\n"
+    )
+
+    neg_mut_rec_clobber_guard = (
+        b"data S [copy] { used: u64; limit: u64; }\n"
+        b"machine bad(st: @mutable S, n: u64) -> u64\n"
+        b"    requires st.used <= st.limit\n"
+        b"{\n"
+        b"    match n > st.limit - st.used {\n"
+        b"        true -> 0u64,\n"
+        b"        _ -> {\n"
+        b"            st.limit = 0u64;\n"
+        b"            st.used = st.used + n;\n"
+        b"            n\n"
+        b"        }\n"
+        b"    }\n"
+        b"}\n"
+        b"machine main() -> u8 { mutable s: S = S { used: 0u64, limit: 1u64 }; let _: u64 = bad(@mutable s, 1u64); 0u8 }\n"
+    )
+
+    neg_mut_rec_clobber_ensures = (
+        b"data S [copy] { used: u64; limit: u64; }\n"
+        b"machine bad(st: @mutable S, n: u64) -> u64\n"
+        b"    requires st.used <= st.limit\n"
+        b"    ensures st.used <= st.limit\n"
+        b"{\n"
+        b"    match n > st.limit - st.used {\n"
+        b"        true -> 0u64,\n"
+        b"        _ -> {\n"
+        b"            st.used = st.used + n;\n"
+        b"            st.limit = 0u64;\n"
+        b"            n\n"
+        b"        }\n"
+        b"    }\n"
+        b"}\n"
+        b"machine main() -> u8 { mutable s: S = S { used: 0u64, limit: 1u64 }; let _: u64 = bad(@mutable s, 1u64); 0u8 }\n"
+    )
+
+    neg_mut_rec_clobber_chain = (
+        b"data S [copy] { used: u64; limit: u64; }\n"
+        b"machine step(st: @mutable S, n: u64) -> u64\n"
+        b"    requires st.used <= st.limit\n"
+        b"    ensures st.used <= st.limit\n"
+        b"{\n"
+        b"    match n > st.limit - st.used {\n"
+        b"        true -> 0u64,\n"
+        b"        _ -> { st.used = st.used + n; n }\n"
+        b"    }\n"
+        b"}\n"
+        b"machine main() -> u8 {\n"
+        b"    mutable s: S = S { used: 0u64, limit: 10u64 };\n"
+        b"    let _: u64 = step(@mutable s, 2u64);\n"
+        b"    s.used = 99u64;\n"
+        b"    let _: u64 = step(@mutable s, 1u64);\n"
+        b"    0u8\n"
+        b"}\n"
+    )
+
+    pos_pkt = encode([("app", 1)], [], [(0, pos_all)], 0, b"main", paths=["main.omg"])[0]
+    return (
+        [("pr139-transfer-const-varsum-mut-record", pos_pkt, 42)],
+        [
+            neg_case("pr139-neg-transfer-nonzero", neg_transfer_nonzero, 2, b"ensures result.count <= out.length"),
+            neg_case("pr139-neg-transfer-strict-zero", neg_transfer_strict_zero, 2, b"ensures result.count < out.length"),
+            neg_case("pr139-neg-varsum-no-rem-guard", neg_varsum_no_rem_guard, 2, b"+ 1u64"),
+            neg_case("pr139-neg-mut-rec-clobber-guard", neg_mut_rec_clobber_guard, 2, b"+ n;"),
+            neg_case("pr139-neg-mut-rec-clobber-ensures", neg_mut_rec_clobber_ensures, 2, b"ensures st.used <= st.limit"),
+            neg_case("pr139-neg-mut-rec-clobber-chain", neg_mut_rec_clobber_chain, 2, b"step(@mutable s, 1u64)"),
+        ],
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -28883,6 +29113,9 @@ if __name__ == "__main__":
     wl_pr138_pos, wl_pr138_neg = wildcard_let_full_subrange_extent_and_place_eq_disj_syllogism_cases()
     programs.extend(wl_pr138_pos)
     refusals.extend(wl_pr138_neg)
+    tc_pr139_pos, tc_pr139_neg = transfer_const_upper_varsum_bounds_and_mut_record_contracts_cases()
+    programs.extend(tc_pr139_pos)
+    refusals.extend(tc_pr139_neg)
     run_cases(__doc__, programs, refusals)
 
 

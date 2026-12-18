@@ -857,6 +857,13 @@ machine OmegaScalarCompiler::wide_sum_fits_bounded(@mutable self, source: @[u8],
         transition (hi >= 0) && (omega_unsigned_width(self.cell_types[98304 + hi]) > 0) &&
             (omega_unsigned_width(self.cell_types[98304 + hi]) <= width) {
             true -> 1
+            _ -> guard_diff_fits(self.guard_diff_upper_operand(state, before, left, right, guard, truth, 0, try_enclosing))
+        }
+    }
+    machine guard_diff_fits(hi: i32) {
+        transition (hi >= 0) && (omega_unsigned_width(self.cell_types[98304 + hi]) > 0) &&
+            (omega_unsigned_width(self.cell_types[98304 + hi]) <= width) {
+            true -> 1
             _ -> diff_readd(left, right, 1)
         }
     }
@@ -2135,7 +2142,7 @@ machine OmegaScalarCompiler::midpoint_upper_operand(
     }
     machine direct_diff(a: i32, b: i32, q: i32, retry: i32) {
         transition strict_needed == 0 {
-            true -> check_sub(a, (require_stable == 1) || (q != b),
+            true -> check_sub(a, q, (require_stable == 1) || (q != b),
                 self.parser.binary_expressions[self.value_payloads[q]], retry)
             _ -> swapped(retry)
         }
@@ -2169,10 +2176,10 @@ machine OmegaScalarCompiler::midpoint_upper_operand(
     ) {
         let width_only: i32 = (require_stable == 2) && (strict_needed == 0);
         transition ((need_stable == 0) ||
-            ((self.stable_predicate(state, srow.right) == 1) &&
-                ((width_only == 1) || (self.stable_predicate(state, srow.left) == 1)))) &&
-            ((q == b) || (self.stable_predicate(state, cand) == 1)) &&
-            (self.same_unsigned_value(a, srow.right) == 1) &&
+            ((self.expr_unchanged_between(state, self.value_befores[diff], before, srow.right) == 1) &&
+                ((width_only == 1) || (self.expr_unchanged_between(state, self.value_befores[diff], before, srow.left) == 1)))) &&
+            ((q == b) || (self.expr_unchanged_between(state, self.value_befores[q], before, cand) == 1)) &&
+            (self.same_unsigned_or_place(a, srow.right) == 1) &&
             ((width_only == 1) ||
                 (self.prove_actual_scalar_order(source, state, before, srow.right, srow.left, guard, truth, 0) == 1)) &&
             (self.match_meets_bound(source, state, self.value_befores[q], row,
@@ -2208,17 +2215,17 @@ machine OmegaScalarCompiler::midpoint_upper_operand(
     }
     machine check_diff(a: i32, b: i32, q: i32, qrow: OmegaBinaryExpressionSyntax, diff: i32, retry: i32) {
         transition self.value_kinds[diff] {
-            OmegaCheckedValueKind::ExactSubtraction -> check_sub(a, (require_stable == 1) || (q != b) || (diff != qrow.left),
+            OmegaCheckedValueKind::ExactSubtraction -> check_sub(a, diff, (require_stable == 1) || (q != b) || (diff != qrow.left),
                 self.parser.binary_expressions[self.value_payloads[diff]], retry)
             _ -> swapped(retry)
         }
     }
-    machine check_sub(a: i32, need_stable: i32, srow: OmegaBinaryExpressionSyntax, retry: i32) {
+    machine check_sub(a: i32, diff: i32, need_stable: i32, srow: OmegaBinaryExpressionSyntax, retry: i32) {
         let width_only: i32 = (require_stable == 2) && (strict_needed == 0);
         transition ((need_stable == 0) ||
-            ((self.stable_predicate(state, srow.right) == 1) &&
-                ((width_only == 1) || (self.stable_predicate(state, srow.left) == 1)))) &&
-            (self.same_unsigned_value(a, srow.right) == 1) &&
+            ((self.expr_unchanged_between(state, self.value_befores[diff], before, srow.right) == 1) &&
+                ((width_only == 1) || (self.expr_unchanged_between(state, self.value_befores[diff], before, srow.left) == 1)))) &&
+            (self.same_unsigned_or_place(a, srow.right) == 1) &&
             ((width_only == 1) ||
                 (self.prove_actual_scalar_order(source, state, before, srow.right, srow.left, guard, truth, strict_needed) == 1)) {
             true -> srow.left
@@ -2512,3 +2519,297 @@ machine OmegaScalarCompiler::local_field_value_upper(
 }
 
 
+
+// Prove that a fixed-offset place `(root, off, ext)` is not modified on the
+// active control-flow path between statement offsets `from_before` and `to_before`.
+machine OmegaScalarCompiler::place_unchanged_between(
+    @mutable self, state: i32, from_before: i32, to_before: i32, root: i32, off: i32, ext: i32
+) -> i32 {
+    let body: OmegaMachineStateSyntax = self.parser.machine_states[self.local_state_row(state)];
+    transition (from_before >= 0) && (to_before >= from_before) && (to_before < body.statement_count) {
+        true -> check_trivial(body.first_statement)
+        _ -> 0
+    }
+    machine check_trivial(base: i32) {
+        transition from_before == to_before {
+            true -> 1
+            _ -> check_calls(base)
+        }
+    }
+    machine check_calls(base: i32) {
+        transition self.call_effects.preserves_since(state, from_before, to_before - 1, root, off) {
+            1 -> next(base, to_before - 1, self.enclosing_match_edges[base + to_before])
+            _ -> 0
+        }
+    }
+    machine next(base: i32, cursor: i32, active_edge: i32) {
+        transition cursor >= from_before {
+            true -> stmt(base, cursor, active_edge, self.parser.statements[base + cursor])
+            _ -> 1
+        }
+    }
+    machine stmt(base: i32, cursor: i32, active_edge: i32, row: OmegaStatementSyntax) {
+        transition row.kind {
+            OmegaStatementKind::LocalData -> next(base, cursor - 1, active_edge)
+            OmegaStatementKind::Call -> next(base, cursor - 1, active_edge)
+            OmegaStatementKind::UnitExpression -> next(base, cursor - 1, active_edge)
+            OmegaStatementKind::Discard -> next(base, cursor - 1, active_edge)
+            OmegaStatementKind::Transition -> next(base, cursor - 1, active_edge)
+            OmegaStatementKind::Expression -> next(base, cursor - 1, active_edge)
+            OmegaStatementKind::CrashTrap -> next(base, cursor - 1, active_edge)
+            OmegaStatementKind::ArmResult -> next(base, cursor - 1, active_edge)
+            OmegaStatementKind::MatchTest -> match_test(base, cursor, active_edge)
+            OmegaStatementKind::MatchOtherwise -> match_otherwise(base, cursor, active_edge, row.item_index)
+            OmegaStatementKind::MatchEnd -> next(base, cursor - 1, active_edge)
+            OmegaStatementKind::JoinedResult -> next(base, cursor - 1, active_edge)
+            OmegaStatementKind::ArmJoin -> next(base, cursor - 1, active_edge)
+            OmegaStatementKind::CaseArmBody -> next(base, cursor - 1, active_edge)
+            OmegaStatementKind::Assembly -> target(base, cursor, active_edge, self.parser.expressions[row.item_index].payload2)
+            OmegaStatementKind::Assignment -> target(base, cursor, active_edge, self.parser.assignment_statements[row.item_index].target)
+            _ -> 0
+        }
+    }
+    machine match_test(base: i32, cursor: i32, active_edge: i32) {
+        transition active_edge == base + cursor + 1 {
+            true -> next(base, cursor - 1, self.enclosing_match_edges[base + cursor])
+            _ -> next(base, cursor - 1, active_edge)
+        }
+    }
+    machine match_otherwise(base: i32, cursor: i32, active_edge: i32, mtest: i32) {
+        transition (active_edge == -1 - mtest) && (mtest >= base) {
+            true -> next(base, (mtest - base) - 1, self.enclosing_match_edges[mtest])
+            _ -> next(base, cursor - 1, active_edge)
+        }
+    }
+    machine target(base: i32, cursor: i32, active_edge: i32, tgt: i32) {
+        transition (self.place_roots[tgt] != root) ||
+            (self.place_offsets[tgt] + self.place_extent[tgt] <= off) ||
+            (off + ext <= self.place_offsets[tgt]) {
+            true -> next(base, cursor - 1, active_edge)
+            _ -> 0
+        }
+    }
+}
+
+// Prove that a pure expression evaluates to the same value at `to_before` as
+// it did at `from_before` (either statically stable or every referenced place
+// is unmodified between `from_before` and `to_before`).
+machine OmegaScalarCompiler::expr_unchanged_between(
+    @mutable self, state: i32, from_before: i32, to_before: i32, expr: i32
+) -> i32 {
+    transition expr >= 0 {
+        true -> fast()
+        _ -> 0
+    }
+    machine fast() {
+        transition self.stable_predicate(state, expr) {
+            1 -> 1
+            _ -> self.expr_unchanged_walk(state, from_before, to_before, expr, 12)
+        }
+    }
+}
+
+machine OmegaScalarCompiler::expr_unchanged_walk(
+    @mutable self, state: i32, from_before: i32, to_before: i32, e: i32, depth: i32
+) -> i32 {
+    transition (e >= 0) && (depth > 0) {
+        true -> kind()
+        _ -> 0
+    }
+    machine kind() {
+        transition self.value_kinds[e] {
+            OmegaCheckedValueKind::Literal -> 1
+            OmegaCheckedValueKind::WideLiteral -> 1
+            OmegaCheckedValueKind::NegativeI32Literal -> 1
+            OmegaCheckedValueKind::Place -> place()
+            OmegaCheckedValueKind::RepresentationCast -> self.expr_unchanged_walk(state, from_before, to_before, self.value_payloads[e], depth - 1)
+            OmegaCheckedValueKind::ExactSubtraction -> bin(self.parser.binary_expressions[self.value_payloads[e]])
+            OmegaCheckedValueKind::ExactAddition -> bin(self.parser.binary_expressions[self.value_payloads[e]])
+            OmegaCheckedValueKind::ExactWordArithmetic -> bin(self.parser.binary_expressions[self.parser.expressions[e].payload0])
+            OmegaCheckedValueKind::WidthBoundArithmetic -> bin(self.parser.binary_expressions[self.parser.expressions[e].payload0])
+            OmegaCheckedValueKind::WordOperation -> bin(self.parser.binary_expressions[self.parser.expressions[e].payload0])
+            OmegaCheckedValueKind::BooleanBinary -> bin(self.parser.binary_expressions[self.parser.expressions[e].payload0])
+            OmegaCheckedValueKind::LogicalNot -> self.expr_unchanged_walk(state, from_before, to_before,
+                self.parser.unary_expressions[self.parser.expressions[e].payload0].operand, depth - 1)
+            _ -> 0
+        }
+    }
+    machine bin(row: OmegaBinaryExpressionSyntax) {
+        return (self.expr_unchanged_walk(state, from_before, to_before, row.left, depth - 1) == 1) &&
+            (self.expr_unchanged_walk(state, from_before, to_before, row.right, depth - 1) == 1);
+    }
+    machine place() {
+        transition (self.place_offsets[e] >= 0) && (self.place_extent[e] > 0) &&
+            (self.index_plans[e].schema == 0) {
+            true -> self.place_unchanged_between(state, from_before, to_before,
+                self.place_roots[e], self.place_offsets[e], self.place_extent[e])
+            _ -> 0
+        }
+    }
+}
+
+machine OmegaScalarCompiler::guard_diff_upper_in_expr(
+    @mutable self, left: i32, right: i32, g: i32, t: i32, strict: i32, depth: i32
+) -> i32 {
+    transition (g >= 0) && (depth > 0) {
+        true -> gkind()
+        _ -> -1
+    }
+    machine gkind() {
+        transition self.value_kinds[g] {
+            OmegaCheckedValueKind::LogicalNot -> self.guard_diff_upper_in_expr(left, right,
+                self.parser.unary_expressions[self.parser.expressions[g].payload0].operand, 1 - t, strict, depth - 1)
+            OmegaCheckedValueKind::BooleanBinary -> gbin(
+                self.parser.binary_expressions[self.parser.expressions[g].payload0])
+            _ -> -1
+        }
+    }
+    machine gbin(row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::And -> glogic_and(row)
+            OmegaBinaryOperatorKind::Or -> glogic_or(row)
+            OmegaBinaryOperatorKind::LessEqual -> gcmp_dir(row.left, row.right, 0)
+            OmegaBinaryOperatorKind::Less -> gcmp_dir(row.left, row.right, 1)
+            OmegaBinaryOperatorKind::GreaterEqual -> gcmp_dir(row.right, row.left, 0)
+            OmegaBinaryOperatorKind::Greater -> gcmp_dir(row.right, row.left, 1)
+            _ -> -1
+        }
+    }
+    machine glogic_and(row: OmegaBinaryExpressionSyntax) {
+        transition t == 1 {
+            true -> glogic_left(row, self.guard_diff_upper_in_expr(left, right, row.left, t, strict, depth - 1))
+            _ -> -1
+        }
+    }
+    machine glogic_or(row: OmegaBinaryExpressionSyntax) {
+        transition t == 0 {
+            true -> glogic_left(row, self.guard_diff_upper_in_expr(left, right, row.left, t, strict, depth - 1))
+            _ -> -1
+        }
+    }
+    machine glogic_left(row: OmegaBinaryExpressionSyntax, found: i32) {
+        transition found >= 0 {
+            true -> found
+            _ -> self.guard_diff_upper_in_expr(left, right, row.right, t, strict, depth - 1)
+        }
+    }
+    machine gcmp_dir(low: i32, high: i32, cmp_strict: i32) {
+        transition t {
+            1 -> gcmp_norm(low, high, cmp_strict)
+            _ -> gcmp_norm(high, low, 1 - cmp_strict)
+        }
+    }
+    machine gcmp_norm(small: i32, diff_expr: i32, have_strict: i32) {
+        transition have_strict >= strict {
+            true -> gcmp_diff(small, diff_expr)
+            _ -> -1
+        }
+    }
+    machine gcmp_diff(small: i32, diff_expr: i32) {
+        transition self.value_kinds[diff_expr] {
+            OmegaCheckedValueKind::ExactSubtraction -> gcmp_match(small,
+                self.parser.binary_expressions[self.value_payloads[diff_expr]])
+            OmegaCheckedValueKind::ExactWordArithmetic -> gcmp_word(small,
+                self.parser.binary_expressions[self.parser.expressions[diff_expr].payload0])
+            OmegaCheckedValueKind::WidthBoundArithmetic -> gcmp_word(small,
+                self.parser.binary_expressions[self.parser.expressions[diff_expr].payload0])
+            _ -> -1
+        }
+    }
+    machine gcmp_word(small: i32, srow: OmegaBinaryExpressionSyntax) {
+        transition srow.operator {
+            OmegaBinaryOperatorKind::Subtract -> gcmp_match(small, srow)
+            _ -> -1
+        }
+    }
+    machine gcmp_match(small: i32, srow: OmegaBinaryExpressionSyntax) {
+        transition (((self.same_unsigned_or_place(small, right) == 1) && (self.same_unsigned_or_place(srow.right, left) == 1)) ||
+            ((self.same_unsigned_or_place(small, left) == 1) && (self.same_unsigned_or_place(srow.right, right) == 1))) &&
+            (omega_unsigned_width(self.cell_types[98304 + srow.left]) > 0) {
+            true -> srow.left
+            _ -> -1
+        }
+    }
+}
+
+// If active `(guard, truth)` (or an unchanged enclosing match guard when
+// `try_enclosing == 1`) implies `b <= limit - a` (or `<` when `strict == 1`,
+// or symmetrically `a <= limit - b`) for a checked unsigned subtraction
+// `limit - a`, return `limit` (establishing `a + b <=/< limit`).
+machine OmegaScalarCompiler::guard_diff_upper_operand(
+    @mutable self, state: i32, before: i32, left: i32, right: i32,
+    guard: i32, truth: i32, strict: i32, try_enclosing: i32
+) -> i32 {
+    transition guard >= 0 {
+        true -> try_active(self.guard_diff_upper_in_expr(left, right, guard, truth, strict, 8))
+        _ -> enclosing()
+    }
+    machine try_active(found: i32) {
+        transition found >= 0 {
+            true -> found
+            _ -> enclosing()
+        }
+    }
+    machine enclosing() {
+        let body: OmegaMachineStateSyntax = self.parser.machine_states[self.local_state_row(state)];
+        transition (try_enclosing == 1) && (before >= 0) && (before < body.statement_count) {
+            true -> enc_next(body.first_statement, self.enclosing_match_edges[body.first_statement + before])
+            _ -> -1
+        }
+    }
+    machine enc_next(base: i32, edge: i32) {
+        transition edge > 0 { true -> enc_check(base, edge - 1, 1) _ -> enc_neg(base, edge) }
+    }
+    machine enc_neg(base: i32, edge: i32) {
+        transition edge < 0 { true -> enc_check(base, -1 - edge, 0) _ -> -1 }
+    }
+    machine enc_check(base: i32, test: i32, ctruth: i32) {
+        let cond: i32 = self.parser.statements[test].item_index;
+        transition (self.pure_value(cond) == 1) &&
+            (self.expr_unchanged_between(state, test - base, before, cond) == 1) {
+            true -> enc_try(base, test, self.guard_diff_upper_in_expr(left, right, cond, ctruth, strict, 8))
+            _ -> enc_next(base, self.enclosing_match_edges[test])
+        }
+    }
+    machine enc_try(base: i32, test: i32, found: i32) {
+        transition found >= 0 {
+            true -> found
+            _ -> enc_next(base, self.enclosing_match_edges[test])
+        }
+    }
+}
+
+// Match two unsigned expressions that denote either the same immutable value
+// or the exact same fixed-offset place (callers must independently establish
+// that the place is unchanged between the two evaluation points).
+machine OmegaScalarCompiler::same_unsigned_or_place(@mutable self, left: i32, right: i32) -> i32 {
+    transition self.same_unsigned_value(left, right) {
+        1 -> 1
+        _ -> place_left()
+    }
+    machine place_left() {
+        transition (left >= 0) && (right >= 0) {
+            true -> kind_left()
+            _ -> 0
+        }
+    }
+    machine kind_left() {
+        transition self.value_kinds[left] {
+            OmegaCheckedValueKind::Place -> kind_right()
+            _ -> 0
+        }
+    }
+    machine kind_right() {
+        transition self.value_kinds[right] {
+            OmegaCheckedValueKind::Place -> (self.place_roots[left] == self.place_roots[right]) &&
+                (self.place_offsets[left] == self.place_offsets[right]) &&
+                (self.place_fields[left] == self.place_fields[right]) &&
+                (self.place_indirect[left] == self.place_indirect[right]) &&
+                (self.place_types[left] == self.place_types[right]) &&
+                (self.place_offsets[left] >= 0) &&
+                (self.index_plans[left].schema == 0) && (self.index_plans[right].schema == 0) &&
+                (omega_unsigned_width(self.place_types[left]) > 0)
+            _ -> 0
+        }
+    }
+}

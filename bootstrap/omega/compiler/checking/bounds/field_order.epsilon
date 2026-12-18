@@ -134,8 +134,202 @@ machine OmegaScalarCompiler::prove_record_field_pair_order(@mutable self, source
                 lroot, loff, bound.field, self.field_types[bound.field],
                 rroot, roff, bound.right_field, self.field_types[bound.right_field], goal) == 1) {
             true -> 1
-            _ -> self.entry_field_pair_order(state, before, lroot, loff, bound.field,
-                rroot, roff, bound.right_field, strict)
+            _ -> fallback(lroot, loff, rroot, roff)
+        }
+    }
+    machine fallback(lroot: i32, loff: i32, rroot: i32, roff: i32) {
+        transition self.entry_field_pair_order(state, before, lroot, loff, bound.field,
+            rroot, roff, bound.right_field, strict) {
+            1 -> 1
+            _ -> local_or_call(lroot, loff, rroot, roff)
+        }
+    }
+    machine local_or_call(lroot: i32, loff: i32, rroot: i32, roff: i32) {
+        transition lroot == rroot {
+            true -> self.prove_local_or_call_field_pair_order(source, state, before,
+                lroot, loff, bound.field, roff, bound.right_field, guard, truth, strict)
+            _ -> 0
+        }
+    }
+}
+
+// Prove `root.<lfield> <=/< root.<rfield>` at `before` from either a prior
+// call whose exit contract establishes tag-13 `param.<lfield> <=/< param.<rfield>`
+// or a local record declaration's initializer, when neither field is modified
+// on the active path afterwards.
+machine OmegaScalarCompiler::prove_local_or_call_field_pair_order(
+    @mutable self, source: @[u8], state: i32, before: i32,
+    root: i32, loff: i32, lfield: i32, roff: i32, rfield: i32,
+    guard: i32, truth: i32, strict: i32
+) -> i32 {
+    let body: OmegaMachineStateSyntax = self.parser.machine_states[self.local_state_row(state)];
+    transition (before > 0) && (before < body.statement_count) {
+        true -> step(body.first_statement, before - 1, self.enclosing_match_edges[body.first_statement + before])
+        _ -> 0
+    }
+    machine step(base: i32, cursor: i32, active_edge: i32) {
+        transition cursor >= 0 {
+            true -> inspect(base, cursor, active_edge, self.parser.statements[base + cursor])
+            _ -> 0
+        }
+    }
+    machine inspect(base: i32, cursor: i32, active_edge: i32, row: OmegaStatementSyntax) {
+        transition row.kind {
+            OmegaStatementKind::LocalData -> local_stmt(base, cursor, active_edge, row.item_index,
+                self.parser.local_data_statements[row.item_index])
+            OmegaStatementKind::Call -> call_stmt(base, cursor, active_edge, row.item_index)
+            OmegaStatementKind::Assignment -> assign_stmt(base, cursor, active_edge,
+                self.parser.assignment_statements[row.item_index].target)
+            OmegaStatementKind::Assembly -> assign_stmt(base, cursor, active_edge,
+                self.parser.expressions[row.item_index].payload2)
+            OmegaStatementKind::MatchTest -> match_test(base, cursor, active_edge)
+            OmegaStatementKind::MatchOtherwise -> match_otherwise(base, cursor, active_edge, row.item_index)
+            OmegaStatementKind::MatchEnd -> step(base, cursor - 1, active_edge)
+            OmegaStatementKind::UnitExpression -> step(base, cursor - 1, active_edge)
+            OmegaStatementKind::Discard -> step(base, cursor - 1, active_edge)
+            OmegaStatementKind::ArmResult -> step(base, cursor - 1, active_edge)
+            OmegaStatementKind::JoinedResult -> step(base, cursor - 1, active_edge)
+            OmegaStatementKind::ArmJoin -> step(base, cursor - 1, active_edge)
+            _ -> 0
+        }
+    }
+    machine match_test(base: i32, cursor: i32, active_edge: i32) {
+        transition active_edge == base + cursor + 1 {
+            true -> step(base, cursor - 1, self.enclosing_match_edges[base + cursor])
+            _ -> step(base, cursor - 1, active_edge)
+        }
+    }
+    machine match_otherwise(base: i32, cursor: i32, active_edge: i32, mtest: i32) {
+        transition (active_edge == -1 - mtest) && (mtest >= base) {
+            true -> step(base, (mtest - base) - 1, self.enclosing_match_edges[mtest])
+            _ -> step(base, cursor - 1, active_edge)
+        }
+    }
+    machine assign_stmt(base: i32, cursor: i32, active_edge: i32, tgt: i32) {
+        transition (self.place_roots[tgt] != root) ||
+            (((self.place_offsets[tgt] + self.place_extent[tgt] <= loff) || (loff + 8 <= self.place_offsets[tgt])) &&
+             ((self.place_offsets[tgt] + self.place_extent[tgt] <= roff) || (roff + 8 <= self.place_offsets[tgt]))) {
+            true -> step(base, cursor - 1, active_edge)
+            _ -> 0
+        }
+    }
+    machine local_stmt(base: i32, cursor: i32, active_edge: i32, lidx: i32, lrow: OmegaLocalDataStatementSyntax) {
+        transition (root == 65536 + lidx) && (self.enclosing_match_edges[base + cursor] == active_edge) {
+            true -> local_decl(cursor, lrow)
+            _ -> local_init_call(base, cursor, active_edge, lrow)
+        }
+    }
+    machine local_decl(cursor: i32, lrow: OmegaLocalDataStatementSyntax) {
+        transition (self.call_effects.preserves_since(state, cursor + 1, before - 1, root, loff) == 1) &&
+            (self.call_effects.preserves_since(state, cursor + 1, before - 1, root, roff) == 1) {
+            true -> local_decl_init(lrow)
+            _ -> 0
+        }
+    }
+    machine local_decl_init(lrow: OmegaLocalDataStatementSyntax) {
+        transition lrow.has_initial_value {
+            0 -> strict == 0
+            _ -> local_decl_rec(lrow.initial_value)
+        }
+    }
+    machine local_decl_rec(init_expr: i32) {
+        transition init_expr >= 0 {
+            true -> local_decl_rec_kind(init_expr)
+            _ -> 0
+        }
+    }
+    machine local_decl_rec_kind(init_expr: i32) {
+        transition self.value_kinds[init_expr] {
+            OmegaCheckedValueKind::RecordLiteral -> local_decl_fields(init_expr,
+                self.order_initializer(init_expr, loff, lfield),
+                self.order_initializer(init_expr, roff, rfield),
+                self.parser.struct_literals[self.parser.expressions[init_expr].payload0].has_omission)
+            _ -> 0
+        }
+    }
+    machine local_decl_fields(init_expr: i32, lval: i32, rval: i32, has_om: i32) {
+        transition (lval < 0) && (has_om == 1) && (strict == 0) {
+            true -> 1
+            _ -> local_decl_pair(lval, rval)
+        }
+    }
+    machine local_decl_pair(lval: i32, rval: i32) {
+        transition (lval >= 0) && (rval >= 0) &&
+            (self.stable_bound_argument(state, lval) == 1) &&
+            (self.stable_bound_argument(state, rval) == 1) {
+            true -> self.prove_actual_scalar_order(source, state, before, lval, rval, guard, truth, strict)
+            _ -> 0
+        }
+    }
+    machine local_init_call(base: i32, cursor: i32, active_edge: i32, lrow: OmegaLocalDataStatementSyntax) {
+        transition (lrow.has_initial_value == 1) && (lrow.initial_value >= 0) {
+            true -> call_stmt(base, cursor, active_edge, lrow.initial_value)
+            _ -> step(base, cursor - 1, active_edge)
+        }
+    }
+    machine call_stmt(base: i32, cursor: i32, active_edge: i32, expr: i32) {
+        transition expr >= 0 {
+            true -> call_stmt_kind(base, cursor, active_edge, expr)
+            _ -> step(base, cursor - 1, active_edge)
+        }
+    }
+    machine call_stmt_kind(base: i32, cursor: i32, active_edge: i32, expr: i32) {
+        transition self.value_kinds[expr] {
+            OmegaCheckedValueKind::Call -> call_stmt_check(base, cursor, active_edge, expr)
+            _ -> step(base, cursor - 1, active_edge)
+        }
+    }
+    machine call_stmt_check(base: i32, cursor: i32, active_edge: i32, expr: i32) {
+        transition (self.enclosing_match_edges[base + cursor] == active_edge) &&
+            (self.call_effects.preserves_since(state, cursor + 1, before - 1, root, loff) == 1) &&
+            (self.call_effects.preserves_since(state, cursor + 1, before - 1, root, roff) == 1) &&
+            (self.call_establishes_field_pair(expr, root, lfield, rfield, strict) == 1) {
+            true -> 1
+            _ -> step(base, cursor - 1, active_edge)
+        }
+    }
+}
+
+machine OmegaScalarCompiler::call_establishes_field_pair(
+    @mutable self, call_expr: i32, root: i32, lfield: i32, rfield: i32, strict: i32
+) -> i32 {
+    let callee: i32 = self.value_payloads[call_expr];
+    transition (callee >= 0) && (callee < self.program_state_count()) {
+        true -> scan(callee, self.parser.call_expressions[self.parser.expressions[call_expr].payload0], 0)
+        _ -> 0
+    }
+    machine scan(callee: i32, crow: OmegaCallExpressionSyntax, offset: i32) {
+        transition offset < self.result_field_bound_count[callee] {
+            true -> check(callee, crow, offset,
+                self.result_field_bounds[self.result_field_bound_first[callee] + offset])
+            _ -> 0
+        }
+    }
+    machine check(callee: i32, crow: OmegaCallExpressionSyntax, offset: i32, b: OmegaResultFieldBound) {
+        transition (b.is_slice_len == 13) && (b.outer_field == lfield) && (b.field == rfield) &&
+            (b.strict >= strict) && (b.param_offset >= 0) && (b.param_offset < crow.argument_count) {
+            true -> arg_match(callee, crow, offset, self.parser.call_arguments[crow.first_argument + b.param_offset])
+            _ -> scan(callee, crow, offset + 1)
+        }
+    }
+    machine arg_match(callee: i32, crow: OmegaCallExpressionSyntax, offset: i32, arg: i32) {
+        transition self.value_kinds[arg] {
+            OmegaCheckedValueKind::ForwardedReference -> arg_fwd(callee, crow, offset, self.value_payloads[arg])
+            OmegaCheckedValueKind::Borrow -> arg_borrow(callee, crow, offset, self.value_payloads[arg])
+            _ -> scan(callee, crow, offset + 1)
+        }
+    }
+    machine arg_fwd(callee: i32, crow: OmegaCallExpressionSyntax, offset: i32, slot: i32) {
+        transition slot == root {
+            true -> 1
+            _ -> scan(callee, crow, offset + 1)
+        }
+    }
+    machine arg_borrow(callee: i32, crow: OmegaCallExpressionSyntax, offset: i32, place: i32) {
+        transition (self.place_roots[place] == root) && (self.place_offsets[place] == 0) &&
+            (self.place_fields[place] < 0) && (self.index_plans[place].schema == 0) {
+            true -> 1
+            _ -> scan(callee, crow, offset + 1)
         }
     }
 }
