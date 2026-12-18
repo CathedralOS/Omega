@@ -14,3 +14,104 @@ public machine leaf_copy_builder_state_new(
 ) -> |lcl|::LcBuilderState {
     |lcl|::lc_builder_state_new()
 }
+
+public machine leaf_copy_builder_state_header_new(
+) -> |lcl|::LcBuilderStateHeader {
+    |lcl|::lc_builder_state_header_new()
+}
+
+public machine leaf_copy_emit_copy_from_fragments_slices(
+    operation_id: u64,
+    src_place_id: u64,
+    destination: |lcl|::LcCopyEnd,
+    byte_offset: u32,
+    shape_byte_size: u32,
+    index_count: u64,
+    st: @mutable |lcl|::LcBuilderStateHeader,
+    insts: @mutable [|lcl|::LcEmittedInst],
+    fragments: @[|aliasing|::TransportFragmentEntry],
+    pending_ops: @mutable [u64],
+    collected_scratch: @mutable [|aliasing|::TransportFragmentEntry]
+) -> |lcl|::LcStatus {
+    |lcl|::emit_copy_from_fragments_slices(
+        operation_id,
+        src_place_id,
+        destination,
+        byte_offset,
+        shape_byte_size,
+        index_count,
+        st,
+        insts,
+        fragments,
+        pending_ops,
+        collected_scratch
+    )
+}
+
+public machine leaf_copy_emit_leaf_copy_slices(
+    input: |lcl|::LcLeafCopyInput,
+    indices: @[|lcl|::LcRuntimeIndex],
+    st: @mutable |lcl|::LcBuilderStateHeader,
+    insts: @mutable [|lcl|::LcEmittedInst],
+    local_slots: @mutable [|lcl|::LcLocalSlot],
+    pointers: @mutable [|aliasing|::PointerBinding],
+    fragments: @mutable [|aliasing|::TransportFragmentEntry],
+    owned_copies: @mutable [|lcl|::LcOwnedCopy],
+    pending_ops: @mutable [u64],
+    pending_values: @mutable [u32],
+    pending_obligations: @mutable [u32],
+    collected_scratch: @mutable [|aliasing|::TransportFragmentEntry]
+) -> |lcl|::LcStatus {
+    |lcl|::emit_leaf_copy_slices(
+        input,
+        indices,
+        st,
+        insts,
+        local_slots,
+        pointers,
+        fragments,
+        owned_copies,
+        pending_ops,
+        pending_values,
+        pending_obligations,
+        collected_scratch
+    )
+}
+
+public machine leaf_copy_emit_reseat_slices(
+    input: |lcl|::LcReseatInput,
+    indices: @[|lcl|::LcRuntimeIndex],
+    st: @mutable |lcl|::LcBuilderStateHeader,
+    insts: @mutable [|lcl|::LcEmittedInst],
+    pointers: @mutable [|aliasing|::PointerBinding],
+    fragments: @mutable [|aliasing|::TransportFragmentEntry],
+    packed_vectors: @mutable [|lcl|::LcPackedVectorBinding],
+    pending_ops: @mutable [u64],
+    collected_scratch: @mutable [|aliasing|::TransportFragmentEntry]
+) -> |lcl|::LcStatus {
+    |lcl|::emit_reseat_slices(input, indices, st, insts, pointers, fragments, packed_vectors, pending_ops, collected_scratch)
+}
+
+public machine leaf_copy_emit_project_operand_slices(
+    input: |lcl|::LcOperandInput,
+    indices: @[|lcl|::LcRuntimeIndex],
+    st: @mutable |lcl|::LcBuilderStateHeader,
+    insts: @mutable [|lcl|::LcEmittedInst],
+    pointers: @[|aliasing|::PointerBinding]
+) -> |lcl|::LcProjectedOperand {
+    |lcl|::emit_project_operand_slices(input, indices, st, insts, pointers)
+}
+
+public machine leaf_copy_emit_copy_operand_slices(
+    input: |lcl|::LcOperandInput,
+    indices: @[|lcl|::LcRuntimeIndex],
+    destination: |lcl|::LcCopyEnd,
+    st: @mutable |lcl|::LcBuilderStateHeader,
+    insts: @mutable [|lcl|::LcEmittedInst],
+    pointers: @[|aliasing|::PointerBinding],
+    fragments: @[|aliasing|::TransportFragmentEntry],
+    pending_ops: @mutable [u64],
+    collected_scratch: @mutable [|aliasing|::TransportFragmentEntry]
+) -> |lcl|::LcStatus {
+    |lcl|::emit_copy_operand_slices(input, indices, destination, st, insts, pointers, fragments, pending_ops, collected_scratch)
+}
