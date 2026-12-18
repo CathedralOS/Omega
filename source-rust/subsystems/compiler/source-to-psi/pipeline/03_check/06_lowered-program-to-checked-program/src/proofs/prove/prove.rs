@@ -60,6 +60,7 @@ enum CandidateSlot<K, V> {
 /// and temporary traversal tables.
 pub(in crate::proofs::prove) struct CandidateMap<K, V> {
     slots: Vec<CandidateSlot<K, V>>,
+    dirty_slots: Vec<usize>,
     len: usize,
     filled: usize,
 }
@@ -68,6 +69,7 @@ impl<K, V> Default for CandidateMap<K, V> {
     fn default() -> Self {
         Self {
             slots: Vec::new(),
+            dirty_slots: Vec::new(),
             len: 0,
             filled: 0,
         }
@@ -81,9 +83,13 @@ impl<K, V> CandidateMap<K, V> {
     }
 
     pub(in crate::proofs::prove) fn clear(&mut self) {
-        self.slots.clear();
-        self.len = 0;
-        self.filled = 0;
+        if self.filled > 0 {
+            for index in self.dirty_slots.drain(..) {
+                self.slots[index] = CandidateSlot::Empty;
+            }
+            self.len = 0;
+            self.filled = 0;
+        }
     }
 }
 
@@ -102,6 +108,7 @@ impl<K: Eq + std::hash::Hash, V> CandidateMap<K, V> {
             &mut self.slots,
             (0..target_len).map(|_| CandidateSlot::Empty).collect(),
         );
+        self.dirty_slots.clear();
         self.len = 0;
         self.filled = 0;
         let mask = target_len - 1;
@@ -111,6 +118,7 @@ impl<K: Eq + std::hash::Hash, V> CandidateMap<K, V> {
                 loop {
                     if matches!(self.slots[index], CandidateSlot::Empty) {
                         self.slots[index] = CandidateSlot::Occupied(key, value);
+                        self.dirty_slots.push(index);
                         self.len += 1;
                         self.filled += 1;
                         break;
@@ -165,6 +173,7 @@ impl<K: Eq + std::hash::Hash, V> CandidateMap<K, V> {
                     let target = first_tombstone.unwrap_or(index);
                     if first_tombstone.is_none() {
                         self.filled += 1;
+                        self.dirty_slots.push(target);
                     }
                     self.slots[target] = CandidateSlot::Occupied(key, value);
                     self.len += 1;
@@ -2228,5 +2237,50 @@ mod search_budget_tests {
             .saturating_add(EXHAUSTED_SCOPE_STEP_BUDGET);
         assert!(!activity.finish_continuation(second));
         assert!(activity.has_constant_search_budget());
+    }
+}
+
+#[cfg(test)]
+mod candidate_map_dirty_reset_tests {
+    use super::*;
+
+    #[test]
+    fn candidate_map_clear_resets_dirty_slots_and_preserves_capacity() {
+        let mut map: CandidateMap<u32, u32> = CandidateMap::default();
+        for key in 0..80u32 {
+            assert_eq!(map.insert(key, key * 10), None);
+        }
+        // Create tombstones before clearing.
+        for key in (0..40u32).step_by(2) {
+            assert_eq!(map.remove(&key), Some(key * 10));
+        }
+        let warm_slot_len = map.slots.len();
+        assert!(warm_slot_len >= 128);
+
+        map.clear();
+        assert!(map.is_empty());
+        assert_eq!(map.filled, 0);
+        assert!(map.dirty_slots.is_empty());
+        assert_eq!(map.slots.len(), warm_slot_len);
+        assert!(
+            map.slots
+                .iter()
+                .all(|slot| matches!(slot, CandidateSlot::Empty))
+        );
+        for key in 0..80u32 {
+            assert_eq!(map.get(&key), None);
+        }
+
+        // Reusing the warm map touches only 1 dirty slot and clears cleanly.
+        assert_eq!(map.insert(7, 70), None);
+        assert_eq!(map.get(&7), Some(&70));
+        assert_eq!(map.dirty_slots.len(), 1);
+        map.clear();
+        assert_eq!(map.get(&7), None);
+        assert!(
+            map.slots
+                .iter()
+                .all(|slot| matches!(slot, CandidateSlot::Empty))
+        );
     }
 }

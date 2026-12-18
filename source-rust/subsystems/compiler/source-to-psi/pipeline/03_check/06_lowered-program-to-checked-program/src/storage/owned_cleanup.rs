@@ -150,6 +150,7 @@ struct MachineCleanupSiteIndex {
     raw_sites: Vec<InvocationSite>,
     existing_counts: Vec<(InvocationSite, usize)>,
     minted_slots: Vec<Option<(u64, u32)>>,
+    dirty_minted_slots: Vec<usize>,
     minted_count: usize,
 }
 
@@ -166,7 +167,9 @@ impl MachineCleanupSiteIndex {
         self.raw_sites.clear();
         self.existing_counts.clear();
         if self.minted_count > 0 {
-            self.minted_slots.fill(None);
+            for slot_index in self.dirty_minted_slots.drain(..) {
+                self.minted_slots[slot_index] = None;
+            }
             self.minted_count = 0;
         }
 
@@ -244,6 +247,7 @@ impl MachineCleanupSiteIndex {
             match self.minted_slots[slot_index] {
                 None => {
                     self.minted_slots[slot_index] = Some((edge_raw, action_ordinal));
+                    self.dirty_minted_slots.push(slot_index);
                     self.minted_count += 1;
                     return true;
                 }
@@ -261,6 +265,7 @@ impl MachineCleanupSiteIndex {
 
     fn rehash_minted(&mut self, new_slot_count: usize) {
         let mut next_slots = vec![None; new_slot_count];
+        self.dirty_minted_slots.clear();
         let mask = new_slot_count - 1;
         for (edge_raw, action_ordinal) in self.minted_slots.drain(..).flatten() {
             let mut slot_index = Self::site_slot_hash(edge_raw, action_ordinal) & mask;
@@ -268,6 +273,7 @@ impl MachineCleanupSiteIndex {
                 slot_index = (slot_index + 1) & mask;
             }
             next_slots[slot_index] = Some((edge_raw, action_ordinal));
+            self.dirty_minted_slots.push(slot_index);
         }
         self.minted_slots = next_slots;
     }
@@ -1625,5 +1631,38 @@ mod tests {
             0
         );
         assert!(!index.contains_minted(e12.get(), 1));
+    }
+}
+
+#[cfg(test)]
+mod dirty_reset_tests {
+    use super::*;
+
+    #[test]
+    fn cleanup_site_index_resets_dirty_minted_slots_across_machines() {
+        let mut index = MachineCleanupSiteIndex::default();
+        let empty_invocations = arena::IdTable::new();
+        let machine_a = semantic_vocabulary::MachineId::new(1).expect("nonzero");
+        let machine_b = semantic_vocabulary::MachineId::new(2).expect("nonzero");
+
+        index.prepare_for_machine(machine_a, &empty_invocations);
+        for ordinal in 0..40u32 {
+            assert!(index.record_minted(7, ordinal));
+        }
+        assert!(!index.record_minted(7, 0));
+        let warm_capacity = index.minted_slots.len();
+        assert!(warm_capacity >= 64);
+
+        // Switching to machine B clears only the dirty slots and keeps capacity warm.
+        index.prepare_for_machine(machine_b, &empty_invocations);
+        assert_eq!(index.minted_slots.len(), warm_capacity);
+        assert_eq!(index.minted_count, 0);
+        assert!(index.dirty_minted_slots.is_empty());
+        assert!(index.minted_slots.iter().all(Option::is_none));
+        for ordinal in 0..40u32 {
+            assert!(!index.contains_minted(7, ordinal));
+        }
+        assert!(index.record_minted(7, 0));
+        assert_eq!(index.dirty_minted_slots.len(), 1);
     }
 }

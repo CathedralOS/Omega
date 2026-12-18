@@ -329,6 +329,24 @@ pub(crate) struct SideTableSymbolIndex {
     parent_name_key_count: usize,
     /// 1-based slot of the previous older symbol with the same `(parent, name_id)` (`0` = oldest).
     parent_name_prev: Vec<u32>,
+    /// When active, `insert_symbol` writes body-local symbols into the
+    /// reusable transient workspace below and resets it in O(dirty) between
+    /// root items instead of growing the permanent declaration hash table.
+    transient_active: bool,
+    /// Monotonically increasing zero-based slot index assigned to transient
+    /// symbols so emitted `SymbolId`s stay globally unique and deterministic.
+    next_transient_symbol_index: usize,
+    /// Starting zero-based slot index of `transient_records` for the active body.
+    transient_base_index: usize,
+    transient_records: Vec<SymbolRecord>,
+    transient_parent_name_prev: Vec<u32>,
+    transient_buckets: Vec<ParentNameBucket>,
+    transient_key_count: usize,
+    /// Exact bucket indices written in `transient_buckets` during the active body.
+    dirty_transient_buckets: Vec<usize>,
+    /// Undo log `(decl_slot, previous_bloom)` for permanent declaration records
+    /// whose `child_name_bloom` was widened by a transient child.
+    dirty_decl_blooms: Vec<(usize, u64)>,
     /// Sorted `(overload_group, member_symbol)` pairs for O(log M + group_size) arity selection.
     overload_group_members: Vec<(SymbolId, SymbolId)>,
     /// Direct O(1) lookup for dense `SourceId`s (`< DENSE_SOURCE_MODULE_LIMIT`); `0` = absent.
@@ -419,16 +437,8 @@ impl SideTableSymbolIndex {
     }
 
     pub(crate) fn with_table_counts(counts: SyntaxTableCounts) -> Self {
-        let estimated_symbols = counts
-            .item_count
-            .saturating_mul(8)
-            .saturating_add(counts.statement_count)
-            .saturating_add(256);
-        let estimated_pkeys = counts
-            .item_count
-            .saturating_mul(7)
-            .saturating_add(counts.statement_count / 2)
-            .saturating_add(256);
+        let estimated_symbols = counts.item_count.saturating_mul(8).saturating_add(256);
+        let estimated_pkeys = counts.item_count.saturating_mul(7).saturating_add(256);
         let estimated_names = counts.item_count.saturating_mul(2).saturating_add(256);
         let bucket_capacity = estimated_pkeys
             .saturating_mul(10)
@@ -448,6 +458,15 @@ impl SideTableSymbolIndex {
             parent_name_buckets: vec![ParentNameBucket::default(); bucket_capacity],
             parent_name_key_count: 0,
             parent_name_prev: Vec::with_capacity(estimated_symbols),
+            transient_active: false,
+            next_transient_symbol_index: 0,
+            transient_base_index: 0,
+            transient_records: Vec::new(),
+            transient_parent_name_prev: Vec::new(),
+            transient_buckets: Vec::new(),
+            transient_key_count: 0,
+            dirty_transient_buckets: Vec::new(),
+            dirty_decl_blooms: Vec::new(),
             overload_group_members: Vec::new(),
             source_modules_dense: Vec::new(),
             source_modules: Vec::new(),
@@ -607,9 +626,68 @@ impl SideTableSymbolIndex {
     }
 
     #[inline]
+    pub(crate) fn begin_body_scope(&mut self) {
+        debug_assert!(!self.transient_active, "nested body scope is unsupported");
+        if self.next_transient_symbol_index < self.records.len() {
+            self.next_transient_symbol_index = self.records.len();
+        }
+        self.transient_base_index = self.next_transient_symbol_index;
+        self.transient_active = true;
+    }
+
+    /// O(dirty) high-water-mark reset of the per-body transient symbol workspace:
+    /// clears only the touched buckets in `transient_buckets` and restores only
+    /// permanent declaration bloom filters widened during this body.
+    #[inline]
+    pub(crate) fn reset_body_scope(&mut self) {
+        if !self.dirty_transient_buckets.is_empty() {
+            for bucket in self.dirty_transient_buckets.drain(..) {
+                self.transient_buckets[bucket] = ParentNameBucket::default();
+            }
+        }
+        if !self.dirty_decl_blooms.is_empty() {
+            for (decl_slot, previous_bloom) in self.dirty_decl_blooms.drain(..).rev() {
+                self.records[decl_slot].child_name_bloom = previous_bloom;
+            }
+        }
+        self.transient_records.clear();
+        self.transient_parent_name_prev.clear();
+        self.transient_key_count = 0;
+        self.transient_base_index = self.next_transient_symbol_index;
+        self.transient_active = false;
+    }
+
+    #[inline]
+    fn record_by_slot(&self, slot: usize) -> Option<&SymbolRecord> {
+        if slot < self.records.len() {
+            self.records.get(slot)
+        } else {
+            slot.checked_sub(self.transient_base_index)
+                .and_then(|offset| self.transient_records.get(offset))
+        }
+    }
+
+    #[inline]
+    fn record_mut_by_slot(&mut self, slot: usize) -> Option<&mut SymbolRecord> {
+        if slot < self.records.len() {
+            self.records.get_mut(slot)
+        } else {
+            slot.checked_sub(self.transient_base_index)
+                .and_then(|offset| self.transient_records.get_mut(offset))
+        }
+    }
+
+    #[inline]
+    fn parent_name_prev_slot(&self, slot: usize) -> u32 {
+        if slot < self.records.len() {
+            self.parent_name_prev[slot]
+        } else {
+            self.transient_parent_name_prev[slot - self.transient_base_index]
+        }
+    }
+
     pub(crate) fn has_children(&self, symbol: SymbolId) -> bool {
-        self.records
-            .get(symbol.zero_based_index())
+        self.record(symbol)
             .is_some_and(|record| record.child_name_bloom != 0)
     }
 
@@ -633,16 +711,31 @@ impl SideTableSymbolIndex {
         self.parent_name_buckets = buckets;
     }
 
-    #[inline]
-    fn lookup_parent_name_last(&self, parent: SymbolId, name_id: u32) -> u32 {
-        if name_id == 0 || self.parent_name_buckets.is_empty() {
-            return 0;
+    fn grow_transient_buckets(&mut self, new_capacity: usize) {
+        let capacity = new_capacity.next_power_of_two().max(128);
+        let mask = capacity - 1;
+        let mut buckets = vec![ParentNameBucket::default(); capacity];
+        self.dirty_transient_buckets.clear();
+        for &entry in &self.transient_buckets {
+            if entry.last == 0 {
+                continue;
+            }
+            let Some(parent) = SymbolId::new(entry.parent_raw) else {
+                continue;
+            };
+            let mut bucket = (hash_parent_name(parent, entry.name_id) as usize) & mask;
+            while buckets[bucket].last != 0 {
+                bucket = (bucket + 1) & mask;
+            }
+            buckets[bucket] = entry;
+            self.dirty_transient_buckets.push(bucket);
         }
-        let Some(parent_record) = self.records.get(parent.zero_based_index()) else {
-            return 0;
-        };
-        let bloom_mask = name_bloom_mask(name_id);
-        if (parent_record.child_name_bloom & bloom_mask) != bloom_mask {
+        self.transient_buckets = buckets;
+    }
+
+    #[inline]
+    fn lookup_decl_parent_name_last(&self, parent: SymbolId, name_id: u32) -> u32 {
+        if self.parent_name_buckets.is_empty() {
             return 0;
         }
         let parent_raw = parent.raw();
@@ -660,6 +753,39 @@ impl SideTableSymbolIndex {
         }
     }
 
+    #[inline]
+    fn lookup_parent_name_last(&self, parent: SymbolId, name_id: u32) -> u32 {
+        if name_id == 0 {
+            return 0;
+        }
+        let Some(parent_record) = self.record(parent) else {
+            return 0;
+        };
+        let bloom_mask = name_bloom_mask(name_id);
+        if (parent_record.child_name_bloom & bloom_mask) != bloom_mask {
+            return 0;
+        }
+        if self.transient_key_count > 0 {
+            let parent_raw = parent.raw();
+            let mask = self.transient_buckets.len() - 1;
+            let mut bucket = (hash_parent_name(parent, name_id) as usize) & mask;
+            loop {
+                let entry = self.transient_buckets[bucket];
+                if entry.last == 0 {
+                    break;
+                }
+                if entry.parent_raw == parent_raw && entry.name_id == name_id {
+                    return entry.last;
+                }
+                bucket = (bucket + 1) & mask;
+            }
+        }
+        if parent.zero_based_index() >= self.records.len() {
+            return 0;
+        }
+        self.lookup_decl_parent_name_last(parent, name_id)
+    }
+
     pub(crate) fn insert_symbol(
         &mut self,
         kind: SideTableSymbolKind,
@@ -669,8 +795,7 @@ impl SideTableSymbolIndex {
         is_public: bool,
         item_handle: Option<ItemHandle>,
     ) -> SymbolId {
-        let slot_index = self.records.len();
-        self.records.push(SymbolRecord {
+        let record = SymbolRecord {
             kind,
             parent,
             name_id,
@@ -685,39 +810,103 @@ impl SideTableSymbolIndex {
             child_name_bloom: 0,
             domain_carrier_name_id: 0,
             domain_path_name_id: name_id,
-        });
-        self.parent_name_prev.push(0);
+        };
+        if !self.transient_active {
+            let slot_index = self.records.len();
+            self.records.push(record);
+            self.parent_name_prev.push(0);
+            if let Some(parent_id) = parent
+                && name_id != 0
+            {
+                if let Some(parent_record) = self.records.get_mut(parent_id.zero_based_index()) {
+                    parent_record.child_name_bloom |= name_bloom_mask(name_id);
+                }
+                if self.parent_name_buckets.is_empty()
+                    || (self.parent_name_key_count + 1) * 10 >= self.parent_name_buckets.len() * 7
+                {
+                    let next_capacity = self.parent_name_buckets.len().saturating_mul(2).max(128);
+                    self.grow_parent_name_buckets(next_capacity);
+                }
+                let parent_raw = parent_id.raw();
+                let one_based =
+                    u32::try_from(slot_index + 1).expect("side-table symbol count exceeds u32");
+                let mask = self.parent_name_buckets.len() - 1;
+                let mut bucket = (hash_parent_name(parent_id, name_id) as usize) & mask;
+                loop {
+                    let entry = &mut self.parent_name_buckets[bucket];
+                    if entry.last == 0 {
+                        *entry = ParentNameBucket {
+                            parent_raw,
+                            name_id,
+                            last: one_based,
+                        };
+                        self.parent_name_key_count += 1;
+                        break;
+                    }
+                    if entry.parent_raw == parent_raw && entry.name_id == name_id {
+                        self.parent_name_prev[slot_index] = entry.last;
+                        entry.last = one_based;
+                        break;
+                    }
+                    bucket = (bucket + 1) & mask;
+                }
+            }
+            return SymbolId::from_zero_based(slot_index);
+        }
+
+        let slot_index = self.next_transient_symbol_index;
+        self.next_transient_symbol_index += 1;
+        let local_offset = slot_index - self.transient_base_index;
+        self.transient_records.push(record);
+        self.transient_parent_name_prev.push(0);
         if let Some(parent_id) = parent
             && name_id != 0
         {
-            if let Some(parent_record) = self.records.get_mut(parent_id.zero_based_index()) {
-                parent_record.child_name_bloom |= name_bloom_mask(name_id);
+            let parent_slot = parent_id.zero_based_index();
+            let bloom_mask = name_bloom_mask(name_id);
+            if parent_slot < self.records.len() {
+                let old_bloom = self.records[parent_slot].child_name_bloom;
+                if (old_bloom & bloom_mask) != bloom_mask {
+                    self.dirty_decl_blooms.push((parent_slot, old_bloom));
+                    self.records[parent_slot].child_name_bloom = old_bloom | bloom_mask;
+                }
+            } else if let Some(parent_record) = self.record_mut_by_slot(parent_slot) {
+                parent_record.child_name_bloom |= bloom_mask;
             }
-            if self.parent_name_buckets.is_empty()
-                || (self.parent_name_key_count + 1) * 10 >= self.parent_name_buckets.len() * 7
+            if self.transient_buckets.is_empty()
+                || (self.transient_key_count + 1) * 10 >= self.transient_buckets.len() * 7
             {
-                let next_capacity = self.parent_name_buckets.len().saturating_mul(2).max(128);
-                self.grow_parent_name_buckets(next_capacity);
+                let next_capacity = self.transient_buckets.len().saturating_mul(2).max(256);
+                self.grow_transient_buckets(next_capacity);
             }
             let parent_raw = parent_id.raw();
             let one_based =
                 u32::try_from(slot_index + 1).expect("side-table symbol count exceeds u32");
-            let mask = self.parent_name_buckets.len() - 1;
+            let mask = self.transient_buckets.len() - 1;
             let mut bucket = (hash_parent_name(parent_id, name_id) as usize) & mask;
             loop {
-                let entry = &mut self.parent_name_buckets[bucket];
-                if entry.last == 0 {
-                    *entry = ParentNameBucket {
+                let entry_last = self.transient_buckets[bucket].last;
+                if entry_last == 0 {
+                    let decl_prev = if parent_slot < self.records.len() {
+                        self.lookup_decl_parent_name_last(parent_id, name_id)
+                    } else {
+                        0
+                    };
+                    self.transient_parent_name_prev[local_offset] = decl_prev;
+                    self.transient_buckets[bucket] = ParentNameBucket {
                         parent_raw,
                         name_id,
                         last: one_based,
                     };
-                    self.parent_name_key_count += 1;
+                    self.dirty_transient_buckets.push(bucket);
+                    self.transient_key_count += 1;
                     break;
                 }
-                if entry.parent_raw == parent_raw && entry.name_id == name_id {
-                    self.parent_name_prev[slot_index] = entry.last;
-                    entry.last = one_based;
+                if self.transient_buckets[bucket].parent_raw == parent_raw
+                    && self.transient_buckets[bucket].name_id == name_id
+                {
+                    self.transient_parent_name_prev[local_offset] = entry_last;
+                    self.transient_buckets[bucket].last = one_based;
                     break;
                 }
                 bucket = (bucket + 1) & mask;
@@ -953,12 +1142,12 @@ impl SideTableSymbolIndex {
 
     #[inline]
     pub(crate) fn record(&self, symbol: SymbolId) -> Option<&SymbolRecord> {
-        self.records.get(symbol.zero_based_index())
+        self.record_by_slot(symbol.zero_based_index())
     }
 
     #[inline]
     pub(crate) fn record_mut(&mut self, symbol: SymbolId) -> Option<&mut SymbolRecord> {
-        self.records.get_mut(symbol.zero_based_index())
+        self.record_mut_by_slot(symbol.zero_based_index())
     }
 
     /// A generated state owns parameters and locals but introduces no lexical
@@ -1111,11 +1300,13 @@ impl SideTableSymbolIndex {
         let mut found = None;
         while cursor != 0 {
             let slot = (cursor - 1) as usize;
-            let record = &self.records[slot];
+            let Some(record) = self.record_by_slot(slot) else {
+                break;
+            };
             if record.is_public && record.kind.in_namespace(namespace_mask) {
                 found = Some(SymbolId::from_zero_based(slot));
             }
-            cursor = self.parent_name_prev[slot];
+            cursor = self.parent_name_prev_slot(slot);
         }
         found
     }
@@ -1173,11 +1364,13 @@ impl SideTableSymbolIndex {
         let mut found = None;
         while cursor != 0 {
             let slot = (cursor - 1) as usize;
-            let record = &self.records[slot];
+            let Some(record) = self.record_by_slot(slot) else {
+                break;
+            };
             if record.kind.in_namespace(namespace_mask) {
                 found = Some(SymbolId::from_zero_based(slot));
             }
-            cursor = self.parent_name_prev[slot];
+            cursor = self.parent_name_prev_slot(slot);
         }
         found
     }
@@ -1188,7 +1381,7 @@ impl SideTableSymbolIndex {
         carrier_name_id: u32,
         path_name_id: u32,
     ) {
-        if let Some(record) = self.records.get_mut(symbol.zero_based_index()) {
+        if let Some(record) = self.record_mut(symbol) {
             record.domain_carrier_name_id = carrier_name_id;
             record.domain_path_name_id = path_name_id;
         }
@@ -1208,7 +1401,9 @@ impl SideTableSymbolIndex {
         let mut total_domains = 0usize;
         while cursor != 0 {
             let slot = (cursor - 1) as usize;
-            let record = &self.records[slot];
+            let Some(record) = self.record_by_slot(slot) else {
+                break;
+            };
             if record.kind == SideTableSymbolKind::Domain {
                 let symbol = SymbolId::from_zero_based(slot);
                 total_domains += 1;
@@ -1221,7 +1416,7 @@ impl SideTableSymbolIndex {
                     unqualified = Some(symbol);
                 }
             }
-            cursor = self.parent_name_prev[slot];
+            cursor = self.parent_name_prev_slot(slot);
         }
         if matched_count == 1 {
             return matched;
@@ -1299,11 +1494,13 @@ impl SideTableSymbolIndex {
         while cursor != 0 {
             let slot = (cursor - 1) as usize;
             if slot != symbol.zero_based_index()
-                && self.records[slot].kind == SideTableSymbolKind::Domain
+                && self
+                    .record_by_slot(slot)
+                    .is_some_and(|record| record.kind == SideTableSymbolKind::Domain)
             {
                 return false;
             }
-            cursor = self.parent_name_prev[slot];
+            cursor = self.parent_name_prev_slot(slot);
         }
         true
     }
@@ -1318,10 +1515,13 @@ impl SideTableSymbolIndex {
         let mut found = None;
         while cursor != 0 {
             let slot = (cursor - 1) as usize;
-            if self.records[slot].kind == kind {
+            if self
+                .record_by_slot(slot)
+                .is_some_and(|record| record.kind == kind)
+            {
                 found = Some(SymbolId::from_zero_based(slot));
             }
-            cursor = self.parent_name_prev[slot];
+            cursor = self.parent_name_prev_slot(slot);
         }
         found
     }
@@ -1344,10 +1544,13 @@ impl SideTableSymbolIndex {
             let mut cursor = self.lookup_parent_name_last(scope_symbol, name_id);
             while cursor != 0 {
                 let slot = (cursor - 1) as usize;
-                if self.records[slot].kind.is_runtime_binding() {
+                if self
+                    .record_by_slot(slot)
+                    .is_some_and(|record| record.kind.is_runtime_binding())
+                {
                     return Some(SymbolId::from_zero_based(slot));
                 }
-                cursor = self.parent_name_prev[slot];
+                cursor = self.parent_name_prev_slot(slot);
             }
             let Some(record) = self.record(scope_symbol) else {
                 break;
@@ -1373,13 +1576,15 @@ impl SideTableSymbolIndex {
         let mut cursor = self.lookup_parent_name_last(parent, name_id);
         while cursor != 0 {
             let slot = (cursor - 1) as usize;
-            let record = &self.records[slot];
+            let Some(record) = self.record_by_slot(slot) else {
+                break;
+            };
             if (allow_runtime || !record.kind.is_runtime_binding())
                 && record.kind.in_namespace(namespace_mask)
             {
                 return Some(SymbolId::from_zero_based(slot));
             }
-            cursor = self.parent_name_prev[slot];
+            cursor = self.parent_name_prev_slot(slot);
         }
         None
     }
@@ -1992,7 +2197,7 @@ impl SideTableSymbolIndex {
     }
 
     fn enclosing_declaration(&self, mut scope: SymbolId) -> Option<ItemHandle> {
-        for _ in 0..self.records.len() {
+        for _ in 0..(self.records.len() + self.transient_records.len()) {
             let row = self.record(scope)?;
             if matches!(
                 row.kind,
@@ -2616,5 +2821,160 @@ mod tests {
             assert_eq!(small_pool.spelling(id), Some(name.as_str()));
         }
         assert_eq!(small_pool.lookup("ident_999"), None);
+    }
+
+    #[test]
+    fn transient_body_scope_resets_dirty_buckets_and_bloom_across_machines() {
+        let mut index = SideTableSymbolIndex::new();
+        let source = SourceId(1);
+        let module_scope = index.ensure_source_module(source);
+        let machine_name_a = index.names.intern("machine_a");
+        let machine_name_b = index.names.intern("machine_b");
+        let shared_local_name = index.names.intern("temp_value");
+        let shadowed_name = index.names.intern("shared_decl");
+
+        let machine_a = index.insert_symbol(
+            SideTableSymbolKind::Machine,
+            Some(module_scope),
+            machine_name_a,
+            source,
+            true,
+            None,
+        );
+        let machine_b = index.insert_symbol(
+            SideTableSymbolKind::Machine,
+            Some(module_scope),
+            machine_name_b,
+            source,
+            true,
+            None,
+        );
+        let permanent_child = index.insert_symbol(
+            SideTableSymbolKind::Constant,
+            Some(machine_a),
+            shadowed_name,
+            source,
+            false,
+            None,
+        );
+        let initial_decl_count = index.records.len();
+        let initial_machine_a_bloom = index.record(machine_a).unwrap().child_name_bloom;
+
+        // Machine A body: insert enough locals to grow transient_buckets, plus a child
+        // shadowing `permanent_child` directly under `machine_a`.
+        index.begin_body_scope();
+        let block_a = index.insert_symbol(
+            SideTableSymbolKind::BlockScope,
+            Some(machine_a),
+            0,
+            source,
+            false,
+            None,
+        );
+        let local_a = index.insert_symbol(
+            SideTableSymbolKind::Local,
+            Some(block_a),
+            shared_local_name,
+            source,
+            false,
+            None,
+        );
+        let transient_shadow = index.insert_symbol(
+            SideTableSymbolKind::Parameter,
+            Some(machine_a),
+            shadowed_name,
+            source,
+            false,
+            None,
+        );
+        for ordinal in 0..320usize {
+            let name_id = index.names.intern(&format!("local_{ordinal}"));
+            index.insert_symbol(
+                SideTableSymbolKind::Local,
+                Some(block_a),
+                name_id,
+                source,
+                false,
+                None,
+            );
+        }
+        assert_eq!(
+            index.find_visible_runtime_binding(block_a, shared_local_name),
+            Some(local_a)
+        );
+        assert_eq!(
+            index.find_lexical_child(machine_a, shadowed_name, NS_VALUE, true),
+            Some(transient_shadow)
+        );
+        assert_eq!(
+            index.find_direct_child_by_name_and_kind(
+                machine_a,
+                shadowed_name,
+                SideTableSymbolKind::Constant
+            ),
+            Some(permanent_child)
+        );
+        let warm_bucket_capacity = index.transient_buckets.len();
+        assert!(warm_bucket_capacity >= 512);
+        index.reset_body_scope();
+
+        // After reset: permanent table size and bloom are untouched, transient buckets are
+        // completely empty while keeping capacity warm, and stale symbols are unreachable.
+        assert_eq!(index.records.len(), initial_decl_count);
+        assert_eq!(
+            index.record(machine_a).unwrap().child_name_bloom,
+            initial_machine_a_bloom
+        );
+        assert_eq!(index.transient_buckets.len(), warm_bucket_capacity);
+        assert!(index.dirty_transient_buckets.is_empty());
+        assert!(
+            index
+                .transient_buckets
+                .iter()
+                .all(|bucket| bucket.last == 0)
+        );
+        assert!(index.record(block_a).is_none());
+        assert!(index.record(local_a).is_none());
+        assert_eq!(
+            index.find_lexical_child(machine_a, shadowed_name, NS_VALUE, true),
+            Some(permanent_child)
+        );
+
+        // Machine B body: reuses the warm transient table with strictly monotonic SymbolIds
+        // and zero leakage from Machine A.
+        index.begin_body_scope();
+        let block_b = index.insert_symbol(
+            SideTableSymbolKind::BlockScope,
+            Some(machine_b),
+            0,
+            source,
+            false,
+            None,
+        );
+        assert!(block_b.raw() > local_a.raw());
+        assert_eq!(
+            index.find_visible_runtime_binding(block_b, shared_local_name),
+            None
+        );
+        let local_b = index.insert_symbol(
+            SideTableSymbolKind::Local,
+            Some(block_b),
+            shared_local_name,
+            source,
+            false,
+            None,
+        );
+        assert_eq!(
+            index.find_visible_runtime_binding(block_b, shared_local_name),
+            Some(local_b)
+        );
+        assert_eq!(index.dirty_transient_buckets.len(), 1);
+        index.reset_body_scope();
+        assert!(
+            index
+                .transient_buckets
+                .iter()
+                .all(|bucket| bucket.last == 0)
+        );
     }
 }

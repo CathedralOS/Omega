@@ -86,6 +86,7 @@ const EMPTY_OVERFLOW_VISITED_SLOT: u32 = u32::MAX;
 struct OverflowVisitedIds {
     entries: Vec<StructuralTypeId>,
     slots: Option<Box<[u32]>>,
+    dirty_slots: Vec<usize>,
 }
 
 impl OverflowVisitedIds {
@@ -94,7 +95,12 @@ impl OverflowVisitedIds {
         arena::BuildIndexHasher.hash_one(id) as usize
     }
 
-    fn place_slot(slots: &mut [u32], id: StructuralTypeId, entry_index: usize) {
+    fn place_slot(
+        slots: &mut [u32],
+        dirty_slots: &mut Vec<usize>,
+        id: StructuralTypeId,
+        entry_index: usize,
+    ) {
         let slot_value = u32::try_from(entry_index)
             .ok()
             .filter(|&slot| slot != EMPTY_OVERFLOW_VISITED_SLOT)
@@ -104,6 +110,7 @@ impl OverflowVisitedIds {
         loop {
             if slots[slot_position] == EMPTY_OVERFLOW_VISITED_SLOT {
                 slots[slot_position] = slot_value;
+                dirty_slots.push(slot_position);
                 return;
             }
             slot_position = (slot_position + 1) & mask;
@@ -112,8 +119,12 @@ impl OverflowVisitedIds {
 
     fn clear(&mut self) {
         self.entries.clear();
-        if let Some(slots) = self.slots.as_deref_mut() {
-            slots.fill(EMPTY_OVERFLOW_VISITED_SLOT);
+        if !self.dirty_slots.is_empty()
+            && let Some(slots) = self.slots.as_deref_mut()
+        {
+            for slot_position in self.dirty_slots.drain(..) {
+                slots[slot_position] = EMPTY_OVERFLOW_VISITED_SLOT;
+            }
         }
     }
 
@@ -137,8 +148,9 @@ impl OverflowVisitedIds {
 
     fn rebuild_slots(&mut self, capacity: usize) {
         let mut slots = vec![EMPTY_OVERFLOW_VISITED_SLOT; capacity].into_boxed_slice();
+        self.dirty_slots.clear();
         for (entry_index, &existing) in self.entries.iter().enumerate() {
-            Self::place_slot(&mut slots, existing, entry_index);
+            Self::place_slot(&mut slots, &mut self.dirty_slots, existing, entry_index);
         }
         self.slots = Some(slots);
     }
@@ -151,24 +163,25 @@ impl OverflowVisitedIds {
         self.entries.push(id);
         let entry_count = self.entries.len();
         if entry_count > OVERFLOW_VISITED_INLINE_THRESHOLD {
-            match self.slots.as_deref_mut() {
-                None => {
-                    let capacity = entry_count
+            let rebuild_capacity = match self.slots.as_deref() {
+                None => Some(
+                    entry_count
                         .saturating_mul(2)
                         .max(OVERFLOW_VISITED_INLINE_THRESHOLD * 2)
-                        .next_power_of_two();
-                    self.rebuild_slots(capacity);
-                }
+                        .next_power_of_two(),
+                ),
                 Some(slots) if entry_count.saturating_mul(4) >= slots.len().saturating_mul(3) => {
-                    let capacity = slots.len().saturating_mul(2);
-                    self.rebuild_slots(capacity);
+                    Some(slots.len().saturating_mul(2))
                 }
-                Some(slots) => {
-                    Self::place_slot(slots, id, entry_index);
-                }
+                Some(_) => None,
+            };
+            if let Some(capacity) = rebuild_capacity {
+                self.rebuild_slots(capacity);
+            } else if let Some(slots) = self.slots.as_deref_mut() {
+                Self::place_slot(slots, &mut self.dirty_slots, id, entry_index);
             }
         } else if let Some(slots) = self.slots.as_deref_mut() {
-            Self::place_slot(slots, id, entry_index);
+            Self::place_slot(slots, &mut self.dirty_slots, id, entry_index);
         }
         true
     }
@@ -2197,5 +2210,53 @@ mod opaque_extent_tests {
         assert!(visited.insert(StructuralTypeId::new(1005).unwrap()));
         assert!(!visited.insert(StructuralTypeId::new(1005).unwrap()));
         assert!(visited.insert(StructuralTypeId::new(2010).unwrap()));
+    }
+}
+
+#[cfg(test)]
+mod dirty_reset_tests {
+    use super::*;
+
+    #[test]
+    fn overflow_visited_ids_resets_only_dirty_slots_without_stale_leakage() {
+        let mut visited = OverflowVisitedIds::default();
+        for raw in 1..=60u32 {
+            let id = StructuralTypeId::new(raw).expect("nonzero");
+            assert!(visited.insert(id));
+        }
+        let warm_slot_len = visited.slots.as_ref().expect("spilled to slots").len();
+        assert!(warm_slot_len >= 64);
+
+        visited.clear();
+        assert!(visited.entries.is_empty());
+        assert!(visited.dirty_slots.is_empty());
+        assert_eq!(visited.slots.as_ref().unwrap().len(), warm_slot_len);
+        assert!(
+            visited
+                .slots
+                .as_ref()
+                .unwrap()
+                .iter()
+                .all(|&slot| slot == EMPTY_OVERFLOW_VISITED_SLOT)
+        );
+        for raw in 1..=60u32 {
+            let id = StructuralTypeId::new(raw).expect("nonzero");
+            assert!(!visited.contains(id));
+        }
+
+        // Subsequent small query touches only 1 dirty slot and clears cleanly.
+        let single = StructuralTypeId::new(999).expect("nonzero");
+        assert!(visited.insert(single));
+        assert_eq!(visited.dirty_slots.len(), 1);
+        visited.clear();
+        assert!(!visited.contains(single));
+        assert!(
+            visited
+                .slots
+                .as_ref()
+                .unwrap()
+                .iter()
+                .all(|&slot| slot == EMPTY_OVERFLOW_VISITED_SLOT)
+        );
     }
 }
