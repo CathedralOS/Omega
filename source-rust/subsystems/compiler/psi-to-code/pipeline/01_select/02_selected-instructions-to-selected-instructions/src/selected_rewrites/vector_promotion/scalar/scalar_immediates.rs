@@ -1786,17 +1786,16 @@ pub(super) fn fold_scalar_immediates(
                     _ => {}
                 }
             }
-            // Elide redundant `& 63` (`BitwiseAndI64Mask { width: 6 }`) on 64-bit register
-            // shift counts: AArch64 `lslv`/`lsrv`/`asrv` and x86-64 64-bit `shl`/`shr`/`sar`
-            // already mask the shift count by `& 63` in hardware.
+            // Elide redundant `& 63` (`BitwiseAndI64Mask { width: 6 }`) on wrapping 64-bit
+            // register shift counts: AArch64 `lslv`/`lsrv`/`asrv` and x86-64 64-bit
+            // `shl`/`shr`/`sar` already mask the shift count by `& 63` in hardware.
+            // Exact shifts carry a checked proof obligation over the masked count operand,
+            // so their count operand identity must stay intact for fact-transport auditing.
             if matches!(
                 inst.kind,
                 SelectedInstructionKind::WrappingShiftLeftI64
-                    | SelectedInstructionKind::ExactShiftLeftI64 { .. }
                     | SelectedInstructionKind::WrappingShiftRightU64
-                    | SelectedInstructionKind::ExactShiftRightU64 { .. }
                     | SelectedInstructionKind::WrappingShiftRightI64
-                    | SelectedInstructionKind::ExactShiftRightI64 { .. }
             ) && inst.operands.len() == 3
                 && inst.operands[1].tied_to.is_none()
                 && !inst.operands.iter().any(|o| o.tied_to == Some(1))

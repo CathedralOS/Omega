@@ -499,6 +499,10 @@ name = "fp_and_simd_register_spilling"
 path = "tests/native/optimizations/fp_and_simd_register_spilling.rs"
 
 [[test]]
+name = "backend_spill_and_ffi_stress_fuzzer"
+path = "tests/native/optimizations/backend_spill_and_ffi_stress_fuzzer.rs"
+
+[[test]]
 name = "dynamic_slice_element_store"
 path = "tests/native/optimizations/dynamic_slice_element_store.rs"
 

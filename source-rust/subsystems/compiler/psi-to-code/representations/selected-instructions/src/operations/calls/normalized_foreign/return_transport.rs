@@ -576,8 +576,10 @@ fn copy_result(
     let [input, output] = instruction.operands.as_slice() else {
         return None;
     };
-    if instruction.kind != SelectedInstructionKind::CopyI64
-        || input.virtual_register != source
+    if !matches!(
+        instruction.kind,
+        SelectedInstructionKind::CopyI64 | SelectedInstructionKind::CopyFloat64
+    ) || input.virtual_register != source
         || input.access != RegisterOperandAccess::Use
         || output.access != RegisterOperandAccess::Def
         || !instruction.implicit_uses.is_empty()
@@ -596,6 +598,14 @@ fn copy_result(
     let input_value = function
         .virtual_registers
         .get(input.virtual_register.0 as usize)?;
+    if instruction.kind == SelectedInstructionKind::CopyFloat64
+        && !matches!(
+            input_value.scalar_type,
+            semantic_vocabulary::ScalarType::IeeeFloat(_)
+        )
+    {
+        return None;
+    }
     let output_value = function
         .virtual_registers
         .get(output.virtual_register.0 as usize)?;

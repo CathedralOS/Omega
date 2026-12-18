@@ -1729,28 +1729,29 @@ pub(super) fn dce_and_copy_prop_with_policy(
         + 1;
     let mut reg_class_table = vec![None::<RegisterClassId>; max_vreg];
     let mut scalar_type_table = vec![None::<ScalarType>; max_vreg];
-    let mut has_source_value_table = vec![false; max_vreg];
+    let mut source_value_table = vec![None::<semantic_vocabulary::ValueId>; max_vreg];
     for r in &function.virtual_registers {
         let idx = r.id.0 as usize;
         reg_class_table[idx] = Some(r.class);
         scalar_type_table[idx] = Some(r.scalar_type);
-        has_source_value_table[idx] = matches!(
-            r.origin,
-            VirtualRegisterOrigin::EntryParameter { .. }
-                | VirtualRegisterOrigin::BlockParameter { .. }
-                | VirtualRegisterOrigin::InstructionResult { .. }
-                | VirtualRegisterOrigin::ScalarAbiAddress { .. }
-        );
+        source_value_table[idx] = match r.origin {
+            VirtualRegisterOrigin::EntryParameter { source_value, .. }
+            | VirtualRegisterOrigin::BlockParameter { source_value, .. }
+            | VirtualRegisterOrigin::InstructionResult { source_value, .. }
+            | VirtualRegisterOrigin::ScalarAbiAddress { source_value, .. } => Some(source_value),
+            VirtualRegisterOrigin::ActivationOwner
+            | VirtualRegisterOrigin::InstructionScratch { .. }
+            | VirtualRegisterOrigin::StructuralObservation { .. }
+            | VirtualRegisterOrigin::SpillAddress { .. }
+            | VirtualRegisterOrigin::StructuralParameter { .. }
+            | VirtualRegisterOrigin::AbiTransport { .. } => None,
+        };
     }
     let reg_class_of = |v: VirtualRegisterId| reg_class_table.get(v.0 as usize).copied().flatten();
     let scalar_type_of =
         |v: VirtualRegisterId| scalar_type_table.get(v.0 as usize).copied().flatten();
-    let has_source_value = |v: VirtualRegisterId| {
-        has_source_value_table
-            .get(v.0 as usize)
-            .copied()
-            .unwrap_or(false)
-    };
+    let source_value_of =
+        |v: VirtualRegisterId| source_value_table.get(v.0 as usize).copied().flatten();
     let mut hard_fixed_vregs = vec![false; max_vreg];
     let mut def_counts = vec![0u8; max_vreg];
     for inst in function.blocks.iter().flat_map(block_instructions) {
@@ -2796,8 +2797,8 @@ pub(super) fn dce_and_copy_prop_with_policy(
                                 && !is_tied_source
                                 && let Some(&rep) = copy_map.get(op.virtual_register.0)
                                 && (!is_exact_arithmetic
-                                    || !has_source_value(op.virtual_register)
-                                    || has_source_value(rep))
+                                    || source_value_of(op.virtual_register).is_none()
+                                    || source_value_of(op.virtual_register) == source_value_of(rep))
                             {
                                 op.virtual_register = rep;
                                 changed = true;
