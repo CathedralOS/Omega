@@ -5,7 +5,7 @@
 // Mirrors:
 //   - target-lowering/src/target_lowering/control_flow/calls/calls.rs
 
-use control_flow_and_calls.omg as cfc;
+use model/control_flow_model.omg as cfc;
 
 public data PublishedScalarPlacementRequest [copy] {
     result_byte_size: u64;

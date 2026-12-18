@@ -31,7 +31,7 @@ use {selected_instruction_operations}/instructions/aarch64_logical_immediate.omg
 use {selected_instruction_program}/selected_functions.omg as sel_funcs;
 use {selected_slp_vectorize}/slp_vectorize.omg as slp_vec;
 use {shifted_alu_fusion}/shifted_alu_fusion.omg as shifted_alu;
-use {target_lowering_control_flow_and_calls}/terminator.omg as tl_term;
+use {target_lowering_control_flow_and_calls}/lowering/terminator.omg as tl_term;
 
 const MAX_TRACKED_VREGS: u64 = |selected_ir|::MAX_SELECTED_VREGS;
 const X86_IMM32_MAX: u64 = 2147483647u64;

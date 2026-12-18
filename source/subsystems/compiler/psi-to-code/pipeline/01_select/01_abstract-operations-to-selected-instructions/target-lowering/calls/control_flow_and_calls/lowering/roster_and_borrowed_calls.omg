@@ -5,7 +5,7 @@
 //     `argument`, `storage_argument`, `address_join_window_argument`,
 //     `stored_descriptor_argument`, `established_view_source`, `byte_argument`
 
-use control_flow_and_calls.omg as cfc;
+use model/control_flow_model.omg as cfc;
 
 public const RBC_OK: u8 = 0u8;
 public const RBC_ERR_TYPE_MISMATCH: u8 = 1u8;
