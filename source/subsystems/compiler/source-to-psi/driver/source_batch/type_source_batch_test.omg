@@ -1736,3 +1736,18 @@ public machine test_integer_width_and_inline_case_contracts()
         }
     }
 }
+
+public machine test_trait_defaults_type_the_body_in_the_declaring_scope()
+    satisfies TypeSourceBatchTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage03Workspace;
+    let source: @[u8] = "trait Forward<Value> { machine forward<const Count: u64>(value: Value) -> Value { value } }";
+    check(|envelope|::parse_resolve_and_type_text(source, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::Complete);
+    let end: u64 = workspace.parsed.roots.tables.expressions.count;
+    check(end > 0 && end <= workspace.typed.expr_types.length);
+    check(|types|::type_kind(@workspace.typed.pool, workspace.typed.expr_types[end - 1]) == |types|::TY_KIND_GENERIC_PARAM);
+    let invalid: @[u8] = "trait Reading { machine read() -> u64; machine floor() -> u64 { true } }";
+    check(|envelope|::parse_resolve_and_type_text(invalid, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
+    check(workspace.typed.refusal.kind == |types|::TYPE_REFUSAL_TYPE_MISMATCH);
+}
