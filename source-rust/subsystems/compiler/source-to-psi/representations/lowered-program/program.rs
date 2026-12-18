@@ -562,6 +562,8 @@ pub struct Elaboration {
     /// boundary calls so Stage 07 populates `TerminalBuildBindings` without
     /// retaining frontend AST tables.
     pub build_selection_calls: Vec<LoweredBuildSelectionCall>,
+    /// Selected static callback bound violations detected during specialization lowering.
+    pub callback_bound_violations: Vec<(MachineId, Option<source_text::SourceSpan>, String)>,
 }
 
 /// Source-free Build selection payload carried from Stage 05 lowering to Stage 07 publication.

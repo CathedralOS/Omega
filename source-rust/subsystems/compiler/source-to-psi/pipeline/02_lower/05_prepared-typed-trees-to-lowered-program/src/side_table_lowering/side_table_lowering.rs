@@ -1946,6 +1946,7 @@ fn lower_from_side_tables_internal(
     )?;
 
     elaboration.names = names;
+    elaboration.callback_bound_violations = context.callback_bound_violations.clone();
     if !context.layout_observations.is_empty() {
         let u64_scalar = semantic_vocabulary::ScalarType::Integer(
             semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 64)
@@ -4325,6 +4326,7 @@ pub fn lower_side_table_declaration_forms(
             let mut names = terminal_check_tables::CheckingRows::default();
             names.push(machine_names);
             elaboration.names = names;
+            elaboration.callback_bound_violations = context.callback_bound_violations.clone();
 
             let symbol_idx = input
                 .resolved
@@ -4481,6 +4483,7 @@ pub fn lower_side_table_declaration_forms(
                 let mut names = terminal_check_tables::CheckingRows::default();
                 names.push(machine_names);
                 elaboration.names = names;
+                elaboration.callback_bound_violations = context.callback_bound_violations.clone();
 
                 let symbol_idx = input
                     .resolved
@@ -4936,7 +4939,12 @@ fn attach_side_table_closed_reach_applications(
                 .find(|m| m.id == mid)
                 .is_some_and(|m| !m.contract.structural_parameters.is_empty())
         });
-        if total_reach.is_empty() || callback_takes_structural {
+        let existing_ceiling = &module.machines[machine_index].published_service_ceiling;
+        let exceeds_authored_ceiling = !existing_ceiling.is_empty()
+            && total_reach
+                .iter()
+                .any(|svc| !existing_ceiling.contains(svc));
+        if total_reach.is_empty() || callback_takes_structural || exceeds_authored_ceiling {
             // Reset static_reach_binding markers when no service reach needs ClosedReachApplication.
             for block in &mut module.machines[machine_index].blocks {
                 for operation in &mut block.operations {

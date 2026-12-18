@@ -1886,6 +1886,8 @@ fn lower_machine_signature_inner(
         CrashCeiling::Inferred
     };
 
+    check_static_callback_reach_bounds(context, machine_id, machine_decl, &spec_type_args);
+
     let callback_machines: Vec<&Machine> = spec_type_args
         .iter()
         .copied()
@@ -3493,11 +3495,31 @@ pub(super) fn register_boundary_trait_method(
     {
         return None;
     }
+    let file_prefix = context.sources.and_then(|sources| {
+        let source_id = context
+            .syntax
+            .items
+            .state_signature(sig_handle)
+            .name
+            .source_span()
+            .source_id;
+        let file = sources.get(source_id)?;
+        if file.origin.is_toolchain() {
+            return None;
+        }
+        file.logical_filename().ok()
+    });
+    let base_name = match file_prefix {
+        Some(file_name) if !file_name.is_empty() => {
+            format!("{file_name}::{trait_name}::{method_name}")
+        }
+        _ => format!("{trait_name}::{method_name}"),
+    };
     let qualified = if type_args.is_empty() {
-        format!("{trait_name}::{method_name}")
+        base_name
     } else {
         format!(
-            "{trait_name}::{method_name}#{}",
+            "{base_name}#{}",
             context.specialized_boundary_methods.len() + 1
         )
     };
@@ -5247,5 +5269,186 @@ mod decl_tests {
         let mut empty_inactive = Vec::new();
         let empty = ClosedCallEdges::from_edges(0, std::iter::empty(), &mut empty_inactive);
         assert_eq!(empty.targets_for(0), &[]);
+    }
+}
+
+fn resolve_callback_bound_signature<'a>(
+    context: &'a SideTableContext<'a>,
+    type_reference: syntax_trees::types::TypeReferenceHandle,
+) -> Option<&'a syntax_trees::item::StateSignature> {
+    if !type_reference.is_valid() {
+        return None;
+    }
+    match context
+        .syntax
+        .type_references
+        .type_reference(type_reference)
+    {
+        syntax_trees::types::TypeReferenceNode::Callable { signature } => {
+            Some(context.syntax.items.state_signature(*signature))
+        }
+        syntax_trees::types::TypeReferenceNode::Named(ident) => {
+            let sym = context
+                .resolved
+                .type_symbol(context.dense_index, type_reference);
+            if let Some(symbol) = sym
+                && let Some(item_handle) = context.item_for_symbol(symbol.raw())
+                && let syntax_trees::item::Item::Data(data) = context.syntax.items.item(item_handle)
+                && let Some(alias_ref) = data.generic_instance
+            {
+                return resolve_callback_bound_signature(context, alias_ref);
+            }
+            let target_name = ident.as_str(context.syntax);
+            if let Some((trait_part, method_name)) = target_name.rsplit_once("::") {
+                let trait_name = trait_part
+                    .rsplit_once("::")
+                    .map_or(trait_part, |(_, name)| name);
+                for &item_handle in &context.syntax.roots.items {
+                    if let syntax_trees::item::Item::Trait(trait_def) =
+                        context.syntax.items.item(item_handle)
+                        && trait_def.name.as_str(context.syntax) == trait_name
+                    {
+                        for &sig_handle in context.syntax.items.state_signatures(trait_def.machines)
+                        {
+                            let sig = context.syntax.items.state_signature(sig_handle);
+                            if sig.name.as_str(context.syntax) == method_name {
+                                return Some(sig);
+                            }
+                        }
+                    }
+                }
+            }
+            for &item_handle in &context.syntax.roots.items {
+                if let syntax_trees::item::Item::Data(data) = context.syntax.items.item(item_handle)
+                    && data.name.as_str(context.syntax) == target_name
+                    && let Some(alias_ref) = data.generic_instance
+                {
+                    return resolve_callback_bound_signature(context, alias_ref);
+                }
+            }
+            None
+        }
+        syntax_trees::types::TypeReferenceNode::StaticSelection(path) => {
+            let members = &path.path;
+            if members.len() >= 2 {
+                let method_name = members[members.len() - 1].as_str(context.syntax);
+                let trait_name = members[members.len() - 2].as_str(context.syntax);
+                for &item_handle in &context.syntax.roots.items {
+                    if let syntax_trees::item::Item::Trait(trait_def) =
+                        context.syntax.items.item(item_handle)
+                        && trait_def.name.as_str(context.syntax) == trait_name
+                    {
+                        for &sig_handle in context.syntax.items.state_signatures(trait_def.machines)
+                        {
+                            let sig = context.syntax.items.state_signature(sig_handle);
+                            if sig.name.as_str(context.syntax) == method_name {
+                                return Some(sig);
+                            }
+                        }
+                    }
+                }
+            }
+            if let Some(symbol) = context
+                .resolved
+                .type_symbol(context.dense_index, type_reference)
+                && let Some(&(sig_handle, _)) = context
+                    .resolved
+                    .boundary_members
+                    .iter()
+                    .find(|&&(_, s)| s == symbol)
+            {
+                return Some(context.syntax.items.state_signature(sig_handle));
+            }
+            None
+        }
+        _ => None,
+    }
+}
+
+fn service_display_name_in_context(
+    context: &SideTableContext<'_>,
+    service_id: semantic_vocabulary::ServiceId,
+) -> String {
+    context
+        .service_keys
+        .get((service_id.get() as usize).saturating_sub(1))
+        .and_then(|key| match key {
+            super::context::ServiceKey::Declaration(owner) => {
+                let item = context.item_for_symbol(owner.raw())?;
+                match context.syntax.items.item(item) {
+                    syntax_trees::item::Item::Trait(definition) => {
+                        Some(definition.name.as_str(context.syntax).to_owned())
+                    }
+                    _ => None,
+                }
+            }
+            super::context::ServiceKey::Intrinsic(name) => Some(name.clone()),
+            super::context::ServiceKey::Unresolved(_) => None,
+        })
+        .unwrap_or_else(|| format!("service#{}", service_id.get()))
+}
+
+fn check_static_callback_reach_bounds(
+    context: &mut SideTableContext<'_>,
+    machine_id: MachineId,
+    machine_decl: &Machine,
+    spec_type_args: &[u32],
+) {
+    if spec_type_args.is_empty() || machine_decl.type_parameters.is_empty() {
+        return;
+    }
+    let type_params: Vec<_> = context
+        .syntax
+        .items
+        .type_parameters(machine_decl.type_parameters)
+        .to_vec();
+    for (param, &raw_arg) in type_params.iter().zip(spec_type_args.iter()) {
+        if (raw_arg & 0x4000_0000) == 0 {
+            continue;
+        }
+        let syntax_trees::item::TypeParameterKind::Const { type_reference } = param.kind else {
+            continue;
+        };
+        let Some(callback) = super::contracts::static_callback(context, raw_arg) else {
+            continue;
+        };
+        let Some(bound_sig) = resolve_callback_bound_signature(context, type_reference) else {
+            continue;
+        };
+        let has_authored_bound = !bound_sig.service_reaches.is_empty()
+            || !bound_sig.service_reach_keyword_source_spans.is_empty();
+        if !has_authored_bound || callback.service_reaches.is_empty() {
+            continue;
+        }
+        let bound_reaches = bound_sig.service_reaches;
+        let callback_reaches = callback.service_reaches;
+        let upper = context.lower_service_reaches(bound_reaches);
+        let actual = context.lower_service_reaches(callback_reaches);
+        if let Some(&exceeding) = actual.iter().find(|service| !upper.contains(service)) {
+            let service_name = service_display_name_in_context(context, exceeding);
+            let limit = if upper.is_empty() {
+                "none".to_owned()
+            } else {
+                upper
+                    .iter()
+                    .map(|&svc| service_display_name_in_context(context, svc))
+                    .collect::<Vec<_>>()
+                    .join(" + ")
+            };
+            let statement = format!(
+                "a selected static callback exceeds its authored reach bound: it reaches `{service_name}` but the requirement permits `{limit}`"
+            );
+            if !context
+                .callback_bound_violations
+                .iter()
+                .any(|(_, _, existing)| existing == &statement)
+            {
+                context.callback_bound_violations.push((
+                    machine_id,
+                    Some(machine_decl.name.source_span()),
+                    statement,
+                ));
+            }
+        }
     }
 }

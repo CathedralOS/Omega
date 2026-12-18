@@ -615,17 +615,36 @@ pub(super) fn conclude(
     if let Some(first) = unsupported.verdict(Roster::of(&elaboration), further) {
         return Ok(RouteVerdict::FallBack(first));
     }
-    let exceeded = match crate::ceilings::judge(&elaboration) {
+    let mut exceeded = match crate::ceilings::judge(&elaboration) {
         Ok(found) => found
             .into_iter()
             .map(|excess| exceeded_reach(&elaboration, excess))
             .collect::<Checked<Vec<_>>>()?,
         Err(refused) => return fall_back_or_defect(Roster::of(&elaboration).locate(refused)),
     };
-    if !unestablished.is_empty() || !conflicts.is_empty() || !exceeded.is_empty() {
+    exceeded.sort_by_key(|item| {
+        item.site
+            .and_then(|site| site.span())
+            .map(|span| (0u8, span.source_id.0, span.span.start, span.span.end))
+            .unwrap_or((1u8, 0, 0, 0))
+    });
+    let violations: Vec<super::RuleViolation> = elaboration
+        .callback_bound_violations
+        .iter()
+        .map(|(machine, site, statement)| super::RuleViolation {
+            machine: *machine,
+            site: *site,
+            statement: statement.clone(),
+        })
+        .collect();
+    if !violations.is_empty()
+        || !unestablished.is_empty()
+        || !conflicts.is_empty()
+        || !exceeded.is_empty()
+    {
         return Ok(RouteVerdict::Rejected {
             formations: Vec::new(),
-            violations: Vec::new(),
+            violations,
             unproved: without_restated_clauses(unproved),
             unestablished,
             conflicts,

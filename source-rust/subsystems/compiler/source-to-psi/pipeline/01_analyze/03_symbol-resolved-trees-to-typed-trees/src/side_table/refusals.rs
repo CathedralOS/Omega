@@ -395,4 +395,77 @@ impl SideTableTyper<'_> {
         }
         format!("side-table typing refused ({kind:?})")
     }
+
+    pub(super) fn domain_display_name(&self, domain_sym: super::SymbolId) -> Option<String> {
+        for &item_handle in &self.ast.roots.items {
+            if let super::Item::Domain(domain) = self.ast.items.item(item_handle)
+                && self.resolved.item_symbol(self.dense_index, item_handle) == Some(domain_sym)
+            {
+                let domain_name = domain.name.as_str(self.ast);
+                if domain_name.contains("::") {
+                    return Some(domain_name.to_owned());
+                }
+                let carrier_name = if domain.target_type.is_valid() {
+                    match self.ast.type_references.type_reference(domain.target_type) {
+                        super::TypeReferenceNode::Named(ident) => Some(ident.as_str(self.ast)),
+                        super::TypeReferenceNode::Generic { base_name, .. } => {
+                            Some(base_name.as_str(self.ast))
+                        }
+                        super::TypeReferenceNode::StaticSelection(path)
+                        | super::TypeReferenceNode::ConstructorCarrier(path) => {
+                            path.path.last().map(|part| part.as_str(self.ast))
+                        }
+                        _ => None,
+                    }
+                } else {
+                    None
+                };
+                return Some(match carrier_name {
+                    Some(carrier) if !carrier.is_empty() => format!("{carrier}::{domain_name}"),
+                    _ => domain_name.to_owned(),
+                });
+            }
+        }
+        self.resolved
+            .domain_names
+            .iter()
+            .find(|(sym, _)| *sym == domain_sym)
+            .map(|(_, name)| name.clone())
+    }
+
+    pub(super) fn domain_constraint_message(
+        &self,
+        expected: Option<super::SymbolId>,
+        supplied: Option<super::SymbolId>,
+        destination: Destination,
+    ) -> String {
+        let receiving = match destination {
+            Destination::Local(_) => "the local it initializes",
+            Destination::Argument => "the parameter it is passed for",
+            Destination::ArrayElement => "the array element it initializes",
+            _ => destination.description(),
+        };
+        let reason = match (
+            supplied.and_then(|sym| self.domain_display_name(sym)),
+            expected.and_then(|sym| self.domain_display_name(sym)),
+        ) {
+            (None, Some(expected_name)) => {
+                format!(
+                    "this value's type carries no domain and {receiving} declares `{expected_name}`"
+                )
+            }
+            (Some(actual_name), Some(expected_name)) => format!(
+                "this value's type carries domain `{actual_name}` and {receiving} declares `{expected_name}`"
+            ),
+            (Some(actual_name), None) => format!(
+                "this value's type carries domain `{actual_name}` and {receiving} declares no domain"
+            ),
+            (None, None) => return "side-table typing refused (DomainConstraint)".to_owned(),
+        };
+        if !self.receiving.machine.is_empty() {
+            self.receiving.describe(reason)
+        } else {
+            reason
+        }
+    }
 }

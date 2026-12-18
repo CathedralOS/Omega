@@ -375,17 +375,49 @@ pub(super) fn exceeded_reach(
         Some(sources) => Some(source_of(sources, excess.machine, excess.at)?),
         None => None,
     };
+    let caller = machine_name(excess.machine);
+    let statement = if excess.axis == crate::ceilings::Axis::Termination {
+        match excess.contributor {
+            Contributor::Call(Callee::Declared(
+                semantic_vocabulary::TargetMachineCallable::Machine(id),
+            )) => format!(
+                "machine `{caller}` guarantees termination but calls `{}`, which does not; declare `terminates?` on `{caller}`",
+                machine_name(id),
+            ),
+            Contributor::Call(Callee::Declared(
+                semantic_vocabulary::TargetMachineCallable::Boundary(id),
+            )) => {
+                let callee = module
+                    .boundary_machine(id)
+                    .and_then(|declaration| module.identities.text(declaration.identity))
+                    .unwrap_or("a boundary service");
+                format!(
+                    "machine `{caller}` guarantees termination but calls `{callee}`, which does not; declare `terminates?` on `{caller}`"
+                )
+            }
+            Contributor::Call(Callee::Selected { callable }) => format!(
+                "machine `{caller}` guarantees termination but calls `evaluated callable value {}`, which does not; declare `terminates?` on `{caller}`",
+                callable.get(),
+            ),
+            Contributor::Operation(name) => format!(
+                "machine `{caller}` {ceiling_description} but its operation `{name}` contributes `{}`, which adds `{}`",
+                permissions(&excess.contributes),
+                permissions(&excess.outside),
+            ),
+        }
+    } else {
+        format!(
+            "machine `{caller}` {ceiling_description} but {contribution} contributes `{}`, which adds `{}`",
+            permissions(&excess.contributes),
+            permissions(&excess.outside),
+        )
+    };
     Ok(ExceededReach {
         axis: excess.axis,
         machine: excess.machine,
         at: excess.at,
         site,
-        statement: format!(
-            "machine `{}` {ceiling_description} but {contribution} contributes `{}`, which adds `{}`",
-            machine_name(excess.machine),
-            permissions(&excess.contributes),
-            permissions(&excess.outside),
-        ),
+        statement,
     })
 }
 

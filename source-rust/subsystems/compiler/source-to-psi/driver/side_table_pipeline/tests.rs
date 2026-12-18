@@ -5497,3 +5497,76 @@ public machine main() -> bool {
         "shared borrow passed to mutable policy-qualified scalar parameter must be rejected"
     );
 }
+
+#[test]
+fn negative_diagnostics_preserve_termination_reach_domain_callback_and_evidence_detail() {
+    let root = repo_root();
+    let product_inputs = standalone_product_inputs();
+
+    let cases: &[(&str, &[&str])] = &[
+        (
+            "samples/spec/language/termination_ceiling/invalid_ceiling/main.omg",
+            &[
+                "machine `caller` guarantees termination but calls `may_diverge`",
+                "(termination)",
+            ],
+        ),
+        (
+            "samples/spec/language/unannotated_direct_boundary_call/invalid_local/main.omg",
+            &["reaches `none`", "main.omg::Mark", "(service reach)"],
+        ),
+        (
+            "samples/spec/language/static_callback_reach/invalid_local/main.omg",
+            &[
+                "a selected static callback exceeds its authored reach bound: it reaches `Extra` but the requirement permits `Console`",
+                "reaches `Console` but its call of `quiet` contributes `Extra`",
+            ],
+        ),
+        (
+            "samples/spec/language/static_evidence_premise/invalid_local/main.omg",
+            &["the goal is false", "NoKept.holds(kept)"],
+        ),
+    ];
+
+    for (rel_path, expected_fragments) in cases {
+        let Err(diagnostics) =
+            publish_sample_files_via_side_tables(&root, &[(*rel_path).to_owned()], &product_inputs)
+        else {
+            panic!("negative sample `{rel_path}` must be rejected");
+        };
+        let rendered = diagnostics
+            .iter()
+            .map(|diag| diag.message.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+        for fragment in *expected_fragments {
+            assert!(
+                rendered.contains(fragment),
+                "sample `{rel_path}` missing expected diagnostic fragment `{fragment}` in:\n{rendered}"
+            );
+        }
+    }
+
+    let library = root.join("source/library");
+    let task_dir =
+        root.join("samples/spec/language/task_activation_surface/invalid_unqualified_task");
+    let Err(diagnostics) = publish_sample_entry_with_imports(&task_dir, "main.omg", &library)
+    else {
+        panic!("task_activation_surface/invalid_unqualified_task must be rejected");
+    };
+    let rendered = diagnostics
+        .iter()
+        .map(|diag| diag.message.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    for fragment in [
+        "this value's type carries no domain",
+        "declares `Task::Live`",
+        "while reading the body of `settle`",
+    ] {
+        assert!(
+            rendered.contains(fragment),
+            "task_activation_surface missing expected fragment `{fragment}` in:\n{rendered}"
+        );
+    }
+}
