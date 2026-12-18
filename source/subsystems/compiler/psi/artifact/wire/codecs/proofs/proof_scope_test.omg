@@ -285,3 +285,372 @@ public machine test_proof_scope_ownership_callables_and_bindings(
 
     assert_ok(|ps|::ps_validate_scope(@bufs.model, @mutable bufs.scratch) == |ps|::PS_OK);
 }
+
+public machine test_proof_scope_unbounded_slices(
+    bufs: @mutable ProofScopeTestBufs
+)
+    satisfies ProofScopeTests::run
+    crashes? Trap
+{
+    bufs.model.decls_len = 0u64;
+    // 40-element tables (> 32 legacy cap) and 20 recursive components (> 16 legacy cap).
+    mutable identity_nonempty: [bool; 40] = zero_value::<[bool; 40]>();
+    mutable decls: [|ps|::ProofScopeDeclSpec; 40] = zero_value::<[|ps|::ProofScopeDeclSpec; 40]>();
+    mutable headers: [|ps|::ProofCallableHeaderSpec; 40] = zero_value::<[|ps|::ProofCallableHeaderSpec; 40]>();
+    mutable sync_targets: [|ps|::ProofSyncTargetSpec; 40] = zero_value::<[|ps|::ProofSyncTargetSpec; 40]>();
+    mutable pending_eval_owners: [u32; 40] = zero_value::<[u32; 40]>();
+    mutable rec_components: [|ps|::ProofRecursiveComponentSpec; 20] = zero_value::<[|ps|::ProofRecursiveComponentSpec; 20]>();
+    mutable rec_members: [u32; 40] = zero_value::<[u32; 40]>();
+    mutable rec_calls: [|ps|::ProofRecursiveCallSpec; 40] = zero_value::<[|ps|::ProofRecursiveCallSpec; 40]>();
+    mutable callables: [|ps|::ProofCallableAssocSpec; 40] = zero_value::<[|ps|::ProofCallableAssocSpec; 40]>();
+    mutable plan_symbols: [u32; 40] = zero_value::<[u32; 40]>();
+    mutable plan_machines: [|ps|::ProofPlanMachineSpec; 40] = zero_value::<[|ps|::ProofPlanMachineSpec; 40]>();
+    mutable plan_deps: [u32; 40] = zero_value::<[u32; 40]>();
+    mutable plan_providers: [|ps|::ProofProviderCandidateSpec; 40] = zero_value::<[|ps|::ProofProviderCandidateSpec; 40]>();
+    mutable graph_machines: [|ps|::ProofCallSummarySpec; 40] = zero_value::<[|ps|::ProofCallSummarySpec; 40]>();
+    mutable graph_calls: [|ps|::ProofCallEdgeSpec; 40] = zero_value::<[|ps|::ProofCallEdgeSpec; 40]>();
+    mutable graph_bindings: [|ps|::ProofStaticBindingSpec; 40] = zero_value::<[|ps|::ProofStaticBindingSpec; 40]>();
+    mutable graph_cleanup: [u32; 40] = zero_value::<[u32; 40]>();
+
+    init_40_tables(
+        @mutable identity_nonempty[..],
+        @mutable decls[..],
+        @mutable headers[..],
+        @mutable sync_targets[..],
+        @mutable pending_eval_owners[..],
+        @mutable rec_members[..],
+        @mutable rec_calls[..],
+        @mutable callables[..],
+        @mutable plan_symbols[..],
+        @mutable plan_machines[..],
+        @mutable plan_deps[..],
+        @mutable plan_providers[..],
+        @mutable graph_machines[..],
+        @mutable graph_calls[..],
+        @mutable graph_bindings[..],
+        @mutable graph_cleanup[..],
+        0u64
+    );
+    init_20_rec_components(@mutable rec_components[..], 0u64);
+
+    // Pre-dirty decl_flags and state_owners to verify dirty-buffer clearing.
+    mutable decl_flags: [u8; 40] = zero_value::<[u8; 40]>();
+    mutable state_owners: [u32; 40] = zero_value::<[u32; 40]>();
+    mutable emitted_callables: [u64; 40] = zero_value::<[u64; 40]>();
+    dirty_scratch(@mutable decl_flags[..], @mutable state_owners[..], 0u64);
+
+    // Positive: full 40-decl / 20-component scope validates cleanly.
+    assert_ok(|ps|::ps_validate_scope_slice(
+        @identity_nonempty[..],
+        @decls[..],
+        @headers[..],
+        @sync_targets[..],
+        @pending_eval_owners[..],
+        @rec_components[..],
+        @rec_members[..],
+        @rec_calls[..],
+        @callables[..],
+        @plan_symbols[..],
+        @plan_machines[..],
+        @plan_deps[..],
+        @plan_providers[..],
+        @graph_machines[..],
+        @graph_calls[..],
+        @graph_bindings[..],
+        @graph_cleanup[..],
+        @mutable decl_flags[..],
+        @mutable state_owners[..],
+        @mutable emitted_callables[..]
+    ) == |ps|::PS_OK);
+
+    // Fail-closed on undersized decl_flags, state_owners, or emitted_callables.
+    assert_ok(|ps|::ps_validate_scope_slice(
+        @identity_nonempty[..],
+        @decls[..],
+        @headers[..],
+        @sync_targets[..],
+        @pending_eval_owners[..],
+        @rec_components[..],
+        @rec_members[..],
+        @rec_calls[..],
+        @callables[..],
+        @plan_symbols[..],
+        @plan_machines[..],
+        @plan_deps[..],
+        @plan_providers[..],
+        @graph_machines[..],
+        @graph_calls[..],
+        @graph_bindings[..],
+        @graph_cleanup[..],
+        @mutable decl_flags[..39u64],
+        @mutable state_owners[..],
+        @mutable emitted_callables[..]
+    ) == |ps|::PS_ERR_SPAN);
+    assert_ok(|ps|::ps_validate_scope_slice(
+        @identity_nonempty[..],
+        @decls[..],
+        @headers[..],
+        @sync_targets[..],
+        @pending_eval_owners[..],
+        @rec_components[..],
+        @rec_members[..],
+        @rec_calls[..],
+        @callables[..],
+        @plan_symbols[..],
+        @plan_machines[..],
+        @plan_deps[..],
+        @plan_providers[..],
+        @graph_machines[..],
+        @graph_calls[..],
+        @graph_bindings[..],
+        @graph_cleanup[..],
+        @mutable decl_flags[..],
+        @mutable state_owners[..39u64],
+        @mutable emitted_callables[..]
+    ) == |ps|::PS_ERR_SPAN);
+    assert_ok(|ps|::ps_validate_scope_slice(
+        @identity_nonempty[..],
+        @decls[..],
+        @headers[..],
+        @sync_targets[..],
+        @pending_eval_owners[..],
+        @rec_components[..],
+        @rec_members[..],
+        @rec_calls[..],
+        @callables[..],
+        @plan_symbols[..],
+        @plan_machines[..],
+        @plan_deps[..],
+        @plan_providers[..],
+        @graph_machines[..],
+        @graph_calls[..],
+        @graph_bindings[..],
+        @graph_cleanup[..],
+        @mutable decl_flags[..],
+        @mutable state_owners[..],
+        @mutable emitted_callables[..39u64]
+    ) == |ps|::PS_ERR_SPAN);
+
+    // Negative: duplicate callable_key beyond index 32 is rejected.
+    let saved_key: u64 = callables[39u64].callable_key;
+    callables[39u64].callable_key = callables[5u64].callable_key;
+    assert_ok(|ps|::ps_validate_scope_slice(
+        @identity_nonempty[..],
+        @decls[..],
+        @headers[..],
+        @sync_targets[..],
+        @pending_eval_owners[..],
+        @rec_components[..],
+        @rec_members[..],
+        @rec_calls[..],
+        @callables[..],
+        @plan_symbols[..],
+        @plan_machines[..],
+        @plan_deps[..],
+        @plan_providers[..],
+        @graph_machines[..],
+        @graph_calls[..],
+        @graph_bindings[..],
+        @graph_cleanup[..],
+        @mutable decl_flags[..],
+        @mutable state_owners[..],
+        @mutable emitted_callables[..]
+    ) == |ps|::PS_ERR_CALLABLE_ASSOC);
+    callables[39u64].callable_key = saved_key;
+
+    // Negative: competing recursive component membership at component 19 (> 16) is rejected.
+    rec_members[39u64] = rec_members[0u64];
+    assert_ok(|ps|::ps_validate_scope_slice(
+        @identity_nonempty[..],
+        @decls[..],
+        @headers[..],
+        @sync_targets[..],
+        @pending_eval_owners[..],
+        @rec_components[..],
+        @rec_members[..],
+        @rec_calls[..],
+        @callables[..],
+        @plan_symbols[..],
+        @plan_machines[..],
+        @plan_deps[..],
+        @plan_providers[..],
+        @graph_machines[..],
+        @graph_calls[..],
+        @graph_bindings[..],
+        @graph_cleanup[..],
+        @mutable decl_flags[..],
+        @mutable state_owners[..],
+        @mutable emitted_callables[..]
+    ) == |ps|::PS_ERR_RECURSIVE);
+
+    machine dirty_scratch(
+        flags: @mutable [u8],
+        owners: @mutable [u32],
+        idx: u64
+    )
+        requires idx <= flags.length && flags.length == 40u64 && owners.length == 40u64
+        terminates by flags.length - idx
+    {
+        match idx >= flags.length {
+            true -> {},
+            false -> {
+                flags[idx] = 255u8;
+                owners[idx] = 999u32;
+                dirty_scratch(flags, owners, idx + 1u64)
+            }
+        }
+    }
+
+    machine init_20_rec_components(
+        comps: @mutable [|ps|::ProofRecursiveComponentSpec],
+        idx: u64
+    )
+        requires idx <= comps.length && comps.length == 20u64
+        terminates by comps.length - idx
+    {
+        match idx >= comps.length {
+            true -> {},
+            false -> {
+                let start: u32 = (idx * 2u64) as u32;
+                comps[idx] = |ps|::ProofRecursiveComponentSpec {
+                    members_start: start,
+                    members_len: 2u32,
+                    calls_start: start,
+                    calls_len: 2u32
+                };
+                init_20_rec_components(comps, idx + 1u64)
+            }
+        }
+    }
+
+    machine init_40_tables(
+        identity_nonempty: @mutable [bool],
+        decls: @mutable [|ps|::ProofScopeDeclSpec],
+        headers: @mutable [|ps|::ProofCallableHeaderSpec],
+        sync_targets: @mutable [|ps|::ProofSyncTargetSpec],
+        pending_eval_owners: @mutable [u32],
+        rec_members: @mutable [u32],
+        rec_calls: @mutable [|ps|::ProofRecursiveCallSpec],
+        callables: @mutable [|ps|::ProofCallableAssocSpec],
+        plan_symbols: @mutable [u32],
+        plan_machines: @mutable [|ps|::ProofPlanMachineSpec],
+        plan_deps: @mutable [u32],
+        plan_providers: @mutable [|ps|::ProofProviderCandidateSpec],
+        graph_machines: @mutable [|ps|::ProofCallSummarySpec],
+        graph_calls: @mutable [|ps|::ProofCallEdgeSpec],
+        graph_bindings: @mutable [|ps|::ProofStaticBindingSpec],
+        graph_cleanup: @mutable [u32],
+        idx: u64
+    )
+        requires idx <= 40u64
+            && identity_nonempty.length == 40u64
+            && decls.length == 40u64
+            && headers.length == 40u64
+            && sync_targets.length == 40u64
+            && pending_eval_owners.length == 40u64
+            && rec_members.length == 40u64
+            && rec_calls.length == 40u64
+            && callables.length == 40u64
+            && plan_symbols.length == 40u64
+            && plan_machines.length == 40u64
+            && plan_deps.length == 40u64
+            && plan_providers.length == 40u64
+            && graph_machines.length == 40u64
+            && graph_calls.length == 40u64
+            && graph_bindings.length == 40u64
+            && graph_cleanup.length == 40u64
+        terminates by 40u64 - idx
+    {
+        match idx >= 40u64 {
+            true -> {},
+            false -> {
+                let d: u32 = (idx + 1u64) as u32;
+                let pair_base: u32 = ((idx / 2u64) * 2u64 + 1u64) as u32;
+                let mate: u32 = match (idx % 2u64) == 0u64 {
+                    true -> pair_base + 1u32,
+                    false -> pair_base
+                };
+                identity_nonempty[idx] = true;
+                decls[idx] = |ps|::ProofScopeDeclSpec {
+                    kind: |ps|::PS_DECL_CALLABLE,
+                    identity_index: d,
+                    has_nonempty_text: true,
+                    callable_identity: d
+                };
+                headers[idx] = |ps|::ProofCallableHeaderSpec {
+                    declaration: d,
+                    has_package: true,
+                    package_id: 7u32,
+                    eval_ok: true,
+                    eval_nonempty_reason: true,
+                    eval_nonempty_name: true,
+                    eval_has_package_custody: true,
+                    eval_custody_package: 7u32,
+                    eval_selections_ok: true,
+                    eval_selections_nonempty_reason: true,
+                    callable_ok: true,
+                    callable_identity: d,
+                    callable_nonempty_reason: true,
+                    sync_ok: true,
+                    sync_nonempty_reason: true,
+                    sync_start: idx as u32,
+                    sync_len: 1u32
+                };
+                sync_targets[idx] = |ps|::ProofSyncTargetSpec {
+                    declaration_identity: d,
+                    has_application: false,
+                    application_identity: 0u32
+                };
+                pending_eval_owners[idx] = d;
+                rec_members[idx] = d;
+                rec_calls[idx] = |ps|::ProofRecursiveCallSpec { caller: d, callee: mate, call_ordinal: 0u32 };
+                callables[idx] = |ps|::ProofCallableAssocSpec { present: true, declaration: d, callable_key: 5000u64 - idx };
+                plan_symbols[idx] = d;
+                plan_machines[idx] = |ps|::ProofPlanMachineSpec {
+                    machine: d,
+                    states_start: idx as u32,
+                    states_len: 1u32,
+                    binders_start: idx as u32,
+                    binders_len: 1u32
+                };
+                plan_deps[idx] = d;
+                plan_providers[idx] = |ps|::ProofProviderCandidateSpec { requirement: d, realization: mate };
+                graph_machines[idx] = |ps|::ProofCallSummarySpec { machine: d, calls_start: idx as u32, calls_len: 1u32 };
+                graph_calls[idx] = |ps|::ProofCallEdgeSpec {
+                    binder: 0u32,
+                    callee: mate,
+                    state: d,
+                    operator: 0u32,
+                    args_start: idx as u32,
+                    args_len: 1u32
+                };
+                graph_bindings[idx] = |ps|::ProofStaticBindingSpec {
+                    parameter: d,
+                    selected: mate,
+                    args_start: 0u32,
+                    args_len: 0u32
+                };
+                graph_cleanup[idx] = d;
+                init_40_tables(
+                    identity_nonempty,
+                    decls,
+                    headers,
+                    sync_targets,
+                    pending_eval_owners,
+                    rec_members,
+                    rec_calls,
+                    callables,
+                    plan_symbols,
+                    plan_machines,
+                    plan_deps,
+                    plan_providers,
+                    graph_machines,
+                    graph_calls,
+                    graph_bindings,
+                    graph_cleanup,
+                    idx + 1u64
+                )
+            }
+        }
+    }
+}
