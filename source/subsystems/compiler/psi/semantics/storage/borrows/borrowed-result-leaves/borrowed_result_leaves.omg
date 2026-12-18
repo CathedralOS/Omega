@@ -94,17 +94,25 @@ public data InventoryResult [copy] {
     pool_len: u64;
 }
 
+public const MAX_UNBOUNDED_BRL_TYPES: u64 = 1048576u64;
+public const MAX_UNBOUNDED_BRL_STACK: u64 = 65536u64;
+public const MAX_UNBOUNDED_BRL_POOL: u64 = 1048576u64;
+
+const FRAME_KIND_VISIT: u8 = 0u8;
+const FRAME_KIND_ARRAY_PROBE: u8 = 1u8;
+const FRAME_KIND_EXIT_ANCESTOR: u8 = 2u8;
+
 data TypeLookup [copy] {
     status: u8;
     index: u64;
 }
 
-data Frame [copy] {
+public data BorrowedLeafFrame [copy] {
+    frame_kind: u8;
     type_id: u64;
+    ancestor_type_index: u64;
     path_start: u64;
     path_len: u64;
-    ancestors_mask: u64;
-    is_array_probe: bool;
     array_len: u64;
     has_literal_len: bool;
     array_depth: u64;
@@ -140,14 +148,14 @@ public machine empty_leaf(
     }
 }
 
-machine empty_frame(
-) -> Frame {
-    Frame {
+public machine empty_borrowed_leaf_frame(
+) -> BorrowedLeafFrame {
+    BorrowedLeafFrame {
+        frame_kind: FRAME_KIND_VISIT,
         type_id: 0u64,
+        ancestor_type_index: 0u64,
         path_start: 0u64,
         path_len: 0u64,
-        ancestors_mask: 0u64,
-        is_array_probe: false,
         array_len: 0u64,
         has_literal_len: false,
         array_depth: 0u64,
@@ -155,12 +163,21 @@ machine empty_frame(
     }
 }
 
-machine bit_for(
-    idx: u64
-) -> u64 {
-    match idx < 64u64 {
-        true -> 1u64 << idx,
-        false -> 0u64
+machine clear_ancestor_marks_loop(
+    active_ancestors: @mutable [u8],
+    mark_cursor: u64,
+    type_count: u64
+)
+    requires mark_cursor <= type_count
+    requires type_count <= active_ancestors.length
+    terminates by type_count - mark_cursor
+{
+    transition mark_cursor == type_count {
+        true -> {},
+        false -> {
+            active_ancestors[mark_cursor] = 0u8;
+            clear_ancestor_marks_loop(active_ancestors, mark_cursor + 1u64, type_count)
+        }
     }
 }
 
@@ -407,9 +424,8 @@ machine push_fields_rev_loop(
     case_id: u64,
     parent_path_start: u64,
     parent_path_len: u64,
-    ancestors_mask: u64,
     max_leaves: u64,
-    stack: @mutable [Frame],
+    stack: @mutable [BorrowedLeafFrame],
     stack_len: u64,
     leaves: @mutable [LeafOut],
     leaves_len: u64,
@@ -447,7 +463,6 @@ machine push_fields_rev_loop(
                                 case_id,
                                 parent_path_start,
                                 parent_path_len,
-                                ancestors_mask,
                                 max_leaves,
                                 stack,
                                 stack_len,
@@ -480,12 +495,12 @@ machine push_fields_rev_loop(
                                                 pool_len: pool_len
                                             },
                                         true -> {
-                                            stack[stack_len] = Frame {
+                                            stack[stack_len] = BorrowedLeafFrame {
+                                                frame_kind: FRAME_KIND_VISIT,
                                                 type_id: fld.child_type,
+                                                ancestor_type_index: 0u64,
                                                 path_start: pool_len,
                                                 path_len: ext.path_len,
-                                                ancestors_mask: ancestors_mask,
-                                                is_array_probe: false,
                                                 array_len: 0u64,
                                                 has_literal_len: false,
                                                 array_depth: 0u64,
@@ -499,7 +514,6 @@ machine push_fields_rev_loop(
                                                 case_id,
                                                 parent_path_start,
                                                 parent_path_len,
-                                                ancestors_mask,
                                                 max_leaves,
                                                 stack,
                                                 stack_len + 1u64,
@@ -522,7 +536,6 @@ machine push_fields_rev_loop(
                                                 case_id,
                                                 parent_path_start,
                                                 parent_path_len,
-                                                ancestors_mask,
                                                 max_leaves,
                                                 stack,
                                                 stack_len,
@@ -589,7 +602,6 @@ machine push_fields_rev_loop(
                                                                 case_id,
                                                                 parent_path_start,
                                                                 parent_path_len,
-                                                                ancestors_mask,
                                                                 max_leaves,
                                                                 stack,
                                                                 stack_len,
@@ -618,9 +630,8 @@ machine push_cases_rev_loop(
     c_cur: u64,
     parent_path_start: u64,
     parent_path_len: u64,
-    ancestors_mask: u64,
     max_leaves: u64,
-    stack: @mutable [Frame],
+    stack: @mutable [BorrowedLeafFrame],
     stack_len: u64,
     leaves: @mutable [LeafOut],
     leaves_len: u64,
@@ -656,7 +667,6 @@ machine push_cases_rev_loop(
                         cs.id,
                         parent_path_start,
                         parent_path_len,
-                        ancestors_mask,
                         max_leaves,
                         stack,
                         stack_len,
@@ -675,7 +685,6 @@ machine push_cases_rev_loop(
                                 off,
                                 parent_path_start,
                                 parent_path_len,
-                                ancestors_mask,
                                 max_leaves,
                                 stack,
                                 res.stack_len,
@@ -697,78 +706,97 @@ machine borrowed_leaves_dfs(
     cases: @[CaseDeclRow],
     root_view_access: u8,
     max_leaves: u64,
-    stack: @mutable [Frame],
+    active_ancestors: @mutable [u8],
+    stack: @mutable [BorrowedLeafFrame],
+    stack_stride: u64,
     stack_len: u64,
     leaves: @mutable [LeafOut],
     leaves_len: u64,
     pool: @mutable [PathSeg],
     pool_len: u64
 ) -> LeavesResult
-    requires stack.length == 32u64 && stack_len <= 32u64 && pool.length <= 4096u64 && pool_len <= pool.length
-    terminates by 33u64 * (pool.length - pool_len) + stack_len
+    requires types.length <= active_ancestors.length
+    requires stack.length <= MAX_UNBOUNDED_BRL_STACK
+    requires stack_stride == stack.length + 1u64
+    requires stack_len <= stack.length
+    requires pool.length <= MAX_UNBOUNDED_BRL_POOL
+    requires pool_len <= pool.length
+    terminates by stack_stride * (pool.length - pool_len) + stack_len
 {
     match stack_len == 0u64 {
         true -> LeavesResult { status: BRL_OK, leaves_len: leaves_len, pool_len: pool_len },
         false -> {
             let top: u64 = stack_len - 1u64;
-            let fr: Frame = stack[top];
-            match fr.is_array_probe {
-                true ->
-                    match leaves_len >= fr.leaves_before {
-                        false -> LeavesResult {
-                                status: BRL_CAPACITY,
-                                leaves_len: leaves_len,
-                                pool_len: pool_len
-                            },
+            let fr: BorrowedLeafFrame = stack[top];
+            match fr.frame_kind == FRAME_KIND_EXIT_ANCESTOR {
+                true -> {
+                    match fr.ancestor_type_index < active_ancestors.length {
                         true -> {
-                            let per_elem: u64 = leaves_len - fr.leaves_before;
-                            match per_elem == 0u64 {
-                                true -> borrowed_leaves_dfs(types, fields, cases, root_view_access, max_leaves, stack, top, leaves, leaves_len, pool, pool_len),
-                                false ->
-                                    match fr.has_literal_len {
-                                        false -> LeavesResult {
-                                                status: BRL_OPEN_ARRAY_LEAVES,
-                                                leaves_len: leaves_len,
-                                                pool_len: pool_len
-                                            },
-                                        true -> {
-                                            let arr_len: u64 = fr.array_len;
-                                            match arr_len <= 1024u64 && per_elem <= 1024u64 && fr.leaves_before <= max_leaves && arr_len <= (max_leaves - fr.leaves_before) / per_elem {
+                            active_ancestors[fr.ancestor_type_index] = 0u8;
+                        },
+                        false -> {}
+                    };
+                    borrowed_leaves_dfs(
+                        types,
+                        fields,
+                        cases,
+                        root_view_access,
+                        max_leaves,
+                        active_ancestors,
+                        stack,
+                        stack_stride,
+                        top,
+                        leaves,
+                        leaves_len,
+                        pool,
+                        pool_len
+                    )
+                },
+                false ->
+                    match fr.frame_kind == FRAME_KIND_ARRAY_PROBE {
+                        true ->
+                            match leaves_len >= fr.leaves_before {
+                                false -> LeavesResult {
+                                        status: BRL_CAPACITY,
+                                        leaves_len: leaves_len,
+                                        pool_len: pool_len
+                                    },
+                                true -> {
+                                    let per_elem: u64 = leaves_len - fr.leaves_before;
+                                    match per_elem == 0u64 {
+                                        true ->
+                                            borrowed_leaves_dfs(
+                                                types,
+                                                fields,
+                                                cases,
+                                                root_view_access,
+                                                max_leaves,
+                                                active_ancestors,
+                                                stack,
+                                                stack_stride,
+                                                top,
+                                                leaves,
+                                                leaves_len,
+                                                pool,
+                                                pool_len
+                                            ),
+                                        false ->
+                                            match fr.has_literal_len {
                                                 false -> LeavesResult {
-                                                        status: BRL_TOO_MANY_LEAVES,
+                                                        status: BRL_OPEN_ARRAY_LEAVES,
                                                         leaves_len: leaves_len,
                                                         pool_len: pool_len
                                                     },
-                                                true ->
-                                                    match fr.array_len <= 1u64 {
+                                                true -> {
+                                                    let arr_len: u64 = fr.array_len;
+                                                    match fr.leaves_before <= max_leaves && arr_len <= (max_leaves - fr.leaves_before) / per_elem {
+                                                        false -> LeavesResult {
+                                                                status: BRL_TOO_MANY_LEAVES,
+                                                                leaves_len: leaves_len,
+                                                                pool_len: pool_len
+                                                            },
                                                         true ->
-                                                            borrowed_leaves_dfs(
-                                                                types,
-                                                                fields,
-                                                                cases,
-                                                                root_view_access,
-                                                                max_leaves,
-                                                                stack,
-                                                                top,
-                                                                leaves,
-                                                                leaves_len,
-                                                                pool,
-                                                                pool_len
-                                                            ),
-                                                        false -> {
-                                                            let rep: LeavesResult = replicate_array_elements_loop(
-                                                                leaves,
-                                                                pool,
-                                                                fr.leaves_before,
-                                                                per_elem,
-                                                                fr.array_depth,
-                                                                1u64,
-                                                                fr.array_len,
-                                                                leaves_len,
-                                                                pool_len
-                                                            );
-                                                            match rep.status == BRL_OK && rep.pool_len <= pool.length && 33u64 * (pool.length - rep.pool_len) + top < 33u64 * (pool.length - pool_len) + stack_len {
-                                                                false -> rep,
+                                                            match fr.array_len <= 1u64 {
                                                                 true ->
                                                                     borrowed_leaves_dfs(
                                                                         types,
@@ -776,90 +804,87 @@ machine borrowed_leaves_dfs(
                                                                         cases,
                                                                         root_view_access,
                                                                         max_leaves,
+                                                                        active_ancestors,
                                                                         stack,
+                                                                        stack_stride,
                                                                         top,
                                                                         leaves,
-                                                                        rep.leaves_len,
+                                                                        leaves_len,
                                                                         pool,
-                                                                        rep.pool_len
-                                                                    )
+                                                                        pool_len
+                                                                    ),
+                                                                false -> {
+                                                                    let rep: LeavesResult = replicate_array_elements_loop(
+                                                                        leaves,
+                                                                        pool,
+                                                                        fr.leaves_before,
+                                                                        per_elem,
+                                                                        fr.array_depth,
+                                                                        1u64,
+                                                                        fr.array_len,
+                                                                        leaves_len,
+                                                                        pool_len
+                                                                    );
+                                                                    match rep.status == BRL_OK && rep.pool_len <= pool.length && stack_stride * (pool.length - rep.pool_len) + top < stack_stride * (pool.length - pool_len) + stack_len {
+                                                                        false -> rep,
+                                                                        true ->
+                                                                            borrowed_leaves_dfs(
+                                                                                types,
+                                                                                fields,
+                                                                                cases,
+                                                                                root_view_access,
+                                                                                max_leaves,
+                                                                                active_ancestors,
+                                                                                stack,
+                                                                                stack_stride,
+                                                                                top,
+                                                                                leaves,
+                                                                                rep.leaves_len,
+                                                                                pool,
+                                                                                rep.pool_len
+                                                                            )
+                                                                    }
+                                                                }
                                                             }
-                                                        }
                                                     }
+                                                }
                                             }
-                                        }
                                     }
-                            }
-                        }
-                    },
-                false -> {
-                    let t_hit: TypeLookup = lookup_type_unique_loop(types, fr.type_id, 0u64, false, 0u64);
-                    match t_hit.status == BRL_OK && t_hit.index < types.length && t_hit.index < 64u64 {
-                        false ->
-                            LeavesResult {
-                                status: match t_hit.status == BRL_OK {
-                                    true -> BRL_CAPACITY,
-                                    false -> t_hit.status
-                                },
-                                leaves_len: leaves_len,
-                                pool_len: pool_len
+                                }
                             },
-                        true -> {
-                            let bit: u64 = bit_for(t_hit.index);
-                            match (fr.ancestors_mask & bit) != 0u64 {
-                                true -> LeavesResult {
-                                        status: BRL_CYCLIC_TYPE,
+                        false -> {
+                            let t_hit: TypeLookup = lookup_type_unique_loop(types, fr.type_id, 0u64, false, 0u64);
+                            match t_hit.status == BRL_OK && t_hit.index < types.length {
+                                false ->
+                                    LeavesResult {
+                                        status: match t_hit.status == BRL_OK {
+                                            true -> BRL_CAPACITY,
+                                            false -> t_hit.status
+                                        },
                                         leaves_len: leaves_len,
                                         pool_len: pool_len
                                     },
-                                false -> {
-                                    let decl: TypeDeclRow = types[t_hit.index];
-                                    match decl.shape_kind == SHAPE_REFERENCE {
-                                        true -> {
-                                            let st: u8 = record_leaf(
-                                                leaves,
-                                                leaves_len,
-                                                max_leaves,
-                                                fr.path_start,
-                                                fr.path_len,
-                                                decl.declared_access,
-                                                LEAF_REFERENCE,
-                                                decl.referent_or_elem
-                                            );
-                                            match st == BRL_OK && leaves_len < leaves.length {
-                                                false ->
-                                                    LeavesResult {
-                                                        status: match st == BRL_OK {
-                                                            true -> BRL_CAPACITY,
-                                                            false -> st
-                                                        },
-                                                        leaves_len: leaves_len,
-                                                        pool_len: pool_len
-                                                    },
-                                                true ->
-                                                    borrowed_leaves_dfs(
-                                                        types,
-                                                        fields,
-                                                        cases,
-                                                        root_view_access,
-                                                        max_leaves,
-                                                        stack,
-                                                        top,
-                                                        leaves,
-                                                        leaves_len + 1u64,
-                                                        pool,
-                                                        pool_len
-                                                    )
-                                            }
-                                        },
-                                        false ->
-                                            match decl.shape_kind == SHAPE_ELEMENT_VIEW || decl.shape_kind == SHAPE_BORROWED_BYTES {
+                                true -> {
+                                    match active_ancestors[t_hit.index] != 0u8 {
+                                        true -> LeavesResult {
+                                                status: BRL_CYCLIC_TYPE,
+                                                leaves_len: leaves_len,
+                                                pool_len: pool_len
+                                            },
+                                        false -> {
+                                            let decl: TypeDeclRow = types[t_hit.index];
+                                            match decl.shape_kind == SHAPE_REFERENCE {
                                                 true -> {
-                                                    let acc: u8 = match fr.path_len == 0u64 {
-                                                        true -> root_view_access,
-                                                        false -> decl.declared_access
-                                                    };
-                                                    let st: u8 = record_leaf(leaves, leaves_len, max_leaves, fr.path_start, fr.path_len, acc, LEAF_VIEW, 0u64);
+                                                    let st: u8 = record_leaf(
+                                                        leaves,
+                                                        leaves_len,
+                                                        max_leaves,
+                                                        fr.path_start,
+                                                        fr.path_len,
+                                                        decl.declared_access,
+                                                        LEAF_REFERENCE,
+                                                        decl.referent_or_elem
+                                                    );
                                                     match st == BRL_OK && leaves_len < leaves.length {
                                                         false ->
                                                             LeavesResult {
@@ -877,7 +902,9 @@ machine borrowed_leaves_dfs(
                                                                 cases,
                                                                 root_view_access,
                                                                 max_leaves,
+                                                                active_ancestors,
                                                                 stack,
+                                                                stack_stride,
                                                                 top,
                                                                 leaves,
                                                                 leaves_len + 1u64,
@@ -886,18 +913,21 @@ machine borrowed_leaves_dfs(
                                                             )
                                                     }
                                                 },
-                                                false -> {
-                                                    let ret_res: LeavesResult = match decl.has_erased_lifetimes {
-                                                        false -> LeavesResult { status: BRL_OK, leaves_len: leaves_len, pool_len: pool_len },
+                                                false ->
+                                                    match decl.shape_kind == SHAPE_ELEMENT_VIEW || decl.shape_kind == SHAPE_BORROWED_BYTES {
                                                         true -> {
+                                                            let acc: u8 = match fr.path_len == 0u64 {
+                                                                true -> root_view_access,
+                                                                false -> decl.declared_access
+                                                            };
                                                             let st: u8 = record_leaf(
                                                                 leaves,
                                                                 leaves_len,
                                                                 max_leaves,
                                                                 fr.path_start,
                                                                 fr.path_len,
-                                                                ACCESS_SHARED,
-                                                                LEAF_LIFETIME_RETAINER,
+                                                                acc,
+                                                                LEAF_VIEW,
                                                                 0u64
                                                             );
                                                             match st == BRL_OK && leaves_len < leaves.length {
@@ -910,116 +940,165 @@ machine borrowed_leaves_dfs(
                                                                         leaves_len: leaves_len,
                                                                         pool_len: pool_len
                                                                     },
-                                                                true -> LeavesResult {
-                                                                        status: BRL_OK,
-                                                                        leaves_len: leaves_len + 1u64,
-                                                                        pool_len: pool_len
-                                                                    }
-                                                            }
-                                                        }
-                                                    };
-                                                    match ret_res.status == BRL_OK {
-                                                        false -> ret_res,
-                                                        true -> {
-                                                            let leaves_after_ret: u64 = ret_res.leaves_len;
-                                                            let next_anc: u64 = fr.ancestors_mask | bit;
-                                                            match decl.shape_kind == SHAPE_FIXED_ARRAY {
                                                                 true ->
-                                                                    match decl.has_literal_len && decl.array_len == 0u64 {
+                                                                    borrowed_leaves_dfs(
+                                                                        types,
+                                                                        fields,
+                                                                        cases,
+                                                                        root_view_access,
+                                                                        max_leaves,
+                                                                        active_ancestors,
+                                                                        stack,
+                                                                        stack_stride,
+                                                                        top,
+                                                                        leaves,
+                                                                        leaves_len + 1u64,
+                                                                        pool,
+                                                                        pool_len
+                                                                    )
+                                                            }
+                                                        },
+                                                        false -> {
+                                                            let ret_res: LeavesResult = match decl.has_erased_lifetimes {
+                                                                false -> LeavesResult { status: BRL_OK, leaves_len: leaves_len, pool_len: pool_len },
+                                                                true -> {
+                                                                    let st: u8 = record_leaf(
+                                                                        leaves,
+                                                                        leaves_len,
+                                                                        max_leaves,
+                                                                        fr.path_start,
+                                                                        fr.path_len,
+                                                                        ACCESS_SHARED,
+                                                                        LEAF_LIFETIME_RETAINER,
+                                                                        0u64
+                                                                    );
+                                                                    match st == BRL_OK && leaves_len < leaves.length {
+                                                                        false ->
+                                                                            LeavesResult {
+                                                                                status: match st == BRL_OK {
+                                                                                    true -> BRL_CAPACITY,
+                                                                                    false -> st
+                                                                                },
+                                                                                leaves_len: leaves_len,
+                                                                                pool_len: pool_len
+                                                                            },
                                                                         true ->
-                                                                            borrowed_leaves_dfs(
-                                                                                types,
-                                                                                fields,
-                                                                                cases,
-                                                                                root_view_access,
-                                                                                max_leaves,
-                                                                                stack,
-                                                                                top,
-                                                                                leaves,
-                                                                                leaves_after_ret,
-                                                                                pool,
-                                                                                pool_len
-                                                                            ),
-                                                                        false -> {
-                                                                            let ext: CopyRes = append_one_seg(
-                                                                                pool,
-                                                                                fr.path_start,
-                                                                                fr.path_len,
-                                                                                pool_len,
-                                                                                PathSeg { kind: SEG_FIXED_INDEX, id: 0u64 }
-                                                                            );
-                                                                            let probe_slot: u64 = top;
-                                                                            let elem_slot: u64 = stack_len;
-                                                                            match ext.ok && probe_slot < 32u64 && elem_slot < 32u64 && elem_slot + 1u64 <= 32u64
-                                                                                    && ext.pool_len <= pool.length && 33u64 * (pool.length - ext.pool_len) + (elem_slot + 1u64) < 33u64 * (pool.length - pool_len) + stack_len {
-                                                                                false ->
-                                                                                    LeavesResult {
-                                                                                        status: BRL_CAPACITY,
-                                                                                        leaves_len: leaves_after_ret,
-                                                                                        pool_len: pool_len
-                                                                                    },
-                                                                                true -> {
-                                                                                    stack[probe_slot] = Frame {
-                                                                                        type_id: 0u64,
-                                                                                        path_start: 0u64,
-                                                                                        path_len: 0u64,
-                                                                                        ancestors_mask: 0u64,
-                                                                                        is_array_probe: true,
-                                                                                        array_len: decl.array_len,
-                                                                                        has_literal_len: decl.has_literal_len,
-                                                                                        array_depth: fr.path_len,
-                                                                                        leaves_before: leaves_after_ret
-                                                                                    };
-                                                                                    stack[elem_slot] = Frame {
-                                                                                        type_id: decl.referent_or_elem,
-                                                                                        path_start: pool_len,
-                                                                                        path_len: ext.path_len,
-                                                                                        ancestors_mask: next_anc,
-                                                                                        is_array_probe: false,
-                                                                                        array_len: 0u64,
-                                                                                        has_literal_len: false,
-                                                                                        array_depth: 0u64,
-                                                                                        leaves_before: 0u64
-                                                                                    };
+                                                                            LeavesResult {
+                                                                                status: BRL_OK,
+                                                                                leaves_len: leaves_len + 1u64,
+                                                                                pool_len: pool_len
+                                                                            }
+                                                                    }
+                                                                }
+                                                            };
+                                                            match ret_res.status == BRL_OK {
+                                                                false -> ret_res,
+                                                                true -> {
+                                                                    let leaves_after_ret: u64 = ret_res.leaves_len;
+                                                                    match decl.shape_kind == SHAPE_FIXED_ARRAY {
+                                                                        true ->
+                                                                            match decl.has_literal_len && decl.array_len == 0u64 {
+                                                                                true ->
                                                                                     borrowed_leaves_dfs(
                                                                                         types,
                                                                                         fields,
                                                                                         cases,
                                                                                         root_view_access,
                                                                                         max_leaves,
+                                                                                        active_ancestors,
                                                                                         stack,
-                                                                                        elem_slot + 1u64,
+                                                                                        stack_stride,
+                                                                                        top,
                                                                                         leaves,
                                                                                         leaves_after_ret,
                                                                                         pool,
-                                                                                        ext.pool_len
-                                                                                    )
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                    },
-                                                                false ->
-                                                                    match decl.shape_kind == SHAPE_PLAIN || decl.shape_kind == SHAPE_RECORD || decl.shape_kind == SHAPE_SUM
-                                                                            || decl.shape_kind == SHAPE_MIXED {
-                                                                        false ->
-                                                                            LeavesResult {
-                                                                                status: BRL_CAPACITY,
-                                                                                leaves_len: leaves_after_ret,
-                                                                                pool_len: pool_len
-                                                                            },
-                                                                        true -> {
-                                                                            let c_res: PushRes = match decl.shape_kind == SHAPE_SUM || decl.shape_kind == SHAPE_MIXED {
-                                                                                true ->
-                                                                                    push_cases_rev_loop(
-                                                                                        cases,
-                                                                                        fields,
-                                                                                        decl.cases_start,
-                                                                                        decl.cases_len,
+                                                                                        pool_len
+                                                                                    ),
+                                                                                false -> {
+                                                                                    let ext: CopyRes = append_one_seg(
+                                                                                        pool,
                                                                                         fr.path_start,
                                                                                         fr.path_len,
-                                                                                        next_anc,
+                                                                                        pool_len,
+                                                                                        PathSeg { kind: SEG_FIXED_INDEX, id: 0u64 }
+                                                                                    );
+                                                                                    let exit_slot: u64 = top;
+                                                                                    let probe_slot: u64 = stack_len;
+                                                                                    let elem_slot: u64 = stack_len + 1u64;
+                                                                                    match ext.ok && elem_slot < stack.length && ext.pool_len <= pool.length
+                                                                                            && stack_stride * (pool.length - ext.pool_len) + (elem_slot + 1u64) < stack_stride * (pool.length - pool_len) + stack_len {
+                                                                                        false ->
+                                                                                            LeavesResult {
+                                                                                                status: BRL_CAPACITY,
+                                                                                                leaves_len: leaves_after_ret,
+                                                                                                pool_len: pool_len
+                                                                                            },
+                                                                                        true -> {
+                                                                                            active_ancestors[t_hit.index] = 1u8;
+                                                                                            stack[exit_slot] = BorrowedLeafFrame {
+                                                                                                frame_kind: FRAME_KIND_EXIT_ANCESTOR,
+                                                                                                type_id: 0u64,
+                                                                                                ancestor_type_index: t_hit.index,
+                                                                                                path_start: 0u64,
+                                                                                                path_len: 0u64,
+                                                                                                array_len: 0u64,
+                                                                                                has_literal_len: false,
+                                                                                                array_depth: 0u64,
+                                                                                                leaves_before: 0u64
+                                                                                            };
+                                                                                            stack[probe_slot] = BorrowedLeafFrame {
+                                                                                                frame_kind: FRAME_KIND_ARRAY_PROBE,
+                                                                                                type_id: 0u64,
+                                                                                                ancestor_type_index: 0u64,
+                                                                                                path_start: 0u64,
+                                                                                                path_len: 0u64,
+                                                                                                array_len: decl.array_len,
+                                                                                                has_literal_len: decl.has_literal_len,
+                                                                                                array_depth: fr.path_len,
+                                                                                                leaves_before: leaves_after_ret
+                                                                                            };
+                                                                                            stack[elem_slot] = BorrowedLeafFrame {
+                                                                                                frame_kind: FRAME_KIND_VISIT,
+                                                                                                type_id: decl.referent_or_elem,
+                                                                                                ancestor_type_index: 0u64,
+                                                                                                path_start: pool_len,
+                                                                                                path_len: ext.path_len,
+                                                                                                array_len: 0u64,
+                                                                                                has_literal_len: false,
+                                                                                                array_depth: 0u64,
+                                                                                                leaves_before: 0u64
+                                                                                            };
+                                                                                            borrowed_leaves_dfs(
+                                                                                                types,
+                                                                                                fields,
+                                                                                                cases,
+                                                                                                root_view_access,
+                                                                                                max_leaves,
+                                                                                                active_ancestors,
+                                                                                                stack,
+                                                                                                stack_stride,
+                                                                                                elem_slot + 1u64,
+                                                                                                leaves,
+                                                                                                leaves_after_ret,
+                                                                                                pool,
+                                                                                                ext.pool_len
+                                                                                            )
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                            },
+                                                                        false ->
+                                                                            match decl.shape_kind == SHAPE_PLAIN {
+                                                                                true ->
+                                                                                    borrowed_leaves_dfs(
+                                                                                        types,
+                                                                                        fields,
+                                                                                        cases,
+                                                                                        root_view_access,
                                                                                         max_leaves,
+                                                                                        active_ancestors,
                                                                                         stack,
+                                                                                        stack_stride,
                                                                                         top,
                                                                                         leaves,
                                                                                         leaves_after_ret,
@@ -1027,85 +1106,213 @@ machine borrowed_leaves_dfs(
                                                                                         pool_len
                                                                                     ),
                                                                                 false ->
-                                                                                    PushRes {
-                                                                                        status: BRL_OK,
-                                                                                        stack_len: top,
-                                                                                        leaves_len: leaves_after_ret,
-                                                                                        pool_len: pool_len
-                                                                                    }
-                                                                            };
-                                                                            match c_res.status == BRL_OK {
-                                                                                false ->
-                                                                                    LeavesResult {
-                                                                                        status: c_res.status,
-                                                                                        leaves_len: c_res.leaves_len,
-                                                                                        pool_len: c_res.pool_len
-                                                                                    },
-                                                                                true -> {
-                                                                                    let f_res: PushRes = match decl.shape_kind == SHAPE_RECORD
+                                                                                    match decl.shape_kind == SHAPE_RECORD || decl.shape_kind == SHAPE_SUM
                                                                                             || decl.shape_kind == SHAPE_MIXED {
-                                                                                        true ->
-                                                                                            push_fields_rev_loop(
-                                                                                                fields,
-                                                                                                decl.fields_start,
-                                                                                                decl.fields_len,
-                                                                                                false,
-                                                                                                0u64,
-                                                                                                fr.path_start,
-                                                                                                fr.path_len,
-                                                                                                next_anc,
-                                                                                                max_leaves,
-                                                                                                stack,
-                                                                                                c_res.stack_len,
-                                                                                                leaves,
-                                                                                                c_res.leaves_len,
-                                                                                                pool,
-                                                                                                c_res.pool_len
-                                                                                            ),
-                                                                                        false -> c_res
-                                                                                    };
-                                                                                    match f_res.status == BRL_OK && f_res.stack_len <= 32u64 && f_res.pool_len <= pool.length
-                                                                                            && 33u64 * (pool.length - f_res.pool_len) + f_res.stack_len < 33u64 * (pool.length - pool_len) + stack_len {
                                                                                         false ->
                                                                                             LeavesResult {
-                                                                                                status: match f_res.status == BRL_OK {
-                                                                                                    true -> BRL_CAPACITY,
-                                                                                                    false -> f_res.status
-                                                                                                },
-                                                                                                leaves_len: f_res.leaves_len,
-                                                                                                pool_len: f_res.pool_len
+                                                                                                status: BRL_CAPACITY,
+                                                                                                leaves_len: leaves_after_ret,
+                                                                                                pool_len: pool_len
                                                                                             },
-                                                                                        true ->
-                                                                                            borrowed_leaves_dfs(
-                                                                                                types,
-                                                                                                fields,
-                                                                                                cases,
-                                                                                                root_view_access,
-                                                                                                max_leaves,
-                                                                                                stack,
-                                                                                                f_res.stack_len,
-                                                                                                leaves,
-                                                                                                f_res.leaves_len,
-                                                                                                pool,
-                                                                                                f_res.pool_len
-                                                                                            )
+                                                                                        true -> {
+                                                                                            let children_base: u64 = stack_len;
+                                                                                            let c_res: PushRes = match decl.shape_kind == SHAPE_SUM
+                                                                                                    || decl.shape_kind == SHAPE_MIXED {
+                                                                                                true ->
+                                                                                                    push_cases_rev_loop(
+                                                                                                        cases,
+                                                                                                        fields,
+                                                                                                        decl.cases_start,
+                                                                                                        decl.cases_len,
+                                                                                                        fr.path_start,
+                                                                                                        fr.path_len,
+                                                                                                        max_leaves,
+                                                                                                        stack,
+                                                                                                        children_base,
+                                                                                                        leaves,
+                                                                                                        leaves_after_ret,
+                                                                                                        pool,
+                                                                                                        pool_len
+                                                                                                    ),
+                                                                                                false ->
+                                                                                                    PushRes {
+                                                                                                        status: BRL_OK,
+                                                                                                        stack_len: children_base,
+                                                                                                        leaves_len: leaves_after_ret,
+                                                                                                        pool_len: pool_len
+                                                                                                    }
+                                                                                            };
+                                                                                            match c_res.status == BRL_OK {
+                                                                                                false ->
+                                                                                                    LeavesResult {
+                                                                                                        status: c_res.status,
+                                                                                                        leaves_len: c_res.leaves_len,
+                                                                                                        pool_len: c_res.pool_len
+                                                                                                    },
+                                                                                                true -> {
+                                                                                                    let f_res: PushRes = match decl.shape_kind == SHAPE_RECORD
+                                                                                                            || decl.shape_kind == SHAPE_MIXED {
+                                                                                                        true ->
+                                                                                                            push_fields_rev_loop(
+                                                                                                                fields,
+                                                                                                                decl.fields_start,
+                                                                                                                decl.fields_len,
+                                                                                                                false,
+                                                                                                                0u64,
+                                                                                                                fr.path_start,
+                                                                                                                fr.path_len,
+                                                                                                                max_leaves,
+                                                                                                                stack,
+                                                                                                                c_res.stack_len,
+                                                                                                                leaves,
+                                                                                                                c_res.leaves_len,
+                                                                                                                pool,
+                                                                                                                c_res.pool_len
+                                                                                                            ),
+                                                                                                        false -> c_res
+                                                                                                    };
+                                                                                                    match f_res.status == BRL_OK {
+                                                                                                        false ->
+                                                                                                            LeavesResult {
+                                                                                                                status: f_res.status,
+                                                                                                                leaves_len: f_res.leaves_len,
+                                                                                                                pool_len: f_res.pool_len
+                                                                                                            },
+                                                                                                        true ->
+                                                                                                            match f_res.stack_len == children_base {
+                                                                                                                true ->
+                                                                                                                    match f_res.pool_len <= pool.length
+                                                                                                                            && stack_stride * (pool.length - f_res.pool_len) + top < stack_stride * (pool.length - pool_len) + stack_len {
+                                                                                                                        false ->
+                                                                                                                            LeavesResult {
+                                                                                                                                status: BRL_CAPACITY,
+                                                                                                                                leaves_len: f_res.leaves_len,
+                                                                                                                                pool_len: f_res.pool_len
+                                                                                                                            },
+                                                                                                                        true ->
+                                                                                                                            borrowed_leaves_dfs(
+                                                                                                                                types,
+                                                                                                                                fields,
+                                                                                                                                cases,
+                                                                                                                                root_view_access,
+                                                                                                                                max_leaves,
+                                                                                                                                active_ancestors,
+                                                                                                                                stack,
+                                                                                                                                stack_stride,
+                                                                                                                                top,
+                                                                                                                                leaves,
+                                                                                                                                f_res.leaves_len,
+                                                                                                                                pool,
+                                                                                                                                f_res.pool_len
+                                                                                                                            )
+                                                                                                                    },
+                                                                                                                false ->
+                                                                                                                    match f_res.stack_len <= stack.length
+                                                                                                                            && f_res.pool_len <= pool.length
+                                                                                                                            && stack_stride * (pool.length - f_res.pool_len) + f_res.stack_len < stack_stride * (pool.length - pool_len) + stack_len {
+                                                                                                                        false ->
+                                                                                                                            LeavesResult {
+                                                                                                                                status: BRL_CAPACITY,
+                                                                                                                                leaves_len: f_res.leaves_len,
+                                                                                                                                pool_len: f_res.pool_len
+                                                                                                                            },
+                                                                                                                        true -> {
+                                                                                                                            active_ancestors[t_hit.index] = 1u8;
+                                                                                                                            stack[top] = BorrowedLeafFrame {
+                                                                                                                                frame_kind: FRAME_KIND_EXIT_ANCESTOR,
+                                                                                                                                type_id: 0u64,
+                                                                                                                                ancestor_type_index: t_hit.index,
+                                                                                                                                path_start: 0u64,
+                                                                                                                                path_len: 0u64,
+                                                                                                                                array_len: 0u64,
+                                                                                                                                has_literal_len: false,
+                                                                                                                                array_depth: 0u64,
+                                                                                                                                leaves_before: 0u64
+                                                                                                                            };
+                                                                                                                            borrowed_leaves_dfs(
+                                                                                                                                types,
+                                                                                                                                fields,
+                                                                                                                                cases,
+                                                                                                                                root_view_access,
+                                                                                                                                max_leaves,
+                                                                                                                                active_ancestors,
+                                                                                                                                stack,
+                                                                                                                                stack_stride,
+                                                                                                                                f_res.stack_len,
+                                                                                                                                leaves,
+                                                                                                                                f_res.leaves_len,
+                                                                                                                                pool,
+                                                                                                                                f_res.pool_len
+                                                                                                                            )
+                                                                                                                        }
+                                                                                                                    }
+                                                                                                            }
+                                                                                                    }
+                                                                                                }
+                                                                                            }
+                                                                                        }
                                                                                     }
-                                                                                }
                                                                             }
-                                                                        }
                                                                     }
+                                                                }
                                                             }
                                                         }
                                                     }
-                                                }
                                             }
+                                        }
                                     }
                                 }
                             }
                         }
                     }
-                }
             }
+        }
+    }
+}
+
+public machine collect_borrowed_result_leaves_with_scratch(
+    types: @[TypeDeclRow],
+    fields: @[FieldDeclRow],
+    cases: @[CaseDeclRow],
+    root_type: u64,
+    root_view_access: u8,
+    max_leaves: u64,
+    active_ancestors: @mutable [u8],
+    stack: @mutable [BorrowedLeafFrame],
+    leaves: @mutable [LeafOut],
+    pool: @mutable [PathSeg]
+) -> LeavesResult {
+    match types.length <= MAX_UNBOUNDED_BRL_TYPES && types.length <= active_ancestors.length && stack.length >= 1u64 && stack.length <= MAX_UNBOUNDED_BRL_STACK
+            && pool.length <= MAX_UNBOUNDED_BRL_POOL {
+        false -> LeavesResult { status: BRL_CAPACITY, leaves_len: 0u64, pool_len: 0u64 },
+        true -> {
+            clear_ancestor_marks_loop(active_ancestors, 0u64, types.length);
+            stack[0u64] = BorrowedLeafFrame {
+                frame_kind: FRAME_KIND_VISIT,
+                type_id: root_type,
+                ancestor_type_index: 0u64,
+                path_start: 0u64,
+                path_len: 0u64,
+                array_len: 0u64,
+                has_literal_len: false,
+                array_depth: 0u64,
+                leaves_before: 0u64
+            };
+            borrowed_leaves_dfs(
+                types,
+                fields,
+                cases,
+                root_view_access,
+                max_leaves,
+                active_ancestors,
+                stack,
+                stack.length + 1u64,
+                1u64,
+                leaves,
+                0u64,
+                pool,
+                0u64
+            )
         }
     }
 }
@@ -1120,57 +1327,20 @@ public machine collect_borrowed_result_leaves(
     leaves: @mutable [LeafOut],
     pool: @mutable [PathSeg]
 ) -> LeavesResult {
-    match pool.length <= 4096u64 {
-        false -> LeavesResult { status: BRL_CAPACITY, leaves_len: 0u64, pool_len: 0u64 },
-        true -> {
-            mutable stack: [Frame; 32] = [
-                empty_frame(),
-                empty_frame(),
-                empty_frame(),
-                empty_frame(),
-                empty_frame(),
-                empty_frame(),
-                empty_frame(),
-                empty_frame(),
-                empty_frame(),
-                empty_frame(),
-                empty_frame(),
-                empty_frame(),
-                empty_frame(),
-                empty_frame(),
-                empty_frame(),
-                empty_frame(),
-                empty_frame(),
-                empty_frame(),
-                empty_frame(),
-                empty_frame(),
-                empty_frame(),
-                empty_frame(),
-                empty_frame(),
-                empty_frame(),
-                empty_frame(),
-                empty_frame(),
-                empty_frame(),
-                empty_frame(),
-                empty_frame(),
-                empty_frame(),
-                empty_frame(),
-                empty_frame()
-            ];
-            stack[0u64] = Frame {
-                type_id: root_type,
-                path_start: 0u64,
-                path_len: 0u64,
-                ancestors_mask: 0u64,
-                is_array_probe: false,
-                array_len: 0u64,
-                has_literal_len: false,
-                array_depth: 0u64,
-                leaves_before: 0u64
-            };
-            borrowed_leaves_dfs(types, fields, cases, root_view_access, max_leaves, @mutable stack[..], 1u64, leaves, 0u64, pool, 0u64)
-        }
-    }
+    mutable active_ancestors: [u8; 64];
+    mutable stack: [BorrowedLeafFrame; 64];
+    collect_borrowed_result_leaves_with_scratch(
+        types,
+        fields,
+        cases,
+        root_type,
+        root_view_access,
+        max_leaves,
+        @mutable active_ancestors[..],
+        @mutable stack[..],
+        leaves,
+        pool
+    )
 }
 
 data InvPushRes [copy] {
@@ -1190,7 +1360,7 @@ machine inv_push_fields_rev(
     parent_path_len: u64,
     used_leaves: u64,
     max_leaves: u64,
-    stack: @mutable [Frame],
+    stack: @mutable [BorrowedLeafFrame],
     stack_len: u64,
     pool: @mutable [PathSeg],
     pool_len: u64
@@ -1273,12 +1443,12 @@ machine inv_push_fields_rev(
                                                     match ext.ok && stack_len < stack.length {
                                                         false -> InvPushRes { ok: false, stack_len: stack_len, pool_len: pool_len },
                                                         true -> {
-                                                            stack[stack_len] = Frame {
+                                                            stack[stack_len] = BorrowedLeafFrame {
+                                                                frame_kind: FRAME_KIND_VISIT,
                                                                 type_id: fld.child_type,
+                                                                ancestor_type_index: 0u64,
                                                                 path_start: pool_len,
                                                                 path_len: ext.path_len,
-                                                                ancestors_mask: 0u64,
-                                                                is_array_probe: false,
                                                                 array_len: 0u64,
                                                                 has_literal_len: false,
                                                                 array_depth: 0u64,
@@ -1324,7 +1494,7 @@ machine inv_push_cases_rev(
     parent_path_len: u64,
     used_leaves: u64,
     max_leaves: u64,
-    stack: @mutable [Frame],
+    stack: @mutable [BorrowedLeafFrame],
     stack_len: u64,
     pool: @mutable [PathSeg],
     pool_len: u64
@@ -1386,7 +1556,7 @@ machine inv_push_array_rev(
     cur: u64,
     parent_path_start: u64,
     parent_path_len: u64,
-    stack: @mutable [Frame],
+    stack: @mutable [BorrowedLeafFrame],
     stack_len: u64,
     pool: @mutable [PathSeg],
     pool_len: u64
@@ -1401,12 +1571,12 @@ machine inv_push_array_rev(
             match ext.ok && stack_len < stack.length {
                 false -> InvPushRes { ok: false, stack_len: stack_len, pool_len: pool_len },
                 true -> {
-                    stack[stack_len] = Frame {
+                    stack[stack_len] = BorrowedLeafFrame {
+                        frame_kind: FRAME_KIND_VISIT,
                         type_id: elem_type,
+                        ancestor_type_index: 0u64,
                         path_start: pool_len,
                         path_len: ext.path_len,
-                        ancestors_mask: 0u64,
-                        is_array_probe: false,
                         array_len: 0u64,
                         has_literal_len: false,
                         array_depth: 0u64,
@@ -1425,7 +1595,8 @@ machine ref_inventory_dfs(
     cases: @[CaseDeclRow],
     max_leaves: u64,
     shared_input: bool,
-    stack: @mutable [Frame],
+    stack: @mutable [BorrowedLeafFrame],
+    stack_stride: u64,
     stack_len: u64,
     refs_out: @mutable [LeafOut],
     refs_len: u64,
@@ -1434,8 +1605,12 @@ machine ref_inventory_dfs(
     pool: @mutable [PathSeg],
     pool_len: u64
 ) -> InventoryResult
-    requires stack.length == 32u64 && stack_len <= 32u64 && pool.length <= 4096u64 && pool_len <= pool.length
-    terminates by 33u64 * (pool.length - pool_len) + stack_len
+    requires stack.length <= MAX_UNBOUNDED_BRL_STACK
+    requires stack_stride == stack.length + 1u64
+    requires stack_len <= stack.length
+    requires pool.length <= MAX_UNBOUNDED_BRL_POOL
+    requires pool_len <= pool.length
+    terminates by stack_stride * (pool.length - pool_len) + stack_len
 {
     match stack_len == 0u64 {
         true -> InventoryResult {
@@ -1446,7 +1621,7 @@ machine ref_inventory_dfs(
             },
         false -> {
             let top: u64 = stack_len - 1u64;
-            let fr: Frame = stack[top];
+            let fr: BorrowedLeafFrame = stack[top];
             let t_hit: TypeLookup = lookup_type_unique_loop(types, fr.type_id, 0u64, false, 0u64);
             match t_hit.status == BRL_OK && t_hit.index < types.length {
                 false -> InventoryResult {
@@ -1466,6 +1641,7 @@ machine ref_inventory_dfs(
                                 max_leaves,
                                 shared_input,
                                 stack,
+                                stack_stride,
                                 top,
                                 refs_out,
                                 refs_len,
@@ -1501,6 +1677,7 @@ machine ref_inventory_dfs(
                                                 max_leaves,
                                                 shared_input,
                                                 stack,
+                                                stack_stride,
                                                 top,
                                                 refs_out,
                                                 refs_len,
@@ -1521,6 +1698,7 @@ machine ref_inventory_dfs(
                                                 max_leaves,
                                                 shared_input,
                                                 stack,
+                                                stack_stride,
                                                 top,
                                                 refs_out,
                                                 refs_len,
@@ -1555,6 +1733,7 @@ machine ref_inventory_dfs(
                                                                 max_leaves,
                                                                 shared_input,
                                                                 stack,
+                                                                stack_stride,
                                                                 top,
                                                                 refs_out,
                                                                 refs_len + 1u64,
@@ -1588,7 +1767,8 @@ machine ref_inventory_dfs(
                                                                         pool,
                                                                         pool_len
                                                                     );
-                                                                    match ap.ok && ap.stack_len <= 32u64 && ap.pool_len <= pool.length && 33u64 * (pool.length - ap.pool_len) + ap.stack_len < 33u64 * (pool.length - pool_len) + stack_len {
+                                                                    match ap.ok && ap.stack_len <= stack.length && ap.pool_len <= pool.length
+                                                                            && stack_stride * (pool.length - ap.pool_len) + ap.stack_len < stack_stride * (pool.length - pool_len) + stack_len {
                                                                         false ->
                                                                             InventoryResult {
                                                                                 ok: false,
@@ -1604,6 +1784,7 @@ machine ref_inventory_dfs(
                                                                                 max_leaves,
                                                                                 shared_input,
                                                                                 stack,
+                                                                                stack_stride,
                                                                                 ap.stack_len,
                                                                                 refs_out,
                                                                                 refs_len,
@@ -1679,8 +1860,8 @@ machine ref_inventory_dfs(
                                                                                     ),
                                                                                 false -> f_res
                                                                             };
-                                                                            match c_res.ok && c_res.stack_len <= 32u64 && c_res.pool_len <= pool.length
-                                                                                    && 33u64 * (pool.length - c_res.pool_len) + c_res.stack_len < 33u64 * (pool.length - pool_len) + stack_len {
+                                                                            match c_res.ok && c_res.stack_len <= stack.length && c_res.pool_len <= pool.length
+                                                                                    && stack_stride * (pool.length - c_res.pool_len) + c_res.stack_len < stack_stride * (pool.length - pool_len) + stack_len {
                                                                                 false ->
                                                                                     InventoryResult {
                                                                                         ok: false,
@@ -1696,6 +1877,7 @@ machine ref_inventory_dfs(
                                                                                         max_leaves,
                                                                                         shared_input,
                                                                                         stack,
+                                                                                        stack_stride,
                                                                                         c_res.stack_len,
                                                                                         refs_out,
                                                                                         refs_len,
@@ -1721,6 +1903,37 @@ machine ref_inventory_dfs(
     }
 }
 
+public machine collect_reference_inventory_with_scratch(
+    types: @[TypeDeclRow],
+    fields: @[FieldDeclRow],
+    cases: @[CaseDeclRow],
+    root_type: u64,
+    max_leaves: u64,
+    shared_input: bool,
+    stack: @mutable [BorrowedLeafFrame],
+    refs_out: @mutable [LeafOut],
+    unknown_out: @mutable [LeafOut],
+    pool: @mutable [PathSeg]
+) -> InventoryResult {
+    match stack.length >= 1u64 && stack.length <= MAX_UNBOUNDED_BRL_STACK && pool.length <= MAX_UNBOUNDED_BRL_POOL {
+        false -> InventoryResult { ok: false, refs_len: 0u64, unknown_len: 0u64, pool_len: 0u64 },
+        true -> {
+            stack[0u64] = BorrowedLeafFrame {
+                frame_kind: FRAME_KIND_VISIT,
+                type_id: root_type,
+                ancestor_type_index: 0u64,
+                path_start: 0u64,
+                path_len: 0u64,
+                array_len: 0u64,
+                has_literal_len: false,
+                array_depth: 0u64,
+                leaves_before: 0u64
+            };
+            ref_inventory_dfs(types, fields, cases, max_leaves, shared_input, stack, stack.length + 1u64, 1u64, refs_out, 0u64, unknown_out, 0u64, pool, 0u64)
+        }
+    }
+}
+
 public machine collect_reference_inventory(
     types: @[TypeDeclRow],
     fields: @[FieldDeclRow],
@@ -1732,55 +1945,6 @@ public machine collect_reference_inventory(
     unknown_out: @mutable [LeafOut],
     pool: @mutable [PathSeg]
 ) -> InventoryResult {
-    match pool.length <= 4096u64 {
-        false -> InventoryResult { ok: false, refs_len: 0u64, unknown_len: 0u64, pool_len: 0u64 },
-        true -> {
-            mutable stack: [Frame; 32] = [
-                empty_frame(),
-                empty_frame(),
-                empty_frame(),
-                empty_frame(),
-                empty_frame(),
-                empty_frame(),
-                empty_frame(),
-                empty_frame(),
-                empty_frame(),
-                empty_frame(),
-                empty_frame(),
-                empty_frame(),
-                empty_frame(),
-                empty_frame(),
-                empty_frame(),
-                empty_frame(),
-                empty_frame(),
-                empty_frame(),
-                empty_frame(),
-                empty_frame(),
-                empty_frame(),
-                empty_frame(),
-                empty_frame(),
-                empty_frame(),
-                empty_frame(),
-                empty_frame(),
-                empty_frame(),
-                empty_frame(),
-                empty_frame(),
-                empty_frame(),
-                empty_frame(),
-                empty_frame()
-            ];
-            stack[0u64] = Frame {
-                type_id: root_type,
-                path_start: 0u64,
-                path_len: 0u64,
-                ancestors_mask: 0u64,
-                is_array_probe: false,
-                array_len: 0u64,
-                has_literal_len: false,
-                array_depth: 0u64,
-                leaves_before: 0u64
-            };
-            ref_inventory_dfs(types, fields, cases, max_leaves, shared_input, @mutable stack[..], 1u64, refs_out, 0u64, unknown_out, 0u64, pool, 0u64)
-        }
-    }
+    mutable stack: [BorrowedLeafFrame; 32];
+    collect_reference_inventory_with_scratch(types, fields, cases, root_type, max_leaves, shared_input, @mutable stack[..], refs_out, unknown_out, pool)
 }
