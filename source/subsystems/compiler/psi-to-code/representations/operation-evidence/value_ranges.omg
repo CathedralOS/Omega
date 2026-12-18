@@ -1426,35 +1426,32 @@ public machine machine_ranges_sort_params(
         machine sift_down_p(
             m: @mutable MachineValueRanges,
             heap_count: u64,
-            root_index: u64,
-            steps: u64
+            root_index: u64
         )
-            requires heap_count <= VR_MAX_PARAMS
-            terminates by steps
+            requires heap_count <= VR_MAX_PARAMS && root_index < heap_count
+            terminates by heap_count - root_index
         {
-            transition steps > 0u64 && root_index < heap_count && root_index < 1073741824u64 {
+            let tail_count: u64 = heap_count - root_index;
+            transition tail_count > root_index + 1u64 {
                 true -> {
-                    let left: u64 = root_index * 2u64 + 1u64;
-                    match left < heap_count && left < VR_MAX_PARAMS {
+                    let rem_after_left: u64 = tail_count - (root_index + 1u64);
+                    let left: u64 = heap_count - rem_after_left;
+                    let best: u64 = match rem_after_left > 1u64 {
                         true -> {
-                            let right: u64 = left + 1u64;
-                            let best: u64 = match right < heap_count && right < VR_MAX_PARAMS {
-                                true ->
-                                    match m.params[left].value_id < m.params[right].value_id {
-                                        true -> right,
-                                        _ -> left
-                                    },
+                            let right: u64 = heap_count - (rem_after_left - 1u64);
+                            match m.params[left].value_id < m.params[right].value_id {
+                                true -> right,
                                 _ -> left
-                            };
-                            match best < VR_MAX_PARAMS && m.params[root_index].value_id < m.params[best].value_id {
-                                true -> {
-                                    let tmp: ParamRangeEntry = m.params[root_index];
-                                    m.params[root_index] = m.params[best];
-                                    m.params[best] = tmp;
-                                    sift_down_p(m, heap_count, best, steps - 1u64)
-                                },
-                                _ -> {}
                             }
+                        },
+                        _ -> left
+                    };
+                    match best > root_index && heap_count - best < heap_count - root_index && m.params[root_index].value_id < m.params[best].value_id {
+                        true -> {
+                            let tmp: ParamRangeEntry = m.params[root_index];
+                            m.params[root_index] = m.params[best];
+                            m.params[best] = tmp;
+                            sift_down_p(m, heap_count, best)
                         },
                         _ -> {}
                     }
@@ -1468,13 +1465,13 @@ public machine machine_ranges_sort_params(
             heap_count: u64,
             cursor: u64
         )
-            requires heap_count <= VR_MAX_PARAMS
+            requires heap_count <= VR_MAX_PARAMS && cursor <= heap_count
             terminates by cursor
         {
             transition cursor > 0u64 {
                 true -> {
                     let next_root: u64 = cursor - 1u64;
-                    sift_down_p(m, heap_count, next_root, 64u64);
+                    sift_down_p(m, heap_count, next_root);
                     build_heap_p(m, heap_count, next_root)
                 },
                 _ -> {}
@@ -1494,7 +1491,7 @@ public machine machine_ranges_sort_params(
                     let top: ParamRangeEntry = m.params[0u64];
                     m.params[0u64] = m.params[last];
                     m.params[last] = top;
-                    sift_down_p(m, last, 0u64, 64u64);
+                    sift_down_p(m, last, 0u64);
                     drain_heap_p(m, last)
                 },
                 _ -> {}
@@ -1739,35 +1736,32 @@ public machine proved_ranges_from_entries(
         machine sift_down_m(
             out: @mutable ProvedValueRanges,
             heap_count: u64,
-            root_index: u64,
-            steps: u64
+            root_index: u64
         )
-            requires heap_count <= VR_MAX_MACHINES
-            terminates by steps
+            requires heap_count <= VR_MAX_MACHINES && root_index < heap_count
+            terminates by heap_count - root_index
         {
-            transition steps > 0u64 && root_index < heap_count && root_index < 1073741824u64 {
+            let tail_count: u64 = heap_count - root_index;
+            transition tail_count > root_index + 1u64 {
                 true -> {
-                    let left: u64 = root_index * 2u64 + 1u64;
-                    match left < heap_count && left < VR_MAX_MACHINES {
+                    let rem_after_left: u64 = tail_count - (root_index + 1u64);
+                    let left: u64 = heap_count - rem_after_left;
+                    let best: u64 = match rem_after_left > 1u64 {
                         true -> {
-                            let right: u64 = left + 1u64;
-                            let best: u64 = match right < heap_count && right < VR_MAX_MACHINES {
-                                true ->
-                                    match out.rows[left].machine_id < out.rows[right].machine_id {
-                                        true -> right,
-                                        _ -> left
-                                    },
+                            let right: u64 = heap_count - (rem_after_left - 1u64);
+                            match out.rows[left].machine_id < out.rows[right].machine_id {
+                                true -> right,
                                 _ -> left
-                            };
-                            match best < VR_MAX_MACHINES && out.rows[root_index].machine_id < out.rows[best].machine_id {
-                                true -> {
-                                    let tmp: MachineRangesRow = out.rows[root_index];
-                                    out.rows[root_index] = out.rows[best];
-                                    out.rows[best] = tmp;
-                                    sift_down_m(out, heap_count, best, steps - 1u64)
-                                },
-                                _ -> {}
                             }
+                        },
+                        _ -> left
+                    };
+                    match best > root_index && heap_count - best < heap_count - root_index && out.rows[root_index].machine_id < out.rows[best].machine_id {
+                        true -> {
+                            let tmp: MachineRangesRow = out.rows[root_index];
+                            out.rows[root_index] = out.rows[best];
+                            out.rows[best] = tmp;
+                            sift_down_m(out, heap_count, best)
                         },
                         _ -> {}
                     }
@@ -1781,13 +1775,13 @@ public machine proved_ranges_from_entries(
             heap_count: u64,
             cursor: u64
         )
-            requires heap_count <= VR_MAX_MACHINES
+            requires heap_count <= VR_MAX_MACHINES && cursor <= heap_count
             terminates by cursor
         {
             transition cursor > 0u64 {
                 true -> {
                     let next_root: u64 = cursor - 1u64;
-                    sift_down_m(out, heap_count, next_root, 64u64);
+                    sift_down_m(out, heap_count, next_root);
                     build_heap_m(out, heap_count, next_root)
                 },
                 _ -> {}
@@ -1807,7 +1801,7 @@ public machine proved_ranges_from_entries(
                     let top: MachineRangesRow = out.rows[0u64];
                     out.rows[0u64] = out.rows[last];
                     out.rows[last] = top;
-                    sift_down_m(out, last, 0u64, 64u64);
+                    sift_down_m(out, last, 0u64);
                     drain_heap_m(out, last)
                 },
                 _ -> {}
@@ -2082,7 +2076,7 @@ machine machine_ranges_has_param(
 ) -> bool {
     let param_count: u64 = ranges.param_count;
     match param_count <= VR_MAX_PARAMS {
-        true -> search(ranges, target_value_id, 0u64, param_count, 64u64),
+        true -> search(ranges, target_value_id, 0u64, param_count),
         _ -> false
     }
 
@@ -2090,23 +2084,29 @@ machine machine_ranges_has_param(
         ranges: @MachineValueRanges,
         target_value_id: u64,
         low_index: u64,
-        high_index: u64,
-        steps_remaining: u64
+        span: u64
     ) -> bool
-        requires low_index <= high_index && high_index <= VR_MAX_PARAMS
-        terminates by steps_remaining
+        requires low_index <= VR_MAX_PARAMS && span <= VR_MAX_PARAMS - low_index
+        terminates by span
     {
-        transition low_index < high_index && steps_remaining > 0u64 {
+        transition span > 0u64 {
             true -> {
-                let mid_index: u64 = low_index + (high_index - low_index) / 2u64;
-                let mid_value_id: u64 = ranges.params[mid_index].value_id;
-                match mid_value_id == target_value_id {
-                    true -> true,
-                    _ ->
-                        match mid_value_id < target_value_id {
-                            true -> search(ranges, target_value_id, mid_index + 1u64, high_index, steps_remaining - 1u64),
-                            _ -> search(ranges, target_value_id, low_index, mid_index, steps_remaining - 1u64)
+                let span_m1: u64 = span - 1u64;
+                let half: u64 = span / 2u64;
+                match half <= span_m1 && half < VR_MAX_PARAMS - low_index {
+                    false -> false,
+                    true -> {
+                        let mid_index: u64 = low_index + half;
+                        let mid_value_id: u64 = ranges.params[mid_index].value_id;
+                        match mid_value_id == target_value_id {
+                            true -> true,
+                            _ ->
+                                match mid_value_id < target_value_id {
+                                    true -> search(ranges, target_value_id, mid_index + 1u64, span_m1 - half),
+                                    _ -> search(ranges, target_value_id, low_index, half)
+                                }
                         }
+                    }
                 }
             },
             _ -> false
@@ -2223,35 +2223,35 @@ public machine canonicalize_parameter_orders(
     machine sift_down(
         orders: @mutable [ParameterOrder],
         heap_count: u64,
-        root_index: u64,
-        steps_remaining: u64
+        root_index: u64
     )
-        requires heap_count <= orders.length
-        terminates by steps_remaining
+        requires heap_count <= orders.length && root_index < heap_count
+        terminates by heap_count - root_index
     {
-        transition steps_remaining > 0u64 && root_index < heap_count && root_index < 1073741824u64 {
+        let tail_count: u64 = heap_count - root_index;
+        transition tail_count > root_index + 1u64 {
             true -> {
-                let left_child: u64 = root_index * 2u64 + 1u64;
-                match left_child < heap_count && left_child < orders.length {
+                let rem_after_left: u64 = tail_count - (root_index + 1u64);
+                let left_child: u64 = heap_count - rem_after_left;
+                let best_child: u64 = match rem_after_left > 1u64 {
                     true -> {
-                        let right_child: u64 = left_child + 1u64;
-                        let best_child: u64 = match right_child < heap_count && right_child < orders.length {
-                            true ->
-                                match parameter_order_key_lt(orders[left_child], orders[right_child]) {
-                                    true -> right_child,
-                                    _ -> left_child
-                                },
+                        let right_child: u64 = heap_count - (rem_after_left - 1u64);
+                        match parameter_order_key_lt(orders[left_child], orders[right_child]) {
+                            true -> right_child,
                             _ -> left_child
-                        };
-                        match best_child < orders.length && parameter_order_key_lt(orders[root_index], orders[best_child]) {
-                            true -> {
-                                let saved_root: ParameterOrder = orders[root_index];
-                                orders[root_index] = orders[best_child];
-                                orders[best_child] = saved_root;
-                                sift_down(orders, heap_count, best_child, steps_remaining - 1u64)
-                            },
-                            _ -> {}
                         }
+                    },
+                    _ -> left_child
+                };
+                match best_child > root_index && heap_count - best_child < heap_count - root_index && parameter_order_key_lt(
+                        orders[root_index],
+                        orders[best_child]
+                    ) {
+                    true -> {
+                        let saved_root: ParameterOrder = orders[root_index];
+                        orders[root_index] = orders[best_child];
+                        orders[best_child] = saved_root;
+                        sift_down(orders, heap_count, best_child)
                     },
                     _ -> {}
                 }
@@ -2265,13 +2265,13 @@ public machine canonicalize_parameter_orders(
         heap_count: u64,
         cursor: u64
     )
-        requires heap_count <= orders.length
+        requires heap_count <= orders.length && cursor <= heap_count
         terminates by cursor
     {
         transition cursor > 0u64 {
             true -> {
                 let next_root: u64 = cursor - 1u64;
-                sift_down(orders, heap_count, next_root, 64u64);
+                sift_down(orders, heap_count, next_root);
                 build_heap(orders, heap_count, next_root)
             },
             _ -> {}
@@ -2291,7 +2291,7 @@ public machine canonicalize_parameter_orders(
                 let max_entry: ParameterOrder = orders[0];
                 orders[0] = orders[last_index];
                 orders[last_index] = max_entry;
-                sift_down(orders, last_index, 0u64, 64u64);
+                sift_down(orders, last_index, 0u64);
                 drain_heap(orders, last_index)
             },
             _ -> {}
@@ -2357,36 +2357,42 @@ public machine parameter_order_lookup(
     };
     let reversed: bool = left_value_id > right_value_id;
     let query_key: ParameterOrder = value_order_ordered(machine_id, value_order_any(), left_value_id, right_value_id);
-    search(orders, query_key, reversed, 0u64, limit, 64u64)
+    search(orders, query_key, reversed, 0u64, limit)
 
     machine search(
         orders: @[ParameterOrder],
         query_key: ParameterOrder,
         reversed: bool,
         low_index: u64,
-        high_index: u64,
-        steps_remaining: u64
+        span: u64
     ) -> OptValueOrder
-        requires low_index <= high_index && high_index <= orders.length
-        terminates by steps_remaining
+        requires low_index <= orders.length && span <= orders.length - low_index
+        terminates by span
     {
-        transition low_index < high_index && steps_remaining > 0u64 {
+        transition span > 0u64 {
             true -> {
-                let mid_index: u64 = low_index + (high_index - low_index) / 2u64;
-                let mid_entry: ParameterOrder = orders[mid_index];
-                match parameter_order_key_eq(mid_entry, query_key) {
+                let span_m1: u64 = span - 1u64;
+                let half: u64 = span / 2u64;
+                match half <= span_m1 && half < orders.length - low_index {
+                    false -> OptValueOrder { some: false, value: ValueOrder { bits: VALUE_ORDER_NONE } },
                     true -> {
-                        let oriented: ValueOrder = match reversed {
-                            true -> value_order_reversed(mid_entry.order),
-                            _ -> mid_entry.order
-                        };
-                        OptValueOrder { some: true, value: oriented }
-                    },
-                    _ ->
-                        match parameter_order_key_lt(mid_entry, query_key) {
-                            true -> search(orders, query_key, reversed, mid_index + 1u64, high_index, steps_remaining - 1u64),
-                            _ -> search(orders, query_key, reversed, low_index, mid_index, steps_remaining - 1u64)
+                        let mid_index: u64 = low_index + half;
+                        let mid_entry: ParameterOrder = orders[mid_index];
+                        match parameter_order_key_eq(mid_entry, query_key) {
+                            true -> {
+                                let oriented: ValueOrder = match reversed {
+                                    true -> value_order_reversed(mid_entry.order),
+                                    _ -> mid_entry.order
+                                };
+                                OptValueOrder { some: true, value: oriented }
+                            },
+                            _ ->
+                                match parameter_order_key_lt(mid_entry, query_key) {
+                                    true -> search(orders, query_key, reversed, mid_index + 1u64, span_m1 - half),
+                                    _ -> search(orders, query_key, reversed, low_index, half)
+                                }
                         }
+                    }
                 }
             },
             _ -> OptValueOrder { some: false, value: ValueOrder { bits: VALUE_ORDER_NONE } }
@@ -2497,35 +2503,35 @@ public machine canonicalize_sealed_index_orders(
     machine sift_down(
         orders: @mutable [SealedIndexOrder],
         heap_count: u64,
-        root_index: u64,
-        steps_remaining: u64
+        root_index: u64
     )
-        requires heap_count <= orders.length
-        terminates by steps_remaining
+        requires heap_count <= orders.length && root_index < heap_count
+        terminates by heap_count - root_index
     {
-        transition steps_remaining > 0u64 && root_index < heap_count && root_index < 1073741824u64 {
+        let tail_count: u64 = heap_count - root_index;
+        transition tail_count > root_index + 1u64 {
             true -> {
-                let left_child: u64 = root_index * 2u64 + 1u64;
-                match left_child < heap_count && left_child < orders.length {
+                let rem_after_left: u64 = tail_count - (root_index + 1u64);
+                let left_child: u64 = heap_count - rem_after_left;
+                let best_child: u64 = match rem_after_left > 1u64 {
                     true -> {
-                        let right_child: u64 = left_child + 1u64;
-                        let best_child: u64 = match right_child < heap_count && right_child < orders.length {
-                            true ->
-                                match sealed_index_order_lt(orders[left_child], orders[right_child]) {
-                                    true -> right_child,
-                                    _ -> left_child
-                                },
+                        let right_child: u64 = heap_count - (rem_after_left - 1u64);
+                        match sealed_index_order_lt(orders[left_child], orders[right_child]) {
+                            true -> right_child,
                             _ -> left_child
-                        };
-                        match best_child < orders.length && sealed_index_order_lt(orders[root_index], orders[best_child]) {
-                            true -> {
-                                let saved_root: SealedIndexOrder = orders[root_index];
-                                orders[root_index] = orders[best_child];
-                                orders[best_child] = saved_root;
-                                sift_down(orders, heap_count, best_child, steps_remaining - 1u64)
-                            },
-                            _ -> {}
                         }
+                    },
+                    _ -> left_child
+                };
+                match best_child > root_index && heap_count - best_child < heap_count - root_index && sealed_index_order_lt(
+                        orders[root_index],
+                        orders[best_child]
+                    ) {
+                    true -> {
+                        let saved_root: SealedIndexOrder = orders[root_index];
+                        orders[root_index] = orders[best_child];
+                        orders[best_child] = saved_root;
+                        sift_down(orders, heap_count, best_child)
                     },
                     _ -> {}
                 }
@@ -2539,13 +2545,13 @@ public machine canonicalize_sealed_index_orders(
         heap_count: u64,
         cursor: u64
     )
-        requires heap_count <= orders.length
+        requires heap_count <= orders.length && cursor <= heap_count
         terminates by cursor
     {
         transition cursor > 0u64 {
             true -> {
                 let next_root: u64 = cursor - 1u64;
-                sift_down(orders, heap_count, next_root, 64u64);
+                sift_down(orders, heap_count, next_root);
                 build_heap(orders, heap_count, next_root)
             },
             _ -> {}
@@ -2565,7 +2571,7 @@ public machine canonicalize_sealed_index_orders(
                 let max_entry: SealedIndexOrder = orders[0];
                 orders[0] = orders[last_index];
                 orders[last_index] = max_entry;
-                sift_down(orders, last_index, 0u64, 64u64);
+                sift_down(orders, last_index, 0u64);
                 drain_heap(orders, last_index)
             },
             _ -> {}
@@ -2584,8 +2590,11 @@ public machine sealed_index_orders_span(
         true -> order_count,
         _ -> orders.length
     };
-    let start_index: u64 = lower_bound(orders, machine_id, 0u64, limit, 64u64);
-    let end_index: u64 = upper_bound(orders, machine_id, start_index, limit, 64u64);
+    let start_index: u64 = lower_bound(orders, machine_id, 0u64, limit);
+    let end_index: u64 = match start_index <= limit {
+        true -> upper_bound(orders, machine_id, start_index, limit - start_index),
+        _ -> start_index
+    };
     OrderSpan {
         start_index: start_index,
         count: match end_index >= start_index {
@@ -2598,19 +2607,25 @@ public machine sealed_index_orders_span(
         orders: @[SealedIndexOrder],
         machine_id: u64,
         low_index: u64,
-        high_index: u64,
-        steps_remaining: u64
+        span: u64
     ) -> u64
-        requires low_index <= high_index && high_index <= orders.length
-        ensures result <= high_index
-        terminates by steps_remaining
+        requires low_index <= orders.length && span <= orders.length - low_index
+        ensures result <= orders.length
+        terminates by span
     {
-        transition low_index < high_index && steps_remaining > 0u64 {
+        transition span > 0u64 {
             true -> {
-                let mid_index: u64 = low_index + (high_index - low_index) / 2u64;
-                match orders[mid_index].machine_id < machine_id {
-                    true -> lower_bound(orders, machine_id, mid_index + 1u64, high_index, steps_remaining - 1u64),
-                    _ -> lower_bound(orders, machine_id, low_index, mid_index, steps_remaining - 1u64)
+                let span_m1: u64 = span - 1u64;
+                let half: u64 = span / 2u64;
+                match half <= span_m1 && half < orders.length - low_index {
+                    false -> low_index,
+                    true -> {
+                        let mid_index: u64 = low_index + half;
+                        match orders[mid_index].machine_id < machine_id {
+                            true -> lower_bound(orders, machine_id, mid_index + 1u64, span_m1 - half),
+                            _ -> lower_bound(orders, machine_id, low_index, half)
+                        }
+                    }
                 }
             },
             _ -> low_index
@@ -2621,19 +2636,25 @@ public machine sealed_index_orders_span(
         orders: @[SealedIndexOrder],
         machine_id: u64,
         low_index: u64,
-        high_index: u64,
-        steps_remaining: u64
+        span: u64
     ) -> u64
-        requires low_index <= high_index && high_index <= orders.length
-        ensures result <= high_index
-        terminates by steps_remaining
+        requires low_index <= orders.length && span <= orders.length - low_index
+        ensures result <= orders.length
+        terminates by span
     {
-        transition low_index < high_index && steps_remaining > 0u64 {
+        transition span > 0u64 {
             true -> {
-                let mid_index: u64 = low_index + (high_index - low_index) / 2u64;
-                match orders[mid_index].machine_id <= machine_id {
-                    true -> upper_bound(orders, machine_id, mid_index + 1u64, high_index, steps_remaining - 1u64),
-                    _ -> upper_bound(orders, machine_id, low_index, mid_index, steps_remaining - 1u64)
+                let span_m1: u64 = span - 1u64;
+                let half: u64 = span / 2u64;
+                match half <= span_m1 && half < orders.length - low_index {
+                    false -> low_index,
+                    true -> {
+                        let mid_index: u64 = low_index + half;
+                        match orders[mid_index].machine_id <= machine_id {
+                            true -> upper_bound(orders, machine_id, mid_index + 1u64, span_m1 - half),
+                            _ -> upper_bound(orders, machine_id, low_index, half)
+                        }
+                    }
                 }
             },
             _ -> low_index
