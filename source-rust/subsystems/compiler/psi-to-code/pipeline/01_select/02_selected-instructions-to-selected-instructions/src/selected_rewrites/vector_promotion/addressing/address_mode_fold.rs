@@ -124,13 +124,23 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
     for s in &function.outgoing_arguments {
         outgoing_slot_info.insert(s.id, (s.byte_size, s.alignment));
     }
-    let mut protected_foreign_sites: Vec<semantic_vocabulary::InvocationSite> = function
-        .normalized_foreign_calls
-        .iter()
-        .map(|call| call.invocation_site)
-        .collect();
-    protected_foreign_sites.sort_unstable();
-    protected_foreign_sites.dedup();
+    let protected_foreign_sites: Vec<semantic_vocabulary::InvocationSite> =
+        if function.normalized_foreign_calls.is_empty() {
+            Vec::new()
+        } else {
+            let mut sites: Vec<_> = function
+                .normalized_foreign_calls
+                .iter()
+                .map(|call| call.invocation_site)
+                .collect();
+            if sites.len() > 1 {
+                if !sites.is_sorted() {
+                    sites.sort_unstable();
+                }
+                sites.dedup();
+            }
+            sites
+        };
 
     // Protect instructions belonging to NormalizedForeignCall operations
     // (including pinned scalar-argument producers) and primitive-local
@@ -156,18 +166,51 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
     } else {
         Vec::new()
     };
-    protected_address_op_slots.sort_unstable();
-    protected_address_op_slots.dedup();
+    if protected_address_op_slots.len() > 1 {
+        if !protected_address_op_slots.is_sorted() {
+            protected_address_op_slots.sort_unstable();
+        }
+        protected_address_op_slots.dedup();
+    }
 
-    // Protect `StructuralObservation` loads: `liveness::edge_values::case_payload`
+    // Protect instructions touching `AbiTransport` registers that belong to a
+    // `NormalizedForeignCall` structural result: foreign-call result capture in
+    // frame planning requires exact `FrameAddress` + `Store` sequences.
+    let protected_foreign_places: Vec<semantic_vocabulary::PlaceId> =
+        if function.normalized_foreign_calls.is_empty() {
+            Vec::new()
+        } else {
+            let mut places: Vec<_> = function
+                .normalized_foreign_calls
+                .iter()
+                .filter_map(|call| call.call.result.structural_home().map(|home| home.place()))
+                .collect();
+            if places.len() > 1 {
+                if !places.is_sorted() {
+                    places.sort_unstable();
+                }
+                places.dedup();
+            }
+            places
+        };
+
+    // Protect `StructuralObservation` loads (`liveness::edge_values::case_payload`
     // requires signed case-payload observation loads in `EdgeTransfer` blocks to
-    // remain 2-operand `Load8`/`Load16`/`Load32` instructions rather than
-    // `Load*Frame` or `Load*Indexed`.
+    // remain 2-operand `Load8`/`Load16`/`Load32`) and foreign-call `AbiTransport`
+    // registers in one pass over `virtual_registers`.
     let mut protected_structural_obs_insts = StampSet::new();
+    let mut protected_abi_transport_vregs = StampSet::new();
+    let has_protected_foreign_places = !protected_foreign_places.is_empty();
     for r in &function.virtual_registers {
         match r.origin {
             VirtualRegisterOrigin::StructuralObservation { instruction, .. } => {
                 protected_structural_obs_insts.insert(instruction.0);
+            }
+            VirtualRegisterOrigin::AbiTransport { place, .. }
+                if has_protected_foreign_places
+                    && protected_foreign_places.binary_search(&place).is_ok() =>
+            {
+                protected_abi_transport_vregs.insert(r.id.0);
             }
             VirtualRegisterOrigin::ActivationOwner
             | VirtualRegisterOrigin::EntryParameter { .. }
@@ -178,39 +221,6 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
             | VirtualRegisterOrigin::SpillAddress { .. }
             | VirtualRegisterOrigin::AbiTransport { .. }
             | VirtualRegisterOrigin::InstructionResult { .. } => {}
-        }
-    }
-
-    // Protect instructions touching `AbiTransport` registers that belong to a
-    // `NormalizedForeignCall` structural result: foreign-call result capture in
-    // frame planning requires exact `FrameAddress` + `Store` sequences.
-    let mut protected_foreign_places: Vec<semantic_vocabulary::PlaceId> = function
-        .normalized_foreign_calls
-        .iter()
-        .filter_map(|call| call.call.result.structural_home().map(|home| home.place()))
-        .collect();
-    protected_foreign_places.sort_unstable();
-    protected_foreign_places.dedup();
-    let mut protected_abi_transport_vregs = StampSet::new();
-    if !protected_foreign_places.is_empty() {
-        for r in &function.virtual_registers {
-            match r.origin {
-                VirtualRegisterOrigin::AbiTransport { place, .. }
-                    if protected_foreign_places.binary_search(&place).is_ok() =>
-                {
-                    protected_abi_transport_vregs.insert(r.id.0);
-                }
-                VirtualRegisterOrigin::ActivationOwner
-                | VirtualRegisterOrigin::EntryParameter { .. }
-                | VirtualRegisterOrigin::StructuralParameter { .. }
-                | VirtualRegisterOrigin::BlockParameter { .. }
-                | VirtualRegisterOrigin::InstructionScratch { .. }
-                | VirtualRegisterOrigin::StructuralObservation { .. }
-                | VirtualRegisterOrigin::ScalarAbiAddress { .. }
-                | VirtualRegisterOrigin::SpillAddress { .. }
-                | VirtualRegisterOrigin::AbiTransport { .. }
-                | VirtualRegisterOrigin::InstructionResult { .. } => {}
-            }
         }
     }
 

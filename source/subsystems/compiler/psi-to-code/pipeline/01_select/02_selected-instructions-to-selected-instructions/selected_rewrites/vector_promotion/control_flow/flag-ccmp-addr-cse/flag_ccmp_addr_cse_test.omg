@@ -7,6 +7,14 @@ public trait FlagCcmpAddrCseTests {
         crashes? Trap;
 }
 
+public data FlagCcmpAddrCseTestFn = machine() crashes? Trap;
+
+public machine run_flag_ccmp_addr_cse_test<const Test: FlagCcmpAddrCseTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine require_true(
     ok: bool
 )

@@ -7,6 +7,14 @@ public trait Vec256PromotionTests {
         crashes? Trap;
 }
 
+public data Vec256PromotionTestFn = machine() crashes? Trap;
+
+public machine run_vec256_promotion_test<const Test: Vec256PromotionTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine require_true(
     cond: bool
 )

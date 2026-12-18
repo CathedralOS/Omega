@@ -15,6 +15,14 @@ public trait VectorPromotionTests {
         crashes? Trap;
 }
 
+public data VectorPromotionTestFn = machine() crashes? Trap;
+
+public machine run_vector_promotion_test<const Test: VectorPromotionTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine require_true(
     cond: bool
 )

@@ -716,7 +716,9 @@ fn propagate_local_ptr_edges_worklist(
     if worklist.is_empty() || ptr_edges.is_empty() {
         return;
     }
-    ptr_edges.sort_by_key(|edge| edge.1.0);
+    if !ptr_edges.is_sorted_by_key(|edge| edge.1.0) {
+        ptr_edges.sort_by_key(|edge| edge.1.0);
+    }
     let mut head_index = 0usize;
     while head_index < worklist.len() {
         let src_vreg = worklist[head_index];

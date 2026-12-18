@@ -31,6 +31,14 @@ public trait SelectedRewritesTests {
         crashes? Trap;
 }
 
+public data SelectedRewritesTestFn = machine() crashes? Trap;
+
+public machine run_selected_rewrites_test<const Test: SelectedRewritesTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine require_ok(
     cond: bool
 )

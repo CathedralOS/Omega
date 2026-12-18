@@ -4,5 +4,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "scalar_float_promotion" };
-    _ = builder.tests.group::<|test|::ScalarFloatPromotionTests::run>();
+    _ = builder.tests.group::<|test|::ScalarFloatPromotionTests::run, |test|::run_scalar_float_promotion_test>();
 }

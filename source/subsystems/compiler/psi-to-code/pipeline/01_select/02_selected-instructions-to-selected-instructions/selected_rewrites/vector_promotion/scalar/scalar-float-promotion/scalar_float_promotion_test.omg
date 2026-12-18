@@ -7,6 +7,14 @@ public trait ScalarFloatPromotionTests {
         crashes? Trap;
 }
 
+public data ScalarFloatPromotionTestFn = machine() crashes? Trap;
+
+public machine run_scalar_float_promotion_test<const Test: ScalarFloatPromotionTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine require_true(
     cond: bool
 )

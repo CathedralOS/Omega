@@ -5,6 +5,14 @@ public trait SlotAnalysisTests {
         crashes? Trap;
 }
 
+public data SlotAnalysisTestFn = machine() crashes? Trap;
+
+public machine run_slot_analysis_test<const Test: SlotAnalysisTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine require_true(
     cond: bool
 )

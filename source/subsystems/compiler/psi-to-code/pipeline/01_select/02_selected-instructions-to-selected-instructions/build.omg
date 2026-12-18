@@ -57,6 +57,6 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "selected_rewrites/vector_promotion" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../representations/operation-evidence" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../representations/selected-instructions" }));
-    _ = builder.tests.group::<|test|::SelectedRewritesTests::run>();
+    _ = builder.tests.group::<|test|::SelectedRewritesTests::run, |test|::run_selected_rewrites_test>();
     _ = builder.tests.group::<|test|::Stage02RewritePipelineBridgeTests::run, |test|::with_stage02_rewrite_bufs>();
 }

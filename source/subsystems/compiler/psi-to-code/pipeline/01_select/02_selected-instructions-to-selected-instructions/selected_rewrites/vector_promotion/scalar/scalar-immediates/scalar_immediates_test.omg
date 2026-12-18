@@ -9,6 +9,14 @@ public trait ScalarImmediatesTests {
         crashes? Trap;
 }
 
+public data ScalarImmediatesTestFn = machine() crashes? Trap;
+
+public machine run_scalar_immediates_test<const Test: ScalarImmediatesTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine require_true(
     cond: bool
 )
