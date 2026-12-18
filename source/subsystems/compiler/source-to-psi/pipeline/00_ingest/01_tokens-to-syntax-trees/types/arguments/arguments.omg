@@ -5,7 +5,7 @@ use {syntax_trees_text}/storage/relocation.omg as spans;
 use {syntax_trees_text}/types/types.omg;
 use {syntax_trees_text}/syntax_trees.omg as trees;
 use {source_parser_token_input}/token_input.omg as input;
-use casts.omg;
+use casts/casts.omg;
 use {source_parser_expressions}/operators/membership.omg;
 
 // types/references.rs::NamedPostCheck. Keep the cursor and append

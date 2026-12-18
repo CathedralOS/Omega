@@ -9,7 +9,7 @@ use {stage01_parameters_and_properties}/callable.omg;
 use {stage01_machines_and_math_bindings}/facts.omg;
 use {stage01_data_and_domain_declarations}/domain_and_import_rules.omg as rules;
 use {stage01_types_and_cast_entries}/references.omg as refs;
-use {stage01_types_and_cast_entries}/arguments.omg as args;
+use {stage01_types_and_cast_entries}/arguments/arguments.omg as args;
 use {stage01_unary_prefixes_and_constants}/unary_prefixes_and_constants.omg as heads;
 use {syntax_trees_text}/declarations.omg as decl;
 use {syntax_trees_text}/names/machine_declarations.omg as declarations;

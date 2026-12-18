@@ -1,19 +1,26 @@
-// Canonical facade entrypoints for the stage01_types_and_cast_entries package.
-// Wires all 8 sibling modules (arguments, cast_entries_and_suffixes, casts,
-// expression_lists, mathematical_types, references, static_names, type_reference_dispatch).
+// Entry point and directory map for `stage01_types_and_cast_entries`:
+//
+// Root type-reference parsers:
+//   - `references.omg`              : core type-reference parser
+//   - `type_reference_dispatch.omg` : type-reference token dispatch
+//   - `mathematical_types.omg`      : mathematical type parsers
+//
+// Sub-rooms:
+//   - `arguments/` : generic argument lists, expression lists, and static names
+//   - `casts/`     : cast expressions and cast entry/suffix parsers
 
 use {psi_tokens}/compact.omg as tokens;
 use {source_parser_token_input}/token_input.omg as input;
 use {syntax_trees_text}/storage/relocation.omg as spans;
 use {syntax_trees_text}/syntax_trees.omg as trees;
 use {syntax_trees_text}/types/types.omg as types_ir;
-use arguments.omg as args;
-use cast_entries_and_suffixes.omg as cast_suffix;
-use casts.omg as casts_mod;
-use expression_lists.omg as expr_lists;
+use arguments/arguments.omg as args;
+use casts/cast_entries_and_suffixes.omg as cast_suffix;
+use casts/casts.omg as casts_mod;
+use arguments/expression_lists.omg as expr_lists;
 use mathematical_types.omg as math_types;
 use references.omg as refs;
-use static_names.omg as snames;
+use arguments/static_names.omg as snames;
 use type_reference_dispatch.omg as dispatch;
 
 public machine stage01_types_arguments_span(

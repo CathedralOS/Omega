@@ -10,7 +10,7 @@ use {syntax_trees_text}/storage/relocation.omg as spans;
 use {syntax_trees_text}/syntax_trees.omg as trees;
 use {syntax_trees_text}/names/machine_declarations.omg as syntax;
 use {stage01_types_and_cast_entries}/references.omg as refs;
-use {stage01_types_and_cast_entries}/arguments.omg as args;
+use {stage01_types_and_cast_entries}/arguments/arguments.omg as args;
 use facts.omg;
 
 public data Clause [copy] {

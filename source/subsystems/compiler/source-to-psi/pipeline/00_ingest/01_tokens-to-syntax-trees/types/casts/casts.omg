@@ -12,7 +12,7 @@ use {syntax_trees_text}/expressions/values.omg;
 use {source_parser_expressions}/parse.omg as expressions;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {compiler_foundation}/numerics/arithmetic.omg as domain;
-use cast_entries_and_suffixes.omg as suffix;
+use casts/cast_entries_and_suffixes.omg as suffix;
 
 public data Site [copy] {
     depth: u64;
