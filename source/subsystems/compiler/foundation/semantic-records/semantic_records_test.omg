@@ -237,7 +237,7 @@ public machine test_product_targets_and_selections(
     crashes? Trap
 {
     verify_all_targets(0u64, bufs);
-    require_true(|ss|::product_target_from_code(16u64) == |ss|::TARGET_NONE);
+    require_true(|ss|::product_target_from_code(17u64) == |ss|::TARGET_NONE);
 
     let wf_cm: [u8; 17] = "CompleteMigration";
     let wf_no: [u8; 7] = "Unknown";
@@ -250,11 +250,11 @@ public machine test_product_targets_and_selections(
         target_index: u64,
         bufs: @mutable SemanticRecordsTestBufs
     )
-        requires target_index <= 16u64
+        requires target_index <= 17u64
         crashes? Trap
-        terminates by 16u64 - target_index
+        terminates by 17u64 - target_index
     {
-        transition target_index < 16u64 {
+        transition target_index < 17u64 {
             true -> {
                 let code: u8 = target_index as u8;
                 require_true(|ss|::product_target_from_code(target_index) == code);

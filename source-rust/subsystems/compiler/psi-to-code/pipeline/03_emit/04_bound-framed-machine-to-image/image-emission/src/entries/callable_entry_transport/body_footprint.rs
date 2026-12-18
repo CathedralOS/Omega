@@ -142,7 +142,7 @@ pub(super) fn collect_from(
             let decoded = match body.target.architecture {
                 target::Architecture::X86_64 => target_x86_64::decode_x86_64_generated_entry(bytes, None),
                 target::Architecture::Aarch64 => target_aarch64::decode_aarch64_generated_entry(bytes, None),
-                target::Architecture::Alpha | target::Architecture::Wasm32 | target::Architecture::Wasm64 => {
+                target::Architecture::Riscv64 | target::Architecture::Alpha | target::Architecture::Wasm32 | target::Architecture::Wasm64 => {
                     return Err(Error::Unsupported("target has no generated machine entry"));
                 }
             }.map_err(|reason| Error::NativeEntryBridge(physical_recipes::native_entry_bridge::NativeEntryBridgeError::GeneratedEntryEffects(reason)))?;
@@ -533,7 +533,8 @@ fn direct_call_effects(architecture: target::Architecture) -> Result<StateEffect
             .map(|decoded| decoded.effects)
             .map_err(|reason| reason.to_string())
         }),
-        target::Architecture::Alpha
+        target::Architecture::Riscv64
+        | target::Architecture::Alpha
         | target::Architecture::Wasm32
         | target::Architecture::Wasm64 => {
             return Err(Error::Unsupported(

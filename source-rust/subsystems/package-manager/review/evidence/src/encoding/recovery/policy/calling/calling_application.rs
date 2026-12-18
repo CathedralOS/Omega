@@ -212,6 +212,7 @@ pub(in crate::encoding::recovery) fn target(
             12 => PackageReviewRepresentationTargetProfile::Wasm64Wasi,
             13 => PackageReviewRepresentationTargetProfile::Wasm64Freestanding,
             14 => PackageReviewRepresentationTargetProfile::AlphaBootstrap,
+            15 => PackageReviewRepresentationTargetProfile::LinuxRiscv64,
         }),
         architecture: super::tag!(reader => {
             0 => PackageReviewRepresentationArchitecture::Aarch64,
@@ -219,6 +220,7 @@ pub(in crate::encoding::recovery) fn target(
             2 => PackageReviewRepresentationArchitecture::Wasm32,
             3 => PackageReviewRepresentationArchitecture::Wasm64,
             4 => PackageReviewRepresentationArchitecture::Alpha,
+            5 => PackageReviewRepresentationArchitecture::Riscv64,
         }),
         object_format: super::tag!(reader => {
             0 => PackageReviewRepresentationObjectFormat::Elf,

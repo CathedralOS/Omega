@@ -55,7 +55,8 @@ fn prepared_constraints_share_rows_and_keep_the_receiving_identity() {
             ),
             target::Architecture::Wasm32
             | target::Architecture::Wasm64
-            | target::Architecture::Alpha => unreachable!(),
+            | target::Architecture::Alpha
+            | target::Architecture::Riscv64 => unreachable!(),
         };
         assert!(std::ptr::eq(
             prepared.catalog(),
@@ -163,7 +164,7 @@ fn prepared_constraints_do_not_bypass_supplied_row_validation() {
             target::Architecture::Aarch64 => assert_eq!(error,
                 TargetRegisterEnvironmentValidationError::Aarch64(
                     target_aarch64::Aarch64RegisterConstraintCatalogValidationError::TargetSemantics(call))),
-            target::Architecture::Wasm32 | target::Architecture::Wasm64 | target::Architecture::Alpha => unreachable!(),
+            target::Architecture::Wasm32 | target::Architecture::Wasm64 | target::Architecture::Alpha | target::Architecture::Riscv64 => unreachable!(),
         }
     }
 }
@@ -195,7 +196,8 @@ fn validate_target_register_environment_join(
         }
         target::Architecture::Wasm32
         | target::Architecture::Wasm64
-        | target::Architecture::Alpha => {
+        | target::Architecture::Alpha
+        | target::Architecture::Riscv64 => {
             return Err(
                 TargetRegisterEnvironmentValidationError::UnsupportedSelectedInstructionAbi,
             );

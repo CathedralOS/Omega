@@ -533,9 +533,9 @@ impl NormalizedForeignCallBinding {
             }
             NormalizedForeignCallMechanism::Table { target, .. } => Some(target.native_target()),
             NormalizedForeignCallMechanism::SystemCall(binding) => match binding.target {
-                target::TargetProfile::LinuxX64 | target::TargetProfile::LinuxArm64 => {
-                    Some(binding.target.native_target())
-                }
+                target::TargetProfile::LinuxX64
+                | target::TargetProfile::LinuxArm64
+                | target::TargetProfile::LinuxRiscv64 => Some(binding.target.native_target()),
                 _ => None,
             },
         }

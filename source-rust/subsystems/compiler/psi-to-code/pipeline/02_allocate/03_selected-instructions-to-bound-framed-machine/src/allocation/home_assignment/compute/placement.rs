@@ -251,6 +251,7 @@ fn assign_with_scratch(
         && !matches!(
             architecture,
             target::Architecture::Alpha
+                | target::Architecture::Riscv64
                 | target::Architecture::Wasm32
                 | target::Architecture::Wasm64
         );

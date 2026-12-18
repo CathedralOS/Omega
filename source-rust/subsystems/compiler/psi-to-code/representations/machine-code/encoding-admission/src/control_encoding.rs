@@ -209,7 +209,10 @@ pub(crate) fn validate(
                     }
                 }
             }
-            Architecture::Riscv64 | Architecture::Alpha | Architecture::Wasm32 | Architecture::Wasm64 => {
+            Architecture::Riscv64
+            | Architecture::Alpha
+            | Architecture::Wasm32
+            | Architecture::Wasm64 => {
                 return Err(Error::ArtifactMismatch);
             }
         };

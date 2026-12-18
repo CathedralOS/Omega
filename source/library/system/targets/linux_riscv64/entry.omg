@@ -1,0 +1,141 @@
+use calling.omg as abi;
+use entry_shapes.omg as shapes;
+use {omega}/language/core/memory/extent.omg as storage;
+
+// The Linux loader places argc at sp. The process has no return address,
+// so the bridge passes the exit status to exit_group in a0 and 94 in a7.
+boundary trait LinuxRiscv64PhysicalEntry {
+    machine enter(
+        argc: u64
+    ) -> i32
+        reaches none
+        crashes? Trap
+        crashes? Abort;
+}
+
+LinuxRiscv64CallingPolicy satisfies |abi|::CallingPolicy {
+    machine plan(
+        signature: |abi|::BoundarySignature
+    ) -> |abi|::BoundaryPlanResult {
+        linux_riscv64_entry_plan(signature)
+    }
+}
+
+machine linux_riscv64_entry_plan(
+    signature: |abi|::BoundarySignature
+) -> |abi|::BoundaryPlanResult satisfies |abi|::CallingPolicy::plan {
+    transition {
+        signature.has_result && signature.parameter_count == 1 -> physical(signature, signature.parameters[0], signature.result),
+        !signature.has_result && signature.parameter_count == 2 -> semantic(signature, signature.parameters[0], signature.parameters[1]),
+        _ -> reject()
+    }
+
+    machine physical(
+        signature: |abi|::BoundarySignature,
+        argc: u64,
+        result: u64
+    ) -> |abi|::BoundaryPlanResult {
+        transition {
+            argc >= signature.shape_count || result >= signature.shape_count || argc >= 256 || result >= 256 -> reject(),
+            !|shapes|::hosted_entry_integer_shape(@signature.shapes[argc], 8) || !|shapes|::hosted_entry_integer_shape(@signature.shapes[result], 4) -> reject(),
+            _ -> build_physical()
+        }
+    }
+
+    machine build_physical(
+    ) -> |abi|::BoundaryPlanResult {
+        mutable plan: |abi|::BoundaryEntryPlan;
+        mutable argc: |abi|::ValuePlacement;
+        argc.shape.class = |abi|::AbiValueClass::Integer;
+        argc.shape.byte_size = 8;
+        argc.shape.alignment = 8;
+        argc.location_count = 1;
+        argc.locations[0] = |abi|::ValueLocation::Stack {
+            stack_byte_offset: 0,
+            value_byte_offset: 0,
+            byte_size: 8,
+            alignment: 8
+        };
+        plan.call.parameter_count = 1;
+        plan.call.parameters[0] = argc;
+        plan.call.has_result = true;
+        plan.call.result = |shapes|::hosted_entry_named_word(4, |abi|::MachineRegister::RiscvX { index: 10 });
+        plan.call.entry_control = |abi|::EntryControl::SupervisorCall {
+            number_register: |abi|::MachineRegister::RiscvX { index: 17 },
+            immediate: 94
+        };
+        finish(plan)
+    }
+
+    machine semantic(
+        signature: |abi|::BoundarySignature,
+        image: u64,
+        storage: u64
+    ) -> |abi|::BoundaryPlanResult {
+        transition {
+            image >= signature.shape_count || storage >= signature.shape_count || image >= 256 || storage >= 256 -> reject(),
+            !|shapes|::hosted_entry_extent_shape(signature.shapes[image], @signature) || !|shapes|::hosted_entry_extent_shape(signature.shapes[storage], @signature) ->
+                reject(),
+            _ -> build_semantic()
+        }
+    }
+
+    machine build_semantic(
+    ) -> |abi|::BoundaryPlanResult {
+        mutable plan: |abi|::BoundaryEntryPlan;
+        plan.call.parameter_count = 2;
+        plan.call.parameters[0] = |shapes|::hosted_entry_register_extent_value(
+            |abi|::MachineRegister::RiscvX { index: 10 },
+            |abi|::MachineRegister::RiscvX { index: 11 }
+        );
+        plan.call.parameters[1] = |shapes|::hosted_entry_register_extent_value(
+            |abi|::MachineRegister::RiscvX { index: 12 },
+            |abi|::MachineRegister::RiscvX { index: 13 }
+        );
+        plan.call.entry_control = |abi|::EntryControl::CallReturn;
+        finish(plan)
+    }
+
+    machine finish(
+        plan: |abi|::BoundaryEntryPlan
+    ) -> |abi|::BoundaryPlanResult {
+        mutable output: |abi|::BoundaryEntryPlan = plan;
+        output.call.stack_alignment = 16;
+        // LP64D caller-saved integer registers in ABI order.
+        output.call.ordinary_clobbers.register_count = 16;
+        output.call.ordinary_clobbers.registers[0] = |abi|::MachineRegister::RiscvX { index: 1 };
+        output.call.ordinary_clobbers.registers[1] = |abi|::MachineRegister::RiscvX { index: 5 };
+        output.call.ordinary_clobbers.registers[2] = |abi|::MachineRegister::RiscvX { index: 6 };
+        output.call.ordinary_clobbers.registers[3] = |abi|::MachineRegister::RiscvX { index: 7 };
+        output.call.ordinary_clobbers.registers[4] = |abi|::MachineRegister::RiscvX { index: 10 };
+        output.call.ordinary_clobbers.registers[5] = |abi|::MachineRegister::RiscvX { index: 11 };
+        output.call.ordinary_clobbers.registers[6] = |abi|::MachineRegister::RiscvX { index: 12 };
+        output.call.ordinary_clobbers.registers[7] = |abi|::MachineRegister::RiscvX { index: 13 };
+        output.call.ordinary_clobbers.registers[8] = |abi|::MachineRegister::RiscvX { index: 14 };
+        output.call.ordinary_clobbers.registers[9] = |abi|::MachineRegister::RiscvX { index: 15 };
+        output.call.ordinary_clobbers.registers[10] = |abi|::MachineRegister::RiscvX { index: 16 };
+        output.call.ordinary_clobbers.registers[11] = |abi|::MachineRegister::RiscvX { index: 17 };
+        output.call.ordinary_clobbers.registers[12] = |abi|::MachineRegister::RiscvX { index: 28 };
+        output.call.ordinary_clobbers.registers[13] = |abi|::MachineRegister::RiscvX { index: 29 };
+        output.call.ordinary_clobbers.registers[14] = |abi|::MachineRegister::RiscvX { index: 30 };
+        output.call.ordinary_clobbers.registers[15] = |abi|::MachineRegister::RiscvX { index: 31 };
+        output.state.initial_regime = |abi|::MachineRegime::Riscv64;
+        output.state.permitted_transitive_use.general_registers = true;
+        output.state.permitted_transitive_use.instruction_pointer = true;
+        output.state.permitted_transitive_use.stack_pointer = true;
+        output.state.stack = |abi|::EntryStack::ProviderSelected;
+        output.state.preemption = |abi|::Preemption::NotApplicable;
+        |abi|::BoundaryPlanResult::Accepted { plan: output }
+    }
+
+    machine reject(
+    ) -> |abi|::BoundaryPlanResult {
+        |abi|::BoundaryPlanResult::Rejected {
+            reason: |abi|::CallingPolicyRejection {
+                reason: "LinuxRiscv64Application requires exact physical or program-storage entry shapes" as + |abi|::Utf8
+            }
+        }
+    }
+}
+
+boundary trait LinuxRiscv64Application: |storage|::ProgramStorageEntry + LinuxRiscv64PhysicalEntry + |abi|::Calling<LinuxRiscv64CallingPolicy> {}

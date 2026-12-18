@@ -10,9 +10,10 @@ pub enum MachineModel {
 impl NativeTarget {
     pub const fn machine_model(self) -> MachineModel {
         match self.architecture {
-            Architecture::X86_64 | Architecture::Aarch64 | Architecture::Alpha => {
-                MachineModel::Register
-            }
+            Architecture::X86_64
+            | Architecture::Aarch64
+            | Architecture::Riscv64
+            | Architecture::Alpha => MachineModel::Register,
             Architecture::Wasm32 | Architecture::Wasm64 => MachineModel::Stack,
         }
     }

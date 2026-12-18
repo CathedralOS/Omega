@@ -62,7 +62,8 @@ pub use native_artifact::{
     DynamicElfNativeArtifactIdentity, FinishedNativeImage, NativeArtifact, NativeArtifactIdentity,
     NativeArtifactValidationError, NativeImageProviders, NativePhysicalEvidenceDerivation,
     ProgramImageInput, RequestedNativeArtifact, RetainedDynamicElfArtifact, RetainedNativeArtifact,
-    RetainedWasmArtifact, WasmArtifactInput, WasmNativeArtifact, WasmNativeArtifactIdentity,
+    RetainedWasmArtifact, Riscv64Executable, Riscv64ExecutableIdentity, WasmArtifactInput,
+    WasmNativeArtifact, WasmNativeArtifactIdentity,
 };
 pub(crate) use native_artifact::{
     NativePhysicalEvidenceScope, NativeProviderExecution, NativeSelectedProviderPlan,

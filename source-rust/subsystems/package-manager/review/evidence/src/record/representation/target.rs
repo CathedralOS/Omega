@@ -25,6 +25,7 @@ pub enum PackageReviewRepresentationTargetProfile {
     Wasm64Wasi,
     Wasm64Freestanding,
     AlphaBootstrap,
+    LinuxRiscv64,
 }
 
 impl PackageReviewRepresentationTargetProfile {
@@ -45,6 +46,7 @@ impl PackageReviewRepresentationTargetProfile {
             Self::Wasm64Wasi => target::TargetProfile::Wasm64Wasi,
             Self::Wasm64Freestanding => target::TargetProfile::Wasm64Freestanding,
             Self::AlphaBootstrap => target::TargetProfile::AlphaBootstrap,
+            Self::LinuxRiscv64 => target::TargetProfile::LinuxRiscv64,
         }
     }
 }
@@ -56,6 +58,7 @@ pub enum PackageReviewRepresentationArchitecture {
     Wasm32,
     Wasm64,
     Alpha,
+    Riscv64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]

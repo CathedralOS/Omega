@@ -29,6 +29,7 @@ fn expected_add(arch: Architecture, shift: u32, index: u32) -> Option<Witness> {
         }),
         Architecture::X86_64
         | Architecture::Alpha
+        | Architecture::Riscv64
         | Architecture::Wasm32
         | Architecture::Wasm64 => None,
     }

@@ -2226,6 +2226,7 @@ machine configure_process_exit(
     Build::select_provider::<|process|::ProcessExit, |process_exit|::NativeProcessExit>(builder, windows_arm64);
     Build::select_provider::<|process|::ProcessExit, |process_exit|::NativeProcessExit>(builder, linux_x86_64);
     Build::select_provider::<|process|::ProcessExit, |process_exit|::NativeProcessExit>(builder, linux_arm64);
+    Build::select_provider::<|process|::ProcessExit, |process_exit|::NativeProcessExit>(builder, linux_riscv64);
     Build::select_provider::<|process|::ProcessExit, |process_exit|::NativeProcessExit>(builder, macos_arm64);
     Build::select_provider::<|process|::ProcessExit, |process_exit|::NativeProcessExit>(builder, macos_x86_64);
     Build::select_provider::<|process|::ProcessExit, |process_exit|::NativeProcessExit>(builder, alpha_bootstrap);

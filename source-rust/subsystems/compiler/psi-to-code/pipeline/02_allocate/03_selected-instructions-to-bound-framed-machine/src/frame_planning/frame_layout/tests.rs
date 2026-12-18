@@ -1260,6 +1260,25 @@ fn spill(register: u32) -> selected_instructions::SelectedLocalStorageSlot {
 }
 
 #[test]
+fn riscv_frame_keeps_the_link_chain_at_the_top_of_an_aligned_frame() {
+    let frame = super::plan_riscv64_frame(2, 1, &[27, 9, 27]).unwrap();
+    assert_eq!(frame.size_bytes, 64);
+    assert_eq!(frame.local_offsets, [0, 8]);
+    assert_eq!(frame.spill_offsets, [16]);
+    assert_eq!(frame.saved_registers, [(9, 24), (27, 32), (8, 48), (1, 56)]);
+    let empty = super::plan_riscv64_frame(0, 0, &[]).unwrap();
+    assert_eq!(empty.size_bytes, 16);
+    assert_eq!(empty.saved_registers, [(8, 0), (1, 8)]);
+    for register in [0, 1, 2, 3, 4, 5, 10, 17, 28, 31, 32] {
+        assert!(super::plan_riscv64_frame(0, 0, &[register]).is_err());
+    }
+    assert!(super::plan_riscv64_frame(usize::MAX, 0, &[]).is_err());
+    // The locals alone fit. The frame record must also be checked before
+    // attempting to allocate an offset vector for a 2 GiB frame.
+    assert!(super::plan_riscv64_frame((MAX_FRAME_BYTES / 8 - 1) as usize, 0, &[]).is_err());
+}
+
+#[test]
 fn scalar_frame_packs_words_and_saves_each_modified_register_once() {
     let frame = super::plan_scalar_frame(2, 1, &[31, 24, 31]).unwrap();
     assert_eq!(frame.local_offsets, [0, 8]);

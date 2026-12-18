@@ -59,6 +59,17 @@ pub struct TerminalRuntimeProvisions<A = Arc<image_emission::NativeForeignAdapte
 }
 
 impl<A> TerminalRuntimeProvisions<A> {
+    pub(crate) fn matches_image(
+        &self,
+        artifact: &terminal_codec::CanonicalTerminalArtifact,
+        native_entry: MachineId,
+        profile: target::TargetProfile,
+        selected_providers: &[u8; 32],
+    ) -> bool {
+        self.plan
+            .matches_image(artifact, native_entry, profile, selected_providers)
+    }
+
     pub fn scalar_applications(&self) -> Option<&AdmittedScalarApplications> {
         self.plan.scalar_applications()
     }

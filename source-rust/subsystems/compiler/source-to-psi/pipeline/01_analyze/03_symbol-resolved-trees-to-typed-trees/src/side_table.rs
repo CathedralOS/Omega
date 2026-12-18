@@ -170,6 +170,7 @@ fn is_target_namespace_entry_descriptor(first: Option<&str>, len: usize) -> bool
         namespace,
         "linux_x86_64"
             | "linux_arm64"
+            | "linux_riscv64"
             | "macos_arm64"
             | "macos_x86_64"
             | "windows_x86_64"

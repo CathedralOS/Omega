@@ -28,11 +28,13 @@ mod dynamic_elf;
 mod identity;
 mod mixed_structural_scalar;
 pub(crate) mod provider_execution;
+mod riscv64;
 #[cfg(test)]
 mod tests;
 mod wasm;
 
 pub use alpha::{AlphaTape, AlphaTapeIdentity};
+pub use riscv64::{Riscv64Executable, Riscv64ExecutableIdentity};
 
 pub use crate::physical::NativePhysicalEvidenceDerivation;
 use crate::physical::{
@@ -201,6 +203,7 @@ pub enum RequestedNativeArtifact {
     DynamicElf(DynamicElfNativeArtifact),
     Wasm(WasmNativeArtifact),
     Alpha(AlphaTape),
+    Riscv64(Riscv64Executable),
 }
 
 /// The emitted image paired with runtime provisions for the same program and components.
@@ -246,6 +249,7 @@ impl FinishedNativeImage {
             }
             RequestedNativeArtifact::Wasm(artifact) => artifact.wasm_bytes().len() as u64,
             RequestedNativeArtifact::Alpha(tape) => tape.bytes().len() as u64,
+            RequestedNativeArtifact::Riscv64(executable) => executable.bytes().len() as u64,
         }
     }
 

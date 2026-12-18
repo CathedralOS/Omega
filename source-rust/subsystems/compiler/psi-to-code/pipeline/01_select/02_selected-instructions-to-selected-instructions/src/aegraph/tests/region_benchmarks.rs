@@ -277,6 +277,7 @@ fn a_use_beyond_the_consumer_region_keeps_the_shared_definition() {
             Architecture::X86_64 => WrappingMultiplyI64Immediate { immediate: 4 },
             Architecture::Aarch64
             | Architecture::Alpha
+            | Architecture::Riscv64
             | Architecture::Wasm32
             | Architecture::Wasm64 => original[0].kind,
         };

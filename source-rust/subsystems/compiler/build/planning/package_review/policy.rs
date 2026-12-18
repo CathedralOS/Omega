@@ -753,6 +753,7 @@ pub(super) fn representation_target(
         TargetProfile::Wasm64Wasi => Profile::Wasm64Wasi,
         TargetProfile::Wasm64Freestanding => Profile::Wasm64Freestanding,
         TargetProfile::AlphaBootstrap => Profile::AlphaBootstrap,
+        TargetProfile::LinuxRiscv64 => Profile::LinuxRiscv64,
     };
     let native = target.native_target();
     Ok(PackageReviewRepresentationTarget {
@@ -763,6 +764,7 @@ pub(super) fn representation_target(
             target::Architecture::Wasm32 => PackageReviewRepresentationArchitecture::Wasm32,
             target::Architecture::Wasm64 => PackageReviewRepresentationArchitecture::Wasm64,
             target::Architecture::Alpha => PackageReviewRepresentationArchitecture::Alpha,
+            target::Architecture::Riscv64 => PackageReviewRepresentationArchitecture::Riscv64,
         },
         object_format: match native.object_format {
             target::ObjectFormat::Elf => PackageReviewRepresentationObjectFormat::Elf,

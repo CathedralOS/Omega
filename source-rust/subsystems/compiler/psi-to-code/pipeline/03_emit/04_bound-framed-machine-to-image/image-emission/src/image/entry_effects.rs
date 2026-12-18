@@ -290,7 +290,8 @@ pub(crate) fn validate_body_call_target(
     let kind = match architecture {
         target::Architecture::X86_64 => native_object::RelocationKind::X86_64Relative32,
         target::Architecture::Aarch64 => native_object::RelocationKind::Aarch64Branch26,
-        target::Architecture::Alpha
+        target::Architecture::Riscv64
+        | target::Architecture::Alpha
         | target::Architecture::Wasm32
         | target::Architecture::Wasm64 => {
             return Err(Diagnostic::error(

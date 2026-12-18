@@ -269,6 +269,7 @@ pub(crate) const fn architecture_name(architecture: Architecture) -> &'static st
         Architecture::Wasm32 => "wasm32",
         Architecture::Wasm64 => "wasm64",
         Architecture::Alpha => "alpha",
+        Architecture::Riscv64 => "riscv64",
     }
 }
 

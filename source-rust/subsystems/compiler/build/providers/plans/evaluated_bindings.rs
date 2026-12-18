@@ -409,7 +409,7 @@ impl EvaluatedForeignSyscall {
         number: u64,
         receipt: EvaluatedBindingReceipt,
     ) -> Result<Self, String> {
-        if !matches!(target, TargetProfile::LinuxArm64 | TargetProfile::LinuxX64) {
+        if target.platform_family() != target::TargetPlatformFamily::Linux {
             return Err(format!(
                 "evaluated ForeignBinding::Syscall is not applicable to selected target `{}`",
                 target.target_name(),

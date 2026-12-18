@@ -1,0 +1,376 @@
+//! Resolve local text relocations against the address of the instruction.
+//! The whole segment moves together, so Linux needs no dynamic linker.
+use super::{A7, Access, Alu, Bound, Condition, FramedProgram, Label, Operation, RA, ZERO};
+
+fn fields(opcode: u32, function: u32, destination: u8, left: u8, right: u8) -> u32 {
+    opcode
+        | (u32::from(destination) << 7)
+        | (function << 12)
+        | (u32::from(left) << 15)
+        | (u32::from(right) << 20)
+}
+
+fn immediate(base: u32, value: i64) -> u32 {
+    debug_assert!((-2048..=2047).contains(&value));
+    base | ((value as u32) << 20)
+}
+
+fn binary(operator: Alu, destination: u8, left: u8, right: u8) -> u32 {
+    let (high, low) = match operator {
+        Alu::Add => (0, 0),
+        Alu::Sub => (32, 0),
+        Alu::Mul => (1, 0),
+        Alu::Div => (1, 4),
+        Alu::Divu => (1, 5),
+        Alu::Rem => (1, 6),
+        Alu::Remu => (1, 7),
+        Alu::And => (0, 7),
+        Alu::Or => (0, 6),
+        Alu::Xor => (0, 4),
+        Alu::Sll => (0, 1),
+        Alu::Srl => (0, 5),
+        Alu::Sra => (32, 5),
+    };
+    fields(0x33, low, destination, left, right) | (high << 25)
+}
+
+fn branch(condition: Condition, left: u8, right: u8, offset: i64) -> Result<u32, String> {
+    if !(-4096..4096).contains(&offset) || offset & 1 != 0 {
+        return Err(format!("RISC-V branch displacement out of range: {offset}"));
+    }
+    let function = match condition {
+        Condition::Equal => 0,
+        Condition::NotEqual => 1,
+        Condition::Less => 4,
+        Condition::GreaterEqual => 5,
+        Condition::LessUnsigned => 6,
+        Condition::GreaterEqualUnsigned => 7,
+    };
+    let bits = offset as u32;
+    Ok(fields(0x63, function, ZERO, left, right)
+        | ((bits & 0x1000) << 19)
+        | ((bits & 0x7e0) << 20)
+        | ((bits & 0x1e) << 7)
+        | ((bits & 0x800) >> 4))
+}
+
+fn jal(destination: u8, offset: i64) -> Result<u32, String> {
+    if !(-1_048_576..1_048_576).contains(&offset) || offset & 1 != 0 {
+        return Err(format!("RISC-V jump displacement out of range: {offset}"));
+    }
+    let bits = offset as u32;
+    Ok(fields(0x6f, 0, destination, 0, 0)
+        | ((bits & 0x10_0000) << 11)
+        | ((bits & 0x7fe) << 20)
+        | ((bits & 0x800) << 9)
+        | (bits & 0xff000))
+}
+
+fn signed_low(value: i64) -> i64 {
+    (value << 52) >> 52
+}
+
+fn constant(words: &mut Vec<u32>, destination: u8, value: i64) {
+    if (-2048..=2047).contains(&value) {
+        words.push(immediate(fields(0x13, 0, destination, ZERO, 0), value));
+        return;
+    }
+    // ADDIW repairs LUI's sign extension when a positive i32 rounds up to
+    // 0x80000. Compute the carry separately to avoid overflowing at i64::MAX.
+    let low = signed_low(value);
+    let high = (value >> 12) + i64::from(low < 0);
+    if i32::try_from(value).is_ok() {
+        words.push(fields(0x37, 0, destination, 0, 0) | ((high as u32) << 12));
+        if low != 0 {
+            words.push(immediate(fields(0x1b, 0, destination, destination, 0), low));
+        }
+    } else {
+        constant(words, destination, high);
+        words.push(immediate(fields(0x13, 1, destination, destination, 0), 12));
+        if low != 0 {
+            words.push(immediate(fields(0x13, 0, destination, destination, 0), low));
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Relocation {
+    Branch(Condition, u8, u8),
+    Jump,
+    Call,
+}
+
+#[derive(Default)]
+struct Text {
+    words: Vec<u32>,
+    definitions: Vec<(Label, usize)>,
+    references: Vec<(usize, Label, Relocation)>,
+}
+
+impl Text {
+    fn reference(&mut self, label: Label, relocation: Relocation) {
+        self.references.push((self.words.len(), label, relocation));
+        self.words.push(0);
+        if matches!(relocation, Relocation::Call) {
+            self.words.push(0);
+        }
+    }
+
+    fn finish(mut self) -> Result<Vec<u8>, String> {
+        self.definitions.sort_unstable_by_key(|&(label, _)| label);
+        if self
+            .definitions
+            .windows(2)
+            .any(|pair| pair[0].0 == pair[1].0)
+        {
+            return Err("duplicate RISC-V text label".into());
+        }
+        for (site, label, relocation) in self.references {
+            let index = self
+                .definitions
+                .binary_search_by_key(&label, |&(key, _)| key)
+                .map_err(|_| format!("undefined RISC-V text label {label:?}"))?;
+            let offset = (self.definitions[index].1 as i64 - site as i64) * 4;
+            self.words[site] = match relocation {
+                Relocation::Branch(condition, left, right) => {
+                    branch(condition, left, right, offset)?
+                }
+                Relocation::Jump => jal(ZERO, offset)?,
+                Relocation::Call => {
+                    // R_RISCV_CALL_PLT uses the AUIPC address as P for both halves.
+                    let low = signed_low(offset);
+                    let high =
+                        i32::try_from(offset - low).map_err(|_| "RISC-V call out of range")?;
+                    self.words[site + 1] = immediate(fields(0x67, 0, RA, RA, 0), low);
+                    fields(0x17, 0, RA, 0, 0) | high as u32
+                }
+            };
+        }
+        Ok(self.words.into_iter().flat_map(u32::to_le_bytes).collect())
+    }
+
+    fn emit(&mut self, instruction: Bound) -> Result<(), String> {
+        let Bound {
+            operation,
+            destination,
+            left,
+            right,
+        } = instruction;
+        let value = match operation {
+            Operation::Label(label) => {
+                self.definitions.push((label, self.words.len()));
+                return Ok(());
+            }
+            Operation::Constant(value) => {
+                constant(&mut self.words, destination, value);
+                return Ok(());
+            }
+            Operation::AddImmediate(value) => {
+                immediate(fields(0x13, 0, destination, left, 0), value)
+            }
+            Operation::AndImmediate(value) => {
+                immediate(fields(0x13, 7, destination, left, 0), i64::from(value))
+            }
+            Operation::XorImmediate(value) => {
+                immediate(fields(0x13, 4, destination, left, 0), i64::from(value))
+            }
+            Operation::ShiftLeft(amount) => {
+                immediate(fields(0x13, 1, destination, left, 0), i64::from(amount))
+            }
+            Operation::ShiftRight(amount, signed) => immediate(
+                fields(0x13, 5, destination, left, 0),
+                i64::from(amount) | (i64::from(signed) << 10),
+            ),
+            Operation::Binary(operator) => binary(operator, destination, left, right),
+            Operation::Load(access, offset) => immediate(
+                fields(
+                    0x03,
+                    match access {
+                        Access::Byte => 4,
+                        Access::Double => 3,
+                    },
+                    destination,
+                    left,
+                    0,
+                ),
+                offset,
+            ),
+            Operation::Store(access, offset) => {
+                let bits = offset as u32;
+                fields(
+                    0x23,
+                    match access {
+                        Access::Byte => 0,
+                        Access::Double => 3,
+                    },
+                    ZERO,
+                    left,
+                    right,
+                ) | ((bits & 31) << 7)
+                    | ((bits & 0xfe0) << 20)
+            }
+            Operation::Branch(condition, label) => {
+                self.reference(label, Relocation::Branch(condition, left, right));
+                return Ok(());
+            }
+            Operation::Jump(label) => {
+                self.reference(label, Relocation::Jump);
+                return Ok(());
+            }
+            Operation::Call(machine) => {
+                self.reference(Label::Function(machine), Relocation::Call);
+                return Ok(());
+            }
+            Operation::Ecall => 0x73,
+            Operation::Trap => 0x0010_0073,
+            Operation::Return => fields(0x67, 0, ZERO, RA, 0),
+            Operation::Enter
+            | Operation::Leave
+            | Operation::LoadLocal(_)
+            | Operation::StoreLocal(_)
+            | Operation::AddressLocal(_) => return Err("unbound RISC-V frame operation".into()),
+        };
+        self.words.push(value);
+        Ok(())
+    }
+}
+
+pub(crate) fn encode(program: FramedProgram) -> Result<Vec<u8>, String> {
+    let mut text = Text::default();
+    text.reference(Label::Function(program.entry), Relocation::Call);
+    constant(&mut text.words, A7, 94); // Linux exit_group(a0)
+    text.words.extend([0x73, 0x0010_0073]);
+    for instruction in program.code {
+        text.emit(instruction)?;
+    }
+    text.finish()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::isa_riscv64::{A0, MachineId, SP};
+
+    #[test]
+    fn rv64im_register_and_memory_words_match_the_isa() {
+        // rd=a0, rs1=a1, rs2=a2. Independent assembler encodings catch
+        // operand reversal as well as funct3 and funct7 mistakes.
+        for (operator, expected) in [
+            (Alu::Add, 0x00c5_8533),
+            (Alu::Sub, 0x40c5_8533),
+            (Alu::Mul, 0x02c5_8533),
+            (Alu::Div, 0x02c5_c533),
+            (Alu::Divu, 0x02c5_d533),
+            (Alu::Rem, 0x02c5_e533),
+            (Alu::Remu, 0x02c5_f533),
+            (Alu::Sra, 0x40c5_d533),
+            (Alu::Sll, 0x00c5_9533),
+            (Alu::Xor, 0x00c5_c533),
+            (Alu::Or, 0x00c5_e533),
+            (Alu::And, 0x00c5_f533),
+        ] {
+            assert_eq!(binary(operator, A0, 11, 12), expected);
+        }
+        let mut text = Text::default();
+        for (operation, destination, left, right) in [
+            (Operation::Load(Access::Double, -8), A0, SP, ZERO),
+            (Operation::Store(Access::Double, -8), ZERO, SP, A0),
+            (Operation::Load(Access::Byte, 0), A0, SP, ZERO),
+            (Operation::Store(Access::Byte, 0), ZERO, SP, A0),
+            (Operation::Return, ZERO, ZERO, ZERO),
+            (Operation::Ecall, ZERO, ZERO, ZERO),
+        ] {
+            text.emit(Bound {
+                operation,
+                destination,
+                left,
+                right,
+            })
+            .unwrap();
+        }
+        assert_eq!(
+            text.words,
+            [
+                0xff81_3503,
+                0xfea1_3c23,
+                0x0001_4503,
+                0x00a1_0023,
+                0x0000_8067,
+                0x0000_0073
+            ]
+        );
+    }
+
+    #[test]
+    fn scattered_control_immediates_preserve_sign_and_alignment() {
+        for (condition, expected) in [
+            (Condition::Equal, 0xfeb5_0ee3),
+            (Condition::NotEqual, 0xfeb5_1ee3),
+            (Condition::Less, 0xfeb5_4ee3),
+            (Condition::GreaterEqual, 0xfeb5_5ee3),
+            (Condition::LessUnsigned, 0xfeb5_6ee3),
+            (Condition::GreaterEqualUnsigned, 0xfeb5_7ee3),
+        ] {
+            assert_eq!(branch(condition, A0, 11, -4).unwrap(), expected);
+        }
+        assert_eq!(branch(Condition::Equal, 0, 0, -4096).unwrap(), 0x8000_0063);
+        assert_eq!(branch(Condition::Equal, 0, 0, 4094).unwrap(), 0x7e00_0fe3);
+        for offset in [-4098, 1, 4096] {
+            assert!(branch(Condition::Equal, 0, 0, offset).is_err());
+        }
+        assert_eq!(jal(RA, -4).unwrap(), 0xffdf_f0ef);
+        assert_eq!(jal(ZERO, -1_048_576).unwrap(), 0x8000_006f);
+        assert_eq!(jal(ZERO, 1_048_574).unwrap(), 0x7fff_f06f);
+        for offset in [-1_048_578, 1, 1_048_576] {
+            assert!(jal(RA, offset).is_err());
+        }
+    }
+
+    #[test]
+    fn calls_round_up_the_high_word_at_the_signed_low_boundary() {
+        let label = Label::Function(MachineId::new(1).unwrap());
+        let mut text = Text::default();
+        text.reference(label, Relocation::Call);
+        text.words.resize(512, 0x13);
+        text.definitions.push((label, text.words.len()));
+        text.words.push(0x8067);
+        let bytes = text.finish().unwrap();
+        assert_eq!(&bytes[..8], &[0x97, 0x10, 0, 0, 0xe7, 0x80, 0, 0x80]);
+        let mut missing = Text::default();
+        missing.reference(label, Relocation::Jump);
+        assert!(missing.finish().is_err());
+    }
+
+    #[test]
+    fn constant_materialization_covers_signed_low_carries_and_xlen_extremes() {
+        for expected in [
+            i64::MIN,
+            i64::MAX,
+            -2_147_483_649,
+            -2049,
+            -2048,
+            -1,
+            0,
+            2047,
+            2048,
+            0x7fff_ffff,
+            0x8000_0000,
+            0x0123_4567_89ab_cdef,
+        ] {
+            let mut words = Vec::new();
+            constant(&mut words, A0, expected);
+            let mut value = 0i64;
+            for word in words {
+                let immediate = i64::from(word as i32 >> 20);
+                value = match word & 0x7f {
+                    0x37 => i64::from((word & 0xffff_f000) as i32),
+                    0x1b => i64::from(value.wrapping_add(immediate) as i32),
+                    0x13 if word & 0x7000 == 0x1000 => value << immediate,
+                    0x13 => value.wrapping_add(immediate),
+                    _ => panic!("unexpected instruction {word:#x}"),
+                };
+            }
+            assert_eq!(value, expected);
+        }
+    }
+}

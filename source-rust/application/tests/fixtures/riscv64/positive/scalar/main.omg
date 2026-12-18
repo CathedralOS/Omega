@@ -1,0 +1,29 @@
+machine square(value: u64) -> u64 {
+    value *% value
+}
+
+machine sum_squares(remaining: u64, total: u64) -> u64
+    terminates by remaining
+{
+    transition remaining == 0 {
+        true -> total,
+        false -> sum_squares(remaining - 1, total +% square(remaining))
+    }
+}
+
+machine split(value: u64, divisor: u64) -> u64
+    requires divisor > 0
+{
+    let quotient: u64 = value / divisor;
+    let remainder: u64 = value % divisor;
+    quotient *% 100u64 +% remainder
+}
+
+machine main() crashes? Trap {
+    let total: u64 = sum_squares(10, 0);
+    // 1² + ... + 10² = 385 = 42 * 9 + 7.
+    transition split(total, 9) == 4207 {
+        true -> {},
+        false -> { crash Trap; }
+    }
+}

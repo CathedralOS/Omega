@@ -185,6 +185,7 @@ machine seed_prelude_data_types(
     seed_variant(resolved, build_target, "Wasm32WasiP2");
     seed_variant(resolved, build_target, "Wasm64Wasi");
     seed_variant(resolved, build_target, "Wasm64Freestanding");
+    seed_variant(resolved, build_target, "LinuxRiscv64");
 
     let cpu_policies: u32 = seed_prelude_data(resolved, "CpuFeaturePolicies", 0u32);
     seed_field(resolved, cpu_policies, "linux_arm64");
@@ -432,6 +433,7 @@ machine seed_prelude_target_constants(
     _ = seed_root_symbol(resolved, |rside|::KIND_CONSTANT, |rside|::NS_VALUE, "wasm32_wasi_p2");
     _ = seed_root_symbol(resolved, |rside|::KIND_CONSTANT, |rside|::NS_VALUE, "wasm64_wasi");
     _ = seed_root_symbol(resolved, |rside|::KIND_CONSTANT, |rside|::NS_VALUE, "wasm64_freestanding");
+    _ = seed_root_symbol(resolved, |rside|::KIND_CONSTANT, |rside|::NS_VALUE, "linux_riscv64");
 }
 
 machine seed_boundary_trait(

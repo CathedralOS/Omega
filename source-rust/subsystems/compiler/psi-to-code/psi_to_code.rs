@@ -14,6 +14,9 @@ pub mod stage_validators;
 #[path = "targets/isa-alpha/mod.rs"]
 mod isa_alpha;
 
+#[path = "targets/isa-riscv64/mod.rs"]
+mod isa_riscv64;
+
 #[path = "targets/wasm/src/lib.rs"]
 pub mod wasm;
 

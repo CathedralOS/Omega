@@ -25,9 +25,10 @@ impl NativeAdapterArch {
         match architecture {
             Architecture::X86_64 => Ok(Self::X86_64),
             Architecture::Aarch64 => Ok(Self::Aarch64),
-            Architecture::Alpha | Architecture::Wasm32 | Architecture::Wasm64 => {
-                Err(AdapterEncodingError)
-            }
+            Architecture::Riscv64
+            | Architecture::Alpha
+            | Architecture::Wasm32
+            | Architecture::Wasm64 => Err(AdapterEncodingError),
         }
     }
 
@@ -114,6 +115,7 @@ fn x86_64_view_slot(register: MachineRegister) -> Option<usize> {
         MachineRegister::X86Xmm(_)
         | MachineRegister::Aarch64X(_)
         | MachineRegister::Aarch64V(_)
+        | MachineRegister::RiscvX(_)
         | MachineRegister::Alpha(_) => None,
     }
 }
@@ -143,6 +145,7 @@ fn aarch64_view_slot(register: MachineRegister, size: u8) -> Option<usize> {
         | MachineRegister::X86Xmm(_)
         | MachineRegister::Aarch64X(_)
         | MachineRegister::Aarch64V(_)
+        | MachineRegister::RiscvX(_)
         | MachineRegister::Alpha(_) => None,
     }
 }
@@ -614,7 +617,10 @@ mod tests {
             Architecture::Aarch64 => {
                 isa_aarch64::decode_aarch64_generated_entry(&bytes, Some(call as u32))
             }
-            Architecture::Alpha | Architecture::Wasm32 | Architecture::Wasm64 => {
+            Architecture::Riscv64
+            | Architecture::Alpha
+            | Architecture::Wasm32
+            | Architecture::Wasm64 => {
                 unreachable!("native-only adapter decoder test")
             }
         }
@@ -629,7 +635,10 @@ mod tests {
             let (register, scratch, vector) = match architecture {
                 Architecture::X86_64 => (R::X86Rax, R::X86R11, R::X86Xmm(13)),
                 Architecture::Aarch64 => (R::Aarch64X(0), R::Aarch64X(17), R::Aarch64V(29)),
-                Architecture::Alpha | Architecture::Wasm32 | Architecture::Wasm64 => {
+                Architecture::Riscv64
+                | Architecture::Alpha
+                | Architecture::Wasm32
+                | Architecture::Wasm64 => {
                     unreachable!("native-only adapter decoder test")
                 }
             };
@@ -837,6 +846,7 @@ mod tests {
             assert_eq!(encode_instructions(&program), Err(AdapterEncodingError));
         }
         for architecture in [
+            Architecture::Riscv64,
             Architecture::Alpha,
             Architecture::Wasm32,
             Architecture::Wasm64,

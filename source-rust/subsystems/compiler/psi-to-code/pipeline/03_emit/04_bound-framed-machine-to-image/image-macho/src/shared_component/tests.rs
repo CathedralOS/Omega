@@ -225,7 +225,8 @@ fn foreign_shared_library_exports_text_and_relocated_data_tables() {
                 8usize,
                 12usize,
             ),
-            target::Architecture::Alpha
+            target::Architecture::Riscv64
+            | target::Architecture::Alpha
             | target::Architecture::Wasm32
             | target::Architecture::Wasm64 => {
                 unreachable!("Mach-O shared-component tests only run on macOS AArch64 and x86-64")
@@ -341,7 +342,8 @@ fn foreign_shared_library_exports_text_and_relocated_data_tables() {
                         byte_width: 4,
                     });
             }
-            target::Architecture::Alpha
+            target::Architecture::Riscv64
+            | target::Architecture::Alpha
             | target::Architecture::Wasm32
             | target::Architecture::Wasm64 => {
                 unreachable!("Mach-O shared-component tests only run on macOS AArch64 and x86-64")

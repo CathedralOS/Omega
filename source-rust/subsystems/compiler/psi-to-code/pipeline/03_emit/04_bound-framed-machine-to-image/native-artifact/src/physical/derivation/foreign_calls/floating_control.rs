@@ -54,7 +54,10 @@ fn check(
                     control.restore_byte_count,
                 )
             }
-            Architecture::Alpha | Architecture::Wasm32 | Architecture::Wasm64 => return None,
+            Architecture::Riscv64
+            | Architecture::Alpha
+            | Architecture::Wasm32
+            | Architecture::Wasm64 => return None,
         };
     if target != section.target || !displacement.is_multiple_of(8) {
         return None;
@@ -72,7 +75,10 @@ fn check(
         Architecture::X86_64 => {
             target_x86_64::inspection::floating_control_slots(saved_bytes, restored_bytes)
         }
-        Architecture::Alpha | Architecture::Wasm32 | Architecture::Wasm64 => None,
+        Architecture::Riscv64
+        | Architecture::Alpha
+        | Architecture::Wasm32
+        | Architecture::Wasm64 => None,
     };
     (slots == Some((displacement, displacement))).then_some(())
 }

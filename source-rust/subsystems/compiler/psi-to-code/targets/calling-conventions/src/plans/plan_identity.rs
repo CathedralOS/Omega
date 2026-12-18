@@ -121,6 +121,7 @@ impl Fnv1a {
             MachineRegime::Wasm32Linear => self.u8(2),
             MachineRegime::Wasm64Linear => self.u8(3),
             MachineRegime::Alpha => self.u8(4),
+            MachineRegime::Riscv64 => self.u8(5),
         }
         self.u16(plan.interrupted_state.bits());
         self.u16(plan.saved_state.bits());

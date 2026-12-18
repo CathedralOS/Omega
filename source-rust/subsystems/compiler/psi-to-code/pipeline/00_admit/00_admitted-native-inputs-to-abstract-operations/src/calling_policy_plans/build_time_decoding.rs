@@ -376,6 +376,10 @@ fn decode_register(value: &BuildTimeValue) -> Result<MachineRegister, String> {
         "Aarch64X" => Ok(MachineRegister::Aarch64X(indexed("Aarch64X")?)),
         "Aarch64V" => Ok(MachineRegister::Aarch64V(indexed("Aarch64V")?)),
         "Alpha" => Ok(MachineRegister::Alpha(indexed("Alpha")?)),
+        "RiscvX" => match indexed("RiscvX")? {
+            number @ 0..=31 => Ok(MachineRegister::RiscvX(number)),
+            _ => Err("RISC-V register index must be in 0..32".into()),
+        },
         other => Err(format!(
             "MachineRegister case `{other}` is outside the compiler-owned vocabulary"
         )),
@@ -431,6 +435,7 @@ fn decode_machine_regime(value: &BuildTimeValue) -> Result<MachineRegime, String
         "Wasm32Linear" => Ok(MachineRegime::Wasm32Linear),
         "Wasm64Linear" => Ok(MachineRegime::Wasm64Linear),
         "Alpha" => Ok(MachineRegime::Alpha),
+        "Riscv64" => Ok(MachineRegime::Riscv64),
         other => Err(format!(
             "MachineRegime case `{other}` is outside the compiler-owned vocabulary"
         )),

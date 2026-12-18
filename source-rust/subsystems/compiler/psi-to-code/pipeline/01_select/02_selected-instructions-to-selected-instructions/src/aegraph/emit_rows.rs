@@ -199,7 +199,10 @@ impl<'env> EmitRows<'env> {
             match self.arch {
                 Architecture::Aarch64 => 63,
                 Architecture::X86_64 => 3,
-                Architecture::Alpha | Architecture::Wasm32 | Architecture::Wasm64 => 0,
+                Architecture::Alpha
+                | Architecture::Riscv64
+                | Architecture::Wasm32
+                | Architecture::Wasm64 => 0,
             }
         };
         TargetRewriteCaps {
@@ -303,7 +306,10 @@ impl<'env> EmitRows<'env> {
                 let max_s = match self.arch {
                     Architecture::Aarch64 => 63,
                     Architecture::X86_64 => 3,
-                    Architecture::Alpha | Architecture::Wasm32 | Architecture::Wasm64 => 0,
+                    Architecture::Alpha
+                    | Architecture::Riscv64
+                    | Architecture::Wasm32
+                    | Architecture::Wasm64 => 0,
                 };
                 if shift == 0 || shift > max_s {
                     return false;
@@ -336,7 +342,10 @@ impl<'env> EmitRows<'env> {
                 let max_width = match self.arch {
                     Architecture::Aarch64 => 63,
                     Architecture::X86_64 => 31,
-                    Architecture::Alpha | Architecture::Wasm32 | Architecture::Wasm64 => {
+                    Architecture::Alpha
+                    | Architecture::Riscv64
+                    | Architecture::Wasm32
+                    | Architecture::Wasm64 => {
                         return false;
                     }
                 };

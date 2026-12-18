@@ -76,6 +76,7 @@ fn missing_originals() -> diagnostics::Diagnostic {
 /// The compilation report owns the inputs requested for independent verification.
 #[derive(Debug, Default)]
 pub struct RetainedStageInputs {
+    scalar_target: Option<RetainedTargetOperations>,
     root: Option<Box<RetainedPhysicalInputs>>,
     private: Vec<(
         function_identity::MachineFunctionIdentity,
@@ -85,6 +86,18 @@ pub struct RetainedStageInputs {
 }
 
 impl RetainedStageInputs {
+    /// A scalar backend can consume the prepared plan without constructing
+    /// a relocatable object. Retain that exact plan for target correspondence.
+    pub fn from_scalar_target(scalar_target: Option<RetainedTargetOperations>) -> Self {
+        Self {
+            scalar_target,
+            ..Self::default()
+        }
+    }
+    pub fn scalar_target(&self) -> Option<&RetainedTargetOperations> {
+        self.scalar_target.as_ref()
+    }
+
     pub fn from_bodies(
         root: Option<Box<RetainedPhysicalInputs>>,
         mut private: Vec<(
@@ -105,6 +118,7 @@ impl RetainedStageInputs {
             root,
             private,
             components: Vec::new(),
+            scalar_target: None,
         })
     }
 
@@ -317,6 +331,21 @@ pub fn verify_body_target_operations(
             .with_refusal_kind(diagnostics::NativeRefusalKind::PublishedObjectInvalid)
     })?;
     let original = retained_target(replay, &originals.target_operations, "target-operation")?;
+    verify_prepared_target_operations(original)?;
+    // Object-backed targets additionally attest backing geometry and the
+    // function ABI rows that accompanied the emitted machine code.
+    verify_access_geometry(replay, original)?;
+    verify_function_abis(
+        artifact,
+        original
+            .target_for_correspondence()
+            .working_program_for_validation(),
+    )
+}
+
+pub fn verify_prepared_target_operations(
+    original: &RetainedTargetOperations,
+) -> Result<(), diagnostics::Diagnostic> {
     let current = original.target_for_correspondence();
     let optimized = current.optimized();
     target_lowering::replay::require_lowering_context(
@@ -328,11 +357,6 @@ pub fn verify_body_target_operations(
         diagnostics::Diagnostic::error(format!("target-operation source audit failed: {error:?}"))
             .with_refusal_kind(diagnostics::NativeRefusalKind::PublishedObjectInvalid)
     })?;
-    // Every access reference native program planning established must land on backing
-    // the selected program actually allocates. Ordinary emission builds
-    // from the current program, so this check runs only on this audit.
-    verify_access_geometry(replay, original)?;
-    verify_function_abis(artifact, current.working_program_for_validation())?;
     // The validator judges the plan published for this object,
     // not a plan prepared again here.
     target_lowering::replay::verify_execution_plan(

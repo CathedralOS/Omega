@@ -108,7 +108,7 @@ pub use allocation::{
     verify_spill_reload_not_clobbered,
 };
 pub use allocation::{ScalarHome, assign_scalar_homes};
-pub use frame_layout::{ScalarFrame, plan_scalar_frame};
+pub use frame_layout::{ScalarFrame, plan_riscv64_frame, plan_scalar_frame};
 pub use instruction_roster::SelectedInstructionRoster;
 pub use post_allocation::{
     OptimizedPostAllocationMachinePipelineError, RetainedPostAllocationMachine,

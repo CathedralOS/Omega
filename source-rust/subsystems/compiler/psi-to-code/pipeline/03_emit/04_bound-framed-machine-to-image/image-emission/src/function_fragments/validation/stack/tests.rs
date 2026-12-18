@@ -77,7 +77,10 @@ fn scalar_call_edges_retain_exact_frame_prefix_owner_target_and_role() {
         let (frame_bytes, peak) = match architecture {
             Architecture::X86_64 => (24, 32),
             Architecture::Aarch64 => (16, 16),
-            Architecture::Alpha | Architecture::Wasm32 | Architecture::Wasm64 => unreachable!(),
+            Architecture::Riscv64
+            | Architecture::Alpha
+            | Architecture::Wasm32
+            | Architecture::Wasm64 => unreachable!(),
         };
         let stack = ObjectScalarStack {
             local_peak_bytes: peak,
@@ -148,7 +151,10 @@ fn retained_call_prefix_and_local_peak_cannot_be_changed_or_removed() {
         let (frame_bytes, transient_bytes, peak) = match architecture {
             Architecture::X86_64 => (24, 8, 32),
             Architecture::Aarch64 => (16, 0, 16),
-            Architecture::Alpha | Architecture::Wasm32 | Architecture::Wasm64 => unreachable!(),
+            Architecture::Riscv64
+            | Architecture::Alpha
+            | Architecture::Wasm32
+            | Architecture::Wasm64 => unreachable!(),
         };
         let stack = ObjectUnitStack {
             frame_bytes,
@@ -203,7 +209,7 @@ fn sibling_tail_call_edges_use_zero_caller_live_bytes_without_contains_call() {
             Architecture::Aarch64 => {
                 InternalMachineCallResolutionKind::Aarch64BranchImmediate26FromInstructionToInternalMachineV1
             }
-            Architecture::Alpha | Architecture::Wasm32 | Architecture::Wasm64 => unreachable!(),
+            Architecture::Riscv64 | Architecture::Alpha | Architecture::Wasm32 | Architecture::Wasm64 => unreachable!(),
         };
         for frame_bytes in [0u32, 16u32] {
             let unit_stack = ObjectUnitStack {

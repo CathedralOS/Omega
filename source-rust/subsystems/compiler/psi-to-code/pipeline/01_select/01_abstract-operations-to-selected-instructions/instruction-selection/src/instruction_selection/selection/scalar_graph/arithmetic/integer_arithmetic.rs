@@ -21,6 +21,7 @@ pub(crate) fn bitwise_and_mask_width(mask: u64, architecture: target::Architectu
         target::Architecture::Aarch64 => 63,
         target::Architecture::X86_64 => 31,
         target::Architecture::Alpha
+        | target::Architecture::Riscv64
         | target::Architecture::Wasm32
         | target::Architecture::Wasm64 => return None,
     };
@@ -39,6 +40,7 @@ pub(crate) fn bitwise_logical_immediate_supported(
         }
         target::Architecture::X86_64 => i32::try_from(mask as i64).is_ok(),
         target::Architecture::Alpha
+        | target::Architecture::Riscv64
         | target::Architecture::Wasm32
         | target::Architecture::Wasm64 => false,
     }

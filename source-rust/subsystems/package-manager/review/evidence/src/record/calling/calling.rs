@@ -205,6 +205,7 @@ pub enum PackagePolicyMachineRegime {
     Wasm32Linear,
     Wasm64Linear,
     Alpha,
+    Riscv64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]

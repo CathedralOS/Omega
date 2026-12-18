@@ -50,7 +50,7 @@ impl PackagePolicyProviderBinding {
                 number,
                 evaluated: Some(evaluated),
             } if evaluated.target == target.identity().as_str()
-                && matches!(target, TargetProfile::LinuxArm64 | TargetProfile::LinuxX64)
+                && target.platform_family() == target::TargetPlatformFamily::Linux
                 && u32::try_from(*number).is_ok() =>
             {
                 validate_producer(&evaluated.producer)
@@ -87,7 +87,7 @@ impl PackagePolicyProviderBinding {
                 }
                 if let Some(evaluated) = evaluated {
                     if evaluated.target != target.identity().as_str()
-                        || !matches!(target, TargetProfile::LinuxArm64 | TargetProfile::LinuxX64)
+                        || target.platform_family() != target::TargetPlatformFamily::Linux
                     {
                         return Err("evaluated provider syscall has an invalid target or number");
                     }

@@ -31,6 +31,7 @@ pub enum TargetProfile {
     Wasm32WasiP2,
     Wasm64Wasi,
     Wasm64Freestanding,
+    LinuxRiscv64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -65,6 +66,7 @@ pub enum ProgramEntryCallingConvention {
     WasmCore,
     WasmCanonicalAbi,
     Alpha,
+    RiscvLp64d,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, record_storage::Record)]
@@ -82,6 +84,7 @@ pub enum ProgramEntryPhysicalContractPackage {
     Wasm64Wasi,
     Wasm64Freestanding,
     AlphaBootstrap,
+    LinuxRiscv64,
 }
 
 impl ProgramEntryPhysicalContractPackage {
@@ -93,6 +96,7 @@ impl ProgramEntryPhysicalContractPackage {
             Self::MacosX64 => "omega::language::system::targets::macos_x86_64::entry",
             Self::LinuxX86_64 => "omega::language::system::targets::linux_x86_64::entry",
             Self::LinuxArm64 => "omega::language::system::targets::linux_arm64::entry",
+            Self::LinuxRiscv64 => "omega::language::system::targets::linux_riscv64::entry",
             Self::WindowsX64 => "omega::language::system::targets::windows_x86_64::entry",
             Self::WindowsArm64 => "omega::language::system::targets::windows_arm64::entry",
             Self::Wasm32Wasi => "omega::language::system::targets::wasm32_wasi::entry",
@@ -132,6 +136,7 @@ impl ProgramEntryPhysicalContractPackage {
             Self::MacosX64 => source!("targets/macos_x86_64/entry.omg"),
             Self::LinuxX86_64 => source!("targets/linux_x86_64/entry.omg"),
             Self::LinuxArm64 => source!("targets/linux_arm64/entry.omg"),
+            Self::LinuxRiscv64 => source!("targets/linux_riscv64/entry.omg"),
             Self::WindowsX64 => source!("targets/windows_x86_64/entry.omg"),
             Self::WindowsArm64 => source!("targets/windows_arm64/entry.omg"),
             Self::Wasm32Wasi => source!("targets/wasm32_wasi/entry.omg"),
@@ -150,6 +155,7 @@ impl ProgramEntryPhysicalContractPackage {
             Self::MacosX64 => "macOS x86-64",
             Self::LinuxX86_64 => "Linux x86-64",
             Self::LinuxArm64 => "Linux ARM64",
+            Self::LinuxRiscv64 => "Linux RISC-V 64",
             Self::WindowsX64 => "Windows x86-64",
             Self::WindowsArm64 => "Windows ARM64",
             Self::Wasm32Wasi => "Wasm32 WASI",
@@ -167,19 +173,22 @@ pub enum HostedIntrinsicBundle {
     LinuxX64,
     MacosArm64,
     MacosX64,
+    LinuxRiscv64,
 }
 
 impl HostedIntrinsicBundle {
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 5] = [
         Self::LinuxArm64,
         Self::LinuxX64,
         Self::MacosArm64,
         Self::MacosX64,
+        Self::LinuxRiscv64,
     ];
 
     pub const fn target_profile(self) -> TargetProfile {
         match self {
             Self::LinuxArm64 => TargetProfile::LinuxArm64,
+            Self::LinuxRiscv64 => TargetProfile::LinuxRiscv64,
             Self::LinuxX64 => TargetProfile::LinuxX64,
             Self::MacosArm64 => TargetProfile::MacosArm64,
             Self::MacosX64 => TargetProfile::MacosX64,
@@ -193,6 +202,7 @@ impl HostedIntrinsicBundle {
     pub fn from_target_name(target_name: &str) -> Option<Self> {
         match target_name {
             "linux_arm64" => Some(Self::LinuxArm64),
+            "linux_riscv64" => Some(Self::LinuxRiscv64),
             "linux_x86_64" => Some(Self::LinuxX64),
             "macos_arm64" => Some(Self::MacosArm64),
             "macos_x86_64" => Some(Self::MacosX64),
@@ -318,6 +328,7 @@ impl TargetProfile {
                 semantic_vocabulary::IntegerType::address(32).ok()
             }
             Self::LinuxArm64
+            | Self::LinuxRiscv64
             | Self::LinuxX64
             | Self::MacosArm64
             | Self::MacosX64
@@ -332,7 +343,7 @@ impl TargetProfile {
         }
     }
 
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 16] = [
         Self::LinuxArm64,
         Self::LinuxX64,
         Self::MacosArm64,
@@ -348,11 +359,12 @@ impl TargetProfile {
         Self::Wasm32WasiP2,
         Self::Wasm64Wasi,
         Self::Wasm64Freestanding,
+        Self::LinuxRiscv64,
     ];
 
     pub const fn platform_family(self) -> TargetPlatformFamily {
         match self {
-            Self::LinuxArm64 | Self::LinuxX64 => TargetPlatformFamily::Linux,
+            Self::LinuxArm64 | Self::LinuxRiscv64 | Self::LinuxX64 => TargetPlatformFamily::Linux,
             Self::MacosArm64 | Self::MacosX64 => TargetPlatformFamily::Macos,
             Self::WindowsX64 | Self::WindowsArm64 => TargetPlatformFamily::Windows,
             Self::UefiX64 => TargetPlatformFamily::Uefi,
@@ -392,12 +404,14 @@ impl TargetProfile {
             Self::Wasm32WasiP2 => 13,
             Self::Wasm64Wasi => 14,
             Self::Wasm64Freestanding => 15,
+            Self::LinuxRiscv64 => 16,
         }
     }
 
     pub const fn identity(self) -> TargetProfileIdentity {
         TargetProfileIdentity(match self {
             Self::LinuxArm64 => "omega.target-profile.v1:linux_arm64",
+            Self::LinuxRiscv64 => "omega.target-profile.v1:linux_riscv64",
             Self::LinuxX64 => "omega.target-profile.v1:linux_x86_64",
             Self::MacosArm64 => "omega.target-profile.v1:macos_arm64",
             Self::MacosX64 => "omega.target-profile.v1:macos_x86_64",
@@ -443,7 +457,7 @@ impl TargetProfile {
         };
         Self::from_canonical_target_name(target_name).map_err(|_| {
             Diagnostic::error(format!(
-                "unknown target profile `{target_name}`; expected linux_arm64, linux_x86_64, macos_arm64, macos_x86_64, windows_x86_64, windows_arm64, uefi_x86_64, cross_platform_cli, local_unchecked, alpha_bootstrap, wasm32_wasi, wasm32_freestanding, wasm32_wasi_p2, wasm64_wasi, or wasm64_freestanding"
+                "unknown target profile `{target_name}`; expected linux_arm64, linux_riscv64, linux_x86_64, macos_arm64, macos_x86_64, windows_x86_64, windows_arm64, uefi_x86_64, cross_platform_cli, local_unchecked, alpha_bootstrap, wasm32_wasi, wasm32_freestanding, wasm32_wasi_p2, wasm64_wasi, or wasm64_freestanding"
             )).with_refusal_kind(diagnostics::NativeRefusalKind::TargetProfileInvalid)
         })
     }
@@ -451,6 +465,7 @@ impl TargetProfile {
     pub fn from_canonical_target_name(target_name: &str) -> Result<Self, Diagnostic> {
         match target_name {
             "linux_arm64" => Ok(Self::LinuxArm64),
+            "linux_riscv64" => Ok(Self::LinuxRiscv64),
             "linux_x86_64" => Ok(Self::LinuxX64),
             "macos_arm64" => Ok(Self::MacosArm64),
             "macos_x86_64" => Ok(Self::MacosX64),
@@ -482,6 +497,7 @@ impl TargetProfile {
     pub const fn target_name(self) -> &'static str {
         match self {
             Self::LinuxArm64 => "linux_arm64",
+            Self::LinuxRiscv64 => "linux_riscv64",
             Self::LinuxX64 => "linux_x86_64",
             Self::MacosArm64 => "macos_arm64",
             Self::MacosX64 => "macos_x86_64",
@@ -502,6 +518,7 @@ impl TargetProfile {
     pub const fn build_case_name(self) -> &'static str {
         match self {
             Self::LinuxArm64 => "LinuxArm64",
+            Self::LinuxRiscv64 => "LinuxRiscv64",
             Self::LinuxX64 => "LinuxX86_64",
             Self::MacosArm64 => "MacosArm64",
             Self::MacosX64 => "MacosX86_64",
@@ -522,6 +539,7 @@ impl TargetProfile {
     pub fn from_build_case_name(case: &str) -> Option<Self> {
         match case {
             "LinuxArm64" => Some(Self::LinuxArm64),
+            "LinuxRiscv64" => Some(Self::LinuxRiscv64),
             "LinuxX86_64" => Some(Self::LinuxX64),
             "MacosArm64" => Some(Self::MacosArm64),
             "MacosX86_64" => Some(Self::MacosX64),
@@ -543,6 +561,7 @@ impl TargetProfile {
     pub const fn root_slot_owner_name(self) -> &'static str {
         match self {
             Self::LinuxArm64 => "linux_arm64",
+            Self::LinuxRiscv64 => "linux_riscv64",
             Self::LinuxX64 => "linux_x86_64",
             Self::MacosArm64 => "macos_arm64",
             Self::MacosX64 => "macos_x86_64",
@@ -585,6 +604,7 @@ impl TargetProfile {
     pub fn native_target(self) -> NativeTarget {
         match self {
             Self::LinuxArm64 => NativeTarget::linux_arm64(),
+            Self::LinuxRiscv64 => NativeTarget::linux_riscv64(),
             Self::LinuxX64 => NativeTarget::linux_x64(),
             Self::MacosArm64 => NativeTarget::macos_arm64(),
             Self::MacosX64 => NativeTarget::macos_x64(),
@@ -657,6 +677,15 @@ impl TargetProfile {
                 Some(ProgramEntryPhysicalContractPackage::LinuxArm64),
                 Some(ProgramEntryCallingConvention::Aapcs64),
                 Some(ProgramEntryCallingConvention::Aapcs64),
+            ),
+            Self::LinuxRiscv64 => (
+                ProgramEntrySchema::HostedApplication,
+                NO_ARGUMENTS,
+                Some("targets::linux_riscv64::LinuxRiscv64Application"),
+                Some("targets::linux_riscv64::LinuxRiscv64PhysicalEntry::enter"),
+                Some(ProgramEntryPhysicalContractPackage::LinuxRiscv64),
+                Some(ProgramEntryCallingConvention::RiscvLp64d),
+                Some(ProgramEntryCallingConvention::RiscvLp64d),
             ),
             Self::MacosX64 => (
                 ProgramEntrySchema::HostedApplication,
@@ -877,6 +906,7 @@ pub enum TargetWireIdentityError {
     UnknownObjectFormat(u8),
     LayoutOverflow,
     InvalidAlphaTarget,
+    InvalidRiscvTarget,
 }
 
 /// The smallest initial-thread stack reserve a Windows executable declares.
@@ -894,7 +924,7 @@ pub const POSIX_LOADER_STACK_LIMIT_BYTES: u64 = 8 * 0x10_0000;
 pub const LOADER_STACK_HEADROOM_BYTES: u64 = 64 * 1024;
 
 impl NativeTarget {
-    /// The six hosted native targets Omega produces executables for.
+    /// The six native targets in the hosted release matrix.
     pub fn hosted_targets() -> [Self; 6] {
         [
             Self::linux_x64(),
@@ -915,7 +945,9 @@ impl NativeTarget {
                 Architecture::X86_64,
                 ObjectFormat::Elf | ObjectFormat::MachO | ObjectFormat::Coff,
             )
-            | (Architecture::Aarch64, ObjectFormat::Elf | ObjectFormat::Coff) => Some(4_096),
+            | (Architecture::Aarch64, ObjectFormat::Elf | ObjectFormat::Coff)
+            | (Architecture::Riscv64, ObjectFormat::Elf) => Some(4_096),
+            (Architecture::Riscv64, _) => None,
             (Architecture::Aarch64, ObjectFormat::MachO) => Some(16_384),
             (
                 Architecture::X86_64 | Architecture::Aarch64,
@@ -935,7 +967,8 @@ impl NativeTarget {
     /// Hardware stack misalignment residue (in bytes modulo 16) observed at
     /// function entry after an ordinary call instruction: `8` on x86-64 (`call`
     /// pushes an 8-byte return address), `0` on AArch64 (`bl` writes `x30`
-    /// without adjusting `sp`), and `None` on non-native / mismatched targets.
+    /// without adjusting `sp`) and RV64 (`jal` writes `ra`), and `None` on
+    /// non-native or mismatched targets.
     pub const fn call_entry_stack_residue_bytes(self) -> Option<u32> {
         match (self.architecture, self.object_format) {
             (Architecture::Alpha, _) | (_, ObjectFormat::AlphaTape) => None,
@@ -946,7 +979,9 @@ impl NativeTarget {
             (
                 Architecture::Aarch64,
                 ObjectFormat::Elf | ObjectFormat::MachO | ObjectFormat::Coff,
-            ) => Some(0),
+            )
+            | (Architecture::Riscv64, ObjectFormat::Elf) => Some(0),
+            (Architecture::Riscv64, _) => None,
             (
                 Architecture::X86_64 | Architecture::Aarch64,
                 ObjectFormat::WasmModule | ObjectFormat::WasmComponent,
@@ -991,6 +1026,7 @@ impl NativeTarget {
             Architecture::Wasm32 => 2,
             Architecture::Wasm64 => 3,
             Architecture::Alpha => 4,
+            Architecture::Riscv64 => 5,
         };
         bytes[1] = match self.object_format {
             ObjectFormat::Elf => 0,
@@ -1017,6 +1053,7 @@ impl NativeTarget {
             Architecture::Wasm32 => 3,
             Architecture::Wasm64 => 4,
             Architecture::Alpha => 5,
+            Architecture::Riscv64 => 6,
         };
         bytes[1] = match self.object_format {
             ObjectFormat::Elf => 1,
@@ -1043,6 +1080,7 @@ impl NativeTarget {
             3 => Architecture::Wasm32,
             4 => Architecture::Wasm64,
             5 => Architecture::Alpha,
+            6 => Architecture::Riscv64,
             tag => return Err(TargetWireIdentityError::UnknownArchitecture(tag)),
         };
         let object_format = match encoded[1] {
@@ -1072,6 +1110,9 @@ impl NativeTarget {
             && target != Self::alpha_bootstrap()
         {
             return Err(TargetWireIdentityError::InvalidAlphaTarget);
+        }
+        if architecture == Architecture::Riscv64 && target != Self::linux_riscv64() {
+            return Err(TargetWireIdentityError::InvalidRiscvTarget);
         }
         Ok(target)
     }
@@ -1112,6 +1153,15 @@ impl NativeTarget {
     pub fn linux_arm64() -> Self {
         Self {
             architecture: Architecture::Aarch64,
+            object_format: ObjectFormat::Elf,
+            pointer_size: 8,
+            pointer_alignment: 8,
+        }
+    }
+
+    pub fn linux_riscv64() -> Self {
+        Self {
+            architecture: Architecture::Riscv64,
             object_format: ObjectFormat::Elf,
             pointer_size: 8,
             pointer_alignment: 8,
@@ -1482,6 +1532,45 @@ mod tests {
         }
         assert_eq!(TargetProfile::from_build_case_name("Host"), None);
         assert_eq!(TargetProfile::from_build_case_name("WindowsX64"), None);
+    }
+
+    #[test]
+    fn linux_riscv64_is_an_explicit_static_lp64d_target() {
+        let profile = TargetProfile::from_omega_target_name(Some("linux_riscv64")).unwrap();
+        assert_eq!(profile, TargetProfile::LinuxRiscv64);
+        assert_eq!(profile.identity_tag(), 16);
+        assert_eq!(crate::target_profile_baseline_features(profile), None);
+        assert!(matches!(
+            profile.canonical_float_realization("F64::divide_toward_zero"),
+            Some(crate::CanonicalFloatRealization::Unsupported { .. })
+        ));
+        assert_eq!(profile.address_model().unwrap().bits(), Some(64));
+        assert_eq!(
+            profile.platform_family(),
+            super::TargetPlatformFamily::Linux
+        );
+        assert!(
+            profile
+                .standalone_application_metadata()
+                .elf_interpreter
+                .is_none()
+        );
+        let target = profile.native_realization().unwrap();
+        assert_eq!(target, NativeTarget::linux_riscv64());
+        assert!(!NativeTarget::hosted_targets().contains(&target));
+        assert_eq!(target.call_entry_stack_residue_bytes(), Some(0));
+        let mut encoded = target.wire_identity_bytes();
+        assert_eq!(NativeTarget::from_wire_identity_bytes(&encoded), Ok(target));
+        encoded[1] = NativeTarget::macos_arm64().wire_identity_bytes()[1];
+        assert_eq!(
+            NativeTarget::from_wire_identity_bytes(&encoded),
+            Err(TargetWireIdentityError::InvalidRiscvTarget)
+        );
+        let entry = crate::ProgramEntrySlots::resolve("linux_riscv64::ProgramEntry").unwrap();
+        assert_eq!(
+            entry.physical_calling_convention,
+            Some(super::ProgramEntryCallingConvention::RiscvLp64d)
+        );
     }
 
     #[test]

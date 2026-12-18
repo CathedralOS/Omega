@@ -544,6 +544,7 @@ pub(crate) fn strength_reduce_constant_multiplies(
         target::Architecture::Aarch64 => (63, 63),
         target::Architecture::X86_64 => (3, 31),
         target::Architecture::Alpha
+        | target::Architecture::Riscv64
         | target::Architecture::Wasm32
         | target::Architecture::Wasm64 => return false,
     };
@@ -2865,6 +2866,7 @@ pub(crate) fn fuse_shifted_alu_and_adds(
         target::Architecture::Aarch64 => 63,
         target::Architecture::X86_64 => 3,
         target::Architecture::Alpha
+        | target::Architecture::Riscv64
         | target::Architecture::Wasm32
         | target::Architecture::Wasm64 => return false,
     };

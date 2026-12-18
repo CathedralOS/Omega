@@ -1,13 +1,12 @@
-//! Word-sized frames for the Alpha register convention.
+//! Shared storage layout for word-sized scalar register machines.
 use super::storage::{FrameArea, place_storage};
 use super::{FramePreservationPlacement, MAX_FRAME_BYTES, TargetFrameLayoutError, align_up_frame};
-use calling_conventions::ALPHA_CALLEE_SAVED_REGISTERS;
+use calling_conventions::{ALPHA_CALLEE_SAVED_REGISTERS, RISCV_CALLEE_SAVED_REGISTERS};
 
 const WORD_BYTES: u64 = 8;
 
-/// Byte offsets start at the frame bottom. After the stack grows, its bottom
-/// is the new stack pointer minus `size_bytes`. Alpha maintains its return
-/// addresses separately, so there is no return-address slot in this frame.
+/// Byte offsets start at the frame bottom. This is the new sp on RISC-V
+/// and the new stack pointer minus `size_bytes` on upward-growing Alpha.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ScalarFrame {
     pub size_bytes: u64,
@@ -30,17 +29,61 @@ pub fn plan_scalar_frame(
     {
         return Err(format!("R{register} is not an Alpha callee-saved register"));
     }
-    layout(locals, spills, saved).map_err(|error| format!("invalid Alpha frame: {error:?}"))
+    let convention = register_environment::validated_alpha_physical_register_model()
+        .model()
+        .convention_named("alpha")
+        .ok_or("missing Alpha calling convention")?;
+    layout(
+        locals,
+        spills,
+        ALPHA_CALLEE_SAVED_REGISTERS.filter(|register| saved.contains(register)),
+        convention.stack_alignment,
+        None,
+    )
+    .map_err(|error| format!("invalid Alpha frame: {error:?}"))
+}
+
+/// The frame pointer points to the caller's sp. Put the two-word frame record
+/// immediately below it, after any alignment padding, so fp-8 holds ra and
+/// fp-16 holds the previous fp even with an odd number of spills or saves.
+pub fn plan_riscv64_frame(
+    locals: usize,
+    spills: usize,
+    saved: &[u8],
+) -> Result<ScalarFrame, String> {
+    if let Some(register) = saved
+        .iter()
+        .find(|register| !RISCV_CALLEE_SAVED_REGISTERS.contains(register))
+    {
+        return Err(format!("x{register} is not an LP64D callee-saved register"));
+    }
+    let convention = register_environment::validated_riscv64_physical_register_model()
+        .model()
+        .convention_named("lp64d")
+        .ok_or("missing LP64D calling convention")?;
+    let registers = RISCV_CALLEE_SAVED_REGISTERS
+        .into_iter()
+        .filter(|register| *register != 8 && saved.contains(register));
+    layout(
+        locals,
+        spills,
+        registers,
+        convention.stack_alignment,
+        Some([8, 1]),
+    )
+    .map_err(|error| format!("invalid LP64D frame: {error:?}"))
 }
 
 fn layout(
     locals: usize,
     spills: usize,
-    saved: &[u8],
+    saved: impl Iterator<Item = u8>,
+    stack_alignment: u16,
+    frame_record: Option<[u8; 2]>,
 ) -> Result<ScalarFrame, TargetFrameLayoutError> {
     let mut saves = FrameArea::empty();
     let mut saved_registers = Vec::new();
-    for register in ALPHA_CALLEE_SAVED_REGISTERS.filter(|r| saved.contains(r)) {
+    for register in saved {
         saved_registers.push((register, saves.reserve(WORD_BYTES, WORD_BYTES)?));
     }
 
@@ -55,23 +98,26 @@ fn layout(
         0,
         FramePreservationPlacement::AboveLocals,
         saves,
-        None,
+        frame_record.map(|_| 2 * WORD_BYTES),
         |area| {
             let local_base = area.reserve(words(locals)?, WORD_BYTES)?;
             let spill_base = area.reserve(words(spills)?, WORD_BYTES)?;
             Ok((local_base, spill_base))
         },
     )?;
-    let convention = register_environment::validated_alpha_physical_register_model()
-        .model()
-        .convention_named("alpha")
-        .ok_or(TargetFrameLayoutError::UnsupportedTarget)?;
-    let size_bytes = align_up_frame(storage.used_bytes, u64::from(convention.stack_alignment))?;
+    let size_bytes = align_up_frame(storage.used_bytes, u64::from(stack_alignment))?;
     if size_bytes > MAX_FRAME_BYTES {
         return Err(TargetFrameLayoutError::GeometryOverflow);
     }
     for (_, offset) in &mut saved_registers {
         *offset += storage.preservation_offset;
+    }
+    if let Some([previous_frame, return_address]) = frame_record {
+        let offset = storage
+            .link_offset
+            .ok_or(TargetFrameLayoutError::NonCanonicalLayout)?;
+        saved_registers.push((previous_frame, offset));
+        saved_registers.push((return_address, offset + WORD_BYTES));
     }
     let offsets = |base: u64, count: usize| {
         (0..count)

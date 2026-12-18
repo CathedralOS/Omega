@@ -1,0 +1,21 @@
+// The ninth parameter crosses the a0..a7 boundary. Weight each argument
+// differently to catch a permutation as well as a dropped stack value.
+machine weighted(
+    first: i64, second: i64, third: i64, fourth: i64, fifth: i64,
+    sixth: i64, seventh: i64, eighth: i64, ninth: i64
+) -> i64 {
+    first +% second *% 2 +% third *% 3 +% fourth *% 4 +% fifth *% 5
+        +% sixth *% 6 +% seventh *% 7 +% eighth *% 8 +% ninth *% 9
+}
+
+machine signed_split(value: i64) -> i64 {
+    (value / 10) *% 100 +% (value % 10)
+}
+
+machine main() crashes? Trap {
+    let total: i64 = weighted(1, 2, 3, 4, 5, 6, 7, 8, -9);
+    transition signed_split(0i64 -% total) == -1203 {
+        true -> {},
+        false -> { crash Trap; }
+    }
+}

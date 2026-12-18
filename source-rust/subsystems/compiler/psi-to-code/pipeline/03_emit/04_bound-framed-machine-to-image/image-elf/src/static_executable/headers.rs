@@ -18,7 +18,10 @@ pub(crate) fn write_elf_header(
     output.write_u64_le(entry_address);
     output.write_u64_le(ELF_HEADER_SIZE as u64);
     output.write_u64_le(0); // e_shoff
-    output.write_u32_le(0); // e_flags
+    output.write_u32_le(match machine {
+        super::EM_RISCV => super::EF_RISCV_FLOAT_ABI_DOUBLE,
+        _ => 0,
+    });
     output.write_u16_le(ELF_HEADER_SIZE as u16);
     output.write_u16_le(PROGRAM_HEADER_SIZE as u16);
     output.write_u16_le(PROGRAM_HEADER_COUNT as u16);

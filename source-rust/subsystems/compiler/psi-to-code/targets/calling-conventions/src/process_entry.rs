@@ -21,16 +21,24 @@ fn process_entry_state_plan(initial_regime: MachineRegime) -> StatePlan {
         interrupted_state: MachineStateSet::default(),
         saved_state: MachineStateSet::default(),
         restored_state: MachineStateSet::default(),
-        permitted_transitive_use: MachineStateSet::new([
-            MachineState::GeneralRegisters,
-            MachineState::VectorRegisters,
-            MachineState::Flags,
-            MachineState::InstructionPointer,
-            MachineState::StackPointer,
-            // A returning import's floating-control envelope restores the
-            // callee-preserved MXCSR/FPCR controls.
-            MachineState::ControlState,
-        ]),
+        permitted_transitive_use: if initial_regime == MachineRegime::Riscv64 {
+            MachineStateSet::new([
+                MachineState::GeneralRegisters,
+                MachineState::InstructionPointer,
+                MachineState::StackPointer,
+            ])
+        } else {
+            MachineStateSet::new([
+                MachineState::GeneralRegisters,
+                MachineState::VectorRegisters,
+                MachineState::Flags,
+                MachineState::InstructionPointer,
+                MachineState::StackPointer,
+                // A returning import's floating-control envelope restores the
+                // callee-preserved MXCSR/FPCR controls.
+                MachineState::ControlState,
+            ])
+        },
         stack: EntryStack::ProviderSelected,
         preemption: Preemption::NotApplicable,
     }
@@ -106,7 +114,7 @@ const fn row(
     }
 }
 
-const ARRIVALS: [PhysicalArrival; 13] = [
+const ARRIVALS: [PhysicalArrival; 14] = [
     row(
         Convention::MicrosoftX64,
         CallingPolicy::MicrosoftX64,
@@ -152,7 +160,7 @@ const ARRIVALS: [PhysicalArrival; 13] = [
         CallingPolicy::Aapcs64,
         &[ADDRESS],
         Some(INTEGER32),
-        Some(linux_arm64_arrival),
+        Some(linux_stack_arrival),
         None,
     ),
     row(
@@ -211,6 +219,14 @@ const ARRIVALS: [PhysicalArrival; 13] = [
         Some(alpha_arrival),
         None,
     ),
+    row(
+        Convention::RiscvLp64d,
+        CallingPolicy::RiscvLp64d,
+        &[ADDRESS],
+        Some(INTEGER32),
+        Some(linux_stack_arrival),
+        None,
+    ),
 ];
 
 pub const fn physical_arrival(package: Package) -> &'static PhysicalArrival {
@@ -228,6 +244,7 @@ pub const fn physical_arrival(package: Package) -> &'static PhysicalArrival {
         Package::Wasm64Wasi => 10,
         Package::Wasm64Freestanding => 11,
         Package::AlphaBootstrap => 12,
+        Package::LinuxRiscv64 => 13,
     };
     &ARRIVALS[index]
 }
@@ -286,10 +303,25 @@ fn linux_x86_64_arrival(
         .expect("the closed target-authored Linux x86-64 physical entry plan must remain valid")
 }
 
-fn linux_arm64_arrival(
+fn linux_stack_arrival(
     policy: CallingPolicy,
     signature: &CallSignature,
 ) -> ValidatedBoundaryEntryPlan {
+    // The Linux loader supplies argc at sp in both ABIs. The generated
+    // bridge hands the status word to exit_group in the first argument register.
+    let (status, service, regime) = match policy {
+        CallingPolicy::Aapcs64 => (
+            MachineRegister::Aarch64X(0),
+            MachineRegister::Aarch64X(8),
+            MachineRegime::Aarch64A64 { exception_level: 0 },
+        ),
+        CallingPolicy::RiscvLp64d => (
+            MachineRegister::RiscvX(10),
+            MachineRegister::RiscvX(17),
+            MachineRegime::Riscv64,
+        ),
+        _ => unreachable!("only Linux stack entry rows invoke this plan"),
+    };
     let plan = BoundaryEntryPlan {
         call: CallPlan {
             policy,
@@ -305,7 +337,7 @@ fn linux_arm64_arrival(
             result: Some(ValuePlacement {
                 shape: INTEGER32,
                 locations: vec![ValueLocation::Register {
-                    register: MachineRegister::Aarch64X(0),
+                    register: status,
                     value_byte_offset: 0,
                     byte_size: 4,
                 }],
@@ -315,14 +347,14 @@ fn linux_arm64_arrival(
             stack_alignment: 16,
             shadow_bytes: 0,
             entry_control: EntryControl::SupervisorCall {
-                number_register: MachineRegister::Aarch64X(8),
+                number_register: service,
                 immediate: 94,
             },
         },
-        state: process_entry_state_plan(MachineRegime::Aarch64A64 { exception_level: 0 }),
+        state: process_entry_state_plan(regime),
     };
     validate_boundary_entry_plan(plan, signature)
-        .expect("the closed target-authored Linux ARM64 physical entry plan must remain valid")
+        .expect("the closed target-authored Linux stack entry plan must remain valid")
 }
 
 fn close_uefi_entry_stack(owner: TargetProfile) -> Result<TargetEntryStackGuarantee, String> {

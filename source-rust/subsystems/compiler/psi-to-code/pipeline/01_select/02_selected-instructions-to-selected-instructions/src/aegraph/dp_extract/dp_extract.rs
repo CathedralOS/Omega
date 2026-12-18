@@ -87,6 +87,7 @@ impl IsaCostTable {
             },
             Architecture::Aarch64
             | Architecture::Alpha
+            | Architecture::Riscv64
             | Architecture::Wasm32
             | Architecture::Wasm64 => Self {
                 simd,
@@ -170,6 +171,7 @@ impl TargetCostModel {
             Architecture::Aarch64 => NativeTarget::macos_arm64(),
             Architecture::X86_64 => NativeTarget::linux_x64(),
             Architecture::Alpha => NativeTarget::alpha_bootstrap(),
+            Architecture::Riscv64 => NativeTarget::linux_riscv64(),
             Architecture::Wasm32 => NativeTarget::wasm32_wasi(),
             Architecture::Wasm64 => NativeTarget::wasm64_wasi(),
         })
@@ -253,6 +255,7 @@ impl TargetCostModel {
                 ),
                 Architecture::X86_64
                 | Architecture::Alpha
+                | Architecture::Riscv64
                 | Architecture::Wasm32
                 | Architecture::Wasm64 => simd.narrow,
             },
@@ -286,7 +289,10 @@ impl TargetCostModel {
                     2
                 }
             }
-            Architecture::Alpha | Architecture::Wasm32 | Architecture::Wasm64 => 1,
+            Architecture::Alpha
+            | Architecture::Riscv64
+            | Architecture::Wasm32
+            | Architecture::Wasm64 => 1,
         }
     }
 }

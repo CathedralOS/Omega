@@ -41,6 +41,8 @@ pub(in crate::encoding::recovery) fn policy(
         7 => PackageReviewBoundaryCallingPolicy::Wasm64Core,
         8 => PackageReviewBoundaryCallingPolicy::WasmCanonicalAbi,
         9 => PackageReviewBoundaryCallingPolicy::Alpha,
+        10 => PackageReviewBoundaryCallingPolicy::RiscvLp64d,
+        11 => PackageReviewBoundaryCallingPolicy::LinuxSyscallRiscv64,
     }))
 }
 
@@ -69,6 +71,7 @@ pub(in crate::encoding::recovery) fn state_plan(
             2 => PackagePolicyMachineRegime::Wasm32Linear,
             3 => PackagePolicyMachineRegime::Wasm64Linear,
             4 => PackagePolicyMachineRegime::Alpha,
+            5 => PackagePolicyMachineRegime::Riscv64,
         }),
         interrupted_state: state_set(reader)?,
         saved_state: state_set(reader)?,
@@ -204,6 +207,7 @@ pub(in crate::encoding::recovery) fn register(reader: &mut Reader<'_>) -> Result
         17 => Register::Aarch64X(reader.byte()?),
         18 => Register::Aarch64V(reader.byte()?),
         19 => Register::Alpha(reader.byte()?),
+        20 => Register::RiscvX(reader.byte()?),
     }))
 }
 
@@ -216,7 +220,7 @@ mod tests {
     };
 
     #[test]
-    fn alpha_calling_contract_round_trips_with_target_and_register_identity() {
+    fn scalar_calling_contracts_round_trip_with_target_and_register_identity() {
         use super::super::calling_application;
         use crate::encoding::encode::{
             declarations::encode_representation_target, values::encode_physical,
@@ -227,45 +231,64 @@ mod tests {
             PackageReviewRepresentationTargetProfile as Profile,
         };
 
-        let target = PackageReviewRepresentationTarget {
-            profile: Profile::AlphaBootstrap,
-            architecture: Architecture::Alpha,
-            object_format: Format::AlphaTape,
-            pointer_size: 8,
-            pointer_alignment: 8,
-        };
-        let contract = PackagePolicyPhysicalCallingContract {
-            policy: PackageReviewBoundaryCallingPolicy::Alpha,
-            parameters: Vec::new(),
-            result: None,
-            ordinary_clobbers: vec![Register::Alpha(0), Register::Alpha(255)],
-            stack_alignment: 16,
-            shadow_bytes: 0,
-            entry_control: PackagePolicyEntryControl::CallReturn,
-            state: PackagePolicyStatePlan {
-                initial_regime: PackagePolicyMachineRegime::Alpha,
-                interrupted_state: Default::default(),
-                saved_state: Default::default(),
-                restored_state: Default::default(),
-                permitted_transitive_use: PackagePolicyMachineStateSet::new([
-                    PackagePolicyMachineState::GeneralRegisters,
-                ]),
-                stack: PackagePolicyEntryStack::ProviderSelected,
-                preemption: PackagePolicyPreemption::NotApplicable,
-            },
-        };
-        let mut encoder = Encoder::bounded(512);
-        encode_representation_target(&mut encoder, target);
-        encode_physical(&mut encoder, &contract).unwrap();
-        let bytes = encoder.finish().unwrap();
-        let mut reader = Reader::new(&bytes, PackagePolicyRecoveryLimits::default()).unwrap();
-        let mut recovered = calling_application::target(&mut reader).unwrap();
-        assert_eq!(recovered, target);
-        recovered.validate_canonical_structure().unwrap();
-        recovered.object_format = Format::WasmModule;
-        assert!(recovered.validate_canonical_structure().is_err());
-        assert_eq!(physical(&mut reader).unwrap(), contract);
-        reader.finish().unwrap();
+        for (profile, architecture, object_format, policy, ordinary_clobbers, initial_regime) in [
+            (
+                Profile::AlphaBootstrap,
+                Architecture::Alpha,
+                Format::AlphaTape,
+                PackageReviewBoundaryCallingPolicy::Alpha,
+                vec![Register::Alpha(0), Register::Alpha(255)],
+                PackagePolicyMachineRegime::Alpha,
+            ),
+            (
+                Profile::LinuxRiscv64,
+                Architecture::Riscv64,
+                Format::Elf,
+                PackageReviewBoundaryCallingPolicy::RiscvLp64d,
+                vec![Register::RiscvX(1), Register::RiscvX(31)],
+                PackagePolicyMachineRegime::Riscv64,
+            ),
+        ] {
+            let target = PackageReviewRepresentationTarget {
+                profile,
+                architecture,
+                object_format,
+                pointer_size: 8,
+                pointer_alignment: 8,
+            };
+            let contract = PackagePolicyPhysicalCallingContract {
+                policy,
+                parameters: Vec::new(),
+                result: None,
+                ordinary_clobbers,
+                stack_alignment: 16,
+                shadow_bytes: 0,
+                entry_control: PackagePolicyEntryControl::CallReturn,
+                state: PackagePolicyStatePlan {
+                    initial_regime,
+                    interrupted_state: Default::default(),
+                    saved_state: Default::default(),
+                    restored_state: Default::default(),
+                    permitted_transitive_use: PackagePolicyMachineStateSet::new([
+                        PackagePolicyMachineState::GeneralRegisters,
+                    ]),
+                    stack: PackagePolicyEntryStack::ProviderSelected,
+                    preemption: PackagePolicyPreemption::NotApplicable,
+                },
+            };
+            let mut encoder = Encoder::bounded(512);
+            encode_representation_target(&mut encoder, target);
+            encode_physical(&mut encoder, &contract).unwrap();
+            let bytes = encoder.finish().unwrap();
+            let mut reader = Reader::new(&bytes, PackagePolicyRecoveryLimits::default()).unwrap();
+            let mut recovered = calling_application::target(&mut reader).unwrap();
+            assert_eq!(recovered, target);
+            recovered.validate_canonical_structure().unwrap();
+            recovered.object_format = Format::WasmModule;
+            assert!(recovered.validate_canonical_structure().is_err());
+            assert_eq!(physical(&mut reader).unwrap(), contract);
+            reader.finish().unwrap();
+        }
     }
 
     #[test]

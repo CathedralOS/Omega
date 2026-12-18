@@ -802,6 +802,7 @@ const fn architecture_value(value: Architecture) -> u8 {
         Architecture::Wasm32 => 2,
         Architecture::Wasm64 => 3,
         Architecture::Alpha => 4,
+        Architecture::Riscv64 => 5,
     }
 }
 

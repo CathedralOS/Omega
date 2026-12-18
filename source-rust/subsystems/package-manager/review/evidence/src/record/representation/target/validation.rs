@@ -32,6 +32,7 @@ impl Target {
             Architecture::Wasm32 => target::Architecture::Wasm32,
             Architecture::Wasm64 => target::Architecture::Wasm64,
             Architecture::Alpha => target::Architecture::Alpha,
+            Architecture::Riscv64 => target::Architecture::Riscv64,
         };
         let object_format = match target.object_format {
             ObjectFormat::Elf => target::ObjectFormat::Elf,

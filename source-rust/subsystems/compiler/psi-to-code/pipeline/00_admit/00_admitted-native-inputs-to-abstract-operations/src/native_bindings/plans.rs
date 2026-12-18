@@ -57,7 +57,9 @@ fn evaluate(
         NativeBindingLocator::Syscall { number } => {
             if !matches!(
                 target,
-                target::TargetProfile::LinuxArm64 | target::TargetProfile::LinuxX64
+                target::TargetProfile::LinuxArm64
+                    | target::TargetProfile::LinuxX64
+                    | target::TargetProfile::LinuxRiscv64
             ) {
                 return Err("native Build syscall is not applicable to its target".into());
             }
