@@ -5,6 +5,14 @@ public trait CompletionReceiptsTests {
         crashes? Trap;
 }
 
+public data CompletionReceiptsTestFn = machine() crashes? Trap;
+
+public machine run_completion_receipts_test<const Test: CompletionReceiptsTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine require_true(
     condition: bool
 )
@@ -322,4 +330,207 @@ public machine test_validate_completion_custody_precedence()
         parameter_is_empty: false
     };
     require_true(!|cr|::claim_source_is_canonical(@bad_content_source));
+}
+
+public machine test_completion_receipts_csr_unbounded_paths_projections_and_24_claims()
+    satisfies CompletionReceiptsTests::run
+    crashes? Trap
+{
+    // 24 arguments/sources/receipts (> 8 linear threshold -> O(1) open-addressed table),
+    // 8-segment paired entry/content paths (> MAX_PATH_SEGMENTS = 4),
+    // 8 content projections (> MAX_CONTENT_PROJECTIONS = 4).
+    mutable args: [|cr|::CsrStructuralArgument; 24];
+    mutable sources: [|cr|::CsrCompletionClaimSource; 24];
+    mutable receipts: [|cr|::CsrCompletionReceipt; 24];
+    mutable segments: [|cr|::CsrPathSegment; 16];
+    mutable projections: [|cr|::CsrContentProjection; 8];
+    mutable buckets: [u64; 64];
+
+    init_8_paired_segments(@mutable segments[..], 0u64);
+    init_8_projections(@mutable projections[..], 0u64);
+    init_24_custody_rows(@mutable args[..], @mutable sources[..], @mutable receipts[..], 0u64);
+
+    // 1. Positive: 24 claims + 8-segment paths + 8 projections with O(1) 64-slot bucket table.
+    require_true(|cr|::validate_completion_custody_csr(
+        @args[..],
+        @sources[..],
+        @receipts[..],
+        @segments[..],
+        @projections[..],
+        @mutable buckets[..],
+        |cr|::EXEC_ADMITTED_PROVIDER,
+        |cr|::BUILTIN_NONE,
+        |cr|::REALIZATION_HOSTED_WRITE_BYTE_I32,
+        true
+    ) == |cr|::COMPLETION_CUSTODY_OK);
+
+    // 2. Positive zero-scratch linear fallback path (empty buckets slice).
+    require_true(|cr|::completion_receipts_have_exact_custody_csr(
+        @args[..],
+        @sources[..],
+        @receipts[..],
+        @segments[..],
+        @projections[..],
+        @mutable buckets[0u64..0u64]
+    ));
+
+    // 3. Fail-closed: absent field at segment 7 (> MAX_PATH_SEGMENTS) fails as ARGUMENT_PATH.
+    segments[7u64].identity_or_index = 0u64;
+    require_true(|cr|::validate_completion_custody_csr(
+        @args[..],
+        @sources[..],
+        @receipts[..],
+        @segments[..],
+        @projections[..],
+        @mutable buckets[..],
+        |cr|::EXEC_ADMITTED_PROVIDER,
+        |cr|::BUILTIN_NONE,
+        |cr|::REALIZATION_OTHER,
+        true
+    ) == |cr|::COMPLETION_CUSTODY_ERR_ARGUMENT_PATH);
+    segments[7u64].identity_or_index = 108u64;
+
+    // 4. Fail-closed: paired content segment hash mismatch at index 6 -> RECEIPT_CUSTODY.
+    segments[14u64].resolved_text_hash = 999999u64;
+    require_true(|cr|::validate_completion_custody_csr(
+        @args[..],
+        @sources[..],
+        @receipts[..],
+        @segments[..],
+        @projections[..],
+        @mutable buckets[..],
+        |cr|::EXEC_ADMITTED_PROVIDER,
+        |cr|::BUILTIN_NONE,
+        |cr|::REALIZATION_OTHER,
+        true
+    ) == |cr|::COMPLETION_CUSTODY_ERR_RECEIPT_CUSTODY);
+    segments[14u64].resolved_text_hash = 207u64;
+
+    // 5. Fail-closed: non-monotonic projection at index 6 (> MAX_CONTENT_PROJECTIONS) -> RECEIPT_CUSTODY.
+    projections[6u64].sort_key = projections[5u64].sort_key;
+    require_true(!|cr|::completion_receipts_have_exact_custody_csr(
+        @args[..],
+        @sources[..],
+        @receipts[..],
+        @segments[..],
+        @projections[..],
+        @mutable buckets[..]
+    ));
+    projections[6u64].sort_key = 70u64;
+
+    // 6. Fail-closed: dropping one receipt breaks bijection -> RECEIPT_CUSTODY.
+    require_true(!|cr|::completion_receipts_have_exact_custody_csr(
+        @args[..],
+        @sources[..],
+        @receipts[0u64..23u64],
+        @segments[..],
+        @projections[..],
+        @mutable buckets[..]
+    ));
+
+    // 7. Fail-closed: duplicate receipt claim caught by O(1) open-addressed table -> RECEIPT_CUSTODY.
+    receipts[12u64].claim = receipts[3u64].claim;
+    require_true(!|cr|::completion_receipts_have_exact_custody_csr(
+        @args[..],
+        @sources[..],
+        @receipts[..],
+        @segments[..],
+        @projections[..],
+        @mutable buckets[..]
+    ));
+    receipts[12u64].claim = 13u64;
+
+    // 8. Fail-closed: two arguments sharing a place cannot both bind to one unique receipt -> RECEIPT_CUSTODY.
+    args[1u64].place = args[0u64].place;
+    require_true(!|cr|::completion_receipts_have_exact_custody_csr(
+        @args[..],
+        @sources[..],
+        @receipts[..],
+        @segments[..],
+        @projections[..],
+        @mutable buckets[..]
+    ));
+
+    machine init_8_paired_segments(
+        segments: @mutable [|cr|::CsrPathSegment],
+        idx: u64
+    )
+        requires segments.length == 16u64 && idx <= 8u64
+        terminates by 8u64 - idx
+    {
+        transition idx < 8u64 {
+            false -> {},
+            true -> {
+                let seg: |cr|::CsrPathSegment = |cr|::CsrPathSegment {
+                    identity_or_index: 101u64 + idx,
+                    resolved_text_hash: 201u64 + idx,
+                    kind: |cr|::PATH_SEG_FIELD,
+                    name_is_empty: 0u32
+                };
+                segments[idx] = seg;
+                segments[8u64 + idx] = seg;
+                init_8_paired_segments(segments, idx + 1u64)
+            }
+        }
+    }
+
+    machine init_8_projections(
+        projections: @mutable [|cr|::CsrContentProjection],
+        idx: u64
+    )
+        requires projections.length == 8u64 && idx <= 8u64
+        terminates by 8u64 - idx
+    {
+        transition idx < 8u64 {
+            false -> {},
+            true -> {
+                projections[idx] = |cr|::CsrContentProjection {
+                    sort_key: (idx + 1u64) * 10u64,
+                    report_fingerprint: 500u64 + idx,
+                    parameter_is_empty: 0u64
+                };
+                init_8_projections(projections, idx + 1u64)
+            }
+        }
+    }
+
+    machine init_24_custody_rows(
+        args: @mutable [|cr|::CsrStructuralArgument],
+        sources: @mutable [|cr|::CsrCompletionClaimSource],
+        receipts: @mutable [|cr|::CsrCompletionReceipt],
+        idx: u64
+    )
+        requires args.length == 24u64 && sources.length == 24u64 && receipts.length == 24u64 && idx <= 24u64
+        terminates by 24u64 - idx
+    {
+        transition idx < 24u64 {
+            false -> {},
+            true -> {
+                let rev_arg: u64 = 23u64 - idx;
+                let claim_id: u64 = idx + 1u64;
+                args[idx] = |cr|::CsrStructuralArgument { place: 1000u64 + idx, path_start: 0u64, path_len: 8u64 };
+                sources[idx] = |cr|::CsrCompletionClaimSource {
+                    claim: claim_id,
+                    source_sort_key: claim_id,
+                    entry_claim: claim_id,
+                    entry_input: 1000u64 + rev_arg,
+                    entry_path_start: 0u64,
+                    entry_path_len: 8u64,
+                    content_claim: claim_id,
+                    content_root: 1000u64 + rev_arg,
+                    content_seg_start: 8u64,
+                    content_seg_len: 8u64,
+                    projection_start: 0u64,
+                    projection_len: 8u64,
+                    flags: |cr|::CSR_SOURCE_FLAG_HAS_ENTRY | |cr|::CSR_SOURCE_FLAG_HAS_CONTENT | |cr|::CSR_SOURCE_FLAG_CONTENT_VERSION_ENTRY
+                };
+                receipts[idx] = |cr|::CsrCompletionReceipt {
+                    claim: claim_id,
+                    receipt_sort_key: claim_id,
+                    argument_index: rev_arg
+                };
+                init_24_custody_rows(args, sources, receipts, idx + 1u64)
+            }
+        }
+    }
 }

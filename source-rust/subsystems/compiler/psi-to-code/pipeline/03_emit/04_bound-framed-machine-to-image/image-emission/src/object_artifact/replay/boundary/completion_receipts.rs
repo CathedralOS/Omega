@@ -73,14 +73,83 @@ pub(crate) fn validate_completion_custody(
     Ok(())
 }
 
-fn claims_are_unique(seen_claims: &mut [ClaimId]) -> bool {
-    if seen_claims.len() <= 1 {
+const LINEAR_CLAIM_THRESHOLD: usize = 8;
+
+fn source_claims_are_unique(sources: &[CompletionClaimSource]) -> bool {
+    if sources.len() <= 1 {
         return true;
     }
-    if !seen_claims.is_sorted() {
-        seen_claims.sort_unstable();
+    if sources.len() <= LINEAR_CLAIM_THRESHOLD {
+        for index in 1..sources.len() {
+            let claim = sources[index].claim();
+            if sources[..index].iter().any(|prev| prev.claim() == claim) {
+                return false;
+            }
+        }
+        return true;
     }
-    !seen_claims.windows(2).any(|pair| pair[0] == pair[1])
+    if sources
+        .windows(2)
+        .all(|pair| pair[0].claim() < pair[1].claim())
+    {
+        return true;
+    }
+    let mut claims: Vec<ClaimId> = sources.iter().map(CompletionClaimSource::claim).collect();
+    claims.sort_unstable();
+    claims.windows(2).all(|pair| pair[0] != pair[1])
+}
+
+enum ReceiptClaimLookup<'a> {
+    Linear(&'a [CompletionReceipt]),
+    DirectSorted(&'a [CompletionReceipt]),
+    Indexed(Vec<(ClaimId, u32)>),
+}
+
+impl<'a> ReceiptClaimLookup<'a> {
+    fn from_unique_receipts(receipts: &'a [CompletionReceipt]) -> Option<Self> {
+        if receipts.len() <= LINEAR_CLAIM_THRESHOLD {
+            for index in 1..receipts.len() {
+                let claim = receipts[index].claim;
+                if receipts[..index].iter().any(|prev| prev.claim == claim) {
+                    return None;
+                }
+            }
+            return Some(Self::Linear(receipts));
+        }
+        if receipts
+            .windows(2)
+            .all(|pair| pair[0].claim < pair[1].claim)
+        {
+            return Some(Self::DirectSorted(receipts));
+        }
+        let mut indexed: Vec<(ClaimId, u32)> = receipts
+            .iter()
+            .map(|receipt| (receipt.claim, receipt.argument_index))
+            .collect();
+        indexed.sort_unstable_by_key(|&(claim, _)| claim);
+        if indexed.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+            return None;
+        }
+        Some(Self::Indexed(indexed))
+    }
+
+    #[inline]
+    fn argument_index_for(&self, claim: ClaimId) -> Option<u32> {
+        match self {
+            Self::Linear(receipts) => receipts
+                .iter()
+                .find(|receipt| receipt.claim == claim)
+                .map(|receipt| receipt.argument_index),
+            Self::DirectSorted(receipts) => receipts
+                .binary_search_by_key(&claim, |receipt| receipt.claim)
+                .ok()
+                .map(|idx| receipts[idx].argument_index),
+            Self::Indexed(indexed) => indexed
+                .binary_search_by_key(&claim, |&(candidate, _)| candidate)
+                .ok()
+                .map(|idx| indexed[idx].1),
+        }
+    }
 }
 
 pub fn completion_receipts_have_exact_custody(
@@ -95,56 +164,47 @@ pub fn completion_receipts_have_exact_custody(
     if sources.windows(2).any(|pair| pair[0] >= pair[1]) {
         return false;
     }
-    let mut seen_claims = Vec::<ClaimId>::with_capacity(sources.len().max(receipts.len()));
-    for source in sources {
-        if !claim_source_is_canonical(source, identities) {
-            return false;
-        }
-        seen_claims.push(source.claim());
+    if !sources
+        .iter()
+        .all(|source| claim_source_is_canonical(source, identities))
+    {
+        return false;
     }
-    if !claims_are_unique(&mut seen_claims) {
+    if !source_claims_are_unique(sources) {
         return false;
     }
 
     if !receipts.windows(2).all(|pair| pair[0] < pair[1]) {
         return false;
     }
-    seen_claims.clear();
-    seen_claims.extend(receipts.iter().map(|receipt| receipt.claim));
-    if !claims_are_unique(&mut seen_claims) {
+    let Some(receipt_lookup) = ReceiptClaimLookup::from_unique_receipts(receipts) else {
         return false;
-    }
+    };
 
-    let mut expected: Vec<(u32, ClaimId)> = arguments
-        .iter()
-        .enumerate()
-        .flat_map(|(index, argument)| {
-            sources.iter().filter_map(move |source| {
-                let argument_index = u32::try_from(index).ok()?;
-                (source.input() == argument.place
-                    && match &source.entry {
-                        Some(source) => argument.path.is_empty() || source.path == argument.path,
-                        None => true,
-                    })
-                .then_some((argument_index, source.claim()))
-            })
-        })
-        .collect();
-    if !expected.is_sorted() {
-        expected.sort_unstable();
+    // Both `sources` and `receipts` have unique claims, so every matching
+    // `(argument_index, source.claim())` pair is distinct and must match the
+    // unique receipt carrying that claim. Matching `receipts.len()` pairs proves
+    // exact set equality without materializing `expected` or `actual` vectors.
+    let mut matched_count = 0usize;
+    for (index, argument) in arguments.iter().enumerate() {
+        let Ok(argument_index) = u32::try_from(index) else {
+            continue;
+        };
+        for source in sources {
+            let matches = source.input() == argument.place
+                && match &source.entry {
+                    Some(entry) => argument.path.is_empty() || entry.path == argument.path,
+                    None => true,
+                };
+            if matches {
+                if receipt_lookup.argument_index_for(source.claim()) != Some(argument_index) {
+                    return false;
+                }
+                matched_count += 1;
+            }
+        }
     }
-    expected.dedup();
-
-    let mut actual: Vec<(u32, ClaimId)> = receipts
-        .iter()
-        .map(|receipt| (receipt.argument_index, receipt.claim))
-        .collect();
-    if !actual.is_sorted() {
-        actual.sort_unstable();
-    }
-    actual.dedup();
-
-    actual == expected
+    matched_count == receipts.len()
 }
 
 fn claim_source_is_canonical(

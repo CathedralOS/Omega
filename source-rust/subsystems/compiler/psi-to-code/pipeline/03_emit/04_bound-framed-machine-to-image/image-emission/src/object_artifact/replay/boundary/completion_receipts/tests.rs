@@ -252,3 +252,55 @@ fn complete_custody_replay_preserves_validation_precedence() {
         Err(CompletionCustodyError::ProviderCustody)
     );
 }
+
+#[test]
+fn large_claim_set_bijection_and_lookup_modes() {
+    // 20 arguments, 20 sources, 20 receipts (> LINEAR_CLAIM_THRESHOLD = 8).
+    let count = 20usize;
+    let arguments: Vec<StructuralArgument> = (0..count).map(|i| argument(i as u64 + 1)).collect();
+    let sources: Vec<CompletionClaimSource> = (0..count)
+        .map(|i| source(i as u64 + 1, (count - i) as u64))
+        .collect();
+    let receipts: Vec<CompletionReceipt> = (0..count)
+        .map(|i| receipt(i as u64 + 1, (count - 1 - i) as u32))
+        .collect();
+    assert!(matches!(
+        super::ReceiptClaimLookup::from_unique_receipts(&receipts),
+        Some(super::ReceiptClaimLookup::DirectSorted(_))
+    ));
+    assert!(completion_receipts_have_exact_custody(
+        &Default::default(),
+        &arguments,
+        &sources,
+        &receipts
+    ));
+
+    // Fail-closed: dropping one receipt breaks bijection.
+    assert!(!completion_receipts_have_exact_custody(
+        &Default::default(),
+        &arguments,
+        &sources,
+        &receipts[..count - 1]
+    ));
+
+    // Fail-closed: two arguments sharing the same place cannot share one unique receipt claim.
+    let mut dup_place_args = arguments.clone();
+    dup_place_args[1] = argument(20);
+    assert!(!completion_receipts_have_exact_custody(
+        &Default::default(),
+        &dup_place_args,
+        &sources,
+        &receipts
+    ));
+
+    // Indexed lookup path (> 8 receipts with non-monotonic claim ordering).
+    let mut indexed_receipts = receipts.clone();
+    indexed_receipts.reverse();
+    assert!(matches!(
+        super::ReceiptClaimLookup::from_unique_receipts(&indexed_receipts),
+        Some(super::ReceiptClaimLookup::Indexed(_))
+    ));
+    // Duplicate claim fails closed in Indexed mode.
+    indexed_receipts[10].claim = indexed_receipts[0].claim;
+    assert!(super::ReceiptClaimLookup::from_unique_receipts(&indexed_receipts).is_none());
+}
