@@ -118,6 +118,38 @@ public machine review_validate_contract_domain_visibility(
     |dc|::validate_contract_domain_visibility(domain_is_public, same_owner_as_declaring, declaring_exposes_contract)
 }
 
+public machine review_expand_instruction_service_reach_indexed(
+    services: @[|dc|::ServiceParentNode],
+    parent_pool: @[u32],
+    direct_services: @[u32],
+    service_index_slots: @mutable [u64],
+    visited_services: @mutable [bool],
+    pending_nodes: @mutable [u64],
+    staged_reach: @mutable [u32],
+    out_reach: @mutable [u32]
+) -> |dc|::ServiceReachOutcome {
+    |dc|::expand_instruction_service_reach_indexed(
+        services,
+        parent_pool,
+        direct_services,
+        service_index_slots,
+        visited_services,
+        pending_nodes,
+        staged_reach,
+        out_reach
+    )
+}
+
+public machine review_merge_declaration_scopes_indexed(
+    product_rows: @[|dc|::ScopedPolicyRow],
+    build_rows: @[|dc|::ScopedPolicyRow],
+    product_slots: @mutable [u64],
+    build_slots: @mutable [u64],
+    out: @mutable [|dc|::ScopedPolicyRow]
+) -> |dc|::MergeScopesOutcome {
+    |dc|::merge_declaration_scopes_indexed(product_rows, build_rows, product_slots, build_slots, out)
+}
+
 public machine review_validate_public_domain_roles(
     has_cleanup_selection: bool,
     operator_count: u64,

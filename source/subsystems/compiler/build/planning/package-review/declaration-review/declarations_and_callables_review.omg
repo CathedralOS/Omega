@@ -1217,6 +1217,496 @@ public machine expand_instruction_service_reach(
     }
 }
 
+const DC_EMPTY_SLOT: u64 = 18446744073709551615u64;
+
+machine hash_u64_key(
+    key: u64
+) -> u64 {
+    let low_half: u64 = key & 4294967295u64;
+    let high_half: u64 = (key >> 32u64) & 4294967295u64;
+    let mixed: u64 = (low_half * 2654435761u64) ^ (high_half * 2246822519u64);
+    mixed ^ (mixed >> 16u64) ^ (mixed >> 32u64)
+}
+
+machine clear_u64_slots(
+    slots: @mutable [u64],
+    idx: u64
+)
+    requires idx <= slots.length
+    terminates by slots.length - idx
+{
+    transition idx < slots.length {
+        true -> {
+            slots[idx] = DC_EMPTY_SLOT;
+            clear_u64_slots(slots, idx + 1u64)
+        },
+        false -> {}
+    }
+}
+
+machine clear_bool_flags(
+    flags: @mutable [bool],
+    idx: u64,
+    len: u64
+)
+    requires idx <= len && len <= flags.length
+    terminates by len - idx
+{
+    transition idx < len {
+        true -> {
+            flags[idx] = false;
+            clear_bool_flags(flags, idx + 1u64, len)
+        },
+        false -> {}
+    }
+}
+
+machine is_u32_sorted(
+    values: @[u32],
+    count: u64,
+    idx: u64
+) -> bool
+    requires count <= values.length && idx <= count
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> true,
+        true ->
+            match idx == 0u64 {
+                true -> is_u32_sorted(values, count, 1u64),
+                false ->
+                    match values[idx - 1u64] <= values[idx] {
+                        false -> false,
+                        true -> is_u32_sorted(values, count, idx + 1u64)
+                    }
+            }
+    }
+}
+
+machine heapsort_u32_ascending(
+    values: @mutable [u32],
+    count: u64
+)
+    requires count <= values.length
+{
+    transition count <= 1u64 || is_u32_sorted(@values[..], count, 0u64) {
+        true -> {},
+        false -> {
+            build_heap(values, count, count / 2u64);
+            drain_heap(values, count)
+        }
+    }
+
+    machine sift_down(
+        arr: @mutable [u32],
+        root: u64,
+        end: u64,
+        steps_remaining: u64
+    )
+        requires root < end && end <= arr.length
+        terminates by steps_remaining
+    {
+        transition steps_remaining > 0u64 && root < 4611686018427387903u64 {
+            false -> {},
+            true -> {
+                let left: u64 = root * 2u64 + 1u64;
+                transition left < end {
+                    false -> {},
+                    true -> {
+                        let right: u64 = left + 1u64;
+                        let best: u64 = match right < end {
+                            true ->
+                                match arr[right] > arr[left] {
+                                    true -> right,
+                                    false -> left
+                                },
+                            false -> left
+                        };
+                        transition arr[best] > arr[root] {
+                            false -> {},
+                            true -> {
+                                let tmp: u32 = arr[root];
+                                arr[root] = arr[best];
+                                arr[best] = tmp;
+                                sift_down(arr, best, end, steps_remaining - 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine build_heap(
+        arr: @mutable [u32],
+        end: u64,
+        pos: u64
+    )
+        requires pos <= end && end <= arr.length
+        terminates by pos
+    {
+        transition pos > 0u64 {
+            false -> {},
+            true -> {
+                let root: u64 = pos - 1u64;
+                sift_down(arr, root, end, 64u64);
+                build_heap(arr, end, root)
+            }
+        }
+    }
+
+    machine drain_heap(
+        arr: @mutable [u32],
+        end: u64
+    )
+        requires end <= arr.length
+        terminates by end
+    {
+        transition end > 1u64 {
+            false -> {},
+            true -> {
+                let last: u64 = end - 1u64;
+                let tmp: u32 = arr[0u64];
+                arr[0u64] = arr[last];
+                arr[last] = tmp;
+                sift_down(arr, 0u64, last, 64u64);
+                drain_heap(arr, last)
+            }
+        }
+    }
+}
+
+machine insert_service_index_entry(
+    services: @[ServiceParentNode],
+    slots: @mutable [u64],
+    node_idx: u64
+) -> bool
+    requires node_idx < services.length
+{
+    transition slots.length == 0u64 {
+        true -> false,
+        false -> {
+            let target_id: u32 = services[node_idx].service_id;
+            let start: u64 = hash_u64_key(target_id as u64) % slots.length;
+            probe(services, slots, node_idx, target_id, start, 0u64)
+        }
+    }
+
+    machine probe(
+        services: @[ServiceParentNode],
+        slots: @mutable [u64],
+        node_idx: u64,
+        target_id: u32,
+        slot: u64,
+        steps: u64
+    ) -> bool
+        requires node_idx < services.length && slots.length > 0u64 && slot < slots.length && steps <= slots.length
+        terminates by slots.length - steps
+    {
+        transition steps == slots.length {
+            true -> false,
+            false -> {
+                let cur: u64 = slots[slot];
+                match cur == DC_EMPTY_SLOT {
+                    true -> {
+                        slots[slot] = node_idx;
+                        true
+                    },
+                    false ->
+                        match cur < services.length && services[cur].service_id == target_id {
+                            // Preserve first-match semantics of `find_service_parent_node`.
+                            true -> true,
+                            false -> {
+                                let next_slot: u64 = match slot + 1u64 == slots.length {
+                                    true -> 0u64,
+                                    false -> slot + 1u64
+                                };
+                                probe(services, slots, node_idx, target_id, next_slot, steps + 1u64)
+                            }
+                        }
+                }
+            }
+        }
+    }
+}
+
+machine build_service_index(
+    services: @[ServiceParentNode],
+    slots: @mutable [u64],
+    idx: u64
+) -> bool
+    requires idx <= services.length && services.length <= slots.length
+    terminates by services.length - idx
+{
+    transition idx == services.length {
+        true -> true,
+        false ->
+            match insert_service_index_entry(services, slots, idx) {
+                false -> false,
+                true -> build_service_index(services, slots, idx + 1u64)
+            }
+    }
+}
+
+machine lookup_service_indexed(
+    services: @[ServiceParentNode],
+    slots: @[u64],
+    target_id: u32
+) -> u64
+    ensures result <= services.length
+{
+    transition slots.length == 0u64 || services.length == 0u64 {
+        true -> services.length,
+        false -> {
+            let start: u64 = hash_u64_key(target_id as u64) % slots.length;
+            probe(services, slots, target_id, start, 0u64)
+        }
+    }
+
+    machine probe(
+        services: @[ServiceParentNode],
+        slots: @[u64],
+        target_id: u32,
+        slot: u64,
+        steps: u64
+    ) -> u64
+        requires slots.length > 0u64 && slot < slots.length && steps <= slots.length
+        ensures result <= services.length
+        terminates by slots.length - steps
+    {
+        transition steps == slots.length {
+            true -> services.length,
+            false -> {
+                let cur: u64 = slots[slot];
+                match cur == DC_EMPTY_SLOT {
+                    true -> services.length,
+                    false ->
+                        match cur < services.length && services[cur].service_id == target_id {
+                            true -> cur,
+                            false -> {
+                                let next_slot: u64 = match slot + 1u64 == slots.length {
+                                    true -> 0u64,
+                                    false -> slot + 1u64
+                                };
+                                probe(services, slots, target_id, next_slot, steps + 1u64)
+                            }
+                        }
+                }
+            }
+        }
+    }
+}
+
+data ServiceBfsEnqueueResult [copy] {
+    status: u8;
+    tail: u64;
+    reach_count: u64;
+}
+
+// Unbounded O(S + D + V log V + E) service parent-reach closure over caller-owned
+// arbitrary/prime hash index, O(1) push-time visited deduplication, BFS queue, and
+// transactional staging slice. Lifts the legacy 256/512 caps and stack `[u32; 256]`
+// buffer while preserving exact fail-closed error status and sorted output parity.
+public machine expand_instruction_service_reach_indexed(
+    services: @[ServiceParentNode],
+    parent_pool: @[u32],
+    direct_services: @[u32],
+    service_index_slots: @mutable [u64],
+    visited_services: @mutable [bool],
+    pending_nodes: @mutable [u64],
+    staged_reach: @mutable [u32],
+    out_reach: @mutable [u32]
+) -> ServiceReachOutcome {
+    transition direct_services.length == 0u64 {
+        true -> ServiceReachOutcome { status: DC_OK, reach_count: 0u64 },
+        false -> {
+            transition services.length <= service_index_slots.length && services.length <= visited_services.length && services.length <= pending_nodes.length
+                    && out_reach.length <= staged_reach.length {
+                false -> ServiceReachOutcome { status: DC_ERR_CAPACITY, reach_count: 0u64 },
+                true -> {
+                    clear_u64_slots(service_index_slots, 0u64);
+                    clear_bool_flags(visited_services, 0u64, services.length);
+                    transition !build_service_index(services, service_index_slots, 0u64) {
+                        true -> ServiceReachOutcome { status: DC_ERR_CAPACITY, reach_count: 0u64 },
+                        false -> {
+                            let seeded: ServiceBfsEnqueueResult = enqueue_slice(
+                                services,
+                                services.length,
+                                @service_index_slots[..],
+                                direct_services,
+                                0u64,
+                                visited_services,
+                                pending_nodes,
+                                0u64,
+                                staged_reach,
+                                out_reach.length,
+                                0u64
+                            );
+                            transition seeded.status != DC_OK || seeded.tail > services.length {
+                                true -> ServiceReachOutcome { status: seeded.status, reach_count: 0u64 },
+                                false -> {
+                                    let done: ServiceBfsEnqueueResult = bfs_loop(
+                                        services,
+                                        services.length,
+                                        @service_index_slots[..],
+                                        parent_pool,
+                                        visited_services,
+                                        pending_nodes,
+                                        0u64,
+                                        seeded.tail,
+                                        staged_reach,
+                                        out_reach.length,
+                                        seeded.reach_count
+                                    );
+                                    transition done.status == DC_OK && done.reach_count <= out_reach.length && done.reach_count <= staged_reach.length {
+                                        false -> ServiceReachOutcome { status: done.status, reach_count: 0u64 },
+                                        true -> {
+                                            heapsort_u32_ascending(staged_reach, done.reach_count);
+                                            copy_u32_slice(@staged_reach[..], 0u64, out_reach, 0u64, done.reach_count, 0u64);
+                                            ServiceReachOutcome { status: DC_OK, reach_count: done.reach_count }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine enqueue_slice(
+        services: @[ServiceParentNode],
+        svc_count: u64,
+        slots: @[u64],
+        ids: @[u32],
+        idx: u64,
+        visited: @mutable [bool],
+        pending: @mutable [u64],
+        tail: u64,
+        staged: @mutable [u32],
+        out_cap: u64,
+        reach_count: u64
+    ) -> ServiceBfsEnqueueResult
+        requires idx <= ids.length
+        requires svc_count == services.length && svc_count <= visited.length && svc_count <= pending.length
+        requires tail <= svc_count && out_cap <= staged.length && reach_count <= out_cap
+        ensures result.tail <= svc_count && result.reach_count <= out_cap
+        terminates by ids.length - idx
+    {
+        transition idx == ids.length {
+            true -> ServiceBfsEnqueueResult { status: DC_OK, tail: tail, reach_count: reach_count },
+            false -> {
+                let sid: u32 = ids[idx];
+                let node_idx: u64 = lookup_service_indexed(services, slots, sid);
+                transition node_idx >= svc_count {
+                    true -> ServiceBfsEnqueueResult {
+                            status: DC_ERR_MISSING_SERVICE_DECL,
+                            tail: tail,
+                            reach_count: 0u64
+                        },
+                    false ->
+                        match visited[node_idx] {
+                            true -> enqueue_slice(services, svc_count, slots, ids, idx + 1u64, visited, pending, tail, staged, out_cap, reach_count),
+                            false -> {
+                                transition tail < svc_count && reach_count < out_cap {
+                                    false -> ServiceBfsEnqueueResult { status: DC_ERR_CAPACITY, tail: tail, reach_count: 0u64 },
+                                    true -> {
+                                        visited[node_idx] = true;
+                                        pending[tail] = node_idx;
+                                        staged[reach_count] = sid;
+                                        enqueue_slice(
+                                            services,
+                                            svc_count,
+                                            slots,
+                                            ids,
+                                            idx + 1u64,
+                                            visited,
+                                            pending,
+                                            tail + 1u64,
+                                            staged,
+                                            out_cap,
+                                            reach_count + 1u64
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                }
+            }
+        }
+    }
+
+    machine bfs_loop(
+        services: @[ServiceParentNode],
+        svc_count: u64,
+        slots: @[u64],
+        parent_pool: @[u32],
+        visited: @mutable [bool],
+        pending: @mutable [u64],
+        head: u64,
+        tail: u64,
+        staged: @mutable [u32],
+        out_cap: u64,
+        reach_count: u64
+    ) -> ServiceBfsEnqueueResult
+        requires svc_count == services.length && svc_count <= visited.length && svc_count <= pending.length
+        requires head <= tail && tail <= svc_count && out_cap <= staged.length && reach_count <= out_cap
+        ensures result.reach_count <= out_cap
+        terminates by svc_count - head
+    {
+        transition head == tail {
+            true -> ServiceBfsEnqueueResult { status: DC_OK, tail: tail, reach_count: reach_count },
+            false -> {
+                let node_idx: u64 = pending[head];
+                transition node_idx < svc_count {
+                    false -> ServiceBfsEnqueueResult { status: DC_ERR_CAPACITY, tail: tail, reach_count: 0u64 },
+                    true -> {
+                        let node: ServiceParentNode = services[node_idx];
+                        let p_start: u64 = node.parents_start;
+                        let p_len: u64 = node.parents_len;
+                        transition p_start <= parent_pool.length && p_len <= parent_pool.length - p_start {
+                            false -> ServiceBfsEnqueueResult { status: DC_ERR_CAPACITY, tail: tail, reach_count: 0u64 },
+                            true -> {
+                                let enq: ServiceBfsEnqueueResult = enqueue_slice(
+                                    services,
+                                    svc_count,
+                                    slots,
+                                    @parent_pool[p_start..p_start + p_len],
+                                    0u64,
+                                    visited,
+                                    pending,
+                                    tail,
+                                    staged,
+                                    out_cap,
+                                    reach_count
+                                );
+                                transition enq.status != DC_OK || head + 1u64 > enq.tail || enq.tail > svc_count {
+                                    true -> ServiceBfsEnqueueResult { status: enq.status, tail: enq.tail, reach_count: 0u64 },
+                                    false ->
+                                        bfs_loop(
+                                            services,
+                                            svc_count,
+                                            slots,
+                                            parent_pool,
+                                            visited,
+                                            pending,
+                                            head + 1u64,
+                                            enq.tail,
+                                            staged,
+                                            out_cap,
+                                            enq.reach_count
+                                        )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------
 // 5. Shared Build/Product scope merging, cross-scope sibling matching, and
 //    checked mathematical callable review (`#19941`, `declarations.rs`, `callables.rs`)
@@ -1578,6 +2068,251 @@ public machine merge_declaration_scopes(
                             let total: u64 = append_extra_build_rows(product_rows.length, build_rows, 0u64, product_rows.length, out);
                             heapsort_policy_rows(out, total);
                             MergeScopesOutcome { status: MERGE_SCOPES_OK, count: total }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Returns 0 = inserted, 1 = duplicate identity_key, 2 = table full.
+machine insert_policy_index_entry(
+    rows: @[ScopedPolicyRow],
+    slots: @mutable [u64],
+    row_idx: u64
+) -> u8
+    requires row_idx < rows.length
+{
+    transition slots.length == 0u64 {
+        true -> 2u8,
+        false -> {
+            let target_key: u64 = rows[row_idx].identity_key;
+            let start: u64 = hash_u64_key(target_key) % slots.length;
+            probe(rows, slots, row_idx, target_key, start, 0u64)
+        }
+    }
+
+    machine probe(
+        rows: @[ScopedPolicyRow],
+        slots: @mutable [u64],
+        row_idx: u64,
+        target_key: u64,
+        slot: u64,
+        steps: u64
+    ) -> u8
+        requires row_idx < rows.length && slots.length > 0u64 && slot < slots.length && steps <= slots.length
+        terminates by slots.length - steps
+    {
+        transition steps == slots.length {
+            true -> 2u8,
+            false -> {
+                let cur: u64 = slots[slot];
+                match cur == DC_EMPTY_SLOT {
+                    true -> {
+                        slots[slot] = row_idx;
+                        0u8
+                    },
+                    false ->
+                        match cur < rows.length && rows[cur].identity_key == target_key {
+                            true -> 1u8,
+                            false -> {
+                                let next_slot: u64 = match slot + 1u64 == slots.length {
+                                    true -> 0u64,
+                                    false -> slot + 1u64
+                                };
+                                probe(rows, slots, row_idx, target_key, next_slot, steps + 1u64)
+                            }
+                        }
+                }
+            }
+        }
+    }
+}
+
+// Returns 0 = ok, 1 = duplicate identity_key, 2 = capacity.
+machine build_policy_index(
+    rows: @[ScopedPolicyRow],
+    slots: @mutable [u64],
+    idx: u64
+) -> u8
+    requires idx <= rows.length && rows.length <= slots.length
+    terminates by rows.length - idx
+{
+    transition idx == rows.length {
+        true -> 0u8,
+        false -> {
+            let st: u8 = insert_policy_index_entry(rows, slots, idx);
+            match st != 0u8 {
+                true -> st,
+                false -> build_policy_index(rows, slots, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine lookup_policy_indexed(
+    rows: @[ScopedPolicyRow],
+    slots: @[u64],
+    target_key: u64
+) -> u64
+    ensures result <= rows.length
+{
+    transition slots.length == 0u64 || rows.length == 0u64 {
+        true -> rows.length,
+        false -> {
+            let start: u64 = hash_u64_key(target_key) % slots.length;
+            probe(rows, slots, target_key, start, 0u64)
+        }
+    }
+
+    machine probe(
+        rows: @[ScopedPolicyRow],
+        slots: @[u64],
+        target_key: u64,
+        slot: u64,
+        steps: u64
+    ) -> u64
+        requires slots.length > 0u64 && slot < slots.length && steps <= slots.length
+        ensures result <= rows.length
+        terminates by slots.length - steps
+    {
+        transition steps == slots.length {
+            true -> rows.length,
+            false -> {
+                let cur: u64 = slots[slot];
+                match cur == DC_EMPTY_SLOT {
+                    true -> rows.length,
+                    false ->
+                        match cur < rows.length && rows[cur].identity_key == target_key {
+                            true -> cur,
+                            false -> {
+                                let next_slot: u64 = match slot + 1u64 == slots.length {
+                                    true -> 0u64,
+                                    false -> slot + 1u64
+                                };
+                                probe(rows, slots, target_key, next_slot, steps + 1u64)
+                            }
+                        }
+                }
+            }
+        }
+    }
+}
+
+machine check_build_against_product_indexed(
+    product_rows: @[ScopedPolicyRow],
+    product_slots: @[u64],
+    build_rows: @[ScopedPolicyRow],
+    idx: u64,
+    extra: u64
+) -> CrossScopeCheckResult
+    requires idx <= build_rows.length && extra <= idx
+    ensures result.extra_build_count <= build_rows.length
+    terminates by build_rows.length - idx
+{
+    transition idx < build_rows.length {
+        false -> CrossScopeCheckResult { conflict: false, extra_build_count: extra },
+        true -> {
+            let b: ScopedPolicyRow = build_rows[idx];
+            let pos: u64 = lookup_policy_indexed(product_rows, product_slots, b.identity_key);
+            match pos < product_rows.length {
+                true ->
+                    match product_rows[pos].record_hash != b.record_hash {
+                        true -> CrossScopeCheckResult { conflict: true, extra_build_count: extra },
+                        false -> check_build_against_product_indexed(product_rows, product_slots, build_rows, idx + 1u64, extra)
+                    },
+                false -> check_build_against_product_indexed(product_rows, product_slots, build_rows, idx + 1u64, extra + 1u64)
+            }
+        }
+    }
+}
+
+machine append_extra_build_rows_indexed(
+    product_rows: @[ScopedPolicyRow],
+    product_slots: @[u64],
+    build_rows: @[ScopedPolicyRow],
+    row_index: u64,
+    written: u64,
+    out: @mutable [ScopedPolicyRow]
+) -> u64
+    requires row_index <= build_rows.length && written <= out.length
+    ensures result <= out.length
+    terminates by build_rows.length - row_index
+{
+    transition row_index < build_rows.length {
+        false -> written,
+        true -> {
+            let candidate: ScopedPolicyRow = build_rows[row_index];
+            match lookup_policy_indexed(product_rows, product_slots, candidate.identity_key) < product_rows.length {
+                true -> append_extra_build_rows_indexed(product_rows, product_slots, build_rows, row_index + 1u64, written, out),
+                false ->
+                    match written < out.length {
+                        false -> written,
+                        true -> {
+                            out[written] = candidate;
+                            append_extra_build_rows_indexed(product_rows, product_slots, build_rows, row_index + 1u64, written + 1u64, out)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+// Indexed O((P + B) log(P + B)) upgrade of `merge_declaration_scopes` using
+// arbitrary/prime open-addressed caller-owned slot tables (`product_slots`,
+// `build_slots`) instead of O(P^2 + B^2 + P*B) linear scans. Clears dirty
+// scratch on entry and never mutates `out` on refusal.
+public machine merge_declaration_scopes_indexed(
+    product_rows: @[ScopedPolicyRow],
+    build_rows: @[ScopedPolicyRow],
+    product_slots: @mutable [u64],
+    build_slots: @mutable [u64],
+    out: @mutable [ScopedPolicyRow]
+) -> MergeScopesOutcome {
+    transition product_rows.length <= product_slots.length && build_rows.length <= build_slots.length {
+        false -> MergeScopesOutcome { status: MERGE_SCOPES_ERR_CAPACITY, count: 0u64 },
+        true -> {
+            clear_u64_slots(product_slots, 0u64);
+            clear_u64_slots(build_slots, 0u64);
+            let p_st: u8 = build_policy_index(product_rows, product_slots, 0u64);
+            transition p_st != 0u8 {
+                true ->
+                    match p_st == 1u8 {
+                        true -> MergeScopesOutcome { status: MERGE_SCOPES_ERR_DUPLICATE_IN_SCOPE, count: 0u64 },
+                        false -> MergeScopesOutcome { status: MERGE_SCOPES_ERR_CAPACITY, count: 0u64 }
+                    },
+                false -> {
+                    let b_st: u8 = build_policy_index(build_rows, build_slots, 0u64);
+                    transition b_st != 0u8 {
+                        true ->
+                            match b_st == 1u8 {
+                                true -> MergeScopesOutcome { status: MERGE_SCOPES_ERR_DUPLICATE_IN_SCOPE, count: 0u64 },
+                                false -> MergeScopesOutcome { status: MERGE_SCOPES_ERR_CAPACITY, count: 0u64 }
+                            },
+                        false -> {
+                            let cross: CrossScopeCheckResult = check_build_against_product_indexed(product_rows, @product_slots[..], build_rows, 0u64, 0u64);
+                            transition cross.conflict {
+                                true -> MergeScopesOutcome { status: MERGE_SCOPES_ERR_CONFLICT_ACROSS_SCOPES, count: 0u64 },
+                                false -> {
+                                    transition product_rows.length <= out.length && cross.extra_build_count <= out.length - product_rows.length {
+                                        false -> MergeScopesOutcome { status: MERGE_SCOPES_ERR_CAPACITY, count: 0u64 },
+                                        true -> {
+                                            copy_product_rows(product_rows, 0u64, out);
+                                            let total: u64 = append_extra_build_rows_indexed(
+                                                product_rows,
+                                                @product_slots[..],
+                                                build_rows,
+                                                0u64,
+                                                product_rows.length,
+                                                out
+                                            );
+                                            heapsort_policy_rows(out, total);
+                                            MergeScopesOutcome { status: MERGE_SCOPES_OK, count: total }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }

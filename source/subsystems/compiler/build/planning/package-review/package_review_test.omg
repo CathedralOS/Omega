@@ -3923,3 +3923,368 @@ public machine test_domains_and_callables_review_heapsorts(
     require_true(merge_res.status == |dc|::MERGE_SCOPES_OK && merge_res.count == 80u64);
     verify_merged_policy_rows_80(@merged_rows_80[..], 0u64);
 }
+
+machine poison_u64_slice_pr(
+    buf: @mutable [u64],
+    val: u64,
+    idx: u64
+)
+    requires idx <= buf.length
+    terminates by buf.length - idx
+{
+    transition idx < buf.length {
+        true -> {
+            buf[idx] = val;
+            poison_u64_slice_pr(buf, val, idx + 1u64)
+        },
+        false -> {}
+    }
+}
+
+machine poison_bool_slice_pr(
+    buf: @mutable [bool],
+    val: bool,
+    idx: u64
+)
+    requires idx <= buf.length
+    terminates by buf.length - idx
+{
+    transition idx < buf.length {
+        true -> {
+            buf[idx] = val;
+            poison_bool_slice_pr(buf, val, idx + 1u64)
+        },
+        false -> {}
+    }
+}
+
+machine poison_u32_slice_pr(
+    buf: @mutable [u32],
+    val: u32,
+    idx: u64
+)
+    requires idx <= buf.length
+    terminates by buf.length - idx
+{
+    transition idx < buf.length {
+        true -> {
+            buf[idx] = val;
+            poison_u32_slice_pr(buf, val, idx + 1u64)
+        },
+        false -> {}
+    }
+}
+
+// Build a 300-service dense cyclic DAG stored in reverse ID order (1299 down to 1000)
+// with 2 parents per node (598 parent edges > legacy 512 pending cap, 300 services > 256 cap).
+machine fill_service_graph_300(
+    services: @mutable [|dc|::ServiceParentNode],
+    parent_pool: @mutable [u32],
+    idx: u64
+)
+    requires idx <= 300u64 && services.length >= 300u64 && parent_pool.length >= 600u64
+    terminates by 300u64 - idx
+{
+    transition idx == 300u64 {
+        true -> {},
+        false -> {
+            let sid_offset: u64 = 299u64 - idx;
+            let sid: u32 = (1000u64 + sid_offset) as u32;
+            let p_start: u64 = idx * 2u64;
+            match sid_offset == 0u64 {
+                true -> {
+                    // Add back-edge from root (1000) to leaf (1299) to exercise cycle termination.
+                    parent_pool[p_start] = 1299u32;
+                    services[idx] = |dc|::ServiceParentNode { service_id: sid, parents_start: p_start, parents_len: 1u64 };
+                },
+                false ->
+                    match sid_offset == 1u64 {
+                        true -> {
+                            parent_pool[p_start] = 1000u32;
+                            parent_pool[p_start + 1u64] = 1000u32;
+                            services[idx] = |dc|::ServiceParentNode { service_id: sid, parents_start: p_start, parents_len: 2u64 };
+                        },
+                        false -> {
+                            parent_pool[p_start] = (1000u64 + (sid_offset - 1u64)) as u32;
+                            parent_pool[p_start + 1u64] = (1000u64 + (sid_offset - 2u64)) as u32;
+                            services[idx] = |dc|::ServiceParentNode { service_id: sid, parents_start: p_start, parents_len: 2u64 };
+                        }
+                    }
+            };
+            fill_service_graph_300(services, parent_pool, idx + 1u64)
+        }
+    }
+}
+
+machine verify_service_reach_300(
+    reach: @[u32],
+    idx: u64
+)
+    requires idx <= 300u64 && reach.length >= 300u64
+    crashes? Trap
+    terminates by 300u64 - idx
+{
+    transition idx == 300u64 {
+        true -> {},
+        false -> {
+            require_true(reach[idx] == (1000u64 + idx) as u32);
+            verify_service_reach_300(reach, idx + 1u64)
+        }
+    }
+}
+
+machine fill_policy_rows_rev_pr(
+    rows: @mutable [|dc|::ScopedPolicyRow],
+    base: u64,
+    count: u64,
+    idx: u64
+)
+    requires idx <= count && count <= rows.length && base <= 10000u64 && count <= 1000u64
+    terminates by count - idx
+{
+    transition idx == count {
+        true -> {},
+        false -> {
+            let key: u64 = base + ((count - 1u64) - idx);
+            rows[idx] = |dc|::ScopedPolicyRow { identity_key: key, record_hash: key * 37u64 + 13u64 };
+            fill_policy_rows_rev_pr(rows, base, count, idx + 1u64)
+        }
+    }
+}
+
+machine verify_merged_rows_180_pr(
+    rows: @[|dc|::ScopedPolicyRow],
+    idx: u64
+)
+    requires idx <= 180u64 && rows.length >= 180u64
+    crashes? Trap
+    terminates by 180u64 - idx
+{
+    transition idx == 180u64 {
+        true -> {},
+        false -> {
+            let expected_key: u64 = 100u64 + idx;
+            require_true(rows[idx].identity_key == expected_key && rows[idx].record_hash == expected_key * 37u64 + 13u64);
+            verify_merged_rows_180_pr(rows, idx + 1u64)
+        }
+    }
+}
+
+public machine test_expand_service_reach_and_merge_scopes_indexed(
+    bufs: @mutable PackageReviewTestBufs
+)
+    satisfies PackageReviewTests::run
+    crashes? Trap
+{
+    // 1. Service reach closure beyond legacy 256-service / 512-pending caps (300 services, 599 edges, cycle).
+    mutable services_300: [|dc|::ServiceParentNode; 300];
+    mutable parent_pool_600: [u32; 600];
+    fill_service_graph_300(@mutable services_300[..], @mutable parent_pool_600[..], 0u64);
+    let direct_leaf: [u32; 2] = [1299u32, 1299u32];
+
+    // 1a. Poisoned prime hash table (389 slots) + poisoned visited/pending/staged scratch.
+    mutable slots_prime: [u64; 389];
+    mutable visited_300: [bool; 300];
+    mutable pending_300: [u64; 300];
+    mutable staged_300: [u32; 300];
+    mutable out_300: [u32; 300];
+    poison_u64_slice_pr(@mutable slots_prime[..], 777u64, 0u64);
+    poison_bool_slice_pr(@mutable visited_300[..], true, 0u64);
+    poison_u64_slice_pr(@mutable pending_300[..], 999u64, 0u64);
+    poison_u32_slice_pr(@mutable staged_300[..], 888u32, 0u64);
+
+    let r_prime: |dc|::ServiceReachOutcome = |pre|::review_expand_instruction_service_reach_indexed(
+        @services_300[..],
+        @parent_pool_600[..],
+        @direct_leaf[..],
+        @mutable slots_prime[..],
+        @mutable visited_300[..],
+        @mutable pending_300[..],
+        @mutable staged_300[..],
+        @mutable out_300[..]
+    );
+    require_true(r_prime.status == |dc|::DC_OK && r_prime.reach_count == 300u64);
+    verify_service_reach_300(@out_300[..], 0u64);
+
+    // 1b. Exact 100%-load hash table (300 slots for 300 services) also succeeds with identical output.
+    mutable slots_exact: [u64; 300];
+    poison_u64_slice_pr(@mutable slots_exact[..], 555u64, 0u64);
+    poison_u32_slice_pr(@mutable out_300[..], 0u32, 0u64);
+    let r_exact: |dc|::ServiceReachOutcome = |pre|::review_expand_instruction_service_reach_indexed(
+        @services_300[..],
+        @parent_pool_600[..],
+        @direct_leaf[..],
+        @mutable slots_exact[..],
+        @mutable visited_300[..],
+        @mutable pending_300[..],
+        @mutable staged_300[..],
+        @mutable out_300[..]
+    );
+    require_true(r_exact.status == |dc|::DC_OK && r_exact.reach_count == 300u64);
+    verify_service_reach_300(@out_300[..], 0u64);
+
+    // 1c. Legacy parity on duplicate service_id (first declaration wins) + diamond + cycle.
+    let dup_services: [|dc|::ServiceParentNode; 4] = [
+        |dc|::ServiceParentNode { service_id: 20u32, parents_start: 0u64, parents_len: 1u64 },
+        |dc|::ServiceParentNode { service_id: 10u32, parents_start: 1u64, parents_len: 1u64 },
+        |dc|::ServiceParentNode { service_id: 20u32, parents_start: 2u64, parents_len: 1u64 },
+        |dc|::ServiceParentNode { service_id: 30u32, parents_start: 0u64, parents_len: 0u64 }
+    ];
+    let dup_parents: [u32; 3] = [10u32, 20u32, 30u32];
+    let dup_direct: [u32; 1] = [20u32];
+    mutable leg_pend: [u32; 16];
+    mutable leg_out: [u32; 8];
+    mutable idx_out: [u32; 8];
+    let leg_res: |dc|::ServiceReachOutcome = |dc|::expand_instruction_service_reach(
+        @dup_services[..],
+        @dup_parents[..],
+        @dup_direct[..],
+        @mutable leg_pend[..],
+        @mutable leg_out[..]
+    );
+    let idx_res: |dc|::ServiceReachOutcome = |pre|::review_expand_instruction_service_reach_indexed(
+        @dup_services[..],
+        @dup_parents[..],
+        @dup_direct[..],
+        @mutable slots_prime[..],
+        @mutable visited_300[..],
+        @mutable pending_300[..],
+        @mutable staged_300[..],
+        @mutable idx_out[..]
+    );
+    require_true(leg_res.status == |dc|::DC_OK && idx_res.status == |dc|::DC_OK && leg_res.reach_count == 2u64 && idx_res.reach_count == 2u64);
+    require_true(leg_out[0u64] == 10u32 && idx_out[0u64] == 10u32 && leg_out[1u64] == 20u32 && idx_out[1u64] == 20u32);
+
+    // 1d. Fail-closed negative twins for expand_instruction_service_reach_indexed (out_reach untouched on refusal).
+    out_300[0u64] = 424242u32;
+    let missing_direct: [u32; 1] = [9999u32];
+    let r_miss: |dc|::ServiceReachOutcome = |pre|::review_expand_instruction_service_reach_indexed(
+        @services_300[..],
+        @parent_pool_600[..],
+        @missing_direct[..],
+        @mutable slots_prime[..],
+        @mutable visited_300[..],
+        @mutable pending_300[..],
+        @mutable staged_300[..],
+        @mutable out_300[..]
+    );
+    require_true(r_miss.status == |dc|::DC_ERR_MISSING_SERVICE_DECL && r_miss.reach_count == 0u64 && out_300[0u64] == 424242u32);
+
+    let r_short_out: |dc|::ServiceReachOutcome = |pre|::review_expand_instruction_service_reach_indexed(
+        @services_300[..],
+        @parent_pool_600[..],
+        @direct_leaf[..],
+        @mutable slots_prime[..],
+        @mutable visited_300[..],
+        @mutable pending_300[..],
+        @mutable staged_300[..],
+        @mutable out_300[0u64..100u64]
+    );
+    require_true(r_short_out.status == |dc|::DC_ERR_CAPACITY && r_short_out.reach_count == 0u64 && out_300[0u64] == 424242u32);
+
+    let r_short_slots: |dc|::ServiceReachOutcome = |pre|::review_expand_instruction_service_reach_indexed(
+        @services_300[..],
+        @parent_pool_600[..],
+        @direct_leaf[..],
+        @mutable slots_prime[0u64..100u64],
+        @mutable visited_300[..],
+        @mutable pending_300[..],
+        @mutable staged_300[..],
+        @mutable out_300[..]
+    );
+    require_true(r_short_slots.status == |dc|::DC_ERR_CAPACITY && out_300[0u64] == 424242u32);
+
+    // 2. Indexed O((P+B) log(P+B)) merge_declaration_scopes_indexed on 120 product + 120 build (60 shared -> 180).
+    mutable prod_120: [|dc|::ScopedPolicyRow; 120];
+    mutable build_120: [|dc|::ScopedPolicyRow; 120];
+    mutable merged_180: [|dc|::ScopedPolicyRow; 180];
+    fill_policy_rows_rev_pr(@mutable prod_120[..], 100u64, 120u64, 0u64);
+    fill_policy_rows_rev_pr(@mutable build_120[..], 160u64, 120u64, 0u64);
+
+    // 2a. Poisoned prime slot tables (149 slots each).
+    mutable p_slots_prime: [u64; 149];
+    mutable b_slots_prime: [u64; 149];
+    poison_u64_slice_pr(@mutable p_slots_prime[..], 42u64, 0u64);
+    poison_u64_slice_pr(@mutable b_slots_prime[..], 42u64, 0u64);
+    let m_prime: |dc|::MergeScopesOutcome = |pre|::review_merge_declaration_scopes_indexed(
+        @prod_120[..],
+        @build_120[..],
+        @mutable p_slots_prime[..],
+        @mutable b_slots_prime[..],
+        @mutable merged_180[..]
+    );
+    require_true(m_prime.status == |dc|::MERGE_SCOPES_OK && m_prime.count == 180u64);
+    verify_merged_rows_180_pr(@merged_180[..], 0u64);
+
+    // 2b. Exact 100%-load slot tables (120 slots each) also succeed.
+    mutable p_slots_exact: [u64; 120];
+    mutable b_slots_exact: [u64; 120];
+    poison_u64_slice_pr(@mutable p_slots_exact[..], 99u64, 0u64);
+    poison_u64_slice_pr(@mutable b_slots_exact[..], 99u64, 0u64);
+    let m_exact: |dc|::MergeScopesOutcome = |pre|::review_merge_declaration_scopes_indexed(
+        @prod_120[..],
+        @build_120[..],
+        @mutable p_slots_exact[..],
+        @mutable b_slots_exact[..],
+        @mutable merged_180[..]
+    );
+    require_true(m_exact.status == |dc|::MERGE_SCOPES_OK && m_exact.count == 180u64);
+    verify_merged_rows_180_pr(@merged_180[..], 0u64);
+
+    // 2c. Fail-closed negative twins for merge_declaration_scopes_indexed (out untouched on refusal).
+    merged_180[0u64] = |dc|::ScopedPolicyRow { identity_key: 777777u64, record_hash: 888888u64 };
+    // Undersized out slice -> MERGE_SCOPES_ERR_CAPACITY.
+    let m_short: |dc|::MergeScopesOutcome = |pre|::review_merge_declaration_scopes_indexed(
+        @prod_120[..],
+        @build_120[..],
+        @mutable p_slots_prime[..],
+        @mutable b_slots_prime[..],
+        @mutable merged_180[0u64..150u64]
+    );
+    require_true(m_short.status == |dc|::MERGE_SCOPES_ERR_CAPACITY && merged_180[0u64].identity_key == 777777u64);
+
+    // Undersized slot table -> MERGE_SCOPES_ERR_CAPACITY.
+    let m_short_slots: |dc|::MergeScopesOutcome = |pre|::review_merge_declaration_scopes_indexed(
+        @prod_120[..],
+        @build_120[..],
+        @mutable p_slots_prime[0u64..80u64],
+        @mutable b_slots_prime[..],
+        @mutable merged_180[..]
+    );
+    require_true(m_short_slots.status == |dc|::MERGE_SCOPES_ERR_CAPACITY && merged_180[0u64].identity_key == 777777u64);
+
+    // Cross-scope record_hash conflict -> MERGE_SCOPES_ERR_CONFLICT_ACROSS_SCOPES.
+    let saved_build_row: |dc|::ScopedPolicyRow = build_120[100u64];
+    build_120[100u64].record_hash = saved_build_row.record_hash ^ 1u64;
+    let m_conflict: |dc|::MergeScopesOutcome = |pre|::review_merge_declaration_scopes_indexed(
+        @prod_120[..],
+        @build_120[..],
+        @mutable p_slots_prime[..],
+        @mutable b_slots_prime[..],
+        @mutable merged_180[..]
+    );
+    require_true(m_conflict.status == |dc|::MERGE_SCOPES_ERR_CONFLICT_ACROSS_SCOPES && merged_180[0u64].identity_key == 777777u64);
+    build_120[100u64] = saved_build_row;
+
+    // Duplicate identity within build scope -> MERGE_SCOPES_ERR_DUPLICATE_IN_SCOPE.
+    build_120[119u64].identity_key = build_120[0u64].identity_key;
+    let m_dup_b: |dc|::MergeScopesOutcome = |pre|::review_merge_declaration_scopes_indexed(
+        @prod_120[..],
+        @build_120[..],
+        @mutable p_slots_prime[..],
+        @mutable b_slots_prime[..],
+        @mutable merged_180[..]
+    );
+    require_true(m_dup_b.status == |dc|::MERGE_SCOPES_ERR_DUPLICATE_IN_SCOPE && merged_180[0u64].identity_key == 777777u64);
+
+    // Duplicate identity within product scope -> MERGE_SCOPES_ERR_DUPLICATE_IN_SCOPE.
+    prod_120[119u64].identity_key = prod_120[0u64].identity_key;
+    let m_dup_p: |dc|::MergeScopesOutcome = |pre|::review_merge_declaration_scopes_indexed(
+        @prod_120[..],
+        @build_120[..],
+        @mutable p_slots_prime[..],
+        @mutable b_slots_prime[..],
+        @mutable merged_180[..]
+    );
+    require_true(m_dup_p.status == |dc|::MERGE_SCOPES_ERR_DUPLICATE_IN_SCOPE && merged_180[0u64].identity_key == 777777u64);
+}
