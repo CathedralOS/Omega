@@ -7,6 +7,7 @@ These temporary host scripts follow the
 [whole-chain minimization contract](../../bootstrap/MINIMIZATION.md).
 
 ```sh
+mbx build --release -p xtask
 sh tools/bootstrap/check-chain-hygiene.sh
 sh tests/bootstrap/interpreted/alpha-beta-edge.sh --edge
 ```
@@ -62,8 +63,9 @@ these pins. They checked records produced by the programs that consume the
 bytes, never by grepping docs for copied hashes or sizes. The linked audit and
 profile docs describe each artifact and its requirements.
 
-`check-chain-hygiene.sh` checks the Alpha and Beta artifacts and all declared
-compiler source bundles. It verifies that manifest members and bootstrap steps
+`check-chain-hygiene.sh` checks the selected Alpha seed, Beta compiler,
+Gamma evaluator, compiler source bundles, gate drivers, control manifests
+and request inputs. It verifies that manifest members and bootstrap steps
 omit the Rust compiler, and that the Delta interpreter's source list and
 Epsilon compiler and runtime lists resolve to files inside their own language
 directories. Alpha and Beta use flat seed directories; Gamma, Delta, Epsilon,

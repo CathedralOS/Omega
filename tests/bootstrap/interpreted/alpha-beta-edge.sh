@@ -116,8 +116,7 @@ ALPHA_NORM_EOF
       # the annotated .hex listing and the committed forge re-emits it. That
       # comparison needs only the built xtask binary, so it also runs on hosts
       # (like this Linux checkout) where the container itself cannot execute.
-      _xtask_bin=${OMEGA_XTASK_BIN:-"$OMEGA_REPO_ROOT/target/debug/xtask"}
-      if [ -x "$_xtask_bin" ]; then
+      if [ -x "$OMEGA_XTASK_BIN" ]; then
         provenance_ran=$((provenance_ran + 1))
         if bootstrap_xtask alpha-forge \
             "$OMEGA_PATH_ALPHA/alpha_x64_windows.hex" --check \
@@ -180,11 +179,7 @@ fi
 
 echo "--- reconstruction (trusted Beta compiler) ---"
 if [ "$ALPHA_SEED_EXECUTABLE" = 1 ]; then
-  if [ -f "$OMEGA_REPO_ROOT/tests/bootstrap/interpreted/beta/compiler/reconstruction.sh" ]; then
-    if sh "$OMEGA_REPO_ROOT/tests/bootstrap/interpreted/beta/compiler/reconstruction.sh"; then :; else rc=1; fi
-  else
-    echo "reconstruction SKIP - Beta compiler gate not found"
-  fi
+  if sh "$OMEGA_REPO_ROOT/tests/bootstrap/interpreted/beta/compiler/reconstruction.sh"; then :; else rc=1; fi
 else
   echo "Beta compiler reconstruction: requires macOS arm64, Linux x86-64, or Windows x64" >&2
   refused=1

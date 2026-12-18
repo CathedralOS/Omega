@@ -8,8 +8,8 @@ OMEGA_REPO_ROOT=$(CDPATH= cd -- "$TEST_DIR/../../.." && pwd -P)
 cd "$OMEGA_REPO_ROOT"
 
 command -v mbx >/dev/null 2>&1 || {
-  echo "source closure: skipped (mbx absent)"
-  exit 0
+  echo "source closure: mbx is required to run the tests" >&2
+  exit 2
 }
 
-mbx test -p xtask source_closure < /dev/null
+mbx test --release -p xtask source_closure < /dev/null

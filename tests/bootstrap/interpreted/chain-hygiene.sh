@@ -5,11 +5,7 @@ set -eu
 TEST_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
 OMEGA_REPO_ROOT=$(CDPATH= cd -- "$TEST_DIR/../../.." && pwd -P)
 . "$OMEGA_REPO_ROOT/tools/bootstrap/paths.sh"
-
-# Reuse the built developer verifier for each copied/archive fixture. Its
-# explicit --root selects the fixture; the source construction has no Rust step.
-OMEGA_XTASK_BIN=${OMEGA_XTASK_BIN:-"$OMEGA_REPO_ROOT/target/debug/xtask"}
-export OMEGA_XTASK_BIN
+. "$OMEGA_REPO_ROOT/tools/bootstrap/alpha/seed_env.sh"
 
 command -v git >/dev/null 2>&1 || {
   echo "bootstrap owner inventory: skipped (git absent)"
@@ -84,6 +80,11 @@ do
   fi
 done
 expect_result accepted 'archive without bootstrap experiments'
+
+reconstruction=tests/bootstrap/interpreted/beta/compiler/reconstruction.sh
+mv "$FIXTURE_ROOT/$reconstruction" "$FIXTURE_PARENT/reconstruction.sh"
+expect_result rejected 'archive without Beta reconstruction' 'Beta reconstruction gate'
+mv "$FIXTURE_PARENT/reconstruction.sh" "$FIXTURE_ROOT/$reconstruction"
 
 reject_list_member() {
   listing=$FIXTURE_ROOT/bootstrap/$1
@@ -166,24 +167,29 @@ do
   git -C "$FIXTURE_ROOT" rm -q --cached "$tree/retired/unexpected.source"
 done
 
-# The Epsilon interpreter entry is separately bound beside its implementation.
-printf 'x' >> "$FIXTURE_ROOT/bootstrap/epsilon/interpreter.delta"
-expect_result rejected 'changed Epsilon interpreter entry' 'interpreter.delta'
-git -C "$FIXTURE_ROOT" checkout -- bootstrap/epsilon/interpreter.delta
+# Corrupt one bound input at a time and require its own diagnostic.
+reject_changed_input() {
+  relative=${1#"$OMEGA_REPO_ROOT/"}
+  printf 'x' >> "$FIXTURE_ROOT/$relative"
+  expect_result rejected "changed $relative" "${2:-${relative##*/}}"
+  git -C "$FIXTURE_ROOT" checkout -- "$relative"
+}
 
-# Gate-local prefix entries are bound subjects: corrupting one must fail the
-# chain gate even though every canonical compiler closure stays byte-exact.
-printf 'x' >> "$FIXTURE_ROOT/tests/bootstrap/interpreted/delta/staged-compiler/development_driver.gamma"
-expect_result rejected 'modified staged-compiler prefix entry' 'development_driver.gamma'
-git -C "$FIXTURE_ROOT" checkout -- tests/bootstrap/interpreted/delta/staged-compiler/development_driver.gamma
+reject_changed_input "$OMEGA_PATH_ALPHA/$ALPHA_SEED"
+reject_changed_input "$OMEGA_PATH_BETA_COMPILER_TAPE"
+reject_changed_input "$OMEGA_PATH_GAMMA_EVALUATOR_TAPE"
+reject_changed_input "$OMEGA_PATH_DELTA_COMPILER_DEVELOPMENT_ENTRY"
+reject_changed_input "$OMEGA_PATH_DELTA_LOWERING_PLAN_DRIVER"
+reject_changed_input "$OMEGA_PATH_EPSILON_EVALUATOR_ENTRY"
+reject_changed_input "$OMEGA_PATH_EPSILON_RUNTIME_INVARIANTS_CONTROLS_SOURCES" 'runtime-invariants manifest'
+reject_changed_input "$OMEGA_PATH_OMEGA_PARSER_ENTRY"
+reject_changed_input "$OMEGA_PATH_OMEGA_EXECUTABLE_ENTRIES/matrix/controls_b.epsilon"
 
-printf 'x' >> "$FIXTURE_ROOT/tests/bootstrap/interpreted/omega-parser/main.epsilon"
-expect_result rejected 'modified parser-gate prefix entry' 'main.epsilon'
-git -C "$FIXTURE_ROOT" checkout -- tests/bootstrap/interpreted/omega-parser/main.epsilon
-
-printf 'x' >> "$FIXTURE_ROOT/tests/bootstrap/conformance/omega/matrix/controls_b.epsilon"
-expect_result rejected 'modified executable-gate prefix entry' 'controls_b.epsilon'
-git -C "$FIXTURE_ROOT" checkout -- tests/bootstrap/conformance/omega/matrix/controls_b.epsilon
+# The old positive pin belongs to the implicit-discard refusal case.
+subject=tests/bootstrap/conformance/omega/program.omg
+cp "$FIXTURE_ROOT/tests/bootstrap/conformance/omega/values/implicit_discard.omg" "$FIXTURE_ROOT/$subject"
+expect_result rejected 'implicit discard substituted for the canonical request' 'program.omg'
+git -C "$FIXTURE_ROOT" checkout -- "$subject"
 
 git -C "$FIXTURE_ROOT" add -f source/retired/.DS_Store
 expect_result rejected 'tracked file matching an ignore pattern'

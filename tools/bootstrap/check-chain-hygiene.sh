@@ -5,13 +5,13 @@ set -eu
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
 OMEGA_REPO_ROOT=$(CDPATH= cd -- "$SCRIPT_DIR/../.." && pwd -P)
 . "$SCRIPT_DIR/paths.sh"
+. "$SCRIPT_DIR/beta/artifact_env.sh"
 . "$SCRIPT_DIR/delta/compiler_env.sh"
 . "$SCRIPT_DIR/epsilon/evaluator_env.sh"
 . "$SCRIPT_DIR/omega/compiler_env.sh"
 
-_xtask_bin=${OMEGA_XTASK_BIN:-"$OMEGA_REPO_ROOT/target/debug/xtask"}
-if [ ! -x "$_xtask_bin" ]; then
-  echo "bootstrap chain topology: xtask binary is not executable at $_xtask_bin" >&2
+if [ ! -x "$OMEGA_XTASK_BIN" ]; then
+  echo "bootstrap chain topology: xtask binary is not executable at $OMEGA_XTASK_BIN" >&2
   exit 1
 fi
 
@@ -89,7 +89,9 @@ done
   fail "bootstrap topology gate is not executable"
 [ -x "$OMEGA_REPO_ROOT/tests/bootstrap/interpreted/alpha-beta-edge.sh" ] ||
   fail "Alpha-to-Beta edge gate is not executable"
-xtask_usage=$("$_xtask_bin") ||
+[ -x "$OMEGA_REPO_ROOT/tests/bootstrap/interpreted/beta/compiler/reconstruction.sh" ] ||
+  fail "Beta reconstruction gate is not executable"
+xtask_usage=$("$OMEGA_XTASK_BIN") ||
   fail "xtask binary did not report its commands"
 printf '%s\n' "$xtask_usage" | grep -q 'gamma-invoke' ||
   fail "Gamma atomic invocation plumbing is absent from xtask"
@@ -228,6 +230,9 @@ sh "$OMEGA_REPO_ROOT/tools/rust_producer_omission.sh" ||
 # each require_* check binds the canonical entry, manifest, every member, the
 # packed closure, and the composed record to the audited edge records, and
 # refuses before any consumer could pack a substituted manifest.
+require_alpha_seed_identity "$OMEGA_PATH_ALPHA/$ALPHA_SEED"
+require_beta_compiler_identity
+require_gamma_evaluator_identity
 require_delta_compiler_identity
 require_epsilon_evaluator_identity
 require_epsilon_evaluator_entry_identity
@@ -238,6 +243,18 @@ require_omega_compiler_identity
 # raw-source prefix, so a substituted entry would otherwise pass the chain
 # gate without touching any canonical member.
 require_delta_compiler_development_entry_identity
+require_delta_lowering_plan_driver_identity
+require_delta_normalization_driver_identity
+require_delta_internal_boundary_controls_identity
+require_delta_emission_controls_identity
+
+require_epsilon_execution_driver_identity
+require_epsilon_checking_driver_identity
+require_epsilon_array_storage_driver_identity
+require_epsilon_checking_invariants_controls_identity
+require_epsilon_runtime_invariants_controls_identity
+require_epsilon_runtime_references_controls_identity
+require_epsilon_source_views_controls_identity
 
 # Every gate-local subject bound in the manifest env — each omega-* gate's
 # customer entry and the request fixture — packs on top of the bound compiler
@@ -250,6 +267,7 @@ require_omega_outcome_entry_identity
 require_omega_request_entry_identity
 require_omega_request_fixture_identity
 require_omega_executable_entries_identity
+require_omega_ocreq_entry_identity
 
 tracked_compiler_tapes=$(find \
   "$OMEGA_PATH_BETA_COMPILER" "$OMEGA_PATH_DELTA_COMPILER" \
