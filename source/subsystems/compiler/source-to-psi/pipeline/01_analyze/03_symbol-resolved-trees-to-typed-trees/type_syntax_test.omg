@@ -3048,3 +3048,392 @@ public machine test_type_syntax_entrypoints_provider_alias()
     resolved.provider_aliases[0].owner = 7u32;
     require_ok(|entry|::deferred_provider_alias(@resolved, 1u32));
 }
+
+public machine test_builtin_function_call_return_types_code_layout_and_address_of()
+    satisfies TypeSyntaxTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "code_layout address_of old holds embed flag";
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    |tside|::init_typed_side_table(@mutable typed);
+
+    let code_layout_data_name: u32 = |rside|::intern_name(@mutable resolved.names, "CodeLayout");
+    let code_layout_data_sym: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_DATA,
+        |rside|::ROOT_SYMBOL,
+        code_layout_data_name,
+        true,
+        0u32,
+        0u64,
+        1u64
+    );
+    let code_layout_fn_name: u32 = |rside|::intern_name(@mutable resolved.names, "code_layout");
+    let code_layout_fn_sym: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_BUILTIN_FUNCTION,
+        |rside|::ROOT_SYMBOL,
+        code_layout_fn_name,
+        true,
+        |rside|::NO_ROOT_DECLARATION,
+        0u64,
+        1u64
+    );
+    let address_of_fn_name: u32 = |rside|::intern_name(@mutable resolved.names, "address_of");
+    let address_of_fn_sym: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_BUILTIN_FUNCTION,
+        |rside|::ROOT_SYMBOL,
+        address_of_fn_name,
+        true,
+        |rside|::NO_ROOT_DECLARATION,
+        0u64,
+        1u64
+    );
+    let old_fn_name: u32 = |rside|::intern_name(@mutable resolved.names, "old");
+    let old_fn_sym: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_BUILTIN_FUNCTION,
+        |rside|::ROOT_SYMBOL,
+        old_fn_name,
+        true,
+        |rside|::NO_ROOT_DECLARATION,
+        0u64,
+        1u64
+    );
+    let holds_fn_name: u32 = |rside|::intern_name(@mutable resolved.names, "holds");
+    let holds_fn_sym: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_BUILTIN_FUNCTION,
+        |rside|::ROOT_SYMBOL,
+        holds_fn_name,
+        true,
+        |rside|::NO_ROOT_DECLARATION,
+        0u64,
+        1u64
+    );
+    let embed_fn_name: u32 = |rside|::intern_name(@mutable resolved.names, "embed");
+    let embed_fn_sym: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_BUILTIN_FUNCTION,
+        |rside|::ROOT_SYMBOL,
+        embed_fn_name,
+        true,
+        |rside|::NO_ROOT_DECLARATION,
+        0u64,
+        1u64
+    );
+
+    let probe_name: u32 = |rside|::intern_name(@mutable resolved.names, "probe");
+    let probe_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, probe_name, true, 0u32, 0u64, 1u64);
+    let flag_name: u32 = |rside|::intern_name(@mutable resolved.names, "flag");
+    let flag_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_PARAMETER, probe_sym, flag_name, false, 0u32, 0u64, 1u64);
+
+    let expected_code_layout_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, code_layout_data_sym, 0u32, 0u32);
+    let fn_params_start: u32 = typed.pool.args_count;
+    _ = |tside|::append_type_arg(@mutable typed.pool, |tside|::TYPE_BOOL);
+    let probe_fn_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, fn_params_start, 1u32, |tside|::TYPE_U64);
+    |type_declarations|::set_sym_type(@mutable typed, code_layout_data_sym, expected_code_layout_ty);
+    |type_declarations|::set_sym_type(@mutable typed, probe_sym, probe_fn_ty);
+    |type_declarations|::set_sym_type(@mutable typed, flag_sym, |tside|::TYPE_BOOL);
+
+    let flag_ident: |ids|::Identifier = |ids|::Identifier {
+        kind: |ids|::IDENT_KIND_SOURCE_BACKED,
+        source_span: |rel|::SyntaxSourceSpan {
+            source_id: 0u64,
+            span: |rel|::SyntaxSpan { start: 39u64, end: 43u64 }
+        },
+        ..
+    };
+    tables.expressions.path_members[0] = flag_ident;
+    tables.expressions.path_count = 1u32;
+
+    // Expr 0: flag (bool)
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Name { name: flag_ident, members: make_span(0, 1), .. };
+    resolved.expr_syms[0] = flag_sym;
+
+    tables.expressions.expression_handles[0] = make_handle(0);
+    tables.expressions.handle_count = 1u32;
+
+    // Expr 1: code_layout(flag) -> CodeLayout
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Call {
+        value: |exprs|::TableCallExpression { arguments: make_span(0, 1), .. }
+    };
+    resolved.expr_syms[1] = code_layout_fn_sym;
+
+    // Expr 2: address_of(flag) -> address
+    tables.expressions.nodes[2] = |exprs|::ExpressionNode::Call {
+        value: |exprs|::TableCallExpression { arguments: make_span(0, 1), .. }
+    };
+    resolved.expr_syms[2] = address_of_fn_sym;
+
+    // Expr 3: old(flag) -> bool (first argument type)
+    tables.expressions.nodes[3] = |exprs|::ExpressionNode::Call {
+        value: |exprs|::TableCallExpression { arguments: make_span(0, 1), .. }
+    };
+    resolved.expr_syms[3] = old_fn_sym;
+
+    // Expr 4: holds(flag) -> bool
+    tables.expressions.nodes[4] = |exprs|::ExpressionNode::Call {
+        value: |exprs|::TableCallExpression { arguments: make_span(0, 1), .. }
+    };
+    resolved.expr_syms[4] = holds_fn_sym;
+
+    // Expr 5: embed(flag) -> untyped int
+    tables.expressions.nodes[5] = |exprs|::ExpressionNode::Call {
+        value: |exprs|::TableCallExpression { arguments: make_span(0, 1), .. }
+    };
+    resolved.expr_syms[5] = embed_fn_sym;
+    tables.expressions.count = 6u64;
+
+    tables.statements.statements[0] = |flow|::StatementNode::Expression { expression: make_handle(1) };
+    tables.statements.statements[1] = |flow|::StatementNode::Expression { expression: make_handle(2) };
+    tables.statements.statements[2] = |flow|::StatementNode::Expression { expression: make_handle(3) };
+    tables.statements.statements[3] = |flow|::StatementNode::Expression { expression: make_handle(4) };
+    tables.statements.statements[4] = |flow|::StatementNode::Expression { expression: make_handle(5) };
+    tables.statements.handles[0] = make_handle(0);
+    tables.statements.handles[1] = make_handle(1);
+    tables.statements.handles[2] = make_handle(2);
+    tables.statements.handles[3] = make_handle(3);
+    tables.statements.handles[4] = make_handle(4);
+    tables.statements.count = 5u32;
+    tables.statements.handle_count = 5u32;
+
+    mutable params: |machines|::ParameterPage;
+    params.items[0] = |machines|::StateParameterNode { name: flag_ident, .. };
+    params.used = 1u32;
+    mutable clauses: |machines|::ClausePage;
+    let probe_decl: |machines|::Machine = |machines|::Machine { parameters: make_span(0, 1), statements: make_span(0, 5), .. };
+
+    |typer|::type_machine_body(source, @tables, @resolved, @params, @clauses, probe_decl, probe_sym, @mutable typed);
+    require_ok(|tside|::is_ok(@typed));
+    require_ok(typed.expr_types[1] == expected_code_layout_ty);
+    require_ok(typed.expr_types[2] == |tside|::TYPE_ADDRESS);
+    require_ok(typed.expr_types[3] == |tside|::TYPE_BOOL);
+    require_ok(typed.expr_types[4] == |tside|::TYPE_BOOL);
+    require_ok(typed.expr_types[5] == |tside|::TYPE_UNTYPED_INT);
+}
+
+public machine test_layout_storage_projection_carrier_init_and_accessor_coercion_twins()
+    satisfies TypeSyntaxTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "payload env_val ref_u8 mut_u8 ref_u64";
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    |tside|::init_typed_side_table(@mutable typed);
+
+    let layout_storage_name: u32 = |rside|::intern_name(@mutable resolved.names, "LayoutStorage");
+    let layout_storage_sym: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_DATA,
+        |rside|::ROOT_SYMBOL,
+        layout_storage_name,
+        true,
+        0u32,
+        0u64,
+        1u64
+    );
+    let accessor_name: u32 = |rside|::intern_name(@mutable resolved.names, "Accessor");
+    let accessor_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DATA, |rside|::ROOT_SYMBOL, accessor_name, true, 0u32, 0u64, 1u64);
+    let envelope_name: u32 = |rside|::intern_name(@mutable resolved.names, "Envelope");
+    let envelope_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DATA, |rside|::ROOT_SYMBOL, envelope_name, true, 0u32, 0u64, 1u64);
+    let payload_name: u32 = |rside|::intern_name(@mutable resolved.names, "payload");
+    let payload_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_FIELD, envelope_sym, payload_name, false, 0u32, 0u64, 1u64);
+    let policy_name: u32 = |rside|::intern_name(@mutable resolved.names, "MyLayout");
+    let policy_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DATA, |rside|::ROOT_SYMBOL, policy_name, true, 0u32, 0u64, 1u64);
+
+    let read_shared_name: u32 = |rside|::intern_name(@mutable resolved.names, "read_shared");
+    let read_shared_sym: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_MACHINE,
+        |rside|::ROOT_SYMBOL,
+        read_shared_name,
+        true,
+        0u32,
+        0u64,
+        1u64
+    );
+    let write_mut_name: u32 = |rside|::intern_name(@mutable resolved.names, "write_mut");
+    let write_mut_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, write_mut_name, true, 0u32, 0u64, 1u64);
+    let probe_name: u32 = |rside|::intern_name(@mutable resolved.names, "probe");
+    let probe_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, probe_name, true, 0u32, 0u64, 1u64);
+
+    let env_param_name: u32 = |rside|::intern_name(@mutable resolved.names, "env_val");
+    let env_param_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_PARAMETER, probe_sym, env_param_name, false, 0u32, 0u64, 1u64);
+    let ref_u8_name: u32 = |rside|::intern_name(@mutable resolved.names, "ref_u8");
+    let ref_u8_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_PARAMETER, probe_sym, ref_u8_name, false, 1u32, 0u64, 1u64);
+    let mut_u8_name: u32 = |rside|::intern_name(@mutable resolved.names, "mut_u8");
+    let mut_u8_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_PARAMETER, probe_sym, mut_u8_name, false, 2u32, 0u64, 1u64);
+    let ref_u64_name: u32 = |rside|::intern_name(@mutable resolved.names, "ref_u64");
+    let ref_u64_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_PARAMETER, probe_sym, ref_u64_name, false, 3u32, 0u64, 1u64);
+    let storage_local_name: u32 = |rside|::intern_name(@mutable resolved.names, "storage");
+    let storage_local_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_LOCAL, probe_sym, storage_local_name, false, 0u32, 0u64, 1u64);
+
+    let envelope_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, envelope_sym, 0u32, 0u32);
+    let policy_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, policy_sym, 0u32, 0u32);
+    let storage_args_start: u32 = typed.pool.args_count;
+    _ = |tside|::append_type_arg(@mutable typed.pool, envelope_ty);
+    _ = |tside|::append_type_arg(@mutable typed.pool, policy_ty);
+    let layout_storage_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_GENERIC_INSTANCE, layout_storage_sym, storage_args_start, 2u32);
+
+    let accessor_args_start: u32 = typed.pool.args_count;
+    _ = |tside|::append_type_arg(@mutable typed.pool, |tside|::TYPE_U8);
+    let accessor_u8_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_GENERIC_INSTANCE, accessor_sym, accessor_args_start, 1u32);
+    let shared_accessor_u8_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, accessor_u8_ty, |tside|::REF_ACCESS_SHARED, 0u32);
+    let mut_accessor_u8_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, accessor_u8_ty, |tside|::REF_ACCESS_MUTABLE, 0u32);
+    let shared_u8_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, |tside|::TYPE_U8, |tside|::REF_ACCESS_SHARED, 0u32);
+    let mut_u8_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, |tside|::TYPE_U8, |tside|::REF_ACCESS_MUTABLE, 0u32);
+    let shared_u64_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, |tside|::TYPE_U64, |tside|::REF_ACCESS_SHARED, 0u32);
+
+    let rs_params_start: u32 = typed.pool.args_count;
+    _ = |tside|::append_type_arg(@mutable typed.pool, shared_accessor_u8_ty);
+    let read_shared_fn_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, rs_params_start, 1u32, |tside|::TYPE_U8);
+    let wm_params_start: u32 = typed.pool.args_count;
+    _ = |tside|::append_type_arg(@mutable typed.pool, mut_accessor_u8_ty);
+    let write_mut_fn_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, wm_params_start, 1u32, |tside|::TYPE_UNIT);
+    let probe_fn_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, 0u32, 0u32, |tside|::TYPE_UNIT);
+
+    |type_declarations|::set_sym_type(@mutable typed, envelope_sym, envelope_ty);
+    |type_declarations|::set_sym_type(@mutable typed, payload_sym, |tside|::TYPE_U8);
+    |type_declarations|::set_sym_type(@mutable typed, policy_sym, policy_ty);
+    |type_declarations|::set_sym_type(@mutable typed, read_shared_sym, read_shared_fn_ty);
+    |type_declarations|::set_sym_type(@mutable typed, write_mut_sym, write_mut_fn_ty);
+    |type_declarations|::set_sym_type(@mutable typed, probe_sym, probe_fn_ty);
+    |type_declarations|::set_sym_type(@mutable typed, env_param_sym, envelope_ty);
+    |type_declarations|::set_sym_type(@mutable typed, ref_u8_sym, shared_u8_ty);
+    |type_declarations|::set_sym_type(@mutable typed, mut_u8_sym, mut_u8_ty);
+    |type_declarations|::set_sym_type(@mutable typed, ref_u64_sym, shared_u64_ty);
+
+    let payload_ident: |ids|::Identifier = |ids|::Identifier {
+        kind: |ids|::IDENT_KIND_SOURCE_BACKED,
+        source_span: |rel|::SyntaxSourceSpan {
+            source_id: 0u64,
+            span: |rel|::SyntaxSpan { start: 0u64, end: 7u64 }
+        },
+        ..
+    };
+    let env_ident: |ids|::Identifier = |ids|::Identifier {
+        kind: |ids|::IDENT_KIND_SOURCE_BACKED,
+        source_span: |rel|::SyntaxSourceSpan {
+            source_id: 0u64,
+            span: |rel|::SyntaxSpan { start: 8u64, end: 15u64 }
+        },
+        ..
+    };
+
+    // TypeRef 0: LayoutStorage<Envelope, MyLayout>
+    tables.type_references.nodes[0] = |types|::TypeReferenceNode::Named { name: |types|::StaticName { .. } };
+    tables.type_references.count = 1u64;
+    typed.type_ref_types[0] = layout_storage_ty;
+
+    // Expr 0: env_val (Envelope)
+    // Expr 1: storage (LayoutStorage<Envelope, MyLayout>)
+    // Expr 2: storage.payload -> u8 (transparent LayoutStorage unwrap)
+    // Expr 3: ref_u8 (@u8)
+    // Expr 4: mut_u8 (@mutable u8)
+    // Expr 5: ref_u64 (@u64)
+    // Expr 6: read_shared(ref_u8) -> u8 (@u8 -> @Accessor<u8>)
+    // Expr 7: read_shared(mut_u8) -> u8 (@mutable u8 -> @Accessor<u8>)
+    // Expr 8: write_mut(mut_u8) -> () (@mutable u8 -> @mutable Accessor<u8>)
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Name { name: env_ident, .. };
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Name { name: env_ident, .. };
+    tables.expressions.nodes[2] = |exprs|::ExpressionNode::Member {
+        value: |exprs|::TableMemberExpression { receiver: make_handle(1), member: payload_ident, .. }
+    };
+    tables.expressions.nodes[3] = |exprs|::ExpressionNode::Name { name: env_ident, .. };
+    tables.expressions.nodes[4] = |exprs|::ExpressionNode::Name { name: env_ident, .. };
+    tables.expressions.nodes[5] = |exprs|::ExpressionNode::Name { name: env_ident, .. };
+    tables.expressions.expression_handles[0] = make_handle(3);
+    tables.expressions.expression_handles[1] = make_handle(4);
+    tables.expressions.expression_handles[2] = make_handle(5);
+    tables.expressions.handle_count = 3u32;
+    tables.expressions.nodes[6] = |exprs|::ExpressionNode::Call {
+        value: |exprs|::TableCallExpression { arguments: make_span(0, 1), .. }
+    };
+    tables.expressions.nodes[7] = |exprs|::ExpressionNode::Call {
+        value: |exprs|::TableCallExpression { arguments: make_span(1, 1), .. }
+    };
+    tables.expressions.nodes[8] = |exprs|::ExpressionNode::Call {
+        value: |exprs|::TableCallExpression { arguments: make_span(1, 1), .. }
+    };
+    tables.expressions.count = 9u64;
+
+    resolved.expr_syms[0] = env_param_sym;
+    resolved.expr_syms[1] = storage_local_sym;
+    resolved.expr_syms[3] = ref_u8_sym;
+    resolved.expr_syms[4] = mut_u8_sym;
+    resolved.expr_syms[5] = ref_u64_sym;
+    resolved.expr_syms[6] = read_shared_sym;
+    resolved.expr_syms[7] = read_shared_sym;
+    resolved.expr_syms[8] = write_mut_sym;
+    resolved.local_syms[0] = storage_local_sym;
+
+    // Stmt 0: mutable storage: LayoutStorage<Envelope, MyLayout> = env_val;
+    tables.statements.statements[0] = |flow|::StatementNode::LocalData {
+        value: |flow|::TableLocalData {
+            is_mutable: true,
+            name: env_ident,
+            type_reference: make_handle(0),
+            initial_value: make_handle(0),
+            ..
+        }
+    };
+    tables.statements.statements[1] = |flow|::StatementNode::Expression { expression: make_handle(2) };
+    tables.statements.statements[2] = |flow|::StatementNode::Expression { expression: make_handle(6) };
+    tables.statements.statements[3] = |flow|::StatementNode::Expression { expression: make_handle(7) };
+    tables.statements.statements[4] = |flow|::StatementNode::Expression { expression: make_handle(8) };
+    tables.statements.handles[0] = make_handle(0);
+    tables.statements.handles[1] = make_handle(1);
+    tables.statements.handles[2] = make_handle(2);
+    tables.statements.handles[3] = make_handle(3);
+    tables.statements.handles[4] = make_handle(4);
+    tables.statements.count = 5u32;
+    tables.statements.handle_count = 5u32;
+
+    mutable params: |machines|::ParameterPage;
+    mutable clauses: |machines|::ClausePage;
+    let probe_decl: |machines|::Machine = |machines|::Machine { statements: make_span(0, 5), .. };
+
+    |typer|::type_machine_body(source, @tables, @resolved, @params, @clauses, probe_decl, probe_sym, @mutable typed);
+    require_ok(|tside|::is_ok(@typed));
+    require_ok(typed.expr_types[2] == |tside|::TYPE_U8);
+    require_ok(typed.expr_types[6] == |tside|::TYPE_U8);
+    require_ok(typed.expr_types[7] == |tside|::TYPE_U8);
+    require_ok(typed.expr_types[8] == |tside|::TYPE_UNIT);
+
+    // Negative twin 1: passing `@u64` to `@Accessor<u8>` must refuse with TYPE_REFUSAL_TYPE_MISMATCH.
+    tables.expressions.nodes[6] = |exprs|::ExpressionNode::Call {
+        value: |exprs|::TableCallExpression { arguments: make_span(2, 1), .. }
+    };
+    typed.refusal = |tside|::TypeRefusal { .. };
+    |typer|::type_machine_body(source, @tables, @resolved, @params, @clauses, probe_decl, probe_sym, @mutable typed);
+    require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_TYPE_MISMATCH);
+
+    // Negative twin 2: passing shared `@u8` to `@mutable Accessor<u8>` must refuse with TYPE_REFUSAL_TYPE_MISMATCH.
+    tables.expressions.nodes[6] = |exprs|::ExpressionNode::Call {
+        value: |exprs|::TableCallExpression { arguments: make_span(0, 1), .. }
+    };
+    tables.expressions.nodes[8] = |exprs|::ExpressionNode::Call {
+        value: |exprs|::TableCallExpression { arguments: make_span(0, 1), .. }
+    };
+    typed.refusal = |tside|::TypeRefusal { .. };
+    |typer|::type_machine_body(source, @tables, @resolved, @params, @clauses, probe_decl, probe_sym, @mutable typed);
+    require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_TYPE_MISMATCH);
+
+    // Negative twin 3: initializing `LayoutStorage<Envelope, MyLayout>` from `u64` must refuse with TYPE_REFUSAL_TYPE_MISMATCH.
+    tables.expressions.nodes[8] = |exprs|::ExpressionNode::Call {
+        value: |exprs|::TableCallExpression { arguments: make_span(1, 1), .. }
+    };
+    |type_declarations|::set_sym_type(@mutable typed, env_param_sym, |tside|::TYPE_U64);
+    typed.refusal = |tside|::TypeRefusal { .. };
+    |typer|::type_machine_body(source, @tables, @resolved, @params, @clauses, probe_decl, probe_sym, @mutable typed);
+    require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_TYPE_MISMATCH);
+}

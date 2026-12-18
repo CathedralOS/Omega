@@ -1997,3 +1997,74 @@ public machine test_fixed_array_domain_identity_uses_literal_extent()
     _ = |resolver|::resolve_type_reference(source, @tables, @signatures, @parameters, make_handle(4), |resolver|::ROOT_SYMBOL, @mutable resolved);
     require_ok(resolved.refusal.kind == |rside|::REFUSAL_UNDECLARED_TYPE && resolved.refusal.span_start == 11);
 }
+
+public machine test_invokes_binds_parameter_and_boundary_trait_and_refuses_non_boundary_trait()
+    satisfies ResolveSyntaxTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "selected LeafBoundary PlainTrait probe";
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    tables.text.sources[0].generation = 1u32;
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |resolver|::init_side_table(@mutable resolved);
+
+    let selected_ident: |ids|::Identifier = make_ident(0, 8);
+    let boundary_ident: |ids|::Identifier = make_ident(9, 21);
+    let plain_ident: |ids|::Identifier = make_ident(22, 32);
+    let probe_ident: |ids|::Identifier = make_ident(33, 38);
+
+    let boundary_name: u32 = |rside|::intern_name(@mutable resolved.names, "LeafBoundary");
+    let boundary_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_TRAIT, |rside|::ROOT_SYMBOL, boundary_name, true, 0u32, 9u64, 21u64);
+    match boundary_sym > 0u32 && (boundary_sym as u64) <= resolved.symbol_is_boundary_trait.length {
+        true -> {
+            resolved.symbol_is_boundary_trait[(boundary_sym - 1u32) as u64] = true;
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+
+    let plain_name: u32 = |rside|::intern_name(@mutable resolved.names, "PlainTrait");
+    let plain_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_TRAIT, |rside|::ROOT_SYMBOL, plain_name, true, 1u32, 22u64, 32u64);
+    require_ok(plain_sym > 0u32);
+
+    let probe_name: u32 = |rside|::intern_name(@mutable resolved.names, "probe");
+    let probe_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, probe_name, true, 2u32, 33u64, 38u64);
+    let selected_name: u32 = |rside|::intern_name(@mutable resolved.names, "selected");
+    let selected_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_PARAMETER, probe_sym, selected_name, false, 0u32, 0u64, 8u64);
+    require_ok(probe_sym > 0u32 && selected_sym > 0u32);
+
+    tables.type_references.names[0] = selected_ident;
+    tables.type_references.names[1] = boundary_ident;
+    tables.type_references.names[2] = plain_ident;
+    tables.type_references.used = 3u64;
+    // TypeRef 0: selected (parameter)
+    tables.type_references.nodes[0] = |types|::TypeReferenceNode::Named { name: |types|::StaticName { path: make_span(0, 1),.. } };
+    // TypeRef 1: LeafBoundary (boundary trait)
+    tables.type_references.nodes[1] = |types|::TypeReferenceNode::Named { name: |types|::StaticName { path: make_span(1, 1),.. } };
+    // TypeRef 2: PlainTrait (non-boundary trait — must refuse)
+    tables.type_references.nodes[2] = |types|::TypeReferenceNode::Named { name: |types|::StaticName { path: make_span(2, 1),.. } };
+    tables.type_references.count = 3u64;
+    tables.type_references.arguments[0] = make_handle(0);
+    tables.type_references.arguments[1] = make_handle(1);
+    tables.type_references.arguments[2] = make_handle(2);
+    tables.type_references.argument_count = 3u64;
+
+    mutable signatures: |machines|::MachinePage;
+    mutable parameters: |machines|::ParameterPage;
+    mutable clauses: |machines|::ClausePage;
+    clauses.realization_count = 0;
+    let members: [|ids|::Identifier; 1] = [probe_ident];
+    let valid_machine: |machines|::Machine = |machines|::Machine { invokes: make_span(0, 2), .. };
+
+    |resolver|::resolve_machine_body(source, @tables, @signatures, @parameters, @clauses, @members[0..1], valid_machine, probe_sym, @mutable resolved);
+    require_ok(|resolver|::is_ok(@resolved));
+    require_ok(resolved.type_syms[0] == selected_sym);
+    require_ok(resolved.type_syms[1] == boundary_sym);
+
+    // Negative twin: invoking a non-boundary trait must refuse with REFUSAL_UNDECLARED_TYPE.
+    let invalid_machine: |machines|::Machine = |machines|::Machine { invokes: make_span(2, 1), .. };
+    |resolver|::resolve_machine_body(source, @tables, @signatures, @parameters, @clauses, @members[0..1], invalid_machine, probe_sym, @mutable resolved);
+    require_ok(resolved.refusal.kind == |rside|::REFUSAL_UNDECLARED_TYPE);
+}
