@@ -536,47 +536,58 @@ public machine primitive_storage_cells_new(
     cells
 }
 
-machine find_cell_slot_loop(
-    cells: @PrimitiveStorageCells,
+public data SliceCountStatus [copy] {
+    status: u8;
+    count: u64;
+}
+
+machine find_cell_slot_slice_loop(
+    cells: @[PrimitiveStorageCell],
+    cell_count: u64,
     endpoint: PrimitiveStorageEndpointRecord,
     scan_index: u64
 ) -> u64
-    requires scan_index <= MAX_STORAGE_CELLS
-    terminates by MAX_STORAGE_CELLS - scan_index
+    requires cell_count <= cells.length
+    requires scan_index <= cell_count
+    ensures result <= cell_count
+    terminates by cell_count - scan_index
 {
-    match scan_index >= cells.cell_count || scan_index >= MAX_STORAGE_CELLS {
-        true -> MAX_STORAGE_CELLS,
+    match scan_index == cell_count {
+        true -> cell_count,
         false -> {
-            let cell: PrimitiveStorageCell = cells.cells[scan_index];
+            let cell: PrimitiveStorageCell = cells[scan_index];
             let matches_cell: bool = cell.active && cell.endpoint_kind == endpoint.endpoint_kind && cell.home_kind == endpoint.home_kind && cell.home_id == endpoint.home_id
                 && cell.place_id == endpoint.place_id && cell.field_id == endpoint.field_id && cell.element_index == endpoint.element_index;
             match matches_cell {
                 true -> scan_index,
-                false -> find_cell_slot_loop(cells, endpoint, scan_index + 1u64)
+                false -> find_cell_slot_slice_loop(cells, cell_count, endpoint, scan_index + 1u64)
             }
         }
     }
 }
 
-public machine primitive_storage_cells_set(
-    cells: @mutable PrimitiveStorageCells,
+public machine primitive_storage_cells_set_slice(
+    cells: @mutable [PrimitiveStorageCell],
+    cell_count: u64,
     endpoint: PrimitiveStorageEndpointRecord,
     scalar_type: u8,
     raw_bits: u64
-) -> u8 {
-    let existing_slot: u64 = find_cell_slot_loop(cells, endpoint, 0u64);
-    match existing_slot < MAX_STORAGE_CELLS {
+) -> SliceCountStatus
+    requires cell_count <= cells.length
+    ensures result.count <= cells.length
+{
+    let existing_slot: u64 = find_cell_slot_slice_loop(@cells[..], cell_count, endpoint, 0u64);
+    match existing_slot < cell_count {
         true -> {
-            cells.cells[existing_slot].scalar_type = scalar_type;
-            cells.cells[existing_slot].raw_bits = raw_bits;
-            STORAGE_OK
+            cells[existing_slot].scalar_type = scalar_type;
+            cells[existing_slot].raw_bits = raw_bits;
+            SliceCountStatus { status: STORAGE_OK, count: cell_count }
         },
         false ->
-            match cells.cell_count >= MAX_STORAGE_CELLS {
-                true -> STORAGE_ERROR_CAPACITY_EXCEEDED,
+            match cell_count == cells.length {
+                true -> SliceCountStatus { status: STORAGE_ERROR_CAPACITY_EXCEEDED, count: cell_count },
                 false -> {
-                    let slot_index: u64 = cells.cell_count;
-                    cells.cells[slot_index] = PrimitiveStorageCell {
+                    cells[cell_count] = PrimitiveStorageCell {
                         endpoint_kind: endpoint.endpoint_kind,
                         home_kind: endpoint.home_kind,
                         home_id: endpoint.home_id,
@@ -587,10 +598,39 @@ public machine primitive_storage_cells_set(
                         raw_bits: raw_bits,
                         active: true
                     };
-                    cells.cell_count = slot_index + 1u64;
-                    STORAGE_OK
+                    SliceCountStatus { status: STORAGE_OK, count: cell_count + 1u64 }
                 }
             }
+    }
+}
+
+public machine primitive_storage_cells_set(
+    cells: @mutable PrimitiveStorageCells,
+    endpoint: PrimitiveStorageEndpointRecord,
+    scalar_type: u8,
+    raw_bits: u64
+) -> u8 {
+    match cells.cell_count > MAX_STORAGE_CELLS {
+        true -> STORAGE_ERROR_CAPACITY_EXCEEDED,
+        false -> {
+            let outcome: SliceCountStatus = primitive_storage_cells_set_slice(@mutable cells.cells[..], cells.cell_count, endpoint, scalar_type, raw_bits);
+            cells.cell_count = outcome.count;
+            outcome.status
+        }
+    }
+}
+
+public machine primitive_storage_cells_get_slice(
+    cells: @[PrimitiveStorageCell],
+    cell_count: u64,
+    endpoint: PrimitiveStorageEndpointRecord
+) -> ScalarConvertOutcome
+    requires cell_count <= cells.length
+{
+    let slot_index: u64 = find_cell_slot_slice_loop(cells, cell_count, endpoint, 0u64);
+    match slot_index == cell_count {
+        true -> ScalarConvertOutcome { status: STORAGE_ERROR_CELL_NOT_FOUND, raw_bits: 0u64 },
+        false -> ScalarConvertOutcome { status: STORAGE_OK, raw_bits: cells[slot_index].raw_bits }
     }
 }
 
@@ -598,14 +638,11 @@ public machine primitive_storage_cells_get(
     cells: @PrimitiveStorageCells,
     endpoint: PrimitiveStorageEndpointRecord
 ) -> ScalarConvertOutcome {
-    let slot_index: u64 = find_cell_slot_loop(cells, endpoint, 0u64);
-    match slot_index >= MAX_STORAGE_CELLS {
-        true -> ScalarConvertOutcome { status: STORAGE_ERROR_CELL_NOT_FOUND, raw_bits: 0u64 },
-        false -> ScalarConvertOutcome {
-                status: STORAGE_OK,
-                raw_bits: cells.cells[slot_index].raw_bits
-            }
-    }
+    let clamped_count: u64 = match cells.cell_count <= MAX_STORAGE_CELLS {
+        true -> cells.cell_count,
+        false -> MAX_STORAGE_CELLS
+    };
+    primitive_storage_cells_get_slice(@cells.cells[..], clamped_count, endpoint)
 }
 
 machine endpoint_is_read_only(
@@ -614,41 +651,48 @@ machine endpoint_is_read_only(
     endpoint_kind == ENDPOINT_REPRESENTATION_BYTE || endpoint_kind == ENDPOINT_VIEW_BYTE || endpoint_kind == ENDPOINT_CASE_TAG_BYTE
 }
 
-// Mirrors `PrimitiveStorageWrites::stage`: validates endpoint writability,
-// guest mutability, encoding conversion, scalar range, and array bounds.
-public machine primitive_storage_writes_stage(
-    writes: @mutable PrimitiveStorageWrites,
+// Mirrors `PrimitiveStorageWrites::stage` over an unbounded caller-owned write slice:
+// validates endpoint writability, guest mutability, encoding conversion, scalar range,
+// and array bounds.
+public machine primitive_storage_writes_stage_slice(
+    writes: @mutable [PrimitiveStorageWriteEntry],
+    write_count: u64,
     storage: @PrimitiveStorage,
     value_scalar_type: u8,
     raw_bits: u64,
     array_length: u64
-) -> u8 {
+) -> SliceCountStatus
+    requires write_count <= writes.length
+    ensures result.count <= writes.length
+{
     match value_scalar_type != storage.logical_scalar_type {
-        true -> STORAGE_ERROR_TYPE_MISMATCH,
+        true -> SliceCountStatus { status: STORAGE_ERROR_TYPE_MISMATCH, count: write_count },
         false ->
             match endpoint_is_read_only(storage.endpoint.endpoint_kind) {
-                true -> STORAGE_ERROR_READ_ONLY_ENDPOINT,
+                true -> SliceCountStatus { status: STORAGE_ERROR_READ_ONLY_ENDPOINT, count: write_count },
                 false -> {
                     let encoded: ScalarConvertOutcome = encode_storage_value(storage, raw_bits);
                     match encoded.status != STORAGE_OK {
-                        true -> encoded.status,
+                        true -> SliceCountStatus { status: encoded.status, count: write_count },
                         false -> {
                             let needs_guest_check: bool = storage.endpoint.home_kind == HOME_GUEST_STORAGE && (storage.endpoint.endpoint_kind == ENDPOINT_SCALAR
                                 || storage.endpoint.endpoint_kind == ENDPOINT_SCALAR_FIELD);
                             match needs_guest_check && !storage.guest_mutable {
-                                true -> STORAGE_ERROR_GUEST_IMMUTABLE,
+                                true -> SliceCountStatus { status: STORAGE_ERROR_GUEST_IMMUTABLE, count: write_count },
                                 false -> {
                                     let is_array_element: bool = storage.endpoint.endpoint_kind == ENDPOINT_ARRAY_ELEMENT || storage.endpoint.endpoint_kind == ENDPOINT_OWNED_ARRAY_ELEMENT;
                                     let array_invalid: bool = is_array_element && (storage.endpoint.element_index >= array_length || (storage.endpoint.endpoint_kind == ENDPOINT_ARRAY_ELEMENT
                                         && encoded.raw_bits > 255u64));
                                     match array_invalid {
-                                        true -> STORAGE_ERROR_ARRAY_OUT_OF_BOUNDS,
+                                        true -> SliceCountStatus {
+                                                status: STORAGE_ERROR_ARRAY_OUT_OF_BOUNDS,
+                                                count: write_count
+                                            },
                                         false ->
-                                            match writes.write_count >= MAX_STAGED_WRITES {
-                                                true -> STORAGE_ERROR_CAPACITY_EXCEEDED,
+                                            match write_count == writes.length {
+                                                true -> SliceCountStatus { status: STORAGE_ERROR_CAPACITY_EXCEEDED, count: write_count },
                                                 false -> {
-                                                    let slot_index: u64 = writes.write_count;
-                                                    writes.entries[slot_index] = PrimitiveStorageWriteEntry {
+                                                    writes[write_count] = PrimitiveStorageWriteEntry {
                                                         endpoint: storage.endpoint,
                                                         stored_scalar_type: match storage.encoding.has_encoding {
                                                             true -> storage.encoding.stored_scalar_type,
@@ -657,8 +701,7 @@ public machine primitive_storage_writes_stage(
                                                         raw_bits: encoded.raw_bits,
                                                         active: true
                                                     };
-                                                    writes.write_count = slot_index + 1u64;
-                                                    STORAGE_OK
+                                                    SliceCountStatus { status: STORAGE_OK, count: write_count + 1u64 }
                                                 }
                                             }
                                     }
@@ -671,30 +714,81 @@ public machine primitive_storage_writes_stage(
     }
 }
 
-machine commit_staged_writes_loop(
-    writes: @PrimitiveStorageWrites,
-    cells: @mutable PrimitiveStorageCells,
-    entry_index: u64
-) -> u8
-    requires entry_index <= MAX_STAGED_WRITES
-    terminates by MAX_STAGED_WRITES - entry_index
-{
-    match entry_index >= writes.write_count || entry_index >= MAX_STAGED_WRITES {
-        true -> STORAGE_OK,
+// Mirrors `PrimitiveStorageWrites::stage`: validates endpoint writability,
+// guest mutability, encoding conversion, scalar range, and array bounds.
+public machine primitive_storage_writes_stage(
+    writes: @mutable PrimitiveStorageWrites,
+    storage: @PrimitiveStorage,
+    value_scalar_type: u8,
+    raw_bits: u64,
+    array_length: u64
+) -> u8 {
+    match writes.write_count > MAX_STAGED_WRITES {
+        true -> STORAGE_ERROR_CAPACITY_EXCEEDED,
         false -> {
-            let entry: PrimitiveStorageWriteEntry = writes.entries[entry_index];
+            let outcome: SliceCountStatus = primitive_storage_writes_stage_slice(
+                @mutable writes.entries[..],
+                writes.write_count,
+                storage,
+                value_scalar_type,
+                raw_bits,
+                array_length
+            );
+            writes.write_count = outcome.count;
+            outcome.status
+        }
+    }
+}
+
+machine commit_staged_writes_slice_loop(
+    writes: @[PrimitiveStorageWriteEntry],
+    write_count: u64,
+    cells: @mutable [PrimitiveStorageCell],
+    cell_count: u64,
+    entry_index: u64
+) -> SliceCountStatus
+    requires write_count <= writes.length
+    requires entry_index <= write_count
+    requires cell_count <= cells.length
+    ensures result.count <= cells.length
+    terminates by write_count - entry_index
+{
+    match entry_index == write_count {
+        true -> SliceCountStatus { status: STORAGE_OK, count: cell_count },
+        false -> {
+            let entry: PrimitiveStorageWriteEntry = writes[entry_index];
             match !entry.active {
-                true -> commit_staged_writes_loop(writes, cells, entry_index + 1u64),
+                true -> commit_staged_writes_slice_loop(writes, write_count, cells, cell_count, entry_index + 1u64),
                 false -> {
-                    let set_status: u8 = primitive_storage_cells_set(cells, entry.endpoint, entry.stored_scalar_type, entry.raw_bits);
-                    match set_status != STORAGE_OK {
-                        true -> set_status,
-                        false -> commit_staged_writes_loop(writes, cells, entry_index + 1u64)
+                    let set_outcome: SliceCountStatus = primitive_storage_cells_set_slice(
+                        cells,
+                        cell_count,
+                        entry.endpoint,
+                        entry.stored_scalar_type,
+                        entry.raw_bits
+                    );
+                    match set_outcome.status != STORAGE_OK {
+                        true -> set_outcome,
+                        false -> commit_staged_writes_slice_loop(writes, write_count, cells, set_outcome.count, entry_index + 1u64)
                     }
                 }
             }
         }
     }
+}
+
+// Mirrors `PrimitiveStorageWrites::commit` over unbounded caller-owned write and cell slices.
+public machine primitive_storage_writes_commit_slices(
+    writes: @[PrimitiveStorageWriteEntry],
+    write_count: u64,
+    cells: @mutable [PrimitiveStorageCell],
+    cell_count: u64
+) -> SliceCountStatus
+    requires write_count <= writes.length
+    requires cell_count <= cells.length
+    ensures result.count <= cells.length
+{
+    commit_staged_writes_slice_loop(writes, write_count, cells, cell_count, 0u64)
 }
 
 // Mirrors `PrimitiveStorageWrites::commit`: applies staged writes in order and
@@ -703,13 +797,28 @@ public machine primitive_storage_writes_commit(
     writes: @mutable PrimitiveStorageWrites,
     cells: @mutable PrimitiveStorageCells
 ) -> u8 {
-    let commit_status: u8 = commit_staged_writes_loop(writes, cells, 0u64);
-    match commit_status == STORAGE_OK {
-        true -> {
-            writes.write_count = 0u64;
-            STORAGE_OK
-        },
-        false -> commit_status
+    let clamped_writes: u64 = match writes.write_count <= MAX_STAGED_WRITES {
+        true -> writes.write_count,
+        false -> MAX_STAGED_WRITES
+    };
+    match cells.cell_count > MAX_STORAGE_CELLS {
+        true -> STORAGE_ERROR_CAPACITY_EXCEEDED,
+        false -> {
+            let commit_outcome: SliceCountStatus = primitive_storage_writes_commit_slices(
+                @writes.entries[..],
+                clamped_writes,
+                @mutable cells.cells[..],
+                cells.cell_count
+            );
+            cells.cell_count = commit_outcome.count;
+            match commit_outcome.status == STORAGE_OK {
+                true -> {
+                    writes.write_count = 0u64;
+                    STORAGE_OK
+                },
+                false -> commit_outcome.status
+            }
+        }
     }
 }
 
@@ -724,12 +833,16 @@ public machine primitive_local_type_matches(
         && declaration.is_unrestricted && declaration.qualification_count == 0u64 && declaration.claim_count == 0u64
 }
 
-// Mirrors `scalar_reference_observation`: resolves original storage endpoint if
-// needed, reads stored bits, and applies any storage encoding conversion.
-public machine scalar_reference_observation(
+// Mirrors `scalar_reference_observation` over an unbounded caller-owned cell slice:
+// resolves original storage endpoint if needed, reads stored bits, and applies any
+// storage encoding conversion.
+public machine scalar_reference_observation_slice(
     storage: @PrimitiveStorage,
-    cells: @PrimitiveStorageCells
-) -> ScalarObservationOutcome {
+    cells: @[PrimitiveStorageCell],
+    cell_count: u64
+) -> ScalarObservationOutcome
+    requires cell_count <= cells.length
+{
     let resolved: EndpointResolveOutcome = original_scalar_storage_endpoint(storage.endpoint);
     match resolved.status != STORAGE_OK {
         true -> ScalarObservationOutcome {
@@ -738,7 +851,7 @@ public machine scalar_reference_observation(
                 raw_bits: 0u64
             },
         false -> {
-            let cell_read: ScalarConvertOutcome = primitive_storage_cells_get(cells, resolved.endpoint);
+            let cell_read: ScalarConvertOutcome = primitive_storage_cells_get_slice(cells, cell_count, resolved.endpoint);
             match cell_read.status != STORAGE_OK {
                 true -> ScalarObservationOutcome {
                         status: cell_read.status,
@@ -756,4 +869,17 @@ public machine scalar_reference_observation(
             }
         }
     }
+}
+
+// Mirrors `scalar_reference_observation`: resolves original storage endpoint if
+// needed, reads stored bits, and applies any storage encoding conversion.
+public machine scalar_reference_observation(
+    storage: @PrimitiveStorage,
+    cells: @PrimitiveStorageCells
+) -> ScalarObservationOutcome {
+    let clamped_cells: u64 = match cells.cell_count <= MAX_STORAGE_CELLS {
+        true -> cells.cell_count,
+        false -> MAX_STORAGE_CELLS
+    };
+    scalar_reference_observation_slice(storage, @cells.cells[..], clamped_cells)
 }

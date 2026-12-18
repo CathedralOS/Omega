@@ -237,91 +237,207 @@ public machine shape_kind_supports_runtime_index(
         || shape_kind == SHAPE_BYTE_SEQUENCE_BOUNDED_OWNED
 }
 
-machine projection_paths_equal_loop(
-    left_path: @ProjectionPath,
-    right_path: @ProjectionPath,
+public data SliceOperationProjectionOutcome [copy] {
+    status: u8;
+    was_owned: bool;
+    operand_count: u64;
+}
+
+machine projection_paths_equal_slice_loop(
+    left_segments: @[PathSegment],
+    right_segments: @[PathSegment],
+    segment_count: u64,
     segment_index: u64
 ) -> bool
-    requires segment_index <= MAX_PROJECTION_SEGMENTS
-    terminates by MAX_PROJECTION_SEGMENTS - segment_index
+    requires segment_count <= left_segments.length
+    requires segment_count <= right_segments.length
+    requires segment_index <= segment_count
+    terminates by segment_count - segment_index
 {
-    match segment_index >= left_path.segment_count || segment_index >= MAX_PROJECTION_SEGMENTS {
+    match segment_index == segment_count {
         true -> true,
         false -> {
-            let left_segment: PathSegment = left_path.segments[segment_index];
-            let right_segment: PathSegment = right_path.segments[segment_index];
+            let left_segment: PathSegment = left_segments[segment_index];
+            let right_segment: PathSegment = right_segments[segment_index];
             match left_segment.kind == right_segment.kind && left_segment.value == right_segment.value {
                 false -> false,
-                true -> projection_paths_equal_loop(left_path, right_path, segment_index + 1u64)
+                true -> projection_paths_equal_slice_loop(left_segments, right_segments, segment_count, segment_index + 1u64)
             }
         }
     }
+}
+
+public machine projection_paths_equal_slices(
+    left_segments: @[PathSegment],
+    left_count: u64,
+    right_segments: @[PathSegment],
+    right_count: u64
+) -> bool
+    requires left_count <= left_segments.length
+    requires right_count <= right_segments.length
+{
+    left_count == right_count && projection_paths_equal_slice_loop(left_segments, right_segments, left_count, 0u64)
 }
 
 public machine projection_paths_equal(
     left_path: @ProjectionPath,
     right_path: @ProjectionPath
 ) -> bool {
-    left_path.segment_count == right_path.segment_count && projection_paths_equal_loop(left_path, right_path, 0u64)
+    let clamped_left: u64 = match left_path.segment_count <= MAX_PROJECTION_SEGMENTS {
+        true -> left_path.segment_count,
+        false -> MAX_PROJECTION_SEGMENTS
+    };
+    let clamped_right: u64 = match right_path.segment_count <= MAX_PROJECTION_SEGMENTS {
+        true -> right_path.segment_count,
+        false -> MAX_PROJECTION_SEGMENTS
+    };
+    left_path.segment_count == right_path.segment_count && projection_paths_equal_slices(
+        @left_path.segments[..],
+        clamped_left,
+        @right_path.segments[..],
+        clamped_right
+    )
 }
 
-machine find_scalar_binding_loop(
-    context: @RuntimeProjectionContext,
+machine find_scalar_binding_slice_loop(
+    scalars: @[RuntimeScalarBinding],
+    scalar_count: u64,
     place_id: u64,
     scan_index: u64
 ) -> u64
-    requires scan_index <= MAX_SCALAR_BINDINGS
-    terminates by MAX_SCALAR_BINDINGS - scan_index
+    requires scalar_count <= scalars.length
+    requires scan_index <= scalar_count
+    ensures result <= scalar_count
+    terminates by scalar_count - scan_index
 {
-    match scan_index >= context.scalar_count || scan_index >= MAX_SCALAR_BINDINGS {
-        true -> MAX_SCALAR_BINDINGS,
+    match scan_index == scalar_count {
+        true -> scalar_count,
         false -> {
-            let binding: RuntimeScalarBinding = context.scalars[scan_index];
+            let binding: RuntimeScalarBinding = scalars[scan_index];
             match binding.active && binding.place_id == place_id {
                 true -> scan_index,
-                false -> find_scalar_binding_loop(context, place_id, scan_index + 1u64)
+                false -> find_scalar_binding_slice_loop(scalars, scalar_count, place_id, scan_index + 1u64)
             }
         }
     }
 }
 
-machine find_shape_row_loop(
-    context: @RuntimeProjectionContext,
+machine find_shape_row_slice_loop(
+    shapes: @[RuntimeShapeRow],
+    shape_count: u64,
     root_place: u64,
     prefix: @ProjectionPath,
     scan_index: u64
 ) -> u64
-    requires scan_index <= MAX_RUNTIME_SHAPES
-    terminates by MAX_RUNTIME_SHAPES - scan_index
+    requires shape_count <= shapes.length
+    requires scan_index <= shape_count
+    ensures result <= shape_count
+    terminates by shape_count - scan_index
 {
-    match scan_index >= context.shape_count || scan_index >= MAX_RUNTIME_SHAPES {
-        true -> MAX_RUNTIME_SHAPES,
+    match scan_index == shape_count {
+        true -> shape_count,
         false -> {
-            let row: RuntimeShapeRow = context.shapes[scan_index];
+            let row: RuntimeShapeRow = shapes[scan_index];
             match row.active && row.root_place == root_place && projection_paths_equal(@row.prefix, prefix) {
                 true -> scan_index,
-                false -> find_shape_row_loop(context, root_place, prefix, scan_index + 1u64)
+                false -> find_shape_row_slice_loop(shapes, shape_count, root_place, prefix, scan_index + 1u64)
             }
         }
     }
 }
 
-machine find_active_case_row_loop(
-    context: @RuntimeProjectionContext,
+machine find_active_case_row_slice_loop(
+    active_cases: @[RuntimeActiveCaseRow],
+    active_case_count: u64,
     root_place: u64,
     prefix: @ProjectionPath,
     scan_index: u64
 ) -> u64
-    requires scan_index <= MAX_ACTIVE_CASES
-    terminates by MAX_ACTIVE_CASES - scan_index
+    requires active_case_count <= active_cases.length
+    requires scan_index <= active_case_count
+    ensures result <= active_case_count
+    terminates by active_case_count - scan_index
 {
-    match scan_index >= context.active_case_count || scan_index >= MAX_ACTIVE_CASES {
-        true -> MAX_ACTIVE_CASES,
+    match scan_index == active_case_count {
+        true -> active_case_count,
         false -> {
-            let row: RuntimeActiveCaseRow = context.active_cases[scan_index];
+            let row: RuntimeActiveCaseRow = active_cases[scan_index];
             match row.active && row.root_place == root_place && projection_paths_equal(@row.prefix, prefix) {
                 true -> scan_index,
-                false -> find_active_case_row_loop(context, root_place, prefix, scan_index + 1u64)
+                false -> find_active_case_row_slice_loop(active_cases, active_case_count, root_place, prefix, scan_index + 1u64)
+            }
+        }
+    }
+}
+
+machine validate_index_against_shape_slices(
+    shapes: @[RuntimeShapeRow],
+    shape_count: u64,
+    root_place: u64,
+    declared_prefix: @ProjectionPath,
+    index_value: u64
+) -> IndexSelectionOutcome
+    requires shape_count <= shapes.length
+{
+    let shape_slot: u64 = find_shape_row_slice_loop(shapes, shape_count, root_place, declared_prefix, 0u64);
+    match shape_slot == shape_count {
+        true -> IndexSelectionOutcome {
+                status: PROJECTION_ERROR_SHAPE_UNSUPPORTED,
+                selected_element: 0u64
+            },
+        false -> {
+            let shape_row: RuntimeShapeRow = shapes[shape_slot];
+            match !shape_kind_supports_runtime_index(shape_row.shape_kind) {
+                true -> IndexSelectionOutcome {
+                        status: PROJECTION_ERROR_SHAPE_UNSUPPORTED,
+                        selected_element: 0u64
+                    },
+                false ->
+                    match index_value >= shape_row.element_length {
+                        true -> IndexSelectionOutcome {
+                                status: PROJECTION_ERROR_INDEX_OUT_OF_BOUNDS,
+                                selected_element: 0u64
+                            },
+                        false -> IndexSelectionOutcome { status: PROJECTION_STATUS_OK, selected_element: index_value }
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors `select_runtime_index` over unbounded caller-owned scalar and shape slices:
+// resolves integer index, checks non-negative and supported array/view shape length,
+// and enforces `0 <= index < element_length`.
+public machine select_runtime_index_slices(
+    scalars: @[RuntimeScalarBinding],
+    scalar_count: u64,
+    shapes: @[RuntimeShapeRow],
+    shape_count: u64,
+    root_place: u64,
+    declared_prefix: @ProjectionPath,
+    index_place: u64
+) -> IndexSelectionOutcome
+    requires scalar_count <= scalars.length
+    requires shape_count <= shapes.length
+{
+    let scalar_slot: u64 = find_scalar_binding_slice_loop(scalars, scalar_count, index_place, 0u64);
+    match scalar_slot == scalar_count {
+        true -> IndexSelectionOutcome {
+                status: PROJECTION_ERROR_INDEX_MISSING,
+                selected_element: 0u64
+            },
+        false -> {
+            let binding: RuntimeScalarBinding = scalars[scalar_slot];
+            match binding.is_signed {
+                true ->
+                    match binding.signed_value < 0i64 {
+                        true -> IndexSelectionOutcome {
+                                status: PROJECTION_ERROR_INDEX_NEGATIVE,
+                                selected_element: 0u64
+                            },
+                        false -> validate_index_against_shape_slices(shapes, shape_count, root_place, declared_prefix, binding.signed_value as u64)
+                    },
+                false -> validate_index_against_shape_slices(shapes, shape_count, root_place, declared_prefix, binding.unsigned_value)
             }
         }
     }
@@ -335,79 +451,15 @@ public machine select_runtime_index(
     declared_prefix: @ProjectionPath,
     index_place: u64
 ) -> IndexSelectionOutcome {
-    let scalar_slot: u64 = find_scalar_binding_loop(context, index_place, 0u64);
-    match scalar_slot >= MAX_SCALAR_BINDINGS {
-        true -> IndexSelectionOutcome {
-                status: PROJECTION_ERROR_INDEX_MISSING,
-                selected_element: 0u64
-            },
-        false -> {
-            let binding: RuntimeScalarBinding = context.scalars[scalar_slot];
-            match binding.is_signed {
-                true ->
-                    match binding.signed_value < 0i64 {
-                        true -> IndexSelectionOutcome {
-                                status: PROJECTION_ERROR_INDEX_NEGATIVE,
-                                selected_element: 0u64
-                            },
-                        false -> {
-                            let index_value: u64 = binding.signed_value as u64;
-                            let shape_slot: u64 = find_shape_row_loop(context, root_place, declared_prefix, 0u64);
-                            match shape_slot >= MAX_RUNTIME_SHAPES {
-                                true -> IndexSelectionOutcome {
-                                        status: PROJECTION_ERROR_SHAPE_UNSUPPORTED,
-                                        selected_element: 0u64
-                                    },
-                                false -> {
-                                    let shape_row: RuntimeShapeRow = context.shapes[shape_slot];
-                                    match !shape_kind_supports_runtime_index(shape_row.shape_kind) {
-                                        true -> IndexSelectionOutcome {
-                                                status: PROJECTION_ERROR_SHAPE_UNSUPPORTED,
-                                                selected_element: 0u64
-                                            },
-                                        false ->
-                                            match index_value >= shape_row.element_length {
-                                                true -> IndexSelectionOutcome {
-                                                        status: PROJECTION_ERROR_INDEX_OUT_OF_BOUNDS,
-                                                        selected_element: 0u64
-                                                    },
-                                                false -> IndexSelectionOutcome { status: PROJECTION_STATUS_OK, selected_element: index_value }
-                                            }
-                                    }
-                                }
-                            }
-                        }
-                    },
-                false -> {
-                    let index_value: u64 = binding.unsigned_value;
-                    let shape_slot: u64 = find_shape_row_loop(context, root_place, declared_prefix, 0u64);
-                    match shape_slot >= MAX_RUNTIME_SHAPES {
-                        true -> IndexSelectionOutcome {
-                                status: PROJECTION_ERROR_SHAPE_UNSUPPORTED,
-                                selected_element: 0u64
-                            },
-                        false -> {
-                            let shape_row: RuntimeShapeRow = context.shapes[shape_slot];
-                            match !shape_kind_supports_runtime_index(shape_row.shape_kind) {
-                                true -> IndexSelectionOutcome {
-                                        status: PROJECTION_ERROR_SHAPE_UNSUPPORTED,
-                                        selected_element: 0u64
-                                    },
-                                false ->
-                                    match index_value >= shape_row.element_length {
-                                        true -> IndexSelectionOutcome {
-                                                status: PROJECTION_ERROR_INDEX_OUT_OF_BOUNDS,
-                                                selected_element: 0u64
-                                            },
-                                        false -> IndexSelectionOutcome { status: PROJECTION_STATUS_OK, selected_element: index_value }
-                                    }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
+    let clamped_scalars: u64 = match context.scalar_count <= MAX_SCALAR_BINDINGS {
+        true -> context.scalar_count,
+        false -> MAX_SCALAR_BINDINGS
+    };
+    let clamped_shapes: u64 = match context.shape_count <= MAX_RUNTIME_SHAPES {
+        true -> context.shape_count,
+        false -> MAX_RUNTIME_SHAPES
+    };
+    select_runtime_index_slices(@context.scalars[..], clamped_scalars, @context.shapes[..], clamped_shapes, root_place, declared_prefix, index_place)
 }
 
 machine append_segment(
@@ -426,21 +478,29 @@ machine append_segment(
     }
 }
 
-machine active_case_matches(
-    context: @RuntimeProjectionContext,
+machine active_case_matches_slices(
+    active_cases: @[RuntimeActiveCaseRow],
+    active_case_count: u64,
     root_place: u64,
     prefix: @ProjectionPath,
     expected_case_id: u64
-) -> bool {
-    let row_slot: u64 = find_active_case_row_loop(context, root_place, prefix, 0u64);
-    match row_slot >= MAX_ACTIVE_CASES {
+) -> bool
+    requires active_case_count <= active_cases.length
+{
+    let row_slot: u64 = find_active_case_row_slice_loop(active_cases, active_case_count, root_place, prefix, 0u64);
+    match row_slot == active_case_count {
         true -> true,
-        false -> context.active_cases[row_slot].active_case_id == expected_case_id
+        false -> active_cases[row_slot].active_case_id == expected_case_id
     }
 }
 
-machine select_operand_segments_loop(
-    context: @RuntimeProjectionContext,
+machine select_operand_segments_slice_loop(
+    scalars: @[RuntimeScalarBinding],
+    scalar_count: u64,
+    shapes: @[RuntimeShapeRow],
+    shape_count: u64,
+    active_cases: @[RuntimeActiveCaseRow],
+    active_case_count: u64,
     original_operand: @OperationOperand,
     declared_prefix: ProjectionPath,
     selected_prefix: ProjectionPath,
@@ -448,6 +508,9 @@ machine select_operand_segments_loop(
     indexed_root: bool,
     deferred_case_error: bool
 ) -> OperandProjectionOutcome
+    requires scalar_count <= scalars.length
+    requires shape_count <= shapes.length
+    requires active_case_count <= active_cases.length
     requires segment_index <= MAX_PROJECTION_SEGMENTS
     terminates by MAX_PROJECTION_SEGMENTS - segment_index
 {
@@ -466,7 +529,15 @@ machine select_operand_segments_loop(
             let segment: PathSegment = original_operand.path.segments[segment_index];
             match segment.kind == SEGMENT_RUNTIME_INDEX {
                 true -> {
-                    let index_outcome: IndexSelectionOutcome = select_runtime_index(context, original_operand.root_place, @declared_prefix, segment.value);
+                    let index_outcome: IndexSelectionOutcome = select_runtime_index_slices(
+                        scalars,
+                        scalar_count,
+                        shapes,
+                        shape_count,
+                        original_operand.root_place,
+                        @declared_prefix,
+                        segment.value
+                    );
                     match index_outcome.status != PROJECTION_STATUS_OK {
                         true ->
                             OperandProjectionOutcome {
@@ -482,8 +553,13 @@ machine select_operand_segments_loop(
                             };
                             let next_declared: ProjectionPath = append_segment(declared_prefix, segment);
                             let next_selected: ProjectionPath = append_segment(selected_prefix, fixed_segment);
-                            select_operand_segments_loop(
-                                context,
+                            select_operand_segments_slice_loop(
+                                scalars,
+                                scalar_count,
+                                shapes,
+                                shape_count,
+                                active_cases,
+                                active_case_count,
                                 original_operand,
                                 next_declared,
                                 next_selected,
@@ -499,14 +575,33 @@ machine select_operand_segments_loop(
                         false -> deferred_case_error,
                         true ->
                             match indexed_root {
-                                true -> deferred_case_error || !active_case_matches(context, original_operand.root_place, @selected_prefix, segment.value),
-                                false -> deferred_case_error || !active_case_matches(context, original_operand.root_place, @declared_prefix, segment.value)
+                                true ->
+                                    deferred_case_error || !active_case_matches_slices(
+                                        active_cases,
+                                        active_case_count,
+                                        original_operand.root_place,
+                                        @selected_prefix,
+                                        segment.value
+                                    ),
+                                false ->
+                                    deferred_case_error || !active_case_matches_slices(
+                                        active_cases,
+                                        active_case_count,
+                                        original_operand.root_place,
+                                        @declared_prefix,
+                                        segment.value
+                                    )
                             }
                     };
                     let next_declared: ProjectionPath = append_segment(declared_prefix, segment);
                     let next_selected: ProjectionPath = append_segment(selected_prefix, segment);
-                    select_operand_segments_loop(
-                        context,
+                    select_operand_segments_slice_loop(
+                        scalars,
+                        scalar_count,
+                        shapes,
+                        shape_count,
+                        active_cases,
+                        active_case_count,
                         original_operand,
                         next_declared,
                         next_selected,
@@ -520,58 +615,152 @@ machine select_operand_segments_loop(
     }
 }
 
+// Mirrors `select_runtime_projection` over unbounded caller-owned scalar, shape, and active-case slices.
+public machine select_runtime_projection_slices(
+    scalars: @[RuntimeScalarBinding],
+    scalar_count: u64,
+    shapes: @[RuntimeShapeRow],
+    shape_count: u64,
+    active_cases: @[RuntimeActiveCaseRow],
+    active_case_count: u64,
+    operand: @OperationOperand
+) -> OperandProjectionOutcome
+    requires scalar_count <= scalars.length
+    requires shape_count <= shapes.length
+    requires active_case_count <= active_cases.length
+{
+    let empty_path: ProjectionPath = empty_projection_path();
+    select_operand_segments_slice_loop(
+        scalars,
+        scalar_count,
+        shapes,
+        shape_count,
+        active_cases,
+        active_case_count,
+        operand,
+        empty_path,
+        empty_path,
+        0u64,
+        false,
+        false
+    )
+}
+
 // Mirrors `select_runtime_projection`: replaces all `RuntimeIndex` segments with
 // `FixedIndex`, reporting whether any segment had to be rewritten (`was_owned`).
 public machine select_runtime_projection(
     context: @RuntimeProjectionContext,
     operand: @OperationOperand
 ) -> OperandProjectionOutcome {
-    let empty_path: ProjectionPath = empty_projection_path();
-    select_operand_segments_loop(context, operand, empty_path, empty_path, 0u64, false, false)
+    let clamped_scalars: u64 = match context.scalar_count <= MAX_SCALAR_BINDINGS {
+        true -> context.scalar_count,
+        false -> MAX_SCALAR_BINDINGS
+    };
+    let clamped_shapes: u64 = match context.shape_count <= MAX_RUNTIME_SHAPES {
+        true -> context.shape_count,
+        false -> MAX_RUNTIME_SHAPES
+    };
+    let clamped_cases: u64 = match context.active_case_count <= MAX_ACTIVE_CASES {
+        true -> context.active_case_count,
+        false -> MAX_ACTIVE_CASES
+    };
+    select_runtime_projection_slices(
+        @context.scalars[..],
+        clamped_scalars,
+        @context.shapes[..],
+        clamped_shapes,
+        @context.active_cases[..],
+        clamped_cases,
+        operand
+    )
 }
 
-machine select_operation_operands_loop(
-    context: @RuntimeProjectionContext,
-    source_operation: @OperationProjectionSet,
-    updated_operation: OperationProjectionSet,
+machine copy_operands_slice_loop(
+    source_operands: @[OperationOperand],
+    out_operands: @mutable [OperationOperand],
+    operand_count: u64,
+    operand_index: u64
+)
+    requires operand_count <= source_operands.length
+    requires operand_count <= out_operands.length
+    requires operand_index <= operand_count
+    terminates by operand_count - operand_index
+{
+    match operand_index == operand_count {
+        true -> {},
+        false -> {
+            out_operands[operand_index] = source_operands[operand_index];
+            copy_operands_slice_loop(source_operands, out_operands, operand_count, operand_index + 1u64)
+        }
+    }
+}
+
+machine select_operation_operands_slice_loop(
+    scalars: @[RuntimeScalarBinding],
+    scalar_count: u64,
+    shapes: @[RuntimeShapeRow],
+    shape_count: u64,
+    active_cases: @[RuntimeActiveCaseRow],
+    active_case_count: u64,
+    source_operands: @[OperationOperand],
+    out_operands: @mutable [OperationOperand],
+    operand_count: u64,
     operand_index: u64,
     any_owned: bool,
     any_case_error: bool
-) -> OperationProjectionOutcome
-    requires operand_index <= MAX_OPERATION_OPERANDS
-    terminates by MAX_OPERATION_OPERANDS - operand_index
+) -> SliceOperationProjectionOutcome
+    requires scalar_count <= scalars.length
+    requires shape_count <= shapes.length
+    requires active_case_count <= active_cases.length
+    requires operand_count <= source_operands.length
+    requires operand_count <= out_operands.length
+    requires operand_index <= operand_count
+    terminates by operand_count - operand_index
 {
-    match operand_index >= source_operation.operand_count || operand_index >= MAX_OPERATION_OPERANDS {
+    match operand_index == operand_count {
         true ->
             match any_case_error {
-                true -> OperationProjectionOutcome {
+                true -> SliceOperationProjectionOutcome {
                         status: PROJECTION_ERROR_CASE_MISMATCH,
                         was_owned: any_owned,
-                        operation: updated_operation
+                        operand_count: operand_count
                     },
-                false -> OperationProjectionOutcome {
+                false -> SliceOperationProjectionOutcome {
                         status: PROJECTION_STATUS_OK,
                         was_owned: any_owned,
-                        operation: updated_operation
+                        operand_count: operand_count
                     }
             },
         false -> {
-            let source_operand: OperationOperand = source_operation.operands[operand_index];
-            let operand_outcome: OperandProjectionOutcome = select_runtime_projection(context, @source_operand);
+            let source_operand: OperationOperand = source_operands[operand_index];
+            let operand_outcome: OperandProjectionOutcome = select_runtime_projection_slices(
+                scalars,
+                scalar_count,
+                shapes,
+                shape_count,
+                active_cases,
+                active_case_count,
+                @source_operand
+            );
             match operand_outcome.status != PROJECTION_STATUS_OK {
                 true ->
-                    OperationProjectionOutcome {
+                    SliceOperationProjectionOutcome {
                         status: operand_outcome.status,
                         was_owned: any_owned || operand_outcome.was_owned,
-                        operation: updated_operation
+                        operand_count: operand_index
                     },
                 false -> {
-                    mutable next_operation: OperationProjectionSet = updated_operation;
-                    next_operation.operands[operand_index] = operand_outcome.operand;
-                    select_operation_operands_loop(
-                        context,
-                        source_operation,
-                        next_operation,
+                    out_operands[operand_index] = operand_outcome.operand;
+                    select_operation_operands_slice_loop(
+                        scalars,
+                        scalar_count,
+                        shapes,
+                        shape_count,
+                        active_cases,
+                        active_case_count,
+                        source_operands,
+                        out_operands,
+                        operand_count,
                         operand_index + 1u64,
                         any_owned || operand_outcome.was_owned,
                         any_case_error || operand_outcome.has_deferred_case_error
@@ -582,6 +771,53 @@ machine select_operation_operands_loop(
     }
 }
 
+// Mirrors `select_operation_projections` over unbounded caller-owned scalar, shape,
+// active-case, and operand slices.
+public machine select_operation_projections_slices(
+    scalars: @[RuntimeScalarBinding],
+    scalar_count: u64,
+    shapes: @[RuntimeShapeRow],
+    shape_count: u64,
+    active_cases: @[RuntimeActiveCaseRow],
+    active_case_count: u64,
+    operation_kind: u8,
+    source_operands: @[OperationOperand],
+    operand_count: u64,
+    out_operands: @mutable [OperationOperand]
+) -> SliceOperationProjectionOutcome
+    requires scalar_count <= scalars.length
+    requires shape_count <= shapes.length
+    requires active_case_count <= active_cases.length
+    requires operand_count <= source_operands.length
+    requires operand_count <= out_operands.length
+{
+    match operation_has_no_structural_projections(operation_kind) {
+        true -> {
+            copy_operands_slice_loop(source_operands, out_operands, operand_count, 0u64);
+            SliceOperationProjectionOutcome {
+                status: PROJECTION_STATUS_OK,
+                was_owned: false,
+                operand_count: operand_count
+            }
+        },
+        false ->
+            select_operation_operands_slice_loop(
+                scalars,
+                scalar_count,
+                shapes,
+                shape_count,
+                active_cases,
+                active_case_count,
+                source_operands,
+                out_operands,
+                operand_count,
+                0u64,
+                false,
+                false
+            )
+    }
+}
+
 // Mirrors `select_operation_projections`: returns borrowed immediately for operations
 // without structural projections; otherwise resolves all runtime indexes first so
 // index errors take precedence over case-mismatch errors across all operands.
@@ -589,12 +825,38 @@ public machine select_operation_projections(
     context: @RuntimeProjectionContext,
     operation: @OperationProjectionSet
 ) -> OperationProjectionOutcome {
-    match operation_has_no_structural_projections(operation.operation_kind) {
-        true -> OperationProjectionOutcome {
-                status: PROJECTION_STATUS_OK,
-                was_owned: false,
-                operation: $operation
-            },
-        false -> select_operation_operands_loop(context, operation, $operation, 0u64, false, false)
+    let clamped_scalars: u64 = match context.scalar_count <= MAX_SCALAR_BINDINGS {
+        true -> context.scalar_count,
+        false -> MAX_SCALAR_BINDINGS
+    };
+    let clamped_shapes: u64 = match context.shape_count <= MAX_RUNTIME_SHAPES {
+        true -> context.shape_count,
+        false -> MAX_RUNTIME_SHAPES
+    };
+    let clamped_cases: u64 = match context.active_case_count <= MAX_ACTIVE_CASES {
+        true -> context.active_case_count,
+        false -> MAX_ACTIVE_CASES
+    };
+    let clamped_operands: u64 = match operation.operand_count <= MAX_OPERATION_OPERANDS {
+        true -> operation.operand_count,
+        false -> MAX_OPERATION_OPERANDS
+    };
+    mutable updated_operation: OperationProjectionSet = $operation;
+    let outcome: SliceOperationProjectionOutcome = select_operation_projections_slices(
+        @context.scalars[..],
+        clamped_scalars,
+        @context.shapes[..],
+        clamped_shapes,
+        @context.active_cases[..],
+        clamped_cases,
+        operation.operation_kind,
+        @operation.operands[..],
+        clamped_operands,
+        @mutable updated_operation.operands[..]
+    );
+    OperationProjectionOutcome {
+        status: outcome.status,
+        was_owned: outcome.was_owned,
+        operation: updated_operation
     }
 }

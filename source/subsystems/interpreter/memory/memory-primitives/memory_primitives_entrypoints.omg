@@ -56,6 +56,52 @@ public machine mp_reference_storage_byte_width(
     |pstor|::reference_storage_byte_width(scalar_type)
 }
 
+public machine mp_primitive_storage_cells_set_slice(
+    cells: @mutable [|pstor|::PrimitiveStorageCell],
+    cell_count: u64,
+    endpoint: |pstor|::PrimitiveStorageEndpointRecord,
+    scalar_type: u8,
+    raw_bits: u64
+) -> |pstor|::SliceCountStatus
+    requires cell_count <= cells.length
+{
+    |pstor|::primitive_storage_cells_set_slice(cells, cell_count, endpoint, scalar_type, raw_bits)
+}
+
+public machine mp_primitive_storage_writes_stage_slice(
+    writes: @mutable [|pstor|::PrimitiveStorageWriteEntry],
+    write_count: u64,
+    storage: @|pstor|::PrimitiveStorage,
+    value_scalar_type: u8,
+    raw_bits: u64,
+    array_length: u64
+) -> |pstor|::SliceCountStatus
+    requires write_count <= writes.length
+{
+    |pstor|::primitive_storage_writes_stage_slice(writes, write_count, storage, value_scalar_type, raw_bits, array_length)
+}
+
+public machine mp_primitive_storage_writes_commit_slices(
+    writes: @[|pstor|::PrimitiveStorageWriteEntry],
+    write_count: u64,
+    cells: @mutable [|pstor|::PrimitiveStorageCell],
+    cell_count: u64
+) -> |pstor|::SliceCountStatus
+    requires write_count <= writes.length && cell_count <= cells.length
+{
+    |pstor|::primitive_storage_writes_commit_slices(writes, write_count, cells, cell_count)
+}
+
+public machine mp_scalar_reference_observation_slice(
+    storage: @|pstor|::PrimitiveStorage,
+    cells: @[|pstor|::PrimitiveStorageCell],
+    cell_count: u64
+) -> |pstor|::ScalarObservationOutcome
+    requires cell_count <= cells.length
+{
+    |pstor|::scalar_reference_observation_slice(storage, cells, cell_count)
+}
+
 public machine mp_validate_primitive_loan_access(
     path_is_empty: bool,
     structural_value_matches_referent: bool,
@@ -87,6 +133,49 @@ public machine mp_validate_primitive_establishment(
 public machine mp_runtime_projection_context_new(
 ) -> |ridx|::RuntimeProjectionContext {
     |ridx|::runtime_projection_context_new()
+}
+
+public machine mp_projection_paths_equal_slices(
+    left_segments: @[|ridx|::PathSegment],
+    left_count: u64,
+    right_segments: @[|ridx|::PathSegment],
+    right_count: u64
+) -> bool
+    requires left_count <= left_segments.length && right_count <= right_segments.length
+{
+    |ridx|::projection_paths_equal_slices(left_segments, left_count, right_segments, right_count)
+}
+
+public machine mp_select_operation_projections_slices(
+    scalars: @[|ridx|::RuntimeScalarBinding],
+    scalar_count: u64,
+    shapes: @[|ridx|::RuntimeShapeRow],
+    shape_count: u64,
+    active_cases: @[|ridx|::RuntimeActiveCaseRow],
+    active_case_count: u64,
+    operation_kind: u8,
+    source_operands: @[|ridx|::OperationOperand],
+    operand_count: u64,
+    out_operands: @mutable [|ridx|::OperationOperand]
+) -> |ridx|::SliceOperationProjectionOutcome
+    requires scalar_count <= scalars.length
+    requires shape_count <= shapes.length
+    requires active_case_count <= active_cases.length
+    requires operand_count <= source_operands.length
+    requires operand_count <= out_operands.length
+{
+    |ridx|::select_operation_projections_slices(
+        scalars,
+        scalar_count,
+        shapes,
+        shape_count,
+        active_cases,
+        active_case_count,
+        operation_kind,
+        source_operands,
+        operand_count,
+        out_operands
+    )
 }
 
 public machine mp_sorted_map_get(

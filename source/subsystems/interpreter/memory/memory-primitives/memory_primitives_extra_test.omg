@@ -5,6 +5,7 @@ use primitive_storage.omg as ps;
 use primitive_storage_access.omg as psa;
 use primitive_storage_operations.omg as pso;
 use aggregate_projection.omg as agp;
+use memory_primitives_entrypoints.omg as mpe;
 
 public trait InterpreterMemoryPrimitivesExtraTests {
     machine run()
@@ -1157,4 +1158,290 @@ public machine test_primitive_storage_operations_utf8_write_and_reentered_retire
     bad_entries[4u64].has_live_claim = true;
     let bad_ret: |pso|::ReenteredRetirementOutcome = |pso|::collect_and_check_reentered_retirements(true, 2u64, @bad_entries[..], 5u64, @mutable retired[..]);
     expect_true(bad_ret.status == |pso|::PSO_ERR_AFFINE_FRONTIER_MISMATCH && bad_ret.offending_place == 31u64);
+}
+
+machine stage_many_scalar_writes(
+    writes: @mutable [|ps|::PrimitiveStorageWriteEntry],
+    write_count: u64,
+    entry_index: u64,
+    total_count: u64
+) -> |ps|::SliceCountStatus
+    requires total_count <= writes.length
+    requires write_count <= writes.length
+    requires entry_index <= total_count
+    requires total_count <= 1024u64
+    terminates by total_count - entry_index
+{
+    match entry_index == total_count {
+        true -> |ps|::SliceCountStatus { status: |ps|::STORAGE_OK, count: write_count },
+        false -> {
+            mutable endpoint: |ps|::PrimitiveStorageEndpointRecord = |ps|::empty_endpoint_record();
+            endpoint.place_id = 100u64 + entry_index;
+            let storage: |ps|::PrimitiveStorage = |ps|::primitive_storage_canonical(endpoint, |ps|::SCALAR_TYPE_U64, true);
+            let staged: |ps|::SliceCountStatus = |mpe|::mp_primitive_storage_writes_stage_slice(
+                writes,
+                write_count,
+                @storage,
+                |ps|::SCALAR_TYPE_U64,
+                1000u64 + entry_index,
+                0u64
+            );
+            match staged.status != |ps|::STORAGE_OK {
+                true -> staged,
+                false ->
+                    match staged.count <= writes.length {
+                        false -> |ps|::SliceCountStatus {
+                                status: |ps|::STORAGE_ERROR_CAPACITY_EXCEEDED,
+                                count: write_count
+                            },
+                        true -> stage_many_scalar_writes(writes, staged.count, entry_index + 1u64, total_count)
+                    }
+            }
+        }
+    }
+}
+
+machine populate_initial_cells(
+    cells: @mutable [|ps|::PrimitiveStorageCell],
+    cell_count: u64,
+    entry_index: u64,
+    total_count: u64
+) -> |ps|::SliceCountStatus
+    requires total_count <= cells.length
+    requires cell_count <= cells.length
+    requires entry_index <= total_count
+    requires total_count <= 1024u64
+    terminates by total_count - entry_index
+{
+    match entry_index == total_count {
+        true -> |ps|::SliceCountStatus { status: |ps|::STORAGE_OK, count: cell_count },
+        false -> {
+            mutable endpoint: |ps|::PrimitiveStorageEndpointRecord = |ps|::empty_endpoint_record();
+            endpoint.place_id = 500u64 + entry_index;
+            let set_out: |ps|::SliceCountStatus = |mpe|::mp_primitive_storage_cells_set_slice(
+                cells,
+                cell_count,
+                endpoint,
+                |ps|::SCALAR_TYPE_U64,
+                2000u64 + entry_index
+            );
+            match set_out.status != |ps|::STORAGE_OK {
+                true -> set_out,
+                false ->
+                    match set_out.count <= cells.length {
+                        false -> |ps|::SliceCountStatus {
+                                status: |ps|::STORAGE_ERROR_CAPACITY_EXCEEDED,
+                                count: cell_count
+                            },
+                        true -> populate_initial_cells(cells, set_out.count, entry_index + 1u64, total_count)
+                    }
+            }
+        }
+    }
+}
+
+machine fill_projection_segments(
+    segments: @mutable [|ridx|::PathSegment],
+    segment_index: u64,
+    total_count: u64
+)
+    requires total_count <= segments.length
+    requires segment_index <= total_count
+    requires total_count <= 1024u64
+    terminates by total_count - segment_index
+{
+    match segment_index == total_count {
+        true -> {},
+        false -> {
+            segments[segment_index] = |ridx|::PathSegment { kind: |ridx|::SEGMENT_FIELD, value: 10u64 + segment_index };
+            fill_projection_segments(segments, segment_index + 1u64, total_count)
+        }
+    }
+}
+
+machine fill_unbounded_index_tables(
+    scalars: @mutable [|ridx|::RuntimeScalarBinding],
+    shapes: @mutable [|ridx|::RuntimeShapeRow],
+    active_cases: @mutable [|ridx|::RuntimeActiveCaseRow],
+    row_index: u64,
+    total_count: u64
+)
+    requires total_count <= scalars.length
+    requires total_count <= shapes.length
+    requires total_count <= active_cases.length
+    requires row_index <= total_count
+    requires total_count <= 1024u64
+    terminates by total_count - row_index
+{
+    match row_index == total_count {
+        true -> {},
+        false -> {
+            let empty_prefix: |ridx|::ProjectionPath = |ridx|::empty_projection_path();
+            scalars[row_index] = |ridx|::RuntimeScalarBinding {
+                place_id: 100u64 + row_index,
+                is_signed: false,
+                signed_value: 0i64,
+                unsigned_value: row_index % 4u64,
+                active: true
+            };
+            shapes[row_index] = |ridx|::RuntimeShapeRow {
+                root_place: 200u64 + row_index,
+                prefix: empty_prefix,
+                shape_kind: |ridx|::SHAPE_FIXED_ARRAY_LITERAL,
+                element_length: 8u64,
+                active: true
+            };
+            mutable indexed_prefix: |ridx|::ProjectionPath = empty_prefix;
+            indexed_prefix.segments[0u64] = |ridx|::PathSegment { kind: |ridx|::SEGMENT_FIXED_INDEX, value: row_index % 4u64 };
+            indexed_prefix.segment_count = 1u64;
+            active_cases[row_index] = |ridx|::RuntimeActiveCaseRow {
+                root_place: 200u64 + row_index,
+                prefix: indexed_prefix,
+                active_case_id: 700u64 + row_index,
+                active: true
+            };
+            fill_unbounded_index_tables(scalars, shapes, active_cases, row_index + 1u64, total_count)
+        }
+    }
+}
+
+machine fill_eight_operands(
+    operands: @mutable [|ridx|::OperationOperand],
+    operand_index: u64,
+    total_count: u64
+)
+    requires total_count <= operands.length
+    requires operand_index <= total_count
+    requires total_count <= 1024u64
+    terminates by total_count - operand_index
+{
+    match operand_index == total_count {
+        true -> {},
+        false -> {
+            let table_row: u64 = 16u64 + operand_index;
+            mutable path: |ridx|::ProjectionPath = |ridx|::empty_projection_path();
+            path.segments[0u64] = |ridx|::PathSegment {
+                kind: |ridx|::SEGMENT_RUNTIME_INDEX,
+                value: 100u64 + table_row
+            };
+            path.segments[1u64] = |ridx|::PathSegment { kind: |ridx|::SEGMENT_CASE, value: 700u64 + table_row };
+            path.segment_count = 2u64;
+            operands[operand_index] = |ridx|::OperationOperand { root_place: 200u64 + table_row, path: path };
+            fill_eight_operands(operands, operand_index + 1u64, total_count)
+        }
+    }
+}
+
+public machine test_primitive_storage_and_runtime_indexes_unbounded_slices()
+    satisfies InterpreterMemoryPrimitivesExtraTests::run
+    crashes? Trap
+{
+    // 1. primitive_storage: stage 24 writes (> legacy MAX_STAGED_WRITES = 16) and commit into
+    //    a 40-cell table (> legacy MAX_STORAGE_CELLS = 32), plus fail-closed capacity negative twins.
+    mutable writes_24: [|ps|::PrimitiveStorageWriteEntry; 24];
+    let staged_24: |ps|::SliceCountStatus = stage_many_scalar_writes(@mutable writes_24[..], 0u64, 0u64, 24u64);
+    expect_true(staged_24.status == |ps|::STORAGE_OK && staged_24.count == 24u64);
+
+    // Negative twin: 25th staged write into full 24-slot buffer fails closed with STORAGE_ERROR_CAPACITY_EXCEEDED.
+    mutable extra_endpoint: |ps|::PrimitiveStorageEndpointRecord = |ps|::empty_endpoint_record();
+    extra_endpoint.place_id = 999u64;
+    let extra_storage: |ps|::PrimitiveStorage = |ps|::primitive_storage_canonical(extra_endpoint, |ps|::SCALAR_TYPE_U64, true);
+    let stage_over: |ps|::SliceCountStatus = |mpe|::mp_primitive_storage_writes_stage_slice(
+        @mutable writes_24[..],
+        24u64,
+        @extra_storage,
+        |ps|::SCALAR_TYPE_U64,
+        42u64,
+        0u64
+    );
+    expect_true(stage_over.status == |ps|::STORAGE_ERROR_CAPACITY_EXCEEDED && stage_over.count == 24u64);
+
+    // Pre-populate 16 cells, then commit 24 new staged writes -> 40 live cells (> 32).
+    mutable cells_40: [|ps|::PrimitiveStorageCell; 40];
+    let pre_16: |ps|::SliceCountStatus = populate_initial_cells(@mutable cells_40[..], 0u64, 0u64, 16u64);
+    expect_true(pre_16.status == |ps|::STORAGE_OK && pre_16.count == 16u64);
+    let committed_40: |ps|::SliceCountStatus = |mpe|::mp_primitive_storage_writes_commit_slices(@writes_24[..], 24u64, @mutable cells_40[..], 16u64);
+    expect_true(committed_40.status == |ps|::STORAGE_OK && committed_40.count == 40u64);
+
+    mutable last_endpoint: |ps|::PrimitiveStorageEndpointRecord = |ps|::empty_endpoint_record();
+    last_endpoint.place_id = 123u64;
+    let last_storage: |ps|::PrimitiveStorage = |ps|::primitive_storage_canonical(last_endpoint, |ps|::SCALAR_TYPE_U64, true);
+    let observed_last: |ps|::ScalarObservationOutcome = |mpe|::mp_scalar_reference_observation_slice(@last_storage, @cells_40[..], 40u64);
+    expect_true(observed_last.status == |ps|::STORAGE_OK && observed_last.raw_bits == 1023u64);
+
+    // Negative twin: adding a 41st distinct cell into full 40-slot cell buffer fails closed.
+    let cell_over: |ps|::SliceCountStatus = |mpe|::mp_primitive_storage_cells_set_slice(
+        @mutable cells_40[..],
+        40u64,
+        extra_endpoint,
+        |ps|::SCALAR_TYPE_U64,
+        7u64
+    );
+    expect_true(cell_over.status == |ps|::STORAGE_ERROR_CAPACITY_EXCEEDED && cell_over.count == 40u64);
+
+    // 2. runtime_indexes: 12-segment path equality (> 8) + 24 scalars/shapes/active_cases (> 16) + 8 operands (> 4).
+    mutable segs_left: [|ridx|::PathSegment; 12];
+    mutable segs_right: [|ridx|::PathSegment; 12];
+    fill_projection_segments(@mutable segs_left[..], 0u64, 12u64);
+    fill_projection_segments(@mutable segs_right[..], 0u64, 12u64);
+    expect_true(|mpe|::mp_projection_paths_equal_slices(@segs_left[..], 12u64, @segs_right[..], 12u64));
+    segs_right[11u64].value = 999u64;
+    expect_true(!|mpe|::mp_projection_paths_equal_slices(@segs_left[..], 12u64, @segs_right[..], 12u64));
+
+    mutable scalars_24: [|ridx|::RuntimeScalarBinding; 24];
+    mutable shapes_24: [|ridx|::RuntimeShapeRow; 24];
+    mutable cases_24: [|ridx|::RuntimeActiveCaseRow; 24];
+    fill_unbounded_index_tables(@mutable scalars_24[..], @mutable shapes_24[..], @mutable cases_24[..], 0u64, 24u64);
+
+    mutable source_ops_8: [|ridx|::OperationOperand; 8];
+    mutable out_ops_8: [|ridx|::OperationOperand; 8];
+    fill_eight_operands(@mutable source_ops_8[..], 0u64, 8u64);
+
+    let proj_ok: |ridx|::SliceOperationProjectionOutcome = |mpe|::mp_select_operation_projections_slices(
+        @scalars_24[..],
+        24u64,
+        @shapes_24[..],
+        24u64,
+        @cases_24[..],
+        24u64,
+        |ridx|::OP_KIND_LOAD_PROJECTION,
+        @source_ops_8[..],
+        8u64,
+        @mutable out_ops_8[..]
+    );
+    expect_true(proj_ok.status == |ridx|::PROJECTION_STATUS_OK && proj_ok.was_owned && proj_ok.operand_count == 8u64);
+    expect_true(out_ops_8[7u64].path.segments[0u64].kind == |ridx|::SEGMENT_FIXED_INDEX && out_ops_8[7u64].path.segments[0u64].value == 3u64);
+
+    // Negative twin: active-case mismatch at row 23 (operand 7) fails closed with PROJECTION_ERROR_CASE_MISMATCH.
+    cases_24[23u64].active_case_id = 9999u64;
+    let proj_case_err: |ridx|::SliceOperationProjectionOutcome = |mpe|::mp_select_operation_projections_slices(
+        @scalars_24[..],
+        24u64,
+        @shapes_24[..],
+        24u64,
+        @cases_24[..],
+        24u64,
+        |ridx|::OP_KIND_LOAD_PROJECTION,
+        @source_ops_8[..],
+        8u64,
+        @mutable out_ops_8[..]
+    );
+    expect_true(proj_case_err.status == |ridx|::PROJECTION_ERROR_CASE_MISMATCH);
+
+    // Negative twin: index out of bounds at row 23 takes precedence over case mismatch at row 16.
+    cases_24[16u64].active_case_id = 8888u64;
+    scalars_24[23u64].unsigned_value = 99u64;
+    let proj_oob_err: |ridx|::SliceOperationProjectionOutcome = |mpe|::mp_select_operation_projections_slices(
+        @scalars_24[..],
+        24u64,
+        @shapes_24[..],
+        24u64,
+        @cases_24[..],
+        24u64,
+        |ridx|::OP_KIND_LOAD_PROJECTION,
+        @source_ops_8[..],
+        8u64,
+        @mutable out_ops_8[..]
+    );
+    expect_true(proj_oob_err.status == |ridx|::PROJECTION_ERROR_INDEX_OUT_OF_BOUNDS);
 }
