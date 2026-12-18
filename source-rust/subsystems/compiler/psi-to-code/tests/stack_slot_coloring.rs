@@ -7,7 +7,10 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
 fn checked(command: &mut Command) -> Output {
-    let result = command.stdin(Stdio::null()).output().unwrap();
+    let result = command
+        .stdin(Stdio::null())
+        .output()
+        .unwrap_or_else(|error| panic!("failed to launch {command:?}: {error}"));
     assert!(result.status.success(), "{command:?}: {result:?}");
     result
 }
