@@ -746,36 +746,33 @@ public machine compute_shared_component_identity(
             exports: @[MachoComponentExportInput],
             order: @mutable [u64],
             heap_count: u64,
-            root_index: u64,
-            steps: u64
+            root_index: u64
         )
-            requires heap_count <= order.length
+            requires heap_count <= order.length && root_index < heap_count
             reaches none
-            terminates by steps
+            terminates by heap_count - root_index
         {
-            transition steps > 0u64 && root_index < heap_count && root_index < 1073741824u64 {
+            let remaining_after_root: u64 = (heap_count - root_index) - 1u64;
+            transition root_index < remaining_after_root {
                 true -> {
-                    let left: u64 = root_index * 2u64 + 1u64;
-                    match left < heap_count && left < order.length {
+                    let tail_count: u64 = remaining_after_root - root_index;
+                    let left_child: u64 = heap_count - tail_count;
+                    let best_child: u64 = match tail_count > 1u64 {
                         true -> {
-                            let right: u64 = left + 1u64;
-                            let best: u64 = match right < heap_count && right < order.length {
-                                true ->
-                                    match order_lt(pool, exports, order[left], order[right]) {
-                                        true -> right,
-                                        false -> left
-                                    },
-                                false -> left
-                            };
-                            match best < order.length && order_lt(pool, exports, order[root_index], order[best]) {
-                                true -> {
-                                    let tmp: u64 = order[root_index];
-                                    order[root_index] = order[best];
-                                    order[best] = tmp;
-                                    sift_down(pool, exports, order, heap_count, best, steps - 1u64)
-                                },
-                                false -> {}
+                            let right_child: u64 = heap_count - (tail_count - 1u64);
+                            match order_lt(pool, exports, order[left_child], order[right_child]) {
+                                true -> right_child,
+                                false -> left_child
                             }
+                        },
+                        false -> left_child
+                    };
+                    transition heap_count - best_child < heap_count - root_index && order_lt(pool, exports, order[root_index], order[best_child]) {
+                        true -> {
+                            let tmp: u64 = order[root_index];
+                            order[root_index] = order[best_child];
+                            order[best_child] = tmp;
+                            sift_down(pool, exports, order, heap_count, best_child)
                         },
                         false -> {}
                     }
@@ -791,14 +788,14 @@ public machine compute_shared_component_identity(
             heap_count: u64,
             cursor: u64
         )
-            requires heap_count <= order.length
+            requires heap_count <= order.length && cursor <= heap_count
             reaches none
             terminates by cursor
         {
             transition cursor > 0u64 {
                 true -> {
                     let next_root: u64 = cursor - 1u64;
-                    sift_down(pool, exports, order, heap_count, next_root, 64u64);
+                    sift_down(pool, exports, order, heap_count, next_root);
                     build_heap(pool, exports, order, heap_count, next_root)
                 },
                 false -> {}
@@ -821,7 +818,7 @@ public machine compute_shared_component_identity(
                     let top: u64 = order[0u64];
                     order[0u64] = order[last];
                     order[last] = top;
-                    sift_down(pool, exports, order, last, 0u64, 64u64);
+                    sift_down(pool, exports, order, last, 0u64);
                     drain_heap(pool, exports, order, last)
                 },
                 false -> {}
