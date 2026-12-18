@@ -373,7 +373,7 @@ public machine test_prepared_conflicts_csr_merge_and_physical_masks()
     mutable offsets: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
     mutable row_ends: [u32; 3] = [0u32, 0u32, 0u32];
     mutable entries: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
-    |pc|::build_domain_conflict_csr(3u64, @edges[..], @mutable offsets[..], @mutable row_ends[..], @mutable entries[..]);
+    |hae|::ha_build_domain_conflict_csr(3u64, @edges[..], @mutable offsets[..], @mutable row_ends[..], @mutable entries[..]);
     let p01: |pc|::DomainPair = |pc|::lookup_domain_pair(@offsets[..], @row_ends[..], @entries[..], 0u64, 1u32);
     let p10: |pc|::DomainPair = |pc|::lookup_domain_pair(@offsets[..], @row_ends[..], @entries[..], 1u64, 0u32);
     let p21: |pc|::DomainPair = |pc|::lookup_domain_pair(@offsets[..], @row_ends[..], @entries[..], 2u64, 1u32);
@@ -600,7 +600,7 @@ public machine test_physical_requirement_validation_and_two_address_narrow_mask(
     mutable offsets: [u32; 3] = [0u32, 0u32, 0u32];
     let zh: |pt|::TwoAddressHint = |pt|::empty_hint();
     mutable entries: [|pt|::TwoAddressHint; 4] = [zh, zh, zh, zh];
-    let total: u64 = |pt|::build_two_address_csr(2u64, @raw_edges[..], @mutable offsets[..], @mutable entries[..]);
+    let total: u64 = |hae|::ha_build_two_address_csr(2u64, @raw_edges[..], @mutable offsets[..], @mutable entries[..]);
     // Set partner_domain = 1 on domain 0's hint to vreg 1 (matching Rust fixture).
     entries[0u64].partner_domain = 1u32;
     let viable: [u64; 2] = [15u64, 7u64];
@@ -626,7 +626,7 @@ public machine test_physical_requirement_validation_and_two_address_narrow_mask(
     // 3. Undersized CSR buffers fail closed (return 0 and leave offsets zeroed) in both two-address and affinities CSR builders.
     mutable tiny_hints: [|pt|::TwoAddressHint; 2] = [zh, zh];
     mutable tiny_offs: [u32; 3] = [0u32, 0u32, 0u32];
-    let tiny_total: u64 = |pt|::build_two_address_csr(2u64, @raw_edges[..], @mutable tiny_offs[..], @mutable tiny_hints[..]);
+    let tiny_total: u64 = |hae|::ha_build_two_address_csr(2u64, @raw_edges[..], @mutable tiny_offs[..], @mutable tiny_hints[..]);
     require_ok(tiny_total == 0u64 && tiny_offs[0u64] == 0u32 && tiny_offs[1u64] == 0u32 && tiny_offs[2u64] == 0u32);
 
     let dom_of_small: [u32; 2] = [0u32, 1u32];
@@ -745,12 +745,12 @@ public machine test_singleton_domain_csr_propagation_worklist()
     mutable offsets: [u32; 5] = [0u32, 0u32, 0u32, 0u32, 0u32];
     mutable row_ends: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
     mutable neighbors: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
-    |pc|::build_domain_conflict_csr(4u64, @chain_edges[..], @mutable offsets[..], @mutable row_ends[..], @mutable neighbors[..]);
+    |hae|::ha_build_domain_conflict_csr(4u64, @chain_edges[..], @mutable offsets[..], @mutable row_ends[..], @mutable neighbors[..]);
 
     mutable masks: [u64; 4] = [1u64, 3u64, 6u64, 5u64];
     mutable queue: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
     mutable processed: [bool; 4] = [false, false, false, false];
-    let sat_ok: bool = |pc|::propagate_singleton_domains_csr_worklist(
+    let sat_ok: bool = |hae|::ha_propagate_singleton_domains_csr_worklist(
         4u64,
         @offsets[..],
         @row_ends[..],
@@ -783,12 +783,12 @@ public machine test_singleton_domain_csr_propagation_worklist()
     mutable tri_offsets: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
     mutable tri_row_ends: [u32; 3] = [0u32, 0u32, 0u32];
     mutable tri_neighbors: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
-    |pc|::build_domain_conflict_csr(3u64, @tri_edges[..], @mutable tri_offsets[..], @mutable tri_row_ends[..], @mutable tri_neighbors[..]);
+    |hae|::ha_build_domain_conflict_csr(3u64, @tri_edges[..], @mutable tri_offsets[..], @mutable tri_row_ends[..], @mutable tri_neighbors[..]);
 
     mutable unsat_masks: [u64; 3] = [1u64, 3u64, 3u64];
     mutable tri_queue: [u64; 3] = [0u64, 0u64, 0u64];
     mutable tri_done: [bool; 3] = [false, false, false];
-    let unsat_ok: bool = |pc|::propagate_singleton_domains_csr_worklist(
+    let unsat_ok: bool = |hae|::ha_propagate_singleton_domains_csr_worklist(
         3u64,
         @tri_offsets[..],
         @tri_row_ends[..],
@@ -1615,7 +1615,7 @@ public machine test_exact_home_solver_mcs_width_and_branch_and_bound()
     mutable bad_prop_masks: [u64; 2] = [1u64, 3u64];
     mutable bad_prop_q: [u64; 2] = [0u64, 0u64];
     mutable bad_prop_done: [bool; 2] = [false, false];
-    require_ok(!|pc|::propagate_singleton_domains_csr_worklist(
+    require_ok(!|hae|::ha_propagate_singleton_domains_csr_worklist(
         2u64,
         @bad_prop_offs[..],
         @bad_prop_ends[..],
@@ -1629,7 +1629,7 @@ public machine test_exact_home_solver_mcs_width_and_branch_and_bound()
     let oob_nbrs: [u32; 1] = [|pc|::pack_neighbor(9u32, pair_i)];
     bad_prop_masks[0u64] = 1u64;
     bad_prop_masks[1u64] = 3u64;
-    require_ok(!|pc|::propagate_singleton_domains_csr_worklist(
+    require_ok(!|hae|::ha_propagate_singleton_domains_csr_worklist(
         2u64,
         @bad_prop_offs[..],
         @oob_nbr_ends[..],
@@ -1643,7 +1643,7 @@ public machine test_exact_home_solver_mcs_width_and_branch_and_bound()
     let tiny_flat: [u64; 2] = [0u64, 1u64];
     bad_prop_masks[0u64] = 2u64;
     bad_prop_masks[1u64] = 3u64;
-    require_ok(!|pc|::propagate_singleton_domains_csr_worklist(
+    require_ok(!|hae|::ha_propagate_singleton_domains_csr_worklist(
         2u64,
         @bad_prop_offs[..],
         @oob_nbr_ends[..],
@@ -1662,13 +1662,13 @@ public machine test_exact_home_solver_mcs_width_and_branch_and_bound()
     mutable short_csr_offs: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
     mutable short_csr_ends: [u32; 3] = [0u32, 0u32, 0u32];
     mutable short_csr_entries: [u32; 2] = [0u32, 0u32];
-    |pc|::build_domain_conflict_csr(3u64, @two_edges[..], @mutable short_csr_offs[..], @mutable short_csr_ends[..], @mutable short_csr_entries[..]);
+    |hae|::ha_build_domain_conflict_csr(3u64, @two_edges[..], @mutable short_csr_offs[..], @mutable short_csr_ends[..], @mutable short_csr_entries[..]);
     let trunc_pair: |pc|::DomainPair = |pc|::lookup_domain_pair(@short_csr_offs[..], @short_csr_ends[..], @short_csr_entries[..], 0u64, 2u32);
     require_ok(trunc_pair.interferes && trunc_pair.left_defines && trunc_pair.right_defines);
     mutable trunc_masks: [u64; 3] = [1u64, 3u64, 3u64];
     mutable trunc_q: [u64; 3] = [0u64, 0u64, 0u64];
     mutable trunc_done: [bool; 3] = [false, false, false];
-    require_ok(!|pc|::propagate_singleton_domains_csr_worklist(
+    require_ok(!|hae|::ha_propagate_singleton_domains_csr_worklist(
         3u64,
         @short_csr_offs[..],
         @short_csr_ends[..],
@@ -1682,7 +1682,7 @@ public machine test_exact_home_solver_mcs_width_and_branch_and_bound()
     // Out-of-range edge endpoint invalidates CSR rows instead of silently dropping the edge.
     let oob_edges: [|pc|::ConflictEdgeDesc; 1] = [|pc|::ConflictEdgeDesc { left_domain: 0u32, right_domain: 7u32, pair: pair_i }];
     mutable oob_csr_entries: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
-    |pc|::build_domain_conflict_csr(3u64, @oob_edges[..], @mutable short_csr_offs[..], @mutable short_csr_ends[..], @mutable oob_csr_entries[..]);
+    |hae|::ha_build_domain_conflict_csr(3u64, @oob_edges[..], @mutable short_csr_offs[..], @mutable short_csr_ends[..], @mutable oob_csr_entries[..]);
     let oob_pair: |pc|::DomainPair = |pc|::lookup_domain_pair(@short_csr_offs[..], @short_csr_ends[..], @oob_csr_entries[..], 0u64, 1u32);
     require_ok(oob_pair.interferes && oob_pair.left_defines && oob_pair.right_defines);
 
@@ -1700,7 +1700,7 @@ public machine test_exact_home_solver_mcs_width_and_branch_and_bound()
     require_ok(spill_pair.interferes && spill_pair.left_defines && spill_pair.right_defines);
     bad_prop_masks[0u64] = 1u64;
     bad_prop_masks[1u64] = 3u64;
-    require_ok(!|pc|::propagate_singleton_domains_csr_worklist(
+    require_ok(!|hae|::ha_propagate_singleton_domains_csr_worklist(
         2u64,
         @good_offs[..],
         @spill_ends[..],
@@ -2392,12 +2392,18 @@ public machine test_certificate_propagation_csr_and_saved_bound_bipartite()
 
     mutable prop_offsets: [u32; 49];
     mutable prop_edges: [|es|::PropEdge; 94];
-    let built: |es|::CertPropResult = |es|::build_propagation_csr(48u64, @interf_edges[..], @no_early[..], @mutable prop_offsets[..], @mutable prop_edges[..]);
+    let built: |es|::CertPropResult = |hae|::ha_build_propagation_csr(
+        48u64,
+        @interf_edges[..],
+        @no_early[..],
+        @mutable prop_offsets[..],
+        @mutable prop_edges[..]
+    );
     require_ok(built.ok && !built.has_self_interference && built.edge_count == 94u64);
 
     mutable processed: [bool; 48];
     mutable queue: [u32; 48];
-    let prop_ok: bool = |es|::propagate_singleton_masks_csr(
+    let prop_ok: bool = |hae|::ha_propagate_singleton_masks_csr(
         48u64,
         4u64,
         @views[..],
@@ -2418,7 +2424,15 @@ public machine test_certificate_propagation_csr_and_saved_bound_bipartite()
     let bound_masks: [u64; 5] = [15u64, 15u64, 15u64, 15u64, 4u64];
     let clique_offsets: [u32; 2] = [0u32, 4u32];
     let clique_entries: [u32; 4] = [0u32, 1u32, 2u32, 3u32];
-    let sb: |es|::SavedBoundResult = |es|::saved_bound_bipartite_csr(5u64, 4u64, @views[..], @bound_masks[..], 1u64, @clique_offsets[..], @clique_entries[..]);
+    let sb: |es|::SavedBoundResult = |hae|::ha_saved_bound_bipartite_csr(
+        5u64,
+        4u64,
+        @views[..],
+        @bound_masks[..],
+        1u64,
+        @clique_offsets[..],
+        @clique_entries[..]
+    );
     require_ok(sb.ok && sb.forced_mask == 1u64 && sb.saved_lower == 2u64);
 
     // 3. Negative twin: closing an odd 3-cycle on a 2-view palette causes unit propagation to fail closed.
@@ -2429,12 +2443,18 @@ public machine test_certificate_propagation_csr_and_saved_bound_bipartite()
     ];
     mutable tri_offsets: [u32; 4];
     mutable tri_edges: [|es|::PropEdge; 6];
-    let tri_built: |es|::CertPropResult = |es|::build_propagation_csr(3u64, @tri_interf[..], @no_early[..], @mutable tri_offsets[..], @mutable tri_edges[..]);
+    let tri_built: |es|::CertPropResult = |hae|::ha_build_propagation_csr(
+        3u64,
+        @tri_interf[..],
+        @no_early[..],
+        @mutable tri_offsets[..],
+        @mutable tri_edges[..]
+    );
     require_ok(tri_built.ok && tri_built.edge_count == 6u64);
     mutable tri_masks: [u64; 3] = [1u64, 3u64, 3u64];
     mutable tri_proc: [bool; 3];
     mutable tri_q: [u32; 3];
-    require_ok(!|es|::propagate_singleton_masks_csr(
+    require_ok(!|hae|::ha_propagate_singleton_masks_csr(
         3u64,
         4u64,
         @views[..],
@@ -2447,11 +2467,17 @@ public machine test_certificate_propagation_csr_and_saved_bound_bipartite()
 
     // 4. Negative twin: self-interference is detected by build_propagation_csr, and out-of-range clique member fails closed.
     let self_interf: [|es|::SolverEdge; 1] = [|es|::SolverEdge { left_domain: 1u64, right_domain: 1u64 }];
-    let self_built: |es|::CertPropResult = |es|::build_propagation_csr(3u64, @self_interf[..], @no_early[..], @mutable tri_offsets[..], @mutable tri_edges[..]);
+    let self_built: |es|::CertPropResult = |hae|::ha_build_propagation_csr(
+        3u64,
+        @self_interf[..],
+        @no_early[..],
+        @mutable tri_offsets[..],
+        @mutable tri_edges[..]
+    );
     require_ok(self_built.ok && self_built.has_self_interference && self_built.edge_count == 0u64);
 
     let bad_clique_entries: [u32; 4] = [0u32, 1u32, 2u32, 99u32];
-    let bad_sb: |es|::SavedBoundResult = |es|::saved_bound_bipartite_csr(
+    let bad_sb: |es|::SavedBoundResult = |hae|::ha_saved_bound_bipartite_csr(
         5u64,
         4u64,
         @views[..],
