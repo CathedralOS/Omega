@@ -191,15 +191,32 @@ pub(crate) fn find_conditional_cold_call_blocks(
     }
 
     for (pos, block) in body.blocks.iter().enumerate() {
-        if !in_natural_loop[pos] {
+        if !block.instructions.iter().any(is_body_call_with_clobbers) {
+            continue;
+        }
+        // A conditional error exit can consume loop values after a call
+        // without reaching the latch. Require a private exit directly from
+        // the loop so a shared continuation cannot be mistaken for cold code.
+        let private_exit = || {
+            let [predecessor] = &pred_sources[pred_offsets[pos]..pred_offsets[pos + 1]] else {
+                return false;
+            };
+            in_natural_loop[*predecessor]
+                && terminator_successors(&block.terminator).is_empty()
+                && terminator_successors(&body.blocks[*predecessor].terminator)
+                    .into_iter()
+                    .any(|edge| {
+                        body.block_index(edge.block)
+                            .is_some_and(|index| in_natural_loop[index])
+                    })
+        };
+        if !in_natural_loop[pos] && !private_exit() {
             continue;
         }
         if latches.iter().any(|&latch| dominance.dominates(pos, latch)) {
             continue;
         }
-        if block.instructions.iter().any(is_body_call_with_clobbers) {
-            cold[pos] = true;
-        }
+        cold[pos] = true;
     }
     cold
 }
@@ -998,15 +1015,20 @@ mod tests {
         crate::allocation::rewrites::instruction(SelectedInstructionId(id), kind, row, vregs)
     }
 
-    /// Builds a loop with `live_count` values live across the loop body and
-    /// across a call block. When `conditional_cold` is true, the call sits in
-    /// a conditional side-branch that does NOT dominate the back-edge latch;
-    /// when false, the call block dominates the back-edge latch.
+    #[derive(Clone, Copy)]
+    enum CallPath {
+        Rejoin,
+        Exit,
+        Unconditional,
+    }
+
+    /// Keep the same values live across a conditional call that rejoins
+    /// the latch, exits the loop, or runs unconditionally on every iteration.
     fn build_loop_with_call(
         target: NativeTarget,
         env: &ValidatedTargetRegisterEnvironment,
         live_count: u32,
-        conditional_cold: bool,
+        path: CallPath,
     ) -> SelectedProgram {
         let keys = env.selected_keys();
         let mat_key = keys.materialize_i64;
@@ -1116,7 +1138,7 @@ mod tests {
                 &[copy_id, live_ids[0], tmp_id],
             ));
         }
-        let header_term = if conditional_cold {
+        let header_term = if !matches!(path, CallPath::Unconditional) {
             let br = make_inst(
                 next_inst,
                 env,
@@ -1140,7 +1162,7 @@ mod tests {
         };
 
         // Block 2 (cold_block): indirect call that clobbers all caller-saved GPRs,
-        // then jumps to merge_block (3).
+        // then either returns or jumps to merge_block (3).
         let call_inst = make_inst(
             next_inst,
             env,
@@ -1153,11 +1175,12 @@ mod tests {
             &[],
         );
         next_inst += 1;
-        let cold_jmp = make_inst(next_inst, env, jump_key, SelectedInstructionKind::Jump, &[]);
-        next_inst += 1;
 
-        // Block 3 (merge_block / latch): uses all `live_ids`, then branches back
-        // to header (1) or exits to block 4.
+        let cold_jump_id = next_inst;
+        if !matches!(path, CallPath::Exit) {
+            next_inst += 1;
+        }
+        // Use every live value after the call, on the exit or at the latch.
         let mut merge_insts = Vec::new();
         for i in 0..live_count {
             let copy_id = VirtualRegisterId(next_reg);
@@ -1190,6 +1213,35 @@ mod tests {
                 ],
             ));
         }
+        let mut cold_instructions = vec![call_inst];
+        let cold_terminator = if matches!(path, CallPath::Exit) {
+            // The error handler consumes the same loop values after the call,
+            // but returns directly instead of continuing to the latch.
+            cold_instructions.append(&mut merge_insts);
+            let return_id = next_inst;
+            next_inst += 1;
+            SelectedTerminator::Return {
+                instruction: make_inst(
+                    return_id,
+                    env,
+                    keys.return_unit,
+                    SelectedInstructionKind::ReturnUnit,
+                    &[],
+                ),
+                psi_return_edge: EdgeId::new(4).unwrap(),
+            }
+        } else {
+            SelectedTerminator::Jump {
+                instruction: make_inst(
+                    cold_jump_id,
+                    env,
+                    jump_key,
+                    SelectedInstructionKind::Jump,
+                    &[],
+                ),
+                successor: make_succ(4, 3),
+            }
+        };
         let latch_br = make_inst(
             next_inst,
             env,
@@ -1227,11 +1279,8 @@ mod tests {
             SelectedBlock {
                 id: SelectedBlockId(2),
                 origin: SelectedBlockOrigin::Source(BlockId::new(3).unwrap()),
-                instructions: vec![call_inst],
-                terminator: SelectedTerminator::Jump {
-                    instruction: cold_jmp,
-                    successor: make_succ(4, 3),
-                },
+                instructions: cold_instructions,
+                terminator: cold_terminator,
             },
             SelectedBlock {
                 id: SelectedBlockId(3),
@@ -1303,12 +1352,14 @@ mod tests {
 
     #[test]
     fn cold_call_split_keeps_hot_loop_spill_free_on_arm64_and_x86_64() {
-        for (target, live_count) in [
-            (NativeTarget::macos_arm64(), 12u32),
-            (NativeTarget::linux_x64(), 8u32),
+        for (target, live_count, path) in [
+            (NativeTarget::macos_arm64(), 12u32, CallPath::Rejoin),
+            (NativeTarget::linux_x64(), 8u32, CallPath::Rejoin),
+            (NativeTarget::macos_arm64(), 12u32, CallPath::Exit),
+            (NativeTarget::linux_x64(), 8u32, CallPath::Exit),
         ] {
             let env = baseline_target_register_environment(target).unwrap();
-            let program = build_loop_with_call(target, &env, live_count, true);
+            let program = build_loop_with_call(target, &env, live_count, path);
             let liveness = analyze_liveness(&program).unwrap();
             let ranges = analyze_live_ranges(&program, &liveness).unwrap();
             let availability = materialize_allocator_availability(
@@ -1351,9 +1402,10 @@ mod tests {
             let budget =
                 OptimizationWorkBudget::new(1 << 20, 1 << 20, 1 << 30, 1 << 20, 1 << 20).unwrap();
 
-            // Negative twin: with ColdCallLiveRangeSplitting disabled (empty selection),
-            // ordinary spilling puts spills/reloads in the hot loop.
-            let baseline = recover_single_function(
+            // Only a rejoining call forces baseline recovery to spill on the
+            // hot path. An exit can also be handled by ordinary splitting.
+            if matches!(path, CallPath::Rejoin) {
+                let baseline = recover_single_function(
                 crate::allocation::assignment::runtime_spill::recovery::SingleFunctionRecoveryInput {
                     function_index: 0,
                     initial_program: program.clone(),
@@ -1366,21 +1418,21 @@ mod tests {
                 },
             )
             .unwrap();
-            let baseline_hot_spills: usize = [1usize, 3usize]
-                .into_iter()
-                .map(|block_idx| {
-                    baseline.function.blocks[block_idx]
-                        .instructions
-                        .iter()
-                        .filter(|inst| is_spill_instruction(inst))
-                        .count()
-                })
-                .sum();
-            assert!(
-                baseline_hot_spills > 0,
-                "{target:?}: empty selection should not run cold-call splitting"
-            );
-
+                let baseline_hot_spills: usize = [1usize, 3usize]
+                    .into_iter()
+                    .map(|block_idx| {
+                        baseline.function.blocks[block_idx]
+                            .instructions
+                            .iter()
+                            .filter(|inst| is_spill_instruction(inst))
+                            .count()
+                    })
+                    .sum();
+                assert!(
+                    baseline_hot_spills > 0,
+                    "{target:?}: empty selection should not run cold-call splitting"
+                );
+            }
             // Positive twin: explicit ColdCallLiveRangeSplitting keeps hot loop blocks spill-free.
             let recovered = crate::allocation::assignment::runtime_spill::recovery::recover_single_function_with_search(
                 crate::allocation::assignment::runtime_spill::recovery::SingleFunctionRecoveryInput {
@@ -1532,13 +1584,34 @@ mod tests {
     }
 
     #[test]
+    fn conditional_loop_exit_with_call_is_cold_but_shared_exit_is_not() {
+        let target = NativeTarget::linux_x64();
+        let environment = baseline_target_register_environment(target).unwrap();
+        let mut program = build_loop_with_call(target, &environment, 8, CallPath::Exit);
+        let function = &mut Arc::make_mut(&mut program.plan).functions[0];
+        let dominance = BlockDominance::of_function(0, function).unwrap();
+        assert_eq!(
+            find_conditional_cold_call_blocks(function, &dominance),
+            [false, false, true, false, false]
+        );
+        let SelectedTerminator::ConditionalBranchZero { when_zero, .. } =
+            &mut function.blocks[3].terminator
+        else {
+            unreachable!()
+        };
+        when_zero.block = SelectedBlockId(2);
+        let dominance = BlockDominance::of_function(0, function).unwrap();
+        assert!(!find_conditional_cold_call_blocks(function, &dominance)[2]);
+    }
+
+    #[test]
     fn unconditional_call_dominating_latch_is_not_cold_split_on_arm64_and_x86_64() {
         for (target, live_count) in [
             (NativeTarget::macos_arm64(), 12u32),
             (NativeTarget::linux_x64(), 8u32),
         ] {
             let env = baseline_target_register_environment(target).unwrap();
-            let program = build_loop_with_call(target, &env, live_count, false);
+            let program = build_loop_with_call(target, &env, live_count, CallPath::Unconditional);
             let dom = BlockDominance::of_function(0, &program.plan.functions[0]).unwrap();
             let cold = find_conditional_cold_call_blocks(&program.plan.functions[0], &dom);
             assert!(
@@ -1558,7 +1631,7 @@ mod tests {
         // `cold_call_split`, recovering via whole-function `PerUse` spilling.
         let target = NativeTarget::macos_arm64();
         let env = baseline_target_register_environment(target).unwrap();
-        let program = build_loop_with_call(target, &env, 30, true);
+        let program = build_loop_with_call(target, &env, 30, CallPath::Rejoin);
         let liveness = analyze_liveness(&program).unwrap();
         let ranges = analyze_live_ranges(&program, &liveness).unwrap();
         let availability = materialize_allocator_availability(

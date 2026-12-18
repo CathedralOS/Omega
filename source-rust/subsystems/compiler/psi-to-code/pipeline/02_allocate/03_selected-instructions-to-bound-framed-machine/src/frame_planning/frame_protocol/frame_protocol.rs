@@ -32,11 +32,31 @@ pub(crate) fn plan_target_frame_protocols(
     let continuation = frame_unwind_policy(environment.target())
         .ok_or(TargetFrameProtocolEncodingError::UnsupportedTarget)?
         .continuation;
+    // All bare leaves in this target share one empty save/restore recipe.
+    // Keep the canonical target plan and its effects for correspondence.
+    let bare_leaf = std::sync::OnceLock::<(u64, PlannedFrameFunction)>::new();
     let plan_one = |function: &machine_code::FunctionTargetFrameLayout| {
         let committed_bytes = committed_extent(function)
             .ok_or(TargetFrameProtocolEncodingError::NonCanonicalEncoding)?;
         if !continuation.admits(function.return_address) {
             return Err(TargetFrameProtocolEncodingError::UnsupportedReturnAddressCustody);
+        }
+        let frameless = !function.contains_call
+            && function.frame_size_bytes == 0
+            && committed_bytes == 0
+            && function.local_storage_slots.is_empty()
+            && function.callee_save_slots.is_empty()
+            && function.unwind.restores.is_empty()
+            && function.stack_probe.touches == 0;
+        let interval = function.stack_probe.interval_bytes;
+        if frameless
+            && let Some((cached_interval, plan)) = bare_leaf.get()
+            && *cached_interval == interval
+        {
+            return Ok(PlannedFrameFunction {
+                machine: function.machine,
+                ..plan.clone()
+            });
         }
         let recipe = match codec {
             FrameProtocolCodec::X86_64 => {
@@ -96,11 +116,15 @@ pub(crate) fn plan_target_frame_protocols(
         };
         let effects = plan_frame_protocol_effects(function, environment, scratch)
             .map_err(|_| TargetFrameProtocolEncodingError::NonCanonicalEncoding)?;
-        Ok(PlannedFrameFunction {
+        let plan = PlannedFrameFunction {
             machine: function.machine,
             effects,
             recipe,
-        })
+        };
+        if frameless {
+            bare_leaf.get_or_init(|| (interval, plan.clone()));
+        }
+        Ok(plan)
     };
     let functions = if worker_budget::current_workers() > 1 && frame.plan().functions.len() >= 2 {
         use worker_budget::prelude::*;

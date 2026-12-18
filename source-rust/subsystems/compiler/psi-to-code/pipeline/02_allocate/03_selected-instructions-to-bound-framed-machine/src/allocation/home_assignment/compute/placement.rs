@@ -152,8 +152,9 @@ pub(crate) struct PlacementScratch {
     viable_pool: ViableViewPool,
     viable_masks: Vec<u128>,
     degrees: Vec<usize>,
-    static_keys_u64: Vec<u64>,
-    static_keys_u128: Vec<u128>,
+    static_keys_u64: RegAllocPlan<u64>,
+    static_keys_u128: RegAllocPlan<u128>,
+    selection_tree_slice: PackedSelectionTree<SelectionKey>,
     active: Vec<bool>,
     homes: Vec<Option<RegisterViewId>>,
     assigned_partner_mask: Vec<u128>,
@@ -323,7 +324,8 @@ fn assign_with_scratch(
     scratch
         .degrees
         .extend((0..domains.len()).map(|domain_index| scratch.conflicts.degree(domain_index)));
-    let mut unassigned = PackedSelectionTree::from_fn(domains.len(), |domain_index| {
+    let unassigned = &mut scratch.selection_tree_slice;
+    unassigned.reset_from_fn(domains.len(), |domain_index| {
         selection_key(
             domain_index,
             &scratch.viable_pool,
@@ -951,6 +953,49 @@ impl PackedSelectionKey for u128 {
     }
 }
 
+/// Static priorities for one coloring pass. Small functions never allocate
+/// a key buffer. Larger functions reuse the worker's high-water allocation.
+#[derive(Default)]
+struct RegAllocPlan<Key> {
+    overflow: Vec<Key>,
+}
+
+impl<Key: Copy + Default> RegAllocPlan<Key> {
+    fn prepare<'plan>(
+        &'plan mut self,
+        inline: &'plan mut [Key],
+        count: usize,
+        mut key: impl FnMut(usize) -> Key,
+    ) -> &'plan [Key] {
+        if let Some(keys) = inline.get_mut(..count) {
+            for (index, slot) in keys.iter_mut().enumerate() {
+                *slot = key(index);
+            }
+            keys
+        } else {
+            self.overflow.clear();
+            self.overflow.extend((0..count).map(key));
+            &self.overflow
+        }
+    }
+}
+
+#[test]
+fn allocation_plan_switches_sizes_without_stale_keys() {
+    let mut plan = RegAllocPlan::<u64>::default();
+    let mut inline = [0; 2];
+    assert_eq!(plan.prepare(&mut inline, 2, |_| 3), &[3, 3]);
+    assert_eq!(plan.overflow.capacity(), 0);
+    assert_eq!(
+        plan.prepare(&mut inline, 4, |index| index as u64),
+        &[0, 1, 2, 3]
+    );
+    let capacity = plan.overflow.capacity();
+    assert_eq!(plan.prepare(&mut inline, 1, |_| 7), &[7]);
+    assert_eq!(plan.prepare(&mut inline, 3, |_| 8), &[8, 8, 8]);
+    assert_eq!(plan.overflow.capacity(), capacity);
+}
+
 struct PackedSelectionTree<K: SelectionOrder> {
     base: usize,
     tree: Vec<K>,
@@ -966,12 +1011,6 @@ impl<K: SelectionOrder> Default for PackedSelectionTree<K> {
 }
 
 impl<K: SelectionOrder> PackedSelectionTree<K> {
-    fn from_fn(domain_count: usize, key_for: impl FnMut(usize) -> K) -> Self {
-        let mut tree = Self::default();
-        tree.reset_from_fn(domain_count, key_for);
-        tree
-    }
-
     fn reset_from_fn(&mut self, domain_count: usize, mut key_for: impl FnMut(usize) -> K) {
         let base = domain_count.next_power_of_two().max(1);
         self.base = base;
@@ -1071,34 +1110,36 @@ fn compute_function_bitmask_with_scratch(
             .iter()
             .all(|&degree| degree <= u16::MAX as usize)
     {
-        scratch.static_keys_u64.clear();
-        scratch
+        let mut inline = [0u64; 32];
+        let keys = scratch
             .static_keys_u64
-            .extend(domains.iter().enumerate().map(|(domain_index, domain)| {
+            .prepare(&mut inline, domains.len(), |domain_index| {
+                let domain = &domains[domain_index];
                 ((domain.first_point.0 as u64) << 16) | (domain_index as u64)
-            }));
+            });
         place_packed_with_scratch(
             context,
             &prepared,
             &mut state,
-            &scratch.static_keys_u64,
+            keys,
             &mut scratch.selection_tree_u64,
             pressure,
         )
     } else {
-        scratch.static_keys_u128.clear();
-        scratch
+        let mut inline = [0u128; 32];
+        let keys = scratch
             .static_keys_u128
-            .extend(domains.iter().enumerate().map(|(domain_index, domain)| {
+            .prepare(&mut inline, domains.len(), |domain_index| {
+                let domain = &domains[domain_index];
                 ((domain.first_point.0 as u128) << 56)
                     | ((domain.leader().0 as u128) << 24)
                     | (domain_index as u128)
-            }));
+            });
         place_packed_with_scratch(
             context,
             &prepared,
             &mut state,
-            &scratch.static_keys_u128,
+            keys,
             &mut scratch.selection_tree_u128,
             pressure,
         )

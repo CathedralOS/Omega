@@ -1338,3 +1338,25 @@ fn scalar_frame_shares_word_placement_with_register_leaf_frames() {
         assert_eq!(layout.frame_size_bytes, scalar.size_bytes);
     }
 }
+
+#[test]
+fn bare_leaf_has_no_prologue_or_epilogue_work() {
+    for target in [
+        NativeTarget::linux_x64(),
+        NativeTarget::macos_x64(),
+        NativeTarget::windows_x64(),
+        NativeTarget::linux_arm64(),
+        NativeTarget::macos_arm64(),
+    ] {
+        let environment =
+            register_environment::baseline_target_register_environment(target).unwrap();
+        let abi = frame_unwind_policy(target).unwrap().abi;
+        let leaf = frame(&environment, abi, CaseShape::Bare, (&[], &[])).unwrap();
+        assert_eq!(leaf.frame_size_bytes, 0, "{target:?}");
+        assert_eq!(leaf.stack_probe.touches, 0);
+        assert_eq!(leaf.unwind.released_bytes, 0);
+        assert!(leaf.unwind.restores.is_empty());
+        let nonleaf = frame(&environment, abi, CaseShape::Call, (&[], &[])).unwrap();
+        assert_ne!(nonleaf.frame_size_bytes, 0, "{target:?}");
+    }
+}
