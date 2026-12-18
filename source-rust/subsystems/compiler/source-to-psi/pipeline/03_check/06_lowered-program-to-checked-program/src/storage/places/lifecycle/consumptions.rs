@@ -528,31 +528,30 @@ impl<'a> Storage<'a> {
                     })
             })
             .collect();
-        let mut established_uses = vec![Vec::new(); recasts.len()];
+        let mut raw_uses = Vec::new();
         if !recasts.is_empty() {
             self.visit_consumptions(references, tables, &recasts, |index, _, touch, _| {
                 let point = match touch.at {
                     Construct::Operation(operation) => ProgramPoint::AfterOperation(operation),
                     _ => self.point(touch)?,
                 };
-                established_uses[index].push(self.graph.locate(point)?);
+                raw_uses.push((index as u32, self.graph.locate(point)?));
                 Ok(())
             })?;
-            for points in &mut established_uses {
-                if points.len() > 1 {
-                    if !points.is_sorted() {
-                        points.sort_unstable();
-                    }
-                    points.dedup();
-                }
-            }
         }
+        let established_uses = RecastUseBuckets::build(recasts.len(), &raw_uses);
 
         let mut independent: Vec<&Window> = Vec::with_capacity(windows.len());
         'next: for window in windows {
             if window.origin == WindowOrigin::Mutation {
-                for (initial, uses) in recasts.iter().zip(&established_uses) {
-                    if self.write_within_window(references, tables, initial, window, uses)? {
+                for (index, initial) in recasts.iter().enumerate() {
+                    if self.write_within_window(
+                        references,
+                        tables,
+                        initial,
+                        window,
+                        established_uses.uses_for(index),
+                    )? {
                         continue 'next;
                     }
                 }
@@ -1150,5 +1149,116 @@ impl<'a> Storage<'a> {
             }
         }
         Ok(())
+    }
+}
+
+/// Flat 2-allocation CSR of sorted, deduplicated consumption locations per recast window.
+struct RecastUseBuckets {
+    offsets: Vec<u32>,
+    points: Vec<(BlockId, usize)>,
+}
+
+impl RecastUseBuckets {
+    fn build(recast_count: usize, pairs: &[(u32, (BlockId, usize))]) -> Self {
+        if recast_count == 0 || pairs.is_empty() {
+            return Self {
+                offsets: Vec::new(),
+                points: Vec::new(),
+            };
+        }
+        let mut offsets = vec![0u32; recast_count + 1];
+        for &(recast_index, _) in pairs {
+            let slot = recast_index as usize;
+            if slot < recast_count {
+                offsets[slot + 1] += 1;
+            }
+        }
+        let mut total = 0u32;
+        for count in &mut offsets[1..] {
+            total += *count;
+            *count = total;
+        }
+        if total == 0 {
+            return Self {
+                offsets: Vec::new(),
+                points: Vec::new(),
+            };
+        }
+        let mut points = vec![pairs[0].1; total as usize];
+        for &(recast_index, located) in pairs {
+            let slot = recast_index as usize;
+            if slot < recast_count {
+                let pos = offsets[slot] as usize;
+                points[pos] = located;
+                offsets[slot] = (pos + 1) as u32;
+            }
+        }
+        offsets.copy_within(0..recast_count, 1);
+        offsets[0] = 0;
+
+        let mut write_pos = 0usize;
+        let mut prev_end = 0usize;
+        for slot in 0..recast_count {
+            let orig_start = prev_end;
+            let orig_end = offsets[slot + 1] as usize;
+            prev_end = orig_end;
+            offsets[slot] = write_pos as u32;
+            let slice = &mut points[orig_start..orig_end];
+            if slice.len() > 1 && !slice.is_sorted() {
+                slice.sort_unstable();
+            }
+            let mut last: Option<(BlockId, usize)> = None;
+            for read_pos in orig_start..orig_end {
+                let item = points[read_pos];
+                if last != Some(item) {
+                    points[write_pos] = item;
+                    write_pos += 1;
+                    last = Some(item);
+                }
+            }
+        }
+        offsets[recast_count] = write_pos as u32;
+        points.truncate(write_pos);
+        Self { offsets, points }
+    }
+
+    fn uses_for(&self, index: usize) -> &[(BlockId, usize)] {
+        let Some(&start) = self.offsets.get(index) else {
+            return &[];
+        };
+        let Some(&end) = self.offsets.get(index + 1) else {
+            return &[];
+        };
+        &self.points[start as usize..end as usize]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::RecastUseBuckets;
+    use semantic_vocabulary::BlockId;
+
+    #[test]
+    fn recast_use_buckets_sorts_dedups_and_compacts_sparse_recasts() {
+        let b1 = BlockId::new(1).expect("nonzero block id");
+        let b2 = BlockId::new(2).expect("nonzero block id");
+        let pairs = [
+            (2u32, (b2, 5usize)),
+            (0, (b2, 1)),
+            (2, (b1, 3)),
+            (0, (b1, 4)),
+            (2, (b2, 5)),
+            (0, (b1, 4)),
+        ];
+        let buckets = RecastUseBuckets::build(4, &pairs);
+
+        assert_eq!(buckets.uses_for(0), &[(b1, 4), (b2, 1)]);
+        assert_eq!(buckets.uses_for(1), &[]);
+        assert_eq!(buckets.uses_for(2), &[(b1, 3), (b2, 5)]);
+        assert_eq!(buckets.uses_for(3), &[]);
+        assert_eq!(buckets.uses_for(4), &[]);
+
+        let empty = RecastUseBuckets::build(3, &[]);
+        assert_eq!(empty.uses_for(0), &[]);
     }
 }

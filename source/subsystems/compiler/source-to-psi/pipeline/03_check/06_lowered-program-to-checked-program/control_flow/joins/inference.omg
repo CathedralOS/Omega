@@ -1027,3 +1027,95 @@ public machine collect_dominating_rows_intrusive_csr(
             )
     }
 }
+
+// ---------------------------------------------------------------------------
+// Compact u32 slot table for precomputed edge bounds (inference.rs::PrecomputedEdgeBounds)
+// ---------------------------------------------------------------------------
+
+public const EMPTY_EDGE_BOUND_SLOT_U32: u32 = 4294967295u32;
+
+public data EdgeBoundsInsertResult [copy] {
+    ok: bool;
+    next_slot: u64;
+}
+
+public data EdgeBoundsTakeResult [copy] {
+    found: bool;
+    slot: u32;
+}
+
+machine fill_empty_edge_slots(
+    edge_count: u64,
+    edge_slots: @mutable [u32],
+    i: u64
+)
+    requires edge_count <= edge_slots.length && i <= edge_count
+    terminates by edge_count - i
+{
+    transition i < edge_count {
+        true -> {
+            edge_slots[i] = EMPTY_EDGE_BOUND_SLOT_U32;
+            fill_empty_edge_slots(edge_count, edge_slots, i + 1u64)
+        },
+        false -> {}
+    }
+}
+
+public machine init_precomputed_edge_slots(
+    edge_count: u64,
+    edge_slots: @mutable [u32]
+) -> bool {
+    transition edge_count <= edge_slots.length {
+        false -> false,
+        true -> {
+            fill_empty_edge_slots(edge_count, edge_slots, 0u64);
+            true
+        }
+    }
+}
+
+public machine insert_precomputed_edge_slot(
+    edge_count: u64,
+    edge_index: u64,
+    bound_count: u64,
+    next_slot: u64,
+    edge_slots: @mutable [u32]
+) -> EdgeBoundsInsertResult {
+    transition edge_count <= edge_slots.length && edge_index < edge_count {
+        false -> EdgeBoundsInsertResult { ok: false, next_slot: next_slot },
+        true -> {
+            transition bound_count == 0u64 {
+                true -> EdgeBoundsInsertResult { ok: true, next_slot: next_slot },
+                false -> {
+                    transition next_slot < 4294967295u64 {
+                        false -> EdgeBoundsInsertResult { ok: false, next_slot: next_slot },
+                        true -> {
+                            edge_slots[edge_index] = next_slot as u32;
+                            EdgeBoundsInsertResult { ok: true, next_slot: next_slot + 1u64 }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine take_precomputed_edge_slot(
+    edge_count: u64,
+    edge_index: u64,
+    edge_slots: @mutable [u32]
+) -> EdgeBoundsTakeResult {
+    transition edge_count <= edge_slots.length && edge_index < edge_count {
+        false -> EdgeBoundsTakeResult { found: false, slot: EMPTY_EDGE_BOUND_SLOT_U32 },
+        true -> {
+            let slot: u32 = edge_slots[edge_index];
+            transition slot == EMPTY_EDGE_BOUND_SLOT_U32 {
+                true -> EdgeBoundsTakeResult { found: false, slot: EMPTY_EDGE_BOUND_SLOT_U32 },
+                false -> {
+                    edge_slots[edge_index] = EMPTY_EDGE_BOUND_SLOT_U32;
+                    EdgeBoundsTakeResult { found: true, slot: slot }
+                }
+            }
+        }
+    }
+}

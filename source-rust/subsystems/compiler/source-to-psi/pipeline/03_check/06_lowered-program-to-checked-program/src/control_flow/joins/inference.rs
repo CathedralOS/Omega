@@ -263,10 +263,10 @@ fn infer<'a>(
                 for (_, _, local_activity) in &mut done {
                     activity.record_continuation_work(local_activity);
                 }
-                let mut all_bounds = vec![Vec::new(); incoming.len()];
+                let mut all_bounds = PrecomputedEdgeBounds::new(incoming.len());
                 for (edge_idx, edge_bounds, local_activity) in done {
                     activity.finish_continuation(local_activity);
-                    all_bounds[edge_idx] = edge_bounds;
+                    all_bounds.insert(edge_idx, edge_bounds);
                 }
                 Some(all_bounds)
             } else {
@@ -337,7 +337,7 @@ fn infer<'a>(
                 continue;
             }
             let bounds = if let Some(all_bounds) = &mut precomputed_bounds {
-                std::mem::take(&mut all_bounds[edge_idx])
+                all_bounds.take(edge_idx)
             } else if let Some(knowledge) = knowledge.as_deref_mut() {
                 argument_bounds(
                     id, tables, graph, knowledge, context, join, edge, at_edge, arguments, activity,
@@ -1958,6 +1958,44 @@ pub(crate) fn arrival_goal<'a>(
     }
 }
 
+/// Compact `u32`-indexed store of non-empty precomputed edge bounds, avoiding
+/// one empty `Vec` header per incoming edge.
+struct PrecomputedEdgeBounds {
+    edge_slots: Vec<u32>,
+    non_empty: Vec<Vec<Proposition>>,
+}
+
+impl PrecomputedEdgeBounds {
+    const EMPTY: u32 = u32::MAX;
+
+    fn new(edge_count: usize) -> Self {
+        Self {
+            edge_slots: vec![Self::EMPTY; edge_count],
+            non_empty: Vec::new(),
+        }
+    }
+
+    fn insert(&mut self, edge_idx: usize, bounds: Vec<Proposition>) {
+        if bounds.is_empty() || edge_idx >= self.edge_slots.len() {
+            return;
+        }
+        let slot = self.non_empty.len() as u32;
+        self.non_empty.push(bounds);
+        self.edge_slots[edge_idx] = slot;
+    }
+
+    fn take(&mut self, edge_idx: usize) -> Vec<Proposition> {
+        let Some(&slot) = self.edge_slots.get(edge_idx) else {
+            return Vec::new();
+        };
+        if slot == Self::EMPTY {
+            return Vec::new();
+        }
+        self.edge_slots[edge_idx] = Self::EMPTY;
+        std::mem::take(&mut self.non_empty[slot as usize])
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use crate::RouteVerdict;
@@ -2272,5 +2310,20 @@ terminates?
             lookup.get(semantic_vocabulary::ValueId::new(999).unwrap()),
             None
         );
+    }
+
+    #[test]
+    fn precomputed_edge_bounds_stores_only_non_empty_edges_and_takes_once() {
+        let mut store = super::PrecomputedEdgeBounds::new(4);
+        store.insert(0, Vec::new());
+        store.insert(2, vec![semantic_vocabulary::Proposition::Truth]);
+        store.insert(9, vec![semantic_vocabulary::Proposition::Truth]);
+
+        assert!(store.take(0).is_empty());
+        assert!(store.take(1).is_empty());
+        assert_eq!(store.take(2), vec![semantic_vocabulary::Proposition::Truth]);
+        assert!(store.take(2).is_empty());
+        assert!(store.take(3).is_empty());
+        assert!(store.take(9).is_empty());
     }
 }
