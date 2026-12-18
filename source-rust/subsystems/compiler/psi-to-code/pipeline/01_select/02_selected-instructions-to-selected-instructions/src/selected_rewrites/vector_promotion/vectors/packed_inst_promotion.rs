@@ -65,20 +65,36 @@ impl<'a> BlockCtx<'a> {
                 self.packed_keys.shuffle_general_i16x8_reg.is_some()
             }
             SelectedInstructionKind::PackedDeinterleave3U8x16 => {
+                let arch = self.environment.physical().model().architecture;
+                let dst_ok = match self.resolve_ptr(inst.operands[spec.in_count].virtual_register) {
+                    Some(PtrOrigin::Local { .. }) => true,
+                    Some(PtrOrigin::External { offset, .. }) => (0u32..3).all(|lane_index| {
+                        offset.checked_add(lane_index * 16).is_some_and(|lane_off| {
+                            packed_mem_offset_supported(arch, lane_off, 16)
+                                || self.keys.address_offset.is_some()
+                        })
+                    }),
+                    None => false,
+                };
                 self.packed_keys.deinterleave3_u8x16_mem_to_regs.is_some()
                     && addr_ok(inst.operands[0].virtual_register)
-                    && matches!(
-                        self.resolve_ptr(inst.operands[spec.in_count].virtual_register),
-                        Some(PtrOrigin::Local { .. })
-                    )
+                    && dst_ok
             }
             SelectedInstructionKind::PackedDeinterleave4U8x16 => {
+                let arch = self.environment.physical().model().architecture;
+                let dst_ok = match self.resolve_ptr(inst.operands[spec.in_count].virtual_register) {
+                    Some(PtrOrigin::Local { .. }) => true,
+                    Some(PtrOrigin::External { offset, .. }) => (0u32..4).all(|lane_index| {
+                        offset.checked_add(lane_index * 16).is_some_and(|lane_off| {
+                            packed_mem_offset_supported(arch, lane_off, 16)
+                                || self.keys.address_offset.is_some()
+                        })
+                    }),
+                    None => false,
+                };
                 self.packed_keys.deinterleave4_u8x16_mem_to_regs.is_some()
                     && addr_ok(inst.operands[0].virtual_register)
-                    && matches!(
-                        self.resolve_ptr(inst.operands[spec.in_count].virtual_register),
-                        Some(PtrOrigin::Local { .. })
-                    )
+                    && dst_ok
             }
             SelectedInstructionKind::PackedInterleave3U8x16 => {
                 self.packed_keys.interleave3_u8x16_regs_to_mem.is_some()
@@ -195,13 +211,9 @@ impl<'a> BlockCtx<'a> {
                     }
                     None => return Err(StructuralRewriteError::custody()),
                 };
-                let Some(PtrOrigin::Local {
-                    slot: dst_slot,
-                    offset: dst_off,
-                }) = self.resolve_ptr(inst.operands[1].virtual_register)
-                else {
-                    return Err(StructuralRewriteError::custody());
-                };
+                let dst_origin = self
+                    .resolve_ptr(inst.operands[1].virtual_register)
+                    .ok_or_else(StructuralRewriteError::custody)?;
                 let (ld_id, defs) = self.emit_multi_def_inst(
                     out,
                     reg_kind,
@@ -210,21 +222,62 @@ impl<'a> BlockCtx<'a> {
                     count,
                     inst.provenance.clone(),
                 )?;
-                for (i, &d_vreg) in defs.iter().enumerate() {
-                    self.vec_high8_zero.insert(d_vreg, false);
-                    self.record_local_vec_write(
-                        out,
-                        dst_slot,
-                        dst_off + (i as u32) * 16,
-                        16,
-                        d_vreg,
-                    )?;
+                let mut first_ext_store_id: Option<SelectedInstructionId> = None;
+                match dst_origin {
+                    PtrOrigin::Local {
+                        slot: dst_slot,
+                        offset: dst_off,
+                    } => {
+                        for (lane_index, &def_vreg) in defs.iter().enumerate() {
+                            self.vec_high8_zero.insert(def_vreg, false);
+                            self.record_local_vec_write(
+                                out,
+                                dst_slot,
+                                dst_off + (lane_index as u32) * 16,
+                                16,
+                                def_vreg,
+                            )?;
+                        }
+                    }
+                    PtrOrigin::External {
+                        base: dst_base,
+                        offset: dst_off,
+                    } => {
+                        let total_bytes = (count as u32) * 16;
+                        self.invalidate_ext_loads_only();
+                        self.invalidate_ext_vec_stores_for_write(dst_base, dst_off, total_bytes);
+                        for (lane_index, &def_vreg) in defs.iter().enumerate() {
+                            self.vec_high8_zero.insert(def_vreg, false);
+                            let lane_offset = dst_off + (lane_index as u32) * 16;
+                            let (store_addr, store_offset) =
+                                self.prepare_packed_mem_addr(out, dst_base, lane_offset, 16)?;
+                            let store_inst = self.make_inst(
+                                SelectedInstructionKind::PackedStore128 {
+                                    byte_offset: store_offset,
+                                },
+                                self.packed_keys.store_128,
+                                &[store_addr, def_vreg],
+                                SelectedInstructionProvenance::default(),
+                            )?;
+                            if first_ext_store_id.is_none() {
+                                first_ext_store_id = Some(store_inst.id);
+                            }
+                            out.push(store_inst);
+                            if !self.multi_def_vregs.contains(&dst_base) {
+                                self.ext_vec_store_origin
+                                    .insert((dst_base, lane_offset), def_vreg);
+                            }
+                        }
+                    }
                 }
-                if is_ext_read {
-                    self.mem_remap
-                        .entry(inst.id)
-                        .or_default()
-                        .push((true, ld_id));
+                if is_ext_read || first_ext_store_id.is_some() {
+                    let remap_entry = self.mem_remap.entry(inst.id).or_default();
+                    if is_ext_read {
+                        remap_entry.push((true, ld_id));
+                    }
+                    if let Some(store_id) = first_ext_store_id {
+                        remap_entry.push((false, store_id));
+                    }
                 } else {
                     self.mem_delete.insert(inst.id);
                 }

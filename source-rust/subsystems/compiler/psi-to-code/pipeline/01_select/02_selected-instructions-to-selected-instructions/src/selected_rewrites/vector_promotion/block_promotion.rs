@@ -971,16 +971,25 @@ impl<'a> BlockCtx<'a> {
                             && inst.provenance.obligations.is_empty()
                             && let Some(copy_key) = self.packed_keys.copy_128_reg
                         {
+                            let need_zero_ext_to_16 =
+                                width <= 8 && !(width == 8 && self.low8_only_vregs.contains(&dst));
                             let (_, resolved_v) = self.resolve_packed_local_slice(
                                 &mut out,
                                 slot,
                                 total_off,
                                 width,
-                                width <= 8,
+                                need_zero_ext_to_16,
                                 None,
                             )?;
-                            if width <= 8 {
+                            if width <= 8 && need_zero_ext_to_16 {
                                 self.vec_high8_zero.insert(dst, true);
+                            } else if width == 8 {
+                                let high_zero = self
+                                    .vec_high8_zero
+                                    .get(&resolved_v)
+                                    .copied()
+                                    .unwrap_or(false);
+                                self.vec_high8_zero.insert(dst, high_zero);
                             }
                             let copy_row = constraint_row(self.environment, copy_key)?;
                             out.push(SelectedInstruction {
@@ -997,6 +1006,37 @@ impl<'a> BlockCtx<'a> {
                             continue;
                         }
                         self.flush_pending_overlap(&mut out, slot, total_off, width, false)?;
+                    } else if inst.operands.len() == 2
+                        && width == 16
+                        && let Some(PtrOrigin::External { base, offset }) =
+                            self.resolve_ptr(inst.operands[0].virtual_register)
+                        && let Some(total_off) = offset.checked_add(*byte_offset)
+                        && let Some(&stored_vec) = self.ext_vec_store_origin.get(&(base, total_off))
+                        && inst.operands[1].fixed_view.is_none()
+                        && inst.operands[1].tied_to.is_none()
+                        && inst.provenance.obligations.is_empty()
+                        && let Some(copy_key) = self.packed_keys.copy_128_reg
+                    {
+                        let dst = inst.operands[1].virtual_register;
+                        let high_zero = self
+                            .vec_high8_zero
+                            .get(&stored_vec)
+                            .copied()
+                            .unwrap_or(false);
+                        self.vec_high8_zero.insert(dst, high_zero);
+                        let copy_row = constraint_row(self.environment, copy_key)?;
+                        out.push(SelectedInstruction {
+                            id: inst.id,
+                            kind: SelectedInstructionKind::PackedCopy128Reg,
+                            constraint: copy_key,
+                            operands: make_operands(copy_row, &[stored_vec, dst]),
+                            implicit_uses: copy_row.implicit_uses.clone(),
+                            implicit_defs: copy_row.implicit_defs.clone(),
+                            clobbers: copy_row.clobbers.clone(),
+                            provenance: inst.provenance.clone(),
+                        });
+                        self.mem_delete.insert(inst.id);
+                        continue;
                     }
                     out.push(inst.clone());
                 }
@@ -1056,7 +1096,24 @@ impl<'a> BlockCtx<'a> {
                             }
                         }
                     } else {
-                        self.invalidate_ext_loads();
+                        self.invalidate_ext_loads_only();
+                        if inst.operands.len() == 2
+                            && let Some(PtrOrigin::External { base, offset }) =
+                                self.resolve_ptr(inst.operands[0].virtual_register)
+                            && let Some(total_off) = offset.checked_add(*byte_offset)
+                        {
+                            self.invalidate_ext_vec_stores_for_write(base, total_off, width);
+                            let source_vec = inst.operands[1].virtual_register;
+                            if width == 16
+                                && !self.multi_def_vregs.contains(&base)
+                                && !self.multi_def_vregs.contains(&source_vec)
+                            {
+                                self.ext_vec_store_origin
+                                    .insert((base, total_off), source_vec);
+                            }
+                        } else {
+                            self.ext_vec_store_origin.clear();
+                        }
                     }
                     out.push(inst.clone());
                 }

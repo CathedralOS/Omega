@@ -508,6 +508,19 @@ impl<'a, K> IntoIterator for &'a FlatSet<K> {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum ParamDisjointScope {
+    Function,
+    Block(semantic_vocabulary::BlockId),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct ParamPlaceInfo {
+    pub(super) scope: ParamDisjointScope,
+    pub(super) place: semantic_vocabulary::PlaceId,
+    pub(super) is_exclusive: bool,
+}
+
 pub(super) struct BlockCtx<'a> {
     pub(super) environment: &'a ValidatedTargetRegisterEnvironment,
     pub(super) keys: &'a SelectedConstraintKeys,
@@ -519,6 +532,8 @@ pub(super) struct BlockCtx<'a> {
     pub(super) raw_read_blocks: &'a SlotMap<FlatSet<usize>>,
     pub(super) structural_edge_read_slots: &'a FlatMap<usize, FlatSet<LocalStorageSlotId>>,
     pub(super) multi_def_vregs: &'a VregSet,
+    pub(super) low8_only_vregs: &'a VregSet,
+    pub(super) param_place_info: &'a VregMap<ParamPlaceInfo>,
     pub(super) vreg_use_blocks: &'a VregMap<usize>,
     pub(super) next_inst_id: &'a mut u32,
     pub(super) next_vreg_id: &'a mut u32,
@@ -547,6 +562,7 @@ pub(super) struct BlockCtx<'a> {
     pub(super) ext_load_single_vec: VregMap<VirtualRegisterId>,
     pub(super) ext_load16_vec:
         FlatMap<(VirtualRegisterId, u32), (SelectedInstructionId, VirtualRegisterId)>,
+    pub(super) ext_vec_store_origin: FlatMap<(VirtualRegisterId, u32), VirtualRegisterId>,
     pub(super) ext_load4_quad_vec: FlatMap<
         (
             VirtualRegisterId,
@@ -652,6 +668,7 @@ pub(super) struct SavedBlockCtxState {
     pub(super) ext_load_single_vec: VregMap<VirtualRegisterId>,
     pub(super) ext_load16_vec:
         FlatMap<(VirtualRegisterId, u32), (SelectedInstructionId, VirtualRegisterId)>,
+    pub(super) ext_vec_store_origin: FlatMap<(VirtualRegisterId, u32), VirtualRegisterId>,
     pub(super) ext_load4_quad_vec: FlatMap<
         (
             VirtualRegisterId,
@@ -685,6 +702,8 @@ impl<'a> BlockCtx<'a> {
         raw_read_blocks: &'a SlotMap<FlatSet<usize>>,
         structural_edge_read_slots: &'a FlatMap<usize, FlatSet<LocalStorageSlotId>>,
         multi_def_vregs: &'a VregSet,
+        low8_only_vregs: &'a VregSet,
+        param_place_info: &'a VregMap<ParamPlaceInfo>,
         vreg_use_blocks: &'a VregMap<usize>,
         next_inst_id: &'a mut u32,
         next_vreg_id: &'a mut u32,
@@ -714,6 +733,8 @@ impl<'a> BlockCtx<'a> {
             raw_read_blocks,
             structural_edge_read_slots,
             multi_def_vregs,
+            low8_only_vregs,
+            param_place_info,
             vreg_use_blocks,
             next_inst_id,
             next_vreg_id,
@@ -739,6 +760,7 @@ impl<'a> BlockCtx<'a> {
             ext_load_pair_vec: FlatMap::new(),
             ext_load_single_vec: VregMap::new(),
             ext_load16_vec: FlatMap::new(),
+            ext_vec_store_origin: FlatMap::new(),
             ext_load4_quad_vec: FlatMap::new(),
             gpr_splat_vec: FlatMap::new(),
             fpr_splat_vec: VregMap::new(),
@@ -779,6 +801,7 @@ impl<'a> BlockCtx<'a> {
             ext_load_pair_vec: self.ext_load_pair_vec.clone(),
             ext_load_single_vec: self.ext_load_single_vec.clone(),
             ext_load16_vec: self.ext_load16_vec.clone(),
+            ext_vec_store_origin: self.ext_vec_store_origin.clone(),
             ext_load4_quad_vec: self.ext_load4_quad_vec.clone(),
             gpr_splat_vec: self.gpr_splat_vec.clone(),
             fpr_splat_vec: self.fpr_splat_vec.clone(),
@@ -814,6 +837,7 @@ impl<'a> BlockCtx<'a> {
         self.ext_load_pair_vec = state.ext_load_pair_vec;
         self.ext_load_single_vec = state.ext_load_single_vec;
         self.ext_load16_vec = state.ext_load16_vec;
+        self.ext_vec_store_origin = state.ext_vec_store_origin;
         self.ext_load4_quad_vec = state.ext_load4_quad_vec;
         self.gpr_splat_vec = state.gpr_splat_vec;
         self.fpr_splat_vec = state.fpr_splat_vec;
@@ -861,7 +885,7 @@ impl<'a> BlockCtx<'a> {
         }
     }
 
-    pub(super) fn invalidate_ext_loads(&mut self) {
+    pub(super) fn invalidate_ext_loads_only(&mut self) {
         self.ext_load8_origin.clear();
         self.ext_load4_origin.clear();
         self.ext_load2_origin.clear();
@@ -869,6 +893,55 @@ impl<'a> BlockCtx<'a> {
         self.ext_load_single_vec.clear();
         self.ext_load16_vec.clear();
         self.ext_load4_quad_vec.clear();
+    }
+
+    pub(super) fn invalidate_ext_loads(&mut self) {
+        self.invalidate_ext_loads_only();
+        self.ext_vec_store_origin.clear();
+    }
+
+    pub(super) fn ext_bases_disjoint(
+        &self,
+        first_base: VirtualRegisterId,
+        second_base: VirtualRegisterId,
+    ) -> bool {
+        if first_base == second_base {
+            return false;
+        }
+        let (Some(&first_info), Some(&second_info)) = (
+            self.param_place_info.get(&first_base),
+            self.param_place_info.get(&second_base),
+        ) else {
+            return false;
+        };
+        first_info.scope == second_info.scope
+            && first_info.place != second_info.place
+            && (first_info.is_exclusive || second_info.is_exclusive)
+    }
+
+    pub(super) fn invalidate_ext_vec_stores_for_write(
+        &mut self,
+        write_base: VirtualRegisterId,
+        write_offset: u32,
+        write_width: u32,
+    ) {
+        if self.ext_vec_store_origin.is_empty() {
+            return;
+        }
+        let write_end = u64::from(write_offset) + u64::from(write_width);
+        let mut surviving = FlatMap::new();
+        for (&(entry_base, entry_offset), &stored_vec) in self.ext_vec_store_origin.iter() {
+            let keep = if entry_base == write_base {
+                let entry_end = u64::from(entry_offset) + 16;
+                u64::from(entry_offset) >= write_end || u64::from(write_offset) >= entry_end
+            } else {
+                self.ext_bases_disjoint(entry_base, write_base)
+            };
+            if keep {
+                surviving.insert((entry_base, entry_offset), stored_vec);
+            }
+        }
+        self.ext_vec_store_origin = surviving;
     }
 
     pub(super) fn alloc_vreg(
@@ -1568,6 +1641,41 @@ impl<'a> BlockCtx<'a> {
             if high_ok && p_pure {
                 return Ok((None, v));
             }
+            if width == 8
+                && need_zero_ext_to_16
+                && let Some(concat_key) = self.packed_keys.concat_u8x8_reg
+            {
+                let (_, zero_vec) = self.get_or_materialize_zero(out, None)?;
+                let (inst_id, zero_extended) = self.emit_def_inst(
+                    out,
+                    SelectedInstructionKind::PackedConcatU8x8Reg,
+                    concat_key,
+                    &[v, zero_vec],
+                    true,
+                    prov_for_only_op.unwrap_or_default(),
+                )?;
+                self.vec_high8_zero.insert(zero_extended, true);
+                return Ok((Some(inst_id), zero_extended));
+            }
+        }
+
+        // 2-hi. High 8 bytes of a 128-bit vector (`bytes[8..16]`): shift right by 8 bytes
+        //       in registers (zero-extending the upper 8 bytes) instead of flushing the
+        //       16-byte vector to the local stack and reloading an 8-byte half.
+        if width == 8
+            && let Some(source_vec) = match_vec_lanes(slice, 8)
+            && let Some(shift_right_key) = self.packed_keys.shift_right_bytes_u8x16_reg
+        {
+            let (inst_id, high_half) = self.emit_def_inst(
+                out,
+                SelectedInstructionKind::PackedShiftRightBytesU8x16Reg { count: 8 },
+                shift_right_key,
+                &[source_vec],
+                true,
+                prov_for_only_op.unwrap_or_default(),
+            )?;
+            self.vec_high8_zero.insert(high_half, true);
+            return Ok((Some(inst_id), high_half));
         }
 
         // 2a. Single-FPR splat across all 16 bytes (4x f32 or 2x f64) directly from
