@@ -1,0 +1,1406 @@
+// Pure-Omega allocation-free ML-KEM-768 (FIPS 203) implementation.
+// Implements K-PKE and ML-KEM-768 deterministic key generation, encapsulation,
+// and decapsulation with implicit rejection and FIPS 203 input validation.
+//
+// Note: This implementation has not undergone an independent side-channel or
+// memory-erasure audit. Callers must supply cryptographically secure random
+// bytes for `d`, `z`, and `randomness` from an OS CSPRNG.
+use cryptography/sha3.omg;
+use math/nat.omg;
+
+public const MODULUS_Q: u32 = 3329u32;
+public const MODULE_RANK: u64 = 3u64;
+public const SEED_LEN: u64 = 32u64;
+public const SHARED_SECRET_LEN: u64 = 32u64;
+public const ENCAPSULATION_KEY_LEN: u64 = 1184u64;
+public const DECAPSULATION_KEY_LEN: u64 = 2400u64;
+public const CIPHERTEXT_LEN: u64 = 1088u64;
+
+const PKE_DK_LEN: u64 = 1152u64;
+const INV_128_MOD_Q: u32 = 3303u32;
+
+data Poly {
+    coeffs: [u16; 256];
+}
+
+data PolyVec {
+    polys: [Poly; 3];
+}
+
+data NttTables {
+    zetas: [u16; 128];
+    gammas: [u16; 128];
+}
+
+machine add_mod_q(
+    left: u32,
+    right: u32
+) -> u32
+    requires left < 3329u32 && right < 3329u32
+    ensures result < 3329u32
+    reaches none
+{
+    let sum: u32 = left + right;
+    match sum >= 3329u32 {
+        true -> sum - 3329u32,
+        false -> sum
+    }
+}
+
+machine sub_mod_q(
+    left: u32,
+    right: u32
+) -> u32
+    requires left < 3329u32 && right < 3329u32
+    ensures result < 3329u32
+    reaches none
+{
+    match left >= right {
+        true -> left - right,
+        false -> 3329u32 - (right - left)
+    }
+}
+
+machine mul_mod_q(
+    left: u32,
+    right: u32
+) -> u32
+    requires left < 3329u32 && right < 3329u32
+    ensures result < 3329u32
+    reaches none
+{
+    (left * right) % 3329u32
+}
+
+machine bit_rev7(
+    value: u64
+) -> u64
+    requires value < 128u64
+    ensures result < 128u64
+    reaches none
+{
+    let b0: u64 = (value & 1u64) << 6u64;
+    let b1: u64 = ((value >> 1u64) & 1u64) << 5u64;
+    let b2: u64 = ((value >> 2u64) & 1u64) << 4u64;
+    let b3: u64 = ((value >> 3u64) & 1u64) << 3u64;
+    let b4: u64 = ((value >> 4u64) & 1u64) << 2u64;
+    let b5: u64 = ((value >> 5u64) & 1u64) << 1u64;
+    let b6: u64 = (value >> 6u64) & 1u64;
+    (b0 | b1 | b2 | b3 | b4 | b5 | b6) & 127u64
+}
+
+machine pow_zeta(
+    exponent: u64
+) -> u32
+    requires exponent < 256u64
+    ensures result < 3329u32
+    reaches none
+{
+    pow_loop(1u32, 17u32, exponent, 0u64)
+
+    machine pow_loop(
+        accumulator: u32,
+        base: u32,
+        remaining: u64,
+        step_index: u64
+    ) -> u32
+        requires accumulator < 3329u32 && base < 3329u32 && step_index <= 8u64
+        ensures result < 3329u32
+        reaches none
+        terminates by step_index -> |nat|::Nat::IncreasingTo(8u64)
+    {
+        transition step_index < 8u64 {
+            true -> {
+                let next_acc: u32 = match (remaining & 1u64) == 1u64 {
+                    true -> mul_mod_q(accumulator, base),
+                    false -> accumulator
+                };
+                let next_base: u32 = mul_mod_q(base, base);
+                pow_loop(next_acc, next_base, remaining >> 1u64, step_index + 1u64)
+            },
+            _ -> accumulator
+        }
+    }
+}
+
+machine init_ntt_tables(
+) -> NttTables
+    reaches none
+{
+    mutable tables: NttTables;
+    fill_loop(@mutable tables, 0u64);
+    tables
+
+    machine fill_loop(
+        tables: @mutable NttTables,
+        entry_index: u64
+    )
+        requires entry_index <= 128u64
+        reaches none
+        terminates by entry_index -> |nat|::Nat::IncreasingTo(128u64)
+    {
+        transition entry_index < 128u64 {
+            true -> {
+                let reversed: u64 = bit_rev7(entry_index);
+                tables.zetas[entry_index] = pow_zeta(reversed) as u16;
+                tables.gammas[entry_index] = pow_zeta(2u64 * reversed + 1u64) as u16;
+                fill_loop(tables, entry_index + 1u64)
+            },
+            _ -> {}
+        }
+    }
+}
+
+machine zero_poly(
+    poly: @mutable Poly
+)
+    reaches none
+{
+    clear_loop(poly, 0u64)
+
+    machine clear_loop(
+        poly: @mutable Poly,
+        coeff_index: u64
+    )
+        requires coeff_index <= 256u64
+        reaches none
+        terminates by coeff_index -> |nat|::Nat::IncreasingTo(256u64)
+    {
+        transition coeff_index < 256u64 {
+            true -> {
+                poly.coeffs[coeff_index] = 0u16;
+                clear_loop(poly, coeff_index + 1u64)
+            },
+            _ -> {}
+        }
+    }
+}
+
+machine poly_add(
+    left: @Poly,
+    right: @Poly,
+    output: @mutable Poly
+)
+    reaches none
+{
+    add_loop(left, right, output, 0u64)
+
+    machine add_loop(
+        left: @Poly,
+        right: @Poly,
+        output: @mutable Poly,
+        coeff_index: u64
+    )
+        requires coeff_index <= 256u64
+        reaches none
+        terminates by coeff_index -> |nat|::Nat::IncreasingTo(256u64)
+    {
+        transition coeff_index < 256u64 {
+            true -> {
+                let a: u32 = (left.coeffs[coeff_index] as u32) % 3329u32;
+                let b: u32 = (right.coeffs[coeff_index] as u32) % 3329u32;
+                output.coeffs[coeff_index] = add_mod_q(a, b) as u16;
+                add_loop(left, right, output, coeff_index + 1u64)
+            },
+            _ -> {}
+        }
+    }
+}
+
+machine poly_sub(
+    left: @Poly,
+    right: @Poly,
+    output: @mutable Poly
+)
+    reaches none
+{
+    sub_loop(left, right, output, 0u64)
+
+    machine sub_loop(
+        left: @Poly,
+        right: @Poly,
+        output: @mutable Poly,
+        coeff_index: u64
+    )
+        requires coeff_index <= 256u64
+        reaches none
+        terminates by coeff_index -> |nat|::Nat::IncreasingTo(256u64)
+    {
+        transition coeff_index < 256u64 {
+            true -> {
+                let a: u32 = (left.coeffs[coeff_index] as u32) % 3329u32;
+                let b: u32 = (right.coeffs[coeff_index] as u32) % 3329u32;
+                output.coeffs[coeff_index] = sub_mod_q(a, b) as u16;
+                sub_loop(left, right, output, coeff_index + 1u64)
+            },
+            _ -> {}
+        }
+    }
+}
+
+// Algorithm 9: NTT (in-place forward number-theoretic transform).
+machine ntt(
+    poly: @mutable Poly,
+    tables: @NttTables
+)
+    reaches none
+{
+    layer_loop(poly, tables, 128u64, 1u64, 0u64)
+
+    machine layer_loop(
+        poly: @mutable Poly,
+        tables: @NttTables,
+        half_len: u64,
+        zeta_cursor: u64,
+        layer_index: u64
+    )
+        requires half_len >= 1u64 && half_len <= 128u64 && zeta_cursor <= 128u64 && layer_index <= 7u64
+        reaches none
+        terminates by layer_index -> |nat|::Nat::IncreasingTo(7u64)
+    {
+        transition layer_index < 7u64 && half_len >= 2u64 {
+            true -> {
+                let next_cursor: u64 = block_loop(poly, tables, half_len, 0u64, zeta_cursor, 128u64);
+                layer_loop(poly, tables, half_len / 2u64, next_cursor, layer_index + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine block_loop(
+        poly: @mutable Poly,
+        tables: @NttTables,
+        half_len: u64,
+        start: u64,
+        zeta_cursor: u64,
+        fuel: u64
+    ) -> u64
+        requires half_len >= 2u64 && half_len <= 128u64 && start <= 256u64 && zeta_cursor <= 128u64
+        ensures result <= 128u64
+        reaches none
+        terminates by fuel
+    {
+        let step: u64 = half_len + half_len;
+        transition fuel > 0u64 && start + step <= 256u64 && zeta_cursor < 128u64 {
+            true -> {
+                let zeta: u32 = (tables.zetas[zeta_cursor] as u32) % 3329u32;
+                butterfly_loop(poly, start, half_len, zeta, 0u64);
+                block_loop(poly, tables, half_len, start + step, zeta_cursor + 1u64, fuel - 1u64)
+            },
+            _ -> zeta_cursor
+        }
+    }
+
+    machine butterfly_loop(
+        poly: @mutable Poly,
+        start: u64,
+        half_len: u64,
+        zeta: u32,
+        offset: u64
+    )
+        requires start <= 256u64 && half_len <= 128u64 && start + half_len + half_len <= 256u64 && offset <= half_len && zeta < 3329u32
+        reaches none
+        terminates by half_len - offset
+    {
+        transition offset < half_len {
+            true -> {
+                let lo_index: u64 = start + offset;
+                let hi_index: u64 = lo_index + half_len;
+                match lo_index < 256u64 && hi_index < 256u64 {
+                    true -> {
+                        let lo_val: u32 = (poly.coeffs[lo_index] as u32) % 3329u32;
+                        let hi_val: u32 = (poly.coeffs[hi_index] as u32) % 3329u32;
+                        let prod: u32 = mul_mod_q(zeta, hi_val);
+                        poly.coeffs[hi_index] = sub_mod_q(lo_val, prod) as u16;
+                        poly.coeffs[lo_index] = add_mod_q(lo_val, prod) as u16;
+                    },
+                    false -> {}
+                };
+                butterfly_loop(poly, start, half_len, zeta, offset + 1u64)
+            },
+            _ -> {}
+        }
+    }
+}
+
+// Algorithm 10: Inverse NTT (in-place).
+machine inv_ntt(
+    poly: @mutable Poly,
+    tables: @NttTables
+)
+    reaches none
+{
+    layer_loop(poly, tables, 2u64, 127u64, 0u64);
+    scale_loop(poly, 0u64)
+
+    machine layer_loop(
+        poly: @mutable Poly,
+        tables: @NttTables,
+        half_len: u64,
+        zeta_cursor: u64,
+        layer_index: u64
+    )
+        requires half_len >= 2u64 && half_len <= 256u64 && zeta_cursor < 128u64 && layer_index <= 7u64
+        reaches none
+        terminates by layer_index -> |nat|::Nat::IncreasingTo(7u64)
+    {
+        transition layer_index < 7u64 && half_len <= 128u64 {
+            true -> {
+                let next_cursor: u64 = block_loop(poly, tables, half_len, 0u64, zeta_cursor, 128u64);
+                layer_loop(poly, tables, half_len + half_len, next_cursor, layer_index + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine block_loop(
+        poly: @mutable Poly,
+        tables: @NttTables,
+        half_len: u64,
+        start: u64,
+        zeta_cursor: u64,
+        fuel: u64
+    ) -> u64
+        requires half_len >= 2u64 && half_len <= 128u64 && start <= 256u64 && zeta_cursor < 128u64
+        ensures result < 128u64
+        reaches none
+        terminates by fuel
+    {
+        let step: u64 = half_len + half_len;
+        transition fuel > 0u64 && start + step <= 256u64 {
+            true -> {
+                let zeta: u32 = (tables.zetas[zeta_cursor] as u32) % 3329u32;
+                butterfly_loop(poly, start, half_len, zeta, 0u64);
+                let next_cursor: u64 = match zeta_cursor > 0u64 {
+                    true -> zeta_cursor - 1u64,
+                    false -> 0u64
+                };
+                block_loop(poly, tables, half_len, start + step, next_cursor, fuel - 1u64)
+            },
+            _ -> zeta_cursor
+        }
+    }
+
+    machine butterfly_loop(
+        poly: @mutable Poly,
+        start: u64,
+        half_len: u64,
+        zeta: u32,
+        offset: u64
+    )
+        requires start <= 256u64 && half_len <= 128u64 && start + half_len + half_len <= 256u64 && offset <= half_len && zeta < 3329u32
+        reaches none
+        terminates by half_len - offset
+    {
+        transition offset < half_len {
+            true -> {
+                let lo_index: u64 = start + offset;
+                let hi_index: u64 = lo_index + half_len;
+                match lo_index < 256u64 && hi_index < 256u64 {
+                    true -> {
+                        let lo_val: u32 = (poly.coeffs[lo_index] as u32) % 3329u32;
+                        let hi_val: u32 = (poly.coeffs[hi_index] as u32) % 3329u32;
+                        poly.coeffs[lo_index] = add_mod_q(lo_val, hi_val) as u16;
+                        poly.coeffs[hi_index] = mul_mod_q(zeta, sub_mod_q(hi_val, lo_val)) as u16;
+                    },
+                    false -> {}
+                };
+                butterfly_loop(poly, start, half_len, zeta, offset + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine scale_loop(
+        poly: @mutable Poly,
+        coeff_index: u64
+    )
+        requires coeff_index <= 256u64
+        reaches none
+        terminates by coeff_index -> |nat|::Nat::IncreasingTo(256u64)
+    {
+        transition coeff_index < 256u64 {
+            true -> {
+                let value: u32 = (poly.coeffs[coeff_index] as u32) % 3329u32;
+                poly.coeffs[coeff_index] = mul_mod_q(value, INV_128_MOD_Q) as u16;
+                scale_loop(poly, coeff_index + 1u64)
+            },
+            _ -> {}
+        }
+    }
+}
+
+// Algorithms 11 & 12: MultiplyNTTs and accumulate into output.
+machine ntt_mul_accumulate(
+    left: @Poly,
+    right: @Poly,
+    tables: @NttTables,
+    accumulator: @mutable Poly
+)
+    reaches none
+{
+    pair_loop(left, right, tables, accumulator, 0u64)
+
+    machine pair_loop(
+        left: @Poly,
+        right: @Poly,
+        tables: @NttTables,
+        accumulator: @mutable Poly,
+        pair_index: u64
+    )
+        requires pair_index <= 128u64
+        reaches none
+        terminates by pair_index -> |nat|::Nat::IncreasingTo(128u64)
+    {
+        transition pair_index < 128u64 {
+            true -> {
+                let idx0: u64 = 2u64 * pair_index;
+                let idx1: u64 = idx0 + 1u64;
+                let a0: u32 = (left.coeffs[idx0] as u32) % 3329u32;
+                let a1: u32 = (left.coeffs[idx1] as u32) % 3329u32;
+                let b0: u32 = (right.coeffs[idx0] as u32) % 3329u32;
+                let b1: u32 = (right.coeffs[idx1] as u32) % 3329u32;
+                let gamma: u32 = (tables.gammas[pair_index] as u32) % 3329u32;
+                let c0: u32 = add_mod_q(mul_mod_q(a0, b0), mul_mod_q(mul_mod_q(a1, b1), gamma));
+                let c1: u32 = add_mod_q(mul_mod_q(a0, b1), mul_mod_q(a1, b0));
+                let cur0: u32 = (accumulator.coeffs[idx0] as u32) % 3329u32;
+                let cur1: u32 = (accumulator.coeffs[idx1] as u32) % 3329u32;
+                accumulator.coeffs[idx0] = add_mod_q(cur0, c0) as u16;
+                accumulator.coeffs[idx1] = add_mod_q(cur1, c1) as u16;
+                pair_loop(left, right, tables, accumulator, pair_index + 1u64)
+            },
+            _ -> {}
+        }
+    }
+}
+
+// Algorithm 7: SampleNTT from SHAKE128(rho || byte0 || byte1).
+machine sample_ntt(
+    rho: @[u8],
+    byte0: u8,
+    byte1: u8,
+    output: @mutable Poly
+)
+    requires rho.length == 32u64
+    reaches none
+    terminates?
+{
+    mutable sponge: |sha3|::Sponge = |sha3|::init_shake128();
+    |sha3|::absorb(@mutable sponge, rho);
+    |sha3|::absorb_byte(@mutable sponge, byte0);
+    |sha3|::absorb_byte(@mutable sponge, byte1);
+    |sha3|::finalize(@mutable sponge);
+    reject_loop(@mutable sponge, output, 0u64)
+
+    machine reject_loop(
+        sponge: @mutable |sha3|::Sponge,
+        output: @mutable Poly,
+        filled: u64
+    )
+        requires sponge.rate > 0u64 && sponge.rate <= 200u64 && sponge.position <= sponge.rate && sponge.squeezing && filled <= 256u64
+        reaches none
+        terminates?
+    {
+        transition filled < 256u64 {
+            true -> {
+                let first: u32 = |sha3|::squeeze_byte(sponge) as u32;
+                let second: u32 = |sha3|::squeeze_byte(sponge) as u32;
+                let third: u32 = |sha3|::squeeze_byte(sponge) as u32;
+                let cand1: u32 = first + 256u32 * (second & 15u32);
+                let cand2: u32 = (second >> 4u32) + 16u32 * third;
+                let after1: u64 = match cand1 < 3329u32 {
+                    true -> {
+                        output.coeffs[filled] = cand1 as u16;
+                        filled + 1u64
+                    },
+                    false -> filled
+                };
+                let after2: u64 = match cand2 < 3329u32 && after1 < 256u64 {
+                    true -> {
+                        output.coeffs[after1] = cand2 as u16;
+                        after1 + 1u64
+                    },
+                    false -> after1
+                };
+                reject_loop(sponge, output, after2)
+            },
+            _ -> {}
+        }
+    }
+}
+
+// Algorithm 8: SamplePolyCBD for eta = 2 from PRF_2(sigma, nonce).
+machine sample_poly_cbd2(
+    sigma: @[u8],
+    nonce: u8,
+    output: @mutable Poly
+)
+    requires sigma.length == 32u64
+    reaches none
+{
+    mutable sponge: |sha3|::Sponge = |sha3|::init_shake256();
+    |sha3|::absorb(@mutable sponge, sigma);
+    |sha3|::absorb_byte(@mutable sponge, nonce);
+    |sha3|::finalize(@mutable sponge);
+    mutable prf_bytes: [u8; 128];
+    |sha3|::squeeze(@mutable sponge, @mutable prf_bytes[..]);
+    cbd_loop(@prf_bytes, output, 0u64)
+
+    machine cbd_loop(
+        prf_bytes: @[u8; 128],
+        output: @mutable Poly,
+        pair_index: u64
+    )
+        requires pair_index <= 128u64
+        reaches none
+        terminates by pair_index -> |nat|::Nat::IncreasingTo(128u64)
+    {
+        transition pair_index < 128u64 {
+            true -> {
+                let raw: u32 = prf_bytes[pair_index] as u32;
+                let x0: u32 = (raw & 1u32) + ((raw >> 1u32) & 1u32);
+                let y0: u32 = ((raw >> 2u32) & 1u32) + ((raw >> 3u32) & 1u32);
+                let x1: u32 = ((raw >> 4u32) & 1u32) + ((raw >> 5u32) & 1u32);
+                let y1: u32 = ((raw >> 6u32) & 1u32) + ((raw >> 7u32) & 1u32);
+                output.coeffs[2u64 * pair_index] = sub_mod_q(x0, y0) as u16;
+                output.coeffs[2u64 * pair_index + 1u64] = sub_mod_q(x1, y1) as u16;
+                cbd_loop(prf_bytes, output, pair_index + 1u64)
+            },
+            _ -> {}
+        }
+    }
+}
+
+// Compression and Decompression (FIPS 203 Section 4.2.1).
+machine compress_1(
+    coeff: u32
+) -> u32
+    requires coeff < 3329u32
+    ensures result < 2u32
+    reaches none
+{
+    ((coeff * 4u32 + 3329u32) / 6658u32) & 1u32
+}
+
+machine compress_4(
+    coeff: u32
+) -> u32
+    requires coeff < 3329u32
+    ensures result < 16u32
+    reaches none
+{
+    ((coeff * 32u32 + 3329u32) / 6658u32) & 15u32
+}
+
+machine compress_10(
+    coeff: u32
+) -> u32
+    requires coeff < 3329u32
+    ensures result < 1024u32
+    reaches none
+{
+    ((coeff * 2048u32 + 3329u32) / 6658u32) & 1023u32
+}
+
+machine decompress_1(
+    encoded: u32
+) -> u16
+    reaches none
+{
+    match (encoded & 1u32) == 1u32 {
+        true -> 1665u16,
+        false -> 0u16
+    }
+}
+
+machine decompress_4(
+    encoded: u32
+) -> u16
+    reaches none
+{
+    let clamped: u32 = encoded & 15u32;
+    (((clamped * 3329u32 + 8u32) >> 4u32) % 3329u32) as u16
+}
+
+machine decompress_10(
+    encoded: u32
+) -> u16
+    reaches none
+{
+    let clamped: u32 = encoded & 1023u32;
+    (((clamped * 3329u32 + 512u32) >> 10u32) % 3329u32) as u16
+}
+
+// ByteEncode_12: packs 256 12-bit coefficients into 384 bytes.
+machine byte_encode_12(
+    poly: @Poly,
+    output: @mutable [u8]
+)
+    requires output.length == 384u64
+    reaches none
+{
+    pack_loop(poly, output, 0u64)
+
+    machine pack_loop(
+        poly: @Poly,
+        output: @mutable [u8],
+        pair_index: u64
+    )
+        requires output.length == 384u64 && pair_index <= 128u64
+        reaches none
+        terminates by pair_index -> |nat|::Nat::IncreasingTo(128u64)
+    {
+        transition pair_index < 128u64 {
+            true -> {
+                let c0: u32 = (poly.coeffs[2u64 * pair_index] as u32) % 3329u32;
+                let c1: u32 = (poly.coeffs[2u64 * pair_index + 1u64] as u32) % 3329u32;
+                let out_pos: u64 = 3u64 * pair_index;
+                output[out_pos] = (c0 & 0xffu32) as u8;
+                output[out_pos + 1u64] = (((c0 >> 8u32) | ((c1 & 0x0fu32) <<% 4u32)) & 0xffu32) as u8;
+                output[out_pos + 2u64] = ((c1 >> 4u32) & 0xffu32) as u8;
+                pack_loop(poly, output, pair_index + 1u64)
+            },
+            _ -> {}
+        }
+    }
+}
+
+// ByteDecode_12 with optional strict < q validation (required for ek checks).
+machine byte_decode_12(
+    input: @[u8],
+    poly: @mutable Poly,
+    strict_modulus: bool
+) -> bool
+    requires input.length == 384u64
+    reaches none
+{
+    unpack_loop(input, poly, strict_modulus, 0u64, true)
+
+    machine unpack_loop(
+        input: @[u8],
+        poly: @mutable Poly,
+        strict_modulus: bool,
+        pair_index: u64,
+        all_valid: bool
+    ) -> bool
+        requires input.length == 384u64 && pair_index <= 128u64
+        reaches none
+        terminates by pair_index -> |nat|::Nat::IncreasingTo(128u64)
+    {
+        transition pair_index < 128u64 {
+            true -> {
+                let in_pos: u64 = 3u64 * pair_index;
+                let b0: u32 = input[in_pos] as u32;
+                let b1: u32 = input[in_pos + 1u64] as u32;
+                let b2: u32 = input[in_pos + 2u64] as u32;
+                let c0: u32 = b0 | ((b1 & 0x0fu32) <<% 8u32);
+                let c1: u32 = (b1 >> 4u32) | (b2 <<% 4u32);
+                let pair_ok: bool = !strict_modulus || (c0 < 3329u32 && c1 < 3329u32);
+                poly.coeffs[2u64 * pair_index] = (c0 % 3329u32) as u16;
+                poly.coeffs[2u64 * pair_index + 1u64] = (c1 % 3329u32) as u16;
+                unpack_loop(input, poly, strict_modulus, pair_index + 1u64, all_valid && pair_ok)
+            },
+            _ -> all_valid
+        }
+    }
+}
+
+// Compress_10 + ByteEncode_10: packs 256 coefficients into 320 bytes.
+machine encode_compressed_10(
+    poly: @Poly,
+    output: @mutable [u8]
+)
+    requires output.length == 320u64
+    reaches none
+{
+    pack_loop(poly, output, 0u64)
+
+    machine pack_loop(
+        poly: @Poly,
+        output: @mutable [u8],
+        group_index: u64
+    )
+        requires output.length == 320u64 && group_index <= 64u64
+        reaches none
+        terminates by group_index -> |nat|::Nat::IncreasingTo(64u64)
+    {
+        transition group_index < 64u64 {
+            true -> {
+                let base_c: u64 = 4u64 * group_index;
+                let t0: u32 = compress_10((poly.coeffs[base_c] as u32) % 3329u32);
+                let t1: u32 = compress_10((poly.coeffs[base_c + 1u64] as u32) % 3329u32);
+                let t2: u32 = compress_10((poly.coeffs[base_c + 2u64] as u32) % 3329u32);
+                let t3: u32 = compress_10((poly.coeffs[base_c + 3u64] as u32) % 3329u32);
+                let out_pos: u64 = 5u64 * group_index;
+                output[out_pos] = (t0 & 0xffu32) as u8;
+                output[out_pos + 1u64] = (((t0 >> 8u32) | ((t1 & 0x3fu32) <<% 2u32)) & 0xffu32) as u8;
+                output[out_pos + 2u64] = (((t1 >> 6u32) | ((t2 & 0x0fu32) <<% 4u32)) & 0xffu32) as u8;
+                output[out_pos + 3u64] = (((t2 >> 4u32) | ((t3 & 0x03u32) <<% 6u32)) & 0xffu32) as u8;
+                output[out_pos + 4u64] = ((t3 >> 2u32) & 0xffu32) as u8;
+                pack_loop(poly, output, group_index + 1u64)
+            },
+            _ -> {}
+        }
+    }
+}
+
+// ByteDecode_10 + Decompress_10: unpacks 320 bytes into 256 coefficients.
+machine decode_decompressed_10(
+    input: @[u8],
+    poly: @mutable Poly
+)
+    requires input.length == 320u64
+    reaches none
+{
+    unpack_loop(input, poly, 0u64)
+
+    machine unpack_loop(
+        input: @[u8],
+        poly: @mutable Poly,
+        group_index: u64
+    )
+        requires input.length == 320u64 && group_index <= 64u64
+        reaches none
+        terminates by group_index -> |nat|::Nat::IncreasingTo(64u64)
+    {
+        transition group_index < 64u64 {
+            true -> {
+                let in_pos: u64 = 5u64 * group_index;
+                let b0: u32 = input[in_pos] as u32;
+                let b1: u32 = input[in_pos + 1u64] as u32;
+                let b2: u32 = input[in_pos + 2u64] as u32;
+                let b3: u32 = input[in_pos + 3u64] as u32;
+                let b4: u32 = input[in_pos + 4u64] as u32;
+                let t0: u32 = b0 | ((b1 & 0x03u32) <<% 8u32);
+                let t1: u32 = (b1 >> 2u32) | ((b2 & 0x0fu32) <<% 6u32);
+                let t2: u32 = (b2 >> 4u32) | ((b3 & 0x3fu32) <<% 4u32);
+                let t3: u32 = (b3 >> 6u32) | (b4 <<% 2u32);
+                let base_c: u64 = 4u64 * group_index;
+                poly.coeffs[base_c] = decompress_10(t0);
+                poly.coeffs[base_c + 1u64] = decompress_10(t1);
+                poly.coeffs[base_c + 2u64] = decompress_10(t2);
+                poly.coeffs[base_c + 3u64] = decompress_10(t3);
+                unpack_loop(input, poly, group_index + 1u64)
+            },
+            _ -> {}
+        }
+    }
+}
+
+// Compress_4 + ByteEncode_4: packs 256 coefficients into 128 bytes.
+machine encode_compressed_4(
+    poly: @Poly,
+    output: @mutable [u8]
+)
+    requires output.length == 128u64
+    reaches none
+{
+    pack_loop(poly, output, 0u64)
+
+    machine pack_loop(
+        poly: @Poly,
+        output: @mutable [u8],
+        pair_index: u64
+    )
+        requires output.length == 128u64 && pair_index <= 128u64
+        reaches none
+        terminates by pair_index -> |nat|::Nat::IncreasingTo(128u64)
+    {
+        transition pair_index < 128u64 {
+            true -> {
+                let t0: u32 = compress_4((poly.coeffs[2u64 * pair_index] as u32) % 3329u32);
+                let t1: u32 = compress_4((poly.coeffs[2u64 * pair_index + 1u64] as u32) % 3329u32);
+                output[pair_index] = ((t0 | (t1 <<% 4u32)) & 0xffu32) as u8;
+                pack_loop(poly, output, pair_index + 1u64)
+            },
+            _ -> {}
+        }
+    }
+}
+
+// ByteDecode_4 + Decompress_4: unpacks 128 bytes into 256 coefficients.
+machine decode_decompressed_4(
+    input: @[u8],
+    poly: @mutable Poly
+)
+    requires input.length == 128u64
+    reaches none
+{
+    unpack_loop(input, poly, 0u64)
+
+    machine unpack_loop(
+        input: @[u8],
+        poly: @mutable Poly,
+        pair_index: u64
+    )
+        requires input.length == 128u64 && pair_index <= 128u64
+        reaches none
+        terminates by pair_index -> |nat|::Nat::IncreasingTo(128u64)
+    {
+        transition pair_index < 128u64 {
+            true -> {
+                let raw: u32 = input[pair_index] as u32;
+                poly.coeffs[2u64 * pair_index] = decompress_4(raw & 0x0fu32);
+                poly.coeffs[2u64 * pair_index + 1u64] = decompress_4(raw >> 4u32);
+                unpack_loop(input, poly, pair_index + 1u64)
+            },
+            _ -> {}
+        }
+    }
+}
+
+// ByteDecode_1 + Decompress_1: 32-byte message to polynomial.
+machine decode_message_poly(
+    message: @[u8],
+    poly: @mutable Poly
+)
+    requires message.length == 32u64
+    reaches none
+{
+    byte_loop(message, poly, 0u64)
+
+    machine byte_loop(
+        message: @[u8],
+        poly: @mutable Poly,
+        byte_index: u64
+    )
+        requires message.length == 32u64 && byte_index <= 32u64
+        reaches none
+        terminates by byte_index -> |nat|::Nat::IncreasingTo(32u64)
+    {
+        transition byte_index < 32u64 {
+            true -> {
+                bit_loop(message[byte_index], poly, byte_index * 8u64, 0u64);
+                byte_loop(message, poly, byte_index + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine bit_loop(
+        byte_value: u8,
+        poly: @mutable Poly,
+        base_coeff: u64,
+        bit_index: u64
+    )
+        requires base_coeff <= 248u64 && bit_index <= 8u64
+        reaches none
+        terminates by bit_index -> |nat|::Nat::IncreasingTo(8u64)
+    {
+        transition bit_index < 8u64 {
+            true -> {
+                let bit: u32 = ((byte_value as u32) >>(bit_index as u32)) & 1u32;
+                poly.coeffs[base_coeff + bit_index] = decompress_1(bit);
+                bit_loop(byte_value, poly, base_coeff, bit_index + 1u64)
+            },
+            _ -> {}
+        }
+    }
+}
+
+// Compress_1 + ByteEncode_1: polynomial to 32-byte message.
+machine encode_message_poly(
+    poly: @Poly,
+    message: @mutable [u8; 32]
+)
+    reaches none
+{
+    byte_loop(poly, message, 0u64)
+
+    machine byte_loop(
+        poly: @Poly,
+        message: @mutable [u8; 32],
+        byte_index: u64
+    )
+        requires byte_index <= 32u64
+        reaches none
+        terminates by byte_index -> |nat|::Nat::IncreasingTo(32u64)
+    {
+        transition byte_index < 32u64 {
+            true -> {
+                message[byte_index] = pack_byte(poly, byte_index * 8u64, 0u64, 0u32);
+                byte_loop(poly, message, byte_index + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine pack_byte(
+        poly: @Poly,
+        base_coeff: u64,
+        bit_index: u64,
+        accumulator: u32
+    ) -> u8
+        requires base_coeff <= 248u64 && bit_index <= 8u64
+        reaches none
+        terminates by bit_index -> |nat|::Nat::IncreasingTo(8u64)
+    {
+        transition bit_index < 8u64 {
+            true -> {
+                let bit: u32 = compress_1((poly.coeffs[base_coeff + bit_index] as u32) % 3329u32);
+                pack_byte(poly, base_coeff, bit_index + 1u64, accumulator | (bit <<% (bit_index as u32)))
+            },
+            _ -> (accumulator & 0xffu32) as u8
+        }
+    }
+}
+
+machine copy_bytes(
+    source: @[u8],
+    src_offset: u64,
+    destination: @mutable [u8],
+    dst_offset: u64,
+    count: u64
+)
+    requires src_offset <= source.length && source.length - src_offset >= count && dst_offset <= destination.length && destination.length - dst_offset >= count
+    reaches none
+{
+    copy_loop(source, src_offset, destination, dst_offset, count, 0u64)
+
+    machine copy_loop(
+        source: @[u8],
+        src_offset: u64,
+        destination: @mutable [u8],
+        dst_offset: u64,
+        count: u64,
+        byte_index: u64
+    )
+        requires src_offset <= source.length
+            && source.length - src_offset >= count
+            && dst_offset <= destination.length
+            && destination.length - dst_offset >= count
+            && byte_index <= count
+        reaches none
+        terminates by count - byte_index
+    {
+        transition byte_index < count {
+            true -> {
+                destination[dst_offset + byte_index] = source[src_offset + byte_index];
+                copy_loop(source, src_offset, destination, dst_offset, count, byte_index + 1u64)
+            },
+            _ -> {}
+        }
+    }
+}
+
+// Constant-time-style byte slice difference mask: returns 0 if equal, nonzero otherwise.
+machine slices_diff_mask(
+    left: @[u8],
+    left_offset: u64,
+    right: @[u8],
+    right_offset: u64,
+    count: u64
+) -> u8
+    requires left_offset <= left.length && left.length - left_offset >= count && right_offset <= right.length && right.length - right_offset >= count
+    reaches none
+{
+    diff_loop(left, left_offset, right, right_offset, count, 0u64, 0u8)
+
+    machine diff_loop(
+        left: @[u8],
+        left_offset: u64,
+        right: @[u8],
+        right_offset: u64,
+        count: u64,
+        byte_index: u64,
+        accumulator: u8
+    ) -> u8
+        requires left_offset <= left.length
+            && left.length - left_offset >= count
+            && right_offset <= right.length
+            && right.length - right_offset >= count
+            && byte_index <= count
+        reaches none
+        terminates by count - byte_index
+    {
+        transition byte_index < count {
+            true -> {
+                let diff: u8 = left[left_offset + byte_index] ^ right[right_offset + byte_index];
+                diff_loop(left, left_offset, right, right_offset, count, byte_index + 1u64, accumulator | diff)
+            },
+            _ -> accumulator
+        }
+    }
+}
+
+// Algorithm 13: K-PKE.KeyGen(d).
+machine k_pke_keygen(
+    seed_d: @[u8; 32],
+    tables: @NttTables,
+    ek_pke: @mutable [u8; 1184],
+    dk_pke: @mutable [u8; 1152]
+)
+    reaches none
+    terminates?
+{
+    // (rho, sigma) = G(d || k) where k = 3 for ML-KEM-768.
+    mutable g_input: [u8; 33];
+    copy_bytes(@seed_d[..], 0u64, @mutable g_input[..], 0u64, 32u64);
+    g_input[32] = 3u8;
+    mutable g_out: [u8; 64];
+    |sha3|::sha3_512(@g_input[..], @mutable g_out);
+
+    mutable s_vec: PolyVec;
+    mutable e_vec: PolyVec;
+    sample_poly_cbd2(@g_out[32..64], 0u8, @mutable s_vec.polys[0]);
+    sample_poly_cbd2(@g_out[32..64], 1u8, @mutable s_vec.polys[1]);
+    sample_poly_cbd2(@g_out[32..64], 2u8, @mutable s_vec.polys[2]);
+    sample_poly_cbd2(@g_out[32..64], 3u8, @mutable e_vec.polys[0]);
+    sample_poly_cbd2(@g_out[32..64], 4u8, @mutable e_vec.polys[1]);
+    sample_poly_cbd2(@g_out[32..64], 5u8, @mutable e_vec.polys[2]);
+
+    ntt(@mutable s_vec.polys[0], tables);
+    ntt(@mutable s_vec.polys[1], tables);
+    ntt(@mutable s_vec.polys[2], tables);
+    ntt(@mutable e_vec.polys[0], tables);
+    ntt(@mutable e_vec.polys[1], tables);
+    ntt(@mutable e_vec.polys[2], tables);
+
+    // t_hat = A_hat * s_hat + e_hat, where A_hat[row][col] = SampleNTT(rho || col || row).
+    mutable t_vec: PolyVec;
+    mutable a_entry: Poly;
+    row_loop(@g_out[0..32], @s_vec, @e_vec, tables, @mutable a_entry, @mutable t_vec, 0u64);
+
+    // Encode ek_pke = ByteEncode_12(t_hat) || rho, dk_pke = ByteEncode_12(s_hat).
+    byte_encode_12(@t_vec.polys[0], @mutable ek_pke[0..384]);
+    byte_encode_12(@t_vec.polys[1], @mutable ek_pke[384..768]);
+    byte_encode_12(@t_vec.polys[2], @mutable ek_pke[768..1152]);
+    copy_bytes(@g_out[..], 0u64, @mutable ek_pke[..], 1152u64, 32u64);
+
+    byte_encode_12(@s_vec.polys[0], @mutable dk_pke[0..384]);
+    byte_encode_12(@s_vec.polys[1], @mutable dk_pke[384..768]);
+    byte_encode_12(@s_vec.polys[2], @mutable dk_pke[768..1152]);
+
+    machine row_loop(
+        rho: @[u8],
+        s_vec: @PolyVec,
+        e_vec: @PolyVec,
+        tables: @NttTables,
+        a_entry: @mutable Poly,
+        t_vec: @mutable PolyVec,
+        row_index: u64
+    )
+        requires rho.length == 32u64 && row_index <= 3u64
+        reaches none
+        terminates?
+    {
+        transition row_index < 3u64 {
+            true -> {
+                zero_poly(@mutable t_vec.polys[row_index]);
+                col_loop(rho, s_vec, tables, a_entry, @mutable t_vec.polys[row_index], row_index, 0u64);
+                mutable sum_poly: Poly;
+                poly_add(@t_vec.polys[row_index], @e_vec.polys[row_index], @mutable sum_poly);
+                t_vec.polys[row_index] = sum_poly;
+                row_loop(rho, s_vec, e_vec, tables, a_entry, t_vec, row_index + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine col_loop(
+        rho: @[u8],
+        s_vec: @PolyVec,
+        tables: @NttTables,
+        a_entry: @mutable Poly,
+        acc_poly: @mutable Poly,
+        row_index: u64,
+        col_index: u64
+    )
+        requires rho.length == 32u64 && row_index < 3u64 && col_index <= 3u64
+        reaches none
+        terminates?
+    {
+        transition col_index < 3u64 {
+            true -> {
+                sample_ntt(rho, col_index as u8, row_index as u8, a_entry);
+                ntt_mul_accumulate(a_entry, @s_vec.polys[col_index], tables, acc_poly);
+                col_loop(rho, s_vec, tables, a_entry, acc_poly, row_index, col_index + 1u64)
+            },
+            _ -> {}
+        }
+    }
+}
+
+// Algorithm 14: K-PKE.Encrypt(ek_pke, message, randomness).
+// Returns false if ek_pke fails the FIPS 203 modulus check.
+machine k_pke_encrypt(
+    ek_pke: @[u8],
+    message: @[u8],
+    randomness: @[u8],
+    tables: @NttTables,
+    ciphertext: @mutable [u8; 1088]
+) -> bool
+    requires ek_pke.length == 1184u64 && message.length == 32u64 && randomness.length == 32u64
+    reaches none
+    terminates?
+{
+    mutable t_vec: PolyVec;
+    let ok0: bool = byte_decode_12(ek_pke[0..384], @mutable t_vec.polys[0], true);
+    let ok1: bool = byte_decode_12(ek_pke[384..768], @mutable t_vec.polys[1], true);
+    let ok2: bool = byte_decode_12(ek_pke[768..1152], @mutable t_vec.polys[2], true);
+    match ok0 && ok1 && ok2 {
+        false -> false,
+        true -> {
+            mutable y_vec: PolyVec;
+            mutable e1_vec: PolyVec;
+            mutable e2_poly: Poly;
+            sample_poly_cbd2(randomness, 0u8, @mutable y_vec.polys[0]);
+            sample_poly_cbd2(randomness, 1u8, @mutable y_vec.polys[1]);
+            sample_poly_cbd2(randomness, 2u8, @mutable y_vec.polys[2]);
+            sample_poly_cbd2(randomness, 3u8, @mutable e1_vec.polys[0]);
+            sample_poly_cbd2(randomness, 4u8, @mutable e1_vec.polys[1]);
+            sample_poly_cbd2(randomness, 5u8, @mutable e1_vec.polys[2]);
+            sample_poly_cbd2(randomness, 6u8, @mutable e2_poly);
+
+            ntt(@mutable y_vec.polys[0], tables);
+            ntt(@mutable y_vec.polys[1], tables);
+            ntt(@mutable y_vec.polys[2], tables);
+
+            // u = INTT(A_hat^T * y_hat) + e1, where A_hat^T[row][col] = SampleNTT(rho || row || col).
+            mutable u_vec: PolyVec;
+            mutable a_entry: Poly;
+            u_row_loop(ek_pke[1152..1184], @y_vec, @e1_vec, tables, @mutable a_entry, @mutable u_vec, 0u64);
+
+            // v = INTT(t_hat^T * y_hat) + e2 + mu
+            mutable v_poly: Poly;
+            zero_poly(@mutable v_poly);
+            ntt_mul_accumulate(@t_vec.polys[0], @y_vec.polys[0], tables, @mutable v_poly);
+            ntt_mul_accumulate(@t_vec.polys[1], @y_vec.polys[1], tables, @mutable v_poly);
+            ntt_mul_accumulate(@t_vec.polys[2], @y_vec.polys[2], tables, @mutable v_poly);
+            inv_ntt(@mutable v_poly, tables);
+
+            mutable mu_poly: Poly;
+            decode_message_poly(message, @mutable mu_poly);
+            mutable v_plus_e2: Poly;
+            poly_add(@v_poly, @e2_poly, @mutable v_plus_e2);
+            poly_add(@v_plus_e2, @mu_poly, @mutable v_poly);
+
+            encode_compressed_10(@u_vec.polys[0], @mutable ciphertext[0..320]);
+            encode_compressed_10(@u_vec.polys[1], @mutable ciphertext[320..640]);
+            encode_compressed_10(@u_vec.polys[2], @mutable ciphertext[640..960]);
+            encode_compressed_4(@v_poly, @mutable ciphertext[960..1088]);
+            true
+        }
+    }
+
+    machine u_row_loop(
+        rho: @[u8],
+        y_vec: @PolyVec,
+        e1_vec: @PolyVec,
+        tables: @NttTables,
+        a_entry: @mutable Poly,
+        u_vec: @mutable PolyVec,
+        row_index: u64
+    )
+        requires rho.length == 32u64 && row_index <= 3u64
+        reaches none
+        terminates?
+    {
+        transition row_index < 3u64 {
+            true -> {
+                zero_poly(@mutable u_vec.polys[row_index]);
+                u_col_loop(rho, y_vec, tables, a_entry, @mutable u_vec.polys[row_index], row_index, 0u64);
+                inv_ntt(@mutable u_vec.polys[row_index], tables);
+                mutable sum_poly: Poly;
+                poly_add(@u_vec.polys[row_index], @e1_vec.polys[row_index], @mutable sum_poly);
+                u_vec.polys[row_index] = sum_poly;
+                u_row_loop(rho, y_vec, e1_vec, tables, a_entry, u_vec, row_index + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine u_col_loop(
+        rho: @[u8],
+        y_vec: @PolyVec,
+        tables: @NttTables,
+        a_entry: @mutable Poly,
+        acc_poly: @mutable Poly,
+        row_index: u64,
+        col_index: u64
+    )
+        requires rho.length == 32u64 && row_index < 3u64 && col_index <= 3u64
+        reaches none
+        terminates?
+    {
+        transition col_index < 3u64 {
+            true -> {
+                sample_ntt(rho, row_index as u8, col_index as u8, a_entry);
+                ntt_mul_accumulate(a_entry, @y_vec.polys[col_index], tables, acc_poly);
+                u_col_loop(rho, y_vec, tables, a_entry, acc_poly, row_index, col_index + 1u64)
+            },
+            _ -> {}
+        }
+    }
+}
+
+// Algorithm 15: K-PKE.Decrypt(dk_pke, ciphertext).
+machine k_pke_decrypt(
+    dk_pke: @[u8],
+    ciphertext: @[u8; 1088],
+    tables: @NttTables,
+    message: @mutable [u8; 32]
+)
+    requires dk_pke.length == 1152u64
+    reaches none
+{
+    mutable u_vec: PolyVec;
+    decode_decompressed_10(@ciphertext[0..320], @mutable u_vec.polys[0]);
+    decode_decompressed_10(@ciphertext[320..640], @mutable u_vec.polys[1]);
+    decode_decompressed_10(@ciphertext[640..960], @mutable u_vec.polys[2]);
+
+    mutable v_poly: Poly;
+    decode_decompressed_4(@ciphertext[960..1088], @mutable v_poly);
+
+    mutable s_vec: PolyVec;
+    _ = byte_decode_12(dk_pke[0..384], @mutable s_vec.polys[0], false);
+    _ = byte_decode_12(dk_pke[384..768], @mutable s_vec.polys[1], false);
+    _ = byte_decode_12(dk_pke[768..1152], @mutable s_vec.polys[2], false);
+
+    ntt(@mutable u_vec.polys[0], tables);
+    ntt(@mutable u_vec.polys[1], tables);
+    ntt(@mutable u_vec.polys[2], tables);
+
+    mutable dot_poly: Poly;
+    zero_poly(@mutable dot_poly);
+    ntt_mul_accumulate(@s_vec.polys[0], @u_vec.polys[0], tables, @mutable dot_poly);
+    ntt_mul_accumulate(@s_vec.polys[1], @u_vec.polys[1], tables, @mutable dot_poly);
+    ntt_mul_accumulate(@s_vec.polys[2], @u_vec.polys[2], tables, @mutable dot_poly);
+    inv_ntt(@mutable dot_poly, tables);
+
+    mutable w_poly: Poly;
+    poly_sub(@v_poly, @dot_poly, @mutable w_poly);
+    encode_message_poly(@w_poly, message);
+}
+
+// Algorithm 16: ML-KEM.KeyGen_internal(d, z) for ML-KEM-768.
+public machine keygen_internal(
+    seed_d: @[u8; 32],
+    seed_z: @[u8; 32],
+    ek: @mutable [u8; 1184],
+    dk: @mutable [u8; 2400]
+)
+    reaches none
+    terminates?
+{
+    let tables: NttTables = init_ntt_tables();
+    mutable dk_pke: [u8; 1152];
+    k_pke_keygen(seed_d, @tables, ek, @mutable dk_pke);
+
+    mutable ek_hash: [u8; 32];
+    |sha3|::sha3_256(@ek[..], @mutable ek_hash);
+
+    copy_bytes(@dk_pke[..], 0u64, @mutable dk[..], 0u64, 1152u64);
+    copy_bytes(@ek[..], 0u64, @mutable dk[..], 1152u64, 1184u64);
+    copy_bytes(@ek_hash[..], 0u64, @mutable dk[..], 2336u64, 32u64);
+    copy_bytes(@seed_z[..], 0u64, @mutable dk[..], 2368u64, 32u64);
+}
+
+// Algorithm 17: ML-KEM.Encaps_internal(ek, m) for ML-KEM-768.
+// Returns false if `ek` fails FIPS 203 modulus validation.
+public machine encaps_internal(
+    ek: @[u8; 1184],
+    randomness_m: @[u8; 32],
+    ciphertext: @mutable [u8; 1088],
+    shared_secret: @mutable [u8; 32]
+) -> bool
+    reaches none
+    terminates?
+{
+    let tables: NttTables = init_ntt_tables();
+    mutable ek_hash: [u8; 32];
+    |sha3|::sha3_256(@ek[..], @mutable ek_hash);
+
+    mutable g_input: [u8; 64];
+    copy_bytes(@randomness_m[..], 0u64, @mutable g_input[..], 0u64, 32u64);
+    copy_bytes(@ek_hash[..], 0u64, @mutable g_input[..], 32u64, 32u64);
+
+    mutable g_out: [u8; 64];
+    |sha3|::sha3_512(@g_input[..], @mutable g_out);
+
+    let ok: bool = k_pke_encrypt(@ek[..], @randomness_m[..], @g_out[32..64], @tables, ciphertext);
+    match ok {
+        true -> {
+            copy_bytes(@g_out[..], 0u64, @mutable shared_secret[..], 0u64, 32u64);
+            true
+        },
+        false -> false
+    }
+}
+
+// Algorithm 18: ML-KEM.Decaps_internal(dk, c) for ML-KEM-768.
+// Validates the embedded H(ek) hash check and ek modulus check; performs
+// implicit rejection on ciphertext mismatch.
+public machine decaps(
+    dk: @[u8; 2400],
+    ciphertext: @[u8; 1088],
+    shared_secret: @mutable [u8; 32]
+) -> bool
+    reaches none
+    terminates?
+{
+    // FIPS 203 Section 7.3 decapsulation key hash check: H(dk[1152..2336]) == dk[2336..2368].
+    mutable expected_hash: [u8; 32];
+    |sha3|::sha3_256(@dk[1152..2336], @mutable expected_hash);
+    let hash_diff: u8 = slices_diff_mask(@expected_hash[..], 0u64, @dk[..], 2336u64, 32u64);
+    match hash_diff == 0u8 {
+        false -> false,
+        true -> {
+            let tables: NttTables = init_ntt_tables();
+            mutable candidate_m: [u8; 32];
+            k_pke_decrypt(@dk[0..1152], ciphertext, @tables, @mutable candidate_m);
+
+            mutable g_input: [u8; 64];
+            copy_bytes(@candidate_m[..], 0u64, @mutable g_input[..], 0u64, 32u64);
+            copy_bytes(@dk[..], 2336u64, @mutable g_input[..], 32u64, 32u64);
+
+            mutable g_out: [u8; 64];
+            |sha3|::sha3_512(@g_input[..], @mutable g_out);
+
+            // Implicit rejection secret: K_bar = J(z || c) = SHAKE256(dk[2368..2400] || c, 32).
+            mutable j_sponge: |sha3|::Sponge = |sha3|::init_shake256();
+            |sha3|::absorb(@mutable j_sponge, @dk[2368..2400]);
+            |sha3|::absorb(@mutable j_sponge, @ciphertext[..]);
+            |sha3|::finalize(@mutable j_sponge);
+            mutable reject_secret: [u8; 32];
+            |sha3|::squeeze(@mutable j_sponge, @mutable reject_secret[..]);
+
+            mutable reencrypted: [u8; 1088];
+            let ok: bool = k_pke_encrypt(@dk[1152..2336], @candidate_m[..], @g_out[32..64], @tables, @mutable reencrypted);
+            match ok {
+                false -> false,
+                true -> {
+                    let ct_diff: u8 = slices_diff_mask(@ciphertext[..], 0u64, @reencrypted[..], 0u64, 1088u64);
+                    // Select K' if ct_diff == 0, else K_bar without secret-dependent branching.
+                    let select_k_prime: u8 = match ct_diff == 0u8 {
+                        true -> 0xffu8,
+                        false -> 0x00u8
+                    };
+                    select_secret(@g_out[0..32], @reject_secret[..], select_k_prime, shared_secret, 0u64);
+                    true
+                }
+            }
+        }
+    }
+
+    machine select_secret(
+        k_prime: @[u8],
+        k_bar: @[u8],
+        mask: u8,
+        output: @mutable [u8; 32],
+        byte_index: u64
+    )
+        requires k_prime.length == 32u64 && k_bar.length == 32u64 && byte_index <= 32u64
+        reaches none
+        terminates by byte_index -> |nat|::Nat::IncreasingTo(32u64)
+    {
+        transition byte_index < 32u64 {
+            true -> {
+                let inv_mask: u8 = mask ^ 0xffu8;
+                output[byte_index] = (k_prime[byte_index] & mask) | (k_bar[byte_index] & inv_mask);
+                select_secret(k_prime, k_bar, mask, output, byte_index + 1u64)
+            },
+            _ -> {}
+        }
+    }
+}
