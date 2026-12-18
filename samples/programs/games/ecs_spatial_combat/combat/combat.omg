@@ -6,7 +6,7 @@ public data World [copy] {
     velocity: [u64; 64];
     backward: [bool; 64];
     health: [u64; 64];
-    state: [u64; 64];
+    ai_state: [u64; 64];
     grid: |space|::Grid;
 }
 
@@ -20,7 +20,7 @@ data Receiver [copy] {
     heavy: Channel;
 }
 
-public data Events {
+data Events {
     receivers: [Receiver; 4];
 }
 
@@ -78,9 +78,9 @@ machine act(
     world.backward[entity] = false;
     transition {
         before.health[entity] == 0 || before.health[enemy] == 0 -> {},
-        before.state [entity] == RECOVER -> ready(world, entity),
+        before.ai_state[entity] == RECOVER -> ready(world, entity),
         !|space|::contact(cell, goal) && cell < 30 && goal < 30 -> pursue(world, before, entity, cell, goal, opening),
-        before.state [entity] == WINDUP -> attack(world, events, entity, enemy),
+        before.ai_state[entity] == WINDUP -> attack(world, events, entity, enemy),
         _ -> prepare(world, entity)
     }
     machine ready(
@@ -89,7 +89,7 @@ machine act(
     )
         requires entity < 4
     {
-        world.state [entity] = CHASE;
+        world.ai_state[entity] = CHASE;
     }
     machine prepare(
         world: @mutable World,
@@ -97,7 +97,7 @@ machine act(
     )
         requires entity < 4
     {
-        world.state [entity] = WINDUP;
+        world.ai_state[entity] = WINDUP;
     }
     machine attack(
         world: @mutable World,
@@ -109,7 +109,7 @@ machine act(
         requires enemy < 4
     {
         strike(events, enemy, entity % 2 == 0);
-        world.state [entity] = RECOVER;
+        world.ai_state[entity] = RECOVER;
     }
     machine pursue(
         world: @mutable World,
@@ -132,16 +132,20 @@ machine act(
             true -> 1,
             false -> 6
         };
-        let speed: u64 = match opening {
-            true -> 4,
-            false -> 1
+        let speed: u64 = match next_cell == cell {
+            true -> 0,
+            false ->
+                match opening {
+                    true -> 4,
+                    false -> 1
+                }
         };
         let backward: bool = next_cell < cell;
         let resolved: u64 = |space|::sweep(@before.grid, @before.position, cell, stride, backward, speed);
         world.velocity[entity] = |path|::gap(cell, resolved);
         world.backward[entity] = backward;
         world.position[entity] = resolved;
-        world.state [entity] = CHASE;
+        world.ai_state[entity] = CHASE;
     }
 }
 
@@ -214,7 +218,7 @@ public machine tick(
         requires entity < 4
     {
         world.health[entity] = 0;
-        world.state [entity] = DOWN;
+        world.ai_state[entity] = DOWN;
         transition {
             _ -> apply(world, events, entity + 1)
         }

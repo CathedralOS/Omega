@@ -71,7 +71,7 @@ public machine sweep(
 ) -> u64
     terminates?
     requires cell < 30
-    requires stride <= 6
+    requires stride == 1 || stride == 6
 {
     let next_cell: u64 = match backward {
         true ->
