@@ -141,8 +141,10 @@ public machine state_effects_validate(
     used_ok && clob_ok
 }
 
-// Validates `inbound_ordinals` as a permutation of `0..param_count` in O(N) using a u64 bitmask
-// (for up to 64 formals) and populates `out_params`. Mirrors `callable_entry::native_entry_request_from_abi`.
+// Validates `inbound_ordinals` as a permutation of `0..param_count` and populates
+// `out_params`. Uses a fast `u64` bitmask for ordinals < 64 and falls back to an
+// earlier-ordinal check for ordinals >= 64 so signatures with > 64 parameters
+// succeed without a fixed cap. Mirrors `callable_entry::native_entry_request_from_abi`.
 public machine build_native_entry_parameters(
     internal_param_count: u64,
     inbound_param_count: u64,
@@ -159,12 +161,106 @@ public machine build_native_entry_parameters(
         _ ->
             match scalar_param_count > internal_param_count || structural_param_count != internal_param_count - scalar_param_count {
                 true -> ENTRY_REQ_ERR_BODY_PARAMS,
+                _ -> build_entry_params_loop(inbound_param_count, inbound_ordinals, entry_scalar_codecs, out_params, 0u64, 0u64)
+            }
+    }
+}
+
+machine clear_seen_flags(
+    seen: @mutable [bool],
+    count: u64,
+    i: u64
+)
+    requires count <= seen.length && i <= count
+    terminates by count - i
+{
+    transition i < count {
+        false -> {},
+        true -> {
+            seen[i] = false;
+            clear_seen_flags(seen, count, i + 1u64)
+        }
+    }
+}
+
+// O(N) scratch-backed counterpart to `build_native_entry_parameters` for arbitrarily
+// many parameters (> 64) without quadratic duplicate checks. Fails closed with
+// `ENTRY_REQ_ERR_OVERFLOW` if `seen_scratch.length < inbound_param_count`.
+public machine build_native_entry_parameters_with_scratch(
+    internal_param_count: u64,
+    inbound_param_count: u64,
+    scalar_param_count: u64,
+    structural_param_count: u64,
+    inbound_ordinals: @[u32],
+    entry_scalar_codecs: @[EntryScalarCodecOpt],
+    seen_scratch: @mutable [bool],
+    out_params: @mutable [NativeEntryParameter]
+) -> u8
+    requires out_params.length >= inbound_ordinals.length
+{
+    match inbound_ordinals.length != internal_param_count || inbound_param_count != internal_param_count {
+        true -> ENTRY_REQ_ERR_FORMAL_COUNT,
+        _ ->
+            match scalar_param_count > internal_param_count || structural_param_count != internal_param_count - scalar_param_count {
+                true -> ENTRY_REQ_ERR_BODY_PARAMS,
                 _ ->
-                    match internal_param_count > 64u64 {
+                    match seen_scratch.length < inbound_param_count {
                         true -> ENTRY_REQ_ERR_OVERFLOW,
-                        _ -> build_entry_params_loop(inbound_param_count, inbound_ordinals, entry_scalar_codecs, out_params, 0u64, 0u64)
+                        _ -> {
+                            clear_seen_flags(seen_scratch, inbound_param_count, 0u64);
+                            build_entry_params_scratch_loop(inbound_param_count, inbound_ordinals, entry_scalar_codecs, seen_scratch, out_params, 0u64)
+                        }
                     }
             }
+    }
+
+    machine build_entry_params_scratch_loop(
+        inbound_param_count: u64,
+        inbound_ordinals: @[u32],
+        entry_scalar_codecs: @[EntryScalarCodecOpt],
+        seen_scratch: @mutable [bool],
+        out_params: @mutable [NativeEntryParameter],
+        i: u64
+    ) -> u8
+        requires inbound_param_count <= seen_scratch.length && out_params.length >= inbound_ordinals.length && i <= inbound_ordinals.length
+        terminates by inbound_ordinals.length - i
+    {
+        transition i < inbound_ordinals.length {
+            false -> ENTRY_REQ_OK,
+            true -> {
+                let ord: u32 = inbound_ordinals[i];
+                let ord_idx: u64 = ord as u64;
+                match ord_idx < inbound_param_count {
+                    false -> ENTRY_REQ_ERR_NOT_PERMUTATION,
+                    true ->
+                        match seen_scratch[ord_idx] {
+                            true -> ENTRY_REQ_ERR_NOT_PERMUTATION,
+                            false ->
+                                match i >= entry_scalar_codecs.length {
+                                    true -> ENTRY_REQ_ERR_MISSING_CONVERSION,
+                                    false -> {
+                                        let opt: EntryScalarCodecOpt = entry_scalar_codecs[i];
+                                        match !opt.present {
+                                            true -> ENTRY_REQ_ERR_UNSUPPORTED_CODEC,
+                                            false -> {
+                                                seen_scratch[ord_idx] = true;
+                                                out_params[i] = NativeEntryParameter { inbound_ordinal: ord, scalar_codec: opt.codec };
+                                                build_entry_params_scratch_loop(
+                                                    inbound_param_count,
+                                                    inbound_ordinals,
+                                                    entry_scalar_codecs,
+                                                    seen_scratch,
+                                                    out_params,
+                                                    i + 1u64
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                        }
+                }
+            }
+        }
     }
 }
 
@@ -177,6 +273,25 @@ machine bit64(
     }
 }
 
+machine has_earlier_ordinal_u32(
+    ordinals: @[u32],
+    target_ord: u32,
+    limit: u64,
+    scan: u64
+) -> bool
+    requires limit <= ordinals.length && scan <= limit
+    terminates by limit - scan
+{
+    transition scan < limit {
+        false -> false,
+        true ->
+            match ordinals[scan] == target_ord {
+                true -> true,
+                false -> has_earlier_ordinal_u32(ordinals, target_ord, limit, scan + 1u64)
+            }
+    }
+}
+
 machine build_entry_params_loop(
     inbound_param_count: u64,
     inbound_ordinals: @[u32],
@@ -185,7 +300,7 @@ machine build_entry_params_loop(
     used_mask: u64,
     i: u64
 ) -> u8
-    requires inbound_param_count <= 64u64 && out_params.length >= inbound_ordinals.length && i <= inbound_ordinals.length
+    requires out_params.length >= inbound_ordinals.length && i <= inbound_ordinals.length
     terminates by inbound_ordinals.length - i
 {
     match i < inbound_ordinals.length {
@@ -193,11 +308,14 @@ machine build_entry_params_loop(
         _ -> {
             let ord: u32 = inbound_ordinals[i];
             let ord_idx: u64 = ord as u64;
-            match ord_idx < inbound_param_count && ord < 64u32 {
+            match ord_idx < inbound_param_count {
                 false -> ENTRY_REQ_ERR_NOT_PERMUTATION,
                 _ -> {
-                    let bit: u64 = bit64(ord as u8);
-                    match (used_mask & bit) != 0u64 {
+                    let dup: bool = match ord < 64u32 {
+                        true -> (used_mask & bit64(ord as u8)) != 0u64,
+                        false -> has_earlier_ordinal_u32(inbound_ordinals, ord, i, 0u64)
+                    };
+                    match dup {
                         true -> ENTRY_REQ_ERR_NOT_PERMUTATION,
                         _ ->
                             match i >= entry_scalar_codecs.length {
@@ -207,15 +325,12 @@ machine build_entry_params_loop(
                                     match !opt.present {
                                         true -> ENTRY_REQ_ERR_UNSUPPORTED_CODEC,
                                         _ -> {
+                                            let next_mask: u64 = match ord < 64u32 {
+                                                true -> used_mask | bit64(ord as u8),
+                                                false -> used_mask
+                                            };
                                             out_params[i] = NativeEntryParameter { inbound_ordinal: ord, scalar_codec: opt.codec };
-                                            build_entry_params_loop(
-                                                inbound_param_count,
-                                                inbound_ordinals,
-                                                entry_scalar_codecs,
-                                                out_params,
-                                                used_mask | bit,
-                                                i + 1u64
-                                            )
+                                            build_entry_params_loop(inbound_param_count, inbound_ordinals, entry_scalar_codecs, out_params, next_mask, i + 1u64)
                                         }
                                     }
                                 }
@@ -241,6 +356,65 @@ public machine identity_transport(
     match header_ok && internal_params.length == entry_params.length && inbound_params.length == entry_params.length {
         false -> false,
         _ -> identity_transport_loop(internal_params, inbound_params, entry_params, 0u64, 0u64)
+    }
+}
+
+// O(N) scratch-backed counterpart to `identity_transport` for arbitrarily many
+// parameters (> 64). Fails closed (`false`) if `seen_scratch.length < inbound_params.length`.
+public machine identity_transport_with_scratch(
+    internal: CallPlanSummary,
+    inbound: CallPlanSummary,
+    internal_params: @[ParameterTransport],
+    inbound_params: @[ParameterTransport],
+    entry_params: @[NativeEntryParameter],
+    seen_scratch: @mutable [bool]
+) -> bool {
+    let header_ok: bool = internal.policy == inbound.policy && internal.entry_control == inbound.entry_control && internal.result_kind == inbound.result_kind
+        && internal.result_reg == inbound.result_reg && internal.callback_materialization_hash == inbound.callback_materialization_hash && internal.stack_alignment == inbound.stack_alignment
+        && internal.shadow_bytes == inbound.shadow_bytes && internal.ordinary_clobbers_mask == inbound.ordinary_clobbers_mask;
+    match header_ok && internal_params.length == entry_params.length && inbound_params.length == entry_params.length && inbound_params.length <= seen_scratch.length {
+        false -> false,
+        true -> {
+            clear_seen_flags(seen_scratch, inbound_params.length, 0u64);
+            loop_scratch(internal_params, inbound_params, entry_params, seen_scratch, 0u64)
+        }
+    }
+
+    machine loop_scratch(
+        internal_params: @[ParameterTransport],
+        inbound_params: @[ParameterTransport],
+        entry_params: @[NativeEntryParameter],
+        seen_scratch: @mutable [bool],
+        i: u64
+    ) -> bool
+        requires internal_params.length == entry_params.length
+            && inbound_params.length == entry_params.length
+            && inbound_params.length <= seen_scratch.length
+            && i <= internal_params.length
+        terminates by internal_params.length - i
+    {
+        transition i < internal_params.length {
+            false -> true,
+            true -> {
+                let ord: u64 = entry_params[i].inbound_ordinal as u64;
+                match ord < inbound_params.length {
+                    false -> false,
+                    true ->
+                        match seen_scratch[ord] {
+                            true -> false,
+                            false -> {
+                                seen_scratch[ord] = true;
+                                let ip: ParameterTransport = internal_params[i];
+                                let np: ParameterTransport = inbound_params[ord];
+                                match ip.kind == np.kind && ip.reg_or_slot == np.reg_or_slot && ip.width_bytes == np.width_bytes {
+                                    true -> loop_scratch(internal_params, inbound_params, entry_params, seen_scratch, i + 1u64),
+                                    false -> false
+                                }
+                            }
+                        }
+                }
+            }
+        }
     }
 }
 
