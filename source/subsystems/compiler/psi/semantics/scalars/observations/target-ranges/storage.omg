@@ -93,32 +93,37 @@ machine contains_sorted_u64_loop(
     }
 }
 
+data PushTermResult [copy] {
+    ok: bool;
+    out_len: u64;
+}
+
 machine push_unique_term(
     out: @mutable [u64],
     out_len: u64,
     term: u64
-) -> u64
+) -> PushTermResult
     requires out_len <= out.length
-    ensures result <= out.length
+    ensures result.out_len <= out.length
 {
     match out_len > 0u64 && term > out[out_len - 1u64] {
         true ->
             match out_len < out.length {
                 true -> {
                     out[out_len] = term;
-                    out_len + 1u64
+                    PushTermResult { ok: true, out_len: out_len + 1u64 }
                 },
-                false -> out_len
+                false -> PushTermResult { ok: false, out_len: out_len }
             },
         false ->
             match contains_sorted_u64_loop(@out[..], 0u64, out_len, term, 64u64) {
-                true -> out_len,
+                true -> PushTermResult { ok: true, out_len: out_len },
                 false ->
                     match out_len >= out.length {
-                        true -> out_len,
+                        true -> PushTermResult { ok: false, out_len: out_len },
                         false -> {
                             insert_sorted_unique_loop(out, out_len, term);
-                            out_len + 1u64
+                            PushTermResult { ok: true, out_len: out_len + 1u64 }
                         }
                     }
             }
@@ -176,8 +181,16 @@ machine expand_writes_loop(
                             }
                         },
                         false -> {
-                            let next_out: u64 = push_unique_term(out_terms, out_len, row.source_location_or_term);
-                            expand_writes_loop(writes, write_len, idx + 1u64, loc_id, pending, pending_len, out_terms, next_out, true)
+                            let pushed: PushTermResult = push_unique_term(out_terms, out_len, row.source_location_or_term);
+                            transition (!pushed.ok) {
+                                true -> ExpandWritesResult {
+                                        ok: false,
+                                        pending_len: pending_len,
+                                        out_len: pushed.out_len,
+                                        found_any: true
+                                    },
+                                false -> expand_writes_loop(writes, write_len, idx + 1u64, loc_id, pending, pending_len, out_terms, pushed.out_len, true)
+                            }
                         }
                     }
                 }
@@ -285,7 +298,6 @@ public machine trace_storage_sources(
 public const STORAGE_OPEN_INLINE_LIMIT: u64 = 16u64;
 public const STORAGE_OPEN_MAX_ENTRIES: u64 = 64u64;
 public const STORAGE_OPEN_SLOT_COUNT: u64 = 128u64;
-const STORAGE_OPEN_SLOT_MASK: u64 = 127u64;
 
 public data StorageWritePos [copy] {
     block_id: u64;
@@ -302,10 +314,16 @@ public data StorageWriteLookup [copy] {
     write_count: u64;
 }
 
+public data StorageWriteUpdateSliceResult [copy] {
+    ok: bool;
+    entry_count: u64;
+    promoted: bool;
+}
+
 public data StorageWriteTable [copy] {
     entries: [StorageWriteBucket; 64];
     entry_count: u64;
-    slots: [u16; 128];
+    slots: [u64; 128];
     promoted: bool;
 }
 
@@ -315,11 +333,18 @@ public data VisitedReadKey [copy] {
     location_id: u64;
 }
 
+public data VisitedReadInsertSliceResult [copy] {
+    ok: bool;
+    inserted: bool;
+    entry_count: u64;
+    promoted: bool;
+}
+
 public data VisitedReadSet [copy] {
     hashes: [u64; 64];
     entries: [VisitedReadKey; 64];
     entry_count: u64;
-    slots: [u16; 128];
+    slots: [u64; 128];
     promoted: bool;
 }
 
@@ -366,67 +391,109 @@ machine hash_visited_read_key(
     combined ^ (combined >> 16u64) ^ (combined >> 32u64)
 }
 
-machine storage_open_place_slot(
-    slots: @mutable [u16],
+machine storage_next_slot(
+    slot_position: u64,
+    slot_count: u64
+) -> u64
+    requires slot_position < slot_count
+    ensures result < slot_count
+{
+    let next_pos: u64 = slot_position + 1u64;
+    match next_pos == slot_count {
+        true -> 0u64,
+        false -> next_pos
+    }
+}
+
+machine storage_zero_slots_loop(
+    slots: @mutable [u64],
+    idx: u64
+)
+    requires idx <= slots.length
+    terminates by slots.length - idx
+{
+    transition idx == slots.length {
+        true -> {},
+        false -> {
+            slots[idx] = 0u64;
+            storage_zero_slots_loop(slots, idx + 1u64)
+        }
+    }
+}
+
+machine storage_open_place_slot_slice(
+    slots: @mutable [u64],
     entry_index: u64,
     slot_position: u64,
     remaining_probes: u64
-)
-    requires entry_index < STORAGE_OPEN_MAX_ENTRIES && slot_position < STORAGE_OPEN_SLOT_COUNT && slots.length == STORAGE_OPEN_SLOT_COUNT
+) -> bool
+    requires entry_index < 18446744073709551615u64 && slot_position < slots.length
     terminates by remaining_probes
 {
     transition remaining_probes == 0u64 {
-        true -> {},
+        true -> false,
         false ->
-            match slots[slot_position] == 0u16 {
+            match slots[slot_position] == 0u64 {
                 true -> {
-                    slots[slot_position] = (entry_index + 1u64) as u16;
+                    slots[slot_position] = entry_index + 1u64;
+                    true
                 },
-                false -> storage_open_place_slot(slots, entry_index, (slot_position + 1u64) & STORAGE_OPEN_SLOT_MASK, remaining_probes - 1u64)
+                false -> storage_open_place_slot_slice(slots, entry_index, storage_next_slot(slot_position, slots.length), remaining_probes - 1u64)
             }
     }
 }
 
-machine storage_write_find_inline(
+machine storage_write_find_inline_slice(
     entries: @[StorageWriteBucket],
     entry_count: u64,
     at: StorageWritePos,
     position: u64
 ) -> u64
     requires position <= entry_count && entry_count <= entries.length
+    ensures result <= entry_count
     terminates by entry_count - position
 {
     transition position == entry_count {
-        true -> STORAGE_OPEN_MAX_ENTRIES,
+        true -> entry_count,
         false ->
             match storage_write_pos_eq(entries[position].at, at) {
                 true -> position,
-                false -> storage_write_find_inline(entries, entry_count, at, position + 1u64)
+                false -> storage_write_find_inline_slice(entries, entry_count, at, position + 1u64)
             }
     }
 }
 
-machine storage_write_probe_slot(
+machine storage_write_probe_slot_slice(
     entries: @[StorageWriteBucket],
-    slots: @[u16],
+    entry_count: u64,
+    slots: @[u64],
     at: StorageWritePos,
     slot_position: u64,
     remaining_probes: u64
 ) -> u64
-    requires slot_position < STORAGE_OPEN_SLOT_COUNT && slots.length == STORAGE_OPEN_SLOT_COUNT
+    requires entry_count <= entries.length && slot_position < slots.length
+    ensures result <= slots.length
     terminates by remaining_probes
 {
     transition remaining_probes == 0u64 {
-        true -> STORAGE_OPEN_SLOT_COUNT,
+        true -> slots.length,
         false -> {
-            let encoded: u64 = slots[slot_position] as u64;
+            let encoded: u64 = slots[slot_position];
             match encoded > 0u64 {
                 false -> slot_position,
                 true -> {
                     let entry_index: u64 = encoded - 1u64;
-                    match entry_index < entries.length && storage_write_pos_eq(entries[entry_index].at, at) {
+                    match entry_index < entry_count && storage_write_pos_eq(entries[entry_index].at, at) {
                         true -> slot_position,
-                        false -> storage_write_probe_slot(entries, slots, at, (slot_position + 1u64) & STORAGE_OPEN_SLOT_MASK, remaining_probes - 1u64)
+                        false ->
+                            storage_write_probe_slot_slice(
+                                entries,
+                                entry_count,
+                                slots,
+                                at,
+                                storage_next_slot(slot_position, slots.length),
+                                remaining_probes - 1u64
+                            )
                     }
                 }
             }
@@ -434,20 +501,163 @@ machine storage_write_probe_slot(
     }
 }
 
-machine storage_write_promote_loop(
-    table: @mutable StorageWriteTable,
+machine storage_write_promote_slice_loop(
+    entries: @[StorageWriteBucket],
+    entry_count: u64,
+    slots: @mutable [u64],
     entry_index: u64
-)
-    requires entry_index <= table.entry_count && table.entry_count <= STORAGE_OPEN_MAX_ENTRIES
-    terminates by table.entry_count - entry_index
+) -> bool
+    requires entry_index <= entry_count && entry_count <= entries.length && entry_count < 18446744073709551615u64 && slots.length > 0u64
+    terminates by entry_count - entry_index
 {
-    transition entry_index == table.entry_count {
-        true -> {},
+    transition entry_index == entry_count {
+        true -> true,
         false -> {
-            let start_slot: u64 = hash_storage_write_pos(table.entries[entry_index].at) & STORAGE_OPEN_SLOT_MASK;
-            storage_open_place_slot(@mutable table.slots[..], entry_index, start_slot, STORAGE_OPEN_SLOT_COUNT);
-            storage_write_promote_loop(table, entry_index + 1u64)
+            let start_slot: u64 = hash_storage_write_pos(entries[entry_index].at) % slots.length;
+            match storage_open_place_slot_slice(slots, entry_index, start_slot, slots.length) {
+                false -> false,
+                true -> storage_write_promote_slice_loop(entries, entry_count, slots, entry_index + 1u64)
+            }
         }
+    }
+}
+
+public machine storage_write_table_get_slices(
+    entries: @[StorageWriteBucket],
+    entry_count: u64,
+    slots: @[u64],
+    promoted: bool,
+    at: StorageWritePos
+) -> StorageWriteLookup {
+    match entry_count > entries.length {
+        true -> StorageWriteLookup { found: false, write_count: 0u64 },
+        false ->
+            match !promoted {
+                true -> {
+                    let found_index: u64 = storage_write_find_inline_slice(entries, entry_count, at, 0u64);
+                    match found_index < entry_count {
+                        true -> StorageWriteLookup { found: true, write_count: entries[found_index].write_count },
+                        false -> StorageWriteLookup { found: false, write_count: 0u64 }
+                    }
+                },
+                false ->
+                    match slots.length == 0u64 {
+                        true -> StorageWriteLookup { found: false, write_count: 0u64 },
+                        false -> {
+                            let start_slot: u64 = hash_storage_write_pos(at) % slots.length;
+                            let slot: u64 = storage_write_probe_slot_slice(entries, entry_count, slots, at, start_slot, slots.length);
+                            match slot < slots.length {
+                                false -> StorageWriteLookup { found: false, write_count: 0u64 },
+                                true -> {
+                                    let encoded: u64 = slots[slot];
+                                    match encoded > 0u64 && encoded - 1u64 < entry_count {
+                                        true -> StorageWriteLookup {
+                                                found: true,
+                                                write_count: entries[encoded - 1u64].write_count
+                                            },
+                                        false -> StorageWriteLookup { found: false, write_count: 0u64 }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+public machine storage_write_table_extend_slices(
+    entries: @mutable [StorageWriteBucket],
+    entry_count: u64,
+    slots: @mutable [u64],
+    promoted: bool,
+    at: StorageWritePos,
+    added_count: u64
+) -> StorageWriteUpdateSliceResult {
+    match entry_count > entries.length {
+        true -> StorageWriteUpdateSliceResult { ok: false, entry_count: entry_count, promoted: promoted },
+        false ->
+            match !promoted {
+                true -> {
+                    let existing_index: u64 = storage_write_find_inline_slice(@entries[..], entry_count, at, 0u64);
+                    match existing_index < entry_count {
+                        true -> {
+                            let existing_count: u64 = entries[existing_index].write_count;
+                            match existing_count <= 18446744073709551615u64 - added_count {
+                                true -> {
+                                    entries[existing_index].write_count = existing_count + added_count;
+                                    StorageWriteUpdateSliceResult { ok: true, entry_count: entry_count, promoted: false }
+                                },
+                                false -> StorageWriteUpdateSliceResult { ok: false, entry_count: entry_count, promoted: false }
+                            }
+                        },
+                        false ->
+                            match entry_count < entries.length && entry_count < 18446744073709551614u64 {
+                                false -> StorageWriteUpdateSliceResult { ok: false, entry_count: entry_count, promoted: false },
+                                true -> {
+                                    let next_count: u64 = entry_count + 1u64;
+                                    match next_count > STORAGE_OPEN_INLINE_LIMIT {
+                                        true ->
+                                            match slots.length < next_count {
+                                                true -> StorageWriteUpdateSliceResult { ok: false, entry_count: entry_count, promoted: false },
+                                                false -> {
+                                                    entries[entry_count] = StorageWriteBucket { at: at, write_count: added_count };
+                                                    storage_zero_slots_loop(slots, 0u64);
+                                                    let placed: bool = storage_write_promote_slice_loop(@entries[..], next_count, slots, 0u64);
+                                                    match placed {
+                                                        true -> StorageWriteUpdateSliceResult { ok: true, entry_count: next_count, promoted: true },
+                                                        false -> StorageWriteUpdateSliceResult { ok: false, entry_count: entry_count, promoted: false }
+                                                    }
+                                                }
+                                            },
+                                        false -> {
+                                            entries[entry_count] = StorageWriteBucket { at: at, write_count: added_count };
+                                            StorageWriteUpdateSliceResult { ok: true, entry_count: next_count, promoted: false }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+                },
+                false ->
+                    match slots.length == 0u64 {
+                        true -> StorageWriteUpdateSliceResult { ok: false, entry_count: entry_count, promoted: true },
+                        false -> {
+                            let start_slot: u64 = hash_storage_write_pos(at) % slots.length;
+                            let slot: u64 = storage_write_probe_slot_slice(@entries[..], entry_count, @slots[..], at, start_slot, slots.length);
+                            match slot < slots.length {
+                                false -> StorageWriteUpdateSliceResult { ok: false, entry_count: entry_count, promoted: true },
+                                true -> {
+                                    let encoded: u64 = slots[slot];
+                                    match encoded > 0u64 {
+                                        true ->
+                                            match encoded - 1u64 < entry_count {
+                                                true -> {
+                                                    let existing_count: u64 = entries[encoded - 1u64].write_count;
+                                                    match existing_count <= 18446744073709551615u64 - added_count {
+                                                        true -> {
+                                                            entries[encoded - 1u64].write_count = existing_count + added_count;
+                                                            StorageWriteUpdateSliceResult { ok: true, entry_count: entry_count, promoted: true }
+                                                        },
+                                                        false -> StorageWriteUpdateSliceResult { ok: false, entry_count: entry_count, promoted: true }
+                                                    }
+                                                },
+                                                false -> StorageWriteUpdateSliceResult { ok: false, entry_count: entry_count, promoted: true }
+                                            },
+                                        false ->
+                                            match entry_count < entries.length && entry_count < 18446744073709551615u64 {
+                                                false -> StorageWriteUpdateSliceResult { ok: false, entry_count: entry_count, promoted: true },
+                                                true -> {
+                                                    entries[entry_count] = StorageWriteBucket { at: at, write_count: added_count };
+                                                    slots[slot] = entry_count + 1u64;
+                                                    StorageWriteUpdateSliceResult { ok: true, entry_count: entry_count + 1u64, promoted: true }
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
     }
 }
 
@@ -455,39 +665,7 @@ public machine storage_write_table_get(
     table: @StorageWriteTable,
     at: StorageWritePos
 ) -> StorageWriteLookup {
-    match table.entry_count > STORAGE_OPEN_MAX_ENTRIES {
-        true -> StorageWriteLookup { found: false, write_count: 0u64 },
-        false ->
-            match !table.promoted {
-                true -> {
-                    let found_index: u64 = storage_write_find_inline(@table.entries[..], table.entry_count, at, 0u64);
-                    match found_index < STORAGE_OPEN_MAX_ENTRIES {
-                        true -> StorageWriteLookup {
-                                found: true,
-                                write_count: table.entries[found_index].write_count
-                            },
-                        false -> StorageWriteLookup { found: false, write_count: 0u64 }
-                    }
-                },
-                false -> {
-                    let start_slot: u64 = hash_storage_write_pos(at) & STORAGE_OPEN_SLOT_MASK;
-                    let slot: u64 = storage_write_probe_slot(@table.entries[..], @table.slots[..], at, start_slot, STORAGE_OPEN_SLOT_COUNT);
-                    match slot < STORAGE_OPEN_SLOT_COUNT {
-                        false -> StorageWriteLookup { found: false, write_count: 0u64 },
-                        true -> {
-                            let encoded: u64 = table.slots[slot] as u64;
-                            match encoded > 0u64 && encoded - 1u64 < STORAGE_OPEN_MAX_ENTRIES {
-                                true -> StorageWriteLookup {
-                                        found: true,
-                                        write_count: table.entries[encoded - 1u64].write_count
-                                    },
-                                false -> StorageWriteLookup { found: false, write_count: 0u64 }
-                            }
-                        }
-                    }
-                }
-            }
-    }
+    storage_write_table_get_slices(@table.entries[..], table.entry_count, @table.slots[..], table.promoted, at)
 }
 
 public machine storage_write_table_extend(
@@ -495,80 +673,21 @@ public machine storage_write_table_extend(
     at: StorageWritePos,
     added_count: u64
 ) -> bool {
-    match table.entry_count > STORAGE_OPEN_MAX_ENTRIES {
-        true -> false,
-        false ->
-            match !table.promoted {
-                true -> {
-                    let existing_index: u64 = storage_write_find_inline(@table.entries[..], table.entry_count, at, 0u64);
-                    match existing_index < STORAGE_OPEN_MAX_ENTRIES {
-                        true -> {
-                            let existing_count: u64 = table.entries[existing_index].write_count;
-                            match existing_count <= 4294967295u64 && added_count <= 4294967295u64 {
-                                true -> {
-                                    table.entries[existing_index].write_count = existing_count + added_count;
-                                    true
-                                },
-                                false -> false
-                            }
-                        },
-                        false ->
-                            match table.entry_count < STORAGE_OPEN_MAX_ENTRIES {
-                                false -> false,
-                                true -> {
-                                    let entry_index: u64 = table.entry_count;
-                                    table.entries[entry_index] = StorageWriteBucket { at: at, write_count: added_count };
-                                    table.entry_count = entry_index + 1u64;
-                                    match table.entry_count > STORAGE_OPEN_INLINE_LIMIT {
-                                        true -> {
-                                            table.promoted = true;
-                                            storage_write_promote_loop(table, 0u64);
-                                        },
-                                        false -> {}
-                                    };
-                                    true
-                                }
-                            }
-                    }
-                },
-                false -> {
-                    let start_slot: u64 = hash_storage_write_pos(at) & STORAGE_OPEN_SLOT_MASK;
-                    let slot: u64 = storage_write_probe_slot(@table.entries[..], @table.slots[..], at, start_slot, STORAGE_OPEN_SLOT_COUNT);
-                    match slot < STORAGE_OPEN_SLOT_COUNT {
-                        false -> false,
-                        true -> {
-                            let encoded: u64 = table.slots[slot] as u64;
-                            match encoded > 0u64 {
-                                true ->
-                                    match encoded - 1u64 < STORAGE_OPEN_MAX_ENTRIES {
-                                        true -> {
-                                            let existing_count: u64 = table.entries[encoded - 1u64].write_count;
-                                            match existing_count <= 4294967295u64 && added_count <= 4294967295u64 {
-                                                true -> {
-                                                    table.entries[encoded - 1u64].write_count = existing_count + added_count;
-                                                    true
-                                                },
-                                                false -> false
-                                            }
-                                        },
-                                        false -> false
-                                    },
-                                false ->
-                                    match table.entry_count < STORAGE_OPEN_MAX_ENTRIES {
-                                        false -> false,
-                                        true -> {
-                                            let entry_index: u64 = table.entry_count;
-                                            table.entries[entry_index] = StorageWriteBucket { at: at, write_count: added_count };
-                                            table.entry_count = entry_index + 1u64;
-                                            table.slots[slot] = (entry_index + 1u64) as u16;
-                                            true
-                                        }
-                                    }
-                            }
-                        }
-                    }
-                }
-            }
+    let res: StorageWriteUpdateSliceResult = storage_write_table_extend_slices(
+        @mutable table.entries[..],
+        table.entry_count,
+        @mutable table.slots[..],
+        table.promoted,
+        at,
+        added_count
+    );
+    match res.ok {
+        true -> {
+            table.entry_count = res.entry_count;
+            table.promoted = res.promoted;
+            true
+        },
+        false -> false
     }
 }
 
@@ -593,39 +712,39 @@ machine visited_read_scan_inline(
     }
 }
 
-machine visited_read_probe_slot(
+machine visited_read_probe_slot_slice(
     hashes: @[u64],
     entries: @[VisitedReadKey],
-    slots: @[u16],
+    entry_count: u64,
+    slots: @[u64],
     hash_value: u64,
     key: VisitedReadKey,
     slot_position: u64,
     remaining_probes: u64
 ) -> u64
-    requires slot_position < STORAGE_OPEN_SLOT_COUNT && slots.length == STORAGE_OPEN_SLOT_COUNT
+    requires entry_count <= hashes.length && entry_count <= entries.length && slot_position < slots.length
+    ensures result <= slots.length
     terminates by remaining_probes
 {
     transition remaining_probes == 0u64 {
-        true -> STORAGE_OPEN_SLOT_COUNT,
+        true -> slots.length,
         false -> {
-            let encoded: u64 = slots[slot_position] as u64;
+            let encoded: u64 = slots[slot_position];
             match encoded > 0u64 {
                 false -> slot_position,
                 true -> {
                     let entry_index: u64 = encoded - 1u64;
-                    match entry_index < hashes.length && entry_index < entries.length && hashes[entry_index] == hash_value && visited_read_key_eq(
-                            entries[entry_index],
-                            key
-                        ) {
+                    match entry_index < entry_count && hashes[entry_index] == hash_value && visited_read_key_eq(entries[entry_index], key) {
                         true -> slot_position,
                         false ->
-                            visited_read_probe_slot(
+                            visited_read_probe_slot_slice(
                                 hashes,
                                 entries,
+                                entry_count,
                                 slots,
                                 hash_value,
                                 key,
-                                (slot_position + 1u64) & STORAGE_OPEN_SLOT_MASK,
+                                storage_next_slot(slot_position, slots.length),
                                 remaining_probes - 1u64
                             )
                     }
@@ -635,19 +754,169 @@ machine visited_read_probe_slot(
     }
 }
 
-machine visited_read_promote_loop(
-    set: @mutable VisitedReadSet,
+machine visited_read_promote_slice_loop(
+    hashes: @[u64],
+    entry_count: u64,
+    slots: @mutable [u64],
     entry_index: u64
-)
-    requires entry_index <= set.entry_count && set.entry_count <= STORAGE_OPEN_MAX_ENTRIES
-    terminates by set.entry_count - entry_index
+) -> bool
+    requires entry_index <= entry_count && entry_count <= hashes.length && entry_count < 18446744073709551615u64 && slots.length > 0u64
+    terminates by entry_count - entry_index
 {
-    transition entry_index == set.entry_count {
-        true -> {},
+    transition entry_index == entry_count {
+        true -> true,
         false -> {
-            let start_slot: u64 = set.hashes[entry_index] & STORAGE_OPEN_SLOT_MASK;
-            storage_open_place_slot(@mutable set.slots[..], entry_index, start_slot, STORAGE_OPEN_SLOT_COUNT);
-            visited_read_promote_loop(set, entry_index + 1u64)
+            let start_slot: u64 = hashes[entry_index] % slots.length;
+            match storage_open_place_slot_slice(slots, entry_index, start_slot, slots.length) {
+                false -> false,
+                true -> visited_read_promote_slice_loop(hashes, entry_count, slots, entry_index + 1u64)
+            }
+        }
+    }
+}
+
+public machine visited_read_set_insert_slices(
+    hashes: @mutable [u64],
+    entries: @mutable [VisitedReadKey],
+    entry_count: u64,
+    slots: @mutable [u64],
+    promoted: bool,
+    key: VisitedReadKey
+) -> VisitedReadInsertSliceResult {
+    match entry_count > hashes.length || entry_count > entries.length {
+        true -> VisitedReadInsertSliceResult {
+                ok: false,
+                inserted: false,
+                entry_count: entry_count,
+                promoted: promoted
+            },
+        false -> {
+            let hash_value: u64 = hash_visited_read_key(key);
+            match !promoted {
+                true ->
+                    match visited_read_scan_inline(@hashes[..], @entries[..], entry_count, hash_value, key, 0u64) {
+                        true -> VisitedReadInsertSliceResult {
+                                ok: true,
+                                inserted: false,
+                                entry_count: entry_count,
+                                promoted: false
+                            },
+                        false ->
+                            match entry_count < hashes.length && entry_count < entries.length && entry_count < 18446744073709551614u64 {
+                                false -> VisitedReadInsertSliceResult {
+                                        ok: false,
+                                        inserted: false,
+                                        entry_count: entry_count,
+                                        promoted: false
+                                    },
+                                true -> {
+                                    let next_count: u64 = entry_count + 1u64;
+                                    match next_count > STORAGE_OPEN_INLINE_LIMIT {
+                                        true ->
+                                            match slots.length < next_count {
+                                                true -> VisitedReadInsertSliceResult {
+                                                        ok: false,
+                                                        inserted: false,
+                                                        entry_count: entry_count,
+                                                        promoted: false
+                                                    },
+                                                false -> {
+                                                    hashes[entry_count] = hash_value;
+                                                    entries[entry_count] = key;
+                                                    storage_zero_slots_loop(slots, 0u64);
+                                                    let placed: bool = visited_read_promote_slice_loop(@hashes[..], next_count, slots, 0u64);
+                                                    match placed {
+                                                        true ->
+                                                            VisitedReadInsertSliceResult {
+                                                                ok: true,
+                                                                inserted: true,
+                                                                entry_count: next_count,
+                                                                promoted: true
+                                                            },
+                                                        false ->
+                                                            VisitedReadInsertSliceResult {
+                                                                ok: false,
+                                                                inserted: false,
+                                                                entry_count: entry_count,
+                                                                promoted: false
+                                                            }
+                                                    }
+                                                }
+                                            },
+                                        false -> {
+                                            hashes[entry_count] = hash_value;
+                                            entries[entry_count] = key;
+                                            VisitedReadInsertSliceResult {
+                                                ok: true,
+                                                inserted: true,
+                                                entry_count: next_count,
+                                                promoted: false
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    },
+                false ->
+                    match slots.length == 0u64 {
+                        true -> VisitedReadInsertSliceResult {
+                                ok: false,
+                                inserted: false,
+                                entry_count: entry_count,
+                                promoted: true
+                            },
+                        false -> {
+                            let start_slot: u64 = hash_value % slots.length;
+                            let slot: u64 = visited_read_probe_slot_slice(
+                                @hashes[..],
+                                @entries[..],
+                                entry_count,
+                                @slots[..],
+                                hash_value,
+                                key,
+                                start_slot,
+                                slots.length
+                            );
+                            match slot < slots.length {
+                                false -> VisitedReadInsertSliceResult {
+                                        ok: false,
+                                        inserted: false,
+                                        entry_count: entry_count,
+                                        promoted: true
+                                    },
+                                true ->
+                                    match slots[slot] != 0u64 {
+                                        true -> VisitedReadInsertSliceResult {
+                                                ok: true,
+                                                inserted: false,
+                                                entry_count: entry_count,
+                                                promoted: true
+                                            },
+                                        false ->
+                                            match entry_count < hashes.length && entry_count < entries.length && entry_count < 18446744073709551615u64 {
+                                                false -> VisitedReadInsertSliceResult {
+                                                        ok: false,
+                                                        inserted: false,
+                                                        entry_count: entry_count,
+                                                        promoted: true
+                                                    },
+                                                true -> {
+                                                    hashes[entry_count] = hash_value;
+                                                    entries[entry_count] = key;
+                                                    slots[slot] = entry_count + 1u64;
+                                                    VisitedReadInsertSliceResult {
+                                                        ok: true,
+                                                        inserted: true,
+                                                        entry_count: entry_count + 1u64,
+                                                        promoted: true
+                                                    }
+                                                }
+                                            }
+                                    }
+                            }
+                        }
+                    }
+            }
         }
     }
 }
@@ -656,65 +925,20 @@ public machine visited_read_set_insert(
     set: @mutable VisitedReadSet,
     key: VisitedReadKey
 ) -> bool {
-    match set.entry_count > STORAGE_OPEN_MAX_ENTRIES {
-        true -> false,
-        false -> {
-            let hash_value: u64 = hash_visited_read_key(key);
-            match !set.promoted {
-                true ->
-                    match visited_read_scan_inline(@set.hashes[..], @set.entries[..], set.entry_count, hash_value, key, 0u64) {
-                        true -> false,
-                        false ->
-                            match set.entry_count < STORAGE_OPEN_MAX_ENTRIES {
-                                false -> false,
-                                true -> {
-                                    let entry_index: u64 = set.entry_count;
-                                    set.hashes[entry_index] = hash_value;
-                                    set.entries[entry_index] = key;
-                                    set.entry_count = entry_index + 1u64;
-                                    match set.entry_count > STORAGE_OPEN_INLINE_LIMIT {
-                                        true -> {
-                                            set.promoted = true;
-                                            visited_read_promote_loop(set, 0u64);
-                                        },
-                                        false -> {}
-                                    };
-                                    true
-                                }
-                            }
-                    },
-                false -> {
-                    let start_slot: u64 = hash_value & STORAGE_OPEN_SLOT_MASK;
-                    let slot: u64 = visited_read_probe_slot(
-                        @set.hashes[..],
-                        @set.entries[..],
-                        @set.slots[..],
-                        hash_value,
-                        key,
-                        start_slot,
-                        STORAGE_OPEN_SLOT_COUNT
-                    );
-                    match slot < STORAGE_OPEN_SLOT_COUNT {
-                        false -> false,
-                        true ->
-                            match set.slots[slot] != 0u16 {
-                                true -> false,
-                                false ->
-                                    match set.entry_count < STORAGE_OPEN_MAX_ENTRIES {
-                                        false -> false,
-                                        true -> {
-                                            let entry_index: u64 = set.entry_count;
-                                            set.hashes[entry_index] = hash_value;
-                                            set.entries[entry_index] = key;
-                                            set.entry_count = entry_index + 1u64;
-                                            set.slots[slot] = (entry_index + 1u64) as u16;
-                                            true
-                                        }
-                                    }
-                            }
-                    }
-                }
-            }
-        }
+    let res: VisitedReadInsertSliceResult = visited_read_set_insert_slices(
+        @mutable set.hashes[..],
+        @mutable set.entries[..],
+        set.entry_count,
+        @mutable set.slots[..],
+        set.promoted,
+        key
+    );
+    match res.ok && res.inserted {
+        true -> {
+            set.entry_count = res.entry_count;
+            set.promoted = res.promoted;
+            true
+        },
+        false -> false
     }
 }

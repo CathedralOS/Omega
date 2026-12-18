@@ -682,3 +682,224 @@ public machine test_unbounded_flat_tables_past_16()
         }
     }
 }
+
+public machine test_unbounded_storage_tables_past_64()
+    satisfies PsiSemanticsScalarTargetRangesTests::run
+    crashes? Trap
+{
+    // 1. StorageWriteTable slices past STORAGE_OPEN_MAX_ENTRIES=64 (80 entries, non-power-of-two 160 slots).
+    mutable w_entries: [|st|::StorageWriteBucket; 80];
+    mutable w_slots: [u64; 160];
+    let w_mid: |st|::StorageWriteUpdateSliceResult = fill_writes_slices(@mutable w_entries[..], 0u64, @mutable w_slots[..], false, 0u64, 16u64);
+    assert_true(w_mid.ok && !w_mid.promoted && w_mid.entry_count == 16u64);
+    // Negative twin: promotion with too-small slots slice fails closed without mutating count/promoted.
+    mutable tiny_slots: [u64; 8];
+    let w_bad_promo: |st|::StorageWriteUpdateSliceResult = |tr_ep|::target_ranges_storage_write_table_extend_slices(
+        @mutable w_entries[..],
+        w_mid.entry_count,
+        @mutable tiny_slots[..],
+        w_mid.promoted,
+        |st|::StorageWritePos { block_id: 999u64, operation_index: 0u64 },
+        1u64
+    );
+    assert_true(!w_bad_promo.ok && !w_bad_promo.promoted && w_bad_promo.entry_count == 16u64);
+    // Fill entries 16..80 (promotes on 17th entry into 160 slots).
+    let w_full: |st|::StorageWriteUpdateSliceResult = fill_writes_slices(
+        @mutable w_entries[..],
+        w_mid.entry_count,
+        @mutable w_slots[..],
+        w_mid.promoted,
+        16u64,
+        80u64
+    );
+    assert_true(w_full.ok && w_full.promoted && w_full.entry_count == 80u64);
+    // Extend an existing promoted entry and verify lookup.
+    let target_pos: |st|::StorageWritePos = |st|::StorageWritePos { block_id: 75u64, operation_index: 74u64 };
+    let w_ext: |st|::StorageWriteUpdateSliceResult = |tr_ep|::target_ranges_storage_write_table_extend_slices(
+        @mutable w_entries[..],
+        w_full.entry_count,
+        @mutable w_slots[..],
+        w_full.promoted,
+        target_pos,
+        4u64
+    );
+    assert_true(w_ext.ok && w_ext.entry_count == 80u64);
+    let w_hit: |st|::StorageWriteLookup = |tr_ep|::target_ranges_storage_write_table_get_slices(
+        @w_entries[..],
+        w_ext.entry_count,
+        @w_slots[..],
+        w_ext.promoted,
+        target_pos
+    );
+    assert_true(w_hit.found && w_hit.write_count == 5u64);
+    let w_miss: |st|::StorageWriteLookup = |tr_ep|::target_ranges_storage_write_table_get_slices(
+        @w_entries[..],
+        w_ext.entry_count,
+        @w_slots[..],
+        w_ext.promoted,
+        |st|::StorageWritePos { block_id: 9999u64, operation_index: 0u64 }
+    );
+    assert_true(!w_miss.found);
+    // Negative twins: 81st entry fails closed at capacity; u64 write_count overflow fails closed.
+    let w_ovf: |st|::StorageWriteUpdateSliceResult = |tr_ep|::target_ranges_storage_write_table_extend_slices(
+        @mutable w_entries[..],
+        w_ext.entry_count,
+        @mutable w_slots[..],
+        w_ext.promoted,
+        |st|::StorageWritePos { block_id: 500u64, operation_index: 1u64 },
+        1u64
+    );
+    assert_true(!w_ovf.ok && w_ovf.entry_count == 80u64);
+    let w_sum_ovf: |st|::StorageWriteUpdateSliceResult = |tr_ep|::target_ranges_storage_write_table_extend_slices(
+        @mutable w_entries[..],
+        w_ext.entry_count,
+        @mutable w_slots[..],
+        w_ext.promoted,
+        target_pos,
+        18446744073709551615u64
+    );
+    assert_true(!w_sum_ovf.ok);
+
+    // 2. VisitedReadSet slices past STORAGE_OPEN_MAX_ENTRIES=64 (80 entries, 160 slots).
+    mutable v_hashes: [u64; 80];
+    mutable v_entries: [|st|::VisitedReadKey; 80];
+    mutable v_slots: [u64; 160];
+    let v_mid: |st|::VisitedReadInsertSliceResult = fill_visited_slices(
+        @mutable v_hashes[..],
+        @mutable v_entries[..],
+        0u64,
+        @mutable v_slots[..],
+        false,
+        0u64,
+        16u64
+    );
+    assert_true(v_mid.ok && !v_mid.promoted && v_mid.entry_count == 16u64);
+    let v_full: |st|::VisitedReadInsertSliceResult = fill_visited_slices(
+        @mutable v_hashes[..],
+        @mutable v_entries[..],
+        v_mid.entry_count,
+        @mutable v_slots[..],
+        v_mid.promoted,
+        16u64,
+        80u64
+    );
+    assert_true(v_full.ok && v_full.promoted && v_full.entry_count == 80u64);
+    // Duplicate key returns ok=true, inserted=false without mutating entry_count.
+    let v_dup: |st|::VisitedReadInsertSliceResult = |tr_ep|::target_ranges_visited_read_set_insert_slices(
+        @mutable v_hashes[..],
+        @mutable v_entries[..],
+        v_full.entry_count,
+        @mutable v_slots[..],
+        v_full.promoted,
+        |st|::VisitedReadKey {
+            block_id: 79u64,
+            operation_index: 158u64,
+            location_id: 790u64
+        }
+    );
+    assert_true(v_dup.ok && !v_dup.inserted && v_dup.entry_count == 80u64);
+    // Negative twin: 81st distinct key fails closed with ok=false.
+    let v_ovf: |st|::VisitedReadInsertSliceResult = |tr_ep|::target_ranges_visited_read_set_insert_slices(
+        @mutable v_hashes[..],
+        @mutable v_entries[..],
+        v_full.entry_count,
+        @mutable v_slots[..],
+        v_full.promoted,
+        |st|::VisitedReadKey { block_id: 800u64, operation_index: 1u64, location_id: 2u64 }
+    );
+    assert_true(!v_ovf.ok && !v_ovf.inserted && v_ovf.entry_count == 80u64);
+
+    // 3. Negative twin: trace_storage_sources fails closed with STORAGE_ERR_LIMIT on out_terms overflow.
+    let two_writes: [|st|::StorageWriteRow; 2] = [
+        |st|::StorageWriteRow {
+            location_id: 1u64,
+            is_copy: false,
+            source_location_or_term: 10u64
+        },
+        |st|::StorageWriteRow {
+            location_id: 1u64,
+            is_copy: false,
+            source_location_or_term: 20u64
+        }
+    ];
+    mutable pend_1: [u64; 4];
+    mutable vis_1: [u64; 4];
+    mutable out_1: [u64; 1];
+    let ovf_trace: |st|::StorageTraceResult = |tr_ep|::target_ranges_trace_storage_sources(
+        @two_writes[..],
+        2u64,
+        1u64,
+        @mutable pend_1[..],
+        @mutable vis_1[..],
+        @mutable out_1[..]
+    );
+    assert_true(ovf_trace.status == |st|::STORAGE_ERR_LIMIT);
+
+    machine fill_writes_slices(
+        entries: @mutable [|st|::StorageWriteBucket],
+        count: u64,
+        slots: @mutable [u64],
+        promoted: bool,
+        step: u64,
+        limit: u64
+    ) -> |st|::StorageWriteUpdateSliceResult
+        requires step <= limit && limit <= 80u64
+        terminates by limit - step
+        crashes? Trap
+    {
+        transition step == limit {
+            true -> |st|::StorageWriteUpdateSliceResult { ok: true, entry_count: count, promoted: promoted },
+            false -> {
+                let res: |st|::StorageWriteUpdateSliceResult = |tr_ep|::target_ranges_storage_write_table_extend_slices(
+                    entries,
+                    count,
+                    slots,
+                    promoted,
+                    |st|::StorageWritePos { block_id: step + 1u64, operation_index: step },
+                    1u64
+                );
+                assert_true(res.ok && res.entry_count == step + 1u64);
+                fill_writes_slices(entries, res.entry_count, slots, res.promoted, step + 1u64, limit)
+            }
+        }
+    }
+
+    machine fill_visited_slices(
+        hashes: @mutable [u64],
+        entries: @mutable [|st|::VisitedReadKey],
+        count: u64,
+        slots: @mutable [u64],
+        promoted: bool,
+        step: u64,
+        limit: u64
+    ) -> |st|::VisitedReadInsertSliceResult
+        requires step <= limit && limit <= 80u64
+        terminates by limit - step
+        crashes? Trap
+    {
+        transition step == limit {
+            true -> |st|::VisitedReadInsertSliceResult {
+                    ok: true,
+                    inserted: true,
+                    entry_count: count,
+                    promoted: promoted
+                },
+            false -> {
+                let res: |st|::VisitedReadInsertSliceResult = |tr_ep|::target_ranges_visited_read_set_insert_slices(
+                    hashes,
+                    entries,
+                    count,
+                    slots,
+                    promoted,
+                    |st|::VisitedReadKey {
+                        block_id: step,
+                        operation_index: step * 2u64,
+                        location_id: step * 10u64
+                    }
+                );
+                assert_true(res.ok && res.inserted && res.entry_count == step + 1u64);
+                fill_visited_slices(hashes, entries, res.entry_count, slots, res.promoted, step + 1u64, limit)
+            }
+        }
+    }
+}

@@ -135,3 +135,35 @@ public machine target_ranges_trace_storage_sources(
 {
     |tr_storage|::trace_storage_sources(writes, write_count, root_location, pending, visited, out_terms)
 }
+
+public machine target_ranges_storage_write_table_get_slices(
+    entries: @[|tr_storage|::StorageWriteBucket],
+    entry_count: u64,
+    slots: @[u64],
+    promoted: bool,
+    at: |tr_storage|::StorageWritePos
+) -> |tr_storage|::StorageWriteLookup {
+    |tr_storage|::storage_write_table_get_slices(entries, entry_count, slots, promoted, at)
+}
+
+public machine target_ranges_storage_write_table_extend_slices(
+    entries: @mutable [|tr_storage|::StorageWriteBucket],
+    entry_count: u64,
+    slots: @mutable [u64],
+    promoted: bool,
+    at: |tr_storage|::StorageWritePos,
+    added_count: u64
+) -> |tr_storage|::StorageWriteUpdateSliceResult {
+    |tr_storage|::storage_write_table_extend_slices(entries, entry_count, slots, promoted, at, added_count)
+}
+
+public machine target_ranges_visited_read_set_insert_slices(
+    hashes: @mutable [u64],
+    entries: @mutable [|tr_storage|::VisitedReadKey],
+    entry_count: u64,
+    slots: @mutable [u64],
+    promoted: bool,
+    key: |tr_storage|::VisitedReadKey
+) -> |tr_storage|::VisitedReadInsertSliceResult {
+    |tr_storage|::visited_read_set_insert_slices(hashes, entries, entry_count, slots, promoted, key)
+}
