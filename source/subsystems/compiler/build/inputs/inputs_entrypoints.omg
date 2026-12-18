@@ -32,6 +32,39 @@ public machine inputs_resolve_instance_purpose(
     |bh|::resolve_instance_purpose(compilation_purpose, import_scope)
 }
 
+public machine inputs_collect_required_handoff_instances_into(
+    root_package: |dg|::PackageKeyDigest,
+    compilation_purpose: u8,
+    edges: @[|dg|::PackageDependencyEdge],
+    out_entries: @mutable [|bh|::HandoffInstanceKey]
+) -> |bh|::RequiredInstancesSliceResult
+    reaches none
+{
+    |bh|::collect_required_handoff_instances_into(root_package, compilation_purpose, edges, out_entries)
+}
+
+public machine inputs_validate_dependency_handoff_bundle_with_scratch(
+    root_package: @|dg|::PackageKeyDigest,
+    known_packages: @[|dg|::PackageKeyDigest],
+    required_entries: @[|bh|::HandoffInstanceKey],
+    required_count: u64,
+    required_overflowed: bool,
+    bundles: @[|bh|::HandoffBundleRow],
+    seen_flags: @mutable [bool]
+) -> |bh|::BundleValidationResult
+    reaches none
+{
+    |bh|::validate_dependency_handoff_bundle_with_scratch(
+        root_package,
+        known_packages,
+        required_entries,
+        required_count,
+        required_overflowed,
+        bundles,
+        seen_flags
+    )
+}
+
 // 2. dependency_graph.omg
 public machine inputs_is_snake_case(
     bytes: @[u8]

@@ -1904,3 +1904,137 @@ public machine test_unbounded_package_construction_graph_validation()
     );
     require_true(cycle_res.status == |construct|::CONSTRUCT_ERR_DEPENDENCY_CYCLE);
 }
+
+machine fill_unbounded_handoff_fixtures(
+    known: @mutable [|dg|::PackageKeyDigest],
+    edges: @mutable [|dg|::PackageDependencyEdge],
+    bundles: @mutable [|handoffs|::HandoffBundleRow],
+    idx: u64,
+    dep_count: u64
+)
+    requires dep_count <= 60u64 && dep_count + 1u64 <= known.length && dep_count <= edges.length && dep_count <= bundles.length && idx <= dep_count
+    reaches none
+    terminates by dep_count - idx
+{
+    transition idx < dep_count {
+        true -> {
+            // Root is digest(1); deps are digest(2)..digest(dep_count+1) in a chain.
+            let target_tag: u8 = (idx + 2u64) as u8;
+            let target_digest: |dg|::PackageKeyDigest = make_digest(target_tag);
+            known[idx + 1u64] = target_digest;
+            edges[idx] = |dg|::PackageDependencyEdge {
+                requester: make_digest((idx + 1u64) as u8),
+                target: target_digest,
+                purpose: |dg|::PURPOSE_PRODUCT,
+                alias_offset: 0u64,
+                alias_len: 0u64
+            };
+            bundles[idx] = |handoffs|::HandoffBundleRow {
+                target_profile: 1u64,
+                execution_profile: 0u64,
+                package_digest: target_digest,
+                purpose: |dg|::PURPOSE_PRODUCT,
+                closure_matches: true,
+                has_execution_profile: false
+            };
+            fill_unbounded_handoff_fixtures(known, edges, bundles, idx + 1u64, dep_count)
+        },
+        _ -> {}
+    }
+}
+
+public machine test_unbounded_build_handoffs_closure_and_bundle_validation()
+    satisfies BuildInputsTests::run
+    crashes? Trap
+{
+    // 40 dependency packages (> MAX_HANDOFF_INSTANCES = 32) in a transitive Product chain from root.
+    let root_digest: |dg|::PackageKeyDigest = make_digest(1u8);
+    mutable known: [|dg|::PackageKeyDigest; 41];
+    known[0u64] = root_digest;
+    mutable edges: [|dg|::PackageDependencyEdge; 40];
+    mutable bundles: [|handoffs|::HandoffBundleRow; 40];
+    fill_unbounded_handoff_fixtures(@mutable known[..], @mutable edges[..], @mutable bundles[..], 0u64, 40u64);
+
+    // Positive: unbounded collection discovers all 40 transitive required instances.
+    mutable req_entries: [|handoffs|::HandoffInstanceKey; 40];
+    let col_ok: |handoffs|::RequiredInstancesSliceResult = |ie|::inputs_collect_required_handoff_instances_into(
+        root_digest,
+        |dg|::PURPOSE_PRODUCT,
+        @edges[..],
+        @mutable req_entries[..]
+    );
+    require_true(!col_ok.overflowed && col_ok.entry_count == 40u64);
+
+    // Positive: 40-instance bundle passes with compact 40-bool seen_flags (pre-dirtied to verify clearing).
+    mutable seen_flags: [bool; 40];
+    seen_flags[0u64] = true;
+    seen_flags[39u64] = true;
+    let val_ok: |handoffs|::BundleValidationResult = |ie|::inputs_validate_dependency_handoff_bundle_with_scratch(
+        @root_digest,
+        @known[..],
+        @req_entries[..],
+        col_ok.entry_count,
+        col_ok.overflowed,
+        @bundles[..],
+        @mutable seen_flags[..]
+    );
+    require_true(val_ok.status == |handoffs|::BUNDLE_OK);
+
+    // Negative twin 1: undersized out_entries (32 < 40) sets overflowed = true and fails validation with CAPACITY_EXCEEDED.
+    mutable short_entries: [|handoffs|::HandoffInstanceKey; 32];
+    let col_over: |handoffs|::RequiredInstancesSliceResult = |ie|::inputs_collect_required_handoff_instances_into(
+        root_digest,
+        |dg|::PURPOSE_PRODUCT,
+        @edges[..],
+        @mutable short_entries[..]
+    );
+    require_true(col_over.overflowed);
+    let val_over: |handoffs|::BundleValidationResult = |ie|::inputs_validate_dependency_handoff_bundle_with_scratch(
+        @root_digest,
+        @known[..],
+        @short_entries[..],
+        col_over.entry_count,
+        col_over.overflowed,
+        @bundles[..],
+        @mutable seen_flags[..]
+    );
+    require_true(val_over.status == |handoffs|::BUNDLE_ERR_CAPACITY_EXCEEDED);
+
+    // Negative twin 2: dropping last bundle row reports MISSING_HANDOFF at index 39.
+    let val_miss: |handoffs|::BundleValidationResult = |ie|::inputs_validate_dependency_handoff_bundle_with_scratch(
+        @root_digest,
+        @known[..],
+        @req_entries[..],
+        col_ok.entry_count,
+        col_ok.overflowed,
+        @bundles[0u64..39u64],
+        @mutable seen_flags[..]
+    );
+    require_true(val_miss.status == |handoffs|::BUNDLE_ERR_MISSING_HANDOFF && val_miss.failing_index == 39u64);
+
+    // Negative twin 3: duplicating row 0 into row 39 reports DUPLICATE_HANDOFF at index 39.
+    bundles[39u64] = bundles[0u64];
+    let val_dup: |handoffs|::BundleValidationResult = |ie|::inputs_validate_dependency_handoff_bundle_with_scratch(
+        @root_digest,
+        @known[..],
+        @req_entries[..],
+        col_ok.entry_count,
+        col_ok.overflowed,
+        @bundles[..],
+        @mutable seen_flags[..]
+    );
+    require_true(val_dup.status == |handoffs|::BUNDLE_ERR_DUPLICATE_HANDOFF && val_dup.failing_index == 39u64);
+
+    // Negative twin 4: undersized seen_flags (16 < 40) fails closed with CAPACITY_EXCEEDED.
+    mutable short_seen: [bool; 16];
+    let val_short_seen: |handoffs|::BundleValidationResult = |ie|::inputs_validate_dependency_handoff_bundle_with_scratch(
+        @root_digest,
+        @known[..],
+        @req_entries[..],
+        col_ok.entry_count,
+        col_ok.overflowed,
+        @bundles[0u64..39u64],
+        @mutable short_seen[..]
+    );
+    require_true(val_short_seen.status == |handoffs|::BUNDLE_ERR_CAPACITY_EXCEEDED);
+}
