@@ -273,3 +273,168 @@ public machine test_wired_all_structural_substitution_entrypoints()
     assert_true(|entrypoints|::structural_substitution_can_embed_math_replacement(7u32, true, 7u32));
     assert_true(!|entrypoints|::structural_substitution_can_embed_math_replacement(7u32, false, 7u32));
 }
+
+machine fill_large_claim_catalogue(
+    segments: @mutable [|sclaims|::ClaimPathSeg],
+    paths: @mutable [|sclaims|::PathSlice],
+    entry_cursor: u64,
+    current_id: u32,
+    entry_count: u64
+)
+    requires entry_count >= 1u64 && entry_count <= 1000u64
+    requires entry_cursor <= entry_count
+    requires current_id <= 10000u32
+    requires entry_count <= segments.length && entry_count <= paths.length
+    terminates by entry_count - entry_cursor
+{
+    transition entry_cursor == entry_count {
+        true -> {},
+        false -> {
+            let seg_kind: u8 = match entry_cursor + 1u64 == entry_count {
+                true -> |sclaims|::SEG_FIELD,
+                false -> |sclaims|::SEG_CASE
+            };
+            segments[entry_cursor] = |sclaims|::ClaimPathSeg { kind: seg_kind, id: current_id };
+            paths[entry_cursor] = |sclaims|::PathSlice { start: entry_cursor, len: 1u64 };
+            let next_id: u32 = current_id + 1u32;
+            transition next_id <= 10000u32 {
+                true -> fill_large_claim_catalogue(segments, paths, entry_cursor + 1u64, next_id, entry_count),
+                false -> {}
+            }
+        }
+    }
+}
+
+machine fill_dirty_claim_marks(
+    claim_marks: @mutable [u8],
+    mark_cursor: u64
+)
+    requires mark_cursor <= claim_marks.length
+    terminates by claim_marks.length - mark_cursor
+{
+    transition mark_cursor == claim_marks.length {
+        true -> {},
+        false -> {
+            claim_marks[mark_cursor] = 3u8;
+            fill_dirty_claim_marks(claim_marks, mark_cursor + 1u64)
+        }
+    }
+}
+
+// Builds a right-leaning binary spine of depth `spine_len` whose DFS pushes
+// `spine_len + 1` simultaneous frames onto the stack (leaf at index `spine_len`).
+machine build_binary_spine_nodes(
+    nodes: @mutable [|subst|::TermNode],
+    node_cursor: u64,
+    spine_len: u64
+)
+    requires spine_len <= 500u64
+    requires node_cursor <= spine_len
+    requires spine_len + 1u64 <= nodes.length
+    terminates by spine_len - node_cursor
+{
+    transition node_cursor == spine_len {
+        true -> {
+            nodes[spine_len] = |subst|::TermNode {
+                kind: |subst|::NODE_LITERAL,
+                scalar_type: 1u32,
+                value_id: 0u32,
+                left_idx: 0u64,
+                right_idx: 0u64
+            };
+        },
+        false -> {
+            nodes[node_cursor] = |subst|::TermNode {
+                kind: |subst|::NODE_BINARY,
+                scalar_type: 1u32,
+                value_id: 0u32,
+                left_idx: spine_len,
+                right_idx: node_cursor + 1u64
+            };
+            build_binary_spine_nodes(nodes, node_cursor + 1u64, spine_len)
+        }
+    }
+}
+
+public machine structural_substitution_unbounded_scratch_test()
+    satisfies PsiSemanticsStructuralSubstitutionTests::run
+    crashes? Trap
+{
+    // 100-entry claim catalogue exceeds the legacy 64-bit mask cap.
+    mutable segments: [|sclaims|::ClaimPathSeg; 100];
+    mutable paths: [|sclaims|::PathSlice; 100];
+    fill_large_claim_catalogue(@mutable segments[..], @mutable paths[..], 0u64, 1u32, 100u64);
+
+    let bindings: [|sclaims|::ReturnClaimBinding; 3] = [
+        |sclaims|::ReturnClaimBinding { claim_id: 1u32, path_start: 0u64, path_len: 1u64 },
+        |sclaims|::ReturnClaimBinding { claim_id: 2u32, path_start: 99u64, path_len: 1u64 },
+        |sclaims|::ReturnClaimBinding { claim_id: 3u32, path_start: 99u64, path_len: 1u64 }
+    ];
+    let returns: [|sclaims|::ReturnSlice; 4] = [
+        |sclaims|::ReturnSlice { start: 0u64, len: 2u64 },
+        |sclaims|::ReturnSlice { start: 2u64, len: 1u64 },
+        |sclaims|::ReturnSlice { start: 0u64, len: 1u64 },
+        |sclaims|::ReturnSlice { start: 1u64, len: 2u64 }
+    ];
+
+    mutable claim_marks: [u8; 100];
+    fill_dirty_claim_marks(@mutable claim_marks[..], 0u64);
+    assert_true(|entrypoints|::structural_substitution_matches_claim_paths_with_scratch(
+        @paths[..],
+        @segments[..],
+        @returns[..2u64],
+        @bindings[..],
+        @mutable claim_marks[..]
+    ));
+    // Missing unconditional claim 99 fails.
+    assert_true(!|entrypoints|::structural_substitution_matches_claim_paths_with_scratch(
+        @paths[..],
+        @segments[..],
+        @returns[2u64..3u64],
+        @bindings[..],
+        @mutable claim_marks[..]
+    ));
+    // Duplicate unconditional claim 99 on one return fails.
+    assert_true(!|entrypoints|::structural_substitution_matches_claim_paths_with_scratch(
+        @paths[..],
+        @segments[..],
+        @returns[3u64..],
+        @bindings[..],
+        @mutable claim_marks[..]
+    ));
+    // Undersized claim_marks fails closed.
+    mutable small_marks: [u8; 64];
+    assert_true(!|entrypoints|::structural_substitution_matches_claim_paths_with_scratch(
+        @paths[..],
+        @segments[..],
+        @returns[..2u64],
+        @bindings[..],
+        @mutable small_marks[..]
+    ));
+
+    // 50-deep binary spine pushes 51 simultaneous frames (exceeds legacy 32-frame stack).
+    mutable spine_nodes: [|subst|::TermNode; 51];
+    build_binary_spine_nodes(@mutable spine_nodes[..], 0u64, 50u64);
+    let empty_args: [|subst|::SortedArgBinding; 0] = [];
+    mutable deep_stack: [|subst|::BoundFrame; 80];
+    assert_true(|entrypoints|::structural_substitution_check_bound_scalar_limits_with_scratch(
+        @spine_nodes[..],
+        0u64,
+        @empty_args[..],
+        64u64,
+        256u64,
+        @mutable deep_stack[..]
+    ));
+    // Default wrapper now uses a 65-frame stack and also succeeds on depth-50 binary spine.
+    assert_true(|entrypoints|::structural_substitution_check_bound_scalar_limits(@spine_nodes[..], 0u64, @empty_args[..], 64u64, 256u64));
+    // Undersized caller stack fails closed.
+    mutable tiny_stack: [|subst|::BoundFrame; 20];
+    assert_true(!|entrypoints|::structural_substitution_check_bound_scalar_limits_with_scratch(
+        @spine_nodes[..],
+        0u64,
+        @empty_args[..],
+        64u64,
+        256u64,
+        @mutable tiny_stack[..]
+    ));
+}

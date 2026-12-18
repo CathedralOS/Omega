@@ -208,89 +208,197 @@ public machine path_is_unconditional(
     }
 }
 
-// A zero bit mask means the path was absent from the catalogue.
-machine claim_bit(
+const CLAIM_MARK_OPTIONAL: u8 = 0u8;
+const CLAIM_MARK_REQUIRED: u8 = 1u8;
+const CLAIM_MARK_SEEN_BIT: u8 = 2u8;
+
+machine find_catalogue_path(
     catalogue: @[PathSlice],
     segments: @[ClaimPathSeg],
     target: PathSlice,
-    index: u64
+    path_cursor: u64
 ) -> u64
-    requires index <= catalogue.length && catalogue.length <= 64u64
-    terminates by catalogue.length - index
+    requires path_cursor <= catalogue.length
+    terminates by catalogue.length - path_cursor
 {
     transition {
-        index == catalogue.length -> 0u64,
-        path_equals(segments, catalogue[index], target) -> 1u64 << index,
-        _ -> claim_bit(catalogue, segments, target, index + 1u64)
+        path_cursor == catalogue.length -> catalogue.length,
+        path_equals(segments, catalogue[path_cursor], target) -> path_cursor,
+        _ -> find_catalogue_path(catalogue, segments, target, path_cursor + 1u64)
     }
 }
 
-data ClaimRequirements [copy] {
+data ClaimSetupResult [copy] {
     valid: bool;
-    required_mask: u64;
+    required_count: u64;
 }
 
-// Validate the catalogue once. Conditional paths have a bit for duplicate
-// detection but need not occur on every return.
-machine claim_requirements(
+// Validate the catalogue once and populate `claim_marks[0..catalogue.length]`.
+// Conditional paths are tracked for duplicate detection but need not appear on every return.
+machine setup_claim_marks(
     catalogue: @[PathSlice],
     segments: @[ClaimPathSeg],
-    index: u64,
-    required_mask: u64
-) -> ClaimRequirements
-    requires index <= catalogue.length && catalogue.length <= 64u64
-    terminates by catalogue.length - index
+    claim_marks: @mutable [u8],
+    path_cursor: u64,
+    required_count: u64
+) -> ClaimSetupResult
+    requires path_cursor <= catalogue.length
+    requires catalogue.length <= claim_marks.length
+    requires required_count <= path_cursor
+    terminates by catalogue.length - path_cursor
 {
-    transition index < catalogue.length {
+    transition path_cursor < catalogue.length {
         true -> {
-            let path: PathSlice = catalogue[index];
-            let invalid: ClaimRequirements = ClaimRequirements { valid: false, required_mask: 0u64 };
+            let path: PathSlice = catalogue[path_cursor];
+            let invalid: ClaimSetupResult = ClaimSetupResult { valid: false, required_count: 0u64 };
             transition {
                 path.start > segments.length -> invalid,
                 path.len > segments.length - path.start -> invalid,
-                claim_bit(@catalogue[..index], segments, path, 0u64) != 0u64 -> invalid,
+                find_catalogue_path(@catalogue[..path_cursor], segments, path, 0u64) < path_cursor -> invalid,
                 _ -> {
-                    let required: u64 = match path_is_unconditional(segments, path) {
-                        true -> required_mask | (1u64 << index),
-                        false -> required_mask
+                    let is_unconditional: bool = path_is_unconditional(segments, path);
+                    match is_unconditional {
+                        true -> {
+                            claim_marks[path_cursor] = CLAIM_MARK_REQUIRED;
+                        },
+                        false -> {
+                            claim_marks[path_cursor] = CLAIM_MARK_OPTIONAL;
+                        }
                     };
-                    claim_requirements(catalogue, segments, index + 1u64, required)
+                    let next_required: u64 = match is_unconditional {
+                        true -> required_count + 1u64,
+                        false -> required_count
+                    };
+                    setup_claim_marks(catalogue, segments, claim_marks, path_cursor + 1u64, next_required)
                 }
             }
         },
-        _ -> ClaimRequirements { valid: true, required_mask: required_mask }
+        _ -> ClaimSetupResult { valid: true, required_count: required_count }
     }
 }
 
-machine return_matches(
+machine clear_seen_claim_bits(
+    claim_marks: @mutable [u8],
+    mark_cursor: u64,
+    catalogue_len: u64
+)
+    requires mark_cursor <= catalogue_len
+    requires catalogue_len <= claim_marks.length
+    terminates by catalogue_len - mark_cursor
+{
+    transition mark_cursor == catalogue_len {
+        true -> {},
+        false -> {
+            claim_marks[mark_cursor] = claim_marks[mark_cursor] & CLAIM_MARK_REQUIRED;
+            clear_seen_claim_bits(claim_marks, mark_cursor + 1u64, catalogue_len)
+        }
+    }
+}
+
+machine return_matches_with_marks(
     catalogue: @[PathSlice],
     segments: @[ClaimPathSeg],
     bindings: @[ReturnClaimBinding],
-    required_mask: u64,
-    seen_mask: u64,
-    index: u64
+    claim_marks: @mutable [u8],
+    required_count: u64,
+    seen_required: u64,
+    binding_cursor: u64
 ) -> bool
-    requires catalogue.length <= 64u64 && index <= bindings.length
-    terminates by bindings.length - index
+    requires catalogue.length <= claim_marks.length
+    requires binding_cursor <= bindings.length
+    requires seen_required <= binding_cursor
+    terminates by bindings.length - binding_cursor
 {
-    transition index < bindings.length {
+    transition binding_cursor < bindings.length {
         true -> {
-            let binding: ReturnClaimBinding = bindings[index];
+            let binding: ReturnClaimBinding = bindings[binding_cursor];
             transition {
-                index > 0u64 && bindings[index - 1u64].claim_id >= binding.claim_id -> false,
+                binding_cursor > 0u64 && bindings[binding_cursor - 1u64].claim_id >= binding.claim_id -> false,
                 binding.path_start > segments.length -> false,
                 binding.path_len > segments.length - binding.path_start -> false,
                 _ -> {
                     let path: PathSlice = PathSlice { start: binding.path_start, len: binding.path_len };
-                    let bit: u64 = claim_bit(catalogue, segments, path, 0u64);
-                    transition bit == 0u64 || (seen_mask & bit) != 0u64 {
-                        true -> false,
-                        _ -> return_matches(catalogue, segments, bindings, required_mask, seen_mask | bit, index + 1u64)
+                    let catalogue_position: u64 = find_catalogue_path(catalogue, segments, path, 0u64);
+                    transition catalogue_position < catalogue.length {
+                        false -> false,
+                        true -> {
+                            let existing_mark: u8 = claim_marks[catalogue_position];
+                            transition (existing_mark & CLAIM_MARK_SEEN_BIT) != 0u8 {
+                                true -> false,
+                                false -> {
+                                    claim_marks[catalogue_position] = existing_mark | CLAIM_MARK_SEEN_BIT;
+                                    let next_seen_required: u64 = match (existing_mark & CLAIM_MARK_REQUIRED) != 0u8 {
+                                        true -> seen_required + 1u64,
+                                        false -> seen_required
+                                    };
+                                    return_matches_with_marks(
+                                        catalogue,
+                                        segments,
+                                        bindings,
+                                        claim_marks,
+                                        required_count,
+                                        next_seen_required,
+                                        binding_cursor + 1u64
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
         },
-        _ -> (seen_mask & required_mask) == required_mask
+        _ -> seen_required == required_count
+    }
+}
+
+machine check_returns_with_marks(
+    catalogue: @[PathSlice],
+    segments: @[ClaimPathSeg],
+    returns: @[ReturnSlice],
+    bindings: @[ReturnClaimBinding],
+    claim_marks: @mutable [u8],
+    required_count: u64,
+    return_cursor: u64
+) -> bool
+    requires catalogue.length <= claim_marks.length
+    requires return_cursor <= returns.length
+    terminates by returns.length - return_cursor
+{
+    transition return_cursor < returns.length {
+        true -> {
+            let span: ReturnSlice = returns[return_cursor];
+            transition {
+                span.len > catalogue.length || span.start > bindings.length -> false,
+                span.len > bindings.length - span.start -> false,
+                _ -> {
+                    clear_seen_claim_bits(claim_marks, 0u64, catalogue.length);
+                    let selected: @[ReturnClaimBinding] = @bindings[span.start..span.start + span.len];
+                    transition return_matches_with_marks(catalogue, segments, selected, claim_marks, required_count, 0u64, 0u64) {
+                        true -> check_returns_with_marks(catalogue, segments, returns, bindings, claim_marks, required_count, return_cursor + 1u64),
+                        _ -> false
+                    }
+                }
+            }
+        },
+        _ -> true
+    }
+}
+
+// Validates claim catalogue and return bindings for arbitrary catalogue length
+// using caller-owned `claim_marks` (`claim_marks.length >= catalogue.length`).
+public machine matches_claim_paths_with_scratch(
+    catalogue: @[PathSlice],
+    segments: @[ClaimPathSeg],
+    returns: @[ReturnSlice],
+    bindings: @[ReturnClaimBinding],
+    claim_marks: @mutable [u8]
+) -> bool {
+    transition catalogue.length <= claim_marks.length {
+        false -> false,
+        true -> {
+            let setup: ClaimSetupResult = setup_claim_marks(catalogue, segments, claim_marks, 0u64, 0u64);
+            setup.valid && check_returns_with_marks(catalogue, segments, returns, bindings, claim_marks, setup.required_count, 0u64)
+        }
     }
 }
 
@@ -300,41 +408,6 @@ public machine matches_claim_paths(
     returns: @[ReturnSlice],
     bindings: @[ReturnClaimBinding]
 ) -> bool {
-    transition catalogue.length <= 64u64 {
-        true -> {
-            let requirements: ClaimRequirements = claim_requirements(catalogue, segments, 0u64, 0u64);
-            requirements.valid && check_returns(catalogue, segments, returns, bindings, requirements.required_mask, 0u64)
-        },
-        _ -> false
-    }
-
-    machine check_returns(
-        catalogue: @[PathSlice],
-        segments: @[ClaimPathSeg],
-        returns: @[ReturnSlice],
-        bindings: @[ReturnClaimBinding],
-        required_mask: u64,
-        index: u64
-    ) -> bool
-        requires catalogue.length <= 64u64 && index <= returns.length
-        terminates by returns.length - index
-    {
-        transition index < returns.length {
-            true -> {
-                let span: ReturnSlice = returns[index];
-                transition {
-                    span.len > catalogue.length || span.start > bindings.length -> false,
-                    span.len > bindings.length - span.start -> false,
-                    _ -> {
-                        let selected: @[ReturnClaimBinding] = @bindings[span.start..span.start + span.len];
-                        transition return_matches(catalogue, segments, selected, required_mask, 0u64, 0u64) {
-                            true -> check_returns(catalogue, segments, returns, bindings, required_mask, index + 1u64),
-                            _ -> false
-                        }
-                    }
-                }
-            },
-            _ -> true
-        }
-    }
+    mutable claim_marks: [u8; 64];
+    matches_claim_paths_with_scratch(catalogue, segments, returns, bindings, @mutable claim_marks[..])
 }
