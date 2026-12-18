@@ -9,9 +9,9 @@ use scratch.omg as scr;
 
 // 1. compaction.omg
 public machine sic_idset_clear(
-    s: @mutable |cmp|::DenseIdSet
+    id_set: @mutable |cmp|::DenseIdSet
 ) {
-    |cmp|::idset_clear(s);
+    |cmp|::idset_clear(id_set);
 }
 
 public machine sic_idset_clear_slice(
@@ -36,32 +36,32 @@ public machine sic_idset_contains_slice(
 
 public machine sic_renumber_clear_slice(
     table: @mutable [u32],
-    len: u64
+    entry_count: u64
 )
-    requires len <= table.length
+    requires entry_count <= table.length
 {
-    |cmp|::renumber_clear_slice(table, len);
+    |cmp|::renumber_clear_slice(table, entry_count);
 }
 
 public machine sic_renumber_assign_slice(
     table: @mutable [u32],
-    len: u64,
+    entry_count: u64,
     old_id: u32,
     new_id: u32
 ) -> bool
-    requires len <= table.length
+    requires entry_count <= table.length
 {
-    |cmp|::renumber_assign_slice(table, len, old_id, new_id)
+    |cmp|::renumber_assign_slice(table, entry_count, old_id, new_id)
 }
 
 public machine sic_renumber_get_slice(
     table: @[u32],
-    len: u64,
+    entry_count: u64,
     old_id: u32
 ) -> u32
-    requires len <= table.length
+    requires entry_count <= table.length
 {
-    |cmp|::renumber_get_slice(table, len, old_id)
+    |cmp|::renumber_get_slice(table, entry_count, old_id)
 }
 
 public machine sic_prune_dead_metadata_into(
@@ -171,13 +171,13 @@ public machine sic_renumber_function_into(
 }
 
 public machine sic_build_origin_instruction_index(
-    f: @|cmp|::SelectedFunction,
-    sc: @mutable |cmp|::CompactionScratch,
+    function: @|cmp|::SelectedFunction,
+    scratch: @mutable |cmp|::CompactionScratch,
     out_pairs: @mutable [|cmp|::OriginInstructionPair]
 ) -> |cmp|::OriginIndexResult
     ensures result.len <= out_pairs.length
 {
-    |cmp|::build_origin_instruction_index(f, sc, out_pairs)
+    |cmp|::build_origin_instruction_index(function, scratch, out_pairs)
 }
 
 public machine sic_build_origin_instruction_index_from(
@@ -218,23 +218,23 @@ public machine sic_build_origin_instruction_index_from(
 
 public machine sic_origin_index_has_any(
     pairs: @[|cmp|::OriginInstructionPair],
-    len: u64,
+    pair_count: u64,
     instruction: u32
 ) -> bool
-    requires len <= pairs.length
+    requires pair_count <= pairs.length
 {
-    |cmp|::origin_index_has_any(pairs, len, instruction)
+    |cmp|::origin_index_has_any(pairs, pair_count, instruction)
 }
 
 public machine sic_origin_index_has_other(
     pairs: @[|cmp|::OriginInstructionPair],
-    len: u64,
+    pair_count: u64,
     instruction: u32,
     excluded: u32
 ) -> bool
-    requires len <= pairs.length
+    requires pair_count <= pairs.length
 {
-    |cmp|::origin_index_has_other(pairs, len, instruction, excluded)
+    |cmp|::origin_index_has_other(pairs, pair_count, instruction, excluded)
 }
 
 public machine sic_rebind_origin_instructions(
@@ -249,8 +249,8 @@ public machine sic_rebind_origin_instructions(
 }
 
 public machine sic_prune_dead_metadata_with_register_flags(
-    f: @mutable |cmp|::SelectedFunction,
-    sc: @mutable |cmp|::CompactionScratch,
+    function: @mutable |cmp|::SelectedFunction,
+    scratch: @mutable |cmp|::CompactionScratch,
     register_flags: @mutable [bool],
     flags_len: u64,
     flags_scratch: @mutable [bool]
@@ -258,7 +258,7 @@ public machine sic_prune_dead_metadata_with_register_flags(
     requires flags_len <= register_flags.length
     ensures result.new_flags_len <= register_flags.length
 {
-    |cmp|::prune_dead_metadata_with_register_flags(f, sc, register_flags, flags_len, flags_scratch)
+    |cmp|::prune_dead_metadata_with_register_flags(function, scratch, register_flags, flags_len, flags_scratch)
 }
 
 public machine sic_prune_dead_metadata_with_register_flags_into(
@@ -329,10 +329,10 @@ public machine sic_prune_dead_metadata_with_register_flags_into(
 
 // 2. interference.omg
 public machine sic_intf_pair_cmp(
-    a: |intf|::VirtualInterference,
-    b: |intf|::VirtualInterference
+    left_pair: |intf|::VirtualInterference,
+    right_pair: |intf|::VirtualInterference
 ) -> i8 {
-    |intf|::intf_pair_cmp(a, b)
+    |intf|::intf_pair_cmp(left_pair, right_pair)
 }
 
 public machine sic_intf_cursors_init(
@@ -375,11 +375,11 @@ public machine sic_intf_get_from(
     higher_ids: @[u32],
     run_count: u64,
     edge_count: u64,
-    index: u64
+    edge_index: u64
 ) -> |intf|::OptionalInterference
     requires run_count <= lower_ids.length && run_count <= run_ends.length && edge_count <= higher_ids.length
 {
-    |intf|::intf_get_from(lower_ids, run_ends, higher_ids, run_count, edge_count, index)
+    |intf|::intf_get_from(lower_ids, run_ends, higher_ids, run_count, edge_count, edge_index)
 }
 
 public machine sic_intf_binary_search_sorted_from(
@@ -422,22 +422,22 @@ public machine sic_intf_sort_and_dedup_into(
 
 // 3. invariants.omg
 public machine sic_invariant_scratch_init(
-    s: @mutable |inv|::SelectedInvariantScratch
+    scratch: @mutable |inv|::SelectedInvariantScratch
 ) {
-    |inv|::invariant_scratch_init(s);
+    |inv|::invariant_scratch_init(scratch);
 }
 
 public machine sic_invariant_scratch_reset(
-    s: @mutable |inv|::SelectedInvariantScratch
+    scratch: @mutable |inv|::SelectedInvariantScratch
 ) {
-    |inv|::invariant_scratch_reset(s);
+    |inv|::invariant_scratch_reset(scratch);
 }
 
 public machine sic_verify_selected_function_invariants_with_scratch(
-    func: @|inv|::InvariantFunctionSpec,
+    function: @|inv|::InvariantFunctionSpec,
     scratch: @mutable |inv|::SelectedInvariantScratch
 ) -> |inv|::SelectedInvariantError {
-    |inv|::verify_selected_function_invariants_with_scratch(func, scratch)
+    |inv|::verify_selected_function_invariants_with_scratch(function, scratch)
 }
 
 public machine sic_verify_selected_plan_value_ranges_from(
@@ -540,9 +540,9 @@ public machine sic_verify_selected_function_invariants_from(
 
 // 4. plans.omg
 public machine sic_constraints_init(
-    c: @mutable |pl|::SelectedSelectionConstraints
+    constraints: @mutable |pl|::SelectedSelectionConstraints
 ) {
-    |pl|::constraints_init(c);
+    |pl|::constraints_init(constraints);
 }
 
 public machine sic_constraints_push_fixed_input_into(
@@ -559,12 +559,12 @@ public machine sic_constraints_push_fixed_input_into(
 public machine sic_liveness_plan_push_function_into(
     functions: @mutable [|pl|::FlatFunctionLiveness],
     header: @mutable |pl|::FlatLivenessPlanHeader,
-    f: |pl|::FlatFunctionLiveness
+    function_summary: |pl|::FlatFunctionLiveness
 ) -> bool
     requires header.func_len <= functions.length
     ensures header.func_len <= functions.length
 {
-    |pl|::liveness_plan_push_function_into(functions, header, f)
+    |pl|::liveness_plan_push_function_into(functions, header, function_summary)
 }
 
 public machine sic_liveness_plan_total_blocks_from(
@@ -577,45 +577,45 @@ public machine sic_liveness_plan_total_blocks_from(
 }
 
 public machine sic_liveness_plan_eq_from(
-    a_header: |pl|::FlatLivenessPlanHeader,
-    a_funcs: @[|pl|::FlatFunctionLiveness],
-    a_blocks: @[|pl|::BlockLivenessSummary],
-    b_header: |pl|::FlatLivenessPlanHeader,
-    b_funcs: @[|pl|::FlatFunctionLiveness],
-    b_blocks: @[|pl|::BlockLivenessSummary]
+    left_header: |pl|::FlatLivenessPlanHeader,
+    left_functions: @[|pl|::FlatFunctionLiveness],
+    left_blocks: @[|pl|::BlockLivenessSummary],
+    right_header: |pl|::FlatLivenessPlanHeader,
+    right_functions: @[|pl|::FlatFunctionLiveness],
+    right_blocks: @[|pl|::BlockLivenessSummary]
 ) -> bool
-    requires a_header.func_len <= a_funcs.length && b_header.func_len <= b_funcs.length
+    requires left_header.func_len <= left_functions.length && right_header.func_len <= right_functions.length
 {
-    |pl|::liveness_plan_eq_from(a_header, a_funcs, a_blocks, b_header, b_funcs, b_blocks)
+    |pl|::liveness_plan_eq_from(left_header, left_functions, left_blocks, right_header, right_functions, right_blocks)
 }
 
 public machine sic_live_range_push_fragment_into(
     fragments: @mutable [|pl|::LiveRangeFragment],
     cursor: @mutable |pl|::LiveRangeCursor,
-    frag: |pl|::LiveRangeFragment
+    fragment: |pl|::LiveRangeFragment
 ) -> bool
     requires cursor.fragment_len <= fragments.length
     ensures cursor.fragment_len <= fragments.length
 {
-    |pl|::live_range_push_fragment_into(fragments, cursor, frag)
+    |pl|::live_range_push_fragment_into(fragments, cursor, fragment)
 }
 
 public machine sic_live_ranges_overlap_from(
-    a_frags: @[|pl|::LiveRangeFragment],
-    a_len: u64,
-    b_frags: @[|pl|::LiveRangeFragment],
-    b_len: u64
+    left_fragments: @[|pl|::LiveRangeFragment],
+    left_count: u64,
+    right_fragments: @[|pl|::LiveRangeFragment],
+    right_count: u64
 ) -> bool
-    requires a_len <= a_frags.length && b_len <= b_frags.length
+    requires left_count <= left_fragments.length && right_count <= right_fragments.length
 {
-    |pl|::live_ranges_overlap_from(a_frags, a_len, b_frags, b_len)
+    |pl|::live_ranges_overlap_from(left_fragments, left_count, right_fragments, right_count)
 }
 
 // 5. scratch.omg
 public machine sic_stamp_set_init(
-    s: @mutable |scr|::StampSet
+    stamp_set: @mutable |scr|::StampSet
 ) {
-    |scr|::stamp_set_init(s);
+    |scr|::stamp_set_init(stamp_set);
 }
 
 public machine sic_stamp_set_state_init(
@@ -710,21 +710,21 @@ public machine sic_sorted_scratch_push_raw_into(
 
 public machine sic_sorted_scratch_finalize_into(
     items: @mutable [u64],
-    len: u64
+    item_count: u64
 )
-    requires len <= items.length
+    requires item_count <= items.length
 {
-    |scr|::sorted_scratch_finalize_into(items, len);
+    |scr|::sorted_scratch_finalize_into(items, item_count);
 }
 
 public machine sic_sorted_scratch_contains_from(
     items: @[u64],
-    len: u64,
+    item_count: u64,
     needle: u64
 ) -> bool
-    requires len <= items.length
+    requires item_count <= items.length
 {
-    |scr|::sorted_scratch_contains_from(items, len, needle)
+    |scr|::sorted_scratch_contains_from(items, item_count, needle)
 }
 
 public machine sic_stamp_set_clear_into(
@@ -741,12 +741,12 @@ public machine sic_stamp_set_clear_into(
 public machine sic_stamp_set_prepare_len_into(
     state: @mutable |scr|::StampSetState,
     stamps: @mutable [u32],
-    len: u64
+    target_len: u64
 )
     requires state.dense_len <= stamps.length
     ensures state.dense_len <= stamps.length
 {
-    |scr|::stamp_set_prepare_len_into(state, stamps, len);
+    |scr|::stamp_set_prepare_len_into(state, stamps, target_len);
 }
 
 public machine sic_stamp_map_get_or_insert_into(

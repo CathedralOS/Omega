@@ -41,26 +41,26 @@ public data VirtualInterferences {
 }
 
 public machine intf_init(
-    t: @mutable VirtualInterferences
+    table: @mutable VirtualInterferences
 ) {
-    t.run_count = 0u64;
-    t.edge_count = 0u64;
+    table.run_count = 0u64;
+    table.edge_count = 0u64;
 }
 
 public machine intf_pair_cmp(
-    a: VirtualInterference,
-    b: VirtualInterference
+    left_pair: VirtualInterference,
+    right_pair: VirtualInterference
 ) -> i8 {
-    match a.lower < b.lower {
+    match left_pair.lower < right_pair.lower {
         true -> -1i8,
         _ ->
-            match a.lower > b.lower {
+            match left_pair.lower > right_pair.lower {
                 true -> 1i8,
                 _ ->
-                    match a.higher < b.higher {
+                    match left_pair.higher < right_pair.higher {
                         true -> -1i8,
                         _ ->
-                            match a.higher > b.higher {
+                            match left_pair.higher > right_pair.higher {
                                 true -> 1i8,
                                 _ -> 0i8
                             }
@@ -79,29 +79,29 @@ public machine intf_push_into(
     requires lower_ids.length == run_ends.length && cursors.run_count <= lower_ids.length && cursors.edge_count <= higher_ids.length
     ensures cursors.run_count <= lower_ids.length && cursors.edge_count <= higher_ids.length
 {
-    let ec: u64 = cursors.edge_count;
-    let rc: u64 = cursors.run_count;
-    match ec < higher_ids.length {
+    let edge_count: u64 = cursors.edge_count;
+    let run_count: u64 = cursors.run_count;
+    match edge_count < higher_ids.length {
         true ->
-            match (rc == 0u64 && ec == 0u64) || (rc > 0u64 && run_ends[rc - 1u64] == ec) {
+            match (run_count == 0u64 && edge_count == 0u64) || (run_count > 0u64 && run_ends[run_count - 1u64] == edge_count) {
                 false -> false,
                 true -> {
-                    let new_end: u64 = ec + 1u64;
-                    match rc > 0u64 && lower_ids[rc - 1u64] == pair.lower {
+                    let new_end: u64 = edge_count + 1u64;
+                    match run_count > 0u64 && lower_ids[run_count - 1u64] == pair.lower {
                         true -> {
-                            higher_ids[ec] = pair.higher;
+                            higher_ids[edge_count] = pair.higher;
                             cursors.edge_count = new_end;
-                            run_ends[rc - 1u64] = new_end;
+                            run_ends[run_count - 1u64] = new_end;
                             true
                         },
                         _ ->
-                            match rc < lower_ids.length {
+                            match run_count < lower_ids.length {
                                 true -> {
-                                    higher_ids[ec] = pair.higher;
+                                    higher_ids[edge_count] = pair.higher;
                                     cursors.edge_count = new_end;
-                                    lower_ids[rc] = pair.lower;
-                                    run_ends[rc] = new_end;
-                                    cursors.run_count = rc + 1u64;
+                                    lower_ids[run_count] = pair.lower;
+                                    run_ends[run_count] = new_end;
+                                    cursors.run_count = run_count + 1u64;
                                     true
                                 },
                                 _ -> false
@@ -127,30 +127,30 @@ public machine intf_extend_lower_run_into(
     match highers.length == 0u64 {
         true -> true,
         _ -> {
-            let ec: u64 = cursors.edge_count;
-            let rc: u64 = cursors.run_count;
-            match highers.length <= higher_ids.length - ec {
+            let edge_count: u64 = cursors.edge_count;
+            let run_count: u64 = cursors.run_count;
+            match highers.length <= higher_ids.length - edge_count {
                 true ->
-                    match (rc == 0u64 && ec == 0u64) || (rc > 0u64 && run_ends[rc - 1u64] == ec) {
+                    match (run_count == 0u64 && edge_count == 0u64) || (run_count > 0u64 && run_ends[run_count - 1u64] == edge_count) {
                         false -> false,
                         true ->
-                            match rc > 0u64 && lower_ids[rc - 1u64] == lower {
+                            match run_count > 0u64 && lower_ids[run_count - 1u64] == lower {
                                 true -> {
-                                    copy_h(higher_ids, ec, highers, 0u64);
-                                    let new_end: u64 = ec + highers.length;
+                                    copy_higher_ids(higher_ids, edge_count, highers, 0u64);
+                                    let new_end: u64 = edge_count + highers.length;
                                     cursors.edge_count = new_end;
-                                    run_ends[rc - 1u64] = new_end;
+                                    run_ends[run_count - 1u64] = new_end;
                                     true
                                 },
                                 _ ->
-                                    match rc < lower_ids.length {
+                                    match run_count < lower_ids.length {
                                         true -> {
-                                            copy_h(higher_ids, ec, highers, 0u64);
-                                            let new_end: u64 = ec + highers.length;
+                                            copy_higher_ids(higher_ids, edge_count, highers, 0u64);
+                                            let new_end: u64 = edge_count + highers.length;
                                             cursors.edge_count = new_end;
-                                            lower_ids[rc] = lower;
-                                            run_ends[rc] = new_end;
-                                            cursors.run_count = rc + 1u64;
+                                            lower_ids[run_count] = lower;
+                                            run_ends[run_count] = new_end;
+                                            cursors.run_count = run_count + 1u64;
                                             true
                                         },
                                         _ -> false
@@ -162,19 +162,19 @@ public machine intf_extend_lower_run_into(
         }
     }
 
-    machine copy_h(
-        dst: @mutable [u32],
-        base: u64,
-        src: @[u32],
-        i: u64
+    machine copy_higher_ids(
+        destination: @mutable [u32],
+        destination_offset: u64,
+        source: @[u32],
+        element_index: u64
     )
-        requires i <= src.length && base <= dst.length && src.length <= dst.length - base
-        terminates by src.length - i
+        requires element_index <= source.length && destination_offset <= destination.length && source.length <= destination.length - destination_offset
+        terminates by source.length - element_index
     {
-        transition i < src.length {
+        transition element_index < source.length {
             true -> {
-                dst[base + i] = src[i];
-                copy_h(dst, base, src, i + 1u64)
+                destination[destination_offset + element_index] = source[element_index];
+                copy_higher_ids(destination, destination_offset, source, element_index + 1u64)
             },
             _ -> {}
         }
@@ -183,35 +183,41 @@ public machine intf_extend_lower_run_into(
 
 machine partition_run_slice(
     run_ends: @[u64],
-    rc: u64,
-    index: u64
+    run_count: u64,
+    edge_index: u64
 ) -> u64
-    requires rc <= run_ends.length
-    ensures result <= rc
+    requires run_count <= run_ends.length
+    ensures result <= run_count
 {
-    search(run_ends, 0u64, rc, rc, index, rc)
+    binary_search_run_end(run_ends, 0u64, run_count, run_count, edge_index)
 
-    machine search(
+    machine binary_search_run_end(
         run_ends: @[u64],
-        lo: u64,
-        hi: u64,
-        rc: u64,
-        index: u64,
-        remaining: u64
+        low_index: u64,
+        span: u64,
+        run_count: u64,
+        edge_index: u64
     ) -> u64
-        requires lo <= hi && hi <= rc && rc <= run_ends.length
-        ensures result <= rc
-        terminates by remaining
+        requires low_index <= run_count && span <= run_count - low_index && run_count <= run_ends.length
+        ensures result <= run_count
+        terminates by span
     {
-        transition lo < hi && remaining > 0u64 {
+        transition span > 0u64 {
             true -> {
-                let mid: u64 = lo + ((hi - lo) / 2u64);
-                match run_ends[mid] <= index {
-                    true -> search(run_ends, mid + 1u64, hi, rc, index, remaining - 1u64),
-                    _ -> search(run_ends, lo, mid, rc, index, remaining - 1u64)
+                let span_minus_one: u64 = span - 1u64;
+                let half: u64 = span / 2u64;
+                match half <= span_minus_one && half < run_count - low_index {
+                    false -> low_index,
+                    true -> {
+                        let mid_index: u64 = low_index + half;
+                        match run_ends[mid_index] <= edge_index {
+                            true -> binary_search_run_end(run_ends, mid_index + 1u64, span_minus_one - half, run_count, edge_index),
+                            _ -> binary_search_run_end(run_ends, low_index, half, run_count, edge_index)
+                        }
+                    }
                 }
             },
-            _ -> lo
+            _ -> low_index
         }
     }
 }
@@ -222,17 +228,17 @@ public machine intf_get_from(
     higher_ids: @[u32],
     run_count: u64,
     edge_count: u64,
-    index: u64
+    edge_index: u64
 ) -> OptionalInterference
     requires run_count <= lower_ids.length && run_count <= run_ends.length && edge_count <= higher_ids.length
 {
-    match index < edge_count {
+    match edge_index < edge_count {
         true -> {
-            let run: u64 = partition_run_slice(run_ends, run_count, index);
-            match run < run_count {
+            let run_index: u64 = partition_run_slice(run_ends, run_count, edge_index);
+            match run_index < run_count {
                 true -> OptionalInterference {
                         present: true,
-                        pair: VirtualInterference { lower: lower_ids[run], higher: higher_ids[index] }
+                        pair: VirtualInterference { lower: lower_ids[run_index], higher: higher_ids[edge_index] }
                     },
                 _ -> OptionalInterference {
                         present: false,
@@ -258,92 +264,104 @@ public machine intf_binary_search_sorted_from(
 ) -> BinarySearchResult
     requires run_count <= lower_ids.length && run_count <= run_ends.length && edge_count <= higher_ids.length
 {
-    let run: u64 = lower_bound_u32(lower_ids, run_count, target.lower);
-    let start: u64 = match run > 0u64 {
-        true -> run_ends[run - 1u64],
+    let run_index: u64 = lower_bound_u32(lower_ids, run_count, target.lower);
+    let run_start: u64 = match run_index > 0u64 {
+        true -> run_ends[run_index - 1u64],
         _ -> 0u64
     };
-    match run < run_count && lower_ids[run] == target.lower {
+    match run_index < run_count && lower_ids[run_index] == target.lower {
         true -> {
-            let end: u64 = run_ends[run];
-            match start <= end && end <= edge_count {
-                true -> search_higher(higher_ids, start, end, target.higher),
-                _ -> BinarySearchResult { found: false, index: start }
+            let run_end: u64 = run_ends[run_index];
+            match run_start <= run_end && run_end <= edge_count {
+                true -> search_higher(higher_ids, run_start, run_end, target.higher),
+                _ -> BinarySearchResult { found: false, index: run_start }
             }
         },
-        _ -> BinarySearchResult { found: false, index: start }
+        _ -> BinarySearchResult { found: false, index: run_start }
     }
 
     machine lower_bound_u32(
-        arr: @[u32],
-        n: u64,
+        values: @[u32],
+        count: u64,
         target: u32
     ) -> u64
-        requires n <= arr.length
-        ensures result <= n
+        requires count <= values.length
+        ensures result <= count
     {
-        go(arr, 0u64, n, n, target, n)
+        binary_search_lower_bound(values, 0u64, count, count, target)
 
-        machine go(
-            arr: @[u32],
-            lo: u64,
-            hi: u64,
-            n: u64,
-            target: u32,
-            remaining: u64
+        machine binary_search_lower_bound(
+            values: @[u32],
+            low_index: u64,
+            span: u64,
+            count: u64,
+            target: u32
         ) -> u64
-            requires lo <= hi && hi <= n && n <= arr.length
-            ensures result <= n
-            terminates by remaining
+            requires low_index <= count && span <= count - low_index && count <= values.length
+            ensures result <= count
+            terminates by span
         {
-            transition lo < hi && remaining > 0u64 {
+            transition span > 0u64 {
                 true -> {
-                    let mid: u64 = lo + ((hi - lo) / 2u64);
-                    match arr[mid] < target {
-                        true -> go(arr, mid + 1u64, hi, n, target, remaining - 1u64),
-                        _ -> go(arr, lo, mid, n, target, remaining - 1u64)
+                    let span_minus_one: u64 = span - 1u64;
+                    let half: u64 = span / 2u64;
+                    match half <= span_minus_one && half < count - low_index {
+                        false -> low_index,
+                        true -> {
+                            let mid_index: u64 = low_index + half;
+                            match values[mid_index] < target {
+                                true -> binary_search_lower_bound(values, mid_index + 1u64, span_minus_one - half, count, target),
+                                _ -> binary_search_lower_bound(values, low_index, half, count, target)
+                            }
+                        }
                     }
                 },
-                _ -> lo
+                _ -> low_index
             }
         }
     }
 
     machine search_higher(
-        arr: @[u32],
-        start: u64,
-        end: u64,
+        values: @[u32],
+        range_start: u64,
+        range_end: u64,
         target: u32
     ) -> BinarySearchResult
-        requires start <= end && end <= arr.length
+        requires range_start <= range_end && range_end <= values.length
     {
-        go(arr, start, end, end, target, end - start)
+        binary_search_higher(values, range_start, range_end - range_start, range_end, target)
 
-        machine go(
-            arr: @[u32],
-            lo: u64,
-            hi: u64,
-            end: u64,
-            target: u32,
-            remaining: u64
+        machine binary_search_higher(
+            values: @[u32],
+            low_index: u64,
+            span: u64,
+            range_end: u64,
+            target: u32
         ) -> BinarySearchResult
-            requires lo <= hi && hi <= end && end <= arr.length
-            terminates by remaining
+            requires low_index <= range_end && span <= range_end - low_index && range_end <= values.length
+            terminates by span
         {
-            transition lo < hi && remaining > 0u64 {
+            transition span > 0u64 {
                 true -> {
-                    let mid: u64 = lo + ((hi - lo) / 2u64);
-                    let v: u32 = arr[mid];
-                    match v == target {
-                        true -> BinarySearchResult { found: true, index: mid },
-                        _ ->
-                            match v < target {
-                                true -> go(arr, mid + 1u64, hi, end, target, remaining - 1u64),
-                                _ -> go(arr, lo, mid, end, target, remaining - 1u64)
+                    let span_minus_one: u64 = span - 1u64;
+                    let half: u64 = span / 2u64;
+                    match half <= span_minus_one && half < range_end - low_index {
+                        false -> BinarySearchResult { found: false, index: low_index },
+                        true -> {
+                            let mid_index: u64 = low_index + half;
+                            let candidate_higher: u32 = values[mid_index];
+                            match candidate_higher == target {
+                                true -> BinarySearchResult { found: true, index: mid_index },
+                                _ ->
+                                    match candidate_higher < target {
+                                        true -> binary_search_higher(values, mid_index + 1u64, span_minus_one - half, range_end, target),
+                                        _ -> binary_search_higher(values, low_index, half, range_end, target)
+                                    }
                             }
+                        }
                     }
                 },
-                _ -> BinarySearchResult { found: false, index: lo }
+                _ -> BinarySearchResult { found: false, index: low_index }
             }
         }
     }
@@ -364,45 +382,49 @@ public machine intf_is_strictly_sorted_from(
         lower_ids: @[u32],
         run_ends: @[u64],
         higher_ids: @[u32],
-        rc: u64,
-        ec: u64,
-        r: u64,
-        prev_end: u64
+        run_count: u64,
+        edge_count: u64,
+        run_index: u64,
+        previous_end: u64
     ) -> bool
-        requires r <= rc && rc <= lower_ids.length && rc <= run_ends.length && prev_end <= ec && ec <= higher_ids.length
-        terminates by rc - r
+        requires run_index <= run_count
+            && run_count <= lower_ids.length
+            && run_count <= run_ends.length
+            && previous_end <= edge_count
+            && edge_count <= higher_ids.length
+        terminates by run_count - run_index
     {
-        transition r < rc {
+        transition run_index < run_count {
             true -> {
-                let end: u64 = run_ends[r];
-                let lower_ok: bool = r == 0u64 || lower_ids[r - 1u64] < lower_ids[r];
-                match lower_ok && prev_end < end && end <= ec {
+                let run_end: u64 = run_ends[run_index];
+                let lower_ok: bool = run_index == 0u64 || lower_ids[run_index - 1u64] < lower_ids[run_index];
+                match lower_ok && previous_end < run_end && run_end <= edge_count {
                     true ->
-                        match check_higher(higher_ids, prev_end, end) {
-                            true -> check_runs(lower_ids, run_ends, higher_ids, rc, ec, r + 1u64, end),
+                        match check_higher(higher_ids, previous_end, run_end) {
+                            true -> check_runs(lower_ids, run_ends, higher_ids, run_count, edge_count, run_index + 1u64, run_end),
                             _ -> false
                         },
                     _ -> false
                 }
             },
             _ -> {
-                prev_end == ec
+                previous_end == edge_count
             }
         }
     }
 
     machine check_higher(
-        arr: @[u32],
-        i: u64,
-        end: u64
+        higher_ids: @[u32],
+        edge_index: u64,
+        run_end: u64
     ) -> bool
-        requires i < end && end <= arr.length
-        terminates by end - i
+        requires edge_index < run_end && run_end <= higher_ids.length
+        terminates by run_end - edge_index
     {
-        transition i < end - 1u64 {
+        transition edge_index < run_end - 1u64 {
             true ->
-                match arr[i] < arr[i + 1u64] {
-                    true -> check_higher(arr, i + 1u64, end),
+                match higher_ids[edge_index] < higher_ids[edge_index + 1u64] {
+                    true -> check_higher(higher_ids, edge_index + 1u64, run_end),
                     _ -> false
                 },
             _ -> true
@@ -420,18 +442,24 @@ public machine intf_sort_and_dedup_into(
     requires lower_ids.length == run_ends.length && cursors.run_count <= lower_ids.length && cursors.edge_count <= higher_ids.length
     ensures cursors.run_count <= lower_ids.length && cursors.edge_count <= higher_ids.length
 {
-    let ec: u64 = cursors.edge_count;
-    let rc: u64 = cursors.run_count;
-    match ec > 1u64 && ec <= scratch.length && !intf_is_strictly_sorted_from(@lower_ids[..], @run_ends[..], @higher_ids[..], rc, ec) {
+    let edge_count: u64 = cursors.edge_count;
+    let run_count: u64 = cursors.run_count;
+    match edge_count > 1u64 && edge_count <= scratch.length && !intf_is_strictly_sorted_from(
+            @lower_ids[..],
+            @run_ends[..],
+            @higher_ids[..],
+            run_count,
+            edge_count
+        ) {
         true -> {
-            let unpacked: u64 = unpack_runs(@lower_ids[..], @run_ends[..], @higher_ids[..], scratch, rc, ec, 0u64, 0u64);
-            match unpacked == ec {
+            let unpacked: u64 = unpack_runs(@lower_ids[..], @run_ends[..], @higher_ids[..], scratch, run_count, edge_count, 0u64, 0u64);
+            match unpacked == edge_count {
                 true -> {
-                    sort_pairs_heapsort(scratch, ec);
-                    let dedup_n: u64 = dedup_pairs(scratch, ec, 1u64, 1u64);
+                    sort_pairs_heapsort(scratch, edge_count);
+                    let deduped_count: u64 = dedup_pairs(scratch, edge_count, 1u64, 1u64);
                     cursors.run_count = 0u64;
                     cursors.edge_count = 0u64;
-                    repack(lower_ids, run_ends, higher_ids, cursors, @scratch[..], dedup_n, 0u64)
+                    repack(lower_ids, run_ends, higher_ids, cursors, @scratch[..], deduped_count, 0u64)
                 },
                 _ -> {}
             }
@@ -443,56 +471,61 @@ public machine intf_sort_and_dedup_into(
         lower_ids: @[u32],
         run_ends: @[u64],
         higher_ids: @[u32],
-        buf: @mutable [VirtualInterference],
-        rc: u64,
-        ec: u64,
+        pair_buffer: @mutable [VirtualInterference],
+        run_count: u64,
+        edge_count: u64,
         run_index: u64,
-        start: u64
+        run_start: u64
     ) -> u64
-        requires run_index <= rc && rc <= lower_ids.length && rc <= run_ends.length && start <= ec && ec <= higher_ids.length && ec <= buf.length
-        terminates by rc - run_index
+        requires run_index <= run_count
+            && run_count <= lower_ids.length
+            && run_count <= run_ends.length
+            && run_start <= edge_count
+            && edge_count <= higher_ids.length
+            && edge_count <= pair_buffer.length
+        terminates by run_count - run_index
     {
-        transition run_index < rc {
+        transition run_index < run_count {
             true -> {
-                let end: u64 = run_ends[run_index];
-                match start <= end && end <= ec {
+                let run_end: u64 = run_ends[run_index];
+                match run_start <= run_end && run_end <= edge_count {
                     true -> {
                         let lower: u32 = lower_ids[run_index];
-                        unpack_slice(higher_ids, buf, lower, start, end);
-                        unpack_runs(lower_ids, run_ends, higher_ids, buf, rc, ec, run_index + 1u64, end)
+                        unpack_slice(higher_ids, pair_buffer, lower, run_start, run_end);
+                        unpack_runs(lower_ids, run_ends, higher_ids, pair_buffer, run_count, edge_count, run_index + 1u64, run_end)
                     },
-                    _ -> start
+                    _ -> run_start
                 }
             },
-            _ -> start
+            _ -> run_start
         }
     }
 
     machine unpack_slice(
         higher_ids: @[u32],
-        buf: @mutable [VirtualInterference],
+        pair_buffer: @mutable [VirtualInterference],
         lower: u32,
         edge_index: u64,
-        end: u64
+        run_end: u64
     )
-        requires edge_index <= end && end <= higher_ids.length && end <= buf.length
-        terminates by end - edge_index
+        requires edge_index <= run_end && run_end <= higher_ids.length && run_end <= pair_buffer.length
+        terminates by run_end - edge_index
     {
-        transition edge_index < end {
+        transition edge_index < run_end {
             true -> {
-                buf[edge_index] = VirtualInterference { lower: lower, higher: higher_ids[edge_index] };
-                unpack_slice(higher_ids, buf, lower, edge_index + 1u64, end)
+                pair_buffer[edge_index] = VirtualInterference { lower: lower, higher: higher_ids[edge_index] };
+                unpack_slice(higher_ids, pair_buffer, lower, edge_index + 1u64, run_end)
             },
             _ -> {}
         }
     }
 
     machine sift_down_pairs(
-        buf: @mutable [VirtualInterference],
+        pair_buffer: @mutable [VirtualInterference],
         root_index: u64,
         heap_count: u64
     )
-        requires heap_count <= buf.length && root_index < heap_count
+        requires heap_count <= pair_buffer.length && root_index < heap_count
         terminates by heap_count - root_index
     {
         let tail_count: u64 = heap_count - root_index;
@@ -504,20 +537,23 @@ public machine intf_sort_and_dedup_into(
                 let best_child: u64 = match rem_after_left > 1u64 {
                     true -> {
                         let right_child: u64 = heap_count - (rem_after_left - 1u64);
-                        match intf_pair_cmp(buf[left_child], buf[right_child]) < 0i8 {
+                        match intf_pair_cmp(pair_buffer[left_child], pair_buffer[right_child]) < 0i8 {
                             true -> right_child,
                             false -> left_child
                         }
                     },
                     false -> left_child
                 };
-                match best_child > root_index && heap_count - best_child < heap_count - root_index && intf_pair_cmp(buf[root_index], buf[best_child]) < 0i8 {
+                match best_child > root_index && heap_count - best_child < heap_count - root_index && intf_pair_cmp(
+                        pair_buffer[root_index],
+                        pair_buffer[best_child]
+                    ) < 0i8 {
                     false -> {},
                     true -> {
-                        let saved_root: VirtualInterference = buf[root_index];
-                        buf[root_index] = buf[best_child];
-                        buf[best_child] = saved_root;
-                        sift_down_pairs(buf, best_child, heap_count)
+                        let saved_root: VirtualInterference = pair_buffer[root_index];
+                        pair_buffer[root_index] = pair_buffer[best_child];
+                        pair_buffer[best_child] = saved_root;
+                        sift_down_pairs(pair_buffer, best_child, heap_count)
                     }
                 }
             }
@@ -525,82 +561,82 @@ public machine intf_sort_and_dedup_into(
     }
 
     machine build_pairs_heap(
-        buf: @mutable [VirtualInterference],
+        pair_buffer: @mutable [VirtualInterference],
         remaining_roots: u64,
         pair_count: u64
     )
-        requires pair_count <= buf.length && remaining_roots <= pair_count
+        requires pair_count <= pair_buffer.length && remaining_roots <= pair_count
         terminates by remaining_roots
     {
         match remaining_roots == 0u64 {
             true -> {},
             false -> {
                 let root_index: u64 = remaining_roots - 1u64;
-                sift_down_pairs(buf, root_index, pair_count);
-                build_pairs_heap(buf, root_index, pair_count)
+                sift_down_pairs(pair_buffer, root_index, pair_count);
+                build_pairs_heap(pair_buffer, root_index, pair_count)
             }
         }
     }
 
     machine drain_pairs_heap(
-        buf: @mutable [VirtualInterference],
+        pair_buffer: @mutable [VirtualInterference],
         heap_count: u64
     )
-        requires heap_count <= buf.length
+        requires heap_count <= pair_buffer.length
         terminates by heap_count
     {
         match heap_count <= 1u64 {
             true -> {},
             false -> {
                 let last_index: u64 = heap_count - 1u64;
-                let top_pair: VirtualInterference = buf[0u64];
-                buf[0u64] = buf[last_index];
-                buf[last_index] = top_pair;
-                sift_down_pairs(buf, 0u64, last_index);
-                drain_pairs_heap(buf, last_index)
+                let top_pair: VirtualInterference = pair_buffer[0u64];
+                pair_buffer[0u64] = pair_buffer[last_index];
+                pair_buffer[last_index] = top_pair;
+                sift_down_pairs(pair_buffer, 0u64, last_index);
+                drain_pairs_heap(pair_buffer, last_index)
             }
         }
     }
 
     machine sort_pairs_heapsort(
-        buf: @mutable [VirtualInterference],
+        pair_buffer: @mutable [VirtualInterference],
         pair_count: u64
     )
-        requires pair_count <= buf.length
+        requires pair_count <= pair_buffer.length
     {
         match pair_count <= 1u64 {
             true -> {},
             false -> {
-                build_pairs_heap(buf, pair_count / 2u64, pair_count);
-                drain_pairs_heap(buf, pair_count)
+                build_pairs_heap(pair_buffer, pair_count / 2u64, pair_count);
+                drain_pairs_heap(pair_buffer, pair_count)
             }
         }
     }
 
     machine dedup_pairs(
-        buf: @mutable [VirtualInterference],
-        n: u64,
+        pair_buffer: @mutable [VirtualInterference],
+        pair_count: u64,
         read_index: u64,
         write_count: u64
     ) -> u64
-        requires read_index <= n && write_count <= read_index && write_count >= 1u64 && n <= buf.length
-        ensures result <= n
-        terminates by n - read_index
+        requires read_index <= pair_count && write_count <= read_index && write_count >= 1u64 && pair_count <= pair_buffer.length
+        ensures result <= pair_count
+        terminates by pair_count - read_index
     {
-        transition read_index < n {
+        transition read_index < pair_count {
             true -> {
-                let cur: VirtualInterference = buf[read_index];
-                match intf_pair_cmp(buf[write_count - 1u64], cur) != 0i8 {
+                let current_pair: VirtualInterference = pair_buffer[read_index];
+                match intf_pair_cmp(pair_buffer[write_count - 1u64], current_pair) != 0i8 {
                     true -> {
                         match write_count != read_index {
                             true -> {
-                                buf[write_count] = cur;
+                                pair_buffer[write_count] = current_pair;
                             },
                             _ -> {}
                         };
-                        dedup_pairs(buf, n, read_index + 1u64, write_count + 1u64)
+                        dedup_pairs(pair_buffer, pair_count, read_index + 1u64, write_count + 1u64)
                     },
-                    _ -> dedup_pairs(buf, n, read_index + 1u64, write_count)
+                    _ -> dedup_pairs(pair_buffer, pair_count, read_index + 1u64, write_count)
                 }
             },
             _ -> write_count
@@ -612,22 +648,22 @@ public machine intf_sort_and_dedup_into(
         run_ends: @mutable [u64],
         higher_ids: @mutable [u32],
         cursors: @mutable InterferenceCursors,
-        buf: @[VirtualInterference],
-        n: u64,
+        pair_buffer: @[VirtualInterference],
+        pair_count: u64,
         pair_index: u64
     )
         requires lower_ids.length == run_ends.length
             && cursors.run_count <= lower_ids.length
             && cursors.edge_count <= higher_ids.length
-            && pair_index <= n
-            && n <= buf.length
+            && pair_index <= pair_count
+            && pair_count <= pair_buffer.length
         ensures cursors.run_count <= lower_ids.length && cursors.edge_count <= higher_ids.length
-        terminates by n - pair_index
+        terminates by pair_count - pair_index
     {
-        transition pair_index < n {
+        transition pair_index < pair_count {
             true -> {
-                _ = intf_push_into(lower_ids, run_ends, higher_ids, cursors, buf[pair_index]);
-                repack(lower_ids, run_ends, higher_ids, cursors, buf, n, pair_index + 1u64)
+                _ = intf_push_into(lower_ids, run_ends, higher_ids, cursors, pair_buffer[pair_index]);
+                repack(lower_ids, run_ends, higher_ids, cursors, pair_buffer, pair_count, pair_index + 1u64)
             },
             _ -> {}
         }
@@ -637,44 +673,57 @@ public machine intf_sort_and_dedup_into(
 // --- Legacy fixed-capacity VirtualInterferences (delegates to caller-slice machines) ---
 
 public machine intf_push(
-    t: @mutable VirtualInterferences,
+    table: @mutable VirtualInterferences,
     pair: VirtualInterference
 ) -> bool {
-    match t.run_count <= INTF_MAX_RUNS && t.edge_count <= INTF_MAX_EDGES {
+    match table.run_count <= INTF_MAX_RUNS && table.edge_count <= INTF_MAX_EDGES {
         false -> false,
         true -> {
-            mutable c: InterferenceCursors = InterferenceCursors { run_count: t.run_count, edge_count: t.edge_count };
-            let ok: bool = intf_push_into(@mutable t.lower_ids[..], @mutable t.run_ends[..], @mutable t.higher_ids[..], @mutable c, pair);
-            t.run_count = c.run_count;
-            t.edge_count = c.edge_count;
-            ok
+            mutable cursors: InterferenceCursors = InterferenceCursors { run_count: table.run_count, edge_count: table.edge_count };
+            let succeeded: bool = intf_push_into(
+                @mutable table.lower_ids[..],
+                @mutable table.run_ends[..],
+                @mutable table.higher_ids[..],
+                @mutable cursors,
+                pair
+            );
+            table.run_count = cursors.run_count;
+            table.edge_count = cursors.edge_count;
+            succeeded
         }
     }
 }
 
 public machine intf_extend_lower_run(
-    t: @mutable VirtualInterferences,
+    table: @mutable VirtualInterferences,
     lower: u32,
     highers: @[u32]
 ) -> bool {
-    match t.run_count <= INTF_MAX_RUNS && t.edge_count <= INTF_MAX_EDGES {
+    match table.run_count <= INTF_MAX_RUNS && table.edge_count <= INTF_MAX_EDGES {
         false -> false,
         true -> {
-            mutable c: InterferenceCursors = InterferenceCursors { run_count: t.run_count, edge_count: t.edge_count };
-            let ok: bool = intf_extend_lower_run_into(@mutable t.lower_ids[..], @mutable t.run_ends[..], @mutable t.higher_ids[..], @mutable c, lower, highers);
-            t.run_count = c.run_count;
-            t.edge_count = c.edge_count;
-            ok
+            mutable cursors: InterferenceCursors = InterferenceCursors { run_count: table.run_count, edge_count: table.edge_count };
+            let succeeded: bool = intf_extend_lower_run_into(
+                @mutable table.lower_ids[..],
+                @mutable table.run_ends[..],
+                @mutable table.higher_ids[..],
+                @mutable cursors,
+                lower,
+                highers
+            );
+            table.run_count = cursors.run_count;
+            table.edge_count = cursors.edge_count;
+            succeeded
         }
     }
 }
 
 public machine intf_get(
-    t: @VirtualInterferences,
-    index: u64
+    table: @VirtualInterferences,
+    edge_index: u64
 ) -> OptionalInterference {
-    match t.run_count <= INTF_MAX_RUNS && t.edge_count <= INTF_MAX_EDGES {
-        true -> intf_get_from(@t.lower_ids[..], @t.run_ends[..], @t.higher_ids[..], t.run_count, t.edge_count, index),
+    match table.run_count <= INTF_MAX_RUNS && table.edge_count <= INTF_MAX_EDGES {
+        true -> intf_get_from(@table.lower_ids[..], @table.run_ends[..], @table.higher_ids[..], table.run_count, table.edge_count, edge_index),
         _ -> OptionalInterference {
                 present: false,
                 pair: VirtualInterference { lower: 0u32, higher: 0u32 }
@@ -683,34 +732,34 @@ public machine intf_get(
 }
 
 public machine intf_binary_search_sorted(
-    t: @VirtualInterferences,
+    table: @VirtualInterferences,
     target: VirtualInterference
 ) -> BinarySearchResult {
-    match t.run_count <= INTF_MAX_RUNS && t.edge_count <= INTF_MAX_EDGES {
-        true -> intf_binary_search_sorted_from(@t.lower_ids[..], @t.run_ends[..], @t.higher_ids[..], t.run_count, t.edge_count, target),
+    match table.run_count <= INTF_MAX_RUNS && table.edge_count <= INTF_MAX_EDGES {
+        true -> intf_binary_search_sorted_from(@table.lower_ids[..], @table.run_ends[..], @table.higher_ids[..], table.run_count, table.edge_count, target),
         _ -> BinarySearchResult { found: false, index: 0u64 }
     }
 }
 
 public machine intf_is_strictly_sorted(
-    t: @VirtualInterferences
+    table: @VirtualInterferences
 ) -> bool {
-    match t.run_count <= INTF_MAX_RUNS && t.edge_count <= INTF_MAX_EDGES {
-        true -> intf_is_strictly_sorted_from(@t.lower_ids[..], @t.run_ends[..], @t.higher_ids[..], t.run_count, t.edge_count),
+    match table.run_count <= INTF_MAX_RUNS && table.edge_count <= INTF_MAX_EDGES {
+        true -> intf_is_strictly_sorted_from(@table.lower_ids[..], @table.run_ends[..], @table.higher_ids[..], table.run_count, table.edge_count),
         _ -> false
     }
 }
 
 public machine intf_sort_and_dedup(
-    t: @mutable VirtualInterferences,
+    table: @mutable VirtualInterferences,
     scratch: @mutable [VirtualInterference]
 ) {
-    match t.run_count <= INTF_MAX_RUNS && t.edge_count <= INTF_MAX_EDGES {
+    match table.run_count <= INTF_MAX_RUNS && table.edge_count <= INTF_MAX_EDGES {
         true -> {
-            mutable c: InterferenceCursors = InterferenceCursors { run_count: t.run_count, edge_count: t.edge_count };
-            intf_sort_and_dedup_into(@mutable t.lower_ids[..], @mutable t.run_ends[..], @mutable t.higher_ids[..], @mutable c, scratch);
-            t.run_count = c.run_count;
-            t.edge_count = c.edge_count;
+            mutable cursors: InterferenceCursors = InterferenceCursors { run_count: table.run_count, edge_count: table.edge_count };
+            intf_sort_and_dedup_into(@mutable table.lower_ids[..], @mutable table.run_ends[..], @mutable table.higher_ids[..], @mutable cursors, scratch);
+            table.run_count = cursors.run_count;
+            table.edge_count = cursors.edge_count;
         },
         _ -> {}
     }
