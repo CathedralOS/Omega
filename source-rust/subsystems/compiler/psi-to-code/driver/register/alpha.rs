@@ -38,7 +38,9 @@ pub(super) fn produce<'contract>(
         .iter()
         .map(|descriptor| (descriptor.id, descriptor.machine))
         .collect();
-    descriptors.sort_unstable_by_key(|&(id, _)| id);
+    if descriptors.len() > 1 && !descriptors.is_sorted_by_key(|&(id, _)| id) {
+        descriptors.sort_unstable_by_key(|&(id, _)| id);
+    }
     let bytes =
         lower(root, &descriptors, observation).map_err(|reason| vec![Diagnostic::error(reason)])?;
     let providers = NativeImageProviders::from_admission(
@@ -100,22 +102,30 @@ fn lower(
             Ok(((tape, functions), size))
         },
         |(tape, functions)| {
-            let mut defined_machines: Vec<semantic_vocabulary::MachineId> =
-                functions.iter().map(|function| function.machine).collect();
-            defined_machines.sort_unstable();
             let mut uses_indirect_dispatch = false;
             let mut indirect_targets = Vec::new();
             for function in &functions {
                 uses_indirect_dispatch |= function.uses_indirect_dispatch;
                 indirect_targets.extend_from_slice(&function.indirect_targets);
             }
-            indirect_targets.sort_unstable();
-            indirect_targets.dedup();
-            for &target_machine in &indirect_targets {
-                if defined_machines.binary_search(&target_machine).is_err() {
-                    return Err(format!(
-                        "Alpha indirect callable target {target_machine:?} is not defined in this program"
-                    ));
+            if !indirect_targets.is_empty() {
+                if indirect_targets.len() > 1 {
+                    if !indirect_targets.is_sorted() {
+                        indirect_targets.sort_unstable();
+                    }
+                    indirect_targets.dedup();
+                }
+                let mut defined_machines: Vec<semantic_vocabulary::MachineId> =
+                    functions.iter().map(|function| function.machine).collect();
+                if defined_machines.len() > 1 && !defined_machines.is_sorted() {
+                    defined_machines.sort_unstable();
+                }
+                for &target_machine in &indirect_targets {
+                    if defined_machines.binary_search(&target_machine).is_err() {
+                        return Err(format!(
+                            "Alpha indirect callable target {target_machine:?} is not defined in this program"
+                        ));
+                    }
                 }
             }
             let mut code = Vec::new();
@@ -159,8 +169,12 @@ fn allocate(function: SelectedFunction) -> Result<Vec<Instruction>, String> {
             }
         }
     }
-    saved.sort_unstable();
-    saved.dedup();
+    if saved.len() > 1 {
+        if !saved.is_sorted() {
+            saved.sort_unstable();
+        }
+        saved.dedup();
+    }
     let frame = allocation::plan_scalar_frame(locals, spills, &saved)?;
     isa_alpha::bind(&code, &homes, &frame)
 }
