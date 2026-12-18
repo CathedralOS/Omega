@@ -19,17 +19,24 @@ public const JZ: u8 = 13;
 public const JNZ: u8 = 14;
 public const JLT: u8 = 15;
 public const JEQ: u8 = 16;
+public const READ: u8 = 17;
 public const WRITE: u8 = 18;
 public const CALL: u8 = 19;
 public const RET: u8 = 20;
 public const TRAP: u8 = 255;
 public const MAX_BYTES: u64 = 16777212;
+public const FRAME_STACK_ORIGIN: u64 = 268435456u64;
+public const HEAP_ORIGIN: u64 = 536870912u64;
+public const ENTRY_STUB_BYTES: u64 = 31u64;
 
 // The first traversal validates the entire program and assigns every
 // block its address. Only the second traversal can touch caller storage.
+// When encoding a package placed at `base_address`, `length` tracks the
+// absolute Alpha VM offset while bytes write at `out[length - base_address]`.
 public data Tape {
     writing: bool;
     functions_sorted: bool;
+    base_address: u64;
     length: u64;
     labels: [u64; |bound|::MAX_BOUND_BLOCKS];
     functions: [u64; |bound|::MAX_BOUND_FUNCTIONS];
@@ -41,9 +48,15 @@ public machine byte(
     value: u8
 ) {
     let at: u64 = t.length;
-    match t.writing && at < out.length {
+    match t.writing && at >= t.base_address {
         true -> {
-            out[at] = value;
+            let offset: u64 = at - t.base_address;
+            match offset < out.length {
+                true -> {
+                    out[offset] = value;
+                },
+                false -> {}
+            };
         },
         false -> {}
     };

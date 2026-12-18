@@ -2,8 +2,15 @@ use {backend_target}/alpha_abi.omg as alpha;
 use {bound_framed_machine}/bound_framed_machine_program.omg as bound;
 use tape.omg;
 
+// High word register for direct two-word aggregate results (`R0` carries low word).
+// `R9` is caller-saved scratch, untouched by `leave`, `read_home`, `write_home`, and `marshal`.
+public const RESULT_HIGH: u8 = 9u8;
+
 // R1 points just above the current frame. Alpha's hardware return stack
-// grows down from the same boundary. The allocator numbers spills from 1.
+// grows down from the same boundary. Saved registers sit below the spill/local
+// region at `R1 - (spill_slot_count + count + 1) * 8`. Spills 1..=spill_slot_count
+// and frame-local aggregate slots occupy `[R1 - spill_slot_count * 8, R1)` in
+// ascending address order so spills and multi-word locals never overlap.
 // R3 and R4 are reserved for computing addresses, never allocated to values.
 machine slot_address(
     t: @mutable |tape|::Tape,
@@ -13,6 +20,64 @@ machine slot_address(
     |tape|::immediate(t, out, 3, slot *% 8);
     |tape|::pair(t, out, |tape|::MOV, 4, 1);
     |tape|::pair(t, out, |tape|::SUB, 4, 3);
+}
+
+machine spill_slot_address(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    func: @|bound|::BoundFunctionEntry,
+    spill: u64
+)
+    requires spill > 0u64 && spill <= func.spill_slot_count
+{
+    let distance_slots: u64 = func.spill_slot_count - spill + 1u64;
+    slot_address(t, out, distance_slots);
+}
+
+// Computes the address of a frame-local aggregate slot at 8-byte-aligned
+// `offset` within `[R1 - func.spill_slot_count * 8, R1)` into `dst`.
+public machine frame_address(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    func: @|bound|::BoundFunctionEntry,
+    offset: u64,
+    dst: u8
+) -> bool {
+    transition (offset & 7u64) != 0u64 || func.spill_slot_count == 0u64 || (offset >> 3u64) >= func.spill_slot_count || dst >= 32u8 {
+        true -> false,
+        false -> {
+            let disp: u64 = func.spill_slot_count *% 8u64 -% offset;
+            |tape|::immediate(t, out, 3, disp);
+            |tape|::pair(t, out, |tape|::MOV, dst, 1);
+            |tape|::pair(t, out, |tape|::SUB, dst, 3);
+            true
+        }
+    }
+}
+
+// Computes the caller-owned transient indirect-result (sret) buffer address
+// for `byte_count` bytes at 8-byte-aligned `offset` within the caller's
+// spill/local region into `dst`.
+public machine result_storage_address(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    func: @|bound|::BoundFunctionEntry,
+    offset: u64,
+    byte_count: u64,
+    dst: u8
+) -> bool {
+    let region_bytes: u64 = func.spill_slot_count *% 8u64;
+    transition byte_count == 0u64 || byte_count > 512u64 || (offset & 7u64) != 0u64 || func.spill_slot_count == 0u64 || offset > region_bytes
+            || byte_count > region_bytes - offset || dst >= 32u8 {
+        true -> false,
+        false -> {
+            let disp: u64 = region_bytes -% offset;
+            |tape|::immediate(t, out, 3, disp);
+            |tape|::pair(t, out, |tape|::MOV, dst, 1);
+            |tape|::pair(t, out, |tape|::SUB, dst, 3);
+            true
+        }
+    }
 }
 
 public machine read_home(
@@ -29,7 +94,7 @@ public machine read_home(
             true
         },
         reg == |bound|::PHYS_REG_NONE && spill > 0 && (spill as u64) <= func.spill_slot_count -> {
-            slot_address(t, out, spill as u64);
+            spill_slot_address(t, out, func, spill as u64);
             |tape|::pair(t, out, |tape|::LOAD, dst, 4);
             true
         },
@@ -51,7 +116,7 @@ public machine write_home(
             true
         },
         reg == |bound|::PHYS_REG_NONE && spill > 0 && (spill as u64) <= func.spill_slot_count -> {
-            slot_address(t, out, spill as u64);
+            spill_slot_address(t, out, func, spill as u64);
             |tape|::pair(t, out, |tape|::STORE, 4, src);
             true
         },

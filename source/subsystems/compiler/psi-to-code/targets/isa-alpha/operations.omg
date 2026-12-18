@@ -1369,6 +1369,23 @@ machine calculate(
             |tape|::immediate(t, out, 7, op.immediate_value);
             true
         },
+        code == |selected|::SEL_OP_FRAME_ADDRESS -> {
+            transition op.source_left_preg != |bound|::PHYS_REG_NONE || op.source_left_spill_slot != |bound|::SPILL_SLOT_NONE || op.source_right_preg != |bound|::PHYS_REG_NONE
+                    || op.source_right_spill_slot != |bound|::SPILL_SLOT_NONE {
+                true -> false,
+                false -> |frame|::frame_address(t, out, func, op.memory_offset as u64, 7u8)
+            }
+        },
+        code == |selected|::SEL_OP_RESULT_POINTER -> {
+            transition !func.indirect_result || op.source_left_spill_slot != |bound|::SPILL_SLOT_NONE || (op.source_left_preg != |bound|::PHYS_REG_NONE
+                    && op.source_left_preg != 0u8) || op.source_right_preg != |bound|::PHYS_REG_NONE || op.source_right_spill_slot != |bound|::SPILL_SLOT_NONE {
+                true -> false,
+                false -> {
+                    |tape|::pair(t, out, |tape|::MOV, 7u8, 0u8);
+                    true
+                }
+            }
+        },
         !|frame|::read_home(t, out, func, op.source_left_preg, op.source_left_spill_slot, 5) -> false,
         code == |selected|::SEL_OP_ALPHA_BOOL_NOT -> {
             |tape|::immediate(t, out, 7, 1);
