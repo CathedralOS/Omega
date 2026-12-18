@@ -1,9 +1,9 @@
-use structural_storage_and_activation.omg as ss;
-use activation_and_local_storage_lowering.omg as als;
-use run_partition_lowering.omg as rpl;
-use primitive_locals_lowering.omg as pl;
-use entry_block_views_and_dispatch.omg as ebd;
-use structural_storage_and_activation_entrypoints.omg as ssae;
+use activation/structural_storage_and_activation.omg as ss;
+use activation/activation_and_local_storage_lowering.omg as als;
+use lowering/run_partition_lowering.omg as rpl;
+use lowering/primitive_locals_lowering.omg as pl;
+use lowering/entry_block_views_and_dispatch.omg as ebd;
+use storage_and_activation.omg as ssae;
 
 public trait StructuralStorageAndActivationTests {
     machine run()

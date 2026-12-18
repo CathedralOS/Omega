@@ -1,13 +1,18 @@
-// Unified entrypoints for all 5 `structural_storage_and_activation` modules:
-// `activation_and_local_storage_lowering`, `entry_block_views_and_dispatch`,
-// `primitive_locals_lowering`, `run_partition_lowering`, and
-// `structural_storage_and_activation`.
+// Entry point for structural storage and activation lowering (`structural_storage_and_activation`).
+//
+// Directory map:
+// - `activation/`: activation/layout planning (`structural_storage_and_activation.omg`)
+//   and activation/local storage slot lowering (`activation_and_local_storage_lowering.omg`).
+// - `lowering/`: entry block views/dispatch (`entry_block_views_and_dispatch.omg`),
+//   primitive local scalar lowering (`primitive_locals_lowering.omg`), and
+//   run partition lowering (`run_partition_lowering.omg`).
+// - `storage_and_activation.omg`: unified package entrypoints.
 
-use activation_and_local_storage_lowering.omg as als;
-use entry_block_views_and_dispatch.omg as ebd;
-use primitive_locals_lowering.omg as pl;
-use run_partition_lowering.omg as rpl;
-use structural_storage_and_activation.omg as ss;
+use activation/activation_and_local_storage_lowering.omg as als;
+use activation/structural_storage_and_activation.omg as ss;
+use lowering/entry_block_views_and_dispatch.omg as ebd;
+use lowering/primitive_locals_lowering.omg as pl;
+use lowering/run_partition_lowering.omg as rpl;
 
 // 1. activation_and_local_storage_lowering.omg
 public machine ssa_argument_slot_id(
