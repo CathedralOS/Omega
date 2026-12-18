@@ -4,8 +4,7 @@ use crate::build_execution::{CompileFailure, EvaluatedBuild};
 use package_compilation::build_declarations::BuildEntryPath;
 use package_compilation::source_imports::{ProductQueryInputs, SuppliedBuildLibrary};
 use semantic_vocabulary::source_selections::ProductTarget;
-#[allow(unused_imports)]
-use source_compiler::{InterpretedProviderSelections, compile_product::ProductPolicyInputs};
+use source_compiler::InterpretedProviderSelections;
 use std::sync::Arc;
 
 impl PlanningSource {

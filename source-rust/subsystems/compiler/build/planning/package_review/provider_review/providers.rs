@@ -8,7 +8,6 @@ use super::super::services::ReviewedService;
 
 /// Resolve the reviewed surface name of a published service directly from
 /// [`ReviewedService`] metadata without reading `TypedTrees`.
-#[allow(dead_code)]
 pub(in crate::planning::package_review) fn surface_service_name_from_reviewed(
     service: &ReviewedService,
 ) -> &str {
