@@ -630,3 +630,575 @@ public machine audit_stable_paths(
         }
     }
 }
+
+public data CfgBlockCsr [copy] {
+    inst_start: u64;
+    inst_count: u64;
+    succ_start: u64;
+    succ_count: u64;
+    pred_start: u64;
+    pred_count: u64;
+    incoming_param_vreg_mask: u64;
+}
+
+data PushEdgesResult [copy] {
+    ok: bool;
+    next_top: u64;
+}
+
+// Returns: 0 = live-out (not killed), 1 = killed cleanly, 2 = used (violation).
+machine scan_block_tail_csr(
+    insts: @[InstFlags],
+    base: u64,
+    pos: u64,
+    count: u64,
+    unit_bit: u64
+) -> u8
+    requires base <= insts.length && count <= insts.length - base && pos <= count
+    terminates by count - pos
+{
+    transition pos < count {
+        false -> 0u8,
+        _ -> {
+            let f: InstFlags = insts[base + pos];
+            match (f.implicit_uses_mask & unit_bit) != 0u64 {
+                true -> 2u8,
+                _ ->
+                    match ((f.implicit_defs_mask | f.clobbers_mask) & unit_bit) != 0u64 {
+                        true -> 1u8,
+                        _ -> scan_block_tail_csr(insts, base, pos + 1u64, count, unit_bit)
+                    }
+            }
+        }
+    }
+}
+
+machine clear_u8_prefix(
+    buf: @mutable [u8],
+    limit: u64,
+    idx: u64
+)
+    requires limit <= buf.length && idx <= limit
+    terminates by limit - idx
+{
+    transition idx < limit {
+        false -> {},
+        _ -> {
+            buf[idx] = 0u8;
+            clear_u8_prefix(buf, limit, idx + 1u64)
+        }
+    }
+}
+
+/// Unbounded CSR forward flag-liveness audit lifting both the 64-block bitmask
+/// cap and the 2-successor cap of `audit_dead_unit`.
+/// Returns `true` if `unit_bit` is provably dead on every path after `(block_idx, compare_pos)`.
+public machine audit_dead_unit_csr(
+    blocks: @[CfgBlockCsr],
+    succ_targets: @[u64],
+    insts: @[InstFlags],
+    block_idx: u64,
+    compare_pos: u64,
+    unit_bit: u64,
+    visited_from_start: @mutable [u8],
+    frontier_block: @mutable [u64],
+    frontier_start: @mutable [u64]
+) -> bool {
+    let valid_unit_bit: bool = unit_bit != 0u64 && (unit_bit & (unit_bit - 1u64)) == 0u64;
+    match !valid_unit_bit || block_idx >= blocks.length || blocks.length > 1048575u64 || visited_from_start.length < blocks.length || frontier_block.length == 0u64
+            || frontier_start.length == 0u64 || frontier_block.length > 1048576u64 {
+        true -> false,
+        _ -> {
+            let entry_block: CfgBlockCsr = blocks[block_idx];
+            let entry_span_ok: bool = entry_block.inst_start <= insts.length && entry_block.inst_count <= insts.length - entry_block.inst_start;
+            match !entry_span_ok || compare_pos >= entry_block.inst_count {
+                true -> false,
+                _ -> {
+                    clear_u8_prefix(visited_from_start, blocks.length, 0u64);
+                    frontier_block[0u64] = block_idx;
+                    frontier_start[0u64] = compare_pos + 1u64;
+                    bfs_csr(blocks, succ_targets, insts, unit_bit, visited_from_start, frontier_block, frontier_start, 1u64, false, blocks.length + 1u64)
+                }
+            }
+        }
+    }
+
+    machine push_succs_csr(
+        block_count: u64,
+        succ_targets: @[u64],
+        succ_start: u64,
+        succ_count: u64,
+        offset: u64,
+        frontier_block: @mutable [u64],
+        frontier_start: @mutable [u64],
+        top: u64
+    ) -> PushEdgesResult
+        requires succ_start <= succ_targets.length && succ_count <= succ_targets.length - succ_start && offset <= succ_count
+        requires top <= frontier_block.length && top <= frontier_start.length
+        ensures result.next_top <= frontier_block.length && result.next_top <= frontier_start.length
+        terminates by succ_count - offset
+    {
+        transition offset < succ_count {
+            false -> PushEdgesResult { ok: true, next_top: top },
+            _ -> {
+                let target_b: u64 = succ_targets[succ_start + offset];
+                match target_b >= block_count || top >= frontier_block.length || top >= frontier_start.length {
+                    true -> PushEdgesResult { ok: false, next_top: top },
+                    _ -> {
+                        let next_top: u64 = push_pair(frontier_block, frontier_start, top, target_b, 0u64);
+                        push_succs_csr(block_count, succ_targets, succ_start, succ_count, offset + 1u64, frontier_block, frontier_start, next_top)
+                    }
+                }
+            }
+        }
+    }
+
+    machine bfs_csr(
+        blocks: @[CfgBlockCsr],
+        succ_targets: @[u64],
+        insts: @[InstFlags],
+        unit_bit: u64,
+        visited_from_start: @mutable [u8],
+        frontier_block: @mutable [u64],
+        frontier_start: @mutable [u64],
+        top: u64,
+        visited_initial: bool,
+        rem_unvisited: u64
+    ) -> bool
+        requires
+        blocks.length <= visited_from_start.length &&
+        blocks.length <= 1048575u64
+        requires top <= frontier_block.length && top <= frontier_start.length && frontier_block.length <= 1048576u64 && rem_unvisited <= 1048576u64
+        terminates by 1048577u64 * rem_unvisited + top
+    {
+        transition top > 0u64 {
+            false -> true,
+            _ -> {
+                let cur_top: u64 = top - 1u64;
+                let cur_b: u64 = frontier_block[cur_top];
+                let start: u64 = frontier_start[cur_top];
+                match cur_b >= blocks.length {
+                    true -> false,
+                    _ -> {
+                        let already: bool = match start == 0u64 {
+                            true -> visited_from_start[cur_b] != 0u8,
+                            _ -> visited_initial
+                        };
+                        match already {
+                            true ->
+                                bfs_csr(
+                                    blocks,
+                                    succ_targets,
+                                    insts,
+                                    unit_bit,
+                                    visited_from_start,
+                                    frontier_block,
+                                    frontier_start,
+                                    cur_top,
+                                    visited_initial,
+                                    rem_unvisited
+                                ),
+                            _ ->
+                                match rem_unvisited == 0u64 {
+                                    true -> false,
+                                    _ -> {
+                                        let next_rem: u64 = rem_unvisited - 1u64;
+                                        let cur_rank: u64 = 1048577u64 * rem_unvisited + top;
+                                        let next_vis_init: bool = match start == 0u64 {
+                                            true -> {
+                                                visited_from_start[cur_b] = 1u8;
+                                                visited_initial
+                                            },
+                                            _ -> true
+                                        };
+                                        let blk: CfgBlockCsr = blocks[cur_b];
+                                        let status: u8 = match blk.inst_start <= insts.length && blk.inst_count <= insts.length - blk.inst_start
+                                                && start <= blk.inst_count {
+                                            true -> scan_block_tail_csr(insts, blk.inst_start, start, blk.inst_count, unit_bit),
+                                            _ -> 2u8
+                                        };
+                                        match status == 2u8 {
+                                            true -> false,
+                                            _ ->
+                                                match status == 1u8 {
+                                                    true ->
+                                                        bfs_csr(
+                                                            blocks,
+                                                            succ_targets,
+                                                            insts,
+                                                            unit_bit,
+                                                            visited_from_start,
+                                                            frontier_block,
+                                                            frontier_start,
+                                                            cur_top,
+                                                            next_vis_init,
+                                                            next_rem
+                                                        ),
+                                                    _ ->
+                                                        match blk.succ_start <= succ_targets.length && blk.succ_count <= succ_targets.length - blk.succ_start
+                                                                && blk.succ_count <= frontier_block.length - cur_top && blk.succ_count <= frontier_start.length - cur_top {
+                                                            false -> false,
+                                                            true -> {
+                                                                let pushed: PushEdgesResult = push_succs_csr(
+                                                                    blocks.length,
+                                                                    succ_targets,
+                                                                    blk.succ_start,
+                                                                    blk.succ_count,
+                                                                    0u64,
+                                                                    frontier_block,
+                                                                    frontier_start,
+                                                                    cur_top
+                                                                );
+                                                                match !pushed.ok || 1048577u64 * next_rem + pushed.next_top >= cur_rank {
+                                                                    true -> false,
+                                                                    _ ->
+                                                                        bfs_csr(
+                                                                            blocks,
+                                                                            succ_targets,
+                                                                            insts,
+                                                                            unit_bit,
+                                                                            visited_from_start,
+                                                                            frontier_block,
+                                                                            frontier_start,
+                                                                            pushed.next_top,
+                                                                            next_vis_init,
+                                                                            next_rem
+                                                                        )
+                                                                }
+                                                            }
+                                                        }
+                                                }
+                                        }
+                                    }
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Unbounded CSR backward register-stability audit lifting the 2-predecessor cap
+/// of `audit_stable_paths` while preserving all fail-closed path and unit-site checks.
+public machine audit_stable_paths_csr(
+    blocks: @[CfgBlockCsr],
+    pred_sources: @[u64],
+    insts: @[InstFlags],
+    compare_block: u64,
+    compare_pos: u64,
+    unit_sites: @[EventSite],
+    audited_vreg_mask: u64,
+    visited: @mutable [u8],
+    frontier_block: @mutable [u64],
+    frontier_pos: @mutable [u64]
+) -> bool {
+    let vis_cap: u64 = visited.length;
+    match compare_block >= blocks.length || frontier_block.length == 0u64 || frontier_pos.length == 0u64 || frontier_block.length > 1048576u64
+            || vis_cap > 1048576u64 || unit_sites.length == 0u64 || !valid_sorted_unit_sites_csr(blocks, unit_sites, 0u64) {
+        true -> false,
+        _ -> {
+            let start_block: CfgBlockCsr = blocks[compare_block];
+            let start_span_ok: bool = start_block.inst_start <= insts.length && start_block.inst_count <= insts.length - start_block.inst_start
+                && compare_pos < start_block.inst_count;
+            match !start_span_ok {
+                true -> false,
+                _ -> {
+                    clear_u8_prefix(visited, visited.length, 0u64);
+                    frontier_block[0u64] = compare_block;
+                    frontier_pos[0u64] = compare_pos;
+                    walk_csr(
+                        blocks,
+                        pred_sources,
+                        insts,
+                        compare_block,
+                        compare_pos,
+                        unit_sites,
+                        audited_vreg_mask,
+                        visited,
+                        frontier_block,
+                        frontier_pos,
+                        1u64,
+                        vis_cap
+                    )
+                }
+            }
+        }
+    }
+
+    machine valid_sorted_unit_sites_csr(
+        blocks: @[CfgBlockCsr],
+        sites: @[EventSite],
+        site_index: u64
+    ) -> bool
+        requires site_index <= sites.length
+        terminates by sites.length - site_index
+    {
+        transition site_index < sites.length {
+            false -> true,
+            _ -> {
+                let current_site: EventSite = sites[site_index];
+                match current_site.block_idx >= blocks.length {
+                    true -> false,
+                    _ -> {
+                        let site_block: CfgBlockCsr = blocks[current_site.block_idx];
+                        match current_site.inst_pos >= site_block.inst_count {
+                            true -> false,
+                            _ -> {
+                                let ordered: bool = match site_index == 0u64 {
+                                    true -> true,
+                                    _ -> {
+                                        let previous_site: EventSite = sites[site_index - 1u64];
+                                        previous_site.block_idx < current_site.block_idx || (previous_site.block_idx == current_site.block_idx
+                                            && previous_site.inst_pos < current_site.inst_pos)
+                                    }
+                                };
+                                match !ordered {
+                                    true -> false,
+                                    _ -> valid_sorted_unit_sites_csr(blocks, sites, site_index + 1u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine site_in_sorted_csr(
+        sites: @[EventSite],
+        block_idx: u64,
+        inst_pos: u64,
+        lo: u64,
+        span: u64
+    ) -> bool
+        requires lo <= sites.length && span <= sites.length - lo
+        terminates by span
+    {
+        transition span == 0u64 {
+            true -> false,
+            _ -> {
+                let span_m1: u64 = span - 1u64;
+                let half: u64 = span / 2u64;
+                match half <= span_m1 && half < sites.length - lo {
+                    false -> false,
+                    true -> {
+                        let mid: u64 = lo + half;
+                        let cur: EventSite = sites[mid];
+                        match cur.block_idx == block_idx && cur.inst_pos == inst_pos {
+                            true -> true,
+                            _ ->
+                                match cur.block_idx < block_idx || (cur.block_idx == block_idx && cur.inst_pos < inst_pos) {
+                                    true -> site_in_sorted_csr(sites, block_idx, inst_pos, mid + 1u64, span_m1 - half),
+                                    _ -> site_in_sorted_csr(sites, block_idx, inst_pos, lo, half)
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine push_preds_csr(
+        blocks: @[CfgBlockCsr],
+        pred_sources: @[u64],
+        pred_start: u64,
+        pred_count: u64,
+        offset: u64,
+        frontier_block: @mutable [u64],
+        frontier_pos: @mutable [u64],
+        top: u64
+    ) -> PushEdgesResult
+        requires pred_start <= pred_sources.length && pred_count <= pred_sources.length - pred_start && offset <= pred_count
+        requires top <= frontier_block.length && top <= frontier_pos.length
+        ensures result.next_top <= frontier_block.length && result.next_top <= frontier_pos.length
+        terminates by pred_count - offset
+    {
+        transition offset < pred_count {
+            false -> PushEdgesResult { ok: true, next_top: top },
+            _ -> {
+                let pred_b: u64 = pred_sources[pred_start + offset];
+                match pred_b >= blocks.length || top >= frontier_block.length || top >= frontier_pos.length {
+                    true -> PushEdgesResult { ok: false, next_top: top },
+                    _ -> {
+                        let pb: CfgBlockCsr = blocks[pred_b];
+                        match pb.inst_count == 0u64 {
+                            true -> PushEdgesResult { ok: false, next_top: top },
+                            _ -> {
+                                let next_top: u64 = push_pair(frontier_block, frontier_pos, top, pred_b, pb.inst_count - 1u64);
+                                push_preds_csr(blocks, pred_sources, pred_start, pred_count, offset + 1u64, frontier_block, frontier_pos, next_top)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine walk_csr(
+        blocks: @[CfgBlockCsr],
+        pred_sources: @[u64],
+        insts: @[InstFlags],
+        compare_block: u64,
+        compare_pos: u64,
+        unit_sites: @[EventSite],
+        audited_vreg_mask: u64,
+        visited: @mutable [u8],
+        frontier_block: @mutable [u64],
+        frontier_pos: @mutable [u64],
+        top: u64,
+        rem_unvisited: u64
+    ) -> bool
+        requires top <= frontier_block.length && top <= frontier_pos.length && frontier_block.length <= 1048576u64 && rem_unvisited <= 1048576u64
+        terminates by 1048577u64 * rem_unvisited + top
+    {
+        transition top > 0u64 {
+            false -> true,
+            _ -> {
+                let cur_top: u64 = top - 1u64;
+                let cur_b: u64 = frontier_block[cur_top];
+                let pos: u64 = frontier_pos[cur_top];
+                match cur_b >= blocks.length {
+                    true -> false,
+                    _ -> {
+                        let blk: CfgBlockCsr = blocks[cur_b];
+                        let ok_idx: bool = blk.inst_start <= insts.length && pos < blk.inst_count && pos < insts.length - blk.inst_start;
+                        match !ok_idx {
+                            true -> false,
+                            _ -> {
+                                let flat_idx: u64 = blk.inst_start + pos;
+                                match flat_idx >= visited.length {
+                                    true -> false,
+                                    _ ->
+                                        match visited[flat_idx] != 0u8 {
+                                            true ->
+                                                walk_csr(
+                                                    blocks,
+                                                    pred_sources,
+                                                    insts,
+                                                    compare_block,
+                                                    compare_pos,
+                                                    unit_sites,
+                                                    audited_vreg_mask,
+                                                    visited,
+                                                    frontier_block,
+                                                    frontier_pos,
+                                                    cur_top,
+                                                    rem_unvisited
+                                                ),
+                                            _ ->
+                                                match rem_unvisited == 0u64 {
+                                                    true -> false,
+                                                    _ -> {
+                                                        visited[flat_idx] = 1u8;
+                                                        let next_rem: u64 = rem_unvisited - 1u64;
+                                                        let cur_rank: u64 = 1048577u64 * rem_unvisited + top;
+                                                        let is_compare: bool = cur_b == compare_block && pos == compare_pos;
+                                                        let at_unit_site: bool = !is_compare && site_in_sorted_csr(
+                                                            unit_sites,
+                                                            cur_b,
+                                                            pos,
+                                                            0u64,
+                                                            unit_sites.length
+                                                        );
+                                                        match at_unit_site {
+                                                            true ->
+                                                                walk_csr(
+                                                                    blocks,
+                                                                    pred_sources,
+                                                                    insts,
+                                                                    compare_block,
+                                                                    compare_pos,
+                                                                    unit_sites,
+                                                                    audited_vreg_mask,
+                                                                    visited,
+                                                                    frontier_block,
+                                                                    frontier_pos,
+                                                                    cur_top,
+                                                                    next_rem
+                                                                ),
+                                                            _ -> {
+                                                                let inst: InstFlags = insts[flat_idx];
+                                                                match (inst.def_or_early_clobber_vreg_mask & audited_vreg_mask) != 0u64 {
+                                                                    true -> false,
+                                                                    _ ->
+                                                                        match pos > 0u64 {
+                                                                            true -> {
+                                                                                let next_top: u64 = push_pair(
+                                                                                    frontier_block,
+                                                                                    frontier_pos,
+                                                                                    cur_top,
+                                                                                    cur_b,
+                                                                                    pos - 1u64
+                                                                                );
+                                                                                match 1048577u64 * next_rem + next_top < cur_rank {
+                                                                                    true ->
+                                                                                        walk_csr(
+                                                                                            blocks,
+                                                                                            pred_sources,
+                                                                                            insts,
+                                                                                            compare_block,
+                                                                                            compare_pos,
+                                                                                            unit_sites,
+                                                                                            audited_vreg_mask,
+                                                                                            visited,
+                                                                                            frontier_block,
+                                                                                            frontier_pos,
+                                                                                            next_top,
+                                                                                            next_rem
+                                                                                        ),
+                                                                                    _ -> false
+                                                                                }
+                                                                            },
+                                                                            _ ->
+                                                                                match (blk.incoming_param_vreg_mask & audited_vreg_mask) == 0u64
+                                                                                        && blk.pred_start <= pred_sources.length && blk.pred_count <= pred_sources.length - blk.pred_start
+                                                                                        && blk.pred_count <= frontier_block.length - cur_top && blk.pred_count <= frontier_pos.length - cur_top {
+                                                                                    false -> false,
+                                                                                    true -> {
+                                                                                        let pushed: PushEdgesResult = push_preds_csr(
+                                                                                            blocks,
+                                                                                            pred_sources,
+                                                                                            blk.pred_start,
+                                                                                            blk.pred_count,
+                                                                                            0u64,
+                                                                                            frontier_block,
+                                                                                            frontier_pos,
+                                                                                            cur_top
+                                                                                        );
+                                                                                        match !pushed.ok || 1048577u64 * next_rem + pushed.next_top >= cur_rank {
+                                                                                            true -> false,
+                                                                                            _ ->
+                                                                                                walk_csr(
+                                                                                                    blocks,
+                                                                                                    pred_sources,
+                                                                                                    insts,
+                                                                                                    compare_block,
+                                                                                                    compare_pos,
+                                                                                                    unit_sites,
+                                                                                                    audited_vreg_mask,
+                                                                                                    visited,
+                                                                                                    frontier_block,
+                                                                                                    frontier_pos,
+                                                                                                    pushed.next_top,
+                                                                                                    next_rem
+                                                                                                )
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                        }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                        }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
