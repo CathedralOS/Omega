@@ -207,7 +207,6 @@ machine validate_parts_loop(
     cursor: u64
 ) -> TemplateValidationResult
     requires root_binders_sorted.length <= 1048576u64
-    requires parts.length <= 4096u64
     requires all_binders.length <= 1048576u64
     requires all_embedded.length <= 1048576u64
     requires cursor <= parts.length
@@ -285,7 +284,6 @@ public machine validate_template_tree(
     all_embedded: @[EmbeddedTypeExpr]
 ) -> TemplateValidationResult
     requires root_binders_sorted.length <= 1048576u64
-    requires parts.length <= 4096u64
     requires all_binders.length <= 1048576u64
     requires all_embedded.length <= 1048576u64
 {
@@ -313,19 +311,18 @@ machine partition_copy_operands(
     confs: u64,
     has_machine: bool
 ) -> OperandPartitionResult
-    requires operands.length <= 4096u64
     requires cursor <= operands.length
     requires promoted <= cursor
     requires confs <= cursor
     terminates by operands.length - cursor
 {
-    transition cursor == operands.length {
-        true -> OperandPartitionResult {
+    transition cursor < operands.length {
+        false -> OperandPartitionResult {
                 promoted_count: promoted,
                 conformance_count: confs,
                 has_machine: has_machine
             },
-        false -> {
+        true -> {
             let op: CopyOperandSpec = operands[cursor];
             let next_promoted: u64 = match op.kind == OPERAND_KIND_RUNTIME_VALUE {
                 true -> promoted + 1u64,
@@ -349,8 +346,6 @@ machine filter_remaining_type_params(
     cursor: u64
 ) -> u64
     requires sorted_bound_params.length <= 1048576u64
-    requires source_type_params.length <= 4096u64
-    requires remaining_out.length <= 1048576u64
     requires source_type_params.length <= remaining_out.length
     requires cursor <= source_type_params.length
     requires write_cursor <= cursor
@@ -378,7 +373,6 @@ machine slice_contains_prefix(
     target: u32,
     cursor: u64
 ) -> bool
-    requires buf.length <= 1048576u64
     requires len <= buf.length
     requires cursor <= len
     terminates by len - cursor
@@ -407,8 +401,6 @@ machine record_unique_source_coords(
     seen_len: u64,
     cursor: u64
 ) -> RecordCoordsResult
-    requires source_coords.length <= 4096u64
-    requires seen_out.length <= 1048576u64
     requires source_coords.length <= seen_out.length
     requires cursor <= source_coords.length
     requires seen_len <= cursor
@@ -443,11 +435,6 @@ public machine plan_copied_symbol_rebinding(
     seen_coords_out: @mutable [u32]
 ) -> RebindingPlanResult
     requires sorted_bound_params.length <= 1048576u64
-    requires source_type_params.length <= 4096u64
-    requires operands.length <= 4096u64
-    requires source_coords.length <= 4096u64
-    requires remaining_out.length <= 1048576u64
-    requires seen_coords_out.length <= 1048576u64
 {
     let fits: bool = source_type_params.length <= remaining_out.length && source_coords.length <= seen_coords_out.length;
     transition fits {
@@ -521,7 +508,6 @@ machine type_ref_may_contain_embedded_expr(
     index: u64,
     depth: u64
 ) -> bool
-    requires nodes.length <= 4096u64
     requires depth <= nodes.length
     terminates by nodes.length - depth
 {
@@ -559,20 +545,18 @@ machine prefilter_type_refs_loop(
     needs_staging: u64,
     skipped: u64
 ) -> TypeExprPrefilterSummary
-    requires nodes.length <= 4096u64
-    requires refs.length <= 4096u64
     requires cursor <= refs.length
     requires needs_staging <= cursor
     requires skipped <= cursor
     terminates by refs.length - cursor
 {
-    transition cursor == refs.length {
-        true -> TypeExprPrefilterSummary {
+    transition cursor < refs.length {
+        false -> TypeExprPrefilterSummary {
                 needs_staging_count: needs_staging,
                 skipped_leaf_count: skipped,
                 any_needs_staging: needs_staging > 0u64
             },
-        false -> {
+        true -> {
             let r: u32 = refs[cursor];
             let may_have: bool = match r == TY_CHILD_NONE {
                 true -> false,
@@ -593,10 +577,7 @@ machine prefilter_type_refs_loop(
 public machine classify_type_ref_embedded_expr_scan(
     nodes: @[TypeRefNodeSpec],
     refs: @[u32]
-) -> TypeExprPrefilterSummary
-    requires nodes.length <= 4096u64
-    requires refs.length <= 4096u64
-{
+) -> TypeExprPrefilterSummary {
     prefilter_type_refs_loop(nodes, refs, 0u64, 0u64, 0u64)
 }
 
@@ -610,8 +591,7 @@ public machine plan_batched_state_parameters_copy(
     has_specialization_application: bool,
     retain_originals: bool
 ) -> BatchedStateCopyPlan
-    requires promoted_runtime_count <= 4096u64
-    requires source_param_count <= 4096u64
+    requires promoted_runtime_count <= 18446744073709551615u64 - source_param_count
 {
     let prefix: u64 = match is_root {
         true -> promoted_runtime_count,

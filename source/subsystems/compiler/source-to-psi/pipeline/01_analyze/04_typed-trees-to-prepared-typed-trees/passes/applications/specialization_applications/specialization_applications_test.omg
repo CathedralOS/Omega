@@ -1295,3 +1295,245 @@ public machine test_wired_all_specialization_applications_entrypoints()
         |width_and_value_substitution|::REQUIREMENT_BIND_ARITY_MISMATCH
     );
 }
+
+machine init_app_index_4200(
+    buckets: @mutable [u32],
+    entries: @mutable [|application_dispatch|::StoredAppKey],
+    stored_args: @mutable [u64],
+    query_args: @mutable [u64],
+    idx: u64
+)
+    requires buckets.length == 4200u64 && entries.length == 4200u64 && stored_args.length == 4200u64 && query_args.length == 4200u64 && idx <= 4200u64
+    terminates by 4200u64 - idx
+{
+    transition idx < 4200u64 {
+        false -> {},
+        true -> {
+            buckets[idx] = |application_dispatch|::APP_BUCKET_EMPTY;
+            entries[idx] = |application_dispatch|::StoredAppKey {
+                hash: 0u64,
+                template_slot: 0u32,
+                template_gen: 0u32,
+                has_requirement: false,
+                req_slot: 0u32,
+                req_gen: 0u32,
+                args_start: 0u32,
+                args_len: 0u32
+            };
+            stored_args[idx] = idx + 10u64;
+            query_args[idx] = idx + 10u64;
+            init_app_index_4200(buckets, entries, stored_args, query_args, idx + 1u64)
+        }
+    }
+}
+
+machine init_proj_nodes_4200(
+    nodes: @mutable [|argument_and_overload_substitution|::ProjectionNodeSpec],
+    idx: u64
+)
+    requires nodes.length == 4200u64 && idx <= 4200u64
+    terminates by 4200u64 - idx
+{
+    transition idx < 4200u64 {
+        false -> {},
+        true -> {
+            let fold_round: u32 = match idx < 2100u64 {
+                true -> 1u32,
+                false ->
+                    match idx < 4100u64 {
+                        true -> 2u32,
+                        false -> 0u32
+                    }
+            };
+            nodes[idx] = |argument_and_overload_substitution|::ProjectionNodeSpec {
+                handle: idx as u32,
+                is_projection: true,
+                folds_on_round: fold_round
+            };
+            init_proj_nodes_4200(nodes, idx + 1u64)
+        }
+    }
+}
+
+machine init_decl_copy_4200(
+    parts: @mutable [|declaration_copy|::TemplatePartSpec],
+    type_params: @mutable [u32],
+    operands: @mutable [|declaration_copy|::CopyOperandSpec],
+    type_nodes: @mutable [|declaration_copy|::TypeRefNodeSpec],
+    refs: @mutable [u32],
+    idx: u64
+)
+    requires parts.length == 4200u64
+        && type_params.length == 4200u64
+        && operands.length == 4200u64
+        && type_nodes.length == 4200u64
+        && refs.length == 4200u64
+        && idx <= 4200u64
+    terminates by 4200u64 - idx
+{
+    transition idx < 4200u64 {
+        false -> {},
+        true -> {
+            parts[idx] = |declaration_copy|::TemplatePartSpec {
+                machine_symbol: (idx + 1u64) as u32,
+                is_root: true,
+                plain_interface: true,
+                witness_custody_matches: true,
+                binder_start: 0u32,
+                binder_len: 0u32,
+                embedded_start: 0u32,
+                embedded_len: 0u32
+            };
+            type_params[idx] = (idx + 1u64) as u32;
+            operands[idx] = |declaration_copy|::CopyOperandSpec {
+                parameter_symbol: (idx + 1u64) as u32,
+                kind: match (idx % 3u64) == 0u64 {
+                    true -> |declaration_copy|::OPERAND_KIND_RUNTIME_VALUE,
+                    false -> |declaration_copy|::OPERAND_KIND_CONFORMANCE
+                },
+                declaration_symbol: (idx + 100u64) as u32,
+                has_declaration: true
+            };
+            type_nodes[idx] = |declaration_copy|::TypeRefNodeSpec {
+                kind: match idx == 4199u64 {
+                    true -> |declaration_copy|::TY_NODE_COMPOUND_OR_EXPR,
+                    false -> |declaration_copy|::TY_NODE_NAMED
+                },
+                child_index: |declaration_copy|::TY_CHILD_NONE
+            };
+            refs[idx] = idx as u32;
+            init_decl_copy_4200(parts, type_params, operands, type_nodes, refs, idx + 1u64)
+        }
+    }
+}
+
+public machine test_specialization_applications_above_4096()
+    satisfies Stage04SpecializationApplicationsTests::run
+    crashes? Trap
+{
+    // 1. `probe_application_key_index` beyond old 4,096 bucket/entry/query_args caps.
+    mutable buckets: [u32; 4200];
+    mutable entries: [|application_dispatch|::StoredAppKey; 4200];
+    mutable stored_args: [u64; 4200];
+    mutable query_args: [u64; 4200];
+    init_app_index_4200(@mutable buckets[..], @mutable entries[..], @mutable stored_args[..], @mutable query_args[..], 0u64);
+
+    let q_hash: u64 = 4199u64;
+    entries[4199u64] = |application_dispatch|::StoredAppKey {
+        hash: q_hash,
+        template_slot: 77u32,
+        template_gen: 2u32,
+        has_requirement: true,
+        req_slot: 5u32,
+        req_gen: 1u32,
+        args_start: 0u32,
+        args_len: 4200u32
+    };
+    buckets[4199u64] = 4199u32;
+
+    let hit: |application_dispatch|::AppProbeResult = |sae|::spec_app_probe_application_key_index(
+        @buckets[..],
+        @entries[..],
+        @stored_args[..],
+        q_hash,
+        77u32,
+        2u32,
+        true,
+        5u32,
+        1u32,
+        @query_args[..]
+    );
+    assert_equal_bool(hit.found && hit.entry_index == 4199u32 && hit.probes == 1u64, true);
+
+    // Negative twin: mismatch at tail argument index 4,199 misses cleanly.
+    query_args[4199u64] = 999999u64;
+    let miss: |application_dispatch|::AppProbeResult = |sae|::spec_app_probe_application_key_index(
+        @buckets[..],
+        @entries[..],
+        @stored_args[..],
+        q_hash,
+        77u32,
+        2u32,
+        true,
+        5u32,
+        1u32,
+        @query_args[..]
+    );
+    assert_equal_bool(!miss.found, true);
+
+    // 2. `plan_value_projection_fold_rounds` beyond old 4,096 node/folded caps.
+    mutable proj_nodes: [|argument_and_overload_substitution|::ProjectionNodeSpec; 4200];
+    mutable worklist: [u32; 4200];
+    init_proj_nodes_4200(@mutable proj_nodes[..], 0u64);
+    let fold_sum: |argument_and_overload_substitution|::ProjectionFoldSummary = |sae|::spec_app_plan_value_projection_fold_rounds(
+        @proj_nodes[..],
+        @mutable worklist[..]
+    );
+    assert_equal_u64(fold_sum.initial_candidates, 4200u64);
+    assert_equal_u64(fold_sum.folded_total, 4100u64);
+    assert_equal_u64(fold_sum.rounds_run, 3u64);
+    assert_equal_u64(fold_sum.remaining_candidates, 100u64);
+
+    // 3. `declaration_copy` beyond old 4,096 caps (`validate_template_tree`, `plan_copied_symbol_rebinding`, `classify_type_ref_embedded_expr_scan`, `plan_batched_state_parameters_copy`).
+    mutable parts: [|declaration_copy|::TemplatePartSpec; 4200];
+    mutable type_params: [u32; 4200];
+    mutable operands: [|declaration_copy|::CopyOperandSpec; 4200];
+    mutable type_nodes: [|declaration_copy|::TypeRefNodeSpec; 4200];
+    mutable refs: [u32; 4200];
+    init_decl_copy_4200(@mutable parts[..], @mutable type_params[..], @mutable operands[..], @mutable type_nodes[..], @mutable refs[..], 0u64);
+
+    let root_binders: [u32; 2] = [1u32, 4200u32];
+    let empty_binders: [|declaration_copy|::TemplateBinderSpec; 0] = [];
+    let empty_embedded: [|declaration_copy|::EmbeddedTypeExpr; 0] = [];
+    let tv_ok: |declaration_copy|::TemplateValidationResult = |sae|::spec_app_validate_template_tree(
+        @root_binders[..],
+        @parts[..],
+        @empty_binders[..],
+        @empty_embedded[..]
+    );
+    assert_equal_bool(tv_ok.err_kind == |declaration_copy|::COPY_ERR_NONE && tv_ok.checked_parts == 4200u64, true);
+
+    parts[4199u64].witness_custody_matches = false;
+    let tv_bad: |declaration_copy|::TemplateValidationResult = |sae|::spec_app_validate_template_tree(
+        @root_binders[..],
+        @parts[..],
+        @empty_binders[..],
+        @empty_embedded[..]
+    );
+    assert_equal_bool(tv_bad.err_kind == |declaration_copy|::COPY_ERR_WITNESS_CUSTODY && tv_bad.failed_part_index == 4199u64, true);
+
+    mutable remaining_out: [u32; 4200];
+    mutable seen_coords: [u32; 4200];
+    let coords_small: [u32; 3] = [10u32, 20u32, 30u32];
+    let reb_ok: |declaration_copy|::RebindingPlanResult = |sae|::spec_app_plan_copied_symbol_rebinding(
+        @root_binders[..],
+        @type_params[..],
+        @operands[..],
+        @coords_small[..],
+        @mutable remaining_out[..],
+        @mutable seen_coords[..]
+    );
+    assert_equal_bool(
+        reb_ok.err_kind == |declaration_copy|::COPY_ERR_NONE && reb_ok.remaining_param_count == 4198u64 && reb_ok.promoted_runtime_count == 1400u64
+            && reb_ok.conformance_arg_count == 2800u64 && reb_ok.unique_coord_count == 3u64,
+        true
+    );
+
+    // Negative twin: 4,200-entry `source_coords` with duplicate at index 1 fails closed with COPY_ERR_DUPLICATE_COORD.
+    type_params[1u64] = type_params[0u64];
+    let reb_dup: |declaration_copy|::RebindingPlanResult = |sae|::spec_app_plan_copied_symbol_rebinding(
+        @root_binders[..],
+        @type_params[0u64..2u64],
+        @operands[..],
+        @type_params[..],
+        @mutable remaining_out[..],
+        @mutable seen_coords[..]
+    );
+    assert_equal_bool(reb_dup.err_kind == |declaration_copy|::COPY_ERR_DUPLICATE_COORD, true);
+
+    let pref: |declaration_copy|::TypeExprPrefilterSummary = |sae|::spec_app_classify_type_ref_embedded_expr_scan(@type_nodes[..], @refs[..]);
+    assert_equal_bool(pref.any_needs_staging && pref.needs_staging_count == 1u64 && pref.skipped_leaf_count == 4199u64, true);
+
+    let batch: |declaration_copy|::BatchedStateCopyPlan = |sae|::spec_app_plan_batched_state_parameters_copy(true, 5000u64, 6000u64, true, false);
+    assert_equal_bool(batch.total_state_params == 11000u64 && batch.promoted_prefix_len == 5000u64 && batch.move_originals_directly, true);
+}

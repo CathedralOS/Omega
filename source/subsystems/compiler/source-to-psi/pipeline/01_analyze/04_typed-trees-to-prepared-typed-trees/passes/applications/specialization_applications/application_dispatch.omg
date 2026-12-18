@@ -594,8 +594,6 @@ machine args_slice_equal(
     query_args: @[u64],
     cursor: u64
 ) -> bool
-    requires stored_args.length <= 65536u64
-    requires query_args.length <= 4096u64
     requires start <= stored_args.length
     requires query_args.length <= stored_args.length - start
     requires cursor <= query_args.length
@@ -627,10 +625,6 @@ machine probe_app_buckets_loop(
     step: u64
 ) -> AppProbeResult
     requires buckets.length > 0u64
-    requires buckets.length <= 4096u64
-    requires entries.length <= 4096u64
-    requires stored_args.length <= 65536u64
-    requires query_args.length <= 4096u64
     requires slot < buckets.length
     requires step <= buckets.length
     terminates by buckets.length - step
@@ -754,12 +748,7 @@ public machine probe_application_key_index(
     req_slot: u32,
     req_gen: u32,
     query_args: @[u64]
-) -> AppProbeResult
-    requires buckets.length <= 4096u64
-    requires entries.length <= 4096u64
-    requires stored_args.length <= 65536u64
-    requires query_args.length <= 4096u64
-{
+) -> AppProbeResult {
     transition buckets.length == 0u64 {
         true -> AppProbeResult { found: false, entry_index: APP_BUCKET_EMPTY, probes: 0u64 },
         false -> {
