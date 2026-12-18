@@ -19,10 +19,14 @@ use {selected_instructions_to_selected_instructions}/selected_rewrites.omg as st
 use {backend_target_lowering}/target_lowering.omg as stage01_tl;
 use {backend_instruction_selection}/instruction_selection.omg as stage01_is;
 use {selected_slp_vectorize}/slp_vectorize.omg as stage01_slp;
-use {admitted_native_inputs_to_abstract_operations}/admit_lowering.omg as stage00_admit;
+use {admitted_native_inputs_to_abstract_operations}/admit_entrypoints.omg as stage00_admit;
 use {backend_image_emission}/final_image_validation.omg as final_img;
 use {backend_native_artifact}/native_artifact.omg as nat_art;
 use {backend_target_abi_driver}/target_abi_driver.omg as target_abi;
+use {backend_target_abi_driver}/target_abi_driver_entrypoints.omg as target_abi_ep;
+use {backend_wasm}/binary/validator_binary.omg as wasm_val;
+use {backend_wasm}/lowering/lower_activation.omg as wasm_act;
+use {backend_wasm}/wasm_entrypoints.omg as wasm_target;
 use {canonical_native_pipeline}/canonical_native_pipeline.omg as canonical_native;
 use {canonical_native_pipeline}/psiart_to_canonical_native.omg as psiart_bridge;
 use {native_driver_saved_psi_to_native}/saved_psi_to_native_entrypoints.omg as saved_psi;
@@ -335,4 +339,78 @@ public machine admit_saved_psi_synchronization(
     engine: u8
 ) -> |driver_sync|::DriverSyncAdmissionResult {
     |saved_psi|::admit_driver_synchronization(summary, boundaries, machines, blocks, ops, reached, engine)
+}
+
+// Checks whether a target profile identifier names one of the hosted native
+// targets through `backend_target_abi_driver`.
+public machine is_hosted_native_profile(
+    profile: u8
+) -> bool {
+    |target_abi_ep|::is_hosted_native_profile(profile)
+}
+
+// Validates a core WebAssembly module binary through `backend_wasm`.
+public machine validate_wasm_core_binary(
+    wasm_bytes: @[u8],
+    byte_length: u64
+) -> |wasm_val|::SectionScanResult {
+    |wasm_target|::wasm_validate_core_binary(wasm_bytes, byte_length)
+}
+
+// Computes retained-buffer layout offsets for a WebAssembly worker coroutine
+// frame through `backend_wasm` and `backend_wasm_lower_function_and_coroutine`.
+public machine compute_wasm_worker_coroutine_layout(
+    scalar_arg_count: u64,
+    struct_arg_sizes: @[u64],
+    result_kind: u8,
+    sret_size: u64,
+    max_reply_bytes: u64,
+    extra_local_count: u64,
+    frame_size: u64
+) -> |wasm_act|::WorkerCoroutineLayoutPlan {
+    |wasm_target|::wasm_compute_worker_coroutine_layout(
+        scalar_arg_count,
+        struct_arg_sizes,
+        result_kind,
+        sret_size,
+        max_reply_bytes,
+        extra_local_count,
+        frame_size
+    )
+}
+
+// Expands transitive WASI Preview 2 component dependencies through `backend_wasm`.
+public machine expand_wasi_p2_closure(
+    direct_mask: u64
+) -> u64 {
+    |wasm_target|::wasm_expand_wasi_p2_closure(direct_mask)
+}
+
+// Validates Stage 00 calling-policy publication custody through
+// `admitted_native_inputs_to_abstract_operations`.
+public machine validate_stage00_calling_policy_custody(
+    calling_policy_request_count: u64,
+    has_publication_metadata: bool,
+    calling_custody_valid: bool
+) -> u64 {
+    |stage00_admit|::stage00_validate_calling_policy_custody(calling_policy_request_count, has_publication_metadata, calling_custody_valid)
+}
+
+// Validates Stage 00 selected execution realization target hashes through
+// `admitted_native_inputs_to_abstract_operations`.
+public machine validate_stage00_execution_realization(
+    has_target_profile: bool,
+    target_profile_hash: u64,
+    has_realization_target: bool,
+    realization_target_hash: u64
+) -> u64 {
+    |stage00_admit|::stage00_validate_selected_execution_realization(has_target_profile, target_profile_hash, has_realization_target, realization_target_hash)
+}
+
+// Checks whether a Stage 00 native binding target profile admits Linux syscalls
+// through `admitted_native_inputs_to_abstract_operations`.
+public machine stage00_binding_target_supports_linux_syscall(
+    target_profile: u8
+) -> bool {
+    |stage00_admit|::stage00_binding_target_supports_linux_syscall(target_profile)
 }

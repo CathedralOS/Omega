@@ -1,10 +1,10 @@
 // Scope checking for the driver. Stage 00 admission of actual programs
 // enters through admit_pipeline/admit_pipeline.omg.
-use {native_execution_scope}/execution_scope.omg as s0_es;
+use {native_execution_scope}/execution_scope_entrypoints.omg as s0_es;
 
 public machine stage00_scope_target_admitted(
     req: u8,
     arch: u8
 ) -> bool {
-    |s0_es|::scope_target_accepts(req, arch)
+    |s0_es|::execution_scope_target_accepts(req, arch)
 }

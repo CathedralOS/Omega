@@ -11,6 +11,8 @@ use {canonical_native_pipeline}/canonical_native_pipeline.omg as canonical_nativ
 use {canonical_native_pipeline}/psiart_to_canonical_native.omg as psiart_bridge;
 use {backend_target_abi_driver}/target_abi_driver.omg as target_abi;
 use {backend_target_abi_driver}/refusals.omg as target_abi_refusals;
+use {backend_wasm}/binary/validator_binary.omg as wasm_val;
+use {backend_wasm}/lowering/lower_activation.omg as wasm_act;
 
 public trait PsiToNativeTests {
     machine run()
@@ -397,4 +399,55 @@ public machine test_native_abi_follows_the_platform_calling_convention()
     let aapcs: u8 = |ptn|::canonical_native_abi_for_profile(|target_profile_mod|::PROFILE_LINUX_ARM64);
     let darwin: u8 = |ptn|::canonical_native_abi_for_profile(|target_profile_mod|::PROFILE_MACOS_ARM64);
     require_true(aapcs != 0 && darwin != 0 && aapcs != darwin);
+}
+
+public machine test_psi_to_native_stage00_and_wasm_target_entrypoints()
+    satisfies PsiToNativeTests::run
+    crashes? Trap
+{
+    // Target ABI driver hosted profile check: positive hosted profile, negative unknown profile.
+    require_true(|ptn|::is_hosted_native_profile(|target_profile_mod|::PROFILE_LINUX_X64));
+    require_true(!|ptn|::is_hosted_native_profile(99u8));
+
+    // Wasm target worker coroutine layout (wires `backend_wasm` + `backend_wasm_lower_function_and_coroutine`).
+    let valid_struct_args: [u64; 1] = [16u64];
+    let ok_layout: |wasm_act|::WorkerCoroutineLayoutPlan = |ptn|::compute_wasm_worker_coroutine_layout(
+        2u64,
+        @valid_struct_args[..],
+        |wasm_act|::CORO_RESULT_SCALAR,
+        0u64,
+        64u64,
+        2u64,
+        32u64
+    );
+    require_true(ok_layout.ok && ok_layout.total_retained_bytes >= |wasm_act|::CORO_HEADER_BYTES);
+
+    let oversized_struct_args: [u64; 1] = [100000u64];
+    let bad_layout: |wasm_act|::WorkerCoroutineLayoutPlan = |ptn|::compute_wasm_worker_coroutine_layout(
+        0u64,
+        @oversized_struct_args[..],
+        |wasm_act|::CORO_RESULT_UNIT,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    );
+    require_true(!bad_layout.ok);
+
+    // Wasm core binary validator accepts a valid 8-byte header and fails closed on empty input.
+    let valid_wasm_header: [u8; 8] = [0x00u8, 0x61u8, 0x73u8, 0x6du8, 0x01u8, 0x00u8, 0x00u8, 0x00u8];
+    let ok_scan: |wasm_val|::SectionScanResult = |ptn|::validate_wasm_core_binary(@valid_wasm_header[..], 8u64);
+    require_true(ok_scan.status == |wasm_val|::VALIDATE_OK);
+    let empty_wasm: [u8; 0] = [];
+    let empty_scan: |wasm_val|::SectionScanResult = |ptn|::validate_wasm_core_binary(@empty_wasm[..], 0u64);
+    require_true(empty_scan.status == |wasm_val|::VALIDATE_ERR_SHORT_HEADER);
+
+    // Stage 00 calling-policy custody, execution realization, and native-binding target checks.
+    require_true(|ptn|::validate_stage00_calling_policy_custody(0u64, false, false) == 0u64);
+    require_true(|ptn|::validate_stage00_calling_policy_custody(1u64, false, true) != 0u64);
+    require_true(|ptn|::validate_stage00_execution_realization(true, 42u64, true, 42u64) == 0u64);
+    require_true(|ptn|::validate_stage00_execution_realization(true, 42u64, true, 99u64) != 0u64);
+    require_true(|ptn|::stage00_binding_target_supports_linux_syscall(1u8));
+    require_true(!|ptn|::stage00_binding_target_supports_linux_syscall(5u8));
+    require_true(!|ptn|::stage00_binding_target_supports_linux_syscall(255u8));
 }
