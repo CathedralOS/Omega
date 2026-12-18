@@ -192,6 +192,7 @@ public data BoundaryMachineRow [copy] {
     structural_parameter_count: u64;
     result_tag: u8;
     has_result_lifetimes: bool;
+    result_lifetime_count: u64;
     has_contract_clauses: bool;
     has_crash_routes: bool;
     service_reach_is_installation_bound: bool;
@@ -1867,10 +1868,11 @@ machine read_boundary_machine_signature_and_contracts(
         transition regions == |codec|::CODEC_OK {
             false -> regions,
             true -> {
+                row.result_lifetime_count = 0;
                 let lifetimes: |wire|::ReadBoolResult = |wire|::read_bool(reader, bytes);
                 let status: u8 = match {
                     lifetimes.status != |codec|::CODEC_OK -> lifetimes.status,
-                    lifetimes.value -> skip_result_lifetimes_list(reader, bytes),
+                    lifetimes.value -> read_result_lifetimes_list(reader, bytes, row),
                     _ -> |codec|::CODEC_OK
                 };
                 transition status == |codec|::CODEC_OK {
@@ -2633,11 +2635,13 @@ machine skip_reference_origin(
     }
 }
 
-machine skip_result_lifetimes_list(
+machine read_result_lifetimes_list(
     reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
+    bytes: @[u8],
+    row: @mutable BoundaryMachineRow
 ) -> u8 {
     let lifetime_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 1u64);
+    row.result_lifetime_count = lifetime_count.value;
     match lifetime_count.status != |codec|::CODEC_OK {
         true -> lifetime_count.status,
         false -> skip_result_lifetime_entries(reader, bytes, lifetime_count.value)

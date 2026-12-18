@@ -1082,6 +1082,8 @@ public machine test_boundary_machines_catalog_positive_and_negative()
     require_true(rows[0].boundary_id == 10u64 && rows[0].has_declaration && rows[0].has_numeric_intrinsic);
     require_true(rows[0].parameter_count == 2u64 && rows[0].scalar_parameter_count == 1u64 && rows[0].structural_parameter_count == 1u64);
     require_true(rows[0].result_tag == |tags|::CALL_RESULT_STRUCTURAL && rows[0].has_result_lifetimes && rows[0].owning_service == 5u64);
+    require_true(rows[0].result_lifetime_count == 1 && rows[0].has_contract_clauses);
+    require_true(!rows[1].has_result_lifetimes && rows[1].result_lifetime_count == 0);
     require_true(rows[1].boundary_id == 20u64 && !rows[1].has_declaration && rows[1].result_tag == |tags|::CALL_RESULT_UNIT);
 
     // Small buffer & truncation

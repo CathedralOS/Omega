@@ -22,7 +22,7 @@ public data ScalarDeclarationLayout [copy] {
     machine: u64;
     result_type: u32;
     parameter_count: u64;
-    structural_parameters: u64;
+    contract: |body|::ContractSpans;
     declaration_start: u64;
     declaration_end: u64;
     machine_start: u64;
@@ -46,7 +46,7 @@ machine locate(
         machine: 0,
         result_type: row.result_type,
         parameter_count: row.parameter_count,
-        structural_parameters: 0,
+        contract: |body|::ContractSpans { .. },
         declaration_start: row.start,
         declaration_end: row.end,
         machine_start: 0,
@@ -535,16 +535,16 @@ machine admissible_tables(
         && c.calling_policy_request_count == 0 && c.program_entry_contract_count == 0 && c.declaration_envelope_count == 0 && c.scalar_predicate_count == 0
         && c.closed_conformance_count == 0 && c.scalar_block_invariant_count == 0 && c.declaration_contract_count == 0 && c.native_layout_record_count <= c.structural_type_count;
     (declarations || (selected && c.program_entry_contract_count != 0 && c.service_schema_count != 0)) && c.qualification_establishment_count == 0
-        && c.concrete_reach_count == 0 && c.reach_dependency_count == 0 && c.reach_upper_bound_count == 0 && c.access_view_plan_count == 0 && c.access_lifecycle_plan_count == 0
-        && c.access_view_input_count == 0 && c.reborrow_restored_call_use_count == 0 && c.calling_signature_count == 0 && (installed || (c.provider_selection_count == 0
-        && c.provider_candidate_count == 0)) && c.provider_export_count == 0 && c.opaque_representation_count == 0 && c.unoptimized_behavior_count == c.machine_count
-        && c.external_provider_count == 0 && c.provider_instance_requirements_count == 0 && c.callable_contract_count == 0 && c.callable_descriptor_count == 0
-        && c.machine_envelope_count == c.machine_count && c.float_meaning_projection_count == 0 && c.float_meaning_equality_count == 0 && c.proposition_declaration_count == 0
-        && c.proposition_application_count == 0 && c.evidence_term_count == 0 && c.evidence_contract_lane_count == 0 && c.proof_output_call_count == 0
-        && c.proof_recursive_component_catalog_count == 0 && c.suspension_call_plan_declared_count == 0 && c.suspension_call_site_count == 0 && c.suspension_call_plan_count == 0
-        && c.operation_crash_contract_count == 0 && c.target_layout_application_count == 0 && c.boundary_demand_count == 0 && c.callback_application_count == 0
-        && c.installed_interrupt_count == 0 && c.boundary_candidate_count == 0 && c.task_activation_demand_count == 0 && c.package_schema_count == 0
-        && c.package_opening_count == 0 && c.package_site_count == 0 && c.assembly_linear_disposal_count == 0
+        && (c.concrete_reach_count == 0 || (selected && installed && c.service_parent_count == 0)) && c.reach_dependency_count == 0 && c.reach_upper_bound_count == 0
+        && c.access_view_plan_count == 0 && c.access_lifecycle_plan_count == 0 && c.access_view_input_count == 0 && c.reborrow_restored_call_use_count == 0
+        && c.calling_signature_count == 0 && (installed || (c.provider_selection_count == 0 && c.provider_candidate_count == 0)) && c.provider_export_count == 0
+        && c.opaque_representation_count == 0 && c.unoptimized_behavior_count == c.machine_count && c.external_provider_count == 0 && c.provider_instance_requirements_count == 0
+        && c.callable_contract_count == 0 && c.callable_descriptor_count == 0 && c.machine_envelope_count == c.machine_count && c.float_meaning_projection_count == 0
+        && c.float_meaning_equality_count == 0 && c.proposition_declaration_count == 0 && c.proposition_application_count == 0 && c.evidence_term_count == 0
+        && c.evidence_contract_lane_count == 0 && c.proof_output_call_count == 0 && c.proof_recursive_component_catalog_count == 0 && c.suspension_call_plan_declared_count == 0
+        && c.suspension_call_site_count == 0 && c.suspension_call_plan_count == 0 && c.operation_crash_contract_count == 0 && c.target_layout_application_count == 0
+        && c.boundary_demand_count == 0 && c.callback_application_count == 0 && c.installed_interrupt_count == 0 && c.boundary_candidate_count == 0
+        && c.task_activation_demand_count == 0 && c.package_schema_count == 0 && c.package_opening_count == 0 && c.package_site_count == 0 && c.assembly_linear_disposal_count == 0
 }
 
 // Boundary declarations are sorted by ID. Optional envelopes are indexed
@@ -630,7 +630,7 @@ public machine bind_program_graph(
     mutable all: Selection;
     mutable p: |cursor|::Cursor = |cursor|::Cursor { offset: first_table };
     transition {
-        bodies.length != 0 && (root != 0 || bodies.length != counts.boundary_machine_count) -> false,
+        bodies.length != 0 && bodies.length != counts.boundary_machine_count -> false,
         !admissible_tables(counts, root != 0, bodies.length != 0, local_records) || count > graph.rows.length || tables.proof_scope_end > bytes.length -> false,
         counts.boundary_machine_count > tables.boundary_machines.length || counts.boundary_envelope_count > tables.boundary_envelopes.length -> false,
         !boundary_declarations(@tables.boundary_machines[..counts.boundary_machine_count], @tables.boundary_envelopes[..counts.boundary_envelope_count], identities.length) ->
@@ -643,7 +643,9 @@ public machine bind_program_graph(
             false,
         root == 0 && !selected_seals(@all, count, evidence, checked, 0) -> false,
         root != 0 && !select_closure(graph, root, evidence, checked) -> false,
-        _ -> bind_machines(bytes, tables, graph, 0)
+        counts.concrete_reach_count > tables.concrete_reach.length -> false,
+        !installed_services(@tables.concrete_reach[..counts.concrete_reach_count], @tables.boundary_machines[..counts.boundary_machine_count], 0) -> false,
+        _ -> bind_machines(bytes, tables, graph, root, @tables.concrete_reach[..counts.concrete_reach_count], 0)
     }
 }
 
@@ -1363,10 +1365,96 @@ machine summary_calls(
     }
 }
 
+// Only the target-selected closure has an installation. Its concrete
+// root reach may name only services owned by checked, bound boundaries.
+machine installed_services(
+    services: @[u64],
+    boundaries: @[|access|::BoundaryMachineRow],
+    i: u64
+) -> bool
+    requires i <= services.length
+    terminates by services.length - i
+{
+    transition {
+        i == services.length -> true,
+        services[i] == 0 || !owned(boundaries, services[i], 0) -> false,
+        _ -> installed_services(services, boundaries, i + 1)
+    }
+    machine owned(
+        rows: @[|access|::BoundaryMachineRow],
+        service: u64,
+        i: u64
+    ) -> bool
+        requires i <= rows.length
+        terminates by rows.length - i
+    {
+        transition {
+            i == rows.length -> false,
+            rows[i].has_owning_service && rows[i].owning_service == service -> true,
+            _ -> owned(rows, service, i + 1)
+        }
+    }
+}
+
+// Root IDs are strictly ordered by the catalog. The entry must publish
+// that exact list. A helper can publish a subset of the same services.
+machine closed_reach(
+    bytes: @[u8],
+    roots: @[u64],
+    entry: bool,
+    envelope: |ccat|::EnvelopeSummary
+) -> bool {
+    let count: u64 = envelope.service_reach_count;
+    mutable p: |cursor|::Cursor = |cursor|::Cursor { offset: envelope.service_reach_start };
+    transition {
+        count > roots.length || (entry && count != roots.length) -> false,
+        count == 0 -> true,
+        _ -> count <= 4294967295 && count_is(bytes, @mutable p, count as u32) && subset(bytes, @mutable p, roots, 0, count)
+    }
+    machine subset(
+        bytes: @[u8],
+        p: @mutable |cursor|::Cursor,
+        roots: @[u64],
+        i: u64,
+        left: u64
+    ) -> bool
+        requires i <= roots.length
+        terminates by left
+    {
+        transition left == 0 {
+            true -> true,
+            false -> {
+                let service: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, p);
+                let at: u64 = seek(roots, i, service.value);
+                transition service.ok && at < roots.length {
+                    false -> false,
+                    true -> subset(bytes, p, roots, at + 1, left - 1)
+                }
+            }
+        }
+    }
+    machine seek(
+        roots: @[u64],
+        i: u64,
+        id: u64
+    ) -> u64
+        requires i <= roots.length
+        terminates by roots.length - i
+    {
+        transition {
+            i >= roots.length || roots[i] > id -> roots.length,
+            roots[i] == id -> i,
+            _ -> seek(roots, i + 1, id)
+        }
+    }
+}
+
 machine bind_machines(
     bytes: @[u8],
     tables: @|catalog|::ModuleCatalogTables,
     graph: @mutable ScalarGraph,
+    root: u64,
+    roots: @[u64],
     index: u64
 ) -> bool
     requires index <= graph.rows.length
@@ -1393,7 +1481,7 @@ machine bind_machines(
                     mutable p: |cursor|::Cursor = |cursor|::Cursor { offset: behavior.operations_start };
                     transition {
                         row.decl.machine != tables.machines[slot].body.machine_id || start >= end || end > bytes.length -> false,
-                        !envelope.present || envelope.owner_id != row.decl.machine || envelope.envelope.service_reach_count != 0 || envelope.envelope.invocation_count != 0 || envelope.envelope.suspends || envelope.envelope.blocks || envelope.envelope.termination_premise_count != 0 ->
+                        !envelope.present || envelope.owner_id != row.decl.machine || !closed_reach(bytes, roots, owner == root, envelope.envelope) || envelope.envelope.invocation_count != 0 || envelope.envelope.suspends || envelope.envelope.blocks || envelope.envelope.termination_premise_count != 0 ->
                             false,
                         behavior.machine_id != row.decl.machine || behavior.operation_count < row.call_count -> false,
                         row.first_call > graph.sites.length || row.call_count > graph.sites.length - row.first_call -> false,
@@ -1402,14 +1490,18 @@ machine bind_machines(
                             false,
                         row.call_count > 1 && !|body|::distinct_call_sites(@graph.sites[row.first_call..row.first_call + row.call_count]) -> false,
                         _ -> {
-                            graph.rows[index].decl.structural_parameters = match tables.machines[slot].contract.structural_parameter_count == 0 {
+                            graph.rows[index].decl.contract.services = match envelope.envelope.service_reach_count == 0 {
+                                true -> 0,
+                                false -> envelope.envelope.service_reach_start
+                            };
+                            graph.rows[index].decl.contract.structural_parameters = match tables.machines[slot].contract.structural_parameter_count == 0 {
                                 true -> 0,
                                 false -> tables.machines[slot].contract.structural_parameters_start
                             };
                             graph.rows[index].decl.machine_start = start;
                             graph.rows[index].decl.envelope_terminates = envelope.envelope.terminates;
                             graph.rows[index].decl.machine_end = end;
-                            bind_machines(bytes, tables, graph, index + 1)
+                            bind_machines(bytes, tables, graph, root, roots, index + 1)
                         }
                     }
                 }

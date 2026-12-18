@@ -223,7 +223,7 @@ machine close_scalar(
     };
     let root: u64 = contract.entry;
     mutable bindings: [|scope|::ProviderBody; 512];
-    let installed: u64 = match native_admission && target.length != 0 && !selected && module.counts.provider_candidate_count != 0 {
+    let installed: u64 = match native_admission && target.length != 0 && module.counts.provider_candidate_count != 0 {
         true -> module.counts.boundary_machine_count,
         false -> 0
     };
@@ -494,7 +494,7 @@ machine checked_body(
         heads,
         native_admission,
         storage,
-        decl.structural_parameters
+        decl.contract
     );
     let result: u64 = decl.result_type as u64;
     let arity: u64 = body.parameter_count +| (body.layout.parameters.span.count as u64);
