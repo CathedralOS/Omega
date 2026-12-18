@@ -1106,71 +1106,121 @@ public machine build_recast_use_csr(
         }
     }
 
-    machine insert_sorted_unique(
-        points: @mutable [RecastLocation],
-        bucket_start: u64,
-        write_pos: u64,
-        item: RecastLocation
-    ) -> u64
-        requires bucket_start <= write_pos && write_pos <= points.length
-        ensures result >= write_pos && result <= points.length
+    machine bucket_is_nondecreasing(
+        slice: @[RecastLocation],
+        i: u64
+    ) -> bool
+        requires i >= 1u64 && i <= slice.length
+        terminates by slice.length - i
     {
-        let pos: u64 = find_insert_pos(points, bucket_start, write_pos, item, bucket_start);
-        transition pos < write_pos && recast_location_eq(points[pos], item) {
-            true -> write_pos,
-            false -> {
-                transition write_pos < points.length {
-                    false -> write_pos,
+        transition i < slice.length {
+            false -> true,
+            true ->
+                match recast_location_lt(slice[i], slice[i - 1u64]) {
+                    true -> false,
+                    false -> bucket_is_nondecreasing(slice, i + 1u64)
+                }
+        }
+    }
+
+    machine sift_down_loc(
+        slice: @mutable [RecastLocation],
+        root: u64,
+        end: u64,
+        steps: u64
+    )
+        requires end <= slice.length && root <= end
+        terminates by steps
+    {
+        transition steps > 0u64 && root < end / 2u64 && root < 9223372036854775807u64 {
+            false -> {},
+            true -> {
+                let left: u64 = root * 2u64 + 1u64;
+                match left < end && root < end && left < 18446744073709551615u64 {
+                    false -> {},
                     true -> {
-                        shift_right(points, pos, write_pos);
-                        points[pos] = item;
-                        write_pos + 1u64
+                        let right: u64 = left + 1u64;
+                        let best_left: u64 = match recast_location_lt(slice[root], slice[left]) {
+                            true -> left,
+                            false -> root
+                        };
+                        let best: u64 = match right < end {
+                            true ->
+                                match recast_location_lt(slice[best_left], slice[right]) {
+                                    true -> right,
+                                    false -> best_left
+                                },
+                            false -> best_left
+                        };
+                        match best != root && best < end {
+                            true -> {
+                                let tmp: RecastLocation = slice[root];
+                                slice[root] = slice[best];
+                                slice[best] = tmp;
+                                sift_down_loc(slice, best, end, steps - 1u64)
+                            },
+                            false -> {}
+                        }
                     }
                 }
             }
         }
     }
 
-    machine find_insert_pos(
-        points: @[RecastLocation],
-        bucket_start: u64,
-        write_pos: u64,
-        item: RecastLocation,
-        i: u64
-    ) -> u64
-        requires bucket_start <= i && i <= write_pos && write_pos <= points.length
-        ensures result >= bucket_start && result <= write_pos
-        terminates by write_pos - i
+    machine heapify_loc(
+        slice: @mutable [RecastLocation],
+        rem: u64
+    )
+        requires rem <= slice.length
+        terminates by rem
     {
-        transition i < write_pos {
-            false -> write_pos,
+        transition rem > 0u64 {
+            false -> {},
             true -> {
-                transition recast_location_lt(points[i], item) {
-                    true -> find_insert_pos(points, bucket_start, write_pos, item, i + 1u64),
-                    false -> i
-                }
+                let root: u64 = rem - 1u64;
+                sift_down_loc(slice, root, slice.length, 64u64);
+                heapify_loc(slice, root)
             }
         }
     }
 
-    machine shift_right(
-        points: @mutable [RecastLocation],
-        stop_pos: u64,
-        cursor: u64
+    machine drain_loc(
+        slice: @mutable [RecastLocation],
+        end: u64
     )
-        requires stop_pos <= cursor && cursor < points.length
-        terminates by cursor - stop_pos
+        requires end <= slice.length
+        terminates by end
     {
-        transition cursor > stop_pos {
+        transition end > 1u64 {
+            false -> {},
             true -> {
-                points[cursor] = points[cursor - 1u64];
-                shift_right(points, stop_pos, cursor - 1u64)
-            },
-            false -> {}
+                let last: u64 = end - 1u64;
+                let top: RecastLocation = slice[0u64];
+                slice[0u64] = slice[last];
+                slice[last] = top;
+                sift_down_loc(slice, 0u64, last, 64u64);
+                drain_loc(slice, last)
+            }
         }
     }
 
-    machine compact_one_bucket(
+    machine sort_bucket_loc(
+        slice: @mutable [RecastLocation]
+    ) {
+        match slice.length <= 1u64 {
+            true -> {},
+            false ->
+                match bucket_is_nondecreasing(@slice[..], 1u64) {
+                    true -> {},
+                    false -> {
+                        heapify_loc(slice, slice.length / 2u64);
+                        drain_loc(slice, slice.length);
+                    }
+                }
+        }
+    }
+
+    machine dedup_sorted_bucket(
         points: @mutable [RecastLocation],
         bucket_start: u64,
         write_pos: u64,
@@ -1185,13 +1235,30 @@ public machine build_recast_use_csr(
             false -> write_pos,
             true -> {
                 let item: RecastLocation = points[read_pos];
-                let next_write: u64 = insert_sorted_unique(points, bucket_start, write_pos, item);
-                transition bucket_start <= next_write && next_write <= read_pos + 1u64 {
-                    true -> compact_one_bucket(points, bucket_start, next_write, read_pos + 1u64, orig_end),
-                    false -> write_pos
+                let is_dup: bool = write_pos > bucket_start && recast_location_eq(points[write_pos - 1u64], item);
+                match is_dup {
+                    true -> dedup_sorted_bucket(points, bucket_start, write_pos, read_pos + 1u64, orig_end),
+                    false -> {
+                        points[write_pos] = item;
+                        dedup_sorted_bucket(points, bucket_start, write_pos + 1u64, read_pos + 1u64, orig_end)
+                    }
                 }
             }
         }
+    }
+
+    machine compact_one_bucket(
+        points: @mutable [RecastLocation],
+        bucket_start: u64,
+        write_pos: u64,
+        read_pos: u64,
+        orig_end: u64
+    ) -> u64
+        requires bucket_start <= write_pos && write_pos <= read_pos && read_pos <= orig_end && orig_end <= points.length
+        ensures result <= orig_end
+    {
+        sort_bucket_loc(@mutable points[read_pos..orig_end]);
+        dedup_sorted_bucket(points, bucket_start, write_pos, read_pos, orig_end)
     }
 
     machine compact_buckets(
