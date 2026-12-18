@@ -83,6 +83,47 @@ public machine tte_has_captured_supply(
     |lr|::lr_has_captured_supply(res, supply_app, app_sig)
 }
 
+public machine tte_has_captured_supply_slice(
+    captured_supplies: @[|lr|::SupplyPair],
+    len: u64,
+    supply_app: u32,
+    app_sig: u64
+) -> bool {
+    |lr|::lr_has_captured_supply_slice(captured_supplies, len, supply_app, app_sig)
+}
+
+public machine tte_retain_live_applications_into(
+    parents: @[|lr|::ParentRow],
+    removed_symbols: @[u32],
+    live_machines: @[u32],
+    capture_instances: @[u32],
+    captures: @[|lr|::CapturedSupplyRow],
+    data_apps: @[|lr|::DataImplAppRow],
+    trait_apps: @[|lr|::TraitImplAppRow],
+    applied_roots: @[|lr|::AppliedRootRow],
+    captured_supplies_out: @mutable [|lr|::SupplyPair],
+    retained_data_out: @mutable [u32],
+    retained_trait_out: @mutable [u32]
+) -> |lr|::RetentionSliceCounts
+    ensures result.captured_supplies_len <= captured_supplies_out.length
+    ensures result.retained_data_len <= retained_data_out.length
+    ensures result.retained_trait_len <= retained_trait_out.length
+{
+    |lr|::lr_retain_live_applications_into(
+        parents,
+        removed_symbols,
+        live_machines,
+        capture_instances,
+        captures,
+        data_apps,
+        trait_apps,
+        applied_roots,
+        captured_supplies_out,
+        retained_data_out,
+        retained_trait_out
+    )
+}
+
 // 9. selection/selection_exclusions.omg
 public machine tte_exclusions_init(
     ex: @mutable |se|::AuthoredSelectionExclusions
