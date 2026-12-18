@@ -5,6 +5,14 @@ public trait BackendWasmLowerFunctionAndCoroutineTests {
         crashes? Trap;
 }
 
+public data BackendWasmLowerFunctionAndCoroutineTestFn = machine() crashes? Trap;
+
+public machine run_wasm_lower_function_and_coroutine_test<const Test: BackendWasmLowerFunctionAndCoroutineTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine require_true(
     condition: bool
 )
@@ -174,18 +182,10 @@ machine fill_chain_workers(
             match idx < 23u64 {
                 true -> {
                     deps[idx] = 1000u64 + idx + 1u64;
-                    rows[idx] = |lower_mod|::WorkerDepCsrRow {
-                        worker_id: 1000u64 + idx,
-                        dep_start: idx,
-                        dep_count: 1u64
-                    };
+                    rows[idx] = |lower_mod|::WorkerDepCsrRow { worker_id: 1000u64 + idx, dep_start: idx, dep_count: 1u64 };
                 },
                 false -> {
-                    rows[idx] = |lower_mod|::WorkerDepCsrRow {
-                        worker_id: 1000u64 + idx,
-                        dep_start: 0u64,
-                        dep_count: 0u64
-                    };
+                    rows[idx] = |lower_mod|::WorkerDepCsrRow { worker_id: 1000u64 + idx, dep_start: 0u64, dep_count: 0u64 };
                 }
             };
             fill_chain_workers(rows, deps, idx + 1u64)
@@ -313,4 +313,3 @@ public machine test_unbounded_indirect_table_and_worker_toposort_csr()
     );
     require_true(!small_out_buf.ok && small_out_buf.ordered_count == 0u64);
 }
-

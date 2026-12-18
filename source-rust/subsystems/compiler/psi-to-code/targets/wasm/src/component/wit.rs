@@ -315,11 +315,7 @@ pub fn structural_to_wit_type(
         return None;
     }
     let layout = layouts.get(struct_id)?;
-    let decl = module
-        .types
-        .structural_types
-        .iter()
-        .find(|d| d.id == struct_id);
+    let decl = module.structural_type(struct_id);
     let raw_name = decl
         .and_then(|d| module.identities.text(d.identity))
         .unwrap_or("record");
@@ -332,11 +328,7 @@ pub fn structural_to_wit_type(
                 Some(WitType::ListU8)
             }
             StructuralTypeShape::ElementView { element, .. } => {
-                let element = module
-                    .types
-                    .structural_types
-                    .iter()
-                    .find(|record| record.id == *element)?;
+                let element = module.structural_type(*element)?;
                 match &element.shape {
                     StructuralTypeShape::PrimitiveScalar(ScalarType::Integer(integer))
                         if integer.sign() == IntegerSign::Unsigned && integer.bits() == Some(8) =>
@@ -358,7 +350,11 @@ pub fn structural_to_wit_type(
             });
             for (idx, fl) in fields.iter().enumerate() {
                 let raw_fname = decl_fields
-                    .and_then(|dfs| dfs.iter().find(|f| f.id == fl.id))
+                    .and_then(|dfs| {
+                        dfs.get(idx)
+                            .filter(|f| f.id == fl.id)
+                            .or_else(|| dfs.iter().find(|f| f.id == fl.id))
+                    })
                     .and_then(|f| module.identities.text(f.identity))
                     .unwrap_or("field");
                 let mut fname = to_kebab_ident(raw_fname, &format!("f{idx}"));
@@ -413,6 +409,58 @@ pub fn structural_to_wit_type(
     }
 }
 
+enum AbstractFunctionIndex<'a, T> {
+    Linear(&'a [T]),
+    DirectSorted(&'a [T]),
+    Sorted {
+        items: &'a [T],
+        order: Vec<(semantic_vocabulary::MachineId, usize)>,
+    },
+}
+
+impl<'a, T> AbstractFunctionIndex<'a, T> {
+    fn new(
+        items: &'a [T],
+        query_count: usize,
+        key_of: impl Fn(&T) -> semantic_vocabulary::MachineId,
+    ) -> Self {
+        if query_count <= 1 || items.len() <= 4 {
+            return Self::Linear(items);
+        }
+        if items.is_sorted_by_key(&key_of) {
+            return Self::DirectSorted(items);
+        }
+        let mut order: Vec<_> = items
+            .iter()
+            .enumerate()
+            .map(|(idx, item)| (key_of(item), idx))
+            .collect();
+        order.sort_by_key(|&(id, _)| id);
+        Self::Sorted { items, order }
+    }
+
+    fn find(
+        &self,
+        machine: semantic_vocabulary::MachineId,
+        key_of: impl Fn(&T) -> semantic_vocabulary::MachineId,
+    ) -> Option<&'a T> {
+        match self {
+            Self::Linear(items) => items.iter().find(|item| key_of(item) == machine),
+            Self::DirectSorted(items) => {
+                let pos = items.partition_point(|item| key_of(item) < machine);
+                items.get(pos).filter(|item| key_of(item) == machine)
+            }
+            Self::Sorted { items, order } => {
+                let pos = order.partition_point(|&(id, _)| id < machine);
+                order
+                    .get(pos)
+                    .filter(|&&(id, _)| id == machine)
+                    .map(|&(_, idx)| &items[idx])
+            }
+        }
+    }
+}
+
 /// Plans Canonical ABI WIT exports and synthesizes wrapper functions into `functions`
 /// whenever an exported Omega machine takes or returns structural values (`string`,
 /// `list<u8>`, `record`), or has `> 16` flat parameters.
@@ -436,12 +484,13 @@ pub(crate) fn prepare_wit_exports(
 ) -> Vec<WitExportSpec> {
     let mut out = Vec::new();
     let mut used_wit_names = FlatSet::new();
+    let fn_index = AbstractFunctionIndex::new(&plan.functions, export_specs.len(), |f| f.machine);
 
     for spec in export_specs {
         let Some(meta) = fn_metas.get(&spec.machine_id) else {
             continue;
         };
-        let Some(abs_fn) = plan.functions.iter().find(|f| f.machine == spec.machine_id) else {
+        let Some(abs_fn) = fn_index.find(spec.machine_id, |f| f.machine) else {
             continue;
         };
         let mut wit_name = to_kebab_ident(&spec.export_name, "export");
@@ -457,7 +506,7 @@ pub(crate) fn prepare_wit_exports(
             }
         }
 
-        let machine = module.machines.iter().find(|m| m.id == spec.machine_id);
+        let machine = module.machine(spec.machine_id);
         let param_order: Vec<BoundaryParameterKind> = machine
             .map(|m| m.contract.parameter_order.clone())
             .filter(|ord| {
@@ -1344,5 +1393,41 @@ mod tests {
         assert!(rendered.contains("  record pair {\n    label: string,\n    count: u32,\n  }\n"));
         assert!(rendered.contains("  export wasi:cli/run@0.2.0;\n"));
         assert!(rendered.contains("  export sum-pair: func(input: pair) -> u64;\n"));
+    }
+
+    #[test]
+    fn abstract_function_index_agrees_across_all_modes() {
+        let mid = |n: u64| semantic_vocabulary::MachineId::new(n).expect("non-zero");
+        let sorted = [
+            (mid(1), 10u32),
+            (mid(2), 20),
+            (mid(4), 40),
+            (mid(5), 50),
+            (mid(8), 80),
+        ];
+        let unsorted = [
+            (mid(5), 50u32),
+            (mid(1), 10),
+            (mid(8), 80),
+            (mid(2), 20),
+            (mid(4), 40),
+        ];
+
+        let linear = AbstractFunctionIndex::new(&unsorted, 1, |&(id, _)| id);
+        assert!(matches!(linear, AbstractFunctionIndex::Linear(_)));
+
+        let direct = AbstractFunctionIndex::new(&sorted, 5, |&(id, _)| id);
+        assert!(matches!(direct, AbstractFunctionIndex::DirectSorted(_)));
+
+        let indexed = AbstractFunctionIndex::new(&unsorted, 5, |&(id, _)| id);
+        assert!(matches!(indexed, AbstractFunctionIndex::Sorted { .. }));
+
+        for raw in 1u64..=9u64 {
+            let key = mid(raw);
+            let expected = unsorted.iter().find(|&&(id, _)| id == key);
+            assert_eq!(linear.find(key, |&(id, _)| id), expected);
+            assert_eq!(direct.find(key, |&(id, _)| id), expected);
+            assert_eq!(indexed.find(key, |&(id, _)| id), expected);
+        }
     }
 }

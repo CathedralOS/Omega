@@ -240,7 +240,7 @@ impl SelectedFunction {
         if jumps.is_empty() {
             return;
         }
-        jumps.sort_unstable_by_key(|&(id, _)| id);
+        sort_by_key_if_needed(&mut jumps, |&(id, _)| id);
         let mut visited: Vec<BlockId> = Vec::new();
         for block in &mut self.blocks {
             for instruction in &mut block.code {
@@ -254,11 +254,10 @@ impl SelectedFunction {
                                 .ok()
                                 .map(|index| jumps[index].1)
                         },
-                        |id| {
-                            if visited.contains(&id) {
-                                false
-                            } else {
-                                visited.push(id);
+                        |id| match visited.binary_search(&id) {
+                            Ok(_) => false,
+                            Err(pos) => {
+                                visited.insert(pos, id);
                                 true
                             }
                         },
@@ -319,7 +318,7 @@ pub(crate) fn select_with_descriptors(
             }
         }
     }
-    value_types.sort_unstable_by_key(|&(id, _)| id);
+    sort_by_key_if_needed(&mut value_types, |&(id, _)| id);
     value_types.dedup_by_key(|(id, _)| *id);
     let native_geometry = function
         .structural
@@ -1053,7 +1052,7 @@ pub(crate) fn select_with_descriptors(
             _ => {}
         }
     }
-    block_structural_params.sort_unstable_by_key(|&(place, _)| place);
+    sort_by_key_if_needed(&mut block_structural_params, |&(place, _)| place);
     let mut max_owned_binding_scratch_words = 0usize;
     let mut record_edge_bindings = |bindings: &[LegalizedStructuralBinding]| -> Result<(), String> {
         let mut owned_count = 0usize;
@@ -1150,22 +1149,22 @@ pub(crate) fn select_with_descriptors(
         }
         AlphaResultPassing::NoneOrZeroSized | AlphaResultPassing::DirectWord { .. } => None,
     };
-    locals.sort_unstable_by_key(|&(place, _)| place);
+    sort_by_key_if_needed(&mut locals, |&(place, _)| place);
     if locals.windows(2).any(|pair| pair[0].0 == pair[1].0) {
         return Err("duplicate Alpha local place establishment".into());
     }
-    param_pointers.sort_unstable();
-    readonly_param_places.sort_unstable();
-    scalar_ref_descriptors.sort_unstable();
+    sort_if_needed(&mut param_pointers);
+    sort_if_needed(&mut readonly_param_places);
+    sort_if_needed(&mut scalar_ref_descriptors);
     scalar_ref_descriptors.dedup();
-    primitive_locals.sort_unstable_by_key(|&(place, _)| place);
-    place_types.sort_unstable_by_key(|&(place, _)| place);
-    array_locals.sort_unstable_by_key(|&(place, _)| place);
-    structural_arrays.sort_unstable_by_key(|&(place, _)| place);
-    element_views.sort_unstable_by_key(|&(place, _)| place);
-    record_fields.sort_unstable_by_key(|&(key, _)| key);
-    sum_cases.sort_unstable_by_key(|&(key, _)| key);
-    byte_locals.sort_unstable_by_key(|&(place, _)| place);
+    sort_by_key_if_needed(&mut primitive_locals, |&(place, _)| place);
+    sort_by_key_if_needed(&mut place_types, |&(place, _)| place);
+    sort_by_key_if_needed(&mut array_locals, |&(place, _)| place);
+    sort_by_key_if_needed(&mut structural_arrays, |&(place, _)| place);
+    sort_by_key_if_needed(&mut element_views, |&(place, _)| place);
+    sort_by_key_if_needed(&mut record_fields, |&(key, _)| key);
+    sort_by_key_if_needed(&mut sum_cases, |&(key, _)| key);
+    sort_by_key_if_needed(&mut byte_locals, |&(place, _)| place);
     let mut selector = Selector {
         machine: function.machine,
         descriptors,
@@ -1292,6 +1291,18 @@ impl<'a> Selector<'a> {
         let label = Label::Local(self.machine, self.next_label);
         self.next_label += 1;
         label
+    }
+}
+
+fn sort_if_needed<T: Ord>(items: &mut [T]) {
+    if items.len() > 1 && !items.is_sorted() {
+        items.sort_unstable();
+    }
+}
+
+fn sort_by_key_if_needed<T, K: Ord>(items: &mut [T], mut key_of: impl FnMut(&T) -> K) {
+    if items.len() > 1 && !items.is_sorted_by_key(&mut key_of) {
+        items.sort_unstable_by_key(key_of);
     }
 }
 

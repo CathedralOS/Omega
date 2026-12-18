@@ -13,6 +13,14 @@ public trait WasmEnvelopeTests {
         crashes? Trap;
 }
 
+public data WasmEnvelopeTestFn = machine() crashes? Trap;
+
+public machine run_wasm_envelope_test<const Test: WasmEnvelopeTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine require_ok(
     cond: bool
 )

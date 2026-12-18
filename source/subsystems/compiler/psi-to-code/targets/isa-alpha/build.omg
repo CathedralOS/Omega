@@ -10,6 +10,6 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../representations/bound-framed-machine" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../representations/selected-instructions" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../representations/target-operations/target-vocabulary" }));
-    _ = builder.tests.group::<|ft|::AlphaFrameTests::run>();
-    _ = builder.tests.group::<|bt|::AlphaBindingTests::run>();
+    _ = builder.tests.group::<|ft|::AlphaFrameTests::run, |ft|::run_alpha_frame_test>();
+    _ = builder.tests.group::<|bt|::AlphaBindingTests::run, |bt|::run_alpha_binding_test>();
 }
