@@ -287,3 +287,403 @@ public machine test_arena_exhaustion_fails_closed_without_invalid_children()
     // Interning a term with an INVALID_U32 child directly must also fail closed.
     require_true(|pe|::mk_id(@mutable a, int_ty, x0, |pe|::INVALID_U32) == |pe|::INVALID_U32);
 }
+
+machine build_identity_chain_loop(
+    h: @mutable |pe|::EqArenaHeader,
+    terms: @mutable [|pe|::EqTerm],
+    atoms: @mutable [u32],
+    id_types: @mutable [u32],
+    id_evs: @mutable [u32],
+    idx: u64,
+    hops: u64
+)
+    requires hops <= 100000u64 && hops <= id_types.length && hops <= id_evs.length && hops < atoms.length && idx <= hops
+    terminates by hops - idx
+{
+    match idx >= hops {
+        true -> {},
+        false -> {
+            let next_atom: u32 = |pe|::mk_atom_slice(h, terms, (idx + 1u64) as u32);
+            atoms[idx + 1u64] = next_atom;
+            let lhs: u32 = match (idx & 1u64) == 0u64 {
+                true -> atoms[idx],
+                false -> next_atom
+            };
+            let rhs: u32 = match (idx & 1u64) == 0u64 {
+                true -> next_atom,
+                false -> atoms[idx]
+            };
+            id_types[idx] = |pe|::mk_id_slice(h, terms, h.int_ty, lhs, rhs);
+            id_evs[idx] = |pe|::mk_atom_slice(h, terms, 1000u32 + (idx as u32));
+            build_identity_chain_loop(h, terms, atoms, id_types, id_evs, idx + 1u64, hops)
+        }
+    }
+}
+
+machine build_nested_sigma_loop(
+    h: @mutable |pe|::EqArenaHeader,
+    terms: @mutable [|pe|::EqTerm],
+    base_ty: u32,
+    tag_offset: u32,
+    depth: u32
+) -> u32
+    requires tag_offset <= 1000000u32 && depth <= 1000000u32
+    terminates by depth
+{
+    match depth == 0u32 {
+        true -> base_ty,
+        false -> {
+            let lit: u32 = |pe|::mk_int_lit_slice(h, terms, (tag_offset as i64) + (depth as i64));
+            let le_self: u32 = |pe|::mk_le_slice(h, terms, lit, lit);
+            let inner: u32 = build_nested_sigma_loop(h, terms, base_ty, tag_offset, depth - 1u32);
+            |pe|::mk_sigma_slice(h, terms, le_self, inner)
+        }
+    }
+}
+
+machine build_nested_sigma_atoms_loop(
+    h: @mutable |pe|::EqArenaHeader,
+    terms: @mutable [|pe|::EqTerm],
+    base_ty: u32,
+    atom_base: u32,
+    depth: u32
+) -> u32
+    requires atom_base <= 1000000u32 && depth <= 1000000u32
+    terminates by depth
+{
+    match depth == 0u32 {
+        true -> base_ty,
+        false -> {
+            let elem: u32 = |pe|::mk_atom_slice(h, terms, atom_base + depth);
+            let inner: u32 = build_nested_sigma_atoms_loop(h, terms, base_ty, atom_base, depth - 1u32);
+            |pe|::mk_sigma_slice(h, terms, elem, inner)
+        }
+    }
+}
+
+machine build_left_nested_sigma_atoms_loop(
+    h: @mutable |pe|::EqArenaHeader,
+    terms: @mutable [|pe|::EqTerm],
+    base_ty: u32,
+    atom_base: u32,
+    depth: u32
+) -> u32
+    requires atom_base <= 1000000u32 && depth <= 1000000u32
+    terminates by depth
+{
+    match depth == 0u32 {
+        true -> base_ty,
+        false -> {
+            let elem: u32 = |pe|::mk_atom_slice(h, terms, atom_base + depth);
+            let inner: u32 = build_left_nested_sigma_atoms_loop(h, terms, base_ty, atom_base, depth - 1u32);
+            |pe|::mk_sigma_slice(h, terms, inner, elem)
+        }
+    }
+}
+
+machine dirty_u32_loop(
+    arr: @mutable [u32],
+    val: u32,
+    idx: u64
+)
+    requires idx <= arr.length
+    terminates by arr.length - idx
+{
+    match idx >= arr.length {
+        true -> {},
+        false -> {
+            arr[idx] = val;
+            dirty_u32_loop(arr, val, idx + 1u64)
+        }
+    }
+}
+
+machine dirty_u8_loop(
+    arr: @mutable [u8],
+    val: u8,
+    idx: u64
+)
+    requires idx <= arr.length
+    terminates by arr.length - idx
+{
+    match idx >= arr.length {
+        true -> {},
+        false -> {
+            arr[idx] = val;
+            dirty_u8_loop(arr, val, idx + 1u64)
+        }
+    }
+}
+
+machine dirty_bool_loop(
+    arr: @mutable [bool],
+    val: bool,
+    idx: u64
+)
+    requires idx <= arr.length
+    terminates by arr.length - idx
+{
+    match idx >= arr.length {
+        true -> {},
+        false -> {
+            arr[idx] = val;
+            dirty_bool_loop(arr, val, idx + 1u64)
+        }
+    }
+}
+
+public machine test_propositions_equality_unbounded_slices()
+    satisfies PropositionsEqualityTests::run
+    crashes? Trap
+{
+    // 1. Fail-closed header init on undersized term slice (< 5 builtins).
+    mutable tiny_h: |pe|::EqArenaHeader;
+    mutable tiny_terms: [|pe|::EqTerm; 4];
+    require_true(!|pe|::eq_arena_header_init(@mutable tiny_h, @mutable tiny_terms[..]));
+
+    // 2. Unbounded slice arena (>128 terms) + 48-hop identity chain (49 vertices > 32, 96 directed edges > 64).
+    mutable h: |pe|::EqArenaHeader;
+    mutable terms: [|pe|::EqTerm; 1024];
+    require_true(|pe|::eq_arena_header_init(@mutable h, @mutable terms[..]));
+
+    mutable atoms: [u32; 49];
+    mutable id_types: [u32; 48];
+    mutable id_evs: [u32; 48];
+    atoms[0u64] = |pe|::mk_atom_slice(@mutable h, @mutable terms[..], 0u32);
+    build_identity_chain_loop(@mutable h, @mutable terms[..], @mutable atoms[..], @mutable id_types[..], @mutable id_evs[..], 0u64, 48u64);
+    require_true(h.count > 128u32);
+
+    let goal0_48: u32 = |pe|::mk_id_slice(@mutable h, @mutable terms[..], h.int_ty, atoms[0u64], atoms[48u64]);
+    mutable verts: [|pe|::IdVertSlot; 64];
+    mutable term_to_vert: [u32; 1024];
+    mutable edges: [|pe|::IdEdgeSlot; 128];
+    mutable queue: [u32; 64];
+    mutable path: [|pe|::Equation; 64];
+    dirty_u32_loop(@mutable term_to_vert[..], 7u32, 0u64);
+
+    let chain_res: u32 = |pe|::identity_chain_evidence_slice(
+        @mutable h,
+        @mutable terms[..],
+        goal0_48,
+        @id_types[..],
+        @id_evs[..],
+        @mutable verts[..],
+        @mutable term_to_vert[..],
+        @mutable edges[..],
+        @mutable queue[..],
+        @mutable path[..]
+    );
+    require_true(chain_res != |pe|::INVALID_U32);
+    match (chain_res as u64) < terms.length {
+        true -> {
+            let root: |pe|::EqTerm = terms[chain_res as u64];
+            require_true(root.kind == |pe|::TK_TRANS);
+            require_true(root.c == atoms[32u64]);
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+
+    // Empty term_to_vert falls back cleanly to linear vertex scan.
+    let chain_no_map: u32 = |pe|::identity_chain_evidence_slice(
+        @mutable h,
+        @mutable terms[..],
+        goal0_48,
+        @id_types[..],
+        @id_evs[..],
+        @mutable verts[..],
+        @mutable term_to_vert[0u64..0u64],
+        @mutable edges[..],
+        @mutable queue[..],
+        @mutable path[..]
+    );
+    require_true(chain_no_map == chain_res);
+
+    // Fail-closed checks for undersized verts, edges, queue, and path slices.
+    require_true(|pe|::identity_chain_evidence_slice(
+        @mutable h,
+        @mutable terms[..],
+        goal0_48,
+        @id_types[..],
+        @id_evs[..],
+        @mutable verts[0u64..40u64],
+        @mutable term_to_vert[..],
+        @mutable edges[..],
+        @mutable queue[..],
+        @mutable path[..]
+    ) == |pe|::INVALID_U32);
+    require_true(|pe|::identity_chain_evidence_slice(
+        @mutable h,
+        @mutable terms[..],
+        goal0_48,
+        @id_types[..],
+        @id_evs[..],
+        @mutable verts[..],
+        @mutable term_to_vert[..],
+        @mutable edges[0u64..80u64],
+        @mutable queue[..],
+        @mutable path[..]
+    ) == |pe|::INVALID_U32);
+    require_true(|pe|::identity_chain_evidence_slice(
+        @mutable h,
+        @mutable terms[..],
+        goal0_48,
+        @id_types[..],
+        @id_evs[..],
+        @mutable verts[..],
+        @mutable term_to_vert[..],
+        @mutable edges[..],
+        @mutable queue[0u64..32u64],
+        @mutable path[..]
+    ) == |pe|::INVALID_U32);
+    require_true(|pe|::identity_chain_evidence_slice(
+        @mutable h,
+        @mutable terms[..],
+        goal0_48,
+        @id_types[..],
+        @id_evs[..],
+        @mutable verts[..],
+        @mutable term_to_vert[..],
+        @mutable edges[..],
+        @mutable queue[..],
+        @mutable path[0u64..32u64]
+    ) == |pe|::INVALID_U32);
+
+    // 3. Unbounded closed_inhabitant_slice (>32-deep Sigma chain & >128 terms, dirty term_state).
+    let n3: u32 = |pe|::mk_int_lit_slice(@mutable h, @mutable terms[..], 3i64);
+    let n7: u32 = |pe|::mk_int_lit_slice(@mutable h, @mutable terms[..], 7i64);
+    let lt_37: u32 = |pe|::mk_lt_slice(@mutable h, @mutable terms[..], n3, n7);
+    let deep_inh_goal: u32 = build_nested_sigma_loop(@mutable h, @mutable terms[..], lt_37, 100u32, 40u32);
+    mutable inh_stack: [|pe|::InhFrame; 64];
+    mutable term_state: [u8; 1024];
+    mutable term_val: [u32; 1024];
+    dirty_u8_loop(@mutable term_state[..], 2u8, 0u64);
+    dirty_u32_loop(@mutable term_val[..], |pe|::INVALID_U32, 0u64);
+
+    let inh_res: u32 = |pe|::closed_inhabitant_slice(
+        @mutable h,
+        @mutable terms[..],
+        deep_inh_goal,
+        @mutable inh_stack[..],
+        @mutable term_state[..],
+        @mutable term_val[..]
+    );
+    require_true(inh_res != |pe|::INVALID_U32);
+    match (inh_res as u64) < terms.length {
+        true -> {
+            require_true(terms[inh_res as u64].kind == |pe|::TK_PAIR);
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+    // Fail-closed on undersized inh_stack and term_state.
+    require_true(|pe|::closed_inhabitant_slice(
+        @mutable h,
+        @mutable terms[..],
+        deep_inh_goal,
+        @mutable inh_stack[0u64..16u64],
+        @mutable term_state[..],
+        @mutable term_val[..]
+    ) == |pe|::INVALID_U32);
+    require_true(|pe|::closed_inhabitant_slice(
+        @mutable h,
+        @mutable terms[..],
+        deep_inh_goal,
+        @mutable inh_stack[..],
+        @mutable term_state[0u64..32u64],
+        @mutable term_val[0u64..32u64]
+    ) == |pe|::INVALID_U32);
+
+    // 4. Unbounded refute_conjunction_slice (72-deep left-nested Sigma > 64 stack cap, dirty visited).
+    let bad_two: u32 = |pe|::mk_id_slice(@mutable h, @mutable terms[..], h.two, h.two_one, h.two_zero);
+    let deep_bad_conj: u32 = build_left_nested_sigma_atoms_loop(@mutable h, @mutable terms[..], bad_two, 2000u32, 72u32);
+    let conj_ev: u32 = |pe|::mk_atom_slice(@mutable h, @mutable terms[..], 3000u32);
+    mutable ref_p_stack: [u32; 96];
+    mutable ref_e_stack: [u32; 96];
+    mutable ref_visited: [bool; 1024];
+    dirty_bool_loop(@mutable ref_visited[..], true, 0u64);
+
+    let refut_res: u32 = |pe|::refute_conjunction_slice(
+        @mutable h,
+        @mutable terms[..],
+        deep_bad_conj,
+        conj_ev,
+        goal0_48,
+        @mutable ref_p_stack[..],
+        @mutable ref_e_stack[..],
+        @mutable ref_visited[..],
+        @mutable inh_stack[..],
+        @mutable term_state[..],
+        @mutable term_val[..]
+    );
+    require_true(refut_res != |pe|::INVALID_U32);
+    // Fail-closed when p_stack/e_stack is smaller than nesting depth.
+    require_true(|pe|::refute_conjunction_slice(
+        @mutable h,
+        @mutable terms[..],
+        deep_bad_conj,
+        conj_ev,
+        goal0_48,
+        @mutable ref_p_stack[0u64..32u64],
+        @mutable ref_e_stack[0u64..32u64],
+        @mutable ref_visited[..],
+        @mutable inh_stack[..],
+        @mutable term_state[..],
+        @mutable term_val[..]
+    ) == |pe|::INVALID_U32);
+
+    // 5. Unbounded oriented_coercion_slice (50-deep Sigma > 64 frames and > 780 potential).
+    mutable ch: |pe|::EqArenaHeader;
+    mutable cterms: [|pe|::EqTerm; 1024];
+    require_true(|pe|::eq_arena_header_init(@mutable ch, @mutable cterms[..]));
+    let cx: u32 = |pe|::mk_atom_slice(@mutable ch, @mutable cterms[..], 1u32);
+    let cy: u32 = |pe|::mk_atom_slice(@mutable ch, @mutable cterms[..], 2u32);
+    let ceq_xy: u32 = |pe|::mk_id_slice(@mutable ch, @mutable cterms[..], ch.int_ty, cx, cy);
+    let ceq_yx: u32 = |pe|::mk_id_slice(@mutable ch, @mutable cterms[..], ch.int_ty, cy, cx);
+    let deep_prem: u32 = build_nested_sigma_atoms_loop(@mutable ch, @mutable cterms[..], ceq_xy, 4000u32, 50u32);
+    let deep_goal: u32 = build_nested_sigma_atoms_loop(@mutable ch, @mutable cterms[..], ceq_yx, 4000u32, 50u32);
+    let deep_ev: u32 = |pe|::mk_atom_slice(@mutable ch, @mutable cterms[..], 5000u32);
+
+    mutable cframes: [|pe|::CoerceFrame; 256];
+    mutable cmemo: [u64; 128];
+    let cres: |pe|::CoercionResult = |pe|::oriented_coercion_slice(
+        @mutable ch,
+        @mutable cterms[..],
+        deep_prem,
+        deep_goal,
+        deep_ev,
+        400u32,
+        @mutable cframes[..],
+        @mutable cmemo[..],
+        @mutable inh_stack[..],
+        @mutable term_state[..],
+        @mutable term_val[..],
+        @mutable ref_p_stack[..],
+        @mutable ref_e_stack[..],
+        @mutable ref_visited[..]
+    );
+    require_true(cres.term_id != |pe|::INVALID_U32);
+    require_true(cres.remaining_budget < 400u32);
+    require_true(ch.count > 128u32);
+
+    // Fail-closed on undersized coercion frame stack.
+    let cres_small: |pe|::CoercionResult = |pe|::oriented_coercion_slice(
+        @mutable ch,
+        @mutable cterms[..],
+        deep_prem,
+        deep_goal,
+        deep_ev,
+        400u32,
+        @mutable cframes[0u64..16u64],
+        @mutable cmemo[..],
+        @mutable inh_stack[..],
+        @mutable term_state[..],
+        @mutable term_val[..],
+        @mutable ref_p_stack[..],
+        @mutable ref_e_stack[..],
+        @mutable ref_visited[..]
+    );
+    require_true(cres_small.term_id == |pe|::INVALID_U32);
+}
