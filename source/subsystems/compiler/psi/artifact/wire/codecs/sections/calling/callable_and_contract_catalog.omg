@@ -111,7 +111,17 @@ public data CallableCatalogResult [copy] {
     next: u64;
 }
 
+// Both boundary and implementation contracts carry counted proposition
+// lists. A machine's normal clauses also carry local proof obligation IDs.
+public data ScalarPredicates [copy] {
+    requires_start: u64;
+    requires_end: u64;
+    ensures_start: u64;
+    ensures_end: u64;
+}
+
 public data MachineContractSummary [copy] {
+    predicates: ScalarPredicates;
     start: u64;
     end: u64;
     contract_id: u64;
@@ -226,6 +236,7 @@ public machine zero_envelope_summary(
 public machine zero_machine_contract_summary(
 ) -> MachineContractSummary {
     MachineContractSummary {
+        predicates: ScalarPredicates { .. },
         start: 0u64,
         end: 0u64,
         contract_id: 0u64,
@@ -3172,21 +3183,25 @@ machine decode_machine_contract_tail(
         true -> decode_memberships_list(reader, bytes),
         false -> |wire|::ReadU64Result { status: membership_ensures.status, value: 0u64 }
     };
+    let requires_start: u64 = reader.offset;
     // 32. requires: List<Proposition>
     let requires_list: |wire|::ReadU64Result = match termination_premises.status == |codec|::CODEC_OK {
         true -> decode_propositions_list(reader, bytes),
         false -> |wire|::ReadU64Result { status: termination_premises.status, value: 0u64 }
     };
+    let requires_end: u64 = reader.offset;
     // 33. source_checked_requires: List<Proposition>
     let source_checked_requires: |wire|::ReadU64Result = match requires_list.status == |codec|::CODEC_OK {
         true -> decode_propositions_list(reader, bytes),
         false -> |wire|::ReadU64Result { status: requires_list.status, value: 0u64 }
     };
+    let ensures_start: u64 = reader.offset;
     // 34. ensures: List<Clause>
     let ensures_list: |wire|::ReadU64Result = match source_checked_requires.status == |codec|::CODEC_OK {
         true -> decode_contract_clauses_list(reader, bytes),
         false -> |wire|::ReadU64Result { status: source_checked_requires.status, value: 0u64 }
     };
+    let ensures_end: u64 = reader.offset;
     // 35. outcome_specific_ensures: List<OutcomeEnsure>
     let outcome_ensures: |wire|::ReadU64Result = match ensures_list.status == |codec|::CODEC_OK {
         true -> decode_outcome_ensures_list(reader, bytes),
@@ -3209,6 +3224,12 @@ machine decode_machine_contract_tail(
             out_contract.membership_requires_count = membership_requires.value;
             out_contract.membership_ensures_count = membership_ensures.value;
             out_contract.termination_premise_count = termination_premises.value;
+            out_contract.predicates = ScalarPredicates {
+                requires_start: requires_start,
+                requires_end: requires_end,
+                ensures_start: ensures_start,
+                ensures_end: ensures_end
+            };
             out_contract.requires_count = requires_list.value;
             out_contract.source_checked_requires_count = source_checked_requires.value;
             out_contract.ensures_count = ensures_list.value;
