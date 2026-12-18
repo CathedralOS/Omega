@@ -764,3 +764,161 @@ public machine test_resolved_segment_table_promotes_past_inline_limit()
         }
     }
 }
+
+public machine test_resolved_segment_slices_prime_full_load_and_fail_closed()
+    satisfies ReferenceEndsTests::run
+    crashes? Trap
+{
+    // 61-key prime-slot table filled to 100% load (past legacy 24/32 caps) with dirty slot scratch.
+    mutable meta: |re|::ResolvedSegmentSliceMeta = |re|::resolved_segment_slice_meta_init();
+    mutable keys: [|re|::SegmentKey; 61];
+    mutable has_resolved: [bool; 61];
+    mutable resolved_tags: [u64; 61];
+    mutable slots: [u64; 61];
+    fill_dirty_slots(@mutable slots[..], 0u64);
+
+    // First 8 keys stay inline without touching open slots.
+    insert_range(@mutable meta, @mutable keys[..], @mutable has_resolved[..], @mutable resolved_tags[..], @mutable slots[..], 0u64, 8u64);
+    assert_true(!meta.using_open_slots && meta.entry_count == 8u64);
+
+    // Atomic fail-closed promotion check: 9th insert with too-small slots (len 8) must fail cleanly without mutating meta.
+    let key9: |re|::SegmentKey = |re|::SegmentKey { seg_len: 3u64, seg0: 9u64, seg1: 9u64 * 7u64 + 1u64 };
+    assert_true(!|re|::resolved_segment_insert_slices(
+        @mutable meta,
+        @mutable keys[..],
+        @mutable has_resolved[..],
+        @mutable resolved_tags[..],
+        @mutable slots[..8u64],
+        key9,
+        true,
+        90u64
+    ));
+    assert_true(!meta.using_open_slots && meta.entry_count == 8u64);
+    let miss_after_refusal: |re|::ResolvedSegmentHit = |re|::resolved_segment_lookup_slices(
+        @meta,
+        @keys[..],
+        @has_resolved[..],
+        @resolved_tags[..],
+        @slots[..],
+        key9
+    );
+    assert_true(!miss_after_refusal.found);
+
+    // Promote and fill all 61 prime slots to 100% load.
+    insert_range(@mutable meta, @mutable keys[..], @mutable has_resolved[..], @mutable resolved_tags[..], @mutable slots[..], 8u64, 61u64);
+    assert_true(meta.using_open_slots && meta.entry_count == 61u64);
+    verify_range(@meta, @keys[..], @has_resolved[..], @resolved_tags[..], @slots[..], 0u64, 61u64);
+
+    // Miss lookup and extra insert at 100% load both terminate cleanly and fail closed.
+    let extra_key: |re|::SegmentKey = |re|::SegmentKey { seg_len: 3u64, seg0: 999u64, seg1: 777u64 };
+    let miss_full: |re|::ResolvedSegmentHit = |re|::resolved_segment_lookup_slices(
+        @meta,
+        @keys[..],
+        @has_resolved[..],
+        @resolved_tags[..],
+        @slots[..],
+        extra_key
+    );
+    assert_true(!miss_full.found);
+    assert_true(!|re|::resolved_segment_insert_slices(
+        @mutable meta,
+        @mutable keys[..],
+        @mutable has_resolved[..],
+        @mutable resolved_tags[..],
+        @mutable slots[..],
+        extra_key,
+        true,
+        1u64
+    ));
+    assert_true(meta.entry_count == 61u64);
+
+    // Mismatched slice lengths fail closed on both lookup and insert.
+    let first_key: |re|::SegmentKey = |re|::SegmentKey { seg_len: 3u64, seg0: 1u64, seg1: 8u64 };
+    let mismatch_hit: |re|::ResolvedSegmentHit = |re|::resolved_segment_lookup_slices(
+        @meta,
+        @keys[..],
+        @has_resolved[..60u64],
+        @resolved_tags[..],
+        @slots[..],
+        first_key
+    );
+    assert_true(!mismatch_hit.found);
+    assert_true(!|re|::resolved_segment_insert_slices(
+        @mutable meta,
+        @mutable keys[..],
+        @mutable has_resolved[..60u64],
+        @mutable resolved_tags[..],
+        @mutable slots[..],
+        extra_key,
+        true,
+        1u64
+    ));
+
+    machine fill_dirty_slots(
+        buf: @mutable [u64],
+        idx: u64
+    )
+        requires idx <= buf.length
+        terminates by buf.length - idx
+    {
+        match idx < buf.length {
+            false -> {},
+            true -> {
+                buf[idx] = 999u64;
+                fill_dirty_slots(buf, idx + 1u64)
+            }
+        }
+    }
+
+    machine insert_range(
+        m: @mutable |re|::ResolvedSegmentSliceMeta,
+        ks: @mutable [|re|::SegmentKey],
+        hr: @mutable [bool],
+        rt: @mutable [u64],
+        sl: @mutable [u64],
+        step: u64,
+        limit: u64
+    )
+        requires step <= limit && limit <= 61u64
+        crashes? Trap
+        terminates by limit - step
+    {
+        match step < limit {
+            false -> {},
+            true -> {
+                let seg_id: u64 = step + 1u64;
+                let key: |re|::SegmentKey = |re|::SegmentKey { seg_len: 3u64, seg0: seg_id, seg1: seg_id * 7u64 + 1u64 };
+                let has_res: bool = (seg_id & 1u64) == 1u64;
+                assert_true(|re|::resolved_segment_insert_slices(m, ks, hr, rt, sl, key, has_res, seg_id * 11u64));
+                assert_true(!|re|::resolved_segment_insert_slices(m, ks, hr, rt, sl, key, false, 0u64));
+                insert_range(m, ks, hr, rt, sl, step + 1u64, limit)
+            }
+        }
+    }
+
+    machine verify_range(
+        m: @|re|::ResolvedSegmentSliceMeta,
+        ks: @[|re|::SegmentKey],
+        hr: @[bool],
+        rt: @[u64],
+        sl: @[u64],
+        step: u64,
+        limit: u64
+    )
+        requires step <= limit && limit <= 61u64
+        crashes? Trap
+        terminates by limit - step
+    {
+        match step < limit {
+            false -> {},
+            true -> {
+                let seg_id: u64 = step + 1u64;
+                let key: |re|::SegmentKey = |re|::SegmentKey { seg_len: 3u64, seg0: seg_id, seg1: seg_id * 7u64 + 1u64 };
+                let has_res: bool = (seg_id & 1u64) == 1u64;
+                let hit: |re|::ResolvedSegmentHit = |re|::resolved_segment_lookup_slices(m, ks, hr, rt, sl, key);
+                assert_true(hit.found && hit.has_resolved == has_res && hit.resolved_tag == seg_id * 11u64);
+                verify_range(m, ks, hr, rt, sl, step + 1u64, limit)
+            }
+        }
+    }
+}
