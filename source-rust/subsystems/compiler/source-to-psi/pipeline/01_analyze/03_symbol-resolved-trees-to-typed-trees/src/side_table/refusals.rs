@@ -48,6 +48,7 @@ pub(super) enum Destination {
     Pattern,
     Arm(Option<TypeId>),
     DomainMembership,
+    RemovedDomain(super::SymbolId),
 }
 
 impl Destination {
@@ -69,7 +70,7 @@ impl Destination {
             Self::Argument => "the parameter",
             Self::Pattern => "the subject",
             Self::Arm(_) => "the match's common result type",
-            Self::DomainMembership => "the domain",
+            Self::DomainMembership | Self::RemovedDomain(_) => "the domain",
         }
     }
 }

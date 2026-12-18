@@ -7651,3 +7651,51 @@ fn finite_call_permissions_follow_the_declared_generic_only() {
         "{errors:?}"
     );
 }
+
+#[test]
+fn range_failure_signed_index() {
+    let source = include_str!("../../tests/fixtures/signed_index/refuse/outside_range/main.omg");
+    check_additive_pipeline(&source.replace("-1", "1")).expect("in range");
+    let errors = check_additive_pipeline(source).err().expect("out of range");
+    assert!(
+        errors.iter().any(|error| error
+            .message
+            .contains("cannot prove index is within length 8")),
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn range_failure_literal_difference() {
+    let source =
+        include_str!("../../tests/fixtures/literal_difference/refuse/outside_range/main.omg");
+    check_additive_pipeline(&source.replace("0 - 1", "1 - 1")).expect("in range");
+    let errors = check_additive_pipeline(source).err().expect("out of range");
+    assert!(
+        errors.iter().any(|error| error.message.contains(
+            "this anonymous calculation has the exact value -1, which does not fit in `u64`"
+        )),
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn range_failure_matrix_extent() {
+    let source = include_str!("../../tests/fixtures/matrix_extent/refuse/outside_range/main.omg");
+    check_additive_pipeline(&source.replace("values[6]", "values[5]")).expect("in range");
+    let errors = check_additive_pipeline(source).err().expect("out of range");
+    assert!(
+        errors.iter().any(|error| error
+            .message
+            .contains("cannot prove index `6` is within length 6")),
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn result_domain_overload_requires_the_declared_marker() {
+    let source = include_str!("../../tests/fixtures/result_domain/accept/overload/main.omg");
+    check_additive_pipeline(source).expect("select the duration overload");
+    let mismatch = source.replace("in Duration { measure", "in Distance { measure");
+    assert!(check_additive_pipeline(&mismatch).is_err());
+}

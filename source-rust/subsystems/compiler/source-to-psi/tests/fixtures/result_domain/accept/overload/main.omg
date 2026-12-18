@@ -1,0 +1,6 @@
+domain f64::Distance;
+domain f64::Duration;
+machine measure(value: f64) -> f64 { value }
+machine measure(value: f64) -> f64 in Duration { value as +Duration }
+machine duration(value: f64) -> f64 in Duration { measure(value) }
+machine main() {}

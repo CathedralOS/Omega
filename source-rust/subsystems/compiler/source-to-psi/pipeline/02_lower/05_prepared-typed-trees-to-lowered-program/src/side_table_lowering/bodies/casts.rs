@@ -42,6 +42,24 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             return self.recast_reference(cast.value, result_type, access, source);
         }
         let mut operand = self.lower_expression(cast.value)?;
+        // Removing a policy from a call constrains the overload before
+        // erasure. Rebind only within the same group and parameter signature.
+        if cast
+            .form
+            .entry()
+            .is_some_and(|entry| entry.kind == language_core::cast_form::CastEntryKind::Remove)
+            && matches!(operand.kind, ExpressionKind::Call { .. })
+            && let Some(policy) = self
+                .context
+                .resolved
+                .expression_symbol(self.context.dense_index, handle)
+                .and_then(|symbol| self.context.policy_for_symbol(symbol.raw()))
+            && let Some(required) = operand
+                .result
+                .and_then(|ty| ty.qualified(crate::body::Qualification::of_policy(policy)))
+        {
+            self.coerce_literal_expression(cast.value, &mut operand, required);
+        }
         if !matches!(cast.form, language_core::cast_form::CastForm::Entry(_))
             && cast.semantic_domain.is_empty()
             && let Some(ValueType::Record(operand_record, _, _)) = operand.result
@@ -239,6 +257,32 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     .and_then(|item| match self.context.syntax.items.item(item) {
                         syntax_trees::item::Item::Domain(domain) => Some(domain),
                         _ => None,
+                    })
+                    .or_else(|| {
+                        let locator = self
+                            .context
+                            .resolved
+                            .product_path(path.first()?.source_span().source_id, raw)?;
+                        let selected = locator.source?;
+                        let mut candidates =
+                            self.context
+                                .domain_items
+                                .iter()
+                                .filter_map(|&(_, _, item)| {
+                                    let syntax_trees::item::Item::Domain(domain) =
+                                        self.context.syntax.items.item(item)
+                                    else {
+                                        return None;
+                                    };
+                                    (domain.name.source_span().source_id == selected
+                                        && super::super::contracts::format_domain_qualified_name(
+                                            self.context.syntax,
+                                            domain,
+                                        ) == locator.declaration)
+                                        .then_some(domain)
+                                });
+                        let domain = candidates.next()?;
+                        candidates.next().is_none().then_some(domain)
                     })
                     .or_else(|| match carrier_for_access {
                         Some(ty) => super::super::access::carrier_domain(self.context, ty, raw),

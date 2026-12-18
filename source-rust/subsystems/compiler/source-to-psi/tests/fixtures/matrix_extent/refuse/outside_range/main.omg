@@ -1,0 +1,7 @@
+data Matrix<const Rows: u64, const Columns: u64> {
+    values: [f64; Rows * Columns];
+}
+machine read(matrix: @Matrix<2, 3>) -> f64 {
+    matrix.values[6]
+}
+machine main() {}

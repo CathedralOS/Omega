@@ -905,13 +905,25 @@ impl<'input> SideTableTyper<'input> {
             ExpressionNode::Cast(cast) => {
                 let is_domain_entry_cast =
                     matches!(cast.form, language_core::cast_form::CastForm::Entry(_));
-                let value_type = self.type_expression(
+                let operand_destination = match cast.form.entry() {
+                    Some(entry)
+                        if entry.kind == language_core::cast_form::CastEntryKind::Remove =>
+                    {
+                        self.resolved
+                            .expression_symbol(self.dense_index, handle)
+                            .map(Destination::RemovedDomain)
+                            .unwrap_or(Destination::Value)
+                    }
+                    _ => Destination::Value,
+                };
+                let value_type = self.type_expression_in_context(
                     cast.value,
                     if is_domain_entry_cast {
                         expected_type
                     } else {
                         None
                     },
+                    operand_destination,
                 );
                 for &arg in self
                     .ast
@@ -1166,7 +1178,7 @@ impl<'input> SideTableTyper<'input> {
                 Some(field_type)
             }
             ExpressionNode::Call(call) => {
-                self.type_call_expression(handle, call, span, expected_type)
+                self.type_call_expression(handle, call, span, expected_type, destination)
             }
             ExpressionNode::StructLiteral(struct_literal) => {
                 let constructor = self.resolved.expression_symbol(self.dense_index, handle);

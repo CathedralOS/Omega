@@ -795,6 +795,64 @@ fn compile_product(
     )
 }
 
+// The resolver retains one edge per Product alias. Process each selected
+// source once, including imported modules which themselves have imports.
+fn select_product_imports(
+    selected: &mut [bool],
+    mut worklist: Vec<source_text::SourceId>,
+    aliases: &[(source_text::SourceId, String, source_text::SourceId)],
+) {
+    let mut edges: Vec<_> = aliases
+        .iter()
+        .map(|(author, _, target)| (author.0, target.0))
+        .collect();
+    edges.sort_unstable();
+    while let Some(importer) = worklist.pop() {
+        let first = edges.partition_point(|&(author, _)| author < importer.0);
+        for &(author, target) in &edges[first..] {
+            if author != importer.0 {
+                break;
+            }
+            if !selected[target] {
+                selected[target] = true;
+                worklist.push(source_text::SourceId(target));
+            }
+        }
+    }
+}
+
+// Published service parents already contain the transitive closure. Require
+// an unambiguous application for every member of the deferred ceiling.
+fn ceiling_applications(
+    module: &terminal_psi::TerminalModule,
+    declaration: &terminal_psi::ServiceDeclaration,
+) -> Result<Vec<String>, Vec<Diagnostic>> {
+    std::iter::once(declaration.id)
+        .chain(declaration.parents.iter().copied())
+        .map(|id| {
+            let row = module
+                .service(id)
+                .ok_or_else(|| vec![Diagnostic::error("missing boundary service")])?;
+            let name = module.identities.text(row.identity).ok_or_else(|| {
+                vec![Diagnostic::error(
+                    "service declaration lost its application",
+                )]
+            })?;
+            if module
+                .interfaces
+                .services
+                .iter()
+                .any(|other| other.id != id && other.identity == row.identity)
+            {
+                return Err(vec![Diagnostic::error(
+                    "ambiguous dependency service application",
+                )]);
+            }
+            Ok(name.to_owned())
+        })
+        .collect()
+}
+
 fn compile_product_for_extent_target(
     source: &crate::StageSource<'_>,
     activation: Option<symbol_resolved_trees::side_table::SymbolId>,
@@ -1321,16 +1379,36 @@ fn compile_product_for_extent_target(
         opaque_representations: &opaque_representations,
     };
     let mut entry_specialization = entry_specialization;
+    let ordinary_package = review_declarations.is_none()
+        && entry_specialization.is_none()
+        && source.product.subject.is_some()
+        && prepared_product.policy.native_export_machines.is_empty();
+    let files = &source.parsed.files;
+    let mut selected = vec![!ordinary_package; files.len()];
+    if ordinary_package {
+        let mut worklist = Vec::new();
+        for file in files.selected_files() {
+            if file.package_identity == source.product.subject {
+                selected[file.source_id.0] = true;
+                worklist.push(file.source_id);
+            }
+        }
+        select_product_imports(&mut selected, worklist, &typed.resolved.product_aliases);
+    }
     if review_declarations.is_some()
         || (entry_specialization.is_none()
             && prepared_product.policy.native_export_machines.is_empty())
     {
+        // Ordinary declaration products own roots only in their selected
+        // subject. Dependency machines enter through imports and calls.
+        // Explicit package review retains the entire selected graph.
         let user_product_sources: Vec<source_text::SourceId> = source
             .parsed
             .files
-            .files()
+            .selected_files()
             .filter(|file| {
-                file.origin == source_admission::SourceOrigin::User
+                selected[file.source_id.0]
+                    && file.origin == source_admission::SourceOrigin::User
                     && file.dependency_scope == source_provenance::DependencyScope::Product
             })
             .map(|file| file.source_id)
@@ -1542,7 +1620,8 @@ fn compile_product_for_extent_target(
         }
         let source_id = conformance.trait_name.source_span().source_id;
         let is_user_product = source.parsed.files.get(source_id).is_some_and(|file| {
-            file.origin == source_admission::SourceOrigin::User
+            selected[file.source_id.0]
+                && file.origin == source_admission::SourceOrigin::User
                 && file.dependency_scope == source_provenance::DependencyScope::Product
         });
         if !is_user_product {
@@ -1914,33 +1993,13 @@ fn compile_product_for_extent_target(
     // Join the retained declaration to this publication's service ID. A valid
     // description with no calls contributes no authority to this deployment.
     let applications_for = |owner| -> Result<Vec<String>, Vec<Diagnostic>> {
-        let mut applications = Vec::new();
-        if let Some(service) = extra_root_machines.service_for_symbol(owner)
-            && let Some(declaration) = elaboration.module.service(service)
-        {
-            let application = elaboration
-                .module
-                .identities
-                .text(declaration.identity)
-                .ok_or_else(|| {
-                    vec![Diagnostic::error(
-                        "service declaration lost its application",
-                    )]
-                })?;
-            if elaboration
-                .module
-                .interfaces
-                .services
-                .iter()
-                .any(|other| other.id != service && other.identity == declaration.identity)
-            {
-                return Err(vec![Diagnostic::error(
-                    "ambiguous dependency service application",
-                )]);
-            }
-            applications.push(application.to_owned());
-        }
-        Ok(applications)
+        let Some(declaration) = extra_root_machines
+            .service_for_symbol(owner)
+            .and_then(|service| elaboration.module.service(service))
+        else {
+            return Ok(Vec::new());
+        };
+        ceiling_applications(&elaboration.module, declaration)
     };
     let mut descriptions = Vec::new();
     for (path, owner) in &prepared_product.policy.declarations.service_descriptions {
@@ -2989,6 +3048,57 @@ mod tests {
     use semantic_vocabulary::dependency_reach::{
         DependencyReach, DependencyServiceEdge, ExecutionReachPolicy,
     };
+
+    #[test]
+    fn product_imports_follow_transitive_aliases_without_selecting_siblings() {
+        use source_text::SourceId;
+        let edges = [
+            (SourceId(1), "inner".into(), SourceId(2)),
+            (SourceId(0), "outer".into(), SourceId(1)),
+            (SourceId(2), "cycle".into(), SourceId(1)),
+        ];
+        for (aliases, expected) in [
+            (&edges[..], [true, true, true, false]),
+            (&edges[..1], [true, false, false, false]),
+        ] {
+            let mut selected = [true, false, false, false];
+            select_product_imports(&mut selected, vec![SourceId(0)], aliases);
+            assert_eq!(selected, expected);
+        }
+    }
+
+    #[test]
+    fn service_ceiling_requires_a_unique_parent_identity() {
+        use semantic_vocabulary::ServiceId;
+        use terminal_psi::{ServiceDeclaration, TerminalIdentityTableBuilder, TerminalModule};
+        let mut module = TerminalModule::declarations();
+        let mut names = TerminalIdentityTableBuilder::default();
+        let parent = ServiceId::new(1).unwrap();
+        let child = ServiceId::new(2).unwrap();
+        let parent_identity = names.intern("Parent");
+        module.interfaces.services = vec![
+            ServiceDeclaration {
+                id: parent,
+                identity: parent_identity,
+                parents: Vec::new(),
+            },
+            ServiceDeclaration {
+                id: child,
+                identity: names.intern("Child"),
+                parents: vec![parent],
+            },
+        ];
+        module.identities = names.build();
+        let applications =
+            |module: &TerminalModule| ceiling_applications(module, module.service(child).unwrap());
+        assert_eq!(applications(&module).unwrap(), ["Child", "Parent"]);
+        module.interfaces.services.push(ServiceDeclaration {
+            id: ServiceId::new(3).unwrap(),
+            identity: parent_identity,
+            parents: Vec::new(),
+        });
+        assert!(applications(&module).is_err());
+    }
 
     #[test]
     fn native_supply_requires_exact_formation_and_service_commitments() {

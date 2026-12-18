@@ -714,6 +714,45 @@ fn indexed_extent(
     matches_view_index.then_some(IndexedExtent::View)
 }
 
+// A signed index must first fit the unsigned projection index. If this
+// conversion fails, the subsequent upper-bound obligation alone cannot
+// explain the rejected access. Follow the cast result to its exact use.
+fn cast_index_extent(
+    module: &TerminalModule,
+    machine: MachineId,
+    operation: &terminal_psi::Operation,
+) -> Option<u64> {
+    let value = operation.result.scalar_ref()?.id;
+    let lowered = module.machine(machine)?;
+    let sites = lowered
+        .operations()
+        .map(|consumer| ExecutionSite::Operation(consumer.id))
+        .chain(
+            lowered
+                .blocks
+                .iter()
+                .map(|block| ExecutionSite::Block(block.id)),
+        );
+    for site in sites {
+        let projections = match site {
+            ExecutionSite::Operation(id) => lowered.operation(id)?.kind.structural_projections(),
+            ExecutionSite::Block(id) => lowered.block(&id)?.terminator.storage_uses(),
+        };
+        for projection in projections {
+            for segment in projection.path {
+                if let Some((index, obligation)) = segment.runtime_index()
+                    && index == value
+                    && let Some(IndexedExtent::Fixed { extent, .. }) =
+                        indexed_extent(module, machine, site, obligation)
+                {
+                    return Some(extent);
+                }
+            }
+        }
+    }
+    None
+}
+
 /// A folded layout query, like any other closed operand, can fail before
 /// target installation. Evaluate only the operands at their declared width.
 /// The refused result needs mathematical precision to show the overflow.
@@ -743,9 +782,24 @@ fn closed_range_failure(
         _ => return None,
     };
     (result < minimum || result > maximum).then(|| {
-        format!(
+        let bounds = format!(
             "scalar range condition: bounds [{result}, {result}] lie outside [{minimum}, {maximum}]"
-        )
+        );
+        let literal = |value| {
+            let mut definitions = index.definitions(value);
+            definitions.next().is_some_and(|producer| matches!(producer.kind, OperationKind::IntegerConstant { .. }))
+                && definitions.next().is_none()
+        };
+        match operation.kind {
+            OperationKind::ExactIntegerAdd { left, right, .. }
+            | OperationKind::ExactIntegerSubtract { left, right, .. }
+            | OperationKind::ExactIntegerMultiply { left, right, .. }
+                if literal(left) && literal(right) => {
+                    let carrier = primitive(result_type);
+                    format!("{bounds}. this anonymous calculation has the exact value {result}, which does not fit in `{carrier}`")
+                }
+            _ => bounds,
+        }
     })
 }
 
@@ -817,6 +871,13 @@ fn operation_safety(
             )
         }
         // Only the operand's value ID is stored here, not its type.
+        OperationKind::IntegerExactCast { .. }
+            if let Some(extent) = cast_index_extent(&elaboration.module, machine, found) =>
+        {
+            format!(
+                "Exact integer cast in {owner}: cannot prove index is within length {extent}. The index must be representable as `{carrier}`"
+            )
+        }
         OperationKind::IntegerExactCast { .. } => format!(
             "Exact integer cast in {owner} to `{carrier}` is not provably representable; \
              constrain the source with a range or dominating guard, or use a named Wrapping, \
