@@ -4,5 +4,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "licm" };
-    _ = builder.tests.group::<|test|::LicmTests::run>();
+    _ = builder.tests.group::<|test|::LicmTests::run, |test|::run_licm_test>();
 }

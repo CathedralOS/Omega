@@ -627,10 +627,45 @@ struct LoopWriteSummary {
     written_descriptor_places: Vec<PlaceId>,
 }
 
+struct LoopWriteScratch {
+    loop_inst_ids: StampSet,
+    rostered_write_insts: StampSet,
+}
+
+impl LoopWriteScratch {
+    fn new() -> Self {
+        Self {
+            loop_inst_ids: StampSet::new(),
+            rostered_write_insts: StampSet::new(),
+        }
+    }
+
+    fn clear(&mut self) {
+        self.loop_inst_ids.clear();
+        self.rostered_write_insts.clear();
+    }
+}
+
+#[cfg(test)]
 fn analyze_loop_writes(
     function: &SelectedFunction,
     ordered_loop_blocks: &[usize],
     loop_ptr_origins: &VregStampMap<(LicmPtrRoot, u32)>,
+) -> LoopWriteSummary {
+    let mut scratch = LoopWriteScratch::new();
+    analyze_loop_writes_with_scratch(
+        function,
+        ordered_loop_blocks,
+        loop_ptr_origins,
+        &mut scratch,
+    )
+}
+
+fn analyze_loop_writes_with_scratch(
+    function: &SelectedFunction,
+    ordered_loop_blocks: &[usize],
+    loop_ptr_origins: &VregStampMap<(LicmPtrRoot, u32)>,
+    scratch: &mut LoopWriteScratch,
 ) -> LoopWriteSummary {
     let mut summary = LoopWriteSummary {
         has_any_write: false,
@@ -642,8 +677,9 @@ fn analyze_loop_writes(
         written_descriptor_places: Vec::new(),
     };
     let has_mem_accesses = !function.memory_accesses.is_empty();
-    let mut loop_inst_ids = StampSet::new();
-    let mut rostered_write_insts = StampSet::new();
+    scratch.clear();
+    let loop_inst_ids = &mut scratch.loop_inst_ids;
+    let rostered_write_insts = &mut scratch.rostered_write_insts;
     if has_mem_accesses {
         for &b in ordered_loop_blocks {
             for inst in &function.blocks[b].instructions {
@@ -1733,7 +1769,75 @@ fn hoist_invariants(
         .and_then(|c| environment.physical().model().class(c))
         .map_or(0, |c| c.views.len());
 
+    enum EphemeralVecTransferUses {
+        Inline([VirtualRegisterId; 2], u8),
+        Overflow(Vec<VirtualRegisterId>),
+    }
+
+    impl EphemeralVecTransferUses {
+        fn from_operands(operands: &[SelectedOperand]) -> Self {
+            let mut inline = [VirtualRegisterId(0); 2];
+            let mut len = 0usize;
+            let mut overflow: Option<Vec<VirtualRegisterId>> = None;
+            for op in operands {
+                if op.access != RegisterOperandAccess::Use {
+                    continue;
+                }
+                if let Some(vec) = overflow.as_mut() {
+                    vec.push(op.virtual_register);
+                } else if len < 2 {
+                    inline[len] = op.virtual_register;
+                    len += 1;
+                } else {
+                    let mut vec = Vec::with_capacity(4);
+                    vec.extend_from_slice(&inline);
+                    vec.push(op.virtual_register);
+                    overflow = Some(vec);
+                }
+            }
+            match overflow {
+                Some(vec) => Self::Overflow(vec),
+                None => Self::Inline(inline, len as u8),
+            }
+        }
+
+        #[inline]
+        fn as_slice(&self) -> &[VirtualRegisterId] {
+            match self {
+                Self::Inline(arr, len) => &arr[..usize::from(*len)],
+                Self::Overflow(vec) => vec.as_slice(),
+            }
+        }
+
+        #[inline]
+        fn clone_uses(&self) -> Self {
+            match self {
+                Self::Inline(arr, len) => Self::Inline(*arr, *len),
+                Self::Overflow(vec) => Self::Overflow(vec.clone()),
+            }
+        }
+    }
+
+    enum EphemeralVecConsumer {
+        VecLoad {
+            cse_key: (LicmPtrRoot, u32, u32),
+        },
+        VecTransfer {
+            other_uses: EphemeralVecTransferUses,
+        },
+    }
+
     let mut total_changed = false;
+    let mut write_scratch = LoopWriteScratch::new();
+    let mut loop_defs: StampMap<()> = StampMap::new();
+    let mut invariant_header_params: StampMap<VirtualRegisterId> = StampMap::new();
+    let mut invariant_header_param_list: Vec<(VirtualRegisterId, VirtualRegisterId)> = Vec::new();
+    let mut invariant_param_candidates: Vec<(VirtualRegisterId, VirtualRegisterId)> = Vec::new();
+    let mut cse_remap: StampMap<VirtualRegisterId> = StampMap::new();
+    let mut hoisted_mem_insts = StampSet::new();
+    let mut deleted_mem_insts = StampSet::new();
+    let mut non_ephemeral_gprs = StampSet::new();
+    let mut ephemeral_vec_consumers: StampMap<Vec<EphemeralVecConsumer>> = StampMap::new();
 
     for (header, in_loop, ordered_blocks) in loops_by_header {
         // Require a unique non-loop predecessor `preheader` that unconditionally jumps to `header`.
@@ -1772,7 +1876,7 @@ fn hoist_invariants(
         }
 
         // Collect all vregs defined inside `in_loop` (including terminator outputs).
-        let mut loop_defs: StampMap<()> = StampMap::new();
+        loop_defs.clear();
         for &b in &ordered_blocks {
             for inst in block_instructions(&function.blocks[b]) {
                 for op in &inst.operands {
@@ -1794,11 +1898,10 @@ fn hoist_invariants(
         // Detect pass-through loop-invariant header BlockParameters: bound to `outside`
         // from `preheader` and passed back to themselves on every backedge.
         let header_id = function.blocks[header].id;
-        let mut invariant_header_params: StampMap<VirtualRegisterId> = StampMap::new();
-        let mut invariant_header_param_list: Vec<(VirtualRegisterId, VirtualRegisterId)> =
-            Vec::new();
+        invariant_header_params.clear();
+        invariant_header_param_list.clear();
         if let SelectedTerminator::Jump { successor, .. } = &function.blocks[preheader].terminator {
-            let mut candidates: Vec<(VirtualRegisterId, VirtualRegisterId)> = Vec::new();
+            invariant_param_candidates.clear();
             for binding in &successor.bindings {
                 if let SelectedValueTransport::Registers {
                     argument,
@@ -1808,10 +1911,10 @@ fn hoist_invariants(
                     && !is_multi_def(argument)
                     && param_block_map.get(parameter.0).copied() == Some(header)
                 {
-                    candidates.push((parameter, argument));
+                    invariant_param_candidates.push((parameter, argument));
                 }
             }
-            if !candidates.is_empty() {
+            if !invariant_param_candidates.is_empty() {
                 let mut has_back_pred = false;
                 for &p in preds.neighbors(header) {
                     if in_loop[p] {
@@ -1819,7 +1922,7 @@ fn hoist_invariants(
                         break;
                     }
                 }
-                for (param, outside) in candidates {
+                for &(param, outside) in &invariant_param_candidates {
                     let all_self = has_back_pred
                         && preds
                             .neighbors(header)
@@ -1930,7 +2033,12 @@ fn hoist_invariants(
             &owned_loop_ptr_origins
         };
 
-        let write_summary = analyze_loop_writes(function, &ordered_blocks, loop_ptr_origins);
+        let write_summary = analyze_loop_writes_with_scratch(
+            function,
+            &ordered_blocks,
+            loop_ptr_origins,
+            &mut write_scratch,
+        );
         let peak_live_vecs = compute_loop_peak_class_live(
             function,
             header,
@@ -1978,36 +2086,154 @@ fn hoist_invariants(
             SmallMap::new();
         let mut hoisted_scalar_loads: SmallMap<(LicmPtrRoot, u32, u32), VirtualRegisterId> =
             SmallMap::new();
-        let mut cse_remap: StampMap<VirtualRegisterId> = StampMap::new();
+        cse_remap.clear();
         let mut any_cse_remap = false;
-        let mut hoisted_mem_insts = StampSet::new();
+        hoisted_mem_insts.clear();
         let mut any_hoisted_mem = false;
-        let mut deleted_mem_insts = StampSet::new();
+        deleted_mem_insts.clear();
         let mut any_deleted_mem = false;
 
         // Precompute ephemeral GPR producers whose only uses are hoistable vector
         // consumers (invariant `PackedLoad*` or GPR->vector transfers) inside this
         // loop. Hoisting such a producer into the preheader adds zero live GPRs
         // inside the loop because it dies immediately at its preheader consumer.
-        enum EphemeralVecConsumer {
-            VecLoad { cse_key: (LicmPtrRoot, u32, u32) },
-            VecTransfer { other_uses: Vec<VirtualRegisterId> },
-        }
-        let mut non_ephemeral_gprs = StampSet::new();
-        let mut ephemeral_vec_consumers: StampMap<Vec<EphemeralVecConsumer>> = StampMap::new();
-        for (b_idx, block) in function.blocks.iter().enumerate() {
-            let block_in_loop = in_loop[b_idx];
-            let can_transfer_to_term = block_in_loop
-                && !matches!(
-                    block.terminator,
-                    SelectedTerminator::OperationInvokeNoNormal { .. }
-                        | SelectedTerminator::OperationTrap { .. }
-                )
-                && !terminator_successors(&block.terminator)
-                    .iter()
-                    .any(|s| matches!(s.role, SelectedSuccessorRole::OperationContinuation { .. }));
-            for inst in &block.instructions {
-                if !block_in_loop {
+        // Skip the whole-function scan when `vec_headroom == 0`, since no ephemeral
+        // vector consumer can be hoisted into the preheader anyway.
+        non_ephemeral_gprs.clear();
+        ephemeral_vec_consumers.clear();
+        if vec_headroom > 0 {
+            for (b_idx, block) in function.blocks.iter().enumerate() {
+                let block_in_loop = in_loop[b_idx];
+                let can_transfer_to_term = block_in_loop
+                    && !matches!(
+                        block.terminator,
+                        SelectedTerminator::OperationInvokeNoNormal { .. }
+                            | SelectedTerminator::OperationTrap { .. }
+                    )
+                    && !terminator_successors(&block.terminator).iter().any(|s| {
+                        matches!(s.role, SelectedSuccessorRole::OperationContinuation { .. })
+                    });
+                for inst in &block.instructions {
+                    if !block_in_loop {
+                        for op in &inst.operands {
+                            if !matches!(op.access, RegisterOperandAccess::Def)
+                                && gpr_vregs.contains_key(op.virtual_register.0)
+                            {
+                                non_ephemeral_gprs.insert(op.virtual_register.0);
+                            }
+                        }
+                        continue;
+                    }
+                    let prov_ok = is_pure_provenance(&inst.provenance)
+                        || (can_transfer_to_term
+                            && inst.provenance.edges.is_empty()
+                            && inst.provenance.obligations.is_empty());
+                    let consumer_meta_ok = prov_ok
+                        && inst.implicit_uses.is_empty()
+                        && inst.implicit_defs.is_empty()
+                        && inst.clobbers.is_empty()
+                        && inst
+                            .operands
+                            .iter()
+                            .all(|o| o.fixed_view.is_none() && o.tied_to.is_none())
+                        && inst
+                            .operands
+                            .iter()
+                            .any(|o| o.access == RegisterOperandAccess::Def)
+                        && inst.operands.iter().all(|o| match o.access {
+                            RegisterOperandAccess::Def => {
+                                !is_multi_def(o.virtual_register)
+                                    && !protected_same_home_vregs.contains(o.virtual_register.0)
+                                    && def_counts.get(o.virtual_register.0).copied() == Some(1)
+                            }
+                            RegisterOperandAccess::Use => true,
+                            RegisterOperandAccess::UseDef => false,
+                        });
+                    if consumer_meta_ok
+                        && !obligation_read_insts.contains(inst.id.0)
+                        && let Some((byte_offset, load_width)) = packed_vec_load_info(&inst.kind)
+                        && inst.operands.len() == 2
+                        && inst.operands[0].access == RegisterOperandAccess::Use
+                        && inst.operands[1].access == RegisterOperandAccess::Def
+                    {
+                        let ptr_vreg = inst.operands[0].virtual_register;
+                        let safe_key = match loop_ptr_origins.get(&ptr_vreg).copied() {
+                            Some((root @ LicmPtrRoot::ReadOnlyStatic { .. }, base_off)) => {
+                                base_off.checked_add(byte_offset).map(|t| (root, t))
+                            }
+                            _ if write_summary.has_unknown_write => None,
+                            Some((
+                                root @ LicmPtrRoot::StructuralParam {
+                                    place,
+                                    access: StructuralAccess::SharedBorrow,
+                                },
+                                base_off,
+                            )) if !write_summary.has_unknown_ptr_write
+                                && !write_summary.written_places.contains(&place) =>
+                            {
+                                base_off.checked_add(byte_offset).map(|t| (root, t))
+                            }
+                            Some((
+                                root @ LicmPtrRoot::StructuralParam {
+                                    place,
+                                    access: StructuralAccess::Owned,
+                                },
+                                base_off,
+                            )) if !write_summary.has_unknown_ptr_write
+                                && !ptr_info.escaped_owned_params.contains(&place)
+                                && !write_summary.written_places.contains(&place) =>
+                            {
+                                base_off.checked_add(byte_offset).map(|t| (root, t))
+                            }
+                            Some((root @ LicmPtrRoot::Local(slot), base_off))
+                                if !ptr_info.escaped_locals.contains(&slot)
+                                    && !write_summary.written_locals.contains(&slot) =>
+                            {
+                                let slot_size = slot_size_of(slot);
+                                base_off
+                                    .checked_add(byte_offset)
+                                    .filter(|t| {
+                                        (*t as usize)
+                                            .checked_add(load_width as usize)
+                                            .is_some_and(|end| end <= slot_size)
+                                    })
+                                    .map(|t| (root, t))
+                            }
+                            _ => None,
+                        };
+                        if let Some((root, total_off)) = safe_key {
+                            if gpr_vregs.contains_key(ptr_vreg.0) {
+                                ephemeral_vec_consumers
+                                    .get_or_insert_with(ptr_vreg.0, Vec::new)
+                                    .push(EphemeralVecConsumer::VecLoad {
+                                        cse_key: (root, total_off, load_width),
+                                    });
+                            }
+                            continue;
+                        }
+                    }
+                    if consumer_meta_ok
+                        && matches!(
+                            inst.kind,
+                            SelectedInstructionKind::PackedFromGpr64Pair
+                                | SelectedInstructionKind::PackedFromGpr64ZeroExtend
+                                | SelectedInstructionKind::Float64ToVector128
+                                | SelectedInstructionKind::BitsToFloat32
+                                | SelectedInstructionKind::BitsToFloat64
+                        )
+                    {
+                        let all_uses = EphemeralVecTransferUses::from_operands(&inst.operands);
+                        for &u in all_uses.as_slice() {
+                            if gpr_vregs.contains_key(u.0) {
+                                ephemeral_vec_consumers
+                                    .get_or_insert_with(u.0, Vec::new)
+                                    .push(EphemeralVecConsumer::VecTransfer {
+                                        other_uses: all_uses.clone_uses(),
+                                    });
+                            }
+                        }
+                        continue;
+                    }
                     for op in &inst.operands {
                         if !matches!(op.access, RegisterOperandAccess::Def)
                             && gpr_vregs.contains_key(op.virtual_register.0)
@@ -2015,148 +2241,25 @@ fn hoist_invariants(
                             non_ephemeral_gprs.insert(op.virtual_register.0);
                         }
                     }
-                    continue;
                 }
-                let prov_ok = is_pure_provenance(&inst.provenance)
-                    || (can_transfer_to_term
-                        && inst.provenance.edges.is_empty()
-                        && inst.provenance.obligations.is_empty());
-                let consumer_meta_ok = prov_ok
-                    && inst.implicit_uses.is_empty()
-                    && inst.implicit_defs.is_empty()
-                    && inst.clobbers.is_empty()
-                    && inst
-                        .operands
-                        .iter()
-                        .all(|o| o.fixed_view.is_none() && o.tied_to.is_none())
-                    && inst
-                        .operands
-                        .iter()
-                        .any(|o| o.access == RegisterOperandAccess::Def)
-                    && inst.operands.iter().all(|o| match o.access {
-                        RegisterOperandAccess::Def => {
-                            !is_multi_def(o.virtual_register)
-                                && !protected_same_home_vregs.contains(o.virtual_register.0)
-                                && def_counts.get(o.virtual_register.0).copied() == Some(1)
-                        }
-                        RegisterOperandAccess::Use => true,
-                        RegisterOperandAccess::UseDef => false,
-                    });
-                if consumer_meta_ok
-                    && !obligation_read_insts.contains(inst.id.0)
-                    && let Some((byte_offset, load_width)) = packed_vec_load_info(&inst.kind)
-                    && inst.operands.len() == 2
-                    && inst.operands[0].access == RegisterOperandAccess::Use
-                    && inst.operands[1].access == RegisterOperandAccess::Def
-                {
-                    let ptr_vreg = inst.operands[0].virtual_register;
-                    let safe_key = match loop_ptr_origins.get(&ptr_vreg).copied() {
-                        Some((root @ LicmPtrRoot::ReadOnlyStatic { .. }, base_off)) => {
-                            base_off.checked_add(byte_offset).map(|t| (root, t))
-                        }
-                        _ if write_summary.has_unknown_write => None,
-                        Some((
-                            root @ LicmPtrRoot::StructuralParam {
-                                place,
-                                access: StructuralAccess::SharedBorrow,
-                            },
-                            base_off,
-                        )) if !write_summary.has_unknown_ptr_write
-                            && !write_summary.written_places.contains(&place) =>
-                        {
-                            base_off.checked_add(byte_offset).map(|t| (root, t))
-                        }
-                        Some((
-                            root @ LicmPtrRoot::StructuralParam {
-                                place,
-                                access: StructuralAccess::Owned,
-                            },
-                            base_off,
-                        )) if !write_summary.has_unknown_ptr_write
-                            && !ptr_info.escaped_owned_params.contains(&place)
-                            && !write_summary.written_places.contains(&place) =>
-                        {
-                            base_off.checked_add(byte_offset).map(|t| (root, t))
-                        }
-                        Some((root @ LicmPtrRoot::Local(slot), base_off))
-                            if !ptr_info.escaped_locals.contains(&slot)
-                                && !write_summary.written_locals.contains(&slot) =>
-                        {
-                            let slot_size = slot_size_of(slot);
-                            base_off
-                                .checked_add(byte_offset)
-                                .filter(|t| {
-                                    (*t as usize)
-                                        .checked_add(load_width as usize)
-                                        .is_some_and(|end| end <= slot_size)
-                                })
-                                .map(|t| (root, t))
-                        }
-                        _ => None,
-                    };
-                    if let Some((root, total_off)) = safe_key {
-                        if gpr_vregs.contains_key(ptr_vreg.0) {
-                            ephemeral_vec_consumers
-                                .get_or_insert_with(ptr_vreg.0, Vec::new)
-                                .push(EphemeralVecConsumer::VecLoad {
-                                    cse_key: (root, total_off, load_width),
-                                });
-                        }
-                        continue;
-                    }
-                }
-                if consumer_meta_ok
-                    && matches!(
-                        inst.kind,
-                        SelectedInstructionKind::PackedFromGpr64Pair
-                            | SelectedInstructionKind::PackedFromGpr64ZeroExtend
-                            | SelectedInstructionKind::Float64ToVector128
-                            | SelectedInstructionKind::BitsToFloat32
-                            | SelectedInstructionKind::BitsToFloat64
-                    )
-                {
-                    let all_uses: Vec<VirtualRegisterId> = inst
-                        .operands
-                        .iter()
-                        .filter(|o| o.access == RegisterOperandAccess::Use)
-                        .map(|o| o.virtual_register)
-                        .collect();
-                    for &u in &all_uses {
-                        if gpr_vregs.contains_key(u.0) {
-                            ephemeral_vec_consumers
-                                .get_or_insert_with(u.0, Vec::new)
-                                .push(EphemeralVecConsumer::VecTransfer {
-                                    other_uses: all_uses.clone(),
-                                });
-                        }
-                    }
-                    continue;
-                }
-                for op in &inst.operands {
+                for op in &terminator_instruction(&block.terminator).operands {
                     if !matches!(op.access, RegisterOperandAccess::Def)
                         && gpr_vregs.contains_key(op.virtual_register.0)
                     {
                         non_ephemeral_gprs.insert(op.virtual_register.0);
                     }
                 }
-            }
-            for op in &terminator_instruction(&block.terminator).operands {
-                if !matches!(op.access, RegisterOperandAccess::Def)
-                    && gpr_vregs.contains_key(op.virtual_register.0)
-                {
-                    non_ephemeral_gprs.insert(op.virtual_register.0);
+                for succ in terminator_successors(&block.terminator) {
+                    successor_registers(succ, |role, reg| {
+                        if matches!(
+                            role,
+                            EdgeRegister::Argument | EdgeRegister::Structural | EdgeRegister::Case
+                        ) && gpr_vregs.contains_key(reg.0)
+                        {
+                            non_ephemeral_gprs.insert(reg.0);
+                        }
+                    });
                 }
-            }
-            for succ in terminator_successors(&block.terminator) {
-                successor_registers(succ, |role, reg| {
-                    if matches!(
-                        role,
-                        EdgeRegister::Argument | EdgeRegister::Structural | EdgeRegister::Case
-                    ) && gpr_vregs.contains_key(reg.0)
-                    {
-                        non_ephemeral_gprs.insert(reg.0);
-                    }
-                });
             }
         }
 
@@ -2265,7 +2368,7 @@ fn hoist_invariants(
                                         && consumers.iter().all(|c| match c {
                                             EphemeralVecConsumer::VecLoad { .. } => true,
                                             EphemeralVecConsumer::VecTransfer { other_uses } => {
-                                                other_uses.iter().all(|u| {
+                                                other_uses.as_slice().iter().all(|u| {
                                                     *u == dst
                                                         || !loop_defs.contains_key(u.0)
                                                         || invariant_header_params.contains_key(u.0)
@@ -3907,6 +4010,64 @@ mod tests {
         assert!(
             invoke_summary.has_unknown_write,
             "call terminator inside loop must mark has_unknown_write"
+        );
+
+        // Scratch reuse: rostered local write on loop 0 must not leak into clean loop 1.
+        let mut fn_two_loops = make_fn(
+            vec![mk_inst(
+                40,
+                SelectedInstructionKind::CopyI64,
+                vec![
+                    mk_op(0, 1, RegisterOperandAccess::Use),
+                    mk_op(1, 2, RegisterOperandAccess::Def),
+                ],
+            )],
+            SelectedTerminator::Jump {
+                instruction: mk_inst(41, SelectedInstructionKind::Jump, Vec::new()),
+                successor: SelectedSuccessor {
+                    role: SelectedSuccessorRole::Semantic,
+                    psi_edge: None,
+                    block: b0,
+                    source_target: sb0,
+                    bindings: Vec::new(),
+                    structural_bindings: Vec::new(),
+                    structural_case: None,
+                    work: Vec::new(),
+                },
+            },
+        );
+        let mut second_block = fn_two_loops.blocks[0].clone();
+        second_block.id = SelectedBlockId(1);
+        second_block.instructions = vec![mk_inst(
+            42,
+            SelectedInstructionKind::CopyI64,
+            vec![
+                mk_op(0, 1, RegisterOperandAccess::Use),
+                mk_op(1, 3, RegisterOperandAccess::Def),
+            ],
+        )];
+        fn_two_loops.blocks =
+            SelectedBlocks::from(vec![fn_two_loops.blocks[0].clone(), second_block]);
+        fn_two_loops
+            .memory_accesses
+            .push(selected_instructions::SelectedMemoryAccess {
+                instruction: SelectedInstructionId(40),
+                origin: SelectedMemoryAccessOrigin::Block(sb0),
+                place: PlaceId::new(10).unwrap(),
+                role: SelectedMemoryAccessRole::WriteLocal { slot: slot_a },
+                byte_offset: 0,
+                byte_count: 8,
+            });
+        let mut scratch = LoopWriteScratch::new();
+        let s0 =
+            analyze_loop_writes_with_scratch(&fn_two_loops, &[0], &empty_origins, &mut scratch);
+        assert!(s0.has_any_write && s0.written_locals.contains(&slot_a));
+        let s1 =
+            analyze_loop_writes_with_scratch(&fn_two_loops, &[1], &empty_origins, &mut scratch);
+        assert!(
+            !s1.has_any_write
+                && !s1.written_locals.contains(&slot_a)
+                && s1.written_places.is_empty()
         );
     }
 
