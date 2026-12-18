@@ -98,9 +98,28 @@ pub(super) fn promote(
     let mut sites = ForeignSiteSet::default();
     let mut defined = 0u32;
     let mut copies = Vec::new();
+    // Earlier passes can already have promoted every field. Recognize a
+    // complete, non-aliasing load suffix and keep it in its original rows.
+    let mut resident = Vec::new();
+    let mut prefix_loads = Vec::new();
     for (i, row) in f.blocks[pre].instructions.iter().enumerate() {
         if row.bytes.is_empty() {
             continue;
+        }
+        if let Some(word) = read_u32_le(&row.bytes) {
+            if let Some(pair) = match_signed_offset_pair_op(word) {
+                resident.extend([pair.rt1, pair.rt2]);
+                prefix_loads.extend_from_slice(&row.bytes);
+                continue;
+            }
+            if let Some(single) = match_single_mem_op(word) {
+                resident.push(single.rt);
+                prefix_loads.extend_from_slice(&row.bytes);
+                continue;
+            }
+        }
+        if !resident.is_empty() {
+            return None;
         }
         for &bytes in row.bytes.as_chunks::<4>().0 {
             let w = u32::from_le_bytes(bytes);
@@ -128,21 +147,49 @@ pub(super) fn promote(
             }
         }
     }
-    if fields.len() < count {
-        return None;
-    }
-    fields.truncate(count);
+    let already_promoted = !resident.is_empty();
     let reserved = aliases.iter().enumerate().fold(0u32, |mask, (i, a)| {
         mask | if a.is_some() { 1 << i } else { 0 }
     });
+    if already_promoted {
+        if resident.len() != count
+            || !valid_resident(base, &resident, &prefix_loads, reserved | defined)
+        {
+            return None;
+        }
+        fields = resident;
+    } else {
+        if fields.len() < count {
+            return None;
+        }
+        fields.truncate(count);
+    }
+    let stores = transfers(false, base, &fields)?;
     let mut edits = Vec::new();
     let mut exits = Vec::new();
+    let mut writebacks = 0u64;
     let mut loaded = 0u32;
     let mut stored = 0u32;
     for (bi, block) in f.blocks.iter().enumerate() {
         sites.populate_from_rows(&block.instructions);
         if !sites.is_empty() {
             return None;
+        }
+        let writeback = already_promoted
+            && block
+                .instructions
+                .last()
+                .is_some_and(|r| matches!(r.control, Control::Return { .. }));
+        if writeback
+            && !block.instructions[..block.instructions.len() - 1]
+                .iter()
+                .flat_map(|r| r.bytes.iter())
+                .eq(stores.iter())
+        {
+            return None;
+        }
+        if writeback {
+            writebacks |= 1 << bi;
         }
         for (ri, row) in block.instructions.iter().enumerate() {
             if row.normalized_foreign_call_fixup.is_some()
@@ -181,7 +228,7 @@ pub(super) fn promote(
             if has_instruction_boundary(row, &sites) || row.bytes.len() % 4 != 0 {
                 return None;
             }
-            if bi <= pre || row.bytes.is_empty() {
+            if bi <= pre || writeback || row.bytes.is_empty() {
                 continue;
             }
             let w = read_u32_le(&row.bytes)?;
@@ -199,7 +246,7 @@ pub(super) fn promote(
                 None
             };
             if let Some((load, off, regs)) = mem {
-                if off < 0 || off % 8 != 0 {
+                if already_promoted || off < 0 || off % 8 != 0 {
                     return None;
                 }
                 let mut words = Vec::new();
@@ -274,20 +321,34 @@ pub(super) fn promote(
             }
         }
     }
-    if exits.is_empty() || loaded != ((1 << count) - 1) || stored != loaded {
+    if exits.is_empty() || (!already_promoted && (loaded != ((1 << count) - 1) || stored != loaded))
+    {
         return None;
     }
-    let loads = transfers(true, base, &fields)?;
-    let stores = transfers(false, base, &fields)?;
+    let loads = if already_promoted {
+        None
+    } else {
+        Some(transfers(true, base, &fields)?)
+    };
+
     for (b, i, words) in edits {
         f.blocks[b].instructions[i].bytes = words.into_iter().flat_map(u32::to_le_bytes).collect()
     }
     for &i in &copies {
         f.blocks[pre].instructions[i].bytes.clear()
     }
-    f.blocks[pre].instructions[copies[0]].bytes = loads;
-    let live = coalesce(f, edges, pre, volatile & !(1 << base) & !reserved);
+    if let Some(loads) = loads {
+        f.blocks[pre].instructions[copies[0]].bytes = loads;
+    }
     let pinned = fields.iter().fold(1 << base, |m, &r| m | (1 << r));
+    let live = coalesce(
+        f,
+        edges,
+        pre,
+        volatile & !pinned & !reserved,
+        writebacks,
+        pinned,
+    );
     for i in pre + 1..f.blocks.len() {
         if let Some((fall, code)) = diamond(f, edges, i, &live, pinned, volatile, pre) {
             let br = f.blocks[i].instructions.last_mut().unwrap();
@@ -302,12 +363,26 @@ pub(super) fn promote(
             break;
         }
     }
+    if already_promoted {
+        return Some(());
+    }
     for (b, i) in exits {
         f.blocks[b].instructions[i]
             .bytes
             .splice(..0, stores.iter().copied());
     }
     Some(())
+}
+
+fn valid_resident(base: u32, fields: &[u32], bytes: &[u8], unavailable: u32) -> bool {
+    let mut used = unavailable | (1 << base);
+    for &reg in fields {
+        if !matches!(reg, 0..=17 | 19..=28) || used & (1 << reg) != 0 {
+            return false;
+        }
+        used |= 1 << reg;
+    }
+    transfers(true, base, fields).as_deref() == Some(bytes)
 }
 
 // The admission scan has restricted body words to register arithmetic,
@@ -337,12 +412,20 @@ fn coalesce(
     edges: &SuccessorGraph,
     pre: usize,
     available: u32,
+    writebacks: u64,
+    pinned: u32,
 ) -> [u32; 64] {
     // Keep branch operands and every value consumed on any successor path.
     let mut uses = [0u32; 64];
     let mut defs = [0u32; 64];
     let mut tail = [0u32; 64];
     for (i, block) in f.blocks.iter().enumerate().skip(pre + 1) {
+        // A verified store-only exit consumes all fields and the base.
+        // Never decode STP or STR as a register definition.
+        if writebacks & (1 << i) != 0 {
+            uses[i] = pinned;
+            continue;
+        }
         for row in &block.instructions {
             if row.branch.is_some() {
                 if let Some(w) = read_u32_le(&row.bytes)
@@ -378,6 +461,9 @@ fn coalesce(
         }
     }
     for (bi, block) in f.blocks.iter_mut().enumerate().skip(pre + 1) {
+        if writebacks & (1 << bi) != 0 {
+            continue;
+        }
         let scratch = available & !tail[bi];
         let mut ops = Vec::new();
         for (i, row) in block.instructions.iter().enumerate() {
@@ -655,6 +741,38 @@ mod tests {
                 (last.rn, last.rt, last.offset, last.is_load),
                 (3, 13, 32, load)
             );
+        }
+    }
+
+    #[test]
+    fn promoted_fields_require_exact_whole_record_loads() {
+        let fields = [21, 15, 16, 17, 19];
+        let loads = transfers(true, 3, &fields).unwrap();
+        assert!(valid_resident(3, &fields, &loads, 1 << 5));
+        assert!(!valid_resident(3, &fields, &loads[..8], 0));
+        assert!(!valid_resident(4, &fields, &loads, 0));
+        assert!(!valid_resident(
+            3,
+            &fields,
+            &transfers(false, 3, &fields).unwrap(),
+            0
+        ));
+        let mut reordered = loads;
+        reordered.rotate_left(4);
+        assert!(!valid_resident(3, &fields, &reordered, 0));
+    }
+
+    #[test]
+    fn reject_overlapping_or_reserved_field_registers() {
+        for fields in [
+            [10, 11, 10],
+            [10, 11, 3],
+            [18, 10, 11],
+            [10, 11, 29],
+            [10, 11, 9],
+        ] {
+            let loads = transfers(true, 3, &fields).unwrap();
+            assert!(!valid_resident(3, &fields, &loads, 1 << 9));
         }
     }
 }
