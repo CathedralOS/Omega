@@ -7,6 +7,7 @@ use layout/ordinary_order.omg as oo;
 use layout/text_placement.omg as tplace;
 use post_alloc_opt/post_alloc_scheduler.omg as pas;
 use post_alloc_opt/spill_reload.omg as sr;
+use post_alloc_opt/aarch64_arguments.omg as aarg;
 use post_alloc_opt/aarch64_arithmetic.omg as aa;
 use post_alloc_opt/aarch64_ldpstp.omg as ldp;
 use post_alloc_opt/post_alloc_decode_and_liveness.omg as pdl;
@@ -4109,4 +4110,78 @@ public machine test_aarch64_arithmetic_folding_and_word_pair_transfers()
             }
         }
     }
+}
+
+// Mirrors all 4 unit tests in `post_alloc_opt/aarch64_arguments.rs`.
+public machine test_aarch64_arguments_tail_copy_rescheduling()
+    satisfies EncodingAndLayoutTests::run
+    crashes? Trap
+{
+    // 1. Protect hidden result register (x8) and extended parameter register (x9) while exposing x6.
+    let indirect_scratch: u32 = |el_ep|::el_aarch64_disposable_scratch_mask(true, 0x0003_ffffu32, 1u32 <<% 8u32, 1u32 <<% 0u32);
+    require_true((indirect_scratch & ((1u32 <<% 0u32) | (1u32 <<% 8u32))) == 0u32);
+    require_true((indirect_scratch & (1u32 <<% 6u32)) != 0u32);
+    let extended_scratch: u32 = |el_ep|::el_aarch64_disposable_scratch_mask(true, 0x0003_ffffu32, 0u32, 0x0000_03ffu32);
+    require_true((extended_scratch & (1u32 <<% 9u32)) == 0u32);
+    require_true(|el_ep|::el_aarch64_disposable_scratch_mask(false, 0x0003_ffffu32, 0u32, 0u32) == 0u32);
+
+    // 2. Leave coalesced copy evidence empty: [(6,1), ELIDED, (1,31), (2,6)] -> [(2,1), ELIDED, (1,31), ELIDED].
+    mutable coal: [u32; 4] = [
+        |aarg|::encode_tail_copy(6u8, 1u8),
+        |ldp|::WORD_ELIDED,
+        |aarg|::encode_tail_copy(1u8, |aarg|::A64_COPY_ZERO),
+        |aarg|::encode_tail_copy(2u8, 6u8)
+    ];
+    require_true(|el_ep|::el_aarch64_reschedule_tail_copies(@mutable coal[..], 1u32 <<% 6u32));
+    require_true(coal[0u64] == |aarg|::encode_tail_copy(2u8, 1u8));
+    require_true(coal[1u64] == |ldp|::WORD_ELIDED);
+    require_true(coal[2u64] == |aarg|::encode_tail_copy(1u8, |aarg|::A64_COPY_ZERO));
+    require_true(coal[3u64] == |ldp|::WORD_ELIDED);
+    require_true(!|el_ep|::el_aarch64_reschedule_tail_copies(@mutable coal[..], 1u32 <<% 6u32));
+
+    // 3. Shift 4 arguments in descending order before materializing the new first argument (8 moves -> 5).
+    mutable shift4: [u32; 8] = [
+        |aarg|::encode_tail_copy(6u8, 1u8),
+        |aarg|::encode_tail_copy(7u8, 2u8),
+        |aarg|::encode_tail_copy(8u8, 3u8),
+        |aarg|::encode_tail_copy(5u8, 4u8),
+        |aarg|::encode_tail_copy(1u8, |aarg|::A64_COPY_ZERO),
+        |aarg|::encode_tail_copy(2u8, 6u8),
+        |aarg|::encode_tail_copy(3u8, 7u8),
+        |aarg|::encode_tail_copy(4u8, 8u8)
+    ];
+    require_true(|el_ep|::el_aarch64_reschedule_tail_copies(@mutable shift4[..], 7u32 <<% 6u32));
+    require_true(shift4[0u64] == |aarg|::encode_tail_copy(5u8, 4u8));
+    require_true(shift4[1u64] == |aarg|::encode_tail_copy(4u8, 3u8));
+    require_true(shift4[2u64] == |aarg|::encode_tail_copy(3u8, 2u8));
+    require_true(shift4[3u64] == |aarg|::encode_tail_copy(2u8, 1u8));
+    require_true(shift4[4u64] == |aarg|::encode_tail_copy(1u8, |aarg|::A64_COPY_ZERO));
+    require_true(shift4[5u64] == |ldp|::WORD_ELIDED && shift4[6u64] == |ldp|::WORD_ELIDED && shift4[7u64] == |ldp|::WORD_ELIDED);
+
+    // 4. Preserve live outputs, preserve scratch-breaking cycles, and shorten fanout copies.
+    mutable live: [u32; 3] = [
+        |aarg|::encode_tail_copy(6u8, 1u8),
+        |aarg|::encode_tail_copy(1u8, |aarg|::A64_COPY_ZERO),
+        |aarg|::encode_tail_copy(2u8, 6u8)
+    ];
+    require_true(!|el_ep|::el_aarch64_reschedule_tail_copies(@mutable live[..], 0u32));
+
+    let s0: u32 = |aarg|::encode_tail_copy(6u8, 1u8);
+    let s1: u32 = |aarg|::encode_tail_copy(1u8, 2u8);
+    let s2: u32 = |aarg|::encode_tail_copy(2u8, 6u8);
+    mutable swap: [u32; 3] = [s0, s1, s2];
+    require_true(!|el_ep|::el_aarch64_reschedule_tail_copies(@mutable swap[..], 1u32 <<% 6u32));
+    require_true(swap[0u64] == s0 && swap[1u64] == s1 && swap[2u64] == s2);
+
+    mutable fanout: [u32; 4] = [
+        |aarg|::encode_tail_copy(6u8, 1u8),
+        |aarg|::encode_tail_copy(1u8, |aarg|::A64_COPY_ZERO),
+        |aarg|::encode_tail_copy(2u8, 6u8),
+        |aarg|::encode_tail_copy(3u8, 6u8)
+    ];
+    require_true(|el_ep|::el_aarch64_reschedule_tail_copies(@mutable fanout[..], 1u32 <<% 6u32));
+    require_true(fanout[0u64] == |aarg|::encode_tail_copy(2u8, 1u8));
+    require_true(fanout[1u64] == |aarg|::encode_tail_copy(3u8, 1u8));
+    require_true(fanout[2u64] == |aarg|::encode_tail_copy(1u8, |aarg|::A64_COPY_ZERO));
+    require_true(fanout[3u64] == |ldp|::WORD_ELIDED);
 }
