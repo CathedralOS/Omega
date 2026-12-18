@@ -749,6 +749,72 @@ public machine ab_mixed_op_cost(
     |pir|::mixed_op_cost(op_kind, imm_bits, imm_is_signed, is_arm)
 }
 
+public machine ab_verify_packed_isolated_slice(
+    original: @[|pir|::MixedInstRow],
+    retained: @[|pir|::MixedInstRow],
+    demand_regs: @[u32],
+    classes: @[|pir|::MixedGraphClass],
+    forms: @[|pir|::MixedGraphForm],
+    picks: @[u32],
+    roots: @[u32],
+    vector_bank: u16,
+    sources: @mutable [u32],
+    destinations: @mutable [u32],
+    vector_classes: @mutable [u32],
+    orig_zeros: @mutable [u32],
+    ret_zeros: @mutable [u32]
+) -> u8 {
+    |pir|::verify_packed_isolated_slice(
+        original,
+        retained,
+        demand_regs,
+        classes,
+        forms,
+        picks,
+        roots,
+        vector_bank,
+        sources,
+        destinations,
+        vector_classes,
+        orig_zeros,
+        ret_zeros
+    )
+}
+
+public machine ab_verify_packed_minimum_slice(
+    original: @[|pir|::MixedInstRow],
+    retained: @[|pir|::MixedInstRow],
+    demand_regs: @[u32],
+    classes: @[|pir|::MixedGraphClass],
+    forms: @[|pir|::MixedGraphForm],
+    picks: @[u32],
+    roots: @[u32],
+    vector_bank: u16,
+    claimed_bytes: u64,
+    sources: @mutable [u32],
+    destinations: @mutable [u32],
+    vector_classes: @mutable [u32],
+    orig_zeros: @mutable [u32],
+    ret_zeros: @mutable [u32]
+) -> u8 {
+    |pir|::verify_packed_minimum_slice(
+        original,
+        retained,
+        demand_regs,
+        classes,
+        forms,
+        picks,
+        roots,
+        vector_bank,
+        claimed_bytes,
+        sources,
+        destinations,
+        vector_classes,
+        orig_zeros,
+        ret_zeros
+    )
+}
+
 public machine ab_verify_packed_region(
     vector_bank: u16,
     is_rewrite: bool,
