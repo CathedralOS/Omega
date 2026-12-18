@@ -50,8 +50,8 @@ use {runtime_spill_uses}/analysis/dominance.omg as s3_rsu;
 use {runtime_spill_uses}/runtime_spill_uses.omg as s3_rsu_entry;
 use {runtime_spill_uses}/analysis/unit_effects_and_constraints.omg as s3_rsu_uec;
 use {stage03_runtime_split}/admission.omg as s3_rsplit;
-use {stage03_allocation_traffic}/spill_cost.omg as s3_sc;
-use {stage03_allocation_traffic}/schedule.omg as s3_tsch;
+use {stage03_allocation_traffic}/accounting/spill_cost.omg as s3_sc;
+use {stage03_allocation_traffic}/accounting/schedule.omg as s3_tsch;
 use {stage03_allocation_traffic}/traffic.omg as s3_tr;
 
 public const STAGE03_OK: u64 = 0u64;
