@@ -431,43 +431,36 @@ machine u64_prefix_is_sorted_loop(
 
 machine u64_prefix_sift_down(
     values: @mutable [u64],
-    heap_len: u64,
-    root: u64,
-    steps_remaining: u64
+    heap_size: u64,
+    root_index: u64
 )
-    requires heap_len <= values.length
-    requires root < heap_len
-    terminates by steps_remaining
+    requires heap_size <= values.length
+    requires root_index < heap_size
+    terminates by heap_size - root_index
 {
-    match steps_remaining > 0u64 && root < 4611686018427387903u64 {
+    let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+    transition root_index < remaining_after_root {
         false -> {},
         true -> {
-            let left: u64 = root * 2u64 + 1u64;
-            match left < heap_len && left < values.length {
+            let tail_count: u64 = remaining_after_root - root_index;
+            let left_child: u64 = heap_size - tail_count;
+            let largest_child: u64 = match tail_count > 1u64 {
+                true -> {
+                    let right_child: u64 = heap_size - (tail_count - 1u64);
+                    match values[left_child] < values[right_child] {
+                        true -> right_child,
+                        false -> left_child
+                    }
+                },
+                false -> left_child
+            };
+            transition heap_size - largest_child < heap_size - root_index && values[root_index] < values[largest_child] {
                 false -> {},
                 true -> {
-                    let right: u64 = left + 1u64;
-                    let best_left: u64 = match values[root] < values[left] {
-                        true -> left,
-                        false -> root
-                    };
-                    let best: u64 = match right < heap_len && right < values.length {
-                        true ->
-                            match values[best_left] < values[right] {
-                                true -> right,
-                                false -> best_left
-                            },
-                        false -> best_left
-                    };
-                    match best == root {
-                        true -> {},
-                        false -> {
-                            let saved: u64 = values[root];
-                            values[root] = values[best];
-                            values[best] = saved;
-                            u64_prefix_sift_down(values, heap_len, best, steps_remaining - 1u64)
-                        }
-                    }
+                    let saved_value: u64 = values[root_index];
+                    values[root_index] = values[largest_child];
+                    values[largest_child] = saved_value;
+                    u64_prefix_sift_down(values, heap_size, largest_child)
                 }
             }
         }
@@ -476,39 +469,39 @@ machine u64_prefix_sift_down(
 
 machine u64_prefix_heapify_loop(
     values: @mutable [u64],
-    heap_len: u64,
+    heap_size: u64,
     next_root: u64
 )
-    requires heap_len <= values.length
-    requires next_root <= heap_len
+    requires heap_size <= values.length
+    requires next_root <= heap_size
     terminates by next_root
 {
     match next_root == 0u64 {
         true -> {},
         false -> {
-            let root: u64 = next_root - 1u64;
-            u64_prefix_sift_down(values, heap_len, root, 64u64);
-            u64_prefix_heapify_loop(values, heap_len, root)
+            let root_index: u64 = next_root - 1u64;
+            u64_prefix_sift_down(values, heap_size, root_index);
+            u64_prefix_heapify_loop(values, heap_size, root_index)
         }
     }
 }
 
 machine u64_prefix_extract_loop(
     values: @mutable [u64],
-    heap_len: u64
+    heap_size: u64
 )
-    requires heap_len <= values.length
-    terminates by heap_len
+    requires heap_size <= values.length
+    terminates by heap_size
 {
-    match heap_len <= 1u64 {
+    match heap_size <= 1u64 {
         true -> {},
         false -> {
-            let last: u64 = heap_len - 1u64;
-            let top: u64 = values[0u64];
-            values[0u64] = values[last];
-            values[last] = top;
-            u64_prefix_sift_down(values, last, 0u64, 64u64);
-            u64_prefix_extract_loop(values, last)
+            let last_index: u64 = heap_size - 1u64;
+            let top_value: u64 = values[0u64];
+            values[0u64] = values[last_index];
+            values[last_index] = top_value;
+            u64_prefix_sift_down(values, last_index, 0u64);
+            u64_prefix_extract_loop(values, last_index)
         }
     }
 }

@@ -1360,82 +1360,76 @@ public machine derive_actions(
     }
 }
 
-const HEAPSORT_MAX_ROOT: u64 = 4611686018427387903u64;
-
 machine sift_down_u32(
-    buf: @mutable [u32],
-    root: u64,
-    heap_len: u64,
-    fuel: u64
+    values: @mutable [u32],
+    root_index: u64,
+    heap_size: u64
 )
-    requires heap_len <= buf.length && root < heap_len
-    terminates by fuel
+    requires heap_size <= values.length && root_index < heap_size
+    terminates by heap_size - root_index
 {
-    transition fuel > 0u64 && root <= HEAPSORT_MAX_ROOT {
+    let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+    transition root_index < remaining_after_root {
+        false -> {},
         true -> {
-            let doubled: u64 = root + root;
-            let left: u64 = doubled + 1u64;
-            transition left < heap_len {
+            let tail_count: u64 = remaining_after_root - root_index;
+            let left_child: u64 = heap_size - tail_count;
+            let largest_child: u64 = match tail_count > 1u64 {
                 true -> {
-                    let right: u64 = left + 1u64;
-                    let largest: u64 = match right < heap_len {
-                        true ->
-                            match buf[right] > buf[left] {
-                                true -> right,
-                                false -> left
-                            },
-                        false -> left
-                    };
-                    transition buf[largest] > buf[root] {
-                        true -> {
-                            let tmp: u32 = buf[root];
-                            buf[root] = buf[largest];
-                            buf[largest] = tmp;
-                            sift_down_u32(buf, largest, heap_len, fuel - 1u64)
-                        },
-                        false -> {}
+                    let right_child: u64 = heap_size - (tail_count - 1u64);
+                    match values[right_child] > values[left_child] {
+                        true -> right_child,
+                        false -> left_child
                     }
                 },
-                false -> {}
+                false -> left_child
+            };
+            transition heap_size - largest_child < heap_size - root_index && values[largest_child] > values[root_index] {
+                false -> {},
+                true -> {
+                    let saved_value: u32 = values[root_index];
+                    values[root_index] = values[largest_child];
+                    values[largest_child] = saved_value;
+                    sift_down_u32(values, largest_child, heap_size)
+                }
             }
-        },
-        false -> {}
+        }
     }
 }
 
 machine heapify_u32(
-    buf: @mutable [u32],
+    values: @mutable [u32],
     len: u64,
     remaining: u64
 )
-    requires len <= buf.length && remaining <= len
+    requires len <= values.length && remaining <= len
     terminates by remaining
 {
     transition remaining > 0u64 {
         true -> {
-            let idx: u64 = remaining - 1u64;
-            sift_down_u32(buf, idx, len, 64u64);
-            heapify_u32(buf, len, idx)
+            let root_index: u64 = remaining - 1u64;
+            sift_down_u32(values, root_index, len);
+            heapify_u32(values, len, root_index)
         },
         false -> {}
     }
 }
 
 machine extract_u32(
-    buf: @mutable [u32],
-    end: u64
+    values: @mutable [u32],
+    heap_size: u64
 )
-    requires end <= buf.length
-    terminates by end
+    requires heap_size <= values.length
+    terminates by heap_size
 {
-    transition end > 1u64 {
+    transition heap_size > 1u64 {
         true -> {
-            let last: u64 = end - 1u64;
-            let max_val: u32 = buf[0u64];
-            buf[0u64] = buf[last];
-            buf[last] = max_val;
-            sift_down_u32(buf, 0u64, last, 64u64);
-            extract_u32(buf, last)
+            let last_index: u64 = heap_size - 1u64;
+            let max_val: u32 = values[0u64];
+            values[0u64] = values[last_index];
+            values[last_index] = max_val;
+            sift_down_u32(values, 0u64, last_index);
+            extract_u32(values, last_index)
         },
         false -> {}
     }

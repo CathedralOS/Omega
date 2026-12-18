@@ -415,8 +415,6 @@ machine capture_alt_less_than(
     }
 }
 
-const HEAPSORT_MAX_ROOT: u64 = 4611686018427387903u64;
-
 machine is_alts_sorted_loop(
     nodes: @[CaptureNode],
     alt_indices: @[u64],
@@ -457,39 +455,35 @@ machine alt_index_gt(
 machine sift_down_alts(
     nodes: @[CaptureNode],
     alt_indices: @mutable [u64],
-    root: u64,
-    heap_len: u64,
-    fuel: u64
+    root_index: u64,
+    heap_size: u64
 )
-    requires heap_len <= alt_indices.length && root < heap_len
-    terminates by fuel
+    requires heap_size <= alt_indices.length && root_index < heap_size
+    terminates by heap_size - root_index
 {
-    match fuel > 0u64 && root <= HEAPSORT_MAX_ROOT {
+    let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+    transition root_index < remaining_after_root {
         false -> {},
         true -> {
-            let doubled: u64 = root + root;
-            let left: u64 = doubled + 1u64;
-            match left < heap_len {
+            let tail_count: u64 = remaining_after_root - root_index;
+            let left_child: u64 = heap_size - tail_count;
+            let largest_child: u64 = match tail_count > 1u64 {
+                true -> {
+                    let right_child: u64 = heap_size - (tail_count - 1u64);
+                    match alt_index_gt(nodes, alt_indices[right_child], alt_indices[left_child]) {
+                        true -> right_child,
+                        false -> left_child
+                    }
+                },
+                false -> left_child
+            };
+            transition heap_size - largest_child < heap_size - root_index && alt_index_gt(nodes, alt_indices[largest_child], alt_indices[root_index]) {
                 false -> {},
                 true -> {
-                    let right: u64 = left + 1u64;
-                    let largest: u64 = match right < heap_len {
-                        true ->
-                            match alt_index_gt(nodes, alt_indices[right], alt_indices[left]) {
-                                true -> right,
-                                false -> left
-                            },
-                        false -> left
-                    };
-                    match alt_index_gt(nodes, alt_indices[largest], alt_indices[root]) {
-                        true -> {
-                            let tmp: u64 = alt_indices[root];
-                            alt_indices[root] = alt_indices[largest];
-                            alt_indices[largest] = tmp;
-                            sift_down_alts(nodes, alt_indices, largest, heap_len, fuel - 1u64)
-                        },
-                        false -> {}
-                    }
+                    let saved_alt: u64 = alt_indices[root_index];
+                    alt_indices[root_index] = alt_indices[largest_child];
+                    alt_indices[largest_child] = saved_alt;
+                    sift_down_alts(nodes, alt_indices, largest_child, heap_size)
                 }
             }
         }
@@ -508,9 +502,9 @@ machine heapify_alts(
     match remaining > 0u64 {
         false -> {},
         true -> {
-            let idx: u64 = remaining - 1u64;
-            sift_down_alts(nodes, alt_indices, idx, count, 64u64);
-            heapify_alts(nodes, alt_indices, count, idx)
+            let root_index: u64 = remaining - 1u64;
+            sift_down_alts(nodes, alt_indices, root_index, count);
+            heapify_alts(nodes, alt_indices, count, root_index)
         }
     }
 }
@@ -518,20 +512,20 @@ machine heapify_alts(
 machine extract_alts(
     nodes: @[CaptureNode],
     alt_indices: @mutable [u64],
-    end: u64
+    heap_size: u64
 )
-    requires end <= alt_indices.length
-    terminates by end
+    requires heap_size <= alt_indices.length
+    terminates by heap_size
 {
-    match end > 1u64 {
+    match heap_size > 1u64 {
         false -> {},
         true -> {
-            let last: u64 = end - 1u64;
+            let last_index: u64 = heap_size - 1u64;
             let max_idx: u64 = alt_indices[0u64];
-            alt_indices[0u64] = alt_indices[last];
-            alt_indices[last] = max_idx;
-            sift_down_alts(nodes, alt_indices, 0u64, last, 64u64);
-            extract_alts(nodes, alt_indices, last)
+            alt_indices[0u64] = alt_indices[last_index];
+            alt_indices[last_index] = max_idx;
+            sift_down_alts(nodes, alt_indices, 0u64, last_index);
+            extract_alts(nodes, alt_indices, last_index)
         }
     }
 }
