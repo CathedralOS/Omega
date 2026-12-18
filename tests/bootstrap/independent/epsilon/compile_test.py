@@ -193,14 +193,14 @@ def console_lines(boundary, program, observe, reference, compiler):
 def stored_customers(work, observe, compile_delta, reference, compiler, pack):
     boundary = CONSOLE_BOUNDARY
 
-    def program(source, name, entry=None):
+    def program(source, name, entry=None, *, profile=1):
         (work / f'{name}.epsilon').write_bytes(source)
         observation = observe(compiler, source)
         (work / f'{name}.observation').write_bytes(observation)
         generated, runtime = composition.decode_module(observation)
         assert runtime == 'storage', observation[:80]
         target = composition.program_source(generated, entry, runtime)
-        executable = compile_delta(target, name)
+        executable = compile_delta(target, name, profile=profile)
         return executable, {'source': identity(source), 'generated': identity(generated),
                             'target': identity(target), 'image': identity(executable.read_bytes())}
 
@@ -581,11 +581,21 @@ machine Main::main(@mutable self) {
     source = CONSOLE + fixture.replace(b'"test bytes"', b'"' + spelling + b'"')
     executable, _ = program(source, 'mixed-literal')
     assert observe(executable) == reference(source, b'', 'mixed-literal-reference') == expected_exit + mixed
+    # Exercise indexed publication over a 256 KiB run without
+    # requiring the Delta parser to retain the generated literal as well.
+    run = b'0123456789abcdef' * 16384
+    for spelling in (run, run[:131072] + br'\x30' + run[131073:]):
+        source = CONSOLE + fixture.replace(b'test bytes', spelling)
+        generated, runtime = composition.decode_module(observe(compiler, source))
+        assert runtime == 'storage' and generated.count(b'"' + run + b'"') == 1
+
     # A stored Unit result is valid. The same row with an explicit, unformed
     # return type is refused before a signature can be retained.
     library = pack('bootstrap/omega/compiler/omega_compiler.epsilon.sources', work / 'omega-compiler.epsilon')
     source = signature_source(library)
-    executable, signature_report = program(source, 'compiler-signature')
+    # The signature dependency closure exceeds the conformance syntax arena.
+    # Use the same construction profile as the compiled OCREQ customer.
+    executable, signature_report = program(source, 'compiler-signature', profile=2)
     expected = b'\0' + struct.pack('<i', 42) + bytes([1, 2, 0])
     actual = observe(executable)
     assert actual == expected == reference(source, b'', 'compiler-signature-reference')
@@ -622,10 +632,11 @@ def run(work, vm, producer, realize, seconds):
 
     support = (work.parent / 'support.bin').read_bytes()
 
-    def compile_delta(source, name):
-        # The compiler signature customer includes all production data
-        # declarations and now needs the larger Delta construction profile.
-        profile = 2 if name == 'compiler-signature' else 1
+    def compile_delta(source, name, *, profile=None):
+        if profile is None:
+            # The compiler signature customer includes all production data
+            # declarations and now needs the larger Delta construction profile.
+            profile = 2 if name == 'compiler-signature' else 1
         request = vm.delta_request(source, support, profile=profile)
         (work / f'{name}.delta').write_bytes(source)
         (work / f'{name}.request').write_bytes(request)

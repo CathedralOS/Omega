@@ -215,7 +215,7 @@
                 (EpsilonDeltaCompiled (epsilon_emit_stored_integer pool zero_tok store output)))))))
       ((EpsilonStringExpression start end literal)
         (EpsilonDeltaCompiled (epsilon_pool_call pool "epsilon_compiled_string"
-          (epsilon_emit_stored_fields pool (epsilon_emit_string (epsilon_delta_context_source context) start end)
+          (epsilon_emit_stored_fields pool (epsilon_emit_string pool (epsilon_delta_context_source context) start end)
             (epsilon_pool_call pool "EpsilonU8Type" (epsilon_pool_span pool start end)) store output))))
       ((EpsilonQualifiedExpression start end owner member arguments)
         (epsilon_delta_stored_resolved_call context expression expression
