@@ -522,77 +522,83 @@ impl SideTableTyper<'_> {
         if !self.state_return_has_declared_lifetime {
             return;
         }
-        let unwrapped = self.unwrap_transparent_return_expr(expression);
-        if let ExpressionNode::StructLiteral(literal) = self.ast.expressions.expression(unwrapped) {
-            for field in self.ast.expressions.struct_fields(literal.fields) {
-                self.check_escaping_local_borrow_return(field.value, return_type);
+        for source in self.returned_borrow_sources(expression) {
+            if let ExpressionNode::Borrow(borrow) = self.ast.expressions.expression(source)
+                && let Some(name) = self.local_non_param_borrow_target(borrow.target)
+            {
+                self.record_diagnostic(
+                    TypeRefusalKind::BorrowTarget,
+                    self.ast.expressions.source_span(source),
+                    Some(return_type),
+                    None,
+                    format!(
+                        "Storage for `{name}` does not outlive the call, so local storage cannot establish that promise"
+                    ),
+                );
             }
-            return;
         }
-        match self.ast.expressions.expression(unwrapped) {
-            ExpressionNode::Borrow(borrow) => {
-                if let Some(name) = self.local_non_param_borrow_target(borrow.target) {
-                    self.record_diagnostic(
-                        TypeRefusalKind::BorrowTarget,
-                        self.ast.expressions.source_span(unwrapped),
-                        Some(return_type),
-                        None,
-                        format!(
-                            "Storage for `{name}` does not outlive the call, so local storage cannot establish that promise"
-                        ),
-                    );
-                }
-            }
-            ExpressionNode::Call(call) => {
-                let Some((callee_params, callee_return)) =
-                    self.callee_signature_refs(unwrapped, call.callee)
-                else {
-                    return;
-                };
-                let mut callee_result_lifetimes = Vec::new();
-                self.written_lifetimes_in_type_ref(callee_return, &mut callee_result_lifetimes);
-                if callee_result_lifetimes.is_empty() {
-                    return;
-                }
-                let call_arguments = self.ast.expressions.expression_handles(call.arguments);
-                let mut param_lifetimes = Vec::new();
-                let mut violation = None;
-                for (position, &param_handle) in callee_params.iter().enumerate() {
-                    let param = self.ast.items.state_parameter(param_handle);
-                    param_lifetimes.clear();
-                    self.written_lifetimes_in_type_ref(param.type_reference, &mut param_lifetimes);
-                    if !param_lifetimes
+    }
+
+    /// Substitute actual arguments for every formal carrying the result
+    /// lifetime. Each call has its own binders, even when names coincide.
+    /// A nested call can reorder the inputs or return an independent view.
+    pub(super) fn returned_borrow_sources(
+        &self,
+        expression: ExpressionHandle,
+    ) -> Vec<ExpressionHandle> {
+        let mut pending = vec![expression];
+        let mut sources = Vec::new();
+        let mut result_lifetimes = Vec::new();
+        let mut param_lifetimes = Vec::new();
+        while let Some(expr) = pending.pop() {
+            let expr = self.unwrap_transparent_return_expr(expr);
+            if let ExpressionNode::StructLiteral(literal) = self.ast.expressions.expression(expr) {
+                pending.extend(
+                    self.ast
+                        .expressions
+                        .struct_fields(literal.fields)
                         .iter()
-                        .any(|name| callee_result_lifetimes.contains(name))
-                    {
-                        continue;
+                        .rev()
+                        .map(|field| field.value),
+                );
+                continue;
+            }
+            let ExpressionNode::Call(call) = self.ast.expressions.expression(expr) else {
+                sources.push(expr);
+                continue;
+            };
+            let Some((params, result)) = self.callee_signature_refs(expr, call.callee) else {
+                continue;
+            };
+            let actuals = self.ast.expressions.expression_handles(call.arguments);
+            // A reference binds its outer lifetime. An owned carrier
+            // can retain several borrows inside the declared result.
+            let carried = |ty, names: &mut Vec<String>| {
+                names.clear();
+                if self.state_return_lifetime.is_some() {
+                    if let Some(name) = self.reference_lifetime_name(ty) {
+                        names.push(name.to_owned());
                     }
-                    let Some(&arg_handle) = call_arguments.get(position) else {
-                        continue;
-                    };
-                    let unwrapped_arg = self.unwrap_transparent_return_expr(arg_handle);
-                    if let ExpressionNode::Borrow(borrow) =
-                        self.ast.expressions.expression(unwrapped_arg)
-                        && let Some(name) = self.local_non_param_borrow_target(borrow.target)
-                    {
-                        violation = Some((self.ast.expressions.source_span(unwrapped_arg), name));
-                        break;
-                    }
+                } else {
+                    self.written_lifetimes_in_type_ref(ty, names);
                 }
-                if let Some((span, name)) = violation {
-                    self.record_diagnostic(
-                        TypeRefusalKind::BorrowTarget,
-                        span,
-                        Some(return_type),
-                        None,
-                        format!(
-                            "Storage for `{name}` does not outlive the call, so local storage cannot establish that promise"
-                        ),
-                    );
+            };
+            carried(result, &mut result_lifetimes);
+            if result_lifetimes.is_empty() {
+                continue;
+            }
+            for (&parameter, &actual) in params.iter().zip(actuals).rev() {
+                let param = self.ast.items.state_parameter(parameter);
+                carried(param.type_reference, &mut param_lifetimes);
+                if param_lifetimes
+                    .iter()
+                    .any(|name| result_lifetimes.contains(name))
+                {
+                    pending.push(actual);
                 }
             }
-            _ => {}
         }
+        sources
     }
 
     fn unwrap_transparent_return_expr(&self, mut handle: ExpressionHandle) -> ExpressionHandle {

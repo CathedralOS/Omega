@@ -1808,6 +1808,49 @@ fn string_literal_coerces_to_byte_slice_and_refuses_anonymous_borrow_lifetime_le
 }
 
 #[test]
+fn returned_call_borrows_follow_the_actual_arguments() {
+    for access in ["", "mutable "] {
+        let pick = format!(
+            "machine pick<'a, 'b>(x: @'a {access}u32, y: @'b {access}u32) -> @'a {access}u32 {{ x }}"
+        );
+        for (lifetime, accepted) in [("y", true), ("x", false)] {
+            let source = format!(
+                "{pick} machine swap<'x, 'y>(x: @'x {access}u32, y: @'y {access}u32) -> @'{lifetime} {access}u32 {{ pick(y, x) }}"
+            );
+            let typed = parse_resolve_and_type(&source);
+            assert_eq!(typed.is_ok(), accepted, "{source} {:?}", typed.refusals());
+            if !accepted {
+                assert!(
+                    typed
+                        .refusals()
+                        .iter()
+                        .any(|r| r.kind == TypeRefusalKind::InvalidLifetimeArgument)
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn all_inputs_to_a_forwarded_lifetime_must_outlive_the_result() {
+    let typed = parse_resolve_and_type(
+        r#"
+        machine keep<'a>(x: @'a u32) -> @'a u32 { x }
+        machine pick<'a>(x: @'a u32, y: @'a u32) -> @'a u32 { x }
+        machine leak<'a, 'b>(x: @'a u32, y: @'b u32) -> @'a u32 { keep(pick(x, y)) }
+    "#,
+    );
+    assert!(
+        typed
+            .refusals()
+            .iter()
+            .any(|r| r.kind == TypeRefusalKind::InvalidLifetimeArgument),
+        "{:?}",
+        typed.refusals()
+    );
+}
+
+#[test]
 fn refined_effects_locate_the_base_operation_and_first_violated_axis() {
     for (clause, axis) in [
         ("* blocks false", "blocking"),
