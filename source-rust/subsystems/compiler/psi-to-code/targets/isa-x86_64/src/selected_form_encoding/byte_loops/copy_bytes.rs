@@ -211,7 +211,10 @@ fn encode_streaming_bytes(regs: [u8; 5]) -> Result<Vec<u8>, Error> {
             (None, Step::JumpIfNotEqual(Label::Fallback)),
             (None, Step::Bytes(&wide)),
             (None, Step::Jump(Label::End)),
-            (Some(Label::Fallback), Step::Bytes(&encode_bytes(regs))),
+            (
+                Some(Label::Fallback),
+                Step::Bytes(&encode_scalar_bytes(regs)),
+            ),
             (Some(Label::End), Step::Bytes(&[])),
         ],
         |bytes, step, patches| match step {
@@ -363,7 +366,7 @@ pub(in super::super) fn encode(
             physical,
             operands,
             &encode_streaming_bytes(regs)?,
-            &["ymm0", "xmm1"],
+            &["xmm0", "xmm1"],
         ),
         Family::VectorCopyBytes => finish(physical, operands, &encode_bytes(regs), &["ymm0"]),
         _ => finish(physical, operands, &encode_scalar_bytes(regs), &[]),

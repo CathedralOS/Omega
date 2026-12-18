@@ -713,7 +713,7 @@ fn expected_size(
         Architecture::X86_64 => match semantic {
             CopyBytes => MachineSizeKnowledge::ExactBytes(60),
             VectorCopyBytes => MachineSizeKnowledge::ExactBytes(94),
-            StreamingCopy => resolved(154, 200),
+            StreamingCopy => resolved(138, 150),
             ZeroBytes => MachineSizeKnowledge::ExactBytes(54),
             VectorZeroBytes => MachineSizeKnowledge::ExactBytes(85),
             LoadPacked3 | LoadPacked5 | LoadPacked6 | LoadPacked7 => {
@@ -905,7 +905,7 @@ fn every_selected_memory_rule_binds_the_declared_abi_memory_contract() {
                 if *semantic == MachineSemanticKind::StreamingCopy
                     && model.architecture == Architecture::X86_64
                 {
-                    units_for_names(model, &["condition_flags", "ymm0", "xmm1"])
+                    units_for_names(model, &["condition_flags", "xmm0", "xmm1"])
                 } else if matches!(
                     *semantic,
                     MachineSemanticKind::VectorCopyBytes | MachineSemanticKind::VectorZeroBytes

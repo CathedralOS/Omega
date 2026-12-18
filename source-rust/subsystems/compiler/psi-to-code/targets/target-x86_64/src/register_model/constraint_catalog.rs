@@ -1331,7 +1331,7 @@ pub fn x86_64_register_constraint_catalog(
         crate::X86_64_STREAMING_COPY,
         super::operand_lane(5, 3),
     );
-    for name in ["ymm0", "xmm1"] {
+    for name in ["xmm0", "xmm1"] {
         streaming_copy
             .clobbers
             .extend(view(name).units.iter().copied());
