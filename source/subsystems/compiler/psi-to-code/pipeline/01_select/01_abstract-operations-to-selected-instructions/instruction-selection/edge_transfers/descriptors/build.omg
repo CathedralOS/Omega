@@ -4,5 +4,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "edge_transfer_descriptors" };
-    _ = builder.tests.group::<|tests|::EdgeTransferDescriptorsTests::run>();
+    _ = builder.tests.group::<|tests|::EdgeTransferDescriptorsTests::run, |tests|::run_edge_transfer_descriptors_test>();
 }

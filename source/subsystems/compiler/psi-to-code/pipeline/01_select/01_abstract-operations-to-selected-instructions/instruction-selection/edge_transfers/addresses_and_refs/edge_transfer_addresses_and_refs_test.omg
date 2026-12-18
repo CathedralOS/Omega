@@ -5,6 +5,14 @@ public trait EdgeTransferAddressesAndRefsTests {
         crashes? Trap;
 }
 
+public data EdgeTransferAddressesAndRefsTestFn = machine() crashes? Trap;
+
+public machine run_edge_transfer_addresses_and_refs_test<const Test: EdgeTransferAddressesAndRefsTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine assert_true(
     cond: bool
 )

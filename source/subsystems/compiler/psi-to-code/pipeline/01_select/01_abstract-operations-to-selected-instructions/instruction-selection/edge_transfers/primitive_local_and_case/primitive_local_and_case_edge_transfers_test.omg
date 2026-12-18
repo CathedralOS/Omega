@@ -5,6 +5,14 @@ public trait PrimitiveLocalAndCaseEdgeTransfersTests {
         crashes? Trap;
 }
 
+public data PrimitiveLocalAndCaseEdgeTransfersTestFn = machine() crashes? Trap;
+
+public machine run_primitive_local_and_case_edge_transfers_test<const Test: PrimitiveLocalAndCaseEdgeTransfersTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine assert_true(
     cond: bool
 )

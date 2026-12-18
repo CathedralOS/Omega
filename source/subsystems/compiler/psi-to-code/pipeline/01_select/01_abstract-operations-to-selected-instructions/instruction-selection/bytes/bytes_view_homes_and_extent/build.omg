@@ -9,5 +9,5 @@ machine build(
         builder,
         |dependency|::from_source(Source::Path { location: "../../../../../../representations/target-operations/legalized-operations" })
     );
-    _ = builder.tests.group::<|tests|::BytesViewHomesAndExtentTests::run>();
+    _ = builder.tests.group::<|tests|::BytesViewHomesAndExtentTests::run, |tests|::run_bytes_view_homes_and_extent_test>();
 }

@@ -828,7 +828,7 @@ impl BlockHeatAnalysis {
                 rpo_num,
             };
         }
-        if backedges.len() > 1 {
+        if backedges.len() > 1 && !backedges.is_sorted_by_key(|&(header, _)| header) {
             backedges.sort_unstable_by_key(|&(header, _)| header);
         }
         let mut loop_depth = vec![0u32; n];

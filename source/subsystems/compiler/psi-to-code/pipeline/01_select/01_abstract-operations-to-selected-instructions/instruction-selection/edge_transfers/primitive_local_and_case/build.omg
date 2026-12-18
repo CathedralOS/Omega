@@ -4,5 +4,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "primitive_local_and_case_edge_transfers" };
-    _ = builder.tests.group::<|tests|::PrimitiveLocalAndCaseEdgeTransfersTests::run>();
+    _ = builder.tests.group::<|tests|::PrimitiveLocalAndCaseEdgeTransfersTests::run, |tests|::run_primitive_local_and_case_edge_transfers_test>();
 }

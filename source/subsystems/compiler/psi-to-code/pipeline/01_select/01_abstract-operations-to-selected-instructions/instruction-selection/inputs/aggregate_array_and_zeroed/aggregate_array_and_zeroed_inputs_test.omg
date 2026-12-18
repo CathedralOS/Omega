@@ -7,6 +7,14 @@ public trait AggregateArrayAndZeroedInputsTests {
         crashes? Trap;
 }
 
+public data AggregateArrayAndZeroedInputsTestFn = machine() crashes? Trap;
+
+public machine run_aggregate_array_and_zeroed_inputs_test<const Test: AggregateArrayAndZeroedInputsTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine assert_true(
     cond: bool
 )

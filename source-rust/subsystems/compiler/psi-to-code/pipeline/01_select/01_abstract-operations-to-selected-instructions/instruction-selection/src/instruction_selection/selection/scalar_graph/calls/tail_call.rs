@@ -246,7 +246,9 @@ fn collect_sorted_foreign_call_ops(function: &SelectedFunction) -> Vec<Operation
         }
     }
     if foreign_call_ops.len() > 1 {
-        foreign_call_ops.sort_unstable();
+        if !foreign_call_ops.is_sorted() {
+            foreign_call_ops.sort_unstable();
+        }
         foreign_call_ops.dedup();
     }
     foreign_call_ops

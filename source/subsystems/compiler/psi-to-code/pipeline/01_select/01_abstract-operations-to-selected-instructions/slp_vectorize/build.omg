@@ -4,5 +4,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "selected_slp_vectorize" };
-    _ = builder.tests.group::<|test|::SlpTests::run>();
+    _ = builder.tests.group::<|test|::SlpTests::run, |test|::run_slp_test>();
 }
