@@ -3614,3 +3614,43 @@ fn conformance_member_callback_binder_checks_invocation_lifetime_result() {
         invalid_program.refusal_messages
     );
 }
+
+#[test]
+fn nominal_data_declaration_mismatch_reports_local_receiver() {
+    let valid = "
+        data Packet { value: u64; }
+        data Other { value: u64; }
+        machine check() -> u64 {
+            let packet: Packet = Packet { value: 9 };
+            packet.value
+        }
+    ";
+    let ok = parse_resolve_and_type(valid);
+    assert!(
+        ok.is_ok(),
+        "matching nominal record should type-check: {:?}",
+        ok.refusals()
+    );
+
+    let invalid = "
+        data Packet { value: u64; }
+        data Other { value: u64; }
+        machine check() -> u64 {
+            let packet: Packet = Other { value: 9 };
+            packet.value
+        }
+    ";
+    let bad = parse_resolve_and_type(invalid);
+    assert!(
+        bad.refusals()
+            .iter()
+            .any(|refusal| refusal.kind == TypeRefusalKind::TypeMismatch)
+            && bad.typing_diagnostics().iter().any(|diagnostic| {
+                diagnostic.message.contains(
+                    "the local it initializes expects the `Packet` data type but got `Other`, and these are incompatible data types because their declarations differ",
+                )
+            }),
+        "expected nominal declaration mismatch diagnostic, got {:?}",
+        bad.typing_diagnostics()
+    );
+}

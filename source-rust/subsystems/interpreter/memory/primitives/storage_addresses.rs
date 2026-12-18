@@ -243,20 +243,24 @@ impl TerminalExecution<'_> {
             ));
         };
         if let Some((prefix, field_path)) = scalar_field_projection(&source.path) {
-            let (carrier, view) = self.resolve_live_view_projection(
+            let projection = self.resolve_live_storage_projection(
                 source.place,
                 prefix,
                 terminal_psi::StructuralAccess::SharedBorrow,
             )?;
+            let carrier = projection.value;
+            let view = projection.view_tip;
             if let Some(view) = view {
                 return self
                     .aggregate_view_primitive_access(
                         &carrier,
                         view,
                         field_path,
-                        self.aggregate_argument_backings
-                            .get(&source.place)
-                            .and_then(|backing| backing.collection_home.as_ref()),
+                        projection.collection_home.as_ref().or_else(|| {
+                            self.aggregate_argument_backings
+                                .get(&source.place)
+                                .and_then(|backing| backing.collection_home.as_ref())
+                        }),
                         false,
                     )
                     .map(|(storage, _, _)| LocationEndpoint::Primitive(storage.endpoint));

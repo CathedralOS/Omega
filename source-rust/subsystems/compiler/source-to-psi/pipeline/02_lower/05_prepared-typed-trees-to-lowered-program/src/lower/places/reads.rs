@@ -13,10 +13,12 @@ pub(crate) fn require_access(
         ) => {
             "this place requires mutable source access, and the reference it is reached through grants shared access only"
         }
-        (
-            StructuralAccess::WriteOnlyBorrow,
-            StructuralAccess::SharedBorrow | StructuralAccess::MutableBorrow,
-        ) => "cannot read stored contents through write-only access",
+        (StructuralAccess::WriteOnlyBorrow, StructuralAccess::SharedBorrow) => {
+            "cannot read stored contents through write-only access"
+        }
+        (StructuralAccess::WriteOnlyBorrow, StructuralAccess::MutableBorrow) => {
+            "this place requires mutable source access, and the reference it is reached through grants write-only access only"
+        }
         _ => return Ok(()),
     };
     Err(crate::reject(machine, source, reason))
