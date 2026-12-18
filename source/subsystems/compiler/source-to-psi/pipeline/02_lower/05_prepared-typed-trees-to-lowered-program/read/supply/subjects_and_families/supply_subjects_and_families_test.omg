@@ -512,3 +512,123 @@ public machine test_wired_subjects_and_families_entrypoints()
     let empty_ids: [u64; 1] = [0u64];
     assert_true(|entrypoints|::selected_declarations(@mutable sel_state, @empty_ids[..], 0u64) == 0u64);
 }
+
+machine fill_domain_alias_chain(
+    domains: @mutable [|dom|::DomainDef],
+    constituents: @mutable [|dom|::AliasConstituent],
+    forms: @mutable [|dom|::DomainFormEntry],
+    admitted: @mutable [bool],
+    idx: u64,
+    count: u64
+)
+    requires count <= 100u64 && count <= domains.length && count <= constituents.length && count <= forms.length && count <= admitted.length && idx <= count
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> {},
+        true -> {
+            mutable d: |dom|::DomainDef = |dom|::empty_domain_def();
+            d.symbol = 100u64 + idx;
+            match idx + 1u64 < count {
+                true -> {
+                    d.has_alias = true;
+                    d.constituent_start = idx;
+                    d.constituent_len = 1u64;
+                },
+                false -> {
+                    d.has_alias = false;
+                    d.type_param_count = 1u64;
+                    d.has_generic_carrier = true;
+                }
+            };
+            domains[idx] = d;
+            mutable c: |dom|::AliasConstituent = |dom|::empty_constituent();
+            c.domain_symbol = 100u64 + idx + 1u64;
+            c.has_applied_carrier = true;
+            c.applied_carrier = 1u64;
+            constituents[idx] = c;
+            forms[idx] = |dom|::DomainFormEntry { state: 0u64, visiting_root: 0u64 };
+            admitted[idx] = false;
+            fill_domain_alias_chain(domains, constituents, forms, admitted, idx + 1u64, count)
+        }
+    }
+}
+
+public machine test_unbounded_domain_alias_chain_cycle_and_overflow()
+    satisfies Stage05SupplySubjectsAndFamiliesTests::run
+    crashes? Trap
+{
+    // 24-domain alias chain 0 -> 1 -> ... -> 23 (exceeds legacy 8-domain / 12-constituent / 16-stack caps).
+    mutable domains: [|dom|::DomainDef; 24];
+    mutable constituents: [|dom|::AliasConstituent; 24];
+    mutable forms: [|dom|::DomainFormEntry; 24];
+    mutable admitted: [bool; 24];
+    fill_domain_alias_chain(@mutable domains[..], @mutable constituents[..], @mutable forms[..], @mutable admitted[..], 0u64, 24u64);
+
+    let schemas: [|dom|::DomainSchemaRow; 1] = [|dom|::DomainSchemaRow { domain_position: 23u64, schema_id: 909u64 }];
+    mutable stack: [|dom|::DomainWorkItem; 48];
+    mutable counters: |dom|::DomainWorldCounters = |entrypoints|::empty_domain_world_counters();
+
+    // Non-alias leaf 23 hits O(1) fast path without touching stack_allocations.
+    let leaf_st: u64 = |entrypoints|::subject_domain_with_slices(
+        @domains[..],
+        @constituents[..],
+        @schemas[..],
+        @mutable forms[..],
+        @mutable admitted[..],
+        @mutable stack[0u64..0u64],
+        @mutable counters,
+        123u64
+    );
+    assert_true(leaf_st == 0u64 && admitted[23u64] && counters.last_schema_id == 909u64 && counters.stack_allocations == 0u64);
+
+    // Reset leaf and resolve full 24-deep chain from root 0 (symbol 100).
+    forms[23u64] = |dom|::DomainFormEntry { state: 0u64, visiting_root: 0u64 };
+    admitted[23u64] = false;
+    let chain_st: u64 = |entrypoints|::subject_domain_with_slices(
+        @domains[..],
+        @constituents[..],
+        @schemas[..],
+        @mutable forms[..],
+        @mutable admitted[..],
+        @mutable stack[..],
+        @mutable counters,
+        100u64
+    );
+    assert_true(chain_st == 0u64 && admitted[0u64] && admitted[12u64] && admitted[23u64]);
+    assert_true(counters.declared_instances == 1u64 && counters.declared_predicates == 1u64 && counters.stack_allocations == 1u64);
+
+    // Negative twin: close a 24-node alias cycle (23 -> 0) and verify cycle detection (3).
+    fill_domain_alias_chain(@mutable domains[..], @mutable constituents[..], @mutable forms[..], @mutable admitted[..], 0u64, 24u64);
+    domains[23u64].has_alias = true;
+    domains[23u64].type_param_count = 0u64;
+    domains[23u64].constituent_start = 23u64;
+    domains[23u64].constituent_len = 1u64;
+    constituents[23u64].domain_symbol = 100u64;
+    let cyc_st: u64 = |entrypoints|::subject_domain_with_slices(
+        @domains[..],
+        @constituents[..],
+        @schemas[..],
+        @mutable forms[..],
+        @mutable admitted[..],
+        @mutable stack[..],
+        @mutable counters,
+        100u64
+    );
+    assert_true(cyc_st == 3u64);
+
+    // Negative twin: undersized worklist stack fails closed with stack overflow (17).
+    fill_domain_alias_chain(@mutable domains[..], @mutable constituents[..], @mutable forms[..], @mutable admitted[..], 0u64, 24u64);
+    let ov_st: u64 = |entrypoints|::subject_domain_with_slices(
+        @domains[..],
+        @constituents[..],
+        @schemas[..],
+        @mutable forms[..],
+        @mutable admitted[..],
+        @mutable stack[0u64..8u64],
+        @mutable counters,
+        100u64
+    );
+    assert_true(ov_st == 17u64);
+}
+

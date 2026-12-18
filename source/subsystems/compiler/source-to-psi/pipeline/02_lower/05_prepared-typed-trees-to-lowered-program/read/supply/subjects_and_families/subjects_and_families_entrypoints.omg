@@ -15,6 +15,33 @@ public machine is_admitted_index(
     |domain_declarations|::is_admitted_index(world, idx)
 }
 
+public machine empty_domain_world_counters(
+) -> |domain_declarations|::DomainWorldCounters {
+    |domain_declarations|::empty_domain_world_counters()
+}
+
+public machine subject_domain_with_slices(
+    domains: @[|domain_declarations|::DomainDef],
+    constituents: @[|domain_declarations|::AliasConstituent],
+    schemas: @[|domain_declarations|::DomainSchemaRow],
+    forms: @mutable [|domain_declarations|::DomainFormEntry],
+    admitted: @mutable [bool],
+    stack: @mutable [|domain_declarations|::DomainWorkItem],
+    counters: @mutable |domain_declarations|::DomainWorldCounters,
+    root_symbol: u64
+) -> u64 {
+    |domain_declarations|::subject_domain_with_slices(
+        domains,
+        constituents,
+        schemas,
+        forms,
+        admitted,
+        stack,
+        counters,
+        root_symbol
+    )
+}
+
 public machine empty_family_record(
     record: u64,
     declaration: u64
