@@ -2,7 +2,7 @@
 // Iterative DFS call-graph stack composition with single-array node state, cycle detection,
 // foreign stack extent accounting, callback peak composition, and peak-path reconstruction.
 
-use physical_stack.omg as ps;
+use model/physical_stack.omg as ps;
 
 const U64_MAX: u64 = 18446744073709551615u64;
 const NO_CALLEE: u64 = 18446744073709551615u64;

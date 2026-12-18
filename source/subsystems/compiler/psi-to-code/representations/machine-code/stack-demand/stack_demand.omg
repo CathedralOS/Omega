@@ -1,3 +1,13 @@
+// Entry point for `source/subsystems/compiler/psi-to-code/representations/machine-code/stack-demand`.
+//
+// Directory map:
+// - `stack_demand.omg` — package entry point, stack-demand summaries, and unified facade entrypoints
+// - `model/` — demand composition, physical stack extents, and hosted frame interning (`demand`, `physical_stack`, `hosted_frames_and_intern`)
+
+use model/demand.omg as dm;
+use model/hosted_frames_and_intern.omg as hfi;
+use model/physical_stack.omg as ps;
+
 // 1:1 port of `representations/machine-code/stack-demand/demand.rs`:
 // Iterative DFS call-graph stack ceiling composition over physical stack facts,
 // cycle detection, foreign-call & callback composition (using a flat sorted
@@ -1082,4 +1092,40 @@ public machine demand_has_same_stack_supply(
     summary: StackDemandSummary
 ) -> bool {
     !summary.has_compiler_import && !summary.has_hosted_instruction
+}
+
+// Unified package entrypoints.
+
+// 1. demand.omg
+public machine nsd_stack_demand_requires_host_stack(
+    d: |dm|::StackDemandResult
+) -> bool {
+    |dm|::stack_demand_requires_host_stack(d)
+}
+
+public machine nsd_stack_demand_has_finite_ceiling(
+    d: |dm|::StackDemandResult
+) -> bool {
+    |dm|::stack_demand_has_finite_ceiling(d)
+}
+
+// 2. hosted_frames_and_intern.omg
+public machine nsd_digest_words_eq(
+    a: |hfi|::DigestWords,
+    b: |hfi|::DigestWords
+) -> bool {
+    |hfi|::digest_words_eq(a, b)
+}
+
+// 3. physical_stack.omg
+public machine nsd_local_finite(
+    bytes: u64
+) -> |ps|::LocalStackExtent {
+    |ps|::local_finite(bytes)
+}
+
+public machine nsd_local_hosted_instruction(
+    known_bytes: u64
+) -> |ps|::LocalStackExtent {
+    |ps|::local_hosted_instruction(known_bytes)
 }
