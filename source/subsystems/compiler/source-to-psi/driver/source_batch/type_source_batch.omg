@@ -825,12 +825,12 @@ machine type_bodies(
         terminates by signatures.count - offset
     {
         let at: u64 = (signatures.start.arena_index as u64) + (offset as u64);
+        let slot: u64 = at -| 1u64;
         transition {
             offset == signatures.count || !|tside|::is_ok(typed) -> {},
-            signatures.start.arena_index == 0u32 || at == 0u64 || at >(roots.signatures.used as u64) || at > roots.signatures.items.length ->
+            signatures.start.arena_index == 0u32 || at == 0u64 || at >(roots.signatures.used as u64) || slot >= roots.signatures.items.length ->
                 |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, owner, 0),
             _ -> {
-                let slot: u64 = at - 1u64;
                 let symbol: u32 = |rside|::find_child_by_decl_and_kind(resolved, owner, slot as u32, |rside|::KIND_STATE);
                 let id: u64 = symbol as u64;
                 let member: |machine_decl|::Machine = roots.signatures.items[slot];
