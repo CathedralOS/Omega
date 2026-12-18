@@ -885,3 +885,403 @@ public machine test_wired_all_bounded_denotation_core_entrypoints()
     require_true(!|bdc_ep|::bdc_pick_two_split_atom(@empty_ctx[..], 1u64, false).found);
     require_true(|bdc_ep|::bdc_binary_op_slot(|vds|::BinaryOp::Add) != |bdc_ep|::bdc_binary_op_slot(|vds|::BinaryOp::Mul));
 }
+
+public machine test_logical_and_boolean_denotation_unbounded_slices()
+    satisfies BoundedDenotationCoreTests::run
+    crashes? Trap
+{
+    // 1. Wide 70-child Conjunction + shared 70-child Disjunction (> 64 logical keys, > 16 arity, > 64 work/val stacks):
+    // Nodes 0..70: 70 distinct atoms (ids 100..170)
+    // Node 70: Conjunction(0..70)
+    // Node 71: Conjunction(0..70)  (structural duplicate -> table hit)
+    // Node 72: Implication(70, 71)
+    mutable prop_nodes: [|lbd|::LogicalPropNode; 73] = zero_value::<[|lbd|::LogicalPropNode; 73]>();
+    mutable prop_edges: [u32; 72] = zero_value::<[u32; 72]>();
+    init_wide_prop_dag(@mutable prop_nodes[..], @mutable prop_edges[..], 0u64);
+    prop_nodes[70u64] = |lbd|::LogicalPropNode {
+        node_kind: 1u8,
+        atom_id: 0u32,
+        child_start: 0u32,
+        child_count: 70u32
+    };
+    prop_nodes[71u64] = |lbd|::LogicalPropNode {
+        node_kind: 1u8,
+        atom_id: 0u32,
+        child_start: 0u32,
+        child_count: 70u32
+    };
+    prop_nodes[72u64] = |lbd|::LogicalPropNode {
+        node_kind: 3u8,
+        atom_id: 0u32,
+        child_start: 70u32,
+        child_count: 2u32
+    };
+    prop_edges[70u64] = 70u32;
+    prop_edges[71u64] = 71u32;
+
+    mutable atom_ids: [u32; 80] = zero_value::<[u32; 80]>();
+    mutable atom_keys: [u32; 80] = zero_value::<[u32; 80]>();
+    mutable key_pool: [u32; 160] = zero_value::<[u32; 160]>();
+    mutable logical_entries: [|lbd|::LogicalEntry; 16] = zero_value::<[|lbd|::LogicalEntry; 16]>();
+    mutable logical_buckets: [u32; 32] = zero_value::<[u32; 32]>();
+    mutable term_present: [bool; 80] = zero_value::<[bool; 80]>();
+    mutable term_handles: [u32; 80] = zero_value::<[u32; 80]>();
+    mutable counts: |lbd|::LogicalTableCounts = |lbd|::logical_table_counts_new();
+    mutable work_is_close: [bool; 80] = zero_value::<[bool; 80]>();
+    mutable work_arg0: [u32; 80] = zero_value::<[u32; 80]>();
+    mutable work_arg1: [u32; 80] = zero_value::<[u32; 80]>();
+    mutable val_keys: [u32; 80] = zero_value::<[u32; 80]>();
+    mutable val_terms: [u32; 80] = zero_value::<[u32; 80]>();
+
+    let wide_res: |lbd|::LogicalDenoteResult = |bdc_ep|::bdc_denote_logical_dag_into(
+        @mutable atom_ids[..],
+        @mutable atom_keys[..],
+        @mutable key_pool[..],
+        @mutable logical_entries[..],
+        @mutable logical_buckets[..],
+        @mutable term_present[..],
+        @mutable term_handles[..],
+        @mutable counts,
+        @prop_nodes[..],
+        @prop_edges[..],
+        72u32,
+        1000u32,
+        512u64,
+        @mutable work_is_close[..],
+        @mutable work_arg0[..],
+        @mutable work_arg1[..],
+        @mutable val_keys[..],
+        @mutable val_terms[..]
+    );
+    // 70 unique atoms + 1 unique 70-ary Conj + 1 Impl = 72 synthesized; 70 atom hits + 1 Conj hit = 71 hits.
+    require_true(wide_res.status == |lbd|::LOGICAL_OK);
+    require_true(wide_res.synthesized_count == 72u64 && wide_res.root_term == 1071u32);
+    require_true(counts.atom_len == 70u64 && counts.logical_len == 2u64 && counts.next_key == 72u32);
+
+    // Undersized work stack fails closed with LOGICAL_ERR_TABLE_FULL.
+    mutable small_counts: |lbd|::LogicalTableCounts = |lbd|::logical_table_counts_new();
+    mutable small_work_close: [bool; 16] = zero_value::<[bool; 16]>();
+    mutable small_work_arg0: [u32; 16] = zero_value::<[u32; 16]>();
+    mutable small_work_arg1: [u32; 16] = zero_value::<[u32; 16]>();
+    let fail_res: |lbd|::LogicalDenoteResult = |bdc_ep|::bdc_denote_logical_dag_into(
+        @mutable atom_ids[..],
+        @mutable atom_keys[..],
+        @mutable key_pool[..],
+        @mutable logical_entries[..],
+        @mutable logical_buckets[..],
+        @mutable term_present[..],
+        @mutable term_handles[..],
+        @mutable small_counts,
+        @prop_nodes[..],
+        @prop_edges[..],
+        72u32,
+        1000u32,
+        512u64,
+        @mutable small_work_close[..],
+        @mutable small_work_arg0[..],
+        @mutable small_work_arg1[..],
+        @mutable val_keys[..],
+        @mutable val_terms[..]
+    );
+    require_true(fail_res.status == |lbd|::LOGICAL_ERR_TABLE_FULL);
+
+    // 2. Deep 40-nested CaseTwo negation chain (> 32 continuation cap) + 70-deep Pi/Id chain (> 64 stack cap)
+    // + 70-arg neutral atom (> 64 unwind cap):
+    // Arena layout:
+    // 0: Two
+    // 1: TwoZero
+    // 2: TwoOne
+    // 3: Const(decl 0 = bool assumption `a : Two`)
+    // 4..44: 40 nested `not` CaseTwo(0, TwoOne, TwoZero, prev) starting from TwoZero(1) -> even parity => LiteralFalse
+    // 44..114: 70 nested Pi(TwoZero, prev) wrapping `a` (node 3) at the tail -> first_boolean_atom finds `a` (handle 3)
+    // 114: Const(decl 1 = 70-arg int_cmp : Two -> ... -> Two)
+    // 115..185: 70 nested Pi(Two, prev) starting at 0 (Two); node 184 is the 70-arg Pi type
+    // 185..255: 70 nested Apply(prev, TwoZero) starting at 114; node 254 is the saturated 70-arg neutral atom
+    mutable bnodes: [|lbd|::BoolTermNode; 255] = zero_value::<[|lbd|::BoolTermNode; 255]>();
+    bnodes[0u64] = |lbd|::BoolTermNode {
+        tag: |lbd|::BTERM_TWO,
+        payload: 0u32,
+        c0: 0u32,
+        c1: 0u32,
+        c2: 0u32,
+        c3: 0u32
+    };
+    bnodes[1u64] = |lbd|::BoolTermNode {
+        tag: |lbd|::BTERM_TWO_ZERO,
+        payload: 0u32,
+        c0: 0u32,
+        c1: 0u32,
+        c2: 0u32,
+        c3: 0u32
+    };
+    bnodes[2u64] = |lbd|::BoolTermNode {
+        tag: |lbd|::BTERM_TWO_ONE,
+        payload: 0u32,
+        c0: 0u32,
+        c1: 0u32,
+        c2: 0u32,
+        c3: 0u32
+    };
+    bnodes[3u64] = |lbd|::BoolTermNode {
+        tag: |lbd|::BTERM_CONSTANT,
+        payload: 0u32,
+        c0: 0u32,
+        c1: 0u32,
+        c2: 0u32,
+        c3: 0u32
+    };
+    init_not_chain(@mutable bnodes[..], 0u64);
+    init_pi_wrap_atom(@mutable bnodes[..], 0u64);
+    bnodes[114u64] = |lbd|::BoolTermNode {
+        tag: |lbd|::BTERM_CONSTANT,
+        payload: 1u32,
+        c0: 0u32,
+        c1: 0u32,
+        c2: 0u32,
+        c3: 0u32
+    };
+    init_pi_type_70(@mutable bnodes[..], 0u64);
+    init_apply_spine_70(@mutable bnodes[..], 0u64);
+
+    let bdecls: [|lbd|::BoolDeclSpec; 2] = [
+        |lbd|::BoolDeclSpec {
+            is_assumption: true,
+            is_int_cmp: false,
+            is_ieee_cmp: false,
+            is_bool_eq_def: false,
+            type_handle: 0u32,
+            body_handle: 0u32
+        },
+        |lbd|::BoolDeclSpec {
+            is_assumption: false,
+            is_int_cmp: true,
+            is_ieee_cmp: false,
+            is_bool_eq_def: false,
+            type_handle: 184u32,
+            body_handle: 0u32
+        }
+    ];
+
+    mutable cont_k: [u8; 64] = zero_value::<[u8; 64]>();
+    mutable cont_a: [u32; 64] = zero_value::<[u32; 64]>();
+    mutable cont_b: [u32; 64] = zero_value::<[u32; 64]>();
+    // 40-deep negation of TwoZero (node 43) succeeds with 64-entry continuation slice -> LiteralFalse.
+    let ev40: |lbd|::BooleanEvalResult = |bdc_ep|::bdc_boolean_eval_into(
+        @bnodes[..],
+        @bdecls[..],
+        0u32,
+        43u32,
+        256u64,
+        @mutable cont_k[..],
+        @mutable cont_a[..],
+        @mutable cont_b[..]
+    );
+    require_true(
+        match ev40.kind {
+            |lbd|::BooleanEvalKind::LiteralFalse -> true,
+            _ -> false
+        }
+    );
+    // 39-deep negation of TwoZero (node 42) -> LiteralTrue.
+    let ev39: |lbd|::BooleanEvalResult = |bdc_ep|::bdc_boolean_eval_into(
+        @bnodes[..],
+        @bdecls[..],
+        0u32,
+        42u32,
+        256u64,
+        @mutable cont_k[..],
+        @mutable cont_a[..],
+        @mutable cont_b[..]
+    );
+    require_true(
+        match ev39.kind {
+            |lbd|::BooleanEvalKind::LiteralTrue -> true,
+            _ -> false
+        }
+    );
+    // Undersized 16-entry continuation slice fails closed with Unsupported.
+    mutable short_k: [u8; 16] = zero_value::<[u8; 16]>();
+    mutable short_a: [u32; 16] = zero_value::<[u32; 16]>();
+    mutable short_b: [u32; 16] = zero_value::<[u32; 16]>();
+    let ev_short: |lbd|::BooleanEvalResult = |bdc_ep|::bdc_boolean_eval_into(
+        @bnodes[..],
+        @bdecls[..],
+        0u32,
+        43u32,
+        256u64,
+        @mutable short_k[..],
+        @mutable short_a[..],
+        @mutable short_b[..]
+    );
+    require_true(
+        match ev_short.kind {
+            |lbd|::BooleanEvalKind::Unsupported -> true,
+            _ -> false
+        }
+    );
+
+    // 70-arg neutral atom (node 254) succeeds beyond the old 64-step unwind cap; partial 69-arg (node 253) fails closed.
+    require_true(|lbd|::neutral_atom_is_two(@bnodes[..], @bdecls[..], 0u32, 254u32));
+    require_true(!|lbd|::neutral_atom_is_two(@bnodes[..], @bdecls[..], 0u32, 253u32));
+
+    // 70-deep Pi chain wrapping `a` (node 113) finds `a` (handle 3) with 80-entry search stack.
+    mutable search_stk: [u32; 80] = zero_value::<[u32; 80]>();
+    let fa70: |lbd|::FirstAtomResult = |bdc_ep|::bdc_first_boolean_atom_into(
+        @bnodes[..],
+        @bdecls[..],
+        0u32,
+        113u32,
+        512u64,
+        @mutable search_stk[..],
+        @mutable cont_k[..],
+        @mutable cont_a[..],
+        @mutable cont_b[..]
+    );
+    require_true(fa70.found && fa70.atom_handle == 3u32);
+
+    // Empty search stack fails closed (`found == false`).
+    mutable empty_stk: [u32; 0] = [];
+    let fa_empty: |lbd|::FirstAtomResult = |bdc_ep|::bdc_first_boolean_atom_into(
+        @bnodes[..],
+        @bdecls[..],
+        0u32,
+        113u32,
+        512u64,
+        @mutable empty_stk[..],
+        @mutable cont_k[..],
+        @mutable cont_a[..],
+        @mutable cont_b[..]
+    );
+    require_true(!fa_empty.found);
+
+    machine init_wide_prop_dag(
+        nodes: @mutable [|lbd|::LogicalPropNode],
+        edges: @mutable [u32],
+        i: u64
+    )
+        requires nodes.length >= 70u64 && edges.length >= 70u64 && i <= 70u64
+        terminates by 70u64 - i
+    {
+        transition i < 70u64 {
+            true -> {
+                nodes[i] = |lbd|::LogicalPropNode {
+                    node_kind: 0u8,
+                    atom_id: (100u64 + i) as u32,
+                    child_start: 0u32,
+                    child_count: 0u32
+                };
+                edges[i] = i as u32;
+                init_wide_prop_dag(nodes, edges, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine init_not_chain(
+        bnodes: @mutable [|lbd|::BoolTermNode],
+        i: u64
+    )
+        requires bnodes.length >= 44u64 && i <= 40u64
+        terminates by 40u64 - i
+    {
+        transition i < 40u64 {
+            true -> {
+                let prev: u32 = match i == 0u64 {
+                    true -> 1u32,
+                    false -> (3u64 + i) as u32
+                };
+                bnodes[4u64 + i] = |lbd|::BoolTermNode {
+                    tag: |lbd|::BTERM_CASE_TWO,
+                    payload: 0u32,
+                    c0: 0u32,
+                    c1: 2u32,
+                    c2: 1u32,
+                    c3: prev
+                };
+                init_not_chain(bnodes, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine init_pi_wrap_atom(
+        bnodes: @mutable [|lbd|::BoolTermNode],
+        i: u64
+    )
+        requires bnodes.length >= 114u64 && i <= 70u64
+        terminates by 70u64 - i
+    {
+        transition i < 70u64 {
+            true -> {
+                let prev: u32 = match i == 0u64 {
+                    true -> 3u32,
+                    false -> (43u64 + i) as u32
+                };
+                bnodes[44u64 + i] = |lbd|::BoolTermNode {
+                    tag: |lbd|::BTERM_PI,
+                    payload: 0u32,
+                    c0: 1u32,
+                    c1: prev,
+                    c2: 0u32,
+                    c3: 0u32
+                };
+                init_pi_wrap_atom(bnodes, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine init_pi_type_70(
+        bnodes: @mutable [|lbd|::BoolTermNode],
+        i: u64
+    )
+        requires bnodes.length >= 185u64 && i <= 70u64
+        terminates by 70u64 - i
+    {
+        transition i < 70u64 {
+            true -> {
+                let prev: u32 = match i == 0u64 {
+                    true -> 0u32,
+                    false -> (114u64 + i) as u32
+                };
+                bnodes[115u64 + i] = |lbd|::BoolTermNode {
+                    tag: |lbd|::BTERM_PI,
+                    payload: 0u32,
+                    c0: 0u32,
+                    c1: prev,
+                    c2: 0u32,
+                    c3: 0u32
+                };
+                init_pi_type_70(bnodes, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine init_apply_spine_70(
+        bnodes: @mutable [|lbd|::BoolTermNode],
+        i: u64
+    )
+        requires bnodes.length >= 255u64 && i <= 70u64
+        terminates by 70u64 - i
+    {
+        transition i < 70u64 {
+            true -> {
+                let head: u32 = match i == 0u64 {
+                    true -> 114u32,
+                    false -> (184u64 + i) as u32
+                };
+                bnodes[185u64 + i] = |lbd|::BoolTermNode {
+                    tag: |lbd|::BTERM_APPLY,
+                    payload: 0u32,
+                    c0: head,
+                    c1: 1u32,
+                    c2: 0u32,
+                    c3: 0u32
+                };
+                init_apply_spine_70(bnodes, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+}
