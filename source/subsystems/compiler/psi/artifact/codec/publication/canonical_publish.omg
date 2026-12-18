@@ -9855,7 +9855,7 @@ machine validate_machine_effects_and_ranks(
                                     sop,
                                     |sop_enc|::OP_ELEMENT_VIEW_LENGTH
                                 ),
-                            |sop_enc|::is_collection_length(sop.op_tag) ->
+                            |sop_enc|::is_structural_measure(sop.op_tag) ->
                                 sop.result_kind == |bwire|::TAG_OP_RESULT_SCALAR && |scalar|::same_type(op.result.scalar_type, |scalar|::unsigned_type(64u16))
                                     && ca == 1 && materialize_struct_arg(input, fa, @mutable sarg) && sarg.access == |decl_tags|::ACCESS_SHARED_BORROW,
                             sop.op_tag == |sop_enc|::OP_BYTE_SEQUENCE_SUBSLICE || sop.op_tag == |sop_enc|::OP_ELEMENT_VIEW_SUBSLICE ->
@@ -13661,9 +13661,9 @@ machine encode_semantic_module(
                     },
                     false -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL
                 },
-            |sop_enc|::is_collection_length(sop.op_tag) ->
+            |sop_enc|::is_structural_measure(sop.op_tag) ->
                 match materialize_struct_arg(input, fa, @mutable sarg) {
-                    true -> |sop_enc|::encode_collection_length(w, out, sop.op_tag, @sarg),
+                    true -> |sop_enc|::encode_structural_measure(w, out, sop.op_tag, @sarg),
                     false -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL
                 },
             sop.op_tag == |sop_enc|::OP_BYTE_SEQUENCE_SUBSLICE || sop.op_tag == |sop_enc|::OP_ELEMENT_VIEW_SUBSLICE ->

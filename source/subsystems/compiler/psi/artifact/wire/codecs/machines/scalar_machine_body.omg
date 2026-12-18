@@ -80,7 +80,7 @@ public machine local_record_operation(
 ) -> bool {
     kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE || kind == |structural|::OP_SCALAR_STRUCTURAL_FIELD || kind == |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL
         || local_constructor(kind) || local_move(kind) || kind == |structural|::OP_STRUCTURAL_LEAF_COPY || kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED
-        || kind == |structural|::OP_ESTABLISH_STRUCTURAL_ARRAY
+        || kind == |structural|::OP_ESTABLISH_STRUCTURAL_ARRAY || kind == |structural|::OP_STORAGE_ALIGNMENT
 }
 
 public machine direct_call(
@@ -1276,6 +1276,82 @@ machine read_membership(
     }
 }
 
+// An alignment observation and a projected read name the same scalar
+// leaf. Only a read consumes its value. Keep the place and leaf position
+// until native lowering has the target storage geometry.
+public machine read_scalar_projection(
+    bytes: @[u8],
+    pos: @mutable |cursor|::Cursor,
+    op: @mutable ScalarOperation,
+    locals: @|local_records|::Locals,
+    layout: @FieldLayout,
+    entry: bool
+) -> bool {
+    let observe: bool = op.kind == |structural|::OP_STORAGE_ALIGNMENT;
+    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: pos.offset };
+    let source: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
+    let place: u64 = |local_records|::local_id(locals, source.value);
+    let valid: bool = match observe {
+        true -> {
+            let access: |wire|::ReadU8Result = |wire|::read_u8(@mutable reader, bytes);
+            access.status == |err|::CODEC_OK && access.value == |tags|::ACCESS_SHARED_BORROW && same_type(op.result.scalar_type, unsigned_type(64))
+        },
+        false -> op.kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED
+    };
+    mutable path: |local_records|::FieldPath;
+    transition {
+        !valid || source.status != |err|::CODEC_OK || place == 0 || place > locals.slots.length || !locals.slots[place - 1].live -> false,
+        |local_records|::read_field_path(@mutable reader, bytes, true, @mutable path) != |err|::CODEC_OK || path.len > path.segments.length -> false,
+        !observe && path.len == 1 && path.segments[0].tag == |paths|::SEG_FIXED_INDEX -> {
+            let index: u64 = path.segments[0].value;
+            transition |local_records|::array_index(locals, place, index) && same_type(op.result.scalar_type, admitted_type(locals.slots[place - 1].element)) {
+                false -> false,
+                true -> {
+                    pos.offset = reader.offset;
+                    op.left = place;
+                    op.constant = index;
+                    true
+                }
+            }
+        },
+        !entry && (path.len == 0 || path.segments[0].tag != |paths|::SEG_FIXED_INDEX) && !|local_records|::readable_record(locals, place) -> false,
+        _ -> {
+            let invalid: u64 = locals.scalars.length;
+            let index: u64 = match {
+                path.len == 0 ->
+                    match observe && locals.slots[place - 1].primitive && locals.slots[place - 1].count == 1 {
+                        true -> 0,
+                        false -> invalid
+                    },
+                path.segments[path.len - 1].tag == |paths|::SEG_FIELD -> {
+                    let field: u64 = path.segments[path.len - 1].value;
+                    path.len = path.len - 1;
+                    |local_records|::field_position(locals, place, @path, field, true)
+                },
+                path.len == 2 && path.segments[0].tag == |paths|::SEG_FIELD && path.segments[1].tag == |paths|::SEG_FIXED_INDEX ->
+                    |local_records|::array_field_position(locals, place, path.segments[0].value, path.segments[1].value),
+                _ -> invalid
+            };
+            let ty: ScalarType = local_field_type(layout, place, index);
+            // field_position checks the declared extent and returns a flat
+            // position. A record array's slot count describes one element.
+            transition index < invalid && ty.tag != 0 && (observe || same_type(op.result.scalar_type, ty)) {
+                false -> false,
+                true -> {
+                    pos.offset = reader.offset;
+                    op.left = place;
+                    op.constant = index;
+                    op.kind = match observe {
+                        true -> |structural|::OP_STORAGE_ALIGNMENT,
+                        false -> |structural|::OP_SCALAR_STRUCTURAL_FIELD
+                    };
+                    true
+                }
+            }
+        }
+    }
+}
+
 // The declared extent is invariant. Keep the scalar array source until
 // the enclosing machine checks dominance, even when the extent is zero.
 public machine read_fixed_array_length(
@@ -1608,47 +1684,8 @@ machine read_operands(
                 }
             }
         },
-        op.kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED -> {
-            mutable reader: |wire|::WireReader = |wire|::WireReader { offset: pos.offset };
-            let source: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
-            let source_id: u64 = |local_records|::local_id(locals, source.value);
-            mutable path: |local_records|::FieldPath;
-            let status: u8 = |local_records|::read_field_path(@mutable reader, bytes, true, @mutable path);
-            transition {
-                source.status != |err|::CODEC_OK || status != |err|::CODEC_OK || path.len == 0 || path.len > path.segments.length -> false,
-                // A primitive projection names the field by identity. Use
-                // the same checked prefix as a field-ID read or leaf copy.
-                path.segments[path.len - 1].tag == |paths|::SEG_FIELD -> {
-                    let field: u64 = path.segments[path.len - 1].value;
-                    path.len = path.len - 1;
-                    let index: u64 = |local_records|::field_position(locals, source_id, @path, field, true);
-                    pos.offset = reader.offset;
-                    op.left = source_id;
-                    op.constant = index;
-                    op.kind = |structural|::OP_SCALAR_STRUCTURAL_FIELD;
-                    (entry || (path.len != 0 && path.segments[0].tag == |paths|::SEG_FIXED_INDEX) || |local_records|::readable_record(locals, source_id))
-                        && index < locals.scalars.length && same_type(op.result.scalar_type, local_field_type(layout, op.left, index))
-                },
-                path.len == 2 && path.segments[0].tag == |paths|::SEG_FIELD && path.segments[1].tag == |paths|::SEG_FIXED_INDEX -> {
-                    let index: u64 = |local_records|::array_field_position(locals, source_id, path.segments[0].value, path.segments[1].value);
-                    pos.offset = reader.offset;
-                    op.left = source_id;
-                    op.constant = index;
-                    op.kind = |structural|::OP_SCALAR_STRUCTURAL_FIELD;
-                    index < locals.scalars.length && same_type(op.result.scalar_type, local_field_type(layout, op.left, index))
-                },
-                path.len != 1 || path.segments[0].tag != |paths|::SEG_FIXED_INDEX -> false,
-                _ -> {
-                    pos.offset = reader.offset;
-                    op.left = source_id;
-                    op.constant = path.segments[0].value;
-                    source_id > 0 && source_id <= locals.slots.length && |local_records|::array_index(locals, op.left, op.constant) && same_type(
-                        op.result.scalar_type,
-                        admitted_type(locals.slots[source_id - 1].element)
-                    )
-                }
-            }
-        },
+        op.kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED || op.kind == |structural|::OP_STORAGE_ALIGNMENT ->
+            read_scalar_projection(bytes, pos, op, locals, layout, entry),
         op.kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE || op.kind == |structural|::OP_PRIMITIVE_SCALAR_READ || op.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE || op.kind == |structural|::OP_SCALAR_STRUCTURAL_FIELD || op.kind == |structural|::OP_BOOLEAN_STRUCTURAL_FIELD -> {
             let place: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
             let place_id: u64 = |local_records|::local_id(locals, place.value);

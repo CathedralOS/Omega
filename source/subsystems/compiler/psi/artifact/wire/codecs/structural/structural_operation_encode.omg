@@ -81,6 +81,7 @@ public const OP_BYTE_SEQUENCE_LENGTH: u8 = 115u8;
 public const OP_WRITE_ONLY_PRIMITIVE_STORE_RESTRICTED: u8 = 116u8;
 public const OP_ESTABLISH_PRIMITIVE_LOCAL: u8 = 117u8;
 public const OP_MOVE_STRUCTURAL_VALUE: u8 = 124u8;
+public const OP_STORAGE_ALIGNMENT: u8 = 141u8;
 public const OP_FIXED_ARRAY_LENGTH: u8 = 147u8;
 public const OP_BYTE_SEQUENCE_READ: u8 = 151u8;
 
@@ -1769,24 +1770,25 @@ public machine encode_move_structural_value(
     encode_single_argument(writer, buf, OP_MOVE_STRUCTURAL_VALUE, source)
 }
 
-public machine is_collection_length(
+public machine is_structural_measure(
     opcode: u8
 ) -> bool {
-    opcode == OP_ELEMENT_VIEW_LENGTH || opcode == OP_BYTE_SEQUENCE_LENGTH || opcode == OP_FIXED_ARRAY_LENGTH
+    opcode == OP_ELEMENT_VIEW_LENGTH || opcode == OP_BYTE_SEQUENCE_LENGTH || opcode == OP_FIXED_ARRAY_LENGTH || opcode == OP_STORAGE_ALIGNMENT
 }
 
-// Each length reads a structural argument at its selected path. Tag 55
-// (the retired whole-place form) must never be emitted.
-public machine encode_collection_length(
+// Length and live alignment each observe a single place and path and
+// return u64. Alignment never consumes the place or requests a write.
+public machine encode_structural_measure(
     writer: @mutable |wire|::WireWriter,
     buf: @mutable [u8],
     opcode: u8,
     source: @|operands|::StructuralArgument
 ) -> u8 {
     transition {
-        !is_collection_length(opcode) -> |codec|::CODEC_ERR_INVALID_TAG,
+        !is_structural_measure(opcode) -> |codec|::CODEC_ERR_INVALID_TAG,
         source.access == |tags|::ACCESS_WRITE_ONLY_BORROW -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
-        opcode == OP_FIXED_ARRAY_LENGTH && source.access != |tags|::ACCESS_SHARED_BORROW -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+        (opcode == OP_FIXED_ARRAY_LENGTH || opcode == OP_STORAGE_ALIGNMENT) && source.access != |tags|::ACCESS_SHARED_BORROW ->
+            |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
         _ -> encode_single_argument(writer, buf, opcode, source)
     }
 }
