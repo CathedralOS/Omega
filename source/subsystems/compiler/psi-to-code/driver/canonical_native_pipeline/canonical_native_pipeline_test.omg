@@ -52,6 +52,17 @@ machine all_opt_selections(
     |selections|::OptimizationSelections { mask: |catalog|::OPT_ALL_MASK }
 }
 
+// Saved artifacts need the same explicit opt-in as direct pipeline tests
+// when the expected result depends on instruction folding or fusion.
+public machine compile_optimized_artifact(
+    artifact: @[u8],
+    profile: u8,
+    workspace: @mutable |psiart_bridge|::PsiartCanonicalNativeWorkspace,
+    image_output: @mutable [u8]
+) -> |driver|::CanonicalNativeResult {
+    |psiart_bridge|::compile_with_selections(artifact, |closed_module|::default_load_limits(), profile, all_opt_selections(), workspace, image_output)
+}
+
 machine require_ok(
     condition: bool
 )

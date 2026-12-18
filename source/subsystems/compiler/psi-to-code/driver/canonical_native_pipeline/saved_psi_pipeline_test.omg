@@ -1,4 +1,6 @@
 // Saved Psi goes through the same inspection, lowering and emission as a project build.
+use {compiler_foundation}/optimization-selections/selections.omg;
+use {psi_artifact_codec}/publication/closed_module.omg;
 use {psi_artifact_codec}/publication/canonical_publish.omg;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg;
@@ -51,14 +53,17 @@ machine publish(
 machine compile(
     bufs: @mutable |fixtures|::CanonicalNativeTestBufs,
     length: u64,
-    target: u8
+    target: u8,
+    optimizations: |selections|::OptimizationSelections
 ) -> |driver|::CanonicalNativeResult
     requires length <= 16384
     crashes? Trap
 {
-    let image: |driver|::CanonicalNativeResult = |bridge|::compile_psiart_v4_via_canonical_native_pipeline(
+    let image: |driver|::CanonicalNativeResult = |bridge|::compile_with_selections(
         @bufs.psiart_bytes[..length],
+        |closed_module|::default_load_limits(),
         target,
+        optimizations,
         @mutable bufs.bridge_workspace,
         @mutable bufs.image_output[..]
     );
@@ -169,11 +174,11 @@ public machine test_saved_expression_on_all_hosted_targets(
 {
     seed_expression(bufs);
     let length: u64 = publish(bufs);
-    let linux: |driver|::CanonicalNativeResult = compile(bufs, length, |profile|::PROFILE_LINUX_X64);
+    let linux: |driver|::CanonicalNativeResult = compile(bufs, length, |profile|::PROFILE_LINUX_X64, |fixtures|::all_opt_selections());
     check_elf(@linux, @bufs.image_output[..], 62);
     |fixtures|::require_ok(bufs.bridge_workspace.pipeline_workspace.selected_program.immediate_folds > 0);
     mutable repeat: [u8; 65536];
-    let again: |driver|::CanonicalNativeResult = |bridge|::compile_psiart_v4_via_canonical_native_pipeline(
+    let again: |driver|::CanonicalNativeResult = |fixtures|::compile_optimized_artifact(
         @bufs.psiart_bytes[..length],
         |profile|::PROFILE_LINUX_X64,
         @mutable bufs.bridge_workspace,
@@ -181,16 +186,16 @@ public machine test_saved_expression_on_all_hosted_targets(
     );
     |fixtures|::require_ok(again.admitted && again.image_byte_length == linux.image_byte_length && again.image_byte_length <= 65536);
     |fixtures|::require_ok(same_image(@bufs.image_output[..], @repeat[..], again.image_byte_length));
-    let arm: |driver|::CanonicalNativeResult = compile(bufs, length, |profile|::PROFILE_LINUX_ARM64);
+    let arm: |driver|::CanonicalNativeResult = compile(bufs, length, |profile|::PROFILE_LINUX_ARM64, |fixtures|::all_opt_selections());
     check_elf(@arm, @bufs.image_output[..], 183);
     |fixtures|::require_ok(bufs.bridge_workspace.pipeline_workspace.selected_program.immediate_folds > 0);
-    _ = compile(bufs, length, |profile|::PROFILE_WINDOWS_X64);
+    _ = compile(bufs, length, |profile|::PROFILE_WINDOWS_X64, |fixtures|::all_opt_selections());
     check_pe(@bufs.image_output[..], 34404);
-    _ = compile(bufs, length, |profile|::PROFILE_WINDOWS_ARM64);
+    _ = compile(bufs, length, |profile|::PROFILE_WINDOWS_ARM64, |fixtures|::all_opt_selections());
     check_pe(@bufs.image_output[..], 43620);
-    _ = compile(bufs, length, |profile|::PROFILE_MACOS_X64);
+    _ = compile(bufs, length, |profile|::PROFILE_MACOS_X64, |fixtures|::all_opt_selections());
     check_macho(@bufs.image_output[..], 16777223);
-    _ = compile(bufs, length, |profile|::PROFILE_MACOS_ARM64);
+    _ = compile(bufs, length, |profile|::PROFILE_MACOS_ARM64, |fixtures|::all_opt_selections());
     check_macho(@bufs.image_output[..], 16777228);
 }
 
@@ -256,7 +261,7 @@ public machine test_runtime_calls_after_constant_and_missing_entry(
 {
     seed_expression(bufs);
     let constant_length: u64 = publish(bufs);
-    _ = compile(bufs, constant_length, |profile|::PROFILE_WINDOWS_X64);
+    _ = compile(bufs, constant_length, |profile|::PROFILE_WINDOWS_X64, |selections|::opt_selections_empty());
     bufs.publish_input.entry = |semantic_prefix|::CallableEntry::None;
     let missing_length: u64 = publish(bufs);
     bufs.image_output[0] = 99;
@@ -271,10 +276,10 @@ public machine test_runtime_calls_after_constant_and_missing_entry(
 
     seed_calls(bufs);
     let length: u64 = publish(bufs);
-    let linux: |driver|::CanonicalNativeResult = compile(bufs, length, |profile|::PROFILE_LINUX_X64);
+    let linux: |driver|::CanonicalNativeResult = compile(bufs, length, |profile|::PROFILE_LINUX_X64, |selections|::opt_selections_empty());
     check_elf(@linux, @bufs.image_output[..], 62);
     |fixtures|::require_ok(linux.machine_count == 2 && bufs.bridge_workspace.pipeline_workspace.bound_program.functions[0].has_calls);
-    let windows: |driver|::CanonicalNativeResult = compile(bufs, length, |profile|::PROFILE_WINDOWS_X64);
+    let windows: |driver|::CanonicalNativeResult = compile(bufs, length, |profile|::PROFILE_WINDOWS_X64, |selections|::opt_selections_empty());
     check_pe(@bufs.image_output[..], 34404);
     |fixtures|::require_ok(windows.machine_count == 2 && windows.total_frame_bytes > linux.total_frame_bytes);
     |fixtures|::require_ok(bufs.bridge_workspace.pipeline_workspace.bound_program.functions[0].frame_size_bytes >= 32);
