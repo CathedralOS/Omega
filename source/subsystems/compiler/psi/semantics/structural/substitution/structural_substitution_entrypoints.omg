@@ -32,3 +32,43 @@ public machine structural_substitution_can_embed_math_replacement(
 ) -> bool {
     |substitution|::can_embed_math_replacement(source_type, replacement_is_int, replacement_type)
 }
+
+public machine structural_substitution_matches_claim_paths(
+    catalogue: @[|claims|::PathSlice],
+    segments: @[|claims|::ClaimPathSeg],
+    returns: @[|claims|::ReturnSlice],
+    bindings: @[|claims|::ReturnClaimBinding]
+) -> bool {
+    |claims|::matches_claim_paths(catalogue, segments, returns, bindings)
+}
+
+public machine structural_substitution_matches_claim_paths_with_scratch(
+    catalogue: @[|claims|::PathSlice],
+    segments: @[|claims|::ClaimPathSeg],
+    returns: @[|claims|::ReturnSlice],
+    bindings: @[|claims|::ReturnClaimBinding],
+    claim_marks: @mutable [u8]
+) -> bool {
+    |claims|::matches_claim_paths_with_scratch(catalogue, segments, returns, bindings, claim_marks)
+}
+
+public machine structural_substitution_check_bound_scalar_limits(
+    nodes: @[|substitution|::TermNode],
+    root_idx: u64,
+    args: @[|substitution|::SortedArgBinding],
+    max_depth: u64,
+    max_nodes: u64
+) -> bool {
+    |substitution|::check_bound_scalar_limits(nodes, root_idx, args, max_depth, max_nodes)
+}
+
+public machine structural_substitution_check_bound_scalar_limits_with_scratch(
+    nodes: @[|substitution|::TermNode],
+    root_idx: u64,
+    args: @[|substitution|::SortedArgBinding],
+    max_depth: u64,
+    max_nodes: u64,
+    stack: @mutable [|substitution|::BoundFrame]
+) -> bool {
+    |substitution|::check_bound_scalar_limits_with_scratch(nodes, root_idx, args, max_depth, max_nodes, stack)
+}

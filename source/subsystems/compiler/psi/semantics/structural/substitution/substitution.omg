@@ -27,7 +27,7 @@ public data RebaseResult [copy] {
     len: u64;
 }
 
-data BoundFrame [copy] {
+public data BoundFrame [copy] {
     node_idx: u64;
     bind: bool;
     depth: u64;
@@ -221,12 +221,14 @@ machine check_bound_loop(
     }
 }
 
-public machine check_bound_scalar_limits(
+// Validates bound scalar substitution limits using a caller-owned DFS stack slice.
+public machine check_bound_scalar_limits_with_scratch(
     nodes: @[TermNode],
     root_idx: u64,
     args: @[SortedArgBinding],
     max_depth: u64,
-    max_nodes: u64
+    max_nodes: u64,
+    stack: @mutable [BoundFrame]
 ) -> bool {
     transition root_idx < nodes.length {
         false -> false,
@@ -234,51 +236,30 @@ public machine check_bound_scalar_limits(
             let root: TermNode = nodes[root_idx];
             // Leaf literal fast-path matching Rust backport.
             transition root.kind == NODE_LITERAL {
-                true -> {
-                    max_nodes > 0u64
-                },
+                true -> max_nodes > 0u64,
                 false -> {
-                    let empty: BoundFrame = BoundFrame { node_idx: 0u64, bind: false, depth: 0u64 };
-                    mutable stack: [BoundFrame; 32] = [
-                        empty,
-                        empty,
-                        empty,
-                        empty,
-                        empty,
-                        empty,
-                        empty,
-                        empty,
-                        empty,
-                        empty,
-                        empty,
-                        empty,
-                        empty,
-                        empty,
-                        empty,
-                        empty,
-                        empty,
-                        empty,
-                        empty,
-                        empty,
-                        empty,
-                        empty,
-                        empty,
-                        empty,
-                        empty,
-                        empty,
-                        empty,
-                        empty,
-                        empty,
-                        empty,
-                        empty,
-                        empty
-                    ];
-                    stack[0u64] = BoundFrame { node_idx: root_idx, bind: true, depth: 0u64 };
-                    check_bound_loop(nodes, args, @mutable stack[..], 1u64, max_nodes, max_depth)
+                    transition stack.length > 0u64 {
+                        false -> false,
+                        true -> {
+                            stack[0u64] = BoundFrame { node_idx: root_idx, bind: true, depth: 0u64 };
+                            check_bound_loop(nodes, args, stack, 1u64, max_nodes, max_depth)
+                        }
+                    }
                 }
             }
         }
     }
+}
+
+public machine check_bound_scalar_limits(
+    nodes: @[TermNode],
+    root_idx: u64,
+    args: @[SortedArgBinding],
+    max_depth: u64,
+    max_nodes: u64
+) -> bool {
+    mutable stack: [BoundFrame; 65];
+    check_bound_scalar_limits_with_scratch(nodes, root_idx, args, max_depth, max_nodes, @mutable stack[..])
 }
 
 machine copy_u32_step(
