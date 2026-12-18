@@ -370,7 +370,7 @@ public machine test_csr_protected_liveness_and_skip_gate()
     let def_masks: [u64; 3] = [0u64, 4u64, 0u64];
     mutable live_in: [u64; 3] = [0u64, 0u64, 0u64];
     mutable live_out: [u64; 3] = [0u64, 0u64, 0u64];
-    |cl|::compute_protected_live_out_csr(
+    |ce|::cleanup_compute_protected_live_out_csr(
         3u64,
         @succ_offsets[..],
         @succ_targets[..],
@@ -632,7 +632,7 @@ public machine test_cleanup_fail_closed_and_disjoint_pointer_access()
     let defs2: [u64; 2] = [0u64, 0u64];
     mutable csr_in: [u64; 2] = [0u64, 0u64];
     mutable csr_out: [u64; 2] = [0u64, 0u64];
-    |cl|::compute_protected_live_out_csr(
+    |ce|::cleanup_compute_protected_live_out_csr(
         2u64,
         @bad_offsets[..],
         @bad_targets[..],
@@ -647,7 +647,7 @@ public machine test_cleanup_fail_closed_and_disjoint_pointer_access()
 
     let inverted_offsets: [u64; 3] = [1u64, 0u64, 1u64];
     let good_targets: [u64; 1] = [1u64];
-    |cl|::compute_protected_live_out_csr(
+    |ce|::cleanup_compute_protected_live_out_csr(
         2u64,
         @inverted_offsets[..],
         @good_targets[..],
@@ -1414,15 +1414,15 @@ public machine test_cleanup_settlements_spill_use_counts_and_exact_flag_units()
     // 1. Settled blocks collection: empty fast path, populated marks, and OOB fail-closed.
     mutable settled: [bool; 4] = [true, true, true, true];
     let empty_blocks: [u32; 0] = [];
-    assert_eq_bool(|cl|::collect_settled_blocks_into(@empty_blocks[..], @mutable settled[..]), false);
+    assert_eq_bool(|ce|::cleanup_collect_settled_blocks_into(@empty_blocks[..], @mutable settled[..]), false);
     assert_eq_bool(settled[0u64] || settled[1u64] || settled[2u64] || settled[3u64], false);
 
     let some_blocks: [u32; 2] = [1u32, 3u32];
-    assert_eq_bool(|cl|::collect_settled_blocks_into(@some_blocks[..], @mutable settled[..]), true);
+    assert_eq_bool(|ce|::cleanup_collect_settled_blocks_into(@some_blocks[..], @mutable settled[..]), true);
     assert_eq_bool(!settled[0u64] && settled[1u64] && !settled[2u64] && settled[3u64], true);
 
     let oob_blocks: [u32; 1] = [9u32];
-    assert_eq_bool(|cl|::collect_settled_blocks_into(@oob_blocks[..], @mutable settled[..]), true);
+    assert_eq_bool(|ce|::cleanup_collect_settled_blocks_into(@oob_blocks[..], @mutable settled[..]), true);
     assert_eq_bool(settled[0u64] && settled[1u64] && settled[2u64] && settled[3u64], true);
 
     // 2. Spill-aware vreg use counts across operand uses + all 3 spill reference sources.
@@ -1431,7 +1431,10 @@ public machine test_cleanup_settlements_spill_use_counts_and_exact_flag_units()
     let spill_slots: [u32; 1] = [2u32];
     let spill_accesses: [u32; 2] = [2u32, 3u32];
     mutable counts: [u32; 5];
-    assert_eq_bool(|cl|::count_vreg_uses_with_spills_into(@op_uses[..], @spill_addrs[..], @spill_slots[..], @spill_accesses[..], @mutable counts[..]), true);
+    assert_eq_bool(
+        |ce|::cleanup_count_vreg_uses_with_spills_into(@op_uses[..], @spill_addrs[..], @spill_slots[..], @spill_accesses[..], @mutable counts[..]),
+        true
+    );
     assert_eq_u32(counts[0u64], 1u32);
     assert_eq_u32(counts[1u64], 1u32);
     assert_eq_u32(counts[2u64], 2u32);
@@ -1440,7 +1443,10 @@ public machine test_cleanup_settlements_spill_use_counts_and_exact_flag_units()
 
     // Negative twin: OOB spill vreg returns false so caller fails closed.
     let oob_spill: [u32; 1] = [99u32];
-    assert_eq_bool(|cl|::count_vreg_uses_with_spills_into(@op_uses[..], @oob_spill[..], @spill_slots[..], @spill_accesses[..], @mutable counts[..]), false);
+    assert_eq_bool(
+        |ce|::cleanup_count_vreg_uses_with_spills_into(@op_uses[..], @oob_spill[..], @spill_slots[..], @spill_accesses[..], @mutable counts[..]),
+        false
+    );
 
     // 3. Exit flag liveness + exact flag-unit backward step (non-flag clobber keeps flags live!).
     // Successor reads flags on entry, terminator neither reads nor writes flags -> live!
@@ -1915,4 +1921,121 @@ public machine test_dead_local_stores_cfg_csr_unbounded()
             }
         }
     }
+}
+
+public machine test_wired_dls_unbounded_liveness_entrypoints()
+    satisfies CleanupTests::run
+    crashes? Trap
+{
+    // 1. cleanup_solve_protected_vreg_liveness_worklist_with_scratch: 2-block chain 0 -> 1.
+    let succ_masks: [u64; 2] = [2u64, 0u64];
+    let block_params: [u64; 2] = [0u64, 0u64];
+    let use_before_def: [u64; 2] = [1u64, 4u64];
+    let def_masks: [u64; 2] = [0u64, 0u64];
+    mutable pv_live_in: [u64; 2];
+    mutable pv_live_out: [u64; 2];
+    mutable pv_pred: [u64; 2];
+    mutable pv_wl: [u64; 2];
+    mutable pv_in_wl: [bool; 2];
+    |ce|::cleanup_solve_protected_vreg_liveness_worklist_with_scratch(
+        @succ_masks[..],
+        @block_params[..],
+        @use_before_def[..],
+        @def_masks[..],
+        @mutable pv_live_in[..],
+        @mutable pv_live_out[..],
+        @mutable pv_pred[..],
+        @mutable pv_wl[..],
+        @mutable pv_in_wl[..]
+    );
+    assert_eq_u64(pv_live_out[0u64], 4u64);
+    assert_eq_u64(pv_live_in[0u64], 5u64);
+    assert_eq_u64(pv_live_in[1u64], 4u64);
+
+    // Undersized scratch fails closed to all-ones masks.
+    |ce|::cleanup_solve_protected_vreg_liveness_worklist_with_scratch(
+        @succ_masks[..],
+        @block_params[..],
+        @use_before_def[..],
+        @def_masks[..],
+        @mutable pv_live_in[..],
+        @mutable pv_live_out[..],
+        @mutable pv_pred[0u64..1u64],
+        @mutable pv_wl[..],
+        @mutable pv_in_wl[..]
+    );
+    assert_eq_u64(pv_live_out[0u64], 18446744073709551615u64);
+
+    // 2. cleanup_solve_dead_local_store_liveness_csr: 2-block chain 0 -> 1.
+    let csr_blocks: [|dls|::StoreCleanBlockCsr; 2] = [
+        |dls|::StoreCleanBlockCsr {
+            inst_start: 0u64,
+            inst_count: 0u64,
+            succ_start: 0u64,
+            succ_count: 1u64,
+            structural_edge_read_mask: 0u64,
+            is_edge_transfer_origin: false,
+            terminator_kind: |dls|::TERM_NORMAL_JUMP,
+            terminator_provenance_ops_mask: 0u64,
+            terminator_provenance_work_units: 0u64
+        },
+        |dls|::StoreCleanBlockCsr {
+            inst_start: 0u64,
+            inst_count: 0u64,
+            succ_start: 1u64,
+            succ_count: 0u64,
+            structural_edge_read_mask: 0u64,
+            is_edge_transfer_origin: false,
+            terminator_kind: |dls|::TERM_NORMAL_JUMP,
+            terminator_provenance_ops_mask: 0u64,
+            terminator_provenance_work_units: 0u64
+        }
+    ];
+    let csr_succs: [u64; 1] = [1u64];
+    let csr_summaries: [|dls|::BlockGenKill; 2] = [
+        |dls|::BlockGenKill { gen_mask: 1u64, not_kill_mask: 18446744073709551615u64 },
+        |dls|::BlockGenKill { gen_mask: 8u64, not_kill_mask: 18446744073709551615u64 }
+    ];
+    mutable pred_offsets: [u64; 3];
+    mutable pred_cursor: [u64; 2];
+    mutable pred_sources: [u64; 1];
+    mutable wl: [u64; 2];
+    mutable in_wl: [bool; 2];
+    mutable live_in: [u64; 2];
+    mutable live_out: [u64; 2];
+    assert_eq_bool(
+        |ce|::cleanup_solve_dead_local_store_liveness_csr(
+            @csr_blocks[..],
+            @csr_succs[..],
+            @csr_summaries[..],
+            @mutable pred_offsets[..],
+            @mutable pred_cursor[..],
+            @mutable pred_sources[..],
+            @mutable wl[..],
+            @mutable in_wl[..],
+            @mutable live_in[..],
+            @mutable live_out[..]
+        ),
+        true
+    );
+    assert_eq_u64(live_out[0u64], 8u64);
+    assert_eq_u64(live_in[0u64], 9u64);
+    assert_eq_u64(live_in[1u64], 8u64);
+
+    // Undersized pred_offsets fails closed (`false`).
+    assert_eq_bool(
+        |ce|::cleanup_solve_dead_local_store_liveness_csr(
+            @csr_blocks[..],
+            @csr_succs[..],
+            @csr_summaries[..],
+            @mutable pred_offsets[0u64..2u64],
+            @mutable pred_cursor[..],
+            @mutable pred_sources[..],
+            @mutable wl[..],
+            @mutable in_wl[..],
+            @mutable live_in[..],
+            @mutable live_out[..]
+        ),
+        false
+    );
 }
