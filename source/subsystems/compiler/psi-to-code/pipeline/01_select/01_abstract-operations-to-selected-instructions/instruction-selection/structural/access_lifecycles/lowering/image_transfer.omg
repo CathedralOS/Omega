@@ -5,8 +5,8 @@
 // chunk planning (including strided element padding), runtime index partitioning,
 // MoveOut/Initialize/View/Relocate contract decisions, and relocation disjointness.
 
-use access_lifecycles.omg as al;
-use resource_profile.omg as rp;
+use model/lifecycle_model.omg as al;
+use model/resource_profile.omg as rp;
 
 public const PLACEMENT_AT: u8 = 0u8;
 public const PLACEMENT_BITS: u8 = 1u8;

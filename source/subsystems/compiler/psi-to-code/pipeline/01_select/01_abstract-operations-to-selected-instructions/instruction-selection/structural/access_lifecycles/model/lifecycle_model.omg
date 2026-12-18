@@ -1,0 +1,571 @@
+// 1:1 port of instruction-selection `selection/structural/access_lifecycles/`:
+//   - `outcome.rs`: `decide_placement_outcome` (branchless range, congruence,
+//     alignment, supply compatibility, outcome/failure tag, copy length)
+//   - `result_layout.rs`: `derive_result_layout` (Ready/Rejected outcome sum,
+//     Initialize/Relocate/View custody & MoveOut refusal, 3-case failure reason,
+//     Extent vs Run owner backing/count offsets)
+//   - `resource_profile/geometry.rs`: `validate_counted_carrier`,
+//     `validate_profile_scalar`, and `validate_profile_layout` (32/16/12/32
+//     core resource profile carrier geometry)
+
+public const OP_INITIALIZE: u8 = 0u8;
+public const OP_RELOCATE: u8 = 1u8;
+public const OP_VIEW: u8 = 2u8;
+public const OP_MOVE_OUT: u8 = 3u8;
+
+public const OWNER_EXTENT: u8 = 0u8;
+public const OWNER_RUN: u8 = 1u8;
+
+public const OUTCOME_TAG_READY: u64 = 0u64;
+public const OUTCOME_TAG_REJECTED: u64 = 1u64;
+
+public const FAILURE_TAG_RANGE: u64 = 0u64;
+public const FAILURE_TAG_ALIGNMENT: u64 = 1u64;
+public const FAILURE_TAG_INCOMPATIBLE_SUPPLY: u64 = 2u64;
+
+public const RETURNED_NONE: u8 = 0u8;
+public const RETURNED_OWNED: u8 = 1u8;
+public const RETURNED_BORROWED: u8 = 2u8;
+
+public const PROFILE_REGION_CAPACITY: u64 = 32u64;
+public const PROFILE_RULE_CAPACITY: u64 = 16u64;
+public const PROFILE_REACH_CAPACITY: u64 = 32u64;
+public const PROFILE_ATOMIC_OP_COUNT: u64 = 12u64;
+
+const U32_MAX_U64: u64 = 4294967295u64;
+
+public data OptU32 [copy] {
+    ok: bool;
+    value: u32;
+}
+
+public data PackedField [copy] {
+    byte_size: u32;
+    alignment: u16;
+    byte_offset: u32;
+}
+
+public data PlacementDecision [copy] {
+    ready: u64;
+    outcome_tag: u64;
+    failure_tag: u64;
+    copy_length: u64;
+}
+
+public machine checked_offset_u32(
+    base: u32,
+    delta: u64
+) -> OptU32
+    reaches none
+{
+    let base_u64: u64 = base as u64;
+    match delta > U32_MAX_U64 - base_u64 {
+        true -> OptU32 { ok: false, value: 0u32 },
+        false -> OptU32 { ok: true, value: (base_u64 + delta) as u32 }
+    }
+}
+
+// Mirrors `outcome.rs::decide`: computes Ready/Rejected tag, Range(0) /
+// Alignment(1) / IncompatibleSupply(2) failure tag, and guarded copy_length.
+public machine decide_placement_outcome(
+    base: u64,
+    available: u64,
+    image_length: u64,
+    modulus: u64,
+    residue: u64,
+    supply_compatible: bool
+) -> PlacementDecision
+    reaches none
+{
+    let range_ok: bool = image_length <= available;
+    let present: bool = modulus >= 1u64;
+    let modulus_mask: u64 = match present {
+        true -> modulus - 1u64,
+        false -> 0u64
+    };
+    let power_of_two: bool = present && (modulus & modulus_mask) == 0u64;
+    let bounded_residue: bool = present && residue <= modulus_mask;
+    let valid_congruence: bool = power_of_two && bounded_residue;
+    let aligned: bool = present && (base & modulus_mask) == residue;
+    let supplied_ok: bool = supply_compatible && valid_congruence;
+    let ready_ok: bool = range_ok && supplied_ok && aligned;
+
+    let range_bit: u64 = match range_ok {
+        true -> 1u64,
+        false -> 0u64
+    };
+    let supplied_bit: u64 = match supplied_ok {
+        true -> 1u64,
+        false -> 0u64
+    };
+    let ready_bit: u64 = match ready_ok {
+        true -> 1u64,
+        false -> 0u64
+    };
+    let outcome_tag: u64 = 1u64 ^ ready_bit;
+    let supply_failure: u64 = 2u64 - supplied_bit;
+    let failure_tag: u64 = match range_bit == 1u64 {
+        true -> supply_failure,
+        false -> 0u64
+    };
+    let copy_length: u64 = match ready_ok {
+        true -> image_length,
+        false -> 0u64
+    };
+    PlacementDecision {
+        ready: ready_bit,
+        outcome_tag: outcome_tag,
+        failure_tag: failure_tag,
+        copy_length: copy_length
+    }
+}
+
+public data ResultLayoutSpec [copy] {
+    operation: u8;
+    owner_kind: u8;
+    outcome_is_two_case_sum: bool;
+    ready_field_count: u64;
+    rejected_field_count: u64;
+    // Operation-specific Ready custody checks
+    ready_owner_type: u64;
+    plan_owner_carrier: u64;
+    plan_storage_carrier: u64;
+    plan_schema: u64;
+    reloc_ready_is_two_field_record: bool;
+    reloc_run_type: u64;
+    reloc_vacated_type: u64;
+    reloc_run_region_offset: u32;
+    reloc_run_shape_bytes: u32;
+    reloc_run_shape_align: u16;
+    reloc_vacated_region_offset: u32;
+    reloc_vacated_shape_bytes: u32;
+    reloc_vacated_shape_align: u16;
+    view_ready_is_reading_borrow_ref: bool;
+    // Outcome layout
+    outcome_shape_bytes: u32;
+    outcome_shape_align: u16;
+    outcome_tag_offset: u32;
+    ready_owner_field: PackedField;
+    rejected_returned_offset: u32;
+    rejected_reason_offset: u32;
+    // Returned carrier
+    returned_is_record: bool;
+    returned_field_count: u64;
+    returned_first_type: u64;
+    returned_second_type: u64;
+    returned_first_region_offset: u32;
+    returned_first_shape_bytes: u32;
+    returned_first_shape_align: u16;
+    returned_second_region_offset: u32;
+    returned_second_shape_bytes: u32;
+    returned_second_shape_align: u16;
+    // Failure reason sum (3 cases: Range, Alignment, IncompatibleSupply)
+    reason_case_count: u64;
+    reason_tag_offset: u32;
+    incompatible_field_count: u64;
+    range_field_count: u64;
+    range_left: PackedField;
+    range_right: PackedField;
+    alignment_field_count: u64;
+    alignment_left: PackedField;
+    alignment_right: PackedField;
+    // Run owner backing/count fields (when owner_kind == OWNER_RUN)
+    run_carrier_is_record: bool;
+    run_backing_found: bool;
+    run_count_found: bool;
+    run_backing_region_offset: u32;
+    run_backing_shape_bytes: u32;
+    run_backing_shape_align: u16;
+    run_count_region_offset: u32;
+}
+
+public data ResultLayoutResult [copy] {
+    ok: bool;
+    shape_bytes: u32;
+    shape_align: u16;
+    tag_offset: u32;
+    ready_owner: PackedField;
+    ready_backing: PackedField;
+    has_ready_count: bool;
+    ready_count_offset: u32;
+    has_ready_vacated: bool;
+    ready_vacated: PackedField;
+    returned_kind: u8;
+    returned_owner: PackedField;
+    returned_value: PackedField;
+    failure_tag_offset: u32;
+    range_left_offset: u32;
+    range_right_offset: u32;
+    alignment_left_offset: u32;
+    alignment_right_offset: u32;
+}
+
+// Mirrors `result_layout.rs::ResultLayout::derive` (lines 61-274).
+public machine derive_result_layout(
+    spec: ResultLayoutSpec
+) -> ResultLayoutResult
+    reaches none
+{
+    let empty_f: PackedField = PackedField { .. };
+    let fail: ResultLayoutResult = ResultLayoutResult {
+        ok: false,
+        shape_bytes: 0u32,
+        shape_align: 0u16,
+        tag_offset: 0u32,
+        ready_owner: empty_f,
+        ready_backing: empty_f,
+        has_ready_count: false,
+        ready_count_offset: 0u32,
+        has_ready_vacated: false,
+        ready_vacated: empty_f,
+        returned_kind: RETURNED_NONE,
+        returned_owner: empty_f,
+        returned_value: empty_f,
+        failure_tag_offset: 0u32,
+        range_left_offset: 0u32,
+        range_right_offset: 0u32,
+        alignment_left_offset: 0u32,
+        alignment_right_offset: 0u32
+    };
+    let head_ok: bool = spec.outcome_is_two_case_sum && spec.ready_field_count == 1u64 && spec.rejected_field_count == 2u64 && spec.returned_is_record
+        && spec.reason_case_count == 3u64 && spec.incompatible_field_count == 0u64 && spec.range_field_count == 2u64 && spec.alignment_field_count == 2u64
+        && spec.range_left.byte_size == 8u32 && spec.range_right.byte_size == 8u32 && spec.alignment_left.byte_size == 8u32 && spec.alignment_right.byte_size == 8u32;
+    let op_ready_ok: bool = match spec.operation {
+        0u8 -> spec.ready_owner_type == spec.plan_owner_carrier,
+        1u8 -> spec.reloc_ready_is_two_field_record && spec.reloc_run_type == spec.plan_owner_carrier && spec.reloc_vacated_type == spec.plan_storage_carrier,
+        2u8 -> spec.view_ready_is_reading_borrow_ref,
+        _ -> false
+    };
+    match !head_ok || !op_ready_ok {
+        true -> fail,
+        false -> {
+            let reloc_run_off: OptU32 = checked_offset_u32(spec.ready_owner_field.byte_offset, spec.reloc_run_region_offset as u64);
+            let reloc_vac_off: OptU32 = checked_offset_u32(spec.ready_owner_field.byte_offset, spec.reloc_vacated_region_offset as u64);
+            let reloc_offs_ok: bool = spec.operation != OP_RELOCATE || (reloc_run_off.ok && reloc_vac_off.ok);
+            let ready_owner: PackedField = match spec.operation == OP_RELOCATE {
+                true -> PackedField {
+                        byte_size: spec.reloc_run_shape_bytes,
+                        alignment: spec.reloc_run_shape_align,
+                        byte_offset: reloc_run_off.value
+                    },
+                false -> spec.ready_owner_field
+            };
+            let has_vacated: bool = spec.operation == OP_RELOCATE;
+            let ready_vacated: PackedField = match has_vacated {
+                true -> PackedField {
+                        byte_size: spec.reloc_vacated_shape_bytes,
+                        alignment: spec.reloc_vacated_shape_align,
+                        byte_offset: reloc_vac_off.value
+                    },
+                false -> empty_f
+            };
+
+            let ret_first_off: OptU32 = checked_offset_u32(spec.rejected_returned_offset, spec.returned_first_region_offset as u64);
+            let ret_second_off: OptU32 = checked_offset_u32(spec.rejected_returned_offset, spec.returned_second_region_offset as u64);
+            let ret_ok: bool = match spec.operation {
+                0u8 ->
+                    spec.returned_field_count == 2u64 && spec.returned_first_type == spec.plan_storage_carrier && spec.returned_second_type == spec.plan_schema
+                        && ret_first_off.ok && ret_second_off.ok,
+                1u8 ->
+                    spec.returned_field_count == 2u64 && spec.returned_first_type == spec.plan_owner_carrier && spec.returned_second_type == spec.plan_storage_carrier
+                        && ret_first_off.ok && ret_second_off.ok,
+                _ -> spec.returned_field_count == 0u64
+            };
+            let ret_kind: u8 = match spec.operation == OP_VIEW {
+                true -> RETURNED_BORROWED,
+                false -> RETURNED_OWNED
+            };
+            let ret_owner: PackedField = match ret_kind == RETURNED_OWNED {
+                true -> PackedField {
+                        byte_size: spec.returned_first_shape_bytes,
+                        alignment: spec.returned_first_shape_align,
+                        byte_offset: ret_first_off.value
+                    },
+                false -> empty_f
+            };
+            let ret_value: PackedField = match ret_kind == RETURNED_OWNED {
+                true ->
+                    PackedField {
+                        byte_size: spec.returned_second_shape_bytes,
+                        alignment: spec.returned_second_shape_align,
+                        byte_offset: ret_second_off.value
+                    },
+                false -> empty_f
+            };
+
+            let fail_tag: OptU32 = checked_offset_u32(spec.rejected_reason_offset, spec.reason_tag_offset as u64);
+            let rng_l: OptU32 = checked_offset_u32(spec.rejected_reason_offset, spec.range_left.byte_offset as u64);
+            let rng_r: OptU32 = checked_offset_u32(spec.rejected_reason_offset, spec.range_right.byte_offset as u64);
+            let aln_l: OptU32 = checked_offset_u32(spec.rejected_reason_offset, spec.alignment_left.byte_offset as u64);
+            let aln_r: OptU32 = checked_offset_u32(spec.rejected_reason_offset, spec.alignment_right.byte_offset as u64);
+
+            let run_b_off: OptU32 = checked_offset_u32(ready_owner.byte_offset, spec.run_backing_region_offset as u64);
+            let run_c_off: OptU32 = checked_offset_u32(ready_owner.byte_offset, spec.run_count_region_offset as u64);
+            let owner_ok: bool = match spec.owner_kind {
+                0u8 -> true,
+                1u8 -> spec.run_carrier_is_record && spec.run_backing_found && spec.run_count_found && run_b_off.ok && run_c_off.ok,
+                _ -> false
+            };
+            let ready_backing: PackedField = match spec.owner_kind == OWNER_RUN {
+                true -> PackedField {
+                        byte_size: spec.run_backing_shape_bytes,
+                        alignment: spec.run_backing_shape_align,
+                        byte_offset: run_b_off.value
+                    },
+                false -> ready_owner
+            };
+
+            let all_ok: bool = reloc_offs_ok && ret_ok && owner_ok && fail_tag.ok && rng_l.ok && rng_r.ok && aln_l.ok && aln_r.ok;
+            match !all_ok {
+                true -> fail,
+                false ->
+                    ResultLayoutResult {
+                        ok: true,
+                        shape_bytes: spec.outcome_shape_bytes,
+                        shape_align: spec.outcome_shape_align,
+                        tag_offset: spec.outcome_tag_offset,
+                        ready_owner: ready_owner,
+                        ready_backing: ready_backing,
+                        has_ready_count: spec.owner_kind == OWNER_RUN,
+                        ready_count_offset: match spec.owner_kind == OWNER_RUN {
+                            true -> run_c_off.value,
+                            false -> 0u32
+                        },
+                        has_ready_vacated: has_vacated,
+                        ready_vacated: ready_vacated,
+                        returned_kind: ret_kind,
+                        returned_owner: ret_owner,
+                        returned_value: ret_value,
+                        failure_tag_offset: fail_tag.value,
+                        range_left_offset: rng_l.value,
+                        range_right_offset: rng_r.value,
+                        alignment_left_offset: aln_l.value,
+                        alignment_right_offset: aln_r.value
+                    }
+            }
+        }
+    }
+}
+
+public data ProfileScalar [copy] {
+    offset: u32;
+    width: u32;
+}
+
+public data OptProfileScalar [copy] {
+    ok: bool;
+    scalar: ProfileScalar;
+}
+
+public data CountedCarrier [copy] {
+    offset: u32;
+    stride: u32;
+    capacity: u64;
+    count: ProfileScalar;
+}
+
+public data OptCountedCarrier [copy] {
+    ok: bool;
+    counted: CountedCarrier;
+}
+
+// Mirrors `resource_profile/geometry.rs::Node::scalar` (lines 211-242).
+public machine validate_profile_scalar(
+    expect_boolean: bool,
+    actual_is_boolean: bool,
+    actual_is_u64: bool,
+    offset: u32,
+    width: u32
+) -> OptProfileScalar
+    reaches none
+{
+    let valid: bool = match expect_boolean {
+        true -> actual_is_boolean && width == 1u32,
+        false -> actual_is_u64 && width == 8u32
+    };
+    match valid {
+        true -> OptProfileScalar {
+                ok: true,
+                scalar: ProfileScalar { offset: offset, width: width }
+            },
+        false -> OptProfileScalar { ok: false, scalar: ProfileScalar { .. } }
+    }
+}
+
+// Mirrors `resource_profile/geometry.rs::Node::counted` (lines 244-280).
+public machine validate_counted_carrier(
+    expected_capacity: u64,
+    is_two_field_record_no_erased: bool,
+    entries_is_fixed_array: bool,
+    declared_length: u64,
+    entries_offset: u32,
+    entries_width: u32,
+    elem_stride: u32,
+    count_is_u64: bool,
+    count_offset: u32,
+    count_width: u32
+) -> OptCountedCarrier
+    reaches none
+{
+    let count_sc: OptProfileScalar = validate_profile_scalar(false, false, count_is_u64, count_offset, count_width);
+    let stride_u64: u64 = elem_stride as u64;
+    let width_u64: u64 = entries_width as u64;
+    let size_matches: bool = match expected_capacity <= U32_MAX_U64 {
+        true -> stride_u64 * expected_capacity == width_u64,
+        false -> stride_u64 == 0u64 && width_u64 == 0u64
+    };
+    let ok: bool = is_two_field_record_no_erased && entries_is_fixed_array && declared_length == expected_capacity && size_matches && count_sc.ok;
+    match ok {
+        true ->
+            OptCountedCarrier {
+                ok: true,
+                counted: CountedCarrier {
+                    offset: entries_offset,
+                    stride: elem_stride,
+                    capacity: expected_capacity,
+                    count: count_sc.scalar
+                }
+            },
+        false -> OptCountedCarrier { ok: false, counted: CountedCarrier { .. } }
+    }
+}
+
+public data ProfileLayoutSpec [copy] {
+    profile_bytes: u32;
+    // Regions counted(32)
+    regions_valid: bool;
+    regions_declared_len: u64;
+    regions_offset: u32;
+    regions_width: u32;
+    region_stride: u32;
+    regions_count_offset: u32;
+    regions_count_width: u32;
+    // Region record(6): range, peer(tag 2), stable(tag 4), external(sum 2: 0 / 3), atomic(sum 2: 0 / 1), reach(counted 32)
+    region_field_count: u64;
+    range_field_count: u64;
+    start_is_u64: bool;
+    start_width: u32;
+    length_is_u64: bool;
+    length_width: u32;
+    peer_case_count: u64;
+    peer_has_payload: bool;
+    stable_case_count: u64;
+    stable_has_payload: bool;
+    external_case_count: u64;
+    external_none_fields: u64;
+    external_access_fields: u64;
+    external_read_case_count: u64;
+    external_read_has_payload: bool;
+    external_write_is_bool: bool;
+    external_write_width: u32;
+    external_rules_valid: bool;
+    external_rules_declared_len: u64;
+    external_rules_width: u32;
+    external_rule_stride: u32;
+    external_rules_count_width: u32;
+    external_transfer_fields: u64;
+    external_width_is_u64: bool;
+    external_width_bytes: u32;
+    external_align_is_u64: bool;
+    external_align_bytes: u32;
+    atomic_case_count: u64;
+    atomic_none_fields: u64;
+    atomic_access_fields: u64;
+    atomic_rules_valid: bool;
+    atomic_rules_declared_len: u64;
+    atomic_rules_width: u32;
+    atomic_rule_stride: u32;
+    atomic_rules_count_width: u32;
+    atomic_transfer_fields: u64;
+    atomic_ops_field_count: u64;
+    atomic_ops_all_bool_width_1: bool;
+    reach_valid: bool;
+    reach_declared_len: u64;
+    reach_width: u32;
+    reach_stride: u32;
+    reach_count_width: u32;
+    service_is_u64: bool;
+    service_width: u32;
+}
+
+// Mirrors `resource_profile/geometry.rs::ProfileLayout::derive` structural checks (lines 284-341).
+public machine validate_profile_layout(
+    spec: ProfileLayoutSpec
+) -> bool
+    reaches none
+{
+    let regions_ok: bool = validate_counted_carrier(
+        PROFILE_REGION_CAPACITY,
+        spec.regions_valid,
+        spec.regions_valid,
+        spec.regions_declared_len,
+        spec.regions_offset,
+        spec.regions_width,
+        spec.region_stride,
+        true,
+        spec.regions_count_offset,
+        spec.regions_count_width
+    ).ok;
+    let ext_rules_ok: bool = validate_counted_carrier(
+        PROFILE_RULE_CAPACITY,
+        spec.external_rules_valid,
+        spec.external_rules_valid,
+        spec.external_rules_declared_len,
+        0u32,
+        spec.external_rules_width,
+        spec.external_rule_stride,
+        true,
+        0u32,
+        spec.external_rules_count_width
+    ).ok;
+    let atm_rules_ok: bool = validate_counted_carrier(
+        PROFILE_RULE_CAPACITY,
+        spec.atomic_rules_valid,
+        spec.atomic_rules_valid,
+        spec.atomic_rules_declared_len,
+        0u32,
+        spec.atomic_rules_width,
+        spec.atomic_rule_stride,
+        true,
+        0u32,
+        spec.atomic_rules_count_width
+    ).ok;
+    let reach_ok: bool = validate_counted_carrier(
+        PROFILE_REACH_CAPACITY,
+        spec.reach_valid,
+        spec.reach_valid,
+        spec.reach_declared_len,
+        0u32,
+        spec.reach_width,
+        spec.reach_stride,
+        true,
+        0u32,
+        spec.reach_count_width
+    ).ok;
+    let scalars_ok: bool = validate_profile_scalar(false, false, spec.start_is_u64, 0u32, spec.start_width).ok && validate_profile_scalar(
+        false,
+        false,
+        spec.length_is_u64,
+        0u32,
+        spec.length_width
+    ).ok && validate_profile_scalar(true, spec.external_write_is_bool, false, 0u32, spec.external_write_width).ok && validate_profile_scalar(
+        false,
+        false,
+        spec.external_width_is_u64,
+        0u32,
+        spec.external_width_bytes
+    ).ok && validate_profile_scalar(false, false, spec.external_align_is_u64, 0u32, spec.external_align_bytes).ok && validate_profile_scalar(
+        false,
+        false,
+        spec.service_is_u64,
+        0u32,
+        spec.service_width
+    ).ok;
+    let shapes_ok: bool = spec.profile_bytes > 0u32 && spec.region_field_count == 6u64 && spec.range_field_count == 2u64 && spec.peer_case_count == 2u64
+        && !spec.peer_has_payload && spec.stable_case_count == 4u64 && !spec.stable_has_payload && spec.external_case_count == 2u64 && spec.external_none_fields == 0u64
+        && spec.external_access_fields == 3u64 && spec.external_read_case_count == 3u64 && !spec.external_read_has_payload && spec.external_transfer_fields == 2u64
+        && spec.atomic_case_count == 2u64 && spec.atomic_none_fields == 0u64 && spec.atomic_access_fields == 1u64 && spec.atomic_transfer_fields == 2u64
+        && spec.atomic_ops_field_count == PROFILE_ATOMIC_OP_COUNT && spec.atomic_ops_all_bool_width_1;
+
+    regions_ok && ext_rules_ok && atm_rules_ok && reach_ok && scalars_ok && shapes_ok
+}
