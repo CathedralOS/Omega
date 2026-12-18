@@ -8009,6 +8009,29 @@ impl<'input> SideTableTyper<'input> {
                 }
                 return Some(self.typed.type_pool.intern_data(data_sym));
             }
+            if let Some(alias_sym) = self
+                .resolved
+                .static_argument_symbol(self.dense_index, argument)
+                .filter(|sym| self.find_alias(sym.raw()).is_some())
+            {
+                let mut nested_args = Vec::new();
+                if let Some(app) = &argument.application {
+                    nested_args.reserve(app.arguments.len());
+                    for sub_arg in &app.arguments {
+                        self.type_argument_depth += 1;
+                        let nested = self.lower_static_machine_argument(sub_arg, span);
+                        self.type_argument_depth -= 1;
+                        if let Some(sub_ty) = nested {
+                            nested_args.push(sub_ty.raw());
+                        }
+                    }
+                }
+                if let Some(expanded) =
+                    self.resolve_applied_alias_type(alias_sym.raw(), &nested_args, span)
+                {
+                    return Some(expanded);
+                }
+            }
             if self.type_argument_depth > 0 && argument.path.len() == 1 {
                 let mut declarations = self.ast.roots.items.iter().filter_map(|&item| {
                     let Item::Const(constant) = self.ast.items.item(item) else {
@@ -8839,7 +8862,23 @@ impl<'input> SideTableTyper<'input> {
                         for static_arg in &application.arguments {
                             if static_arg.type_reference.is_valid() {
                                 let _ = self.lower_type_reference(static_arg.type_reference, span);
+                            } else if let Some(ty) =
+                                self.lower_static_machine_argument(static_arg, span)
+                                && let Some(callee_slot) =
+                                    self.dense_index.expression_slot(call.callee)
+                            {
+                                self.typed.bind_expression_type(callee_slot, ty);
                             }
+                        }
+                    }
+                    for static_arg in &call.machine_arguments {
+                        if static_arg.type_reference.is_valid() {
+                            let _ = self.lower_type_reference(static_arg.type_reference, span);
+                        } else if let Some(ty) =
+                            self.lower_static_machine_argument(static_arg, span)
+                            && let Some(callee_slot) = self.dense_index.expression_slot(call.callee)
+                        {
+                            self.typed.bind_expression_type(callee_slot, ty);
                         }
                     }
                     for static_arg in &call.machine_arguments {

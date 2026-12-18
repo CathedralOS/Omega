@@ -29,6 +29,7 @@ pub(crate) fn lower_declarations_and_signatures(
     seed_primary_file: bool,
 ) -> Checked<IdTable<MachineId, Signature>> {
     let bootstrap_machine = MachineId::new(1).expect("entry machine id");
+    context.explicit_entry_spec = entry_specialization;
 
     // Pass 1: Index all root items (including nested machines, conformances, boundaries,
     // and domains) by Stage 02 SymbolId.
@@ -1298,7 +1299,8 @@ fn plan_machine_states(
         return Ok(());
     }
     if super::contracts::content::is_projection(context, machine_decl)
-        || super::views::is_plan(context, source)
+        || (super::views::is_plan(context, source)
+            && !(spec_id.is_some() && spec_id == context.explicit_entry_spec))
     {
         return Ok(());
     }

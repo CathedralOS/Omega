@@ -353,6 +353,95 @@ pub fn prepare_syntax_side_table_with_adapters(
         }
     }
 
+    // Seed generic `FixedLayout::plan` conformance machines referenced by closed
+    // `LayoutStorage<Value, Policy>` applications so compile-time layout
+    // evaluation has prepared specializations (including transitive helpers).
+    if !resolved.layout_storage_symbols.is_empty() {
+        for row_index in 0..typed.type_pool.rows.len() {
+            let row = typed.type_pool.rows[row_index];
+            if row.kind != TypeKind::GenericInstance
+                || !resolved
+                    .layout_storage_symbols
+                    .iter()
+                    .any(|sym| sym.raw() == row.data_first)
+            {
+                continue;
+            }
+            let args = typed
+                .type_pool
+                .arguments_slice(row.data_second, row.data_third);
+            let &[_, policy_raw] = args else {
+                continue;
+            };
+            let Some(policy_ty) = TypeId::new(policy_raw) else {
+                continue;
+            };
+            let Some(policy_row) = typed.type_pool.row(policy_ty) else {
+                continue;
+            };
+            if policy_row.kind != TypeKind::GenericInstance {
+                continue;
+            }
+            let conformance_symbol = policy_row.data_first;
+            let raw_policy_args = typed
+                .type_pool
+                .arguments_slice(policy_row.data_second, policy_row.data_third);
+            let mut encoded_args = Vec::with_capacity(raw_policy_args.len());
+            let mut has_unresolved_param = false;
+            for &raw_arg in raw_policy_args {
+                if let Some(arg_ty) = TypeId::new(raw_arg) {
+                    if let Some(arg_row) = typed.type_pool.row(arg_ty)
+                        && arg_row.kind == TypeKind::GenericParam
+                    {
+                        has_unresolved_param = true;
+                        break;
+                    }
+                    if let Some(const_u64) = typed.type_pool.const_u64_value(arg_ty) {
+                        let cid = prepared.push_const_value(PreparedConstValue::Uint(const_u64));
+                        encoded_args.push(encode_spec_const_value(cid));
+                        continue;
+                    }
+                }
+                encoded_args.push(raw_arg);
+            }
+            if has_unresolved_param {
+                continue;
+            }
+            let Some(plan_record) = index.machines.iter().find(|record| {
+                let MachineBodySource::ConformanceMember {
+                    conformance_item, ..
+                } = record.body_source
+                else {
+                    return false;
+                };
+                if resolved
+                    .item_symbol(dense_index, conformance_item)
+                    .map(|sym| sym.raw())
+                    != Some(conformance_symbol)
+                {
+                    return false;
+                }
+                index
+                    .machine_syntax(syntax, **record)
+                    .is_some_and(|machine| machine.name.as_str(syntax) == "plan")
+            }) else {
+                continue;
+            };
+            let previous = prepared.specialization_count();
+            if let Some(spec_id) = prepared.register_specialization(
+                plan_record.symbol_id,
+                plan_record.declaration_index,
+                plan_record.is_nested,
+                &encoded_args,
+                0,
+                0,
+            ) && previous < prepared.specialization_count()
+            {
+                worklist.push(spec_id);
+            }
+        }
+    }
+
     // A constant has no caller specialization. Every call in its initializer
     // retains its own application, including calls nested in aggregate elements.
     let mut close_initializer_call = |expression, constant_symbol| {

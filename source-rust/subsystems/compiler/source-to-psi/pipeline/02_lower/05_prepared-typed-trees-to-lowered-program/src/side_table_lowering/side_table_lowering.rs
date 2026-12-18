@@ -1968,6 +1968,145 @@ fn lower_from_side_tables_internal(
         }
         *storage = terminal_psi::StructuralRecordStorage::FiniteFamily;
     }
+    for layout_row in &context.layout_storage_records {
+        let matching_entries: Vec<_> = context
+            .prepared
+            .fixed_layouts
+            .iter()
+            .filter(|entry| {
+                entry.value_symbol_id == layout_row.value_symbol_id
+                    && entry.policy_symbol_id == layout_row.policy_symbol_id
+                    && entry.policy_const_args == layout_row.policy_const_args
+            })
+            .collect();
+        if matching_entries.is_empty() {
+            continue;
+        }
+        let app_id = terminal_psi::LayoutApplicationId(
+            (elaboration.module.layouts.target_layout_applications.len() + 1) as u32,
+        );
+        let mut identities = std::mem::take(&mut elaboration.module.identities).into_builder();
+        let policy_identity = identities.intern(matching_entries[0].policy_identity.as_str());
+        let plan_identity = identities.intern(matching_entries[0].plan_identity.as_str());
+        elaboration.module.identities = identities.build();
+        let mut target_inputs = Vec::with_capacity(matching_entries.len());
+        let mut realizations = Vec::with_capacity(matching_entries.len());
+        for entry in &matching_entries {
+            target_inputs.push(terminal_psi::TargetLayoutInput {
+                target: entry.target_name.clone(),
+                pointer_size: entry.pointer_size,
+                pointer_alignment: entry.pointer_alignment,
+                case_tag_size: entry.case_tag_size,
+                case_tag_alignment: entry.case_tag_alignment,
+                little_endian: entry.little_endian,
+            });
+            let mut schema_fields = Vec::with_capacity(entry.schema_fields.len());
+            for sf in &entry.schema_fields {
+                let Some(&(record_field, schema_field)) =
+                    layout_row.field_pairs.get(sf.declaration_position as usize)
+                else {
+                    continue;
+                };
+                let kind = match sf.kind {
+                    typed_trees::PlanLaidSchemaFieldKind::Scalar => {
+                        terminal_psi::TargetLayoutSchemaFieldKind::Scalar
+                    }
+                    typed_trees::PlanLaidSchemaFieldKind::Nested => {
+                        terminal_psi::TargetLayoutSchemaFieldKind::Nested
+                    }
+                    typed_trees::PlanLaidSchemaFieldKind::Repeated => {
+                        terminal_psi::TargetLayoutSchemaFieldKind::Repeated
+                    }
+                };
+                let layout_source = match sf.layout_source {
+                    typed_trees::PlanLaidFieldLayoutSource::Default => {
+                        terminal_psi::TargetLayoutFieldLayoutSource::Default
+                    }
+                    typed_trees::PlanLaidFieldLayoutSource::Scalar => {
+                        terminal_psi::TargetLayoutFieldLayoutSource::Scalar
+                    }
+                    typed_trees::PlanLaidFieldLayoutSource::Explicit => {
+                        terminal_psi::TargetLayoutFieldLayoutSource::Explicit
+                    }
+                };
+                schema_fields.push(terminal_psi::TargetLayoutSchemaField {
+                    record_field,
+                    schema_field,
+                    key: sf.key,
+                    identity: sf.identity,
+                    byte_size: sf.byte_size,
+                    byte_alignment: sf.byte_alignment,
+                    kind,
+                    layout_source,
+                });
+            }
+            let mut fields: Vec<_> = entry
+                .field_storages
+                .iter()
+                .filter_map(|fp| {
+                    let &(record_field, _) = layout_row
+                        .field_pairs
+                        .get(fp.declaration_position as usize)?;
+                    Some(terminal_psi::TargetLayoutFieldStorage {
+                        field: record_field,
+                        storage: fp.storage.clone(),
+                    })
+                })
+                .collect();
+            fields.sort_unstable_by_key(|f| f.field);
+            let overlay_members: Vec<_> = entry
+                .overlay_members
+                .iter()
+                .filter_map(|&(pos, group)| {
+                    let &(record_field, _) = layout_row.field_pairs.get(pos as usize)?;
+                    Some(terminal_psi::TargetOverlayMember {
+                        field: record_field,
+                        group,
+                    })
+                })
+                .collect();
+            realizations.push(terminal_psi::TargetLayoutRealization {
+                schema_argument: terminal_psi::TargetLayoutSchemaArgument {
+                    abi_version: if overlay_members.is_empty() { 4 } else { 6 },
+                    fields: schema_fields,
+                    retired_field_identities: entry.retired_field_identities.clone(),
+                },
+                target: entry.target_name.clone(),
+                pointer_size: entry.pointer_size,
+                pointer_alignment: entry.pointer_alignment,
+                case_tag_size: entry.case_tag_size,
+                case_tag_alignment: entry.case_tag_alignment,
+                little_endian: entry.little_endian,
+                storage: semantic_vocabulary::AuthoredRecordStorage {
+                    byte_size: entry.byte_size,
+                    byte_alignment: entry.byte_alignment,
+                },
+                fields,
+                tagged: None,
+                overlay_members,
+            });
+        }
+        let declarations = &mut elaboration.module.types.structural_types;
+        if let Ok(index) =
+            declarations.binary_search_by_key(&layout_row.record_id, |declaration| declaration.id)
+            && let terminal_psi::StructuralTypeShape::Record { storage, .. } =
+                &mut declarations[index].shape
+            && *storage == terminal_psi::StructuralRecordStorage::Packed
+        {
+            *storage = terminal_psi::StructuralRecordStorage::TargetLayout(app_id);
+            elaboration.module.layouts.target_layout_applications.push(
+                terminal_psi::TargetLayoutApplication {
+                    id: app_id,
+                    record: layout_row.record_id,
+                    schema: layout_row.schema_record_id,
+                    policy_identity,
+                    plan_identity,
+                    target_inputs,
+                    realizations,
+                },
+            );
+        }
+    }
     if publication == terminal_codec::TerminalPublication::Invocation {
         for (record, _) in context.records.iter() {
             if let Some(owner) = context

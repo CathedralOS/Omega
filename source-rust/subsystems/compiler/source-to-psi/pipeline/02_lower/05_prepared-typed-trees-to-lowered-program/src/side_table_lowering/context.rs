@@ -231,11 +231,23 @@ enum CanonicalGenericArg {
 
 /// Shared lowering context spanning frozen syntax trees, Stage 02–04 side-tables,
 /// and Stage 05 dense declaration/specialization/type index maps.
+#[derive(Debug, Clone)]
+pub(super) struct LoweredLayoutStorageRecord {
+    pub record_id: StructuralTypeId,
+    pub schema_record_id: StructuralTypeId,
+    pub value_symbol_id: u32,
+    pub policy_symbol_id: u32,
+    pub policy_const_args: Vec<u64>,
+    pub field_pairs: Vec<(StructuralFieldId, StructuralFieldId)>,
+}
+
 pub(crate) struct SideTableContext<'a> {
     pub(super) structural_laws: Vec<(&'a Machine, u32, MachineId, u32)>,
     pub(super) machine_contract_texts:
         Vec<Option<(Vec<crate::ClauseText>, Vec<crate::ClauseText>)>>,
     pub(super) finite_contracts: Vec<(StructuralTypeId, Vec<(u64, CallableContractId)>)>,
+    pub(super) layout_storage_records: Vec<LoweredLayoutStorageRecord>,
+    pub(super) explicit_entry_spec: Option<SpecId>,
     pub(super) target: super::SideTableTarget<'a>,
     pub(super) indexed: crate::read::IndexedDeclarations,
     pub syntax: &'a SyntaxTrees,
@@ -385,6 +397,8 @@ impl<'a> SideTableContext<'a> {
         let initial_type_capacity = typed.type_pool.rows.len().max(32);
         Self {
             finite_contracts: Vec::new(),
+            layout_storage_records: Vec::new(),
+            explicit_entry_spec: None,
             structural_laws: Vec::new(),
             machine_contract_texts: Vec::new(),
             target: super::SideTableTarget::default(),
@@ -5255,6 +5269,112 @@ impl<'a> SideTableContext<'a> {
                 .collect();
             format!("{base_name}<{}>", formatted_args.join(", "))
         };
+        if self
+            .resolved
+            .layout_storage_symbols
+            .iter()
+            .any(|symbol| symbol.raw() == owner_symbol)
+            && let &[value_raw, policy_raw] = type_args
+            && let Some(value_ty) = TypeId::new(value_raw)
+            && let Some(ValueType::Record(schema_record_id, _, _)) =
+                self.lower_type(machine_id, value_ty, &[])?
+            && let (Some(schema_record), Some(schema_meta)) = (
+                self.records.get(schema_record_id).cloned(),
+                self.record_metadata_for(schema_record_id).cloned(),
+            )
+        {
+            let mut field_pairs = Vec::new();
+            let shape = match schema_record.shape {
+                StorageShape::Record(fields) => {
+                    let mut new_fields = Vec::with_capacity(fields.len());
+                    for mut field in fields {
+                        let old_id = field.id;
+                        let new_id = self.allocate_field_id();
+                        field.id = new_id;
+                        field_pairs.push((new_id, old_id));
+                        new_fields.push(field);
+                    }
+                    StorageShape::Record(new_fields)
+                }
+                StorageShape::Sum(cases) => {
+                    let mut new_cases = Vec::with_capacity(cases.len());
+                    for mut case_ty in cases {
+                        case_ty.id = self.allocate_case_id();
+                        for field in &mut case_ty.fields {
+                            let old_id = field.id;
+                            let new_id = self.allocate_field_id();
+                            field.id = new_id;
+                            field_pairs.push((new_id, old_id));
+                        }
+                        new_cases.push(case_ty);
+                    }
+                    StorageShape::Sum(new_cases)
+                }
+                other => other,
+            };
+            let mut erased = Vec::with_capacity(schema_record.erased.len());
+            for mut ef in schema_record.erased {
+                ef.id = self.allocate_field_id();
+                erased.push(ef);
+            }
+            let value_symbol_id = self
+                .typed
+                .type_pool
+                .row(value_ty)
+                .map_or(0, |row| row.data_first);
+            let (policy_symbol_id, policy_const_args) = TypeId::new(policy_raw)
+                .and_then(|pt| self.typed.type_pool.row(pt))
+                .map(|prow| {
+                    let consts = if prow.kind == TypeKind::GenericInstance {
+                        self.typed
+                            .type_pool
+                            .arguments_slice(prow.data_second, prow.data_third)
+                            .iter()
+                            .filter_map(|&raw| self.resolve_raw_const_arg_u64(raw))
+                            .collect()
+                    } else {
+                        Vec::new()
+                    };
+                    (prow.data_first, consts)
+                })
+                .unwrap_or((0, Vec::new()));
+            let is_overlay = self.prepared.fixed_layouts.iter().any(|entry| {
+                entry.value_symbol_id == value_symbol_id
+                    && entry.policy_symbol_id == policy_symbol_id
+                    && entry.policy_const_args == policy_const_args
+                    && entry.is_overlay
+            });
+            let record_id = self.records.push(RecordType {
+                multiplicity,
+                cleanup: None,
+                identity: record_name,
+                shape,
+                requires: Vec::new(),
+                authored_layout: Some(if is_overlay {
+                    crate::body::AuthoredLayout::Overlay
+                } else {
+                    crate::body::AuthoredLayout::SeparateFields
+                }),
+                has_erased_lifetimes: schema_record.has_erased_lifetimes,
+                erased,
+            });
+            self.record_metadata.push(LoweredRecordMetadata {
+                owner: SymbolId::new(owner_symbol),
+                field_names: schema_meta.field_names,
+                case_names: schema_meta.case_names,
+                case_field_names: schema_meta.case_field_names,
+            });
+            self.layout_storage_records
+                .push(LoweredLayoutStorageRecord {
+                    record_id,
+                    schema_record_id,
+                    value_symbol_id,
+                    policy_symbol_id,
+                    policy_const_args,
+                    field_pairs,
+                });
+            return Ok(record_id);
+        }
         let prev_witnesses_len = self.active_some_witnesses.len();
         let type_params: Vec<syntax_trees::item::TypeParameter> = self
             .syntax
@@ -5365,8 +5485,18 @@ impl<'a> SideTableContext<'a> {
         source: StructuralTypeId,
         destination: StructuralTypeId,
     ) -> bool {
-        self.data_instances.iter().any(|(owner, _, record)| {
+        if self.data_instances.iter().any(|(owner, _, record)| {
             *record == destination && self.record_for_symbol(*owner) == Some(source)
+        }) {
+            return true;
+        }
+        self.layout_storage_records.iter().any(|row| {
+            row.record_id == destination
+                && (row.schema_record_id == source
+                    || self.data_instances.iter().any(|(owner, _, record)| {
+                        *record == row.schema_record_id
+                            && self.record_for_symbol(*owner) == Some(source)
+                    }))
         })
     }
 
@@ -5444,9 +5574,38 @@ impl<'a> SideTableContext<'a> {
             if let Some(type_id) = cache_type_id {
                 self.bind_type_record(type_id, record_id);
             }
-            let data_requires = super::contracts::lower_data_requires(
-                self, machine_id, record_id, definition, type_args,
-            )?;
+            let data_requires = if self
+                .resolved
+                .layout_storage_symbols
+                .iter()
+                .any(|symbol| symbol.raw() == owner_symbol)
+                && let Some(&value_raw) = type_args.first()
+                && let Some(value_ty) = TypeId::new(value_raw)
+                && let Some(value_row) = self.typed.type_pool.row(value_ty)
+                && let Some(value_item) = self.item_for_symbol(value_row.data_first)
+                && let syntax_trees::item::Item::Data(value_def) =
+                    self.syntax.items.item(value_item)
+            {
+                let value_args: Vec<u32> = if value_row.kind == TypeKind::GenericInstance {
+                    self.typed
+                        .type_pool
+                        .arguments_slice(value_row.data_second, value_row.data_third)
+                        .to_vec()
+                } else {
+                    Vec::new()
+                };
+                super::contracts::lower_data_requires(
+                    self,
+                    machine_id,
+                    record_id,
+                    value_def,
+                    &value_args,
+                )?
+            } else {
+                super::contracts::lower_data_requires(
+                    self, machine_id, record_id, definition, type_args,
+                )?
+            };
             if let Some(record_row) = self.records.get_mut(record_id) {
                 record_row.requires = data_requires;
             }

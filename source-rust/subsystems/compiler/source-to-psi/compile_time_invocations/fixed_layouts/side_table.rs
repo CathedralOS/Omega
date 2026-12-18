@@ -25,7 +25,10 @@ use crate::compile_time_invocations::constants::side_table::resolve_array_extent
 use crate::compile_time_invocations::side_table::{
     SideTableContext, SideTableExecutionRequest, settle_side_table_demands,
 };
-use prepared_source::side_table::{PreparedSideTable, SpecId};
+use prepared_source::side_table::{
+    PreparedConstValue, PreparedFieldStorage, PreparedFixedLayoutEntry, PreparedSideTable, SpecId,
+    encode_spec_const_value,
+};
 use symbol_resolved_trees::side_table::ResolvedSideTable;
 use syntax_trees::{DenseSyntaxIndex, SyntaxTrees};
 use typed_trees::side_table::TypedSideTable;
@@ -217,7 +220,8 @@ pub fn reflect_data_layout_schema_from_side_tables(
                     .typed
                     .type_reference_type(type_slot)
                     .ok_or("layout field has no resolved side-table type")?;
-                let (geometry, kind) = side_table_type_geometry(context, field_type, target)?;
+                let (geometry, kind, layout_source) =
+                    side_table_type_geometry_and_source(context, field_type, target)?;
                 let schema_field = PlanLaidSchemaField {
                     schema_field: SymbolHandle::invalid(),
                     declaration_position: u32::try_from(position)
@@ -227,7 +231,7 @@ pub fn reflect_data_layout_schema_from_side_tables(
                     byte_size: geometry.byte_size,
                     byte_alignment: geometry.byte_alignment,
                     kind,
-                    layout_source: PlanLaidFieldLayoutSource::Default,
+                    layout_source,
                 };
                 fields_with_names
                     .push((schema_field, field.name.as_str(context.syntax).to_owned()));
@@ -382,6 +386,67 @@ pub fn validate_returned_layout_from_side_tables(
         byte_alignment: plan.align,
         entries: placements_out,
     })
+}
+
+fn side_table_type_geometry_and_source(
+    context: &SideTableContext<'_>,
+    type_id: TypeId,
+    target: &LayoutTargetFacts,
+) -> Result<
+    (
+        StorageGeometry,
+        PlanLaidSchemaFieldKind,
+        PlanLaidFieldLayoutSource,
+    ),
+    String,
+> {
+    if let Some(entry) = context.prepared.fixed_layouts.iter().find(|entry| {
+        entry.layout_storage_type == type_id.raw() && entry.target_name == target.profile
+    }) {
+        return Ok((
+            StorageGeometry {
+                byte_size: entry.byte_size,
+                byte_alignment: entry.byte_alignment,
+            },
+            PlanLaidSchemaFieldKind::Nested,
+            PlanLaidFieldLayoutSource::Explicit,
+        ));
+    }
+    let (geometry, kind) = side_table_type_geometry(context, type_id, target)?;
+    let layout_source = match kind {
+        PlanLaidSchemaFieldKind::Scalar => PlanLaidFieldLayoutSource::Scalar,
+        PlanLaidSchemaFieldKind::Repeated => {
+            if is_scalar_array_type(context, type_id) {
+                PlanLaidFieldLayoutSource::Scalar
+            } else {
+                PlanLaidFieldLayoutSource::Default
+            }
+        }
+        PlanLaidSchemaFieldKind::Nested => PlanLaidFieldLayoutSource::Default,
+    };
+    Ok((geometry, kind, layout_source))
+}
+
+fn is_scalar_array_type(context: &SideTableContext<'_>, type_id: TypeId) -> bool {
+    let Some(row) = context.typed.type_pool.row(type_id) else {
+        return false;
+    };
+    match row.kind {
+        TypeKind::Array => {
+            TypeId::new(row.data_first).is_some_and(|elem| is_scalar_array_type(context, elem))
+        }
+        TypeKind::Unit
+        | TypeKind::Never
+        | TypeKind::Bool
+        | TypeKind::Int
+        | TypeKind::Float
+        | TypeKind::Reference
+        | TypeKind::Slice
+        | TypeKind::Str => true,
+        TypeKind::PolicyInteger | TypeKind::ConstInteger => TypeId::new(row.data_first)
+            .is_some_and(|carrier| is_scalar_array_type(context, carrier)),
+        _ => false,
+    }
 }
 
 fn side_table_type_geometry(
@@ -643,6 +708,27 @@ fn side_table_type_geometry_inner(
             };
             Ok((geometry, PlanLaidSchemaFieldKind::Nested))
         }
+        TypeKind::GenericInstance => {
+            if let Some(entry) = context.prepared.fixed_layouts.iter().find(|entry| {
+                entry.layout_storage_type == type_id.raw() && entry.target_name == target.profile
+            }) {
+                return Ok((
+                    StorageGeometry {
+                        byte_size: entry.byte_size,
+                        byte_alignment: entry.byte_alignment,
+                    },
+                    PlanLaidSchemaFieldKind::Nested,
+                ));
+            }
+            // Fall back to Data reflection for non-LayoutStorage generic records
+            // (e.g. Envelope<'view, T> when T is a reference or scalar).
+            let data_symbol_id = row.data_first;
+            let type_args = context
+                .typed
+                .type_pool
+                .arguments_slice(row.data_second, row.data_third);
+            side_table_data_geometry_inner(context, data_symbol_id, type_args, target, visiting)
+        }
         _ => Err(format!(
             "side-table layout reflection does not yet support type kind {:?}",
             row.kind
@@ -663,6 +749,579 @@ fn align_up(offset: u64, alignment: u64) -> Result<u64, String> {
             .checked_add(alignment - remainder)
             .ok_or_else(|| "layout alignment rounding overflows u64".into())
     }
+}
+
+fn side_table_data_geometry_inner(
+    context: &SideTableContext<'_>,
+    data_symbol_id: u32,
+    type_args: &[u32],
+    target: &LayoutTargetFacts,
+    visiting: &mut Vec<u32>,
+) -> Result<(StorageGeometry, PlanLaidSchemaFieldKind), String> {
+    if visiting.contains(&data_symbol_id) {
+        return Err(format!(
+            "recursive data declaration (symbol {data_symbol_id}) cannot have a fixed layout"
+        ));
+    }
+    let data_item = context
+        .syntax
+        .roots
+        .items
+        .iter()
+        .copied()
+        .find(|&item_handle| {
+            matches!(context.syntax.items.item(item_handle), Item::Data(_))
+                && context
+                    .resolved
+                    .item_symbol(context.dense_index, item_handle)
+                    .map(|symbol| symbol.raw())
+                    == Some(data_symbol_id)
+        })
+        .ok_or_else(|| {
+            format!(
+                "nested layout field references data symbol {data_symbol_id} with no root declaration"
+            )
+        })?;
+    let Item::Data(data) = context.syntax.items.item(data_item) else {
+        unreachable!();
+    };
+    let type_params = context.syntax.items.type_parameters(data.type_parameters);
+    visiting.push(data_symbol_id);
+    let mut record_offset = 0u64;
+    let mut record_align = 1u64;
+    for member in context.syntax.items.data_members(data.members) {
+        let DataMember::Field(field) = member else {
+            continue;
+        };
+        if field.relevance.is_erased() {
+            continue;
+        }
+        let type_slot = context
+            .dense_index
+            .type_reference_slot(field.type_reference)
+            .ok_or("nested data field type reference is not indexed")?;
+        let raw_field_type = context
+            .typed
+            .type_reference_type(type_slot)
+            .ok_or("nested data field has no resolved side-table type")?;
+        let field_type = substitute_type_param(context, raw_field_type, type_params, type_args);
+        let (geom, _) = side_table_type_geometry_inner(
+            context,
+            field_type,
+            target,
+            visiting,
+            layout_planning::field_integer_geometry,
+        )?;
+        record_offset = align_up(record_offset, geom.byte_alignment)?;
+        record_offset = record_offset
+            .checked_add(geom.byte_size)
+            .ok_or("nested data layout byte size overflows u64")?;
+        record_align = record_align.max(geom.byte_alignment);
+    }
+    visiting.pop();
+    Ok((
+        StorageGeometry {
+            byte_size: align_up(record_offset, record_align)?,
+            byte_alignment: record_align,
+        },
+        PlanLaidSchemaFieldKind::Nested,
+    ))
+}
+
+fn substitute_type_param(
+    context: &SideTableContext<'_>,
+    type_id: TypeId,
+    type_params: &[syntax_trees::item::TypeParameter],
+    type_args: &[u32],
+) -> TypeId {
+    if type_args.is_empty() || type_params.is_empty() {
+        return type_id;
+    }
+    let Some(row) = context.typed.type_pool.row(type_id) else {
+        return type_id;
+    };
+    if row.kind == TypeKind::GenericParam {
+        let param_sym = row.data_first;
+        for (idx, param) in type_params.iter().enumerate() {
+            let matches_sym = context
+                .resolved
+                .parameter_symbol(param.name.source_span())
+                .map(|s| s.raw())
+                == Some(param_sym);
+            if matches_sym
+                && let Some(&arg_raw) = type_args.get(idx)
+                && let Some(arg_ty) = TypeId::new(arg_raw)
+            {
+                return arg_ty;
+            }
+        }
+    }
+    type_id
+}
+
+fn type_has_unresolved_generic_param(
+    typed: &TypedSideTable,
+    type_id: TypeId,
+    depth: usize,
+) -> bool {
+    if depth > 16 {
+        return true;
+    }
+    let Some(row) = typed.type_pool.row(type_id) else {
+        return false;
+    };
+    match row.kind {
+        TypeKind::GenericParam => true,
+        TypeKind::Reference | TypeKind::Slice | TypeKind::Array => TypeId::new(row.data_first)
+            .is_some_and(|inner| type_has_unresolved_generic_param(typed, inner, depth + 1)),
+        TypeKind::Tuple => typed
+            .type_pool
+            .arguments_slice(row.data_first, row.data_second)
+            .iter()
+            .any(|&arg| {
+                TypeId::new(arg)
+                    .is_some_and(|t| type_has_unresolved_generic_param(typed, t, depth + 1))
+            }),
+        TypeKind::GenericInstance => typed
+            .type_pool
+            .arguments_slice(row.data_second, row.data_third)
+            .iter()
+            .any(|&arg| {
+                TypeId::new(arg)
+                    .is_some_and(|t| type_has_unresolved_generic_param(typed, t, depth + 1))
+            }),
+        _ => false,
+    }
+}
+
+fn reflect_data_layout_schema_with_args(
+    context: &SideTableContext<'_>,
+    data_item: ItemHandle,
+    type_args: &[u32],
+    target: &LayoutTargetFacts,
+) -> Result<(LayoutSchema, Vec<String>), String> {
+    if type_args.is_empty() {
+        return reflect_data_layout_schema_from_side_tables(context, data_item, target);
+    }
+    let Item::Data(data) = context.syntax.items.item(data_item) else {
+        return Err("fixed-layout side-table reflection requires a data declaration".into());
+    };
+    if data.quotient.is_some() {
+        return Err("layout reflection needs the selected quotient representation".into());
+    }
+    let type_params = context.syntax.items.type_parameters(data.type_parameters);
+    let mut last_key = 0u64;
+    let mut next_key = || {
+        last_key = last_key
+            .checked_add(1)
+            .ok_or("layout schema exceeds u64 keys")?;
+        Ok::<_, String>(last_key)
+    };
+    let mut raw_retired = Vec::new();
+    let mut fields_with_names: Vec<(PlanLaidSchemaField, String)> = Vec::new();
+    for (position, member) in context
+        .syntax
+        .items
+        .data_members(data.members)
+        .iter()
+        .enumerate()
+    {
+        match member {
+            DataMember::Retired(identity) => raw_retired.push(*identity),
+            DataMember::Field(field) if !field.relevance.is_erased() => {
+                let type_slot = context
+                    .dense_index
+                    .type_reference_slot(field.type_reference)
+                    .ok_or("layout field type reference is not indexed")?;
+                let raw_field_type = context
+                    .typed
+                    .type_reference_type(type_slot)
+                    .ok_or("layout field has no resolved side-table type")?;
+                let field_type =
+                    substitute_type_param(context, raw_field_type, type_params, type_args);
+                let (geometry, kind, layout_source) =
+                    side_table_type_geometry_and_source(context, field_type, target)?;
+                let schema_field = PlanLaidSchemaField {
+                    schema_field: SymbolHandle::invalid(),
+                    declaration_position: u32::try_from(position)
+                        .map_err(|_| "layout field position exceeds u32")?,
+                    key: next_key()?,
+                    identity: field.identity,
+                    byte_size: geometry.byte_size,
+                    byte_alignment: geometry.byte_alignment,
+                    kind,
+                    layout_source,
+                };
+                fields_with_names
+                    .push((schema_field, field.name.as_str(context.syntax).to_owned()));
+            }
+            _ => {}
+        }
+    }
+    let retired = retirements(&raw_retired)?;
+    canonical_order(
+        &mut fields_with_names,
+        |(entry, _)| entry.identity,
+        &retired,
+    )?;
+    let (fields, field_names): (Vec<_>, Vec<_>) = fields_with_names.into_iter().unzip();
+    Ok((
+        LayoutSchema {
+            fields,
+            cases: Vec::new(),
+            retired,
+        },
+        field_names,
+    ))
+}
+
+fn validate_to_prepared_entry(
+    layout_storage_type: u32,
+    value_symbol_id: u32,
+    policy_symbol_id: u32,
+    policy_const_args: Vec<u64>,
+    policy_identity: String,
+    plan_identity: String,
+    layout_schema: &LayoutSchema,
+    field_names: &[String],
+    target: &LayoutTargetFacts,
+    result: &BuildTimeValue,
+) -> Result<PreparedFixedLayoutEntry, String> {
+    let evaluated = validate_returned_layout_from_side_tables(layout_schema, field_names, result)?;
+    let report_entries: Vec<layout_plans::LayoutFieldEntryReport> = evaluated
+        .entries
+        .iter()
+        .map(|entry| {
+            let member_identity = layout_schema
+                .fields
+                .iter()
+                .find(|f| f.key == entry.key)
+                .and_then(|f| f.identity);
+            layout_plans::LayoutFieldEntryReport {
+                field: entry.field_name.clone(),
+                member_identity,
+                placement: entry.placement,
+            }
+        })
+        .collect();
+    let report = layout_plans::LayoutPlanReport {
+        size: Some(evaluated.byte_size),
+        align: evaluated.byte_alignment,
+        offsets: None,
+        entries: report_entries,
+        schema_report_fingerprint: 0,
+    };
+    let mut field_storages = Vec::with_capacity(layout_schema.fields.len());
+    for (index, source_field) in layout_schema.fields.iter().enumerate() {
+        let name = field_names.get(index).map(String::as_str).unwrap_or("");
+        let storage = source_field
+            .record_storage(&report, name)
+            .map_err(str::to_owned)?;
+        field_storages.push(PreparedFieldStorage {
+            declaration_position: source_field.declaration_position,
+            storage,
+        });
+    }
+    Ok(PreparedFixedLayoutEntry {
+        layout_storage_type,
+        value_symbol_id,
+        policy_symbol_id,
+        policy_const_args,
+        target_name: target.profile.clone(),
+        pointer_size: target.pointer_size,
+        pointer_alignment: target.pointer_alignment,
+        case_tag_size: target.case_tag_size,
+        case_tag_alignment: target.case_tag_alignment,
+        little_endian: target.little_endian,
+        policy_identity,
+        plan_identity,
+        schema_fields: layout_schema.fields.clone(),
+        retired_field_identities: layout_schema.retired.clone(),
+        byte_size: evaluated.byte_size,
+        byte_alignment: evaluated.byte_alignment,
+        field_storages,
+        is_overlay: false,
+        overlay_members: Vec::new(),
+    })
+}
+
+/// Discovers and evaluates all closed `LayoutStorage<Value, Policy>` fixed-layout
+/// policies in `typed.type_pool` in topological dependency order (nested
+/// `LayoutStorage` fields first) and records validated [`PreparedFixedLayoutEntry`]
+/// rows onto `prepared.fixed_layouts`.
+pub fn settle_layout_storage_plans_from_side_tables(
+    syntax: &SyntaxTrees,
+    dense_index: &DenseSyntaxIndex,
+    resolved: &ResolvedSideTable,
+    typed: &TypedSideTable,
+    prepared: &mut PreparedSideTable,
+    targets: &[LayoutTargetFacts],
+) -> Result<(), Vec<Diagnostic>> {
+    if resolved.layout_storage_symbols.is_empty() || targets.is_empty() {
+        return Ok(());
+    }
+    let mut candidates = Vec::new();
+    for row_index in 0..typed.type_pool.rows.len() {
+        let row = typed.type_pool.rows[row_index];
+        if row.kind != TypeKind::GenericInstance
+            || !resolved
+                .layout_storage_symbols
+                .iter()
+                .any(|sym| sym.raw() == row.data_first)
+        {
+            continue;
+        }
+        let Some(type_id) = TypeId::new((row_index + 1) as u32) else {
+            continue;
+        };
+        if type_has_unresolved_generic_param(typed, type_id, 0) {
+            continue;
+        }
+        candidates.push(type_id);
+    }
+    if candidates.is_empty() {
+        return Ok(());
+    }
+    for target in targets {
+        let mut visiting = Vec::new();
+        for &layout_type_id in &candidates {
+            settle_one_layout_storage_type(
+                syntax,
+                dense_index,
+                resolved,
+                typed,
+                prepared,
+                target,
+                layout_type_id,
+                &mut visiting,
+            )?;
+        }
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn settle_one_layout_storage_type(
+    syntax: &SyntaxTrees,
+    dense_index: &DenseSyntaxIndex,
+    resolved: &ResolvedSideTable,
+    typed: &TypedSideTable,
+    prepared: &mut PreparedSideTable,
+    target: &LayoutTargetFacts,
+    layout_type_id: TypeId,
+    visiting: &mut Vec<u32>,
+) -> Result<(), Vec<Diagnostic>> {
+    if prepared.fixed_layouts.iter().any(|entry| {
+        entry.layout_storage_type == layout_type_id.raw() && entry.target_name == target.profile
+    }) {
+        return Ok(());
+    }
+    if visiting.contains(&layout_type_id.raw()) {
+        return Err(vec![
+            Diagnostic::error("recursive LayoutStorage dependency cycle")
+                .with_refusal_kind(DriverRefusalKind::FixedLayoutScopeInvalid),
+        ]);
+    }
+    let Some(row) = typed.type_pool.row(layout_type_id) else {
+        return Ok(());
+    };
+    let &[value_raw, policy_raw] = typed
+        .type_pool
+        .arguments_slice(row.data_second, row.data_third)
+    else {
+        return Ok(());
+    };
+    let (Some(value_ty), Some(policy_ty)) = (TypeId::new(value_raw), TypeId::new(policy_raw))
+    else {
+        return Ok(());
+    };
+    let (Some(value_row), Some(policy_row)) = (
+        typed.type_pool.row(value_ty),
+        typed.type_pool.row(policy_ty),
+    ) else {
+        return Ok(());
+    };
+    let (value_symbol_id, value_type_args): (u32, Vec<u32>) = match value_row.kind {
+        TypeKind::Data => (value_row.data_first, Vec::new()),
+        TypeKind::GenericInstance => (
+            value_row.data_first,
+            typed
+                .type_pool
+                .arguments_slice(value_row.data_second, value_row.data_third)
+                .to_vec(),
+        ),
+        _ => return Ok(()),
+    };
+    let (policy_symbol_id, raw_policy_args): (u32, Vec<u32>) = match policy_row.kind {
+        TypeKind::Data => (policy_row.data_first, Vec::new()),
+        TypeKind::GenericInstance => (
+            policy_row.data_first,
+            typed
+                .type_pool
+                .arguments_slice(policy_row.data_second, policy_row.data_third)
+                .to_vec(),
+        ),
+        _ => return Ok(()),
+    };
+    let Some(data_item) = syntax.roots.items.iter().copied().find(|&item_handle| {
+        matches!(syntax.items.item(item_handle), Item::Data(_))
+            && resolved
+                .item_symbol(dense_index, item_handle)
+                .map(|sym| sym.raw())
+                == Some(value_symbol_id)
+    }) else {
+        return Ok(());
+    };
+
+    // Recursively settle any nested LayoutStorage fields of `Value` first.
+    visiting.push(layout_type_id.raw());
+    if let Item::Data(data) = syntax.items.item(data_item) {
+        let mut nested_layout_types = Vec::new();
+        for member in syntax.items.data_members(data.members) {
+            if let DataMember::Field(field) = member
+                && !field.relevance.is_erased()
+                && let Some(slot) = dense_index.type_reference_slot(field.type_reference)
+                && let Some(field_ty) = typed.type_reference_type(slot)
+                && let Some(field_row) = typed.type_pool.row(field_ty)
+                && field_row.kind == TypeKind::GenericInstance
+                && resolved
+                    .layout_storage_symbols
+                    .iter()
+                    .any(|sym| sym.raw() == field_row.data_first)
+                && !type_has_unresolved_generic_param(typed, field_ty, 0)
+            {
+                nested_layout_types.push(field_ty);
+            }
+        }
+        for nested_ty in nested_layout_types {
+            settle_one_layout_storage_type(
+                syntax,
+                dense_index,
+                resolved,
+                typed,
+                prepared,
+                target,
+                nested_ty,
+                visiting,
+            )?;
+        }
+    }
+
+    // Find the conformance item and its `plan` machine symbol.
+    let Some((conformance_item, plan_member_index, policy_name)) =
+        syntax.roots.items.iter().copied().find_map(|item_handle| {
+            let Item::Conformance(conformance) = syntax.items.item(item_handle) else {
+                return None;
+            };
+            if resolved
+                .item_symbol(dense_index, item_handle)
+                .map(|sym| sym.raw())
+                != Some(policy_symbol_id)
+            {
+                return None;
+            }
+            let plan_index = syntax
+                .items
+                .conformance_members(conformance.members)
+                .iter()
+                .position(|member| {
+                    matches!(
+                        member,
+                        syntax_trees::item::ConformanceMember::Machine(machine)
+                            if machine.name.as_str(syntax) == "plan"
+                    )
+                })?;
+            let alias_name = conformance
+                .alias
+                .as_ref()
+                .map(|id| id.as_str(syntax).to_owned())
+                .unwrap_or_else(|| format!("policy@{policy_symbol_id}"));
+            Some((item_handle, plan_index, alias_name))
+        })
+    else {
+        visiting.pop();
+        return Ok(());
+    };
+    let _ = conformance_item;
+    let Some(plan_symbol_id) = resolved
+        .conformance_member_symbol(policy_symbol_id, plan_member_index)
+        .map(|sym| sym.raw())
+    else {
+        visiting.pop();
+        return Ok(());
+    };
+
+    let mut policy_const_args = Vec::new();
+    let mut encoded_policy_args = Vec::with_capacity(raw_policy_args.len());
+    for &raw_arg in &raw_policy_args {
+        if let Some(arg_ty) = TypeId::new(raw_arg)
+            && let Some(const_u64) = typed.type_pool.const_u64_value(arg_ty)
+        {
+            policy_const_args.push(const_u64);
+            let cid = prepared.push_const_value(PreparedConstValue::Uint(const_u64));
+            encoded_policy_args.push(encode_spec_const_value(cid));
+        } else {
+            encoded_policy_args.push(raw_arg);
+        }
+    }
+
+    let plan_spec_id = if encoded_policy_args.is_empty() {
+        prepared.find_monomorphic_specialization(plan_symbol_id)
+    } else {
+        prepared.find_specialization(plan_symbol_id, &encoded_policy_args)
+    };
+    let Some(plan_spec_id) = plan_spec_id else {
+        visiting.pop();
+        return Ok(());
+    };
+
+    let context = SideTableContext {
+        syntax,
+        dense_index,
+        resolved,
+        typed,
+        prepared,
+    };
+    let (schema, field_names) =
+        reflect_data_layout_schema_with_args(&context, data_item, &value_type_args, target)
+            .map_err(|reason| {
+                vec![
+                    Diagnostic::error(reason)
+                        .with_refusal_kind(DriverRefusalKind::FixedLayoutScopeInvalid),
+                ]
+            })?;
+    let schema_argument = build_schema_argument_from_side_tables(&schema).map_err(|reason| {
+        vec![
+            Diagnostic::error(reason).with_refusal_kind(DriverRefusalKind::FixedLayoutScopeInvalid),
+        ]
+    })?;
+    let returned =
+        crate::compile_time_invocations::calls::side_table::execute_side_table_invocation(
+            &context,
+            plan_spec_id,
+            &[],
+            &[schema_argument],
+        )?;
+    let entry = validate_to_prepared_entry(
+        layout_type_id.raw(),
+        value_symbol_id,
+        policy_symbol_id,
+        policy_const_args,
+        policy_name.clone(),
+        format!("{policy_name}::plan"),
+        &schema,
+        &field_names,
+        target,
+        &returned,
+    )
+    .map_err(|reason| {
+        vec![
+            Diagnostic::error(reason).with_refusal_kind(DriverRefusalKind::FixedLayoutScopeInvalid),
+        ]
+    })?;
+    prepared.fixed_layouts.push(entry);
+    visiting.pop();
+    Ok(())
 }
 
 #[test]
