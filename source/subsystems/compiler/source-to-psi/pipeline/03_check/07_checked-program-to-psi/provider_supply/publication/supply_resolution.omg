@@ -417,56 +417,104 @@ machine sort_demanded_requirements_by_boundary(
         true -> row_count,
         false -> rows.length
     };
-    transition bounded_count <= 1u64 {
-        true -> {},
-        false -> insertion_step(rows, bounded_count, 1u64)
+    match bounded_count > 1u64 && !is_sorted(rows, bounded_count, 1u64) {
+        true -> {
+            heapify(rows, bounded_count / 2u64, bounded_count);
+            extract(rows, bounded_count);
+        },
+        false -> {}
     }
-    machine insertion_step(
-        buffer: @mutable [DemandedRequirementRow],
+    machine is_sorted(
+        buffer: @[DemandedRequirementRow],
         count: u64,
-        position: u64
-    )
-        requires position <= buffer.length
-        terminates by buffer.length - position
+        idx: u64
+    ) -> bool
+        requires count <= buffer.length && idx <= count
+        terminates by count - idx
     {
-        transition position >= count || position >= buffer.length {
-            true -> {},
-            false -> {
-                let candidate: DemandedRequirementRow = buffer[position];
-                shift_row(buffer, candidate, position);
-                insertion_step(buffer, count, position + 1u64)
-            }
+        transition idx >= count {
+            true -> true,
+            false ->
+                match idx > 0u64 && buffer[idx].boundary_id < buffer[idx - 1u64].boundary_id {
+                    true -> false,
+                    false -> is_sorted(buffer, count, idx + 1u64)
+                }
         }
     }
-    machine shift_row(
+    machine sift_down(
         buffer: @mutable [DemandedRequirementRow],
-        candidate: DemandedRequirementRow,
-        slot_index: u64
+        root: u64,
+        heap_len: u64,
+        steps_remaining: u64
     )
-        terminates by slot_index
+        requires heap_len <= buffer.length && root < heap_len
+        terminates by steps_remaining
     {
-        transition slot_index == 0u64 || slot_index >= buffer.length {
+        transition steps_remaining > 0u64 && root < 4611686018427387903u64 {
             true -> {
-                match slot_index < buffer.length {
+                let left: u64 = root * 2u64 + 1u64;
+                let right: u64 = left + 1u64;
+                let best_left: u64 = match left < heap_len {
+                    true -> match buffer[root].boundary_id < buffer[left].boundary_id {
+                        true -> left,
+                        false -> root
+                    },
+                    false -> root
+                };
+                let best: u64 = match right < heap_len {
+                    true -> match buffer[best_left].boundary_id < buffer[right].boundary_id {
+                        true -> right,
+                        false -> best_left
+                    },
+                    false -> best_left
+                };
+                match best != root {
                     true -> {
-                        buffer[slot_index] = candidate;
+                        let tmp: DemandedRequirementRow = buffer[root];
+                        buffer[root] = buffer[best];
+                        buffer[best] = tmp;
+                        sift_down(buffer, best, heap_len, steps_remaining - 1u64)
                     },
                     false -> {}
                 }
             },
-            false -> {
-                let previous_index: u64 = slot_index - 1u64;
-                let previous_row: DemandedRequirementRow = buffer[previous_index];
-                transition previous_row.boundary_id > candidate.boundary_id {
-                    true -> {
-                        buffer[slot_index] = previous_row;
-                        shift_row(buffer, candidate, previous_index)
-                    },
-                    false -> {
-                        buffer[slot_index] = candidate;
-                    }
-                }
-            }
+            false -> {}
+        }
+    }
+    machine heapify(
+        buffer: @mutable [DemandedRequirementRow],
+        idx: u64,
+        count: u64
+    )
+        requires count <= buffer.length && idx <= count
+        terminates by idx
+    {
+        transition idx > 0u64 {
+            true -> {
+                let parent: u64 = idx - 1u64;
+                sift_down(buffer, parent, count, 64u64);
+                heapify(buffer, parent, count)
+            },
+            false -> {}
+        }
+    }
+    machine extract(
+        buffer: @mutable [DemandedRequirementRow],
+        end: u64
+    )
+        requires end <= buffer.length
+        terminates by end
+    {
+        transition end > 1u64 {
+            true -> {
+                let last: u64 = end - 1u64;
+                let tmp: DemandedRequirementRow = buffer[0u64];
+                buffer[0u64] = buffer[last];
+                buffer[last] = tmp;
+                sift_down(buffer, 0u64, last, 64u64);
+                extract(buffer, last)
+            },
+            false -> {}
         }
     }
 }
@@ -479,56 +527,104 @@ machine sort_demanded_numeric_by_boundary(
         true -> row_count,
         false -> rows.length
     };
-    transition bounded_count <= 1u64 {
-        true -> {},
-        false -> insertion_step(rows, bounded_count, 1u64)
+    match bounded_count > 1u64 && !is_sorted(rows, bounded_count, 1u64) {
+        true -> {
+            heapify(rows, bounded_count / 2u64, bounded_count);
+            extract(rows, bounded_count);
+        },
+        false -> {}
     }
-    machine insertion_step(
-        buffer: @mutable [DemandedNumericRow],
+    machine is_sorted(
+        buffer: @[DemandedNumericRow],
         count: u64,
-        position: u64
-    )
-        requires position <= buffer.length
-        terminates by buffer.length - position
+        idx: u64
+    ) -> bool
+        requires count <= buffer.length && idx <= count
+        terminates by count - idx
     {
-        transition position >= count || position >= buffer.length {
-            true -> {},
-            false -> {
-                let candidate: DemandedNumericRow = buffer[position];
-                shift_row(buffer, candidate, position);
-                insertion_step(buffer, count, position + 1u64)
-            }
+        transition idx >= count {
+            true -> true,
+            false ->
+                match idx > 0u64 && buffer[idx].boundary_id < buffer[idx - 1u64].boundary_id {
+                    true -> false,
+                    false -> is_sorted(buffer, count, idx + 1u64)
+                }
         }
     }
-    machine shift_row(
+    machine sift_down(
         buffer: @mutable [DemandedNumericRow],
-        candidate: DemandedNumericRow,
-        slot_index: u64
+        root: u64,
+        heap_len: u64,
+        steps_remaining: u64
     )
-        terminates by slot_index
+        requires heap_len <= buffer.length && root < heap_len
+        terminates by steps_remaining
     {
-        transition slot_index == 0u64 || slot_index >= buffer.length {
+        transition steps_remaining > 0u64 && root < 4611686018427387903u64 {
             true -> {
-                match slot_index < buffer.length {
+                let left: u64 = root * 2u64 + 1u64;
+                let right: u64 = left + 1u64;
+                let best_left: u64 = match left < heap_len {
+                    true -> match buffer[root].boundary_id < buffer[left].boundary_id {
+                        true -> left,
+                        false -> root
+                    },
+                    false -> root
+                };
+                let best: u64 = match right < heap_len {
+                    true -> match buffer[best_left].boundary_id < buffer[right].boundary_id {
+                        true -> right,
+                        false -> best_left
+                    },
+                    false -> best_left
+                };
+                match best != root {
                     true -> {
-                        buffer[slot_index] = candidate;
+                        let tmp: DemandedNumericRow = buffer[root];
+                        buffer[root] = buffer[best];
+                        buffer[best] = tmp;
+                        sift_down(buffer, best, heap_len, steps_remaining - 1u64)
                     },
                     false -> {}
                 }
             },
-            false -> {
-                let previous_index: u64 = slot_index - 1u64;
-                let previous_row: DemandedNumericRow = buffer[previous_index];
-                transition previous_row.boundary_id > candidate.boundary_id {
-                    true -> {
-                        buffer[slot_index] = previous_row;
-                        shift_row(buffer, candidate, previous_index)
-                    },
-                    false -> {
-                        buffer[slot_index] = candidate;
-                    }
-                }
-            }
+            false -> {}
+        }
+    }
+    machine heapify(
+        buffer: @mutable [DemandedNumericRow],
+        idx: u64,
+        count: u64
+    )
+        requires count <= buffer.length && idx <= count
+        terminates by idx
+    {
+        transition idx > 0u64 {
+            true -> {
+                let parent: u64 = idx - 1u64;
+                sift_down(buffer, parent, count, 64u64);
+                heapify(buffer, parent, count)
+            },
+            false -> {}
+        }
+    }
+    machine extract(
+        buffer: @mutable [DemandedNumericRow],
+        end: u64
+    )
+        requires end <= buffer.length
+        terminates by end
+    {
+        transition end > 1u64 {
+            true -> {
+                let last: u64 = end - 1u64;
+                let tmp: DemandedNumericRow = buffer[0u64];
+                buffer[0u64] = buffer[last];
+                buffer[last] = tmp;
+                sift_down(buffer, 0u64, last, 64u64);
+                extract(buffer, last)
+            },
+            false -> {}
         }
     }
 }
@@ -2236,67 +2332,130 @@ public machine collect_package_review_bindings(
         indices: @mutable [u32],
         count: u64
     ) {
-        transition indices.length <= 1u64 {
-            true -> {},
-            false -> insertion_step(requirements, indices, count, 1u64)
+        let bounded_count: u64 = match count <= indices.length {
+            true -> count,
+            false -> indices.length
+        };
+        match bounded_count > 1u64 && !is_sorted(requirements, indices, bounded_count, 1u64) {
+            true -> {
+                heapify(requirements, indices, bounded_count / 2u64, bounded_count);
+                extract(requirements, indices, bounded_count);
+            },
+            false -> {}
         }
-        machine insertion_step(
+        machine decl_idx_less(
             reqs: @[|validation|::ReachedBoundaryRequirement],
-            buffer: @mutable [u32],
-            total: u64,
-            position: u64
-        )
-            requires position <= buffer.length
-            terminates by buffer.length - position
-        {
-            transition position >= total || position >= buffer.length {
-                true -> {},
-                false -> {
-                    let candidate: u32 = buffer[position];
-                    shift_index(reqs, buffer, candidate, position);
-                    insertion_step(reqs, buffer, total, position + 1u64)
+            left_val: u32,
+            right_val: u32
+        ) -> bool {
+            let l_slot: u64 = left_val as u64;
+            let r_slot: u64 = right_val as u64;
+            match l_slot < reqs.length && r_slot < reqs.length {
+                false -> left_val < right_val,
+                true -> {
+                    let ord: u8 = compare_declared_pair(reqs[l_slot], reqs[r_slot]);
+                    match ord != |validation|::ORDER_EQUAL {
+                        true -> ord == |validation|::ORDER_LESS,
+                        false -> left_val < right_val
+                    }
                 }
             }
         }
-        machine shift_index(
+        machine is_sorted(
+            reqs: @[|validation|::ReachedBoundaryRequirement],
+            buffer: @[u32],
+            total: u64,
+            idx: u64
+        ) -> bool
+            requires total <= buffer.length && idx <= total
+            terminates by total - idx
+        {
+            transition idx >= total {
+                true -> true,
+                false ->
+                    match idx > 0u64 && decl_idx_less(reqs, buffer[idx], buffer[idx - 1u64]) {
+                        true -> false,
+                        false -> is_sorted(reqs, buffer, total, idx + 1u64)
+                    }
+            }
+        }
+        machine sift_down(
             reqs: @[|validation|::ReachedBoundaryRequirement],
             buffer: @mutable [u32],
-            candidate: u32,
-            slot_index: u64
+            root: u64,
+            heap_len: u64,
+            steps_remaining: u64
         )
-            terminates by slot_index
+            requires heap_len <= buffer.length && root < heap_len
+            terminates by steps_remaining
         {
-            transition slot_index == 0u64 || slot_index >= buffer.length {
+            transition steps_remaining > 0u64 && root < 4611686018427387903u64 {
                 true -> {
-                    match slot_index < buffer.length {
+                    let left: u64 = root * 2u64 + 1u64;
+                    let right: u64 = left + 1u64;
+                    let best_left: u64 = match left < heap_len {
+                        true -> match decl_idx_less(reqs, buffer[root], buffer[left]) {
+                            true -> left,
+                            false -> root
+                        },
+                        false -> root
+                    };
+                    let best: u64 = match right < heap_len {
+                        true -> match decl_idx_less(reqs, buffer[best_left], buffer[right]) {
+                            true -> right,
+                            false -> best_left
+                        },
+                        false -> best_left
+                    };
+                    match best != root {
                         true -> {
-                            buffer[slot_index] = candidate;
+                            let tmp: u32 = buffer[root];
+                            buffer[root] = buffer[best];
+                            buffer[best] = tmp;
+                            sift_down(reqs, buffer, best, heap_len, steps_remaining - 1u64)
                         },
                         false -> {}
                     }
                 },
-                false -> {
-                    let previous_index: u64 = slot_index - 1u64;
-                    let previous_value: u32 = buffer[previous_index];
-                    let prev_slot: u64 = previous_value as u64;
-                    let cand_slot: u64 = candidate as u64;
-                    transition prev_slot < reqs.length && cand_slot < reqs.length {
-                        false -> {
-                            buffer[slot_index] = candidate;
-                        },
-                        true -> {
-                            transition compare_declared_pair(reqs[prev_slot], reqs[cand_slot]) == |validation|::ORDER_GREATER {
-                                true -> {
-                                    buffer[slot_index] = previous_value;
-                                    shift_index(reqs, buffer, candidate, previous_index)
-                                },
-                                false -> {
-                                    buffer[slot_index] = candidate;
-                                }
-                            }
-                        }
-                    }
-                }
+                false -> {}
+            }
+        }
+        machine heapify(
+            reqs: @[|validation|::ReachedBoundaryRequirement],
+            buffer: @mutable [u32],
+            idx: u64,
+            total: u64
+        )
+            requires total <= buffer.length && idx <= total
+            terminates by idx
+        {
+            transition idx > 0u64 {
+                true -> {
+                    let parent: u64 = idx - 1u64;
+                    sift_down(reqs, buffer, parent, total, 64u64);
+                    heapify(reqs, buffer, parent, total)
+                },
+                false -> {}
+            }
+        }
+        machine extract(
+            reqs: @[|validation|::ReachedBoundaryRequirement],
+            buffer: @mutable [u32],
+            end: u64
+        )
+            requires end <= buffer.length
+            terminates by end
+        {
+            transition end > 1u64 {
+                true -> {
+                    let last: u64 = end - 1u64;
+                    let tmp: u32 = buffer[0u64];
+                    buffer[0u64] = buffer[last];
+                    buffer[last] = tmp;
+                    sift_down(reqs, buffer, 0u64, last, 64u64);
+                    extract(reqs, buffer, last)
+                },
+                false -> {}
             }
         }
     }

@@ -369,56 +369,104 @@ machine sort_selection_keys_in_place(
         true -> key_count,
         false -> keys.length
     };
-    transition bounded_count <= 1u64 {
-        true -> {},
-        false -> insertion_step(keys, bounded_count, 1u64)
+    match bounded_count > 1u64 && !is_sorted(keys, bounded_count, 1u64) {
+        true -> {
+            heapify(keys, bounded_count / 2u64, bounded_count);
+            extract(keys, bounded_count);
+        },
+        false -> {}
     }
-    machine insertion_step(
-        buffer: @mutable [SelectionDeclarationKey],
+    machine is_sorted(
+        buffer: @[SelectionDeclarationKey],
         count: u64,
-        position: u64
-    )
-        requires position <= buffer.length
-        terminates by buffer.length - position
+        idx: u64
+    ) -> bool
+        requires count <= buffer.length && idx <= count
+        terminates by count - idx
     {
-        transition position >= count || position >= buffer.length {
-            true -> {},
-            false -> {
-                let candidate: SelectionDeclarationKey = buffer[position];
-                shift_and_place(buffer, candidate, position);
-                insertion_step(buffer, count, position + 1u64)
-            }
+        transition idx >= count {
+            true -> true,
+            false ->
+                match idx > 0u64 && compare_selection_key(buffer[idx - 1u64], buffer[idx]) == ORDER_GREATER {
+                    true -> false,
+                    false -> is_sorted(buffer, count, idx + 1u64)
+                }
         }
     }
-    machine shift_and_place(
+    machine sift_down(
         buffer: @mutable [SelectionDeclarationKey],
-        candidate: SelectionDeclarationKey,
-        slot_index: u64
+        root: u64,
+        heap_len: u64,
+        steps_remaining: u64
     )
-        terminates by slot_index
+        requires heap_len <= buffer.length && root < heap_len
+        terminates by steps_remaining
     {
-        transition slot_index == 0u64 || slot_index >= buffer.length {
+        transition steps_remaining > 0u64 && root < 4611686018427387903u64 {
             true -> {
-                match slot_index < buffer.length {
+                let left: u64 = root * 2u64 + 1u64;
+                let right: u64 = left + 1u64;
+                let best_left: u64 = match left < heap_len {
+                    true -> match compare_selection_key(buffer[left], buffer[root]) == ORDER_GREATER {
+                        true -> left,
+                        false -> root
+                    },
+                    false -> root
+                };
+                let best: u64 = match right < heap_len {
+                    true -> match compare_selection_key(buffer[right], buffer[best_left]) == ORDER_GREATER {
+                        true -> right,
+                        false -> best_left
+                    },
+                    false -> best_left
+                };
+                match best != root {
                     true -> {
-                        buffer[slot_index] = candidate;
+                        let tmp: SelectionDeclarationKey = buffer[root];
+                        buffer[root] = buffer[best];
+                        buffer[best] = tmp;
+                        sift_down(buffer, best, heap_len, steps_remaining - 1u64)
                     },
                     false -> {}
                 }
             },
-            false -> {
-                let previous_index: u64 = slot_index - 1u64;
-                let previous_key: SelectionDeclarationKey = buffer[previous_index];
-                transition compare_selection_key(previous_key, candidate) == ORDER_GREATER {
-                    true -> {
-                        buffer[slot_index] = previous_key;
-                        shift_and_place(buffer, candidate, previous_index)
-                    },
-                    false -> {
-                        buffer[slot_index] = candidate;
-                    }
-                }
-            }
+            false -> {}
+        }
+    }
+    machine heapify(
+        buffer: @mutable [SelectionDeclarationKey],
+        idx: u64,
+        count: u64
+    )
+        requires count <= buffer.length && idx <= count
+        terminates by idx
+    {
+        transition idx > 0u64 {
+            true -> {
+                let parent: u64 = idx - 1u64;
+                sift_down(buffer, parent, count, 64u64);
+                heapify(buffer, parent, count)
+            },
+            false -> {}
+        }
+    }
+    machine extract(
+        buffer: @mutable [SelectionDeclarationKey],
+        end: u64
+    )
+        requires end <= buffer.length
+        terminates by end
+    {
+        transition end > 1u64 {
+            true -> {
+                let last: u64 = end - 1u64;
+                let tmp: SelectionDeclarationKey = buffer[0u64];
+                buffer[0u64] = buffer[last];
+                buffer[last] = tmp;
+                sift_down(buffer, 0u64, last, 64u64);
+                extract(buffer, last)
+            },
+            false -> {}
         }
     }
 }
@@ -473,56 +521,107 @@ public machine sort_and_dedup_u32_in_place(
     transition bounded_count <= 1u64 {
         true -> bounded_count,
         false -> {
-            sort_u32_step(values, bounded_count, 1u64);
+            match is_sorted(values, bounded_count, 1u64) {
+                true -> {},
+                false -> {
+                    heapify(values, bounded_count / 2u64, bounded_count);
+                    extract(values, bounded_count);
+                }
+            };
             compact_u32(values, bounded_count, 1u64, 1u64)
         }
     }
-    machine sort_u32_step(
-        buffer: @mutable [u32],
+    machine is_sorted(
+        buffer: @[u32],
         count: u64,
-        position: u64
-    )
-        requires position <= buffer.length
-        terminates by buffer.length - position
+        idx: u64
+    ) -> bool
+        requires count <= buffer.length && idx <= count
+        terminates by count - idx
     {
-        transition position >= count || position >= buffer.length {
-            true -> {},
-            false -> {
-                let candidate: u32 = buffer[position];
-                shift_u32(buffer, candidate, position);
-                sort_u32_step(buffer, count, position + 1u64)
-            }
+        transition idx >= count {
+            true -> true,
+            false ->
+                match idx > 0u64 && buffer[idx] < buffer[idx - 1u64] {
+                    true -> false,
+                    false -> is_sorted(buffer, count, idx + 1u64)
+                }
         }
     }
-    machine shift_u32(
+    machine sift_down(
         buffer: @mutable [u32],
-        candidate: u32,
-        slot_index: u64
+        root: u64,
+        heap_len: u64,
+        steps_remaining: u64
     )
-        terminates by slot_index
+        requires heap_len <= buffer.length && root < heap_len
+        terminates by steps_remaining
     {
-        transition slot_index == 0u64 || slot_index >= buffer.length {
+        transition steps_remaining > 0u64 && root < 4611686018427387903u64 {
             true -> {
-                match slot_index < buffer.length {
+                let left: u64 = root * 2u64 + 1u64;
+                let right: u64 = left + 1u64;
+                let best_left: u64 = match left < heap_len {
+                    true -> match buffer[root] < buffer[left] {
+                        true -> left,
+                        false -> root
+                    },
+                    false -> root
+                };
+                let best: u64 = match right < heap_len {
+                    true -> match buffer[best_left] < buffer[right] {
+                        true -> right,
+                        false -> best_left
+                    },
+                    false -> best_left
+                };
+                match best != root {
                     true -> {
-                        buffer[slot_index] = candidate;
+                        let tmp: u32 = buffer[root];
+                        buffer[root] = buffer[best];
+                        buffer[best] = tmp;
+                        sift_down(buffer, best, heap_len, steps_remaining - 1u64)
                     },
                     false -> {}
                 }
             },
-            false -> {
-                let previous_index: u64 = slot_index - 1u64;
-                let previous_value: u32 = buffer[previous_index];
-                transition previous_value > candidate {
-                    true -> {
-                        buffer[slot_index] = previous_value;
-                        shift_u32(buffer, candidate, previous_index)
-                    },
-                    false -> {
-                        buffer[slot_index] = candidate;
-                    }
-                }
-            }
+            false -> {}
+        }
+    }
+    machine heapify(
+        buffer: @mutable [u32],
+        idx: u64,
+        count: u64
+    )
+        requires count <= buffer.length && idx <= count
+        terminates by idx
+    {
+        transition idx > 0u64 {
+            true -> {
+                let parent: u64 = idx - 1u64;
+                sift_down(buffer, parent, count, 64u64);
+                heapify(buffer, parent, count)
+            },
+            false -> {}
+        }
+    }
+    machine extract(
+        buffer: @mutable [u32],
+        end: u64
+    )
+        requires end <= buffer.length
+        terminates by end
+    {
+        transition end > 1u64 {
+            true -> {
+                let last: u64 = end - 1u64;
+                let tmp: u32 = buffer[0u64];
+                buffer[0u64] = buffer[last];
+                buffer[last] = tmp;
+                sift_down(buffer, 0u64, last, 64u64);
+                extract(buffer, last)
+            },
+            false -> {}
         }
     }
     machine compact_u32(
