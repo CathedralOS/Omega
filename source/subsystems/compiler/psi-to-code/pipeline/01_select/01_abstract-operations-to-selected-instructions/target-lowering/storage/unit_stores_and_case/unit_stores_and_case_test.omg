@@ -357,9 +357,9 @@ public machine test_stores_case_and_borrowed_arrivals()
     require_true(sp.slots[1u64].index_end == 5u64);
 
     mutable wide_out: [|usc|::PreparedPointerSlot; 18];
-    require_true(|usc|::prepare_pointer_slots_into(true, @raw_slots[..], @mutable wide_out[..]) == |usc|::ERR_OK);
+    require_true(|ep|::unit_stores_prepare_pointer_slots_into(true, @raw_slots[..], @mutable wide_out[..]) == |usc|::ERR_OK);
     require_true(wide_out[17u64].index_start == 5u64 && wide_out[17u64].index_end == 9u64);
-    require_true(|usc|::prepare_pointer_slots_into(true, @raw_slots[..], @mutable wide_out[0u64..17u64]) == |usc|::ERR_PATH_OVERFLOW_OR_OOB);
+    require_true(|ep|::unit_stores_prepare_pointer_slots_into(true, @raw_slots[..], @mutable wide_out[0u64..17u64]) == |usc|::ERR_PATH_OVERFLOW_OR_OOB);
 
     raw_slots[1u64].scalar_descriptor = true;
     require_true(|usc|::prepare_pointer_slots(true, @raw_slots[0u64..2u64]).error == |usc|::ERR_UNREADABLE_OR_SCALAR_DESC);
@@ -622,7 +622,7 @@ public machine test_stores_case_and_borrowed_arrivals()
     wide_right[17u64].has_sources = true;
     wide_right[17u64].sources[0u64] = |usc|::BorrowedOrigin { root_id: 3u64, access: |usc|::ACCESS_SHARED_BORROW };
     wide_right[17u64].source_count = 1u64;
-    |usc|::merge_borrowed_arrival_slices(@mutable wide_left[..], @wide_right[..]);
+    |ep|::unit_stores_merge_borrowed_arrival_slices(@mutable wide_left[..], @wide_right[..]);
     require_true(wide_left[17u64].has_sources && wide_left[17u64].source_count == 2u64);
     require_true(wide_left[17u64].sources[0u64].root_id == 3u64 && wide_left[17u64].sources[1u64].root_id == 7u64);
 }
@@ -647,6 +647,34 @@ public machine test_aggregate_results_primitive_storage_and_records()
     require_true(bh_ok.err == |sol|::SOL_OK && bh_ok.home_layout_kind == |sol|::HOME_LAYOUT_SUM);
     // Negative twin: non-owned block param fails closed
     require_true(|sol|::build_block_home(7u64, 1u64, |usc|::MULT_AFFINE, false, sum_layout).err == |sol|::SOL_ERR_UNSUPPORTED_STRUCTURAL_SUM);
+
+    // Unbounded establish-zeroed-structural facade positive + zero-capacity fail-closed check
+    mutable zeroed_counts: |sol|::LiveStorageCounts;
+    mutable zeroed_homes: [|sol|::HomeRequirement; 1];
+    let z_ok: |sol|::StorageLoweringOut = |ep|::unit_stores_lower_establish_zeroed_structural_into(
+        @mutable zeroed_counts,
+        @mutable zeroed_homes[..],
+        8u64,
+        2u64,
+        |usc|::MULT_AFFINE,
+        false,
+        true,
+        true,
+        sum_layout
+    );
+    require_true(z_ok.err == |sol|::SOL_OK && zeroed_counts.home_count == 1u64);
+    let z_full: |sol|::StorageLoweringOut = |ep|::unit_stores_lower_establish_zeroed_structural_into(
+        @mutable zeroed_counts,
+        @mutable zeroed_homes[..],
+        9u64,
+        3u64,
+        |usc|::MULT_AFFINE,
+        false,
+        true,
+        true,
+        sum_layout
+    );
+    require_true(z_full.err != |sol|::SOL_OK && zeroed_counts.home_count == 1u64);
 
     // Establish primitive local (place 10) + duplicate home rejection + primitive store
     mutable pl: |sol|::PrimitiveLocalSpec;
