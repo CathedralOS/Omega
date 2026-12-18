@@ -551,9 +551,9 @@ public machine test_descriptor_io_and_process_cmdline_encoding()
 
     // 3. Windows lstrcpynW slice geometry (UTF-16 2-byte units).
     let wide_base: u64 = 4294967296u64;
-    let cp_ok: |dip|::WindowsCopySliceResult = |dip|::compute_windows_copy_slice(wide_base + 4u64, wide_base, 2u64, 20u64, 5i64);
+    let cp_ok: |dip|::WindowsCopySliceResult = |hie|::hi_compute_windows_copy_slice(wide_base + 4u64, wide_base, 2u64, 20u64, 5i64);
     require_true(cp_ok.is_valid && cp_ok.source_byte_offset == 4u64 && cp_ok.copy_byte_length == 8u64 && cp_ok.write_byte_length == 10u64);
-    let cp_misaligned: |dip|::WindowsCopySliceResult = |dip|::compute_windows_copy_slice(wide_base + 3u64, wide_base, 2u64, 20u64, 5i64);
+    let cp_misaligned: |dip|::WindowsCopySliceResult = |hie|::hi_compute_windows_copy_slice(wide_base + 3u64, wide_base, 2u64, 20u64, 5i64);
     require_true(!cp_misaligned.is_valid);
 
     // 4. Linux /proc/self/cmdline independent-offset file table.
@@ -564,12 +564,14 @@ public machine test_descriptor_io_and_process_cmdline_encoding()
     let fd0: |dip|::CmdlineOpenResult = |dip|::linux_cmdline_open_slot(@mutable fd_slots[..], 2u64);
     let fd1: |dip|::CmdlineOpenResult = |dip|::linux_cmdline_open_slot(@mutable fd_slots[..], 2u64);
     require_true(fd0.succeeded && fd0.file_descriptor == 1000i64 && fd1.succeeded && fd1.file_descriptor == 1001i64);
-    let r0a: |dip|::CmdlineReadResult = |dip|::linux_cmdline_read_slice(@mutable fd_slots[..], 2u64, fd0.file_descriptor, 10u64, 6u64);
-    let r0b: |dip|::CmdlineReadResult = |dip|::linux_cmdline_read_slice(@mutable fd_slots[..], 2u64, fd0.file_descriptor, 10u64, 6u64);
-    let r1a: |dip|::CmdlineReadResult = |dip|::linux_cmdline_read_slice(@mutable fd_slots[..], 2u64, fd1.file_descriptor, 10u64, 4u64);
+    let r0a: |dip|::CmdlineReadResult = |hie|::hi_linux_cmdline_read_slice(@mutable fd_slots[..], 2u64, fd0.file_descriptor, 10u64, 6u64);
+    let r0b: |dip|::CmdlineReadResult = |hie|::hi_linux_cmdline_read_slice(@mutable fd_slots[..], 2u64, fd0.file_descriptor, 10u64, 6u64);
+    let r1a: |dip|::CmdlineReadResult = |hie|::hi_linux_cmdline_read_slice(@mutable fd_slots[..], 2u64, fd1.file_descriptor, 10u64, 4u64);
+    let r_bad_fd: |dip|::CmdlineReadResult = |hie|::hi_linux_cmdline_read_slice(@mutable fd_slots[..], 2u64, 999i64, 10u64, 4u64);
     require_true(r0a.is_valid && r0a.start_offset == 0u64 && r0a.bytes_read == 6u64);
     require_true(r0b.is_valid && r0b.start_offset == 6u64 && r0b.bytes_read == 4u64);
     require_true(r1a.is_valid && r1a.start_offset == 0u64 && r1a.bytes_read == 4u64);
+    require_true(!r_bad_fd.is_valid);
 }
 
 public machine test_filesystem_guest_descriptors_and_windows_stdio()

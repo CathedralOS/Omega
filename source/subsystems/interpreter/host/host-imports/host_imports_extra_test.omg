@@ -4,6 +4,7 @@ use io/macos_gui.omg as mgui;
 use io/program_launch_policy.omg as plp;
 use io/windows_network_and_gui.omg as wng;
 use host_imports_dispatch.omg as hid;
+use host_imports_entrypoints.omg as hie;
 use native_provider/native_provider_original_homes.omg as npoh;
 use native_provider/native_provider_shapes.omg as nps;
 use serial_synchronization.omg as ser;
@@ -2527,18 +2528,18 @@ public machine test_wasi_rel_path_normalize_with_scratch_exceeds_64_segments()
     deep_raw[147u64] = 122u8;
     mutable segs: [|wp1|::PathSegmentSpan; 72];
     mutable norm_out: [u8; 160];
-    let ok: |wp1|::WasiPathNormalizeResult = |wp1|::normalize_wasi_rel_path_with_scratch(@deep_raw[..], @mutable segs[..], @mutable norm_out[..]);
+    let ok: |wp1|::WasiPathNormalizeResult = |hie|::hi_normalize_wasi_rel_path_with_scratch(@deep_raw[..], @mutable segs[..], @mutable norm_out[..]);
     require_true(ok.errno == |wp1|::WASI_P1_ESUCCESS && ok.length == 144u64);
     require_true(norm_out[0u64] == 47u8 && norm_out[1u64] == 97u8 && norm_out[142u64] == 47u8 && norm_out[143u64] == 122u8);
 
     // Undersized scratch (71 < 72 peak depth) and legacy 64-segment wrapper fail closed with EINVAL.
     mutable short_segs: [|wp1|::PathSegmentSpan; 71];
-    require_true(|wp1|::normalize_wasi_rel_path_with_scratch(@deep_raw[..], @mutable short_segs[..], @mutable norm_out[..]).errno == |wp1|::WASI_P1_EINVAL);
+    require_true(|hie|::hi_normalize_wasi_rel_path_with_scratch(@deep_raw[..], @mutable short_segs[..], @mutable norm_out[..]).errno == |wp1|::WASI_P1_EINVAL);
     require_true(|wp1|::normalize_wasi_rel_path(@deep_raw[..], @mutable norm_out[..]).errno == |wp1|::WASI_P1_EINVAL);
 
     // Empty scratch refuses non-empty segments but still collapses "./" to "/".
     mutable empty_segs: [|wp1|::PathSegmentSpan; 0];
-    require_true(|wp1|::normalize_wasi_rel_path_with_scratch("a", @mutable empty_segs[..], @mutable norm_out[..]).errno == |wp1|::WASI_P1_EINVAL);
-    let root_only: |wp1|::WasiPathNormalizeResult = |wp1|::normalize_wasi_rel_path_with_scratch("./", @mutable empty_segs[..], @mutable norm_out[..]);
+    require_true(|hie|::hi_normalize_wasi_rel_path_with_scratch("a", @mutable empty_segs[..], @mutable norm_out[..]).errno == |wp1|::WASI_P1_EINVAL);
+    let root_only: |wp1|::WasiPathNormalizeResult = |hie|::hi_normalize_wasi_rel_path_with_scratch("./", @mutable empty_segs[..], @mutable norm_out[..]);
     require_true(root_only.errno == |wp1|::WASI_P1_ESUCCESS && root_only.length == 1u64 && norm_out[0u64] == 47u8);
 }

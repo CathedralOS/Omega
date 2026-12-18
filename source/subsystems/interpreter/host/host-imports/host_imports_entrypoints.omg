@@ -50,6 +50,26 @@ public machine hi_validate_descriptor_transfer_count(
     |dip|::validate_descriptor_transfer_count(abi, byte_count)
 }
 
+public machine hi_compute_windows_copy_slice(
+    source_address: u64,
+    base_address: u64,
+    unit_bytes: u64,
+    line_byte_length: u64,
+    max_units: i64
+) -> |dip|::WindowsCopySliceResult {
+    |dip|::compute_windows_copy_slice(source_address, base_address, unit_bytes, line_byte_length, max_units)
+}
+
+public machine hi_linux_cmdline_read_slice(
+    slots: @mutable [|dip|::ModeledCmdlineSlot],
+    slot_count: u64,
+    file_descriptor: i64,
+    payload_length: u64,
+    requested_bytes: u64
+) -> |dip|::CmdlineReadResult {
+    |dip|::linux_cmdline_read_slice(slots, slot_count, file_descriptor, payload_length, requested_bytes)
+}
+
 public machine hi_acquire_guest_descriptor(
     slots: @mutable [|fsio|::GuestDescriptorSlot],
     table_state: |fsio|::GuestDescriptorTableState,
@@ -181,6 +201,14 @@ public machine hi_translate_linux_stat_to_wasi(
     requires linux_stat_bytes.length >= 120u64
 {
     |wfp|::translate_linux_stat_to_wasi(linux_stat_bytes)
+}
+
+public machine hi_normalize_wasi_rel_path_with_scratch(
+    raw: @[u8],
+    segments: @mutable [|wfp|::PathSegmentSpan],
+    out_buf: @mutable [u8]
+) -> |wfp|::WasiPathNormalizeResult {
+    |wfp|::normalize_wasi_rel_path_with_scratch(raw, segments, out_buf)
 }
 
 public machine hi_translate_wasi_errno_to_preview2(
