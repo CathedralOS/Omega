@@ -1,6 +1,10 @@
-// Unit & parity tests for `signature_tables.omg`.
+// Unit & parity tests for `signature_tables.omg` and `signature_and_proof_evidence.omg`.
 
+use proof_evidence/signature_and_proof_evidence.omg as spe;
 use proof_evidence/signature_tables.omg as st;
+use term/levels.omg as lv;
+use term/terms_and_whnf.omg as tw;
+use typing/typing_and_conversion.omg as tc;
 
 public data SigTablesTestBufs {
     sig: |st|::FlatSignatureTables;
@@ -515,4 +519,218 @@ public machine test_signature_tables_and_closure_slices_beyond_64(
             }
         }
     }
+}
+
+machine fill_u32_const(
+    buf: @mutable [u32],
+    val: u32,
+    idx: u64
+)
+    requires idx <= buf.length
+    terminates by buf.length - idx
+{
+    transition idx < buf.length {
+        true -> {
+            buf[idx] = val;
+            fill_u32_const(buf, val, idx + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine fill_fst_chain_300(
+    terms: @mutable [|tw|::TermNode],
+    idx: u64
+)
+    requires terms.length == 300u64 && idx >= 2u64 && idx <= 300u64
+    terminates by 300u64 - idx
+{
+    transition idx < 300u64 {
+        true -> {
+            let prev: u32 = match idx == 2u64 {
+                true -> 0u32,
+                _ -> (idx - 1u64) as u32
+            };
+            terms[idx] = |tw|::TermNode {
+                tag: |tw|::TERM_FST,
+                payload: 0u32,
+                c0: prev,
+                c1: 0u32,
+                c2: 0u32,
+                c3: 0u32
+            };
+            fill_fst_chain_300(terms, idx + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+// Positive & fail-closed negative twins for `signature_and_proof_evidence` slice
+// operations scaling past the legacy 32-binding context cap, 63-root prefix cap,
+// and 256-term visited bitset cap.
+public machine test_signature_and_proof_evidence_slices_beyond_legacy_caps(
+    bufs: @mutable SigTablesTestBufs
+)
+    satisfies SignatureTablesTests::run
+    crashes? Trap
+{
+    // 1. Verify proof evidence with 40 context bindings (> legacy 32-binding cap).
+    mutable terms_v: [|tw|::TermNode; 128];
+    mutable levels_v: [|lv|::LevelNode; 128];
+    let decls_empty: [|tw|::Declaration; 0] = [];
+    terms_v[0u64] = |tw|::TermNode {
+        tag: |tw|::TERM_TWO,
+        payload: 0u32,
+        c0: 0u32,
+        c1: 0u32,
+        c2: 0u32,
+        c3: 0u32
+    };
+    terms_v[1u64] = |tw|::TermNode {
+        tag: |tw|::TERM_VARIABLE,
+        payload: 39u32,
+        c0: 0u32,
+        c1: 0u32,
+        c2: 0u32,
+        c3: 0u32
+    };
+    terms_v[2u64] = |tw|::TermNode {
+        tag: |tw|::TERM_VARIABLE,
+        payload: 40u32,
+        c0: 0u32,
+        c1: 0u32,
+        c2: 0u32,
+        c3: 0u32
+    };
+
+    mutable ctx40: [u32; 40];
+    fill_u32_const(@mutable ctx40[..], 0u32, 0u64);
+    mutable scratch_ctx: [u32; 48];
+    mutable scratch_frames: [|tc|::JudgmentFrame; 80];
+    let budget: |tw|::Budget = |tw|::Budget { remaining_steps: 4096u32 };
+
+    let ok_ev: |spe|::ProofEvidenceVerificationResult = |spe|::verify_mathematical_proof_evidence_slice(
+        @mutable terms_v[..],
+        3u32,
+        @mutable levels_v[..],
+        0u32,
+        @decls_empty[..],
+        0u32,
+        @ctx40[..],
+        1u32,
+        0u32,
+        budget,
+        @mutable scratch_ctx[..],
+        @mutable scratch_frames[..]
+    );
+    assert_check(ok_ev.status == |spe|::PROOF_EVIDENCE_OK && ok_ev.failed_stage == |spe|::STAGE_NONE);
+
+    // Negative twin: undersized 32-slot scratch_ctx fails closed at context binding 33.
+    let small_ctx_ev: |spe|::ProofEvidenceVerificationResult = |spe|::verify_mathematical_proof_evidence_slice(
+        @mutable terms_v[..],
+        3u32,
+        @mutable levels_v[..],
+        0u32,
+        @decls_empty[..],
+        0u32,
+        @ctx40[..],
+        1u32,
+        0u32,
+        budget,
+        @mutable scratch_ctx[0u64..32u64],
+        @mutable scratch_frames[..]
+    );
+    assert_check(small_ctx_ev.status == |tc|::TYPE_ERR_STACK_OVERFLOW && small_ctx_ev.failed_stage == |spe|::STAGE_CONTEXT && small_ctx_ev.failed_index == 33u64);
+
+    // Negative twin: out-of-scope variable (index 40 in 40-binding context) fails closed at STAGE_TERM.
+    let bad_var_ev: |spe|::ProofEvidenceVerificationResult = |spe|::verify_mathematical_proof_evidence_slice(
+        @mutable terms_v[..],
+        3u32,
+        @mutable levels_v[..],
+        0u32,
+        @decls_empty[..],
+        0u32,
+        @ctx40[..],
+        2u32,
+        0u32,
+        budget,
+        @mutable scratch_ctx[..],
+        @mutable scratch_frames[..]
+    );
+    assert_check(bad_var_ev.status != |spe|::PROOF_EVIDENCE_OK && bad_var_ev.failed_stage == |spe|::STAGE_TERM);
+
+    // 2. Prefix trimming over 300 terms (> legacy 256-term visited cap) and 70 context roots (> legacy 63 cap).
+    mutable terms300: [|tw|::TermNode; 300];
+    terms300[0u64] = |tw|::TermNode {
+        tag: |tw|::TERM_CONSTANT,
+        payload: 2u32,
+        c0: 0u32,
+        c1: 0u32,
+        c2: 0u32,
+        c3: 0u32
+    };
+    terms300[1u64] = |tw|::TermNode {
+        tag: |tw|::TERM_TWO,
+        payload: 0u32,
+        c0: 0u32,
+        c1: 0u32,
+        c2: 0u32,
+        c3: 0u32
+    };
+    fill_fst_chain_300(@mutable terms300[..], 2u64);
+
+    let d_two: |tw|::Declaration = |tw|::Declaration {
+        level_arity: 0u32,
+        ty: 1u32,
+        has_body: false,
+        body: 0u32,
+        kind: |tw|::DECL_ORDINARY
+    };
+    let decls4: [|tw|::Declaration; 4] = [d_two, d_two, d_two, d_two];
+    let meta0: |spe|::InductiveBlockMeta = |spe|::InductiveBlockMeta { num_mutual: 0u32, mutual_index: 0u32, num_constructors: 0u32 };
+    let ind_meta4: [|spe|::InductiveBlockMeta; 4] = [meta0, meta0, meta0, meta0];
+
+    mutable ctx70: [u32; 70];
+    fill_u32_const(@mutable ctx70[..], 1u32, 0u64);
+    mutable pending: [u32; 96];
+    mutable visited5: [u64; 5];
+
+    let trim_ok: |spe|::PrefixTrimResult = |spe|::proof_evidence_type_signature_prefix_slice(
+        @terms300[..],
+        300u32,
+        @decls4[..],
+        @ind_meta4[..],
+        @ctx70[..],
+        299u32,
+        @mutable pending[..],
+        @mutable visited5[..]
+    );
+    assert_check(trim_ok.status == |spe|::PROOF_EVIDENCE_OK && trim_ok.required_prefix == 3u64);
+
+    // Negative twin: 4-word visited bitset (256 bits) fails closed for a 300-term arena.
+    let trim_small_vis: |spe|::PrefixTrimResult = |spe|::proof_evidence_type_signature_prefix_slice(
+        @terms300[..],
+        300u32,
+        @decls4[..],
+        @ind_meta4[..],
+        @ctx70[..],
+        299u32,
+        @mutable pending[..],
+        @mutable visited5[0u64..4u64]
+    );
+    assert_check(trim_small_vis.status == |tc|::TYPE_ERR_STACK_OVERFLOW);
+
+    // Negative twin: pending slice of length 70 cannot fit 70 context roots + expected.
+    let trim_small_pend: |spe|::PrefixTrimResult = |spe|::proof_evidence_type_signature_prefix_slice(
+        @terms300[..],
+        300u32,
+        @decls4[..],
+        @ind_meta4[..],
+        @ctx70[..],
+        299u32,
+        @mutable pending[0u64..70u64],
+        @mutable visited5[..]
+    );
+    assert_check(trim_small_pend.status == |tc|::TYPE_ERR_STACK_OVERFLOW);
+    assert_check(bufs.sig.ctors_len == 0u64);
 }

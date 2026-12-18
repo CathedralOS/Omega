@@ -80,21 +80,24 @@ public const STAGE_CONTEXT: u8 = 2u8;
 public const STAGE_TERM: u8 = 3u8;
 
 // Sequentially checks `decls[start_pos..decls.length]` against each
-// declaration's preceding checked prefix `decls[0..pos]`. Callers reusing a
-// previously verified prefix pass `start_pos = checked_prefix_len` so only
-// newly added declarations are checked.
-public machine check_signature_from(
+// declaration's preceding checked prefix `decls[0..pos]` using caller-owned
+// `scratch_ctx` and `scratch_frames` slices (lifting the 32-binding and
+// 64-frame caps). Callers reusing a previously verified prefix pass
+// `start_pos = checked_prefix_len` so only newly added declarations are checked.
+public machine check_signature_from_slice(
     terms: @mutable [|tw|::TermNode],
     term_len: u32,
     levels: @mutable [|lv|::LevelNode],
     level_len: u32,
     decls: @[|tw|::Declaration],
     start_pos: u64,
-    budget: |tw|::Budget
+    budget: |tw|::Budget,
+    scratch_ctx: @mutable [u32],
+    scratch_frames: @mutable [|tc|::JudgmentFrame]
 ) -> SignatureCheckResult
     requires start_pos <= decls.length
 {
-    walk(terms, term_len, levels, level_len, decls, start_pos, budget)
+    walk(terms, term_len, levels, level_len, decls, start_pos, budget, scratch_ctx, scratch_frames)
 
     machine walk(
         terms: @mutable [|tw|::TermNode],
@@ -103,7 +106,9 @@ public machine check_signature_from(
         level_len: u32,
         decls: @[|tw|::Declaration],
         pos: u64,
-        budget: |tw|::Budget
+        budget: |tw|::Budget,
+        scratch_ctx: @mutable [u32],
+        scratch_frames: @mutable [|tc|::JudgmentFrame]
     ) -> SignatureCheckResult
         requires pos <= decls.length
         terminates by decls.length - pos
@@ -122,7 +127,7 @@ public machine check_signature_from(
                         },
                     _ -> {
                         let empty_ctx: [u32; 0] = [];
-                        let inf: |tc|::JudgmentResult = |tc|::drive_judgment(
+                        let inf: |tc|::JudgmentResult = |tc|::drive_judgment_slice(
                             terms,
                             term_len,
                             levels,
@@ -134,7 +139,9 @@ public machine check_signature_from(
                             d.ty,
                             0u32,
                             0u32,
-                            budget
+                            budget,
+                            scratch_ctx,
+                            scratch_frames
                         );
                         match inf.status != |tc|::TYPE_OK {
                             true ->
@@ -158,9 +165,20 @@ public machine check_signature_from(
                                         },
                                     _ ->
                                         match d.has_body {
-                                            false -> walk(terms, sr.next_term_len, levels, inf.next_level_len, decls, pos + 1u64, sr.budget),
+                                            false ->
+                                                walk(
+                                                    terms,
+                                                    sr.next_term_len,
+                                                    levels,
+                                                    inf.next_level_len,
+                                                    decls,
+                                                    pos + 1u64,
+                                                    sr.budget,
+                                                    scratch_ctx,
+                                                    scratch_frames
+                                                ),
                                             _ -> {
-                                                let chk: |tc|::JudgmentResult = |tc|::drive_judgment(
+                                                let chk: |tc|::JudgmentResult = |tc|::drive_judgment_slice(
                                                     terms,
                                                     sr.next_term_len,
                                                     levels,
@@ -172,7 +190,9 @@ public machine check_signature_from(
                                                     d.body,
                                                     d.ty,
                                                     0u32,
-                                                    sr.budget
+                                                    sr.budget,
+                                                    scratch_ctx,
+                                                    scratch_frames
                                                 );
                                                 match chk.status != |tc|::TYPE_OK {
                                                     true ->
@@ -183,7 +203,18 @@ public machine check_signature_from(
                                                             next_level_len: chk.next_level_len,
                                                             budget: chk.budget
                                                         },
-                                                    _ -> walk(terms, chk.next_term_len, levels, chk.next_level_len, decls, pos + 1u64, chk.budget)
+                                                    _ ->
+                                                        walk(
+                                                            terms,
+                                                            chk.next_term_len,
+                                                            levels,
+                                                            chk.next_level_len,
+                                                            decls,
+                                                            pos + 1u64,
+                                                            chk.budget,
+                                                            scratch_ctx,
+                                                            scratch_frames
+                                                        )
                                                 }
                                             }
                                         }
@@ -204,6 +235,37 @@ public machine check_signature_from(
     }
 }
 
+public machine check_signature_from(
+    terms: @mutable [|tw|::TermNode],
+    term_len: u32,
+    levels: @mutable [|lv|::LevelNode],
+    level_len: u32,
+    decls: @[|tw|::Declaration],
+    start_pos: u64,
+    budget: |tw|::Budget
+) -> SignatureCheckResult
+    requires start_pos <= decls.length
+{
+    mutable scratch_ctx: [u32; 32];
+    mutable scratch_frames: [|tc|::JudgmentFrame; 64];
+    check_signature_from_slice(terms, term_len, levels, level_len, decls, start_pos, budget, @mutable scratch_ctx[..], @mutable scratch_frames[..])
+}
+
+// Sequentially checks every declaration in `decls[0..decl_count]` against its
+// preceding checked prefix `decls[0..pos]` using caller-owned scratch slices.
+public machine check_signature_slice(
+    terms: @mutable [|tw|::TermNode],
+    term_len: u32,
+    levels: @mutable [|lv|::LevelNode],
+    level_len: u32,
+    decls: @[|tw|::Declaration],
+    budget: |tw|::Budget,
+    scratch_ctx: @mutable [u32],
+    scratch_frames: @mutable [|tc|::JudgmentFrame]
+) -> SignatureCheckResult {
+    check_signature_from_slice(terms, term_len, levels, level_len, decls, 0u64, budget, scratch_ctx, scratch_frames)
+}
+
 // Sequentially checks every declaration in `decls[0..decl_count]` against its
 // preceding checked prefix `decls[0..pos]`. Mirrors `signature.rs::check_from` 1:1.
 public machine check_signature(
@@ -217,9 +279,11 @@ public machine check_signature(
     check_signature_from(terms, term_len, levels, level_len, decls, 0u64, budget)
 }
 
-// Verifies a complete mathematical proof evidence record, skipping the already
-// verified signature prefix `decls[0..checked_prefix_len]`.
-public machine verify_mathematical_proof_evidence_from_prefix(
+// Verifies a complete mathematical proof evidence record over caller-owned
+// `scratch_ctx` and `scratch_frames` slices (lifting the 32-binding context
+// and 64-frame caps), skipping the already verified signature prefix
+// `decls[0..checked_prefix_len]`.
+public machine verify_mathematical_proof_evidence_from_prefix_slice(
     terms: @mutable [|tw|::TermNode],
     term_len: u32,
     levels: @mutable [|lv|::LevelNode],
@@ -230,11 +294,23 @@ public machine verify_mathematical_proof_evidence_from_prefix(
     ctx: @[u32],
     term: u32,
     expected: u32,
-    budget: |tw|::Budget
+    budget: |tw|::Budget,
+    scratch_ctx: @mutable [u32],
+    scratch_frames: @mutable [|tc|::JudgmentFrame]
 ) -> ProofEvidenceVerificationResult
-    requires checked_prefix_len <= decls.length && ctx.length <= 32u64
+    requires checked_prefix_len <= decls.length
 {
-    let sig: SignatureCheckResult = check_signature_from(terms, term_len, levels, level_len, decls, checked_prefix_len, budget);
+    let sig: SignatureCheckResult = check_signature_from_slice(
+        terms,
+        term_len,
+        levels,
+        level_len,
+        decls,
+        checked_prefix_len,
+        budget,
+        scratch_ctx,
+        scratch_frames
+    );
     match sig.status != PROOF_EVIDENCE_OK {
         true ->
             ProofEvidenceVerificationResult {
@@ -245,7 +321,22 @@ public machine verify_mathematical_proof_evidence_from_prefix(
                 next_level_len: sig.next_level_len,
                 budget: sig.budget
             },
-        _ -> check_ctx(terms, sig.next_term_len, levels, sig.next_level_len, decls, level_arity, ctx, 0u64, term, expected, sig.budget)
+        _ ->
+            check_ctx(
+                terms,
+                sig.next_term_len,
+                levels,
+                sig.next_level_len,
+                decls,
+                level_arity,
+                ctx,
+                0u64,
+                term,
+                expected,
+                sig.budget,
+                scratch_ctx,
+                scratch_frames
+            )
     }
 
     machine check_ctx(
@@ -259,14 +350,16 @@ public machine verify_mathematical_proof_evidence_from_prefix(
         ctx_index: u64,
         term: u32,
         expected: u32,
-        budget: |tw|::Budget
+        budget: |tw|::Budget,
+        scratch_ctx: @mutable [u32],
+        scratch_frames: @mutable [|tc|::JudgmentFrame]
     ) -> ProofEvidenceVerificationResult
-        requires ctx.length <= 32u64 && ctx_index <= ctx.length
+        requires ctx_index <= ctx.length
         terminates by ctx.length - ctx_index
     {
         transition ctx_index < ctx.length {
             true -> {
-                let inf: |tc|::JudgmentResult = |tc|::drive_judgment(
+                let inf: |tc|::JudgmentResult = |tc|::drive_judgment_slice(
                     terms,
                     term_len,
                     levels,
@@ -278,7 +371,9 @@ public machine verify_mathematical_proof_evidence_from_prefix(
                     ctx[ctx_index],
                     0u32,
                     0u32,
-                    budget
+                    budget,
+                    scratch_ctx,
+                    scratch_frames
                 );
                 match inf.status != |tc|::TYPE_OK {
                     true ->
@@ -314,7 +409,9 @@ public machine verify_mathematical_proof_evidence_from_prefix(
                                     ctx_index + 1u64,
                                     term,
                                     expected,
-                                    sr.budget
+                                    sr.budget,
+                                    scratch_ctx,
+                                    scratch_frames
                                 )
                         }
                     }
@@ -322,7 +419,7 @@ public machine verify_mathematical_proof_evidence_from_prefix(
             },
             _ -> {
                 // Verify `expected` forms a sort, then check `term : expected`.
-                let einf: |tc|::JudgmentResult = |tc|::drive_judgment(
+                let einf: |tc|::JudgmentResult = |tc|::drive_judgment_slice(
                     terms,
                     term_len,
                     levels,
@@ -334,7 +431,9 @@ public machine verify_mathematical_proof_evidence_from_prefix(
                     expected,
                     0u32,
                     0u32,
-                    budget
+                    budget,
+                    scratch_ctx,
+                    scratch_frames
                 );
                 match einf.status != |tc|::TYPE_OK {
                     true ->
@@ -359,7 +458,7 @@ public machine verify_mathematical_proof_evidence_from_prefix(
                                     budget: esr.budget
                                 },
                             _ -> {
-                                let chk: |tc|::JudgmentResult = |tc|::drive_judgment(
+                                let chk: |tc|::JudgmentResult = |tc|::drive_judgment_slice(
                                     terms,
                                     esr.next_term_len,
                                     levels,
@@ -371,7 +470,9 @@ public machine verify_mathematical_proof_evidence_from_prefix(
                                     term,
                                     expected,
                                     0u32,
-                                    esr.budget
+                                    esr.budget,
+                                    scratch_ctx,
+                                    scratch_frames
                                 );
                                 ProofEvidenceVerificationResult {
                                     status: chk.status,
@@ -391,6 +492,75 @@ public machine verify_mathematical_proof_evidence_from_prefix(
             }
         }
     }
+}
+
+// Verifies a complete mathematical proof evidence record, skipping the already
+// verified signature prefix `decls[0..checked_prefix_len]`.
+public machine verify_mathematical_proof_evidence_from_prefix(
+    terms: @mutable [|tw|::TermNode],
+    term_len: u32,
+    levels: @mutable [|lv|::LevelNode],
+    level_len: u32,
+    decls: @[|tw|::Declaration],
+    checked_prefix_len: u64,
+    level_arity: u32,
+    ctx: @[u32],
+    term: u32,
+    expected: u32,
+    budget: |tw|::Budget
+) -> ProofEvidenceVerificationResult
+    requires checked_prefix_len <= decls.length && ctx.length <= 32u64
+{
+    mutable scratch_ctx: [u32; 32];
+    mutable scratch_frames: [|tc|::JudgmentFrame; 64];
+    verify_mathematical_proof_evidence_from_prefix_slice(
+        terms,
+        term_len,
+        levels,
+        level_len,
+        decls,
+        checked_prefix_len,
+        level_arity,
+        ctx,
+        term,
+        expected,
+        budget,
+        @mutable scratch_ctx[..],
+        @mutable scratch_frames[..]
+    )
+}
+
+// Verifies a complete mathematical proof evidence record over caller-owned
+// `scratch_ctx` and `scratch_frames` slices.
+public machine verify_mathematical_proof_evidence_slice(
+    terms: @mutable [|tw|::TermNode],
+    term_len: u32,
+    levels: @mutable [|lv|::LevelNode],
+    level_len: u32,
+    decls: @[|tw|::Declaration],
+    level_arity: u32,
+    ctx: @[u32],
+    term: u32,
+    expected: u32,
+    budget: |tw|::Budget,
+    scratch_ctx: @mutable [u32],
+    scratch_frames: @mutable [|tc|::JudgmentFrame]
+) -> ProofEvidenceVerificationResult {
+    verify_mathematical_proof_evidence_from_prefix_slice(
+        terms,
+        term_len,
+        levels,
+        level_len,
+        decls,
+        0u64,
+        level_arity,
+        ctx,
+        term,
+        expected,
+        budget,
+        scratch_ctx,
+        scratch_frames
+    )
 }
 
 // Verifies a complete mathematical proof evidence record: checks the signature prefix,
@@ -416,40 +586,56 @@ public machine verify_mathematical_proof_evidence(
 
 // Computes the minimal signature prefix length required by a proof term's
 // `ctx` and `expected` type (excluding private declarations only referenced by
-// `term`), expanding mutual inductive blocks intact.
+// `term`), expanding mutual inductive blocks intact, over caller-owned
+// `pending` stack and `visited` bitset slices (lifting the 63-binding context,
+// 128-entry stack, and 256-term visited caps). Fails closed on insufficient
+// scratch capacity.
 // Mirrors `proof_evidence/proof_evidence.rs::proof_evidence_type_signature_prefix` 1:1.
-public machine proof_evidence_type_signature_prefix(
+public machine proof_evidence_type_signature_prefix_slice(
     terms: @[|tw|::TermNode],
     term_len: u32,
     decls: @[|tw|::Declaration],
     ind_meta: @[InductiveBlockMeta],
     ctx: @[u32],
-    expected: u32
+    expected: u32,
+    pending: @mutable [u32],
+    visited: @mutable [u64]
 ) -> PrefixTrimResult
-    requires ind_meta.length == decls.length && ctx.length <= 63u64
+    requires ind_meta.length == decls.length
 {
     let eff: u64 = match (term_len as u64) <= terms.length {
         true -> term_len as u64,
         _ -> terms.length
     };
-    mutable pending: [u32; 128];
-    zero_u32_128(@mutable pending[..], 0u64);
-    let top0: u64 = copy_roots(ctx, @mutable pending[..], 0u64);
-    pending[top0] = expected;
-    mutable visited: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
-    walk(terms, eff, decls, ind_meta, @mutable pending[..], top0 + 1u64, @mutable visited[..], 0u64, 256u64)
+    let pending_cap: u64 = pending.length;
+    match ctx.length >= pending_cap || pending_cap > 4294967294u64 || eff > 4294967294u64 {
+        true -> PrefixTrimResult { status: |tc|::TYPE_ERR_STACK_OVERFLOW, required_prefix: 0u64 },
+        _ -> {
+            let words_needed_raw: u64 = (eff + 63u64) / 64u64;
+            match words_needed_raw > visited.length {
+                true -> PrefixTrimResult { status: |tc|::TYPE_ERR_STACK_OVERFLOW, required_prefix: 0u64 },
+                _ -> {
+                    zero_u64(visited, words_needed_raw, 0u64);
+                    let top0: u64 = copy_roots(ctx, pending, pending_cap, 0u64);
+                    pending[top0] = expected;
+                    walk(terms, eff, decls, ind_meta, pending, pending_cap, top0 + 1u64, visited, 0u64, eff)
+                }
+            }
+        }
+    }
 
-    machine zero_u32_128(
-        buf: @mutable [u32],
+    machine zero_u64(
+        buf: @mutable [u64],
+        count: u64,
         slot_index: u64
     )
-        requires slot_index <= buf.length
-        terminates by buf.length - slot_index
+        requires count <= buf.length && slot_index <= count
+        terminates by count - slot_index
     {
-        transition slot_index < buf.length {
+        transition slot_index < count {
             true -> {
-                buf[slot_index] = 0u32;
-                zero_u32_128(buf, slot_index + 1u64)
+                buf[slot_index] = 0u64;
+                zero_u64(buf, count, slot_index + 1u64)
             },
             _ -> {}
         }
@@ -458,16 +644,17 @@ public machine proof_evidence_type_signature_prefix(
     machine copy_roots(
         src: @[u32],
         dst: @mutable [u32],
+        dst_cap: u64,
         root_index: u64
     ) -> u64
-        requires src.length <= 63u64 && dst.length == 128u64 && root_index <= src.length
-        ensures result <= 63u64
+        requires dst_cap == dst.length && src.length < dst_cap && root_index <= src.length
+        ensures result <= src.length
         terminates by src.length - root_index
     {
         transition root_index < src.length {
             true -> {
                 dst[root_index] = src[root_index];
-                copy_roots(src, dst, root_index + 1u64)
+                copy_roots(src, dst, dst_cap, root_index + 1u64)
             },
             _ -> root_index
         }
@@ -488,17 +675,22 @@ public machine proof_evidence_type_signature_prefix(
         child_index: u64,
         cc: u64,
         pending: @mutable [u32],
+        pending_cap: u64,
         top: u64
     ) -> u64
-        requires child_index <= cc && cc <= 4u64 && pending.length == 128u64 && top <= 128u64 && top + (cc - child_index) <= 128u64
-        ensures result <= 128u64
+        requires child_index <= cc && cc <= 4u64 && pending_cap == pending.length && top <= pending_cap
+        ensures result <= pending_cap
         terminates by cc - child_index
     {
         transition child_index < cc {
-            true -> {
-                pending[top] = |tw|::term_child_at(n, child_index);
-                push_children(n, child_index + 1u64, cc, pending, top + 1u64)
-            },
+            true ->
+                match top < pending_cap {
+                    true -> {
+                        pending[top] = |tw|::term_child_at(n, child_index);
+                        push_children(n, child_index + 1u64, cc, pending, pending_cap, top + 1u64)
+                    },
+                    _ -> top
+                },
             _ -> top
         }
     }
@@ -509,6 +701,7 @@ public machine proof_evidence_type_signature_prefix(
         decls: @[|tw|::Declaration],
         ind_meta: @[InductiveBlockMeta],
         pending: @mutable [u32],
+        pending_cap: u64,
         top: u64,
         visited: @mutable [u64],
         required: u64,
@@ -516,11 +709,11 @@ public machine proof_evidence_type_signature_prefix(
     ) -> PrefixTrimResult
         requires eff <= terms.length
             && ind_meta.length == decls.length
-            && pending.length == 128u64
-            && top <= 128u64
-            && visited.length == 4u64
-            && rem_unvisited <= 256u64
-        terminates by 129u64 * rem_unvisited + top
+            && pending_cap == pending.length
+            && pending_cap <= 4294967294u64
+            && top <= pending_cap
+            && rem_unvisited <= 4294967294u64
+        terminates by (((pending_cap + 1u64) * rem_unvisited) + top)
     {
         match top == 0u64 {
             true -> PrefixTrimResult { status: PROOF_EVIDENCE_OK, required_prefix: required },
@@ -528,16 +721,19 @@ public machine proof_evidence_type_signature_prefix(
                 let nt: u64 = top - 1u64;
                 let h: u32 = pending[nt];
                 let hi: u64 = h as u64;
-                match hi >= eff || hi >= 256u64 {
+                match hi >= eff {
                     true -> PrefixTrimResult { status: |tc|::TYPE_ERR_DUMMY, required_prefix: required },
                     _ -> {
                         let word: u64 = hi / 64u64;
                         let bit: u64 = 1u64 << (hi % 64u64);
-                        match word >= 4u64 {
-                            true -> PrefixTrimResult { status: |tc|::TYPE_ERR_DUMMY, required_prefix: required },
+                        match word >= visited.length {
+                            true -> PrefixTrimResult {
+                                    status: |tc|::TYPE_ERR_STACK_OVERFLOW,
+                                    required_prefix: required
+                                },
                             _ ->
                                 match (visited[word] & bit) != 0u64 {
-                                    true -> walk(terms, eff, decls, ind_meta, pending, nt, visited, required, rem_unvisited),
+                                    true -> walk(terms, eff, decls, ind_meta, pending, pending_cap, nt, visited, required, rem_unvisited),
                                     _ ->
                                         match rem_unvisited == 0u64 {
                                             true -> PrefixTrimResult {
@@ -577,7 +773,7 @@ public machine proof_evidence_type_signature_prefix(
                                                                         };
                                                                         match row.has_body {
                                                                             true ->
-                                                                                match nt + 2u64 > 128u64 {
+                                                                                match nt + 2u64 > pending_cap {
                                                                                     true ->
                                                                                         PrefixTrimResult {
                                                                                             status: |tc|::TYPE_ERR_STACK_OVERFLOW,
@@ -586,22 +782,52 @@ public machine proof_evidence_type_signature_prefix(
                                                                                     _ -> {
                                                                                         pending[nt] = row.ty;
                                                                                         pending[nt + 1u64] = row.body;
+                                                                                        let new_top: u64 = nt + 2u64;
+                                                                                        match (pending_cap + 1u64) * next_rem + new_top < (pending_cap + 1u64) * rem_unvisited + top {
+                                                                                            false ->
+                                                                                                PrefixTrimResult {
+                                                                                                    status: |tc|::TYPE_ERR_STACK_OVERFLOW,
+                                                                                                    required_prefix: req2
+                                                                                                },
+                                                                                            _ ->
+                                                                                                walk(
+                                                                                                    terms,
+                                                                                                    eff,
+                                                                                                    decls,
+                                                                                                    ind_meta,
+                                                                                                    pending,
+                                                                                                    pending_cap,
+                                                                                                    new_top,
+                                                                                                    visited,
+                                                                                                    req2,
+                                                                                                    next_rem
+                                                                                                )
+                                                                                        }
+                                                                                    }
+                                                                                },
+                                                                            _ -> {
+                                                                                pending[nt] = row.ty;
+                                                                                let new_top: u64 = nt + 1u64;
+                                                                                match (pending_cap + 1u64) * next_rem + new_top < (pending_cap + 1u64) * rem_unvisited + top {
+                                                                                    false ->
+                                                                                        PrefixTrimResult {
+                                                                                            status: |tc|::TYPE_ERR_STACK_OVERFLOW,
+                                                                                            required_prefix: req2
+                                                                                        },
+                                                                                    _ ->
                                                                                         walk(
                                                                                             terms,
                                                                                             eff,
                                                                                             decls,
                                                                                             ind_meta,
                                                                                             pending,
-                                                                                            nt + 2u64,
+                                                                                            pending_cap,
+                                                                                            new_top,
                                                                                             visited,
                                                                                             req2,
                                                                                             next_rem
                                                                                         )
-                                                                                    }
-                                                                                },
-                                                                            _ -> {
-                                                                                pending[nt] = row.ty;
-                                                                                walk(terms, eff, decls, ind_meta, pending, nt + 1u64, visited, req2, next_rem)
+                                                                                }
                                                                             }
                                                                         }
                                                                     }
@@ -609,22 +835,33 @@ public machine proof_evidence_type_signature_prefix(
                                                             },
                                                             _ -> {
                                                                 let cc: u64 = |tw|::term_child_count(node.tag);
-                                                                match nt + cc > 128u64 {
+                                                                match cc > pending_cap - nt {
                                                                     true ->
                                                                         PrefixTrimResult {
                                                                             status: |tc|::TYPE_ERR_STACK_OVERFLOW,
                                                                             required_prefix: required
                                                                         },
                                                                     _ -> {
-                                                                        let new_top: u64 = push_children(node, 0u64, cc, pending, nt);
-                                                                        match 129u64 * next_rem + new_top < 129u64 * rem_unvisited + top {
+                                                                        let new_top: u64 = push_children(node, 0u64, cc, pending, pending_cap, nt);
+                                                                        match (pending_cap + 1u64) * next_rem + new_top < (pending_cap + 1u64) * rem_unvisited + top {
                                                                             false ->
                                                                                 PrefixTrimResult {
                                                                                     status: |tc|::TYPE_ERR_STACK_OVERFLOW,
                                                                                     required_prefix: required
                                                                                 },
                                                                             _ ->
-                                                                                walk(terms, eff, decls, ind_meta, pending, new_top, visited, required, next_rem)
+                                                                                walk(
+                                                                                    terms,
+                                                                                    eff,
+                                                                                    decls,
+                                                                                    ind_meta,
+                                                                                    pending,
+                                                                                    pending_cap,
+                                                                                    new_top,
+                                                                                    visited,
+                                                                                    required,
+                                                                                    next_rem
+                                                                                )
                                                                         }
                                                                     }
                                                                 }
@@ -640,6 +877,25 @@ public machine proof_evidence_type_signature_prefix(
             }
         }
     }
+}
+
+// Computes the minimal signature prefix length required by a proof term's
+// `ctx` and `expected` type (excluding private declarations only referenced by
+// `term`), expanding mutual inductive blocks intact.
+// Mirrors `proof_evidence/proof_evidence.rs::proof_evidence_type_signature_prefix` 1:1.
+public machine proof_evidence_type_signature_prefix(
+    terms: @[|tw|::TermNode],
+    term_len: u32,
+    decls: @[|tw|::Declaration],
+    ind_meta: @[InductiveBlockMeta],
+    ctx: @[u32],
+    expected: u32
+) -> PrefixTrimResult
+    requires ind_meta.length == decls.length && ctx.length <= 63u64
+{
+    mutable pending: [u32; 128];
+    mutable visited: [u64; 4];
+    proof_evidence_type_signature_prefix_slice(terms, term_len, decls, ind_meta, ctx, expected, @mutable pending[..], @mutable visited[..])
 }
 
 // Applies a quotient law `declaration` to `family.carrier`, `family.relation`,
