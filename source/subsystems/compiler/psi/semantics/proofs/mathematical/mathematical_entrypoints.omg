@@ -173,6 +173,33 @@ public machine math_child_binder_delta(
     |sc|::child_binder_delta(tag, idx)
 }
 
+public machine math_context_independent_into(
+    arena: @[|tw|::TermNode],
+    arena_len: u32,
+    root: u32,
+    budget: |tw|::Budget,
+    free_vars: @mutable [u32],
+    stack_h: @mutable [u32],
+    stack_fin: @mutable [bool]
+) -> |sc|::ContextIndepResult {
+    |sc|::context_independent_into(arena, arena_len, root, budget, free_vars, stack_h, stack_fin)
+}
+
+public machine math_strict_proof_evidence_lift_into(
+    arena: @mutable [|tw|::TermNode],
+    arena_len: u32,
+    context: @[u32],
+    term: u32,
+    expected: u32,
+    out_context: @mutable [u32],
+    budget: |tw|::Budget,
+    free_vars: @mutable [u32],
+    stack_h: @mutable [u32],
+    stack_fin: @mutable [bool]
+) -> |sc|::StrictLiftResult {
+    |sc|::strict_proof_evidence_lift_into(arena, arena_len, context, term, expected, out_context, budget, free_vars, stack_h, stack_fin)
+}
+
 // Wires direct module `remap_memo`.
 public machine math_remap_memo_roundtrip_ok(
     term: |it|::GenHandle,

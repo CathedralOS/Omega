@@ -63,53 +63,60 @@ machine max_u32(
     }
 }
 
-machine fill_unvisited(
+machine fill_unvisited_len(
     buf: @mutable [u32],
+    len: u64,
     slot_index: u64
 )
-    requires slot_index <= buf.length
-    terminates by buf.length - slot_index
+    requires len <= buf.length && slot_index <= len
+    terminates by len - slot_index
 {
-    transition slot_index < buf.length {
+    transition slot_index < len {
         true -> {
             buf[slot_index] = |lv|::U32_MAX;
-            fill_unvisited(buf, slot_index + 1u64)
+            fill_unvisited_len(buf, len, slot_index + 1u64)
         },
         _ -> {}
     }
 }
 
-// Iterative postorder free-variable extent check over `arena[0..arena_len]`.
-// Returns `independent = true` iff `root` has zero free de Bruijn variables
-// (`extent == 0`), using a compact `u32` table with `U32_MAX` as unvisited
-// sentinel. Mirrors `strict.rs::context_independent` 1:1.
-public machine context_independent(
+// Shared postorder free-variable extent check over `arena[0..eff_len]` reusing
+// an already-initialized `free_vars` table (`U32_MAX` = unvisited) and caller
+// DFS stack buffers so multi-premise checks visit each node at most once.
+machine context_independent_with_table(
     arena: @[|tw|::TermNode],
-    arena_len: u32,
+    eff_len: u64,
     root: u32,
-    budget: |tw|::Budget
-) -> ContextIndepResult {
-    let eff_len: u64 = match (arena_len as u64) <= arena.length {
-        true -> arena_len as u64,
-        _ -> arena.length
-    };
-    mutable free_vars: [u32; 64];
-    fill_unvisited(@mutable free_vars[..], 0u64);
-    mutable stack_h: [u32; 128];
-    mutable stack_fin: [bool; 128];
-    stack_h[0] = root;
-    stack_fin[0] = false;
-    walk(arena, eff_len, root, @mutable free_vars[..], @mutable stack_h[..], @mutable stack_fin[..], 1u64, budget)
+    budget: |tw|::Budget,
+    free_vars: @mutable [u32],
+    stack_h: @mutable [u32],
+    stack_fin: @mutable [bool]
+) -> ContextIndepResult
+    requires eff_len <= arena.length
+    requires eff_len <= free_vars.length
+    requires stack_h.length >= 1u64 && stack_h.length <= stack_fin.length
+{
+    let rh: u64 = root as u64;
+    match rh >= eff_len {
+        true -> ContextIndepResult {
+                status: STRICT_ERR_INVALID_HANDLE,
+                independent: false,
+                budget: budget
+            },
+        _ -> {
+            stack_h[0u64] = root;
+            stack_fin[0u64] = false;
+            walk(arena, eff_len, root, free_vars, stack_h, stack_fin, 1u64, budget)
+        }
+    }
 
     machine child_extent(
         free_vars: @[u32],
         child: u32,
         binders: u32
-    ) -> u32
-        requires free_vars.length == 64u64
-    {
+    ) -> u32 {
         let ch: u64 = child as u64;
-        match ch < 64u64 {
+        match ch < free_vars.length {
             true -> {
                 let raw: u32 = free_vars[ch];
                 match raw == |lv|::U32_MAX {
@@ -128,8 +135,8 @@ public machine context_independent(
         stack_fin: @mutable [bool],
         sp: u64
     ) -> u64
-        requires cc <= 4u64 && stack_h.length == 128u64 && stack_fin.length == 128u64 && sp <= 124u64
-        ensures result <= 128u64
+        requires cc <= 4u64 && stack_h.length <= stack_fin.length && stack_h.length >= 4u64 && sp <= stack_h.length - 4u64
+        ensures result <= stack_h.length
     {
         match cc == 0u64 {
             true -> sp,
@@ -166,9 +173,7 @@ public machine context_independent(
         node: |tw|::TermNode,
         cc: u64,
         free_vars: @[u32]
-    ) -> u32
-        requires free_vars.length == 64u64
-    {
+    ) -> u32 {
         let e0: u32 = match cc >= 1u64 {
             true -> child_extent(free_vars, node.c0, child_binder_delta(node.tag, 0u64)),
             _ -> 0u32
@@ -197,9 +202,9 @@ public machine context_independent(
         sp: u64,
         budget: |tw|::Budget
     ) -> ContextIndepResult
-        requires eff_len <= arena.length
-        requires free_vars.length == 64u64 && stack_h.length == 128u64 && stack_fin.length == 128u64
-        requires sp <= 128u64
+        requires eff_len <= arena.length && eff_len <= free_vars.length
+        requires stack_h.length >= 1u64 && stack_h.length <= stack_fin.length
+        requires sp <= stack_h.length
         terminates by budget.remaining_steps
     {
         transition sp > 0u64 {
@@ -216,7 +221,7 @@ public machine context_independent(
                         let h_u32: u32 = stack_h[top];
                         let fin: bool = stack_fin[top];
                         let h: u64 = h_u32 as u64;
-                        match h >= eff_len || h >= 64u64 || h >= arena.length {
+                        match h >= eff_len {
                             true -> ContextIndepResult {
                                     status: STRICT_ERR_INVALID_HANDLE,
                                     independent: false,
@@ -237,7 +242,7 @@ public machine context_independent(
                                                 let cc: u64 = |tw|::term_child_count(node.tag);
                                                 match !fin {
                                                     true ->
-                                                        match top > 123u64 {
+                                                        match stack_h.length < 5u64 || top > stack_h.length - 5u64 {
                                                             true ->
                                                                 ContextIndepResult {
                                                                     status: STRICT_ERR_STACK_OVERFLOW,
@@ -282,7 +287,7 @@ public machine context_independent(
                 },
             _ -> {
                 let rh: u64 = root as u64;
-                let indep: bool = match rh < 64u64 {
+                let indep: bool = match rh < free_vars.length {
                     true -> free_vars[rh] == 0u32,
                     _ -> false
                 };
@@ -292,20 +297,84 @@ public machine context_independent(
     }
 }
 
-// Lift `p_0: P_0, ..., p_{n-1}: P_{n-1} |- term : expected` to
-// `h_0: Squash P_0, ..., h_{n-1}: Squash P_{n-1} |- Squash expected`, checking
-// context independence of all premises and `expected` and hoisting the
-// invariant `Variable(count - 1)` scrutinee outside the elimination loop.
-public machine strict_proof_evidence_lift(
+// Unbounded iterative postorder free-variable extent check over `arena[0..arena_len]`
+// using caller-owned `free_vars`, `stack_h`, and `stack_fin` scratch slices.
+// Mirrors `strict.rs::context_independent` 1:1.
+public machine context_independent_into(
+    arena: @[|tw|::TermNode],
+    arena_len: u32,
+    root: u32,
+    budget: |tw|::Budget,
+    free_vars: @mutable [u32],
+    stack_h: @mutable [u32],
+    stack_fin: @mutable [bool]
+) -> ContextIndepResult {
+    let eff_len: u64 = match (arena_len as u64) <= arena.length {
+        true -> arena_len as u64,
+        _ -> arena.length
+    };
+    match free_vars.length < eff_len {
+        true -> ContextIndepResult {
+                status: STRICT_ERR_CONTEXT_OVERFLOW,
+                independent: false,
+                budget: budget
+            },
+        _ ->
+            match stack_h.length == 0u64 || stack_fin.length < stack_h.length {
+                true -> ContextIndepResult {
+                        status: STRICT_ERR_STACK_OVERFLOW,
+                        independent: false,
+                        budget: budget
+                    },
+                _ -> {
+                    fill_unvisited_len(free_vars, eff_len, 0u64);
+                    context_independent_with_table(arena, eff_len, root, budget, free_vars, stack_h, stack_fin)
+                }
+            }
+    }
+}
+
+// Iterative postorder free-variable extent check over `arena[0..arena_len]`
+// (convenience wrapper with 64-term table and 128-entry stack).
+public machine context_independent(
+    arena: @[|tw|::TermNode],
+    arena_len: u32,
+    root: u32,
+    budget: |tw|::Budget
+) -> ContextIndepResult {
+    let eff_len: u64 = match (arena_len as u64) <= arena.length {
+        true -> arena_len as u64,
+        _ -> arena.length
+    };
+    let clamped_len: u64 = match eff_len <= 64u64 {
+        true -> eff_len,
+        _ -> 64u64
+    };
+    mutable free_vars: [u32; 64];
+    mutable stack_h: [u32; 128];
+    mutable stack_fin: [bool; 128];
+    fill_unvisited_len(@mutable free_vars[..], clamped_len, 0u64);
+    context_independent_with_table(arena, clamped_len, root, budget, @mutable free_vars[..], @mutable stack_h[..], @mutable stack_fin[..])
+}
+
+// Unbounded strict proof evidence lifting (`Squash` premise/conclusion lifting)
+// using caller-owned `free_vars`, `stack_h`, and `stack_fin` scratch slices.
+// Initializes `free_vars` once and reuses it across all premises and `expected`
+// (`O(context.length + arena_len)`), mirroring `strict.rs` 1:1.
+public machine strict_proof_evidence_lift_into(
     arena: @mutable [|tw|::TermNode],
     arena_len: u32,
     context: @[u32],
     term: u32,
     expected: u32,
     out_context: @mutable [u32],
-    budget: |tw|::Budget
+    budget: |tw|::Budget,
+    free_vars: @mutable [u32],
+    stack_h: @mutable [u32],
+    stack_fin: @mutable [bool]
 ) -> StrictLiftResult {
-    match (arena_len as u64) > arena.length || context.length > out_context.length || context.length > 64u64 {
+    let eff_len: u64 = arena_len as u64;
+    match eff_len > arena.length || context.length > out_context.length || context.length > 4294967295u64 || free_vars.length < eff_len {
         true ->
             StrictLiftResult {
                 status: STRICT_ERR_CONTEXT_OVERFLOW,
@@ -315,7 +384,22 @@ public machine strict_proof_evidence_lift(
                 expected: expected,
                 budget: budget
             },
-        _ -> check_premises(arena, arena_len, context, term, expected, out_context, 0u64, budget)
+        _ ->
+            match stack_h.length == 0u64 || stack_fin.length < stack_h.length {
+                true ->
+                    StrictLiftResult {
+                        status: STRICT_ERR_STACK_OVERFLOW,
+                        failed_premise: 0u64,
+                        next_len: arena_len,
+                        term: term,
+                        expected: expected,
+                        budget: budget
+                    },
+                _ -> {
+                    fill_unvisited_len(free_vars, eff_len, 0u64);
+                    check_premises(arena, arena_len, context, term, expected, out_context, 0u64, budget, free_vars, stack_h, stack_fin)
+                }
+            }
     }
 
     machine check_premises(
@@ -326,16 +410,20 @@ public machine strict_proof_evidence_lift(
         expected: u32,
         out_context: @mutable [u32],
         premise_index: u64,
-        budget: |tw|::Budget
+        budget: |tw|::Budget,
+        free_vars: @mutable [u32],
+        stack_h: @mutable [u32],
+        stack_fin: @mutable [bool]
     ) -> StrictLiftResult
-        requires (len as u64) <= arena.length
-        requires context.length <= out_context.length && context.length <= 64u64
+        requires (len as u64) <= arena.length && (len as u64) <= free_vars.length
+        requires context.length <= out_context.length && context.length <= 4294967295u64
+        requires stack_h.length >= 1u64 && stack_h.length <= stack_fin.length
         requires premise_index <= context.length
         terminates by context.length - premise_index
     {
         transition premise_index < context.length {
             true -> {
-                let ci: ContextIndepResult = context_independent(arena, len, context[premise_index], budget);
+                let ci: ContextIndepResult = context_independent_with_table(arena, len as u64, context[premise_index], budget, free_vars, stack_h, stack_fin);
                 match ci.status != STRICT_OK {
                     true ->
                         StrictLiftResult {
@@ -357,12 +445,13 @@ public machine strict_proof_evidence_lift(
                                     expected: expected,
                                     budget: ci.budget
                                 },
-                            _ -> check_premises(arena, len, context, term, expected, out_context, premise_index + 1u64, ci.budget)
+                            _ ->
+                                check_premises(arena, len, context, term, expected, out_context, premise_index + 1u64, ci.budget, free_vars, stack_h, stack_fin)
                         }
                 }
             },
             _ -> {
-                let ce: ContextIndepResult = context_independent(arena, len, expected, budget);
+                let ce: ContextIndepResult = context_independent_with_table(arena, len as u64, expected, budget, free_vars, stack_h, stack_fin);
                 match ce.status != STRICT_OK {
                     true -> StrictLiftResult {
                             status: ce.status,
@@ -617,6 +706,48 @@ public machine strict_proof_evidence_lift(
                     expected: sq_expected,
                     budget: budget
                 }
+        }
+    }
+}
+
+// Lift `p_0: P_0, ..., p_{n-1}: P_{n-1} |- term : expected` to
+// `h_0: Squash P_0, ..., h_{n-1}: Squash P_{n-1} |- Squash expected`
+// (convenience wrapper with 64-premise / 64-term stack scratch).
+public machine strict_proof_evidence_lift(
+    arena: @mutable [|tw|::TermNode],
+    arena_len: u32,
+    context: @[u32],
+    term: u32,
+    expected: u32,
+    out_context: @mutable [u32],
+    budget: |tw|::Budget
+) -> StrictLiftResult {
+    match (arena_len as u64) > arena.length || context.length > out_context.length || context.length > 64u64 || (arena_len as u64) > 64u64 {
+        true ->
+            StrictLiftResult {
+                status: STRICT_ERR_CONTEXT_OVERFLOW,
+                failed_premise: 0u64,
+                next_len: arena_len,
+                term: term,
+                expected: expected,
+                budget: budget
+            },
+        _ -> {
+            mutable free_vars: [u32; 64];
+            mutable stack_h: [u32; 128];
+            mutable stack_fin: [bool; 128];
+            strict_proof_evidence_lift_into(
+                arena,
+                arena_len,
+                context,
+                term,
+                expected,
+                out_context,
+                budget,
+                @mutable free_vars[..],
+                @mutable stack_h[..],
+                @mutable stack_fin[..]
+            )
         }
     }
 }

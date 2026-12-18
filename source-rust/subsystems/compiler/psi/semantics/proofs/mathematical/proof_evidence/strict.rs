@@ -55,6 +55,7 @@ fn context_independent(
     arena: &TermArena,
     root: TermHandle,
     free_variables: &mut Vec<u32>,
+    pending: &mut Vec<(TermHandle, bool)>,
     budget: &mut Budget,
 ) -> Result<bool, StrictProofEvidenceError> {
     if arena.required_bindings(root) == Some(0) {
@@ -64,7 +65,8 @@ fn context_independent(
     if free_variables.is_empty() {
         free_variables.resize(arena.len() + 1, UNVISITED_EXTENT);
     }
-    let mut pending = vec![(root, false)];
+    pending.clear();
+    pending.push((root, false));
     while let Some((handle, finish)) = pending.pop() {
         budget.consume()?;
         let node = arena.try_node(handle).ok_or(CoreError::DummyTerm)?;
@@ -156,12 +158,19 @@ fn strict_proof_evidence_context_checked(
     let mut checked =
         verify_mathematical_proof_evidence_returning_signature(arena, proof_evidence, budget)?;
     let mut free_variables = Vec::new();
+    let mut pending = Vec::new();
     for (index, premise) in proof_evidence.context.iter().copied().enumerate() {
-        if !context_independent(arena, premise, &mut free_variables, budget)? {
+        if !context_independent(arena, premise, &mut free_variables, &mut pending, budget)? {
             return Err(StrictProofEvidenceError::DependentPremise(index));
         }
     }
-    if !context_independent(arena, proof_evidence.expected, &mut free_variables, budget)? {
+    if !context_independent(
+        arena,
+        proof_evidence.expected,
+        &mut free_variables,
+        &mut pending,
+        budget,
+    )? {
         return Err(StrictProofEvidenceError::DependentConclusion);
     }
     let count = u32::try_from(proof_evidence.context.len())
@@ -217,4 +226,55 @@ fn strict_proof_evidence_context_checked(
         verify_mathematical_proof_evidence(arena, &strict, budget)?;
     }
     Ok((strict, checked))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn context_independent_reuses_hoisted_pending_and_free_variables_across_many_premises() {
+        let mut arena = TermArena::new();
+        let two = arena.insert(Term::Two);
+        // Build a 72-node closed DAG: Pi(Two, Pi(Two, ... Two))
+        let mut closed_chain = two;
+        for _ in 0..71 {
+            closed_chain = arena.insert(Term::Pi {
+                domain: two,
+                codomain: closed_chain,
+            });
+        }
+        let mut free_variables = Vec::new();
+        let mut pending = Vec::new();
+        let mut budget = Budget::new(10_000);
+        for _ in 0..70 {
+            assert!(
+                context_independent(
+                    &arena,
+                    closed_chain,
+                    &mut free_variables,
+                    &mut pending,
+                    &mut budget
+                )
+                .unwrap()
+            );
+        }
+        // Dependent term with a free variable at depth 0 must be rejected even with populated scratch.
+        let free_var = arena.insert(Term::Variable(0));
+        let dependent_pi = arena.insert(Term::Pi {
+            domain: free_var,
+            codomain: two,
+        });
+        free_variables.clear();
+        assert!(
+            !context_independent(
+                &arena,
+                dependent_pi,
+                &mut free_variables,
+                &mut pending,
+                &mut budget
+            )
+            .unwrap()
+        );
+    }
 }

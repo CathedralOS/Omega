@@ -3156,3 +3156,216 @@ public machine test_wired_remap_memo_entrypoint()
     require_true(|math_ep|::math_remap_memo_roundtrip_ok(term_ok, 1u32, 1u32, mapped_ok));
     require_true(!|math_ep|::math_remap_memo_roundtrip_ok(term_ok, 1u32, 2u32, mapped_ok));
 }
+
+public machine test_strict_lift_unbounded_beyond_64_terms_and_premises()
+    satisfies PsiMathematicalKernelTests::run
+    crashes? Trap
+{
+    // Build a 72-node closed Pi chain + 1 free-variable term in a 400-node arena.
+    mutable arena: [|tw|::TermNode; 400];
+    zero_term_nodes_local(@mutable arena[..], 0u64);
+    let r_two: |tw|::TermOpResult = |tw|::term_push(
+        @mutable arena[..],
+        0u32,
+        |tw|::TermNode {
+            tag: |tw|::TERM_TWO,
+            payload: 0u32,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    require_true(r_two.status == |tw|::KERNEL_OK);
+    let closed_end: u32 = push_pi_chain(@mutable arena[..], r_two.next_len, r_two.handle, r_two.handle, 71u32);
+    require_true(closed_end == 72u32);
+    let closed_root: u32 = 71u32;
+
+    let r_var0: |tw|::TermOpResult = |tw|::term_push(
+        @mutable arena[..],
+        closed_end,
+        |tw|::TermNode {
+            tag: |tw|::TERM_VARIABLE,
+            payload: 0u32,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    require_true(r_var0.status == |tw|::KERNEL_OK);
+    let r_proof: |tw|::TermOpResult = |tw|::term_push(
+        @mutable arena[..],
+        r_var0.next_len,
+        |tw|::TermNode {
+            tag: |tw|::TERM_TWO_ZERO,
+            payload: 0u32,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    require_true(r_proof.status == |tw|::KERNEL_OK);
+    let init_len: u32 = r_proof.next_len; // 74 nodes (> 64!)
+
+    mutable free_vars: [u32; 80];
+    mutable stack_h: [u32; 256];
+    mutable stack_fin: [bool; 256];
+    let budget: |tw|::Budget = |tw|::Budget { remaining_steps: 20000u32 };
+
+    // 1. Legacy 64-node context_independent rejects handle 71, whereas unbounded _into accepts it.
+    let legacy_ci: |sc|::ContextIndepResult = |sc|::context_independent(@arena[..], init_len, closed_root, budget);
+    require_true(legacy_ci.status == |sc|::STRICT_ERR_INVALID_HANDLE);
+
+    // Undersized free_vars and stack buffers fail closed.
+    let bad_fv: |sc|::ContextIndepResult = |math_ep|::math_context_independent_into(
+        @arena[..],
+        init_len,
+        closed_root,
+        budget,
+        @mutable free_vars[0u64..73u64],
+        @mutable stack_h[..],
+        @mutable stack_fin[..]
+    );
+    require_true(bad_fv.status == |sc|::STRICT_ERR_CONTEXT_OVERFLOW);
+
+    let bad_stk: |sc|::ContextIndepResult = |math_ep|::math_context_independent_into(
+        @arena[..],
+        init_len,
+        closed_root,
+        budget,
+        @mutable free_vars[..],
+        @mutable stack_h[0u64..4u64],
+        @mutable stack_fin[0u64..4u64]
+    );
+    require_true(bad_stk.status == |sc|::STRICT_ERR_STACK_OVERFLOW);
+
+    let ok_ci: |sc|::ContextIndepResult = |math_ep|::math_context_independent_into(
+        @arena[..],
+        init_len,
+        closed_root,
+        budget,
+        @mutable free_vars[..],
+        @mutable stack_h[..],
+        @mutable stack_fin[..]
+    );
+    require_true(ok_ci.status == |sc|::STRICT_OK && ok_ci.independent);
+
+    let dep_ci: |sc|::ContextIndepResult = |math_ep|::math_context_independent_into(
+        @arena[..],
+        init_len,
+        r_var0.handle,
+        budget,
+        @mutable free_vars[..],
+        @mutable stack_h[..],
+        @mutable stack_fin[..]
+    );
+    require_true(dep_ci.status == |sc|::STRICT_OK && !dep_ci.independent);
+
+    // 2. Lift a 70-premise context (> 64 premises!) over the 74-node arena.
+    mutable ctx: [u32; 70];
+    mutable out_ctx: [u32; 70];
+    fill_u32_local(@mutable ctx[..], closed_root, 0u64);
+    fill_u32_local(@mutable out_ctx[..], 0u32, 0u64);
+
+    // Legacy 64-premise wrapper fails closed.
+    let legacy_lift: |sc|::StrictLiftResult = |sc|::strict_proof_evidence_lift(
+        @mutable arena[..],
+        init_len,
+        @ctx[..],
+        r_proof.handle,
+        closed_root,
+        @mutable out_ctx[..],
+        budget
+    );
+    require_true(legacy_lift.status == |sc|::STRICT_ERR_CONTEXT_OVERFLOW);
+
+    // Unbounded lift succeeds and reuses free_vars across all 70 premises + expected (O(N + V)).
+    let ok_lift: |sc|::StrictLiftResult = |math_ep|::math_strict_proof_evidence_lift_into(
+        @mutable arena[..],
+        init_len,
+        @ctx[..],
+        r_proof.handle,
+        closed_root,
+        @mutable out_ctx[..],
+        budget,
+        @mutable free_vars[..],
+        @mutable stack_h[..],
+        @mutable stack_fin[..]
+    );
+    require_true(ok_lift.status == |sc|::STRICT_OK);
+    // Outermost term is SquashElim whose scrutinee is hoisted Variable(69).
+    let outer_term: |tw|::TermNode = node_at_local(@arena[..], ok_lift.term);
+    require_true(outer_term.tag == |tw|::TERM_SQUASH_ELIM);
+    let scrut_node: |tw|::TermNode = node_at_local(@arena[..], outer_term.c2);
+    require_true(scrut_node.tag == |tw|::TERM_VARIABLE && scrut_node.payload == 69u32);
+    // Premise 69 was squashed into out_ctx[69].
+    let sq_last: |tw|::TermNode = node_at_local(@arena[..], out_ctx[69u64]);
+    require_true(sq_last.tag == |tw|::TERM_SQUASH && sq_last.c0 == closed_root);
+
+    // 3. Dependent premise at index 69 (beyond 64!) rejected with exact failed_premise == 69.
+    ctx[69u64] = r_var0.handle;
+    let dep_lift: |sc|::StrictLiftResult = |math_ep|::math_strict_proof_evidence_lift_into(
+        @mutable arena[..],
+        init_len,
+        @ctx[..],
+        r_proof.handle,
+        closed_root,
+        @mutable out_ctx[..],
+        budget,
+        @mutable free_vars[..],
+        @mutable stack_h[..],
+        @mutable stack_fin[..]
+    );
+    require_true(dep_lift.status == |sc|::STRICT_ERR_DEPENDENT_PREMISE && dep_lift.failed_premise == 69u64);
+
+    machine push_pi_chain(
+        arena: @mutable [|tw|::TermNode],
+        len: u32,
+        dom: u32,
+        cur: u32,
+        rem: u32
+    ) -> u32
+        terminates by rem
+    {
+        transition rem > 0u32 {
+            false -> len,
+            true -> {
+                let res: |tw|::TermOpResult = |tw|::term_push(
+                    arena,
+                    len,
+                    |tw|::TermNode {
+                        tag: |tw|::TERM_PI,
+                        payload: 0u32,
+                        c0: dom,
+                        c1: cur,
+                        c2: 0u32,
+                        c3: 0u32
+                    }
+                );
+                match res.status == |tw|::KERNEL_OK {
+                    true -> push_pi_chain(arena, res.next_len, dom, res.handle, rem - 1u32),
+                    _ -> len
+                }
+            }
+        }
+    }
+
+    machine fill_u32_local(
+        buf: @mutable [u32],
+        val: u32,
+        idx: u64
+    )
+        requires idx <= buf.length
+        terminates by buf.length - idx
+    {
+        transition idx < buf.length {
+            false -> {},
+            true -> {
+                buf[idx] = val;
+                fill_u32_local(buf, val, idx + 1u64)
+            }
+        }
+    }
+}
