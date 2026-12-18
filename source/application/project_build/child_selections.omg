@@ -1,0 +1,789 @@
+// Retain target-matching child package provider selections and native bindings
+// across child VM reuse, then bind loaded Product symbols into LoweredProgram.
+use project_build/build_sources.omg as sources;
+use {build_entry}/activation/returned_providers.omg as providers;
+use {build_entry}/activation/returned_native.omg as native;
+use {build_entry}/host/native_requests.omg;
+use {build_entry}/host/staged_children.omg as children;
+use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
+use {build_entry}/product/product_imports.omg as deferred;
+use {build_inputs_build_execution_inputs}/build_imports.omg as authored;
+use {backend_target}/target_profile.omg as targets;
+use {compiler_foundation}/semantic-records/source/source_selections.omg as catalog;
+use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
+use {compiler_source_to_psi}/driver/source_batch/provider_members.omg as members;
+use {compiler_source_to_psi}/driver/source_batch/resolve_source_batch.omg as resolution;
+use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
+use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {source_admission}/custody.omg;
+use {stage01_data_and_domain_declarations}/imports.omg as syntax_imports;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {syntax_trees_text}/names/identifiers.omg as syntax_ids;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {wire}/codec_bytes.omg as bytes;
+use {wire}/record_views.omg as views;
+
+public const MAX_CHILD_PROVIDERS: u64 = 128u64;
+public const MAX_CHILD_NATIVES: u64 = 256u64;
+public const MAX_SELECTION_TEXT: u64 = 32768u64;
+
+public data ChildProvider [copy] {
+    package_key: |provenance|::PackageKeyIdentity;
+    subject_toolchain: bool;
+    subject_file: |views|::FieldSpan;
+    subject_name: |views|::FieldSpan;
+    provider_toolchain: bool;
+    provider_file: |views|::FieldSpan;
+    provider_name: |views|::FieldSpan;
+    target: u8;
+    mode: u8;
+}
+
+public data ChildNative [copy] {
+    package_key: |provenance|::PackageKeyIdentity;
+    is_toolchain: bool;
+    file: |views|::FieldSpan;
+    trait_name: |views|::FieldSpan;
+    member_name: |views|::FieldSpan;
+    target: u8;
+    binding_kind: u8;
+    import_kind: u8;
+    ordinal: u16;
+    syscall_number: u64;
+    object_span: |views|::FieldSpan;
+    symbol_span: |views|::FieldSpan;
+    version_span: |views|::FieldSpan;
+}
+
+public data Retained {
+    providers: [ChildProvider; MAX_CHILD_PROVIDERS];
+    provider_count: u64;
+    natives: [ChildNative; MAX_CHILD_NATIVES];
+    native_count: u64;
+    text: [u8; MAX_SELECTION_TEXT];
+    used: u64;
+}
+
+public machine reset(
+    retained: @mutable Retained
+) {
+    retained.provider_count = 0u64;
+    retained.native_count = 0u64;
+    retained.used = 0u64;
+}
+
+machine store_text(
+    retained: @mutable Retained,
+    slice: @[u8]
+) -> |views|::FieldSpan {
+    let start: u64 = retained.used;
+    transition {
+        slice.length == 0u64 -> |views|::FieldSpan { offset: start, length: 0u64 },
+        start > retained.text.length || slice.length > retained.text.length - start -> |views|::FieldSpan { offset: retained.text.length, length: 1u64 },
+        _ -> {
+            let copied: |bytes|::WriteResult = |bytes|::write_bytes(@mutable retained.text[..], start, slice);
+            transition copied.ok && copied.next_pos <= retained.text.length {
+                true -> {
+                    retained.used = copied.next_pos;
+                    |views|::FieldSpan { offset: start, length: slice.length }
+                },
+                false -> |views|::FieldSpan { offset: retained.text.length, length: 1u64 }
+            }
+        }
+    }
+}
+
+machine span_ok(
+    retained: @Retained,
+    span: |views|::FieldSpan
+) -> bool {
+    span.offset <= retained.used && span.length <= retained.used - span.offset
+}
+
+machine span_bytes<'pool>(
+    retained: @'pool Retained,
+    span: |views|::FieldSpan
+) -> @'pool[u8] {
+    transition span.offset <= retained.text.length && span.length <= retained.text.length - span.offset && span.offset <= retained.used && span.length <= retained.used - span.offset {
+        true -> @retained.text[span.offset..span.offset + span.length],
+        false -> ""
+    }
+}
+
+// Resolve an operand written in `source_id` of a Build workspace to its
+// package-relative file path and unqualified declaration suffix.
+machine resolve_operand_path(
+    inputs: @|sources|::Workspace,
+    root_parsed: @|parser|::ParsedRootItems,
+    source_id: u64,
+    operand: |types|::ProductOperand,
+    names: @|symbols|::NamePool,
+    is_requirement: bool,
+    retained: @mutable Retained,
+    out_file: @mutable |views|::FieldSpan,
+    out_member: @mutable |views|::FieldSpan,
+    out_toolchain: @mutable bool
+) -> bool {
+    transition {
+        source_id >= inputs.retained || source_id >= inputs.files.length -> false,
+        source_id == 0u64 ->
+            resolve_operand_in_roots(inputs, root_parsed, source_id, operand, names, is_requirement, retained, out_file, out_member, out_toolchain),
+        source_id - 1u64 >= inputs.additional.length -> false,
+        _ ->
+            resolve_operand_in_roots(
+                inputs,
+                @inputs.additional[source_id - 1u64].parsed.roots,
+                source_id,
+                operand,
+                names,
+                is_requirement,
+                retained,
+                out_file,
+                out_member,
+                out_toolchain
+            )
+    }
+}
+
+machine resolve_omega_package_import(
+    source: @[u8],
+    items: @[|syntax_imports|::UseItem],
+    members: @[|syntax_ids|::Identifier],
+    written: @[u8],
+    retained: @mutable Retained,
+    out_file: @mutable |views|::FieldSpan,
+    out_member: @mutable |views|::FieldSpan,
+    item_index: u64
+) -> bool
+    requires item_index <= items.length
+    terminates by items.length - item_index
+{
+    transition {
+        item_index == items.length -> false,
+        _ -> {
+            let item: |syntax_imports|::UseItem = items[item_index];
+            let root_start: u64 = item.root.source_span.span.start;
+            let root_end: u64 = item.root.source_span.span.end;
+            let alias_start: u64 = item.alias.source_span.span.start;
+            let alias_end: u64 = item.alias.source_span.span.end;
+            let is_omega: bool = root_start < root_end && root_end <= source.length && |targets|::bytes_eq(@source[root_start..root_end], "omega");
+            let alias_ok: bool = alias_start < alias_end && alias_end <= source.length;
+            let member_text: @[u8] = match is_omega && alias_ok {
+                true -> |deferred|::member(written, @source[alias_start..alias_end]),
+                false -> ""
+            };
+            transition member_text.length == 0u64 {
+                true -> resolve_omega_package_import(source, items, members, written, retained, out_file, out_member, item_index + 1u64),
+                false -> {
+                    let comp_start: u64 = item.components.start.arena_index as u64;
+                    let comp_count: u64 = item.components.count as u64;
+                    let file_start: u64 = retained.used;
+                    transition {
+                        comp_count == 0u64 || comp_start > members.length || comp_count > members.length - comp_start -> false,
+                        !append_components(source, @members[comp_start..comp_start + comp_count], retained, 0u64) -> false,
+                        _ -> {
+                            let ext: |views|::FieldSpan = store_text(retained, ".omg");
+                            let file_end: u64 = retained.used;
+                            let stored_member: |views|::FieldSpan = store_text(retained, member_text);
+                            transition span_ok(retained, ext) && file_end > file_start && span_ok(retained, stored_member) {
+                                true -> {
+                                    $out_file = |views|::FieldSpan { offset: file_start, length: file_end - file_start };
+                                    $out_member = stored_member;
+                                    true
+                                },
+                                false -> false
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine append_components(
+        source: @[u8],
+        components: @[|syntax_ids|::Identifier],
+        retained: @mutable Retained,
+        comp_index: u64
+    ) -> bool
+        requires comp_index <= components.length
+        terminates by components.length - comp_index
+    {
+        transition {
+            comp_index == components.length -> true,
+            _ -> {
+                let start: u64 = components[comp_index].source_span.span.start;
+                let end: u64 = components[comp_index].source_span.span.end;
+                transition start >= end || end > source.length {
+                    true -> false,
+                    false -> {
+                        let sep_ok: bool = match comp_index > 0u64 {
+                            true -> span_ok(retained, store_text(retained, "/")),
+                            false -> true
+                        };
+                        let part_ok: bool = sep_ok && span_ok(retained, store_text(retained, @source[start..end]));
+                        transition part_ok {
+                            true -> append_components(source, components, retained, comp_index + 1u64),
+                            false -> false
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine resolve_operand_in_roots(
+    inputs: @|sources|::Workspace,
+    roots: @|parser|::ParsedRootItems,
+    source_id: u64,
+    operand: |types|::ProductOperand,
+    names: @|symbols|::NamePool,
+    is_requirement: bool,
+    retained: @mutable Retained,
+    out_file: @mutable |views|::FieldSpan,
+    out_member: @mutable |views|::FieldSpan,
+    out_toolchain: @mutable bool
+) -> bool {
+    transition {
+        source_id >= inputs.retained || source_id >= inputs.files.length -> false,
+        _ -> {
+            let file: |custody|::SourceFile = inputs.files[source_id];
+            let start: u64 = file.source.start;
+            let size: u64 = file.source.len;
+            let import_count: u64 = roots.import_count;
+            let member_count: u64 = roots.used as u64;
+            transition {
+                start > inputs.pool.length || size == 0u64 || size > inputs.pool.length - start -> false,
+                import_count > roots.imports.length || member_count > roots.members.length -> false,
+                _ -> {
+                    let source: @[u8] = @inputs.pool[start..start + size];
+                    let written: @[u8] = match is_requirement {
+                        true -> |deferred|::requirement_path(source, operand, names),
+                        false -> |deferred|::spelling(source, operand, names)
+                    };
+                    mutable selected: |authored|::EntryImports;
+                    |authored|::reset(@mutable selected);
+                    let resolution_result: |deferred|::Selection = |deferred|::select_operand(
+                        source,
+                        source_id,
+                        roots.tables.text.sources[0].generation,
+                        @roots.imports[..import_count],
+                        @roots.members[..member_count],
+                        written,
+                        @mutable selected
+                    );
+                    transition resolution_result {
+                        |deferred|::Selection::Local { ordinal } -> {
+                            transition {
+                                ordinal >= import_count || selected.local_count != 1u64 -> false,
+                                _ -> {
+                                    let alias_start: u64 = roots.imports[ordinal].alias.source_span.span.start;
+                                    let alias_end: u64 = roots.imports[ordinal].alias.source_span.span.end;
+                                    let path_span: |custody|::TextSpan = selected.local_paths[0];
+                                    transition {
+                                        alias_start >= alias_end || alias_end > source.length -> false,
+                                        path_span.len == 0u64 || path_span.start > selected.used || path_span.len > selected.used - path_span.start || selected.used > selected.paths.length ->
+                                            false,
+                                        _ -> {
+                                            let alias_text: @[u8] = @source[alias_start..alias_end];
+                                            let member_text: @[u8] = |deferred|::member(written, alias_text);
+                                            let file_text: @[u8] = @selected.paths[path_span.start..path_span.start + path_span.len];
+                                            transition member_text.length == 0u64 {
+                                                true -> false,
+                                                false -> {
+                                                    let stored_file: |views|::FieldSpan = store_text(retained, file_text);
+                                                    let stored_member: |views|::FieldSpan = store_text(retained, member_text);
+                                                    transition span_ok(retained, stored_file) && span_ok(retained, stored_member) {
+                                                        true -> {
+                                                            $out_file = stored_file;
+                                                            $out_member = stored_member;
+                                                            $out_toolchain = false;
+                                                            true
+                                                        },
+                                                        false -> false
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        _ -> {
+                            transition resolve_omega_package_import(
+                                    source,
+                                    @roots.imports[..import_count],
+                                    @roots.members[..member_count],
+                                    written,
+                                    retained,
+                                    out_file,
+                                    out_member,
+                                    0u64
+                                ) {
+                                true -> {
+                                    $out_toolchain = true;
+                                    true
+                                },
+                                false -> false
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine find_double_colon(
+    text: @[u8],
+    cursor: u64
+) -> u64
+    requires cursor <= text.length
+    terminates by text.length - cursor
+{
+    transition {
+        text.length < 2u64 || cursor >= text.length - 1u64 -> text.length,
+        text[cursor] == 58u8 && text[cursor + 1u64] == 58u8 -> cursor,
+        _ -> find_double_colon(text, cursor + 1u64)
+    }
+}
+
+public machine capture(
+    acquired: |planner|::DependencyIdentity,
+    member: |children|::Member,
+    fallback_key: |provenance|::PackageKeyIdentity,
+    target_profile: u8,
+    inputs: @|sources|::Workspace,
+    root_parsed: @|parser|::ParsedRootItems,
+    executed_providers: @|providers|::Executed,
+    executed_natives: @|native|::Executed,
+    retained: @mutable Retained
+) -> bool {
+    let package_key: |provenance|::PackageKeyIdentity = match acquired {
+        |planner|::DependencyIdentity::Acquired { digest } -> |provenance|::PackageKeyIdentity { digest: digest },
+        _ ->
+            match member {
+                |children|::Member::Installed { package_key as digest,.. } -> |provenance|::PackageKeyIdentity { digest: digest },
+                _ -> fallback_key
+            }
+    };
+    let catalog_target: u8 = |catalog|::product_target_from_canonical_name(|targets|::profile_target_name(target_profile));
+    transition {
+        catalog_target >= |catalog|::TARGET_COUNT -> false,
+        !|provenance|::package_key_is_valid(package_key) -> false,
+        executed_providers.count > executed_providers.rows.length || executed_natives.count > executed_natives.rows.length -> false,
+        _ ->
+            capture_providers(package_key, catalog_target, inputs, root_parsed, executed_providers, retained, 0u64) && capture_natives(
+                package_key,
+                catalog_target,
+                inputs,
+                root_parsed,
+                executed_natives,
+                retained,
+                0u64
+            )
+    }
+}
+
+machine capture_providers(
+    package_key: |provenance|::PackageKeyIdentity,
+    catalog_target: u8,
+    inputs: @|sources|::Workspace,
+    root_parsed: @|parser|::ParsedRootItems,
+    executed: @|providers|::Executed,
+    retained: @mutable Retained,
+    row_index: u64
+) -> bool
+    requires row_index <= executed.count
+    terminates by executed.count - row_index
+{
+    transition {
+        row_index == executed.count -> true,
+        row_index >= executed.rows.length -> false,
+        _ -> {
+            let row: |providers|::Selection = executed.rows[row_index];
+            transition !|providers|::applies(row, catalog_target) {
+                true -> capture_providers(package_key, catalog_target, inputs, root_parsed, executed, retained, row_index + 1u64),
+                false -> {
+                    transition {
+                        row.mode != |catalog|::COMP_MODE_FUSED -> false,
+                        retained.provider_count >= retained.providers.length -> false,
+                        _ -> {
+                            mutable subject_file: |views|::FieldSpan;
+                            mutable subject_name: |views|::FieldSpan;
+                            mutable subject_toolchain: bool = false;
+                            mutable provider_file: |views|::FieldSpan;
+                            mutable provider_name: |views|::FieldSpan;
+                            mutable provider_toolchain: bool = false;
+                            let source_id: u64 = row.request.source_span.source_id;
+                            transition resolve_operand_path(
+                                    inputs,
+                                    root_parsed,
+                                    source_id,
+                                    row.request.subject,
+                                    @executed.names,
+                                    false,
+                                    retained,
+                                    @mutable subject_file,
+                                    @mutable subject_name,
+                                    @mutable subject_toolchain
+                                ) && resolve_operand_path(
+                                    inputs,
+                                    root_parsed,
+                                    source_id,
+                                    row.request.provider,
+                                    @executed.names,
+                                    false,
+                                    retained,
+                                    @mutable provider_file,
+                                    @mutable provider_name,
+                                    @mutable provider_toolchain
+                                ) {
+                                false -> false,
+                                true -> {
+                                    let slot: u64 = retained.provider_count;
+                                    transition slot >= retained.providers.length {
+                                        true -> false,
+                                        false -> {
+                                            retained.providers[slot] = ChildProvider {
+                                                package_key: package_key,
+                                                subject_toolchain: subject_toolchain,
+                                                subject_file: subject_file,
+                                                subject_name: subject_name,
+                                                provider_toolchain: provider_toolchain,
+                                                provider_file: provider_file,
+                                                provider_name: provider_name,
+                                                target: row.target,
+                                                mode: row.mode
+                                            };
+                                            retained.provider_count = slot + 1u64;
+                                            capture_providers(package_key, catalog_target, inputs, root_parsed, executed, retained, row_index + 1u64)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine capture_natives(
+    package_key: |provenance|::PackageKeyIdentity,
+    catalog_target: u8,
+    inputs: @|sources|::Workspace,
+    root_parsed: @|parser|::ParsedRootItems,
+    executed: @|native|::Executed,
+    retained: @mutable Retained,
+    row_index: u64
+) -> bool
+    requires row_index <= executed.count
+    terminates by executed.count - row_index
+{
+    transition {
+        row_index == executed.count -> true,
+        row_index >= executed.rows.length -> false,
+        _ -> {
+            let row: |native|::Binding = executed.rows[row_index];
+            transition row.target != catalog_target {
+                true -> capture_natives(package_key, catalog_target, inputs, root_parsed, executed, retained, row_index + 1u64),
+                false -> {
+                    transition row.locator {
+                        |native_requests|::Locator::Import { value } -> {
+                            transition retained.native_count >= retained.natives.length || executed.pool.used > executed.pool.bytes.length {
+                                true -> false,
+                                false -> {
+                                    mutable file_span: |views|::FieldSpan;
+                                    mutable qualified_span: |views|::FieldSpan;
+                                    mutable is_toolchain: bool = false;
+                                    let source_id: u64 = row.declaration.operand.source_span.source_id;
+                                    transition !resolve_operand_path(
+                                            inputs,
+                                            root_parsed,
+                                            source_id,
+                                            row.declaration.operand.subject,
+                                            @executed.names,
+                                            true,
+                                            retained,
+                                            @mutable file_span,
+                                            @mutable qualified_span,
+                                            @mutable is_toolchain
+                                        ) {
+                                        true -> false,
+                                        false -> {
+                                            let qualified_text: @[u8] = span_bytes(retained, qualified_span);
+                                            let sep: u64 = find_double_colon(qualified_text, 0u64);
+                                            transition sep == 0u64 || qualified_text.length < 3u64 || qualified_text.length > retained.text.length
+                                                    || sep >= qualified_text.length - 2u64 || qualified_span.offset > retained.text.length - qualified_text.length {
+                                                true -> false,
+                                                false -> {
+                                                    let tail_offset: u64 = sep + 2u64;
+                                                    let trait_span: |views|::FieldSpan = |views|::FieldSpan { offset: qualified_span.offset, length: sep };
+                                                    let member_span: |views|::FieldSpan = |views|::FieldSpan {
+                                                        offset: qualified_span.offset +| tail_offset,
+                                                        length: qualified_text.length -| tail_offset
+                                                    };
+                                                    let kind: u8 = match value.binding_kind {
+                                                        |native_requests|::LOCATOR_BINDING_SYSCALL -> |ir|::NATIVE_BINDING_SYSCALL,
+                                                        |native_requests|::LOCATOR_BINDING_DLL_IMPORT -> |ir|::NATIVE_BINDING_DLL_IMPORT,
+                                                        _ -> |ir|::NATIVE_BINDING_NONE
+                                                    };
+                                                    let pool_bytes: @[u8] = @executed.pool.bytes[..executed.pool.used];
+                                                    let object_span: |views|::FieldSpan = copy_locator_part(
+                                                        pool_bytes,
+                                                        value.part0.offset,
+                                                        value.part0.len,
+                                                        retained
+                                                    );
+                                                    let symbol_span: |views|::FieldSpan = copy_locator_part(
+                                                        pool_bytes,
+                                                        value.part1.offset,
+                                                        value.part1.len,
+                                                        retained
+                                                    );
+                                                    let version_span: |views|::FieldSpan = copy_locator_part(
+                                                        pool_bytes,
+                                                        value.part2.offset,
+                                                        value.part2.len,
+                                                        retained
+                                                    );
+                                                    transition {
+                                                        kind == |ir|::NATIVE_BINDING_NONE -> false,
+                                                        !span_ok(retained, object_span) || !span_ok(retained, symbol_span) || !span_ok(retained, version_span) ->
+                                                            false,
+                                                        _ -> {
+                                                            let slot: u64 = retained.native_count;
+                                                            transition slot >= retained.natives.length {
+                                                                true -> false,
+                                                                false -> {
+                                                                    retained.natives[slot] = ChildNative {
+                                                                        package_key: package_key,
+                                                                        is_toolchain: is_toolchain,
+                                                                        file: file_span,
+                                                                        trait_name: trait_span,
+                                                                        member_name: member_span,
+                                                                        target: row.target,
+                                                                        binding_kind: kind,
+                                                                        import_kind: value.import_kind,
+                                                                        ordinal: value.ordinal,
+                                                                        syscall_number: value.syscall_number,
+                                                                        object_span: object_span,
+                                                                        symbol_span: symbol_span,
+                                                                        version_span: version_span
+                                                                    };
+                                                                    retained.native_count = slot + 1u64;
+                                                                    capture_natives(
+                                                                        package_key,
+                                                                        catalog_target,
+                                                                        inputs,
+                                                                        root_parsed,
+                                                                        executed,
+                                                                        retained,
+                                                                        row_index + 1u64
+                                                                    )
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        |native_requests|::Locator::FunctionField { .. } ->
+                            capture_natives(package_key, catalog_target, inputs, root_parsed, executed, retained, row_index + 1u64),
+                        _ -> false
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine copy_locator_part(
+    pool_bytes: @[u8],
+    offset: u64,
+    length: u64,
+    retained: @mutable Retained
+) -> |views|::FieldSpan {
+    transition {
+        length == 0u64 -> |views|::FieldSpan { offset: retained.used, length: 0u64 },
+        offset > pool_bytes.length || length > pool_bytes.length - offset -> |views|::FieldSpan { offset: retained.text.length, length: 1u64 },
+        _ -> store_text(retained, @pool_bytes[offset..offset + length])
+    }
+}
+
+// Find a loaded page in `pages.files[0..pages.retained]` matching `(package_key, file_path)` or toolchain `file_path`.
+machine find_loaded_page(
+    pages: @|sources|::Workspace,
+    package_key: |provenance|::PackageKeyIdentity,
+    is_toolchain: bool,
+    file_path: @[u8],
+    page_index: u64
+) -> u64
+    requires page_index <= pages.retained
+    terminates by pages.retained - page_index
+{
+    transition {
+        page_index == pages.retained -> pages.retained,
+        page_index >= pages.files.length -> pages.retained,
+        _ -> {
+            let file: |custody|::SourceFile = pages.files[page_index];
+            let start: u64 = file.path.start;
+            let len: u64 = file.path.len;
+            let owner_matches: bool = match is_toolchain {
+                true -> !file.has_package_identity,
+                false -> file.has_package_identity && |provenance|::package_key_eq(file.package_identity, package_key)
+            };
+            let matches: bool = owner_matches && start <= pages.pool.length && len <= pages.pool.length - start && |targets|::bytes_eq(
+                @pages.pool[start..start + len],
+                file_path
+            );
+            transition matches {
+                true -> page_index,
+                false -> find_loaded_page(pages, package_key, is_toolchain, file_path, page_index + 1u64)
+            }
+        }
+    }
+}
+
+machine lookup_root_symbol(
+    pages: @|sources|::Workspace,
+    page_index: u64,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    name: @[u8],
+    kind: u8
+) -> u32 {
+    transition {
+        page_index >= pages.retained -> 0u32,
+        page_index == 0u64 -> lookup_in_page(@pages.entry_binding, resolved, name, kind),
+        page_index - 1u64 >= pages.additional_bindings.length -> 0u32,
+        _ -> lookup_in_page(@pages.additional_bindings[page_index - 1u64], resolved, name, kind)
+    }
+}
+
+machine lookup_in_page(
+    page: @|resolution|::ResolvedPage,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    name: @[u8],
+    kind: u8
+) -> u32 {
+    let name_id: u32 = |symbols|::lookup_name_id(@resolved.names, name);
+    let symbol: u32 = |symbols|::find_child_by_name_and_kind(resolved, page.module_scope, name_id, kind);
+    let slot: u64 = (symbol as u64) -| 1u64;
+    transition {
+        page.headers_only || name_id == 0u32 || symbol <= |symbols|::ROOT_SYMBOL || symbol > resolved.symbol_count || slot >= |symbols|::MAX_SYMBOLS -> 0u32,
+        resolved.symbol_parent[slot] != page.module_scope || resolved.symbol_kind[slot] != kind -> 0u32,
+        _ -> symbol
+    }
+}
+
+// Bind all retained child package provider selections and native bindings whose
+// declaring files were loaded into `pages` during Product lowering.
+public machine bind(
+    retained: @Retained,
+    pages: @|sources|::Workspace,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    program: @mutable |ir|::LoweredProgram
+) -> bool {
+    transition {
+        retained.provider_count == 0u64 && retained.native_count == 0u64 -> true,
+        pages.retained == 0u64 || pages.retained > pages.files.length -> false,
+        !|ir|::is_ok(program) || !|types|::is_ok(typed) || !|symbols|::is_ok(resolved) -> false,
+        retained.provider_count > retained.providers.length || retained.native_count > retained.natives.length -> false,
+        _ -> bind_providers(retained, pages, resolved, typed, program, 0u64) && bind_natives(retained, pages, resolved, program, 0u64)
+    }
+}
+
+machine bind_providers(
+    retained: @Retained,
+    pages: @|sources|::Workspace,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    program: @mutable |ir|::LoweredProgram,
+    row_index: u64
+) -> bool
+    requires row_index <= retained.provider_count
+    terminates by retained.provider_count - row_index
+{
+    transition {
+        row_index == retained.provider_count -> true,
+        row_index >= retained.providers.length -> false,
+        _ -> {
+            let row: ChildProvider = retained.providers[row_index];
+            let subject_page: u64 = find_loaded_page(pages, row.package_key, row.subject_toolchain, span_bytes(retained, row.subject_file), 0u64);
+            let provider_page: u64 = find_loaded_page(pages, row.package_key, row.provider_toolchain, span_bytes(retained, row.provider_file), 0u64);
+            transition subject_page >= pages.retained || provider_page >= pages.retained {
+                true -> bind_providers(retained, pages, resolved, typed, program, row_index + 1u64),
+                false -> {
+                    let subject: u32 = lookup_root_symbol(pages, subject_page, resolved, span_bytes(retained, row.subject_name), |symbols|::KIND_TRAIT);
+                    let provider: u32 = lookup_root_symbol(pages, provider_page, resolved, span_bytes(retained, row.provider_name), |symbols|::KIND_CONFORMANCE);
+                    transition subject == 0u32 || provider == 0u32 {
+                        true -> false,
+                        false -> {
+                            transition |members|::bind(resolved, typed, program, subject, provider) {
+                                true -> bind_providers(retained, pages, resolved, typed, program, row_index + 1u64),
+                                false -> false
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine bind_natives(
+    retained: @Retained,
+    pages: @|sources|::Workspace,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    program: @mutable |ir|::LoweredProgram,
+    row_index: u64
+) -> bool
+    requires row_index <= retained.native_count
+    terminates by retained.native_count - row_index
+{
+    transition {
+        row_index == retained.native_count -> true,
+        row_index >= retained.natives.length -> false,
+        _ -> {
+            let row: ChildNative = retained.natives[row_index];
+            let file_page: u64 = find_loaded_page(pages, row.package_key, row.is_toolchain, span_bytes(retained, row.file), 0u64);
+            transition file_page >= pages.retained {
+                true -> bind_natives(retained, pages, resolved, program, row_index + 1u64),
+                false -> {
+                    let trait_symbol: u32 = lookup_root_symbol(pages, file_page, resolved, span_bytes(retained, row.trait_name), |symbols|::KIND_TRAIT);
+                    let member_name_id: u32 = |symbols|::lookup_name_id(@resolved.names, span_bytes(retained, row.member_name));
+                    let member_symbol: u32 = |symbols|::find_child_by_name_and_kind(resolved, trait_symbol, member_name_id, |symbols|::KIND_STATE);
+                    transition trait_symbol == 0u32 || member_symbol == 0u32 {
+                        true -> false,
+                        false -> {
+                            let recorded: bool = |ir|::record_native_binding(
+                                program,
+                                member_symbol,
+                                row.binding_kind,
+                                row.import_kind,
+                                row.target,
+                                row.ordinal,
+                                row.syscall_number,
+                                span_bytes(retained, row.object_span),
+                                span_bytes(retained, row.symbol_span),
+                                span_bytes(retained, row.version_span)
+                            );
+                            transition recorded {
+                                true -> bind_natives(retained, pages, resolved, program, row_index + 1u64),
+                                false -> false
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -49,6 +49,9 @@ public data Closure {
     // Accounted root selections may enter declaration checking only.
     pending_providers: u64;
     ceilings: |ceilings|::Table;
+    // Accounted child package provider and native selections retained across VM reuse.
+    child_providers: u64;
+    child_natives: u64;
     root: |graph|::PackageKeyDigest;
     count: u64;
     packages: [|graph|::PackageKeyDigest; |acquisition|::MAX_CLOSURE_PACKAGES];
@@ -73,6 +76,8 @@ public machine reset(
     result.ceilings.count = 0;
     result.ceilings.used = 0;
     result.ceilings.bound = 0;
+    result.child_providers = 0;
+    result.child_natives = 0;
     result.count = 0;
     result.extent = 0;
     result.length = 0;
@@ -87,11 +92,30 @@ public machine retain_requests(
     host: @|requests|::Host,
     application: bool
 ) {
+    retain_requests_scoped(result, host, application, false)
+}
+
+public machine retain_child_requests(
+    result: @mutable Closure,
+    host: @|requests|::Host,
+    bundled: bool
+) {
+    retain_requests_scoped(result, host, false, bundled)
+}
+
+machine retain_requests_scoped(
+    result: @mutable Closure,
+    host: @|requests|::Host,
+    application: bool,
+    bundled_child: bool
+) {
     let committed: u64 = host.roots.committed;
     let count: u64 = host.registrations.count;
-    // Only the final Application retains its provider declarations. A
-    // child request would lose its issuer when its workspace is reused.
+    // Only the final Application retains its provider declarations on the root
+    // host; child package provider and native selections must be returned and
+    // fully ticket-accounted so the caller can retain them before VM reuse.
     let providers: u64 = host.roots.provider_count;
+    let natives: u64 = host.roots.native_count;
     let consumed: u64 = host.roots.consumed;
     // The receiver already checked each group against the returning
     // Build's companion. Its ticket belongs to test discovery alone.
@@ -101,21 +125,49 @@ public machine retain_requests(
         host.roots.owner
     );
     let pending: bool = application && committed != 0 && providers != 0 && providers <= host.roots.providers.length && returned;
+    let child_provider_ok: bool = !application && committed == 0 && providers != 0 && providers <= host.roots.providers.length && returned;
+    let native_ok: bool = natives != 0 && natives <= host.roots.native_rows.length && returned;
     // retain_reach already resolved each option against this issuer.
     // Count every ticket even if two descriptions interned one service.
     let described: u64 = host.roots.descriptions;
     let services: u64 = host.roots.service_count;
     let reflected: bool = returned && services != 0 && services <= described && services <= host.roots.services.length && host.roots.option_count <= host.roots.options.length;
-    result.requires_admission = result.requires_admission || result.pending_providers != 0 || (!application && committed != 0) || (providers != 0 && !pending)
-        || (groups != 0 && (!returned || groups > host.roots.groups.length)) || host.roots.issued != consumed || consumed > host.roots.pending.length
-        || consumed < committed || consumed -| committed != providers +| groups +| described || (!reflected && (described != 0 || services != 0
-        || host.roots.option_count != 0)) || host.roots.deferred_count != 0 || host.roots.native_count != 0 || host.roots.enabled_unsafe_atoms.bits != 0
-        || count > host.dependencies.length || !ordinary(@host.dependencies[..count], reflected, host.service_ids.length, 0);
+    let accounted: u64 = providers +| groups +| described +| natives;
+    let consumed_after_commit: u64 = consumed -| committed;
+    // Only bundled toolchain libraries (e.g. {system}) may enable unsafe atoms
+    // for their own native bindings; ordinary packages remain strictly fail-closed.
+    let unsafe_ok: bool = host.roots.enabled_unsafe_atoms.bits == 0 || (bundled_child && !application && returned);
+    let tickets_ok: bool = match host.roots.enabled_unsafe_atoms.bits != 0 && bundled_child && !application && returned {
+        true -> consumed_after_commit >= accounted && consumed_after_commit -| accounted <= 64u64,
+        false -> consumed_after_commit == accounted
+    };
+    result.requires_admission = result.requires_admission || result.pending_providers != 0 || (!application && committed != 0) || (providers != 0
+        && !pending && !child_provider_ok) || (natives != 0 && !native_ok) || (groups != 0 && (!returned || groups > host.roots.groups.length))
+        || host.roots.issued != consumed || consumed > host.roots.pending.length || consumed < committed || !tickets_ok || (!reflected && (described != 0
+        || services != 0 || host.roots.option_count != 0)) || host.roots.deferred_count != 0 || !unsafe_ok || count > host.dependencies.length
+        || !ordinary(@host.dependencies[..count], reflected, host.service_ids.length, 0);
     result.requires_empty_reach = result.requires_empty_reach || (!application && reflected);
 
-    match pending && !result.requires_admission {
+    match !result.requires_admission {
         true -> {
-            result.pending_providers = providers;
+            match pending {
+                true -> {
+                    result.pending_providers = providers;
+                },
+                false -> {}
+            };
+            match child_provider_ok {
+                true -> {
+                    result.child_providers = result.child_providers +| providers;
+                },
+                false -> {}
+            };
+            match native_ok {
+                true -> {
+                    result.child_natives = result.child_natives +| natives;
+                },
+                false -> {}
+            };
         },
         false -> {}
     };

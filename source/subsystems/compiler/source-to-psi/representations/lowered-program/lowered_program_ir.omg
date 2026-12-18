@@ -338,6 +338,28 @@ public data BoundaryProviderSelection [copy] {
     provider_machine: u32;
 }
 
+public const MAX_NATIVE_BINDINGS: u64 = 256u64;
+public const MAX_NATIVE_BINDING_BYTES: u64 = 8192u64;
+public const NATIVE_BINDING_NONE: u8 = 0u8;
+public const NATIVE_BINDING_SYSCALL: u8 = 1u8;
+public const NATIVE_BINDING_DLL_IMPORT: u8 = 2u8;
+public const NATIVE_BINDING_INTRINSIC: u8 = 3u8;
+
+public data NativeBinding [copy] {
+    requirement_member: u32;
+    binding_kind: u8;
+    import_kind: u8;
+    target: u8;
+    ordinal: u16;
+    syscall_number: u64;
+    object_start: u32;
+    object_len: u32;
+    symbol_start: u32;
+    symbol_len: u32;
+    version_start: u32;
+    version_len: u32;
+}
+
 public data LoweredCrashRoute [copy] {
     machine_id: u32;
     cause: u32;
@@ -606,6 +628,11 @@ public data LoweredProgram {
     // Build-selected provider machine edges for boundary requirements.
     boundary_provider_selections: [BoundaryProviderSelection; MAX_LOWERED_MACHINES];
     boundary_provider_selection_count: u64;
+    // Build-selected native bindings (syscalls, DLL imports, intrinsics) for boundary requirements.
+    native_bindings: [NativeBinding; MAX_NATIVE_BINDINGS];
+    native_binding_count: u64;
+    native_binding_bytes: [u8; MAX_NATIVE_BINDING_BYTES];
+    native_binding_bytes_used: u64;
     crash_route_count: u64;
     // Epoch-stamped FIFO per-machine crash-route chain (`(epoch << 16) | (slot + 1)`).
     crash_route_first: [u32; MAX_LOWERED_MACHINES];
@@ -946,6 +973,114 @@ public machine record_boundary_provider_selection(
     }
 }
 
+public machine has_native_binding(
+    program: @LoweredProgram,
+    requirement_member: u32
+) -> bool {
+    let limit: u64 = program.native_binding_count;
+    transition requirement_member == 0u32 || limit > MAX_NATIVE_BINDINGS {
+        true -> false,
+        false -> scan_native_binding(@program.native_bindings[..limit], requirement_member, 0u64)
+    }
+
+    machine scan_native_binding(
+        rows: @[NativeBinding],
+        requirement_member: u32,
+        entry_index: u64
+    ) -> bool
+        requires entry_index <= rows.length
+        terminates by rows.length - entry_index
+    {
+        transition {
+            entry_index == rows.length -> false,
+            rows[entry_index].requirement_member == requirement_member -> true,
+            _ -> scan_native_binding(rows, requirement_member, entry_index + 1u64)
+        }
+    }
+}
+
+public machine record_native_binding(
+    program: @mutable LoweredProgram,
+    requirement_member: u32,
+    binding_kind: u8,
+    import_kind: u8,
+    target: u8,
+    ordinal: u16,
+    syscall_number: u64,
+    object_bytes: @[u8],
+    symbol_bytes: @[u8],
+    version_bytes: @[u8]
+) -> bool {
+    let count: u64 = program.native_binding_count;
+    let used: u64 = program.native_binding_bytes_used;
+    transition {
+        requirement_member == 0u32 || binding_kind == NATIVE_BINDING_NONE || !is_ok(program) -> false,
+        count >= MAX_NATIVE_BINDINGS || used > MAX_NATIVE_BINDING_BYTES || object_bytes.length > MAX_NATIVE_BINDING_BYTES - used -> {
+            record_refusal(program, LOWER_REFUSAL_CAPACITY, 0u64, 0u64, requirement_member);
+            false
+        },
+        _ -> {
+            let object_start: u64 = used;
+            let symbol_start: u64 = object_start + object_bytes.length;
+            transition symbol_bytes.length > MAX_NATIVE_BINDING_BYTES - symbol_start {
+                true -> {
+                    record_refusal(program, LOWER_REFUSAL_CAPACITY, 0u64, 0u64, requirement_member);
+                    false
+                },
+                false -> {
+                    let version_start: u64 = symbol_start + symbol_bytes.length;
+                    transition version_bytes.length > MAX_NATIVE_BINDING_BYTES - version_start {
+                        true -> {
+                            record_refusal(program, LOWER_REFUSAL_CAPACITY, 0u64, 0u64, requirement_member);
+                            false
+                        },
+                        false -> {
+                            copy_binding_bytes(@mutable program.native_binding_bytes[..], object_start, object_bytes, 0u64);
+                            copy_binding_bytes(@mutable program.native_binding_bytes[..], symbol_start, symbol_bytes, 0u64);
+                            copy_binding_bytes(@mutable program.native_binding_bytes[..], version_start, version_bytes, 0u64);
+                            program.native_bindings[count] = NativeBinding {
+                                requirement_member: requirement_member,
+                                binding_kind: binding_kind,
+                                import_kind: import_kind,
+                                target: target,
+                                ordinal: ordinal,
+                                syscall_number: syscall_number,
+                                object_start: object_start as u32,
+                                object_len: object_bytes.length as u32,
+                                symbol_start: symbol_start as u32,
+                                symbol_len: symbol_bytes.length as u32,
+                                version_start: version_start as u32,
+                                version_len: version_bytes.length as u32
+                            };
+                            program.native_binding_count = count + 1u64;
+                            program.native_binding_bytes_used = version_start + version_bytes.length;
+                            true
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine copy_binding_bytes(
+        destination: @mutable [u8],
+        start: u64,
+        source: @[u8],
+        byte_index: u64
+    )
+        requires byte_index <= source.length, start <= destination.length, source.length <= destination.length - start
+        terminates by source.length - byte_index
+    {
+        transition byte_index == source.length {
+            true -> {},
+            false -> {
+                destination[start + byte_index] = source[byte_index];
+                copy_binding_bytes(destination, start, source, byte_index + 1u64)
+            }
+        }
+    }
+}
+
 public machine init_lowered_program(
     program: @mutable LoweredProgram
 ) {
@@ -1011,6 +1146,8 @@ public machine init_lowered_program(
     program.machine_result_lifetime_params = zero_value::<[u64; MAX_LOWERED_MACHINES]>();
     program.case_type_equation_count = 0;
     program.boundary_provider_selection_count = 0;
+    program.native_binding_count = 0;
+    program.native_binding_bytes_used = 0;
     bump_crash_route_epoch(program);
     program.crash_route_indexed_count = 0u64;
     program.crash_route_min_machine_id = 0u32;
