@@ -562,6 +562,185 @@ public machine build_sealed_provider_table_slice(
     }
 }
 
+machine seal_order_lt(
+    src: @[SealedProviderEntry],
+    left_orig: u64,
+    right_orig: u64
+) -> bool {
+    match left_orig < src.length && right_orig < src.length {
+        false -> false,
+        true -> {
+            let left_hash: u64 = src[left_orig].req_hash;
+            let right_hash: u64 = src[right_orig].req_hash;
+            match left_hash < right_hash {
+                true -> true,
+                false ->
+                    match left_hash > right_hash {
+                        true -> false,
+                        false -> left_orig < right_orig
+                    }
+            }
+        }
+    }
+}
+
+machine init_seal_order_loop(
+    order_scratch: @mutable [u64],
+    n: u64,
+    idx: u64
+)
+    requires n <= order_scratch.length && idx <= n
+    terminates by n - idx
+{
+    match idx < n {
+        false -> {},
+        true -> {
+            order_scratch[idx] = idx;
+            init_seal_order_loop(order_scratch, n, idx + 1u64)
+        }
+    }
+}
+
+machine sift_down_seal_order(
+    src: @[SealedProviderEntry],
+    order_scratch: @mutable [u64],
+    heap_len: u64,
+    root: u64,
+    steps_remaining: u64
+)
+    requires heap_len <= order_scratch.length && root < heap_len
+    terminates by steps_remaining
+{
+    match steps_remaining > 0u64 && root < 4611686018427387903u64 {
+        false -> {},
+        true -> {
+            let left: u64 = root * 2u64 + 1u64;
+            match left < heap_len && left < order_scratch.length {
+                false -> {},
+                true -> {
+                    let right: u64 = left + 1u64;
+                    let best_left: u64 = match seal_order_lt(src, order_scratch[root], order_scratch[left]) {
+                        true -> left,
+                        false -> root
+                    };
+                    let best: u64 = match right < heap_len && right < order_scratch.length {
+                        true ->
+                            match seal_order_lt(src, order_scratch[best_left], order_scratch[right]) {
+                                true -> right,
+                                false -> best_left
+                            },
+                        false -> best_left
+                    };
+                    match best == root {
+                        true -> {},
+                        false -> {
+                            let saved: u64 = order_scratch[root];
+                            order_scratch[root] = order_scratch[best];
+                            order_scratch[best] = saved;
+                            sift_down_seal_order(src, order_scratch, heap_len, best, steps_remaining - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine build_seal_order_heap(
+    src: @[SealedProviderEntry],
+    order_scratch: @mutable [u64],
+    heap_len: u64,
+    next_root: u64
+)
+    requires heap_len <= order_scratch.length && next_root <= heap_len
+    terminates by next_root
+{
+    match next_root == 0u64 {
+        true -> {},
+        false -> {
+            let root: u64 = next_root - 1u64;
+            sift_down_seal_order(src, order_scratch, heap_len, root, 64u64);
+            build_seal_order_heap(src, order_scratch, heap_len, root)
+        }
+    }
+}
+
+machine extract_seal_order_heap(
+    src: @[SealedProviderEntry],
+    order_scratch: @mutable [u64],
+    heap_len: u64
+)
+    requires heap_len <= order_scratch.length
+    terminates by heap_len
+{
+    match heap_len <= 1u64 {
+        true -> {},
+        false -> {
+            let last: u64 = heap_len - 1u64;
+            let top: u64 = order_scratch[0u64];
+            order_scratch[0u64] = order_scratch[last];
+            order_scratch[last] = top;
+            sift_down_seal_order(src, order_scratch, last, 0u64, 64u64);
+            extract_seal_order_heap(src, order_scratch, last)
+        }
+    }
+}
+
+machine scatter_seals_by_order_loop(
+    src: @[SealedProviderEntry],
+    dst: @mutable [SealedProviderEntry],
+    order_scratch: @[u64],
+    n: u64,
+    idx: u64
+) -> bool
+    requires n <= src.length && n <= dst.length && n <= order_scratch.length && idx <= n
+    terminates by n - idx
+{
+    match idx < n {
+        false -> true,
+        true -> {
+            let orig: u64 = order_scratch[idx];
+            match orig < n {
+                false -> false,
+                true -> {
+                    dst[idx] = src[orig];
+                    scatter_seals_by_order_loop(src, dst, order_scratch, n, idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// O(N) strictly-increasing fast-path + O(N log N) stable index-heapsort + first-wins dedup.
+// Fails closed when `src.length > dst.length` or `src.length > order_scratch.length`.
+public machine build_sealed_provider_table_slice_with_scratch(
+    src: @[SealedProviderEntry],
+    dst: @mutable [SealedProviderEntry],
+    order_scratch: @mutable [u64]
+) -> SealedTableBuildResult
+    ensures result.count <= dst.length
+{
+    let n: u64 = src.length;
+    match n <= dst.length && n <= order_scratch.length {
+        false -> SealedTableBuildResult { ok: false, count: 0u64 },
+        true -> {
+            let already_strict: bool = copy_seals_check_strict_slice_loop(src, n, 0u64, 0u64, true, dst);
+            match n <= 1u64 || already_strict {
+                true -> SealedTableBuildResult { ok: true, count: n },
+                false -> {
+                    init_seal_order_loop(order_scratch, n, 0u64);
+                    build_seal_order_heap(src, order_scratch, n, n / 2u64);
+                    extract_seal_order_heap(src, order_scratch, n);
+                    match scatter_seals_by_order_loop(src, dst, @order_scratch[..], n, 0u64) {
+                        false -> SealedTableBuildResult { ok: false, count: 0u64 },
+                        true -> SealedTableBuildResult { ok: true, count: dedup_seals_first_wins_slice(dst, 0u64, 0u64, n) }
+                    }
+                }
+            }
+        }
+    }
+}
+
 public machine build_sealed_provider_table(
     src: @[SealedProviderEntry],
     table: @mutable SealedProviderTable
