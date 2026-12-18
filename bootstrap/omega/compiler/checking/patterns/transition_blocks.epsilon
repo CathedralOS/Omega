@@ -232,8 +232,12 @@ machine OmegaScalarCompiler::check_transition_body(@mutable self, source: @[u8],
     let outer: OmegaBranchFact = self.value_guard;
     let outer_first: i32 = self.first_operand_fact;
     let outer_count: i32 = self.operand_fact_count;
+    let outer_stmt_state: i32 = self.active_stmt_state;
+    let outer_stmt_before: i32 = self.active_stmt_before;
     let ok: i32 = self.check_transition_statements(source, owner, state, base, first, end,
         self.active_branch_facts_stable(state));
+    self.active_stmt_state = outer_stmt_state;
+    self.active_stmt_before = outer_stmt_before;
     self.restore_branch_scope(outer, outer_first, outer_count);
     return ok;
 }
@@ -246,6 +250,8 @@ machine OmegaScalarCompiler::check_transition_statements(@mutable self, source: 
     state: i32, base: i32, first: i32, end: i32, initial_stable: i32) -> i32 {
     transition true { true -> statement(first, initial_stable) }
     machine statement(index: i32, stable: i32) {
+        self.active_stmt_state = state;
+        self.active_stmt_before = index - base;
         transition index < end { true -> item(index, stable, self.parser.statements[index]) _ -> 1 }
     }
     machine item(index: i32, stable: i32, row: OmegaStatementSyntax) {

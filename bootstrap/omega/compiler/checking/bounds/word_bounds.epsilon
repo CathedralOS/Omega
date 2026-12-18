@@ -386,16 +386,27 @@ machine OmegaScalarCompiler::prove_word_ceiling(
     }
     machine initializer(index: i32, row: OmegaLocalDataStatementSyntax) {
         transition (row.is_mutable == 0) && (row.has_initial_value == 1) {
-            true -> initializer_result(65536 + index, row.initial_value,
+            true -> initializer_result(index, 65536 + index, row.initial_value,
                 self.prove_word_ceiling(source, state_index, self.local_befores[index],
                     row.initial_value, maximum, cap_high,
                     self.local_guard_conditions[index] - 1, self.local_guard_truths[index]))
             _ -> place_upper()
         }
     }
-    machine initializer_result(lroot: i32, init: i32, ok: i32) {
+    machine initializer_result(index: i32, lroot: i32, init: i32, ok: i32) {
         transition ok {
             1 -> 1
+            _ -> initializer_current(index, lroot, init)
+        }
+    }
+    machine initializer_current(index: i32, lroot: i32, init: i32) {
+        transition (init >= 0) && (self.pure_value(init) == 1) &&
+            (self.stable_predicate(state_index, init) == 1) &&
+            ((before != self.local_befores[index]) ||
+             (guard != self.local_guard_conditions[index] - 1) ||
+             (truth != self.local_guard_truths[index])) &&
+            (self.prove_word_ceiling(source, state_index, before, init, maximum, cap_high, guard, truth) == 1) {
+            true -> 1
             _ -> sentinel_init(lroot, init)
         }
     }
@@ -503,7 +514,23 @@ machine OmegaScalarCompiler::prove_word_place(
             OmegaEntryBoundKind::UnsignedCeiling -> check(index, row)
             OmegaEntryBoundKind::InclusiveOrder -> check_order(index, row, 0)
             OmegaEntryBoundKind::StrictOrder -> check_order(index, row, 1)
+            OmegaEntryBoundKind::ConditionalOrder{flag_slot, flag_want, bound_strict} ->
+                check_cond_order(index, row, flag_slot, flag_want, bound_strict)
             OmegaEntryBoundKind::EqualOrder -> check_eq(index, row)
+            _ -> next(index + 1)
+        }
+    }
+    machine check_cond_order(index: i32, row: OmegaEntryBound, flag_slot: i32, flag_want: i32, bound_strict: i32) {
+        let is_bool: i32 = row.minimum < 0;
+        let is_ne: i32 = (1 - is_bool) * flag_want;
+        let gval: i32 = (is_bool * flag_want) + ((1 - is_bool) * row.minimum);
+        let gfield: i32 = row.maximum;
+        let goff: i32 = (gfield >= 0) * row.ceiling_high;
+        transition (row.root == root) && (row.offset == offset) && (row.field == field) && (row.right_field < 0) &&
+            (self.preserve_entry_place(state_index, before, flag_slot, goff) == 1) &&
+            (self.place_cond_guard_discharged(state_index, before, flag_slot, goff, gfield,
+                self.cond_guard_place_type(flag_slot, gfield), is_ne, gval, guard, truth) == 1) {
+            true -> check_order_bound(index, row, bound_strict)
             _ -> next(index + 1)
         }
     }
@@ -527,14 +554,16 @@ machine OmegaScalarCompiler::prove_word_place(
         }
     }
     machine check_order_strict(index: i32, row: OmegaEntryBound, is_strict: i32) {
+        let next_low: i32 = omega_next_limb(maximum);
+        let next_high: i32 = omega_next_high(maximum, cap_high);
         transition ((maximum != -1) || (cap_high != -1)) &&
             ((is_strict == 1) ||
              ((guard >= 0) &&
               (self.guard_implies(OmegaGuardGoal::CellsNotEqual(root, offset, row.right, row.right_offset), guard, truth) == 1)) ||
              (self.statement_arm_stable_goal(state_index, before,
               OmegaGuardGoal::CellsNotEqual(root, offset, row.right, row.right_offset)) == 1)) &&
-            (self.entry_word_ceiling(state_index, before, row.right, row.right_offset,
-                omega_next_limb(maximum), omega_next_high(maximum, cap_high)) == 1) {
+            ((self.entry_word_ceiling(state_index, before, row.right, row.right_offset, next_low, next_high) == 1) ||
+             (self.order_right_fits_ceiling(row.right, row.right_offset, next_low, next_high) == 1)) {
             true -> 1
             _ -> next(index + 1)
         }
@@ -547,6 +576,17 @@ machine OmegaScalarCompiler::prove_word_place(
             true -> 1
             _ -> next(index + 1)
         }
+    }
+}
+
+machine OmegaScalarCompiler::order_right_fits_ceiling(
+    @mutable self, rslot: i32, roff: i32, low: i32, high: i32
+) -> i32 {
+    transition roff {
+        8 -> omega_carrier_fits_ceiling(64, low, high)
+        0 -> omega_carrier_fits_ceiling(
+            omega_unsigned_width(omega_integer_policy_carrier(self.parameter_types[rslot])), low, high)
+        _ -> 0
     }
 }
 
@@ -734,10 +774,22 @@ machine OmegaScalarCompiler::prove_word_floor(
     }
     machine initializer(index: i32, row: OmegaLocalDataStatementSyntax) {
         transition (row.is_mutable == 0) && (row.has_initial_value == 1) {
-            true -> self.prove_word_floor(source, state_index, self.local_befores[index],
-                row.initial_value, minimum, floor_high,
-                self.local_guard_conditions[index] - 1, self.local_guard_truths[index])
+            true -> initializer_result(index, row.initial_value,
+                self.prove_word_floor(source, state_index, self.local_befores[index],
+                    row.initial_value, minimum, floor_high,
+                    self.local_guard_conditions[index] - 1, self.local_guard_truths[index]))
             _ -> 0
+        }
+    }
+    machine initializer_result(index: i32, init: i32, ok: i32) {
+        transition ok {
+            1 -> 1
+            _ -> (init >= 0) && (self.pure_value(init) == 1) &&
+                (self.stable_predicate(state_index, init) == 1) &&
+                ((before != self.local_befores[index]) ||
+                 (guard != self.local_guard_conditions[index] - 1) ||
+                 (truth != self.local_guard_truths[index])) &&
+                (self.prove_word_floor(source, state_index, before, init, minimum, floor_high, guard, truth) == 1)
         }
     }
 }

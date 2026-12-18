@@ -27814,6 +27814,312 @@ def disj_syllogism_order_strict_ceiling_mul_floor_and_readonly_call_cases():
     )
 
 
+def transition_arm_guard_stable_init_record_cond_order_and_param_field_ensures_cases():
+    """Verify active transition-arm guards combined with inner CaseArmBody MatchTest
+    negations, stable immutable-local post-declaration guards, strict entry-order
+    carrier-max tightening, record-field ConditionalOrder contracts, subrange-call
+    sum conservation, and parameter-field ensures contracts."""
+    def neg_case(name, src, expected_status, needle):
+        pkt, _, _, rows = encode([("app", 1)], [], [(0, src)], 0, b"main", paths=["main.omg"])
+        return (name, pkt, (expected_status, rows[0][1] + src.index(needle)))
+
+    pos_transition_and_local_init = (
+        b"machine pick_transition_disj(a: u64, b: u64, c: u64, d: u64, right: @[u64]) -> u64\n"
+        b"    requires d <= right.length\n"
+        b"{\n"
+        b"    transition a < b || c < d {\n"
+        b"        false -> 0u64,\n"
+        b"        true -> match {\n"
+        b"            a < b -> {\n"
+        b"                let chosen: u64 = 1u64;\n"
+        b"                chosen\n"
+        b"            },\n"
+        b"            _ -> {\n"
+        b"                let elem: u64 = right[c];\n"
+        b"                elem\n"
+        b"            }\n"
+        b"        }\n"
+        b"    }\n"
+        b"}\n"
+        b"machine post_decl_local_guard(a: u64, b: u64, arr: @[u64]) -> u64\n"
+        b"    requires a <= 50u64, b <= 50u64, arr.length == 10u64\n"
+        b"{\n"
+        b"    let total: u64 = a + b;\n"
+        b"    let alias_a: u64 = a;\n"
+        b"    match total <= 10u64 && total >= 2u64 && a < 10u64 {\n"
+        b"        true -> (total - 2u64) + (arr[total - 1u64] & 255u64) + (arr[alias_a] & 255u64),\n"
+        b"        false -> 0u64\n"
+        b"    }\n"
+        b"}\n"
+        b"machine main() -> u8 {\n"
+        b"    let arr: [u64; 10] = [1u64, 2u64, 3u64, 4u64, 5u64, 6u64, 7u64, 8u64, 9u64, 10u64];\n"
+        b"    let r1: u64 = pick_transition_disj(7u64, 3u64, 4u64, 10u64, @arr[..]);\n"
+        b"    let r2: u64 = post_decl_local_guard(3u64, 5u64, @arr[..]);\n"
+        b"    match r1 == 5u64 && r2 == 18u64 {\n"
+        b"        true -> 42u8,\n"
+        b"        false -> 1u8\n"
+        b"    }\n"
+        b"}\n"
+    )
+
+    pos_record_cond_and_param_ensures = (
+        b"data Meta [copy] {\n"
+        b"    depth: u64;\n"
+        b"    count: u64;\n"
+        b"}\n"
+        b"data Span [copy] {\n"
+        b"    start: u64;\n"
+        b"    end: u64;\n"
+        b"}\n"
+        b"machine push_frame(starts: @mutable [u64], meta: Meta) -> Meta\n"
+        b"    requires meta.depth < starts.length\n"
+        b"    ensures result.depth == meta.depth + 1u64\n"
+        b"    ensures result.count == meta.count\n"
+        b"{\n"
+        b"    starts[meta.depth] = meta.count;\n"
+        b"    Meta { depth: meta.depth + 1u64, count: meta.count }\n"
+        b"}\n"
+        b"machine push_item(items: @mutable [u64], meta: Meta, id: u64) -> Meta\n"
+        b"    requires meta.depth == 0u64 || meta.count < items.length\n"
+        b"    ensures result.depth == meta.depth\n"
+        b"    ensures meta.depth == 0u64 || result.count == meta.count + 1u64\n"
+        b"{\n"
+        b"    match meta.depth == 0u64 {\n"
+        b"        true -> meta,\n"
+        b"        false -> {\n"
+        b"            items[meta.count] = id;\n"
+        b"            Meta { depth: meta.depth, count: meta.count + 1u64 }\n"
+        b"        }\n"
+        b"    }\n"
+        b"}\n"
+        b"machine shrink(buf: @mutable [u64]) -> u64\n"
+        b"    ensures result <= buf.length\n"
+        b"{\n"
+        b"    match buf.length > 0u64 { true -> buf.length - 1u64, false -> 0u64 }\n"
+        b"}\n"
+        b"machine compact_span(items: @mutable [u64], start: u64, meta: Meta) -> Span\n"
+        b"    requires start < meta.count && meta.count <= items.length\n"
+        b"    ensures result.start <= result.end && result.end <= meta.count\n"
+        b"{\n"
+        b"    let kept: u64 = shrink(@mutable items[start..meta.count]);\n"
+        b"    Span { start: start, end: start + kept }\n"
+        b"}\n"
+        b"machine pop_frame(meta: Meta) -> Meta\n"
+        b"    ensures result.depth <= meta.depth\n"
+        b"    ensures result.count <= meta.count\n"
+        b"{\n"
+        b"    match meta.depth > 0u64 {\n"
+        b"        true -> Meta { depth: meta.depth - 1u64, count: meta.count },\n"
+        b"        false -> meta\n"
+        b"    }\n"
+        b"}\n"
+        b"machine main() -> u8 {\n"
+        b"    mutable starts: [u64; 4] = [0u64, 0u64, 0u64, 0u64];\n"
+        b"    mutable items: [u64; 4] = [0u64, 0u64, 0u64, 0u64];\n"
+        b"    let m0: Meta = Meta { depth: 0u64, count: 0u64 };\n"
+        b"    let noop: Meta = push_item(@mutable items[..], m0, 99u64);\n"
+        b"    let m1: Meta = push_frame(@mutable starts[..], m0);\n"
+        b"    match m1.count < 4u64 {\n"
+        b"        false -> 2u8,\n"
+        b"        true -> {\n"
+        b"            let m2: Meta = push_item(@mutable items[..], m1, 11u64);\n"
+        b"            match m2.count < 4u64 {\n"
+        b"                false -> 3u8,\n"
+        b"                true -> {\n"
+        b"                    let m3: Meta = push_item(@mutable items[..], m2, 22u64);\n"
+        b"                    match m3.count > 0u64 && m3.count <= 4u64 {\n"
+        b"                        false -> 4u8,\n"
+        b"                        true -> {\n"
+        b"                            let sp: Span = compact_span(@mutable items[..], 0u64, m3);\n"
+        b"                            let m4: Meta = pop_frame(m3);\n"
+        b"                            match noop.count == 0u64 && m1.depth == 1u64 && m3.count == 2u64 && sp.start == 0u64 && sp.end == 1u64 && m4.depth == 0u64 {\n"
+        b"                                true -> 42u8,\n"
+        b"                                false -> 1u8\n"
+        b"                            }\n"
+        b"                        }\n"
+        b"                    }\n"
+        b"                }\n"
+        b"            }\n"
+        b"        }\n"
+        b"    }\n"
+        b"}\n"
+    )
+
+    neg_cases = [
+        neg_case(
+            "transition-arm-weak-disj-order-refused",
+            b"machine bad(a: u64, b: u64, c: u64, d: u64, right: @[u64]) -> u64\n"
+            b"    requires d <= right.length\n"
+            b"{\n"
+            b"    transition a < b || c <= d {\n"
+            b"        false -> 0u64,\n"
+            b"        true -> match {\n"
+            b"            a < b -> 1u64,\n"
+            b"            _ -> {\n"
+            b"                let v: u64 = right[c];\n"
+            b"                v\n"
+            b"            }\n"
+            b"        }\n"
+            b"    }\n"
+            b"}\n"
+            b"machine main() -> u8 { 42u8 }\n",
+            2,
+            b"right[c]",
+        ),
+        neg_case(
+            "transition-arm-missing-negation-refused",
+            b"machine bad(a: u64, b: u64, c: u64, d: u64, right: @[u64]) -> u64\n"
+            b"    requires d <= right.length\n"
+            b"{\n"
+            b"    transition a < b || c < d {\n"
+            b"        false -> 0u64,\n"
+            b"        true -> match {\n"
+            b"            a == b -> 1u64,\n"
+            b"            _ -> {\n"
+            b"                let v: u64 = right[c];\n"
+            b"                v\n"
+            b"            }\n"
+            b"        }\n"
+            b"    }\n"
+            b"}\n"
+            b"machine main() -> u8 { 42u8 }\n",
+            2,
+            b"right[c]",
+        ),
+        neg_case(
+            "post-decl-mutable-local-mutated-after-guard-refused",
+            b"machine bad(a: u64, arr: @[u64]) -> u64\n"
+            b"    requires arr.length == 10u64\n"
+            b"{\n"
+            b"    mutable x: u64 = a;\n"
+            b"    match a < 10u64 {\n"
+            b"        true -> {\n"
+            b"            x = 11u64;\n"
+            b"            arr[x]\n"
+            b"        },\n"
+            b"        false -> 0u64\n"
+            b"    }\n"
+            b"}\n"
+            b"machine main() -> u8 { 42u8 }\n",
+            2,
+            b"arr[x]",
+        ),
+        neg_case(
+            "post-decl-local-off-by-one-refused",
+            b"machine bad(a: u64, arr: @[u64]) -> u64\n"
+            b"    requires a <= 50u64, arr.length == 10u64\n"
+            b"{\n"
+            b"    let x: u64 = a + 1u64;\n"
+            b"    match a < 10u64 {\n"
+            b"        true -> arr[x],\n"
+            b"        false -> 0u64\n"
+            b"    }\n"
+            b"}\n"
+            b"machine main() -> u8 { 42u8 }\n",
+            2,
+            b"arr[x]",
+        ),
+        neg_case(
+            "strict-carrier-max-le-add-one-refused",
+            b"data Meta [copy] { depth: u64; }\n"
+            b"machine bad(starts: @[u64], meta: Meta) -> u64\n"
+            b"    requires meta.depth <= starts.length\n"
+            b"{\n"
+            b"    meta.depth + 1u64\n"
+            b"}\n"
+            b"machine main() -> u8 { 42u8 }\n",
+            2,
+            b"+ 1u64",
+        ),
+        neg_case(
+            "record-cond-order-call-missing-strict-refused",
+            b"data Meta [copy] { depth: u64; count: u64; }\n"
+            b"machine push_item(items: @[u64], meta: Meta) -> u64\n"
+            b"    requires meta.depth == 0u64 || meta.count < items.length\n"
+            b"{\n"
+            b"    match meta.depth == 0u64 { true -> 0u64, false -> items[meta.count] }\n"
+            b"}\n"
+            b"machine bad(items: @[u64], meta: Meta) -> u64\n"
+            b"    requires meta.count <= items.length\n"
+            b"{\n"
+            b"    push_item(items, meta)\n"
+            b"}\n"
+            b"machine main() -> u8 { 42u8 }\n",
+            2,
+            b"push_item(items, meta)",
+        ),
+        neg_case(
+            "record-cond-order-wrong-guard-val-refused",
+            b"data Meta [copy] { depth: u64; count: u64; }\n"
+            b"machine bad(items: @[u64], meta: Meta) -> u64\n"
+            b"    requires meta.depth == 1u64 || meta.count < items.length\n"
+            b"{\n"
+            b"    match meta.depth == 0u64 { true -> 0u64, false -> items[meta.count] }\n"
+            b"}\n"
+            b"machine main() -> u8 { 42u8 }\n",
+            2,
+            b"items[meta.count]",
+        ),
+        neg_case(
+            "subrange-call-mutated-start-sum-refused",
+            b"machine shrink(buf: @mutable [u64]) -> u64\n"
+            b"    ensures result <= buf.length\n"
+            b"{ 0u64 }\n"
+            b"machine bad(items: @mutable [u64], start: u64, limit: u64) -> u64\n"
+            b"    requires limit <= items.length\n"
+            b"{\n"
+            b"    mutable s: u64 = start;\n"
+            b"    match s < limit {\n"
+            b"        false -> 0u64,\n"
+            b"        true -> {\n"
+            b"            let kept: u64 = shrink(@mutable items[s..limit]);\n"
+            b"            s = limit;\n"
+            b"            s + kept\n"
+            b"        }\n"
+            b"    }\n"
+            b"}\n"
+            b"machine main() -> u8 { 42u8 }\n",
+            2,
+            b"+ kept",
+        ),
+        neg_case(
+            "param-field-ensures-wrong-delta-refused",
+            b"data Meta [copy] { depth: u64; count: u64; }\n"
+            b"machine bad(meta: Meta) -> Meta\n"
+            b"    ensures result.depth == meta.depth + 1u64\n"
+            b"{\n"
+            b"    meta\n"
+            b"}\n"
+            b"machine main() -> u8 { 42u8 }\n",
+            2,
+            b"ensures result.depth == meta.depth + 1u64",
+        ),
+        neg_case(
+            "param-field-ensures-upper-exceeded-refused",
+            b"data Meta [copy] { depth: u64; count: u64; }\n"
+            b"machine bad(meta: Meta) -> Meta\n"
+            b"    requires meta.count < 100u64\n"
+            b"    ensures result.count <= meta.count\n"
+            b"{\n"
+            b"    Meta { depth: meta.depth, count: meta.count + 1u64 }\n"
+            b"}\n"
+            b"machine main() -> u8 { 42u8 }\n",
+            2,
+            b"ensures result.count <= meta.count",
+        ),
+    ]
+
+    return (
+        [
+            ("transition-arm-guard-and-post-decl-local-pos",
+             encode([("app", 1)], [], [(0, pos_transition_and_local_init)], 0, b"main", paths=["main.omg"])[0], 42),
+            ("record-cond-order-subrange-sum-and-param-field-ensures-pos",
+             encode([("app", 1)], [], [(0, pos_record_cond_and_param_ensures)], 0, b"main", paths=["main.omg"])[0], 42),
+        ],
+        neg_cases,
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -28231,6 +28537,9 @@ if __name__ == "__main__":
     ds_pr135_pos, ds_pr135_neg = disj_syllogism_order_strict_ceiling_mul_floor_and_readonly_call_cases()
     programs.extend(ds_pr135_pos)
     refusals.extend(ds_pr135_neg)
+    ta_pr136_pos, ta_pr136_neg = transition_arm_guard_stable_init_record_cond_order_and_param_field_ensures_cases()
+    programs.extend(ta_pr136_pos)
+    refusals.extend(ta_pr136_neg)
     run_cases(__doc__, programs, refusals)
 
 

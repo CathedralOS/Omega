@@ -131,9 +131,13 @@ machine OmegaScalarCompiler::check_case_arm_body(@mutable self, source: @[u8], o
     let outer: OmegaBranchFact = self.value_guard;
     let outer_first: i32 = self.first_operand_fact;
     let outer_count: i32 = self.operand_fact_count;
+    let outer_stmt_state: i32 = self.active_stmt_state;
+    let outer_stmt_before: i32 = self.active_stmt_before;
     let is_tail: i32 = self.value_tail_expr == expression;
     let ok: i32 = self.check_case_arm_statements(source, owner, state, base, expression, expected, row,
         self.stable_predicate(state, outer.condition), is_tail);
+    self.active_stmt_state = outer_stmt_state;
+    self.active_stmt_before = outer_stmt_before;
     self.restore_branch_scope(outer, outer_first, outer_count);
     return ok;
 }
@@ -142,6 +146,8 @@ machine OmegaScalarCompiler::check_case_arm_statements(@mutable self, source: @[
     base: i32, expression: i32, expected: i32, row: OmegaExpressionSyntax, initial_stable: i32, is_tail: i32) -> i32 {
     transition true { true -> next(row.payload0 + 1, initial_stable) }
     machine next(index: i32, stable: i32) {
+        self.active_stmt_state = state;
+        self.active_stmt_before = index - base;
         transition index < row.payload1 - 1 {
             true -> statement(index, stable, self.parser.statements[index])
             _ -> final_result(stable)
@@ -375,6 +381,8 @@ machine OmegaScalarCompiler::check_case_arm_statements(@mutable self, source: @[
         }
     }
     machine final_result(stable: i32) {
+        self.active_stmt_state = state;
+        self.active_stmt_before = row.payload1 - 1 - base;
         transition row.payload2 >= 0 {
             true -> final_value()
             _ -> final_join()

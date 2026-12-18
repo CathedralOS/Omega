@@ -378,6 +378,8 @@ data OmegaScalarCompiler {
     derived_order_depth: i32;
     arm_query_state: i32;
     arm_query_before: i32;
+    active_stmt_state: i32;
+    active_stmt_before: i32;
     // Compound identities are canonical within this single-source adapter:
     // nominal records/sums 100000+declaration, arrays 200000+type-row, qualified arrays
     // 300000+type-row, shared/mutable record refs 400000/500000+declaration.
@@ -5504,6 +5506,8 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     self.derived_order_depth = 0;
     self.arm_query_state = -1;
     self.arm_query_before = -1;
+    self.active_stmt_state = -1;
+    self.active_stmt_before = -1;
     self.pattern_scope = 0;
     self.selected_machine = -1;
     self.outcome_tag = 0;
@@ -6277,6 +6281,8 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
 
     machine check_states(index: i32, state_index: i32) {
         self.moved_count = 0;
+        self.active_stmt_state = -1;
+        self.active_stmt_before = -1;
         let item: OmegaMachineSyntax = self.parser.machine_items[index];
         transition state_index < item.first_state + item.state_count {
             true -> state_body(index, state_index)
@@ -6331,6 +6337,8 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     }
 
     machine check_statement(index: i32, state_index: i32, statement_offset: i32) {
+        self.active_stmt_state = state_index;
+        self.active_stmt_before = statement_offset;
         let statement: i32 =
             self.parser.machine_states[self.local_state_row(state_index)].first_statement +
             statement_offset;
@@ -11462,14 +11470,25 @@ machine OmegaScalarCompiler::prove_bound(
     }
     machine initializer(index: i32, row: OmegaLocalDataStatementSyntax) {
         transition (row.is_mutable == 0) && (row.has_initial_value == 1) {
-            true -> initializer_result(self.prove_bound(source, state_index, self.local_befores[index], row.initial_value,
+            true -> initializer_result(index, row.initial_value, self.prove_bound(source, state_index, self.local_befores[index], row.initial_value,
                 minimum, maximum, self.local_guard_conditions[index] - 1, self.local_guard_truths[index]))
             _ -> local_call()
         }
     }
-    machine initializer_result(ok: i32) {
+    machine initializer_result(index: i32, init: i32, ok: i32) {
         transition ok {
             1 -> 1
+            _ -> initializer_current(index, init)
+        }
+    }
+    machine initializer_current(index: i32, init: i32) {
+        transition (init >= 0) && (self.pure_value(init) == 1) &&
+            (self.stable_predicate(state_index, init) == 1) &&
+            ((before != self.local_befores[index]) ||
+             (guard != self.local_guard_conditions[index] - 1) ||
+             (truth != self.local_guard_truths[index])) &&
+            (self.prove_bound(source, state_index, before, init, minimum, maximum, guard, truth) == 1) {
+            true -> 1
             _ -> local_call()
         }
     }
