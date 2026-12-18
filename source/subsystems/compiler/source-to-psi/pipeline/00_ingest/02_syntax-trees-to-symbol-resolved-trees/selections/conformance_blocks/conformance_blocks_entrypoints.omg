@@ -43,3 +43,52 @@ public machine symbol_handle_is_valid(
 {
     |flat_symbol_map|::symbol_handle_is_valid(symbol_handle)
 }
+
+public machine flat_symbol_map_clear(
+    buckets: @mutable [u32]
+) -> u64
+    ensures result == 0u64
+    reaches none
+{
+    |flat_symbol_map|::flat_symbol_map_clear(buckets)
+}
+
+public machine flat_symbol_map_lookup(
+    entries: @[|flat_symbol_map|::FlatSymbolEntry],
+    entry_count: u64,
+    buckets: @[u32],
+    target_symbol: |flat_symbol_map|::SymbolHandle
+) -> |flat_symbol_map|::FlatSymbolLookup
+    requires entry_count <= entries.length
+    reaches none
+{
+    |flat_symbol_map|::flat_symbol_map_lookup(entries, entry_count, buckets, target_symbol)
+}
+
+public machine flat_symbol_map_insert(
+    entries: @mutable [|flat_symbol_map|::FlatSymbolEntry],
+    entry_count: u64,
+    buckets: @mutable [u32],
+    target_symbol: |flat_symbol_map|::SymbolHandle,
+    mapped_value: u64
+) -> |flat_symbol_map|::FlatSymbolInsertOutcome
+    requires entry_count <= entries.length
+    ensures result.entry_count <= entries.length
+    reaches none
+{
+    |flat_symbol_map|::flat_symbol_map_insert(entries, entry_count, buckets, target_symbol, mapped_value)
+}
+
+public machine flat_symbol_map_insert_if_absent(
+    entries: @mutable [|flat_symbol_map|::FlatSymbolEntry],
+    entry_count: u64,
+    buckets: @mutable [u32],
+    target_symbol: |flat_symbol_map|::SymbolHandle,
+    mapped_value: u64
+) -> |flat_symbol_map|::FlatSymbolInsertOutcome
+    requires entry_count <= entries.length
+    ensures result.entry_count <= entries.length
+    reaches none
+{
+    |flat_symbol_map|::flat_symbol_map_insert_if_absent(entries, entry_count, buckets, target_symbol, mapped_value)
+}

@@ -541,3 +541,141 @@ public machine test_wired_conformance_blocks_entrypoints(
     require_true(count_miss == 0u64);
     workspace.hidden_name_ids[0u64] = 0u32;
 }
+
+machine fill_flat_symbol_prime_loop(
+    entries: @mutable [|symbol_map|::FlatSymbolEntry],
+    buckets: @mutable [u32],
+    entry_count: u64,
+    next_index: u64,
+    limit: u64
+) -> u64
+    requires entry_count <= entries.length && entry_count <= next_index && next_index <= limit && limit <= 100u64
+    ensures result <= entries.length
+    crashes? Trap
+    terminates by limit - next_index
+{
+    match next_index < limit {
+        false -> entry_count,
+        true -> {
+            let sym: |symbol_map|::SymbolHandle = make_symbol((next_index + 1u64) as u32, 1u32);
+            let out: |symbol_map|::FlatSymbolInsertOutcome = |entrypoints|::flat_symbol_map_insert_if_absent(
+                entries,
+                entry_count,
+                buckets,
+                sym,
+                next_index * 10u64 + 3u64
+            );
+            match out.inserted && out.entry_count == entry_count + 1u64 {
+                true -> fill_flat_symbol_prime_loop(entries, buckets, out.entry_count, next_index + 1u64, limit),
+                false -> {
+                    crash Trap;
+                }
+            }
+        }
+    }
+}
+
+machine verify_flat_symbol_prime_loop(
+    entries: @[|symbol_map|::FlatSymbolEntry],
+    entry_count: u64,
+    buckets: @[u32],
+    next_index: u64,
+    limit: u64
+)
+    requires entry_count <= entries.length && next_index <= limit && limit <= 100u64
+    crashes? Trap
+    terminates by limit - next_index
+{
+    match next_index < limit {
+        false -> {},
+        true -> {
+            let sym: |symbol_map|::SymbolHandle = make_symbol((next_index + 1u64) as u32, 1u32);
+            let hit: |symbol_map|::FlatSymbolLookup = |entrypoints|::flat_symbol_map_lookup(entries, entry_count, buckets, sym);
+            require_true(hit.found && hit.mapped_value == next_index * 10u64 + 3u64);
+            verify_flat_symbol_prime_loop(entries, entry_count, buckets, next_index + 1u64, limit)
+        }
+    }
+}
+
+public machine test_flat_symbol_map_prime_capacity_full_load_and_wired_entrypoints(
+    workspace: @mutable ConformanceBlocksWorkspace
+)
+    satisfies ConformanceBlocksTests::run
+    crashes? Trap
+{
+    // Prime non-power-of-two bucket count (11) filled to 100% load.
+    let zero_count: u64 = |entrypoints|::flat_symbol_map_clear(@mutable workspace.trait_buckets[0u64..11u64]);
+    let filled_count: u64 = fill_flat_symbol_prime_loop(
+        @mutable workspace.trait_entries[..],
+        @mutable workspace.trait_buckets[0u64..11u64],
+        zero_count,
+        0u64,
+        11u64
+    );
+    require_true(filled_count == 11u64);
+    verify_flat_symbol_prime_loop(@workspace.trait_entries[..], filled_count, @workspace.trait_buckets[0u64..11u64], 0u64, 11u64);
+
+    // At 100% load: absent lookup terminates false and new insert fails closed.
+    let absent_sym: |symbol_map|::SymbolHandle = make_symbol(999u32, 1u32);
+    require_true(!|entrypoints|::flat_symbol_map_lookup(@workspace.trait_entries[..], filled_count, @workspace.trait_buckets[0u64..11u64], absent_sym).found);
+    let full_out: |symbol_map|::FlatSymbolInsertOutcome = |entrypoints|::flat_symbol_map_insert(
+        @mutable workspace.trait_entries[..],
+        filled_count,
+        @mutable workspace.trait_buckets[0u64..11u64],
+        absent_sym,
+        777u64
+    );
+    require_true(!full_out.inserted && full_out.entry_count == 11u64);
+
+    // At 100% load: insert_if_absent keeps original value; insert overwrites in place.
+    let existing_sym: |symbol_map|::SymbolHandle = make_symbol(1u32, 1u32);
+    let keep_out: |symbol_map|::FlatSymbolInsertOutcome = |entrypoints|::flat_symbol_map_insert_if_absent(
+        @mutable workspace.trait_entries[..],
+        filled_count,
+        @mutable workspace.trait_buckets[0u64..11u64],
+        existing_sym,
+        8888u64
+    );
+    require_true(keep_out.inserted && keep_out.entry_count == 11u64);
+    let after_keep: |symbol_map|::FlatSymbolLookup = |entrypoints|::flat_symbol_map_lookup(
+        @workspace.trait_entries[..],
+        filled_count,
+        @workspace.trait_buckets[0u64..11u64],
+        existing_sym
+    );
+    require_true(after_keep.found && after_keep.mapped_value == 3u64);
+
+    let overwrite_out: |symbol_map|::FlatSymbolInsertOutcome = |entrypoints|::flat_symbol_map_insert(
+        @mutable workspace.trait_entries[..],
+        filled_count,
+        @mutable workspace.trait_buckets[0u64..11u64],
+        existing_sym,
+        8888u64
+    );
+    require_true(overwrite_out.inserted && overwrite_out.entry_count == 11u64);
+    let after_overwrite: |symbol_map|::FlatSymbolLookup = |entrypoints|::flat_symbol_map_lookup(
+        @workspace.trait_entries[..],
+        filled_count,
+        @workspace.trait_buckets[0u64..11u64],
+        existing_sym
+    );
+    require_true(after_overwrite.found && after_overwrite.mapped_value == 8888u64);
+
+    // Empty bucket slice fails closed across lookup, insert, and insert_if_absent.
+    require_true(!|entrypoints|::flat_symbol_map_lookup(@workspace.trait_entries[..], filled_count, @workspace.trait_buckets[0u64..0u64], existing_sym).found);
+    require_true(!|entrypoints|::flat_symbol_map_insert(
+        @mutable workspace.trait_entries[..],
+        filled_count,
+        @mutable workspace.trait_buckets[0u64..0u64],
+        absent_sym,
+        1u64
+    ).inserted);
+    require_true(!|entrypoints|::flat_symbol_map_insert_if_absent(
+        @mutable workspace.trait_entries[..],
+        filled_count,
+        @mutable workspace.trait_buckets[0u64..0u64],
+        absent_sym,
+        1u64
+    ).inserted);
+    workspace.hidden_name_ids[0u64] = 0u32;
+}
