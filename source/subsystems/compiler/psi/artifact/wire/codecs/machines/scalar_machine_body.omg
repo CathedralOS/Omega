@@ -279,6 +279,8 @@ public data ScalarOperation [copy] {
     kind: u8;
     // Published in the call formation, separate from the operation body.
     suspension_position: bool;
+    // The block exit owns this call's edge. It has no operation ID.
+    invoke_no_normal: bool;
     record_arguments: |inputs|::Span;
     record_result: |inputs|::RecordResult;
     // Literal bits, the TrappingInteger primitive, or the direct call's
@@ -833,7 +835,7 @@ public machine write_operation(
         }
     );
     let w2: |codec_bytes|::WriteResult = match {
-        prefix.code != |blocks|::OK || op.obligation != 0 || (op.kind != INTEGER_CONSTANT && op.constant_high != 0) ->
+        op.invoke_no_normal || prefix.code != |blocks|::OK || op.obligation != 0 || (op.kind != INTEGER_CONSTANT && op.constant_high != 0) ->
             |codec_bytes|::WriteResult { ok: false, next_pos: offset },
         unit -> |codec_bytes|::WriteResult {
                 ok: op.result.id == 0 && same_type(op.result.scalar_type, unit_result_type()),
@@ -1344,42 +1346,58 @@ machine read_operations(
                         !kind.ok || unit != unit_operation(op.kind) || storage != storage_operation(op.kind) || (!unit && !storage && result.id == 0) -> false,
                         (call && (site.block != block_id || next_site >= sites.length || boundary != (site.boundary != 0))) || (site.location.tag == |formation|::TAG_CALL_SITE_OPERATION && site.location.id == op.id) != call || !read_operands(bytes, pos, @mutable op, site, records, arguments, locals, @produced, @mutable body.layout, block_id == body.entry_block) || !byte_is(bytes, pos, 0) ->
                             false,
-                        op.argument_start > arguments.length || op.argument_count > arguments.length - op.argument_start -> false,
-                        op.requirements.count != 0 && body.last_call_obligation != 0 && op.requirements.first <= body.last_call_obligation -> false,
+                        !admit_operation(body, op, arguments.length, boundary) -> false,
                         _ -> {
-                            match op.requirements.count != 0 {
-                                true -> {
-                                    match body.first_call_obligation == 0 {
-                                        true -> {
-                                            body.first_call_obligation = op.requirements.first;
-                                        },
-                                        false -> {}
-                                    };
-                                    body.last_call_obligation = op.requirements.first +| (op.requirements.count -| 1);
-                                },
-                                false -> {}
-                            };
                             rows[op_index] = op;
-                            body.has_safety_obligations = body.has_safety_obligations || op.obligation != 0 || op.runtime_index.obligation != 0;
-                            body.has_installed_call = body.has_installed_call || boundary;
-                            body.has_trapping_integer = body.has_trapping_integer || op.kind == |structural|::OP_TRAPPING_INTEGER;
-                            body.argument_end = op.argument_start +% op.argument_count;
-                            match direct_call(op.kind) && next_site < sites.length {
-                                true -> {
-                                    body.site_count = next_site + 1;
-                                    // Rust mints one obligation per requirement, loan and
-                                    // possible crash cause before numbering arrivals.
-                                    let loans: u64 = op.record_arguments.loans as u64;
-                                    let coverage: u64 = (op.constant & 1) +| ((op.constant >> 1) & 1);
-                                    body.call_obligation_count = body.call_obligation_count +| op.requirements.count +| loans +| coverage;
-                                },
-                                _ -> {}
-                            };
                             read_operations(locals, bytes, pos, rows, sites, block_id, body, records, arguments, count, op_index + 1)
                         }
                     }
                 }
             }
+        }
+    }
+}
+
+// Operation calls and edge invocations share the same argument arena,
+// proof order, and obligation numbering.
+machine admit_operation(
+    body: @mutable ScalarBodyResult,
+    op: ScalarOperation,
+    capacity: u64,
+    boundary: bool
+) -> bool {
+    transition {
+        op.argument_start > capacity || op.argument_count > capacity - op.argument_start -> false,
+        op.requirements.count != 0 && body.last_call_obligation != 0 && op.requirements.first <= body.last_call_obligation -> false,
+        _ -> {
+            match op.requirements.count != 0 {
+                true -> {
+                    match body.first_call_obligation == 0 {
+                        true -> {
+                            body.first_call_obligation = op.requirements.first;
+                        },
+                        false -> {}
+                    };
+                    body.last_call_obligation = op.requirements.first +| (op.requirements.count -| 1);
+                },
+                false -> {}
+            };
+            body.has_safety_obligations = body.has_safety_obligations || op.obligation != 0 || op.runtime_index.obligation != 0;
+            body.has_installed_call = body.has_installed_call || boundary;
+            body.has_trapping_integer = body.has_trapping_integer || op.kind == |structural|::OP_TRAPPING_INTEGER;
+            body.argument_end = op.argument_start +% op.argument_count;
+            match direct_call(op.kind) {
+                true -> {
+                    body.site_count = body.site_count +| 1;
+                    // Rust mints one obligation per requirement, loan and
+                    // possible crash cause before numbering arrivals.
+                    let loans: u64 = op.record_arguments.loans as u64;
+                    let coverage: u64 = (op.constant & 1) +| ((op.constant >> 1) & 1);
+                    body.call_obligation_count = body.call_obligation_count +| op.requirements.count +| loans +| coverage;
+                },
+                _ -> {}
+            };
+            true
         }
     }
 }
@@ -1658,7 +1676,6 @@ machine call_operands(
     entry: bool
 ) -> bool {
     let compact: bool = op.kind == |structural|::OP_CALL_STRUCTURAL;
-    let record: bool = returns_record(op.kind);
     let target: DecodedTarget = match compact {
         true -> {
             let callee: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
@@ -1669,6 +1686,24 @@ machine call_operands(
         },
         false -> read_target(bytes, pos, arguments, op.argument_start)
     };
+    transition site.location.tag == |formation|::TAG_CALL_SITE_OPERATION && site.location.id == op.id {
+        true -> call_payload(bytes, pos, op, site, target, records, locals, entry),
+        false -> false
+    }
+}
+
+machine call_payload(
+    bytes: @[u8],
+    pos: @mutable |cursor|::Cursor,
+    op: @mutable ScalarOperation,
+    site: CallSite,
+    target: DecodedTarget,
+    records: @mutable |inputs|::Table,
+    locals: @mutable |local_records|::Locals,
+    entry: bool
+) -> bool {
+    let compact: bool = op.kind == |structural|::OP_CALL_STRUCTURAL;
+    let record: bool = returns_record(op.kind);
     let boundary: bool = site.boundary != 0;
     let expected: u64 = match boundary {
         true -> site.boundary,
@@ -1677,8 +1712,7 @@ machine call_operands(
     op.callee = site.callee;
     op.argument_count = target.count;
     transition {
-        site.callee == 0 || target.id == 0 || target.id != expected || site.location.tag != |formation|::TAG_CALL_SITE_OPERATION || site.location.id != op.id ->
-            false,
+        site.callee == 0 || target.id == 0 || target.id != expected -> false,
         !boundary && !compact && !empty_lists(bytes, pos, 2) -> false,
         (boundary || op.kind != SCALAR_CALL) && (!record_arguments(bytes, pos, op, records, locals, entry) || !count_is(bytes, pos, 0)) -> false,
         !|conditions|::read_obligations(bytes, pos, @mutable op.requirements) -> false,
@@ -2395,16 +2429,23 @@ machine read_target(
     start: u64
 ) -> DecodedTarget {
     let target: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
+    match target.ok {
+        true -> target_arguments(bytes, pos, arguments, start, target.value),
+        false -> DecodedTarget { .. }
+    }
+}
+
+machine target_arguments(
+    bytes: @[u8],
+    pos: @mutable |cursor|::Cursor,
+    arguments: @mutable [u64],
+    start: u64,
+    target: u64
+) -> DecodedTarget {
     let length: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, pos);
     let count: u64 = length.value as u64;
-    transition target.ok && target.value != 0 && length.ok && start <= arguments.length && count <= arguments.length - start && read_arguments(
-            bytes,
-            pos,
-            arguments,
-            start,
-            count
-        ) {
-        true -> DecodedTarget { id: target.value, count: count },
+    transition target != 0 && length.ok && start <= arguments.length && count <= arguments.length - start && read_arguments(bytes, pos, arguments, start, count) {
+        true -> DecodedTarget { id: target, count: count },
         _ -> DecodedTarget { id: 0, count: 0 }
     }
 }
@@ -2677,7 +2718,9 @@ machine read_blocks(
                                 let ok: bool = read_operations(locals, bytes, pos, ops, sites, row.id, body, @mutable table.records, arguments, end, start);
                                 mutable guards: CrashGuards = CrashGuards { .. };
                                 transition ok && locals.vacant == 0 && read_exit(
-                                        @ops[..end],
+                                        ops,
+                                        end,
+                                        sites,
                                         locals,
                                         bytes,
                                         pos,
@@ -2709,7 +2752,7 @@ machine read_blocks(
                                         table.rows[index] = row;
                                         table.guards[index] = guards;
                                         table.count = index + 1;
-                                        body.operation_count = end;
+                                        body.operation_count = start +| row.op_count;
                                         walk(locals, bytes, pos, ops, sites, arguments, table, body, remaining - 1)
                                     },
                                     _ -> false
@@ -2833,7 +2876,9 @@ machine read_crash_exit(
 }
 
 machine read_exit(
-    ops: @[ScalarOperation],
+    ops: @mutable [ScalarOperation],
+    end: u64,
+    sites: @[CallSite],
     locals: @mutable |local_records|::Locals,
     bytes: @[u8],
     pos: @mutable |cursor|::Cursor,
@@ -2845,9 +2890,67 @@ machine read_exit(
     transfers: @mutable |inputs|::BlockInputs
 ) -> bool {
     let offset: u64 = pos.offset;
-    transition offset < bytes.length && bytes[offset] == |terminator|::TAG_CRASH {
-        true -> |sets|::empty(locals.roots) && locals.discard == 0 && read_crash_exit(bytes, pos, body, row, guards),
-        false -> read_ordinary_exit(ops, locals, bytes, pos, arguments, body, row, records, transfers)
+    let index: u64 = body.site_count;
+    transition {
+        offset >= bytes.length || end > ops.length -> false,
+        bytes[offset] == |terminator|::TAG_CRASH -> |sets|::empty(locals.roots) && locals.discard == 0 && read_crash_exit(bytes, pos, body, row, guards),
+        bytes[offset] == |terminator|::TAG_INVOKE_NO_NORMAL -> {
+            transition index < sites.length && end < ops.length && |sets|::empty(locals.roots) && locals.discard == 0 && locals.open_reference == 0 {
+                true -> read_invoke(bytes, pos, locals, arguments, body, row, records, sites[index], ops, end),
+                false -> false
+            }
+        },
+        _ -> read_ordinary_exit(@ops[..end], locals, bytes, pos, arguments, body, row, records, transfers)
+    }
+}
+
+// Keep the call executable even though it has no normal successor.
+// call_at checks the callee's must-crash contract and exact route before
+// the native bridge may emit this call and its unreachable crash exit.
+machine read_invoke(
+    bytes: @[u8],
+    pos: @mutable |cursor|::Cursor,
+    locals: @mutable |local_records|::Locals,
+    arguments: @mutable [u64],
+    body: @mutable ScalarBodyResult,
+    row: @mutable ScalarBlock,
+    records: @mutable |inputs|::Table,
+    site: CallSite,
+    ops: @mutable [ScalarOperation],
+    end: u64
+) -> bool {
+    let decoded: |terminator|::DecodedTerminatorHead = |terminator|::decode_terminator_head(bytes, pos.offset);
+    let head: |terminator|::TerminatorHead = decoded.head;
+    pos.offset = decoded.offset;
+    transition {
+        end >= ops.length || decoded.code != |terminator|::OK || head.tag != |terminator|::TAG_INVOKE_NO_NORMAL || head.has_optional_u32 || head.has_optional_id ->
+            false,
+        site.block != row.id || site.boundary != 0 || site.location.tag != |formation|::TAG_CALL_SITE_EDGE || site.location.id != head.primary_id -> false,
+        _ -> {
+            mutable op: ScalarOperation = ScalarOperation {
+                kind: UNIT_CALL,
+                invoke_no_normal: true,
+                result: ScalarValue { id: 0, scalar_type: unit_result_type() },
+                argument_start: body.argument_end,
+                ..
+            };
+            let target: DecodedTarget = target_arguments(bytes, pos, arguments, op.argument_start, head.secondary_id);
+            transition {
+                !call_payload(bytes, pos, @mutable op, site, target, records, locals, row.id == body.entry_block) || !byte_is(bytes, pos, 0) -> false,
+                op.constant != (CRASH_MASK_TRAP as u64) && op.constant != (CRASH_MASK_ABORT as u64) -> false,
+                !admit_operation(body, op, arguments.length, false) -> false,
+                _ -> {
+                    ops[end] = op;
+                    row.op_count = row.op_count +| 1;
+                    let cause: u8 = match op.constant == (CRASH_MASK_TRAP as u64) {
+                        true -> 1u8,
+                        false -> 2u8
+                    };
+                    row.exit = ScalarExit::Crash { edge: head.primary_id, cause: cause };
+                    true
+                }
+            }
+        }
     }
 }
 
@@ -4875,7 +4978,7 @@ machine valid_ops(
             let op: ScalarOperation = ops[index];
             transition {
                 reserved_obligation(body, op.obligation) || reserved_obligation(body, op.runtime_index.obligation) -> false,
-                known_op(ops, index, op.id) || value_type(params, body.parameter_count, ops, index, op.result.id).tag != 0 -> false,
+                (!op.invoke_no_normal && known_op(ops, index, op.id)) || value_type(params, body.parameter_count, ops, index, op.result.id).tag != 0 -> false,
                 op.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE && !same_type(visible_type(table, block_slot, params, body, ops, index, op.right), local_field_type(@body.layout, op.left, op.constant)) ->
                     false,
                 local_constructor(op.kind) && !valid_initializers(locals, table, body, params, ops, arguments, block_slot, index, op, 0) -> false,
@@ -5178,7 +5281,7 @@ public machine read_with_records(
             body,
         !native_admission && locals.count != 0 -> body,
         !field_layout(@locals, @mutable body.layout, 0) -> body,
-        !read_formations(bytes, @mutable pos, sites, machine_id, @mutable tails) || !empty_lists(bytes, @mutable pos, 3) -> body,
+        !read_formations(bytes, @mutable pos, sites, machine_id, @mutable tails, native_admission) || !empty_lists(bytes, @mutable pos, 3) -> body,
         !read_blocks(@mutable locals, bytes, @mutable pos, operations, sites, arguments, table, @mutable body) || locals.established +| match locals.result_place != 0 { true -> 1u64, false -> 0u64 } != locals.count || !|sets|::empty(locals.roots) ->
             body,
         locals.ordered && !ordered_homes(table, body.first_block, body.entry_block, body.block_count) -> body,
@@ -5209,27 +5312,28 @@ data TailSites {
     callees: [u64; 512];
 }
 
-// Formation sites are sorted by kind and identity. Direct operations
-// precede edge sites. The edge back to the owner may follow a jump
-// to a different member of the cycle.
+// Rust sorts formations by (kind, identity). The edge suffix interleaves
+// proof calls on InvokeNoNormal with Jump sites carrying folded tail callees.
 machine read_formations(
     bytes: @[u8],
     pos: @mutable |cursor|::Cursor,
     sites: @[CallSite],
     owner: u64,
-    tails: @mutable TailSites
+    tails: @mutable TailSites,
+    native_admission: bool
 ) -> bool {
-    mutable operations: [u64; MAX_CALL_SITES];
+    mutable ids: [u64; MAX_CALL_SITES];
     let count: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, pos);
     let total: u64 = count.value as u64;
+    let operations: u64 = order_call_sites(sites, @mutable ids[..], 0, 0);
     transition {
-        !count.ok || total < sites.length || total - sites.length > tails.edges.length -> false,
-        sites.length > operations.length || !order_call_sites(sites, @mutable operations[..sites.length], true, 0, 0) -> false,
-        !formations(bytes, pos, @operations[..sites.length], 0) -> false,
+        !count.ok || total < sites.length || sites.length > ids.length || operations > sites.length -> false,
+        !native_admission && operations != sites.length -> false,
+        total - operations > MAX_BLOCKS || !formations(bytes, pos, @ids[..operations], 0) -> false,
         _ -> {
-            tails.count = total - sites.length;
+            tails.count = 0;
             tails.owner_edge = 0;
-            edges(bytes, pos, owner, tails, 0, 0)
+            edges(bytes, pos, owner, tails, @ids[operations..sites.length], total - operations, 0, 0)
         }
     }
 
@@ -5238,32 +5342,41 @@ machine read_formations(
         pos: @mutable |cursor|::Cursor,
         owner: u64,
         tails: @mutable TailSites,
+        calls: @[u64],
+        remaining: u64,
         index: u64,
         previous: u64
     ) -> bool
-        requires index <= MAX_BLOCKS
-        terminates by MAX_BLOCKS - index
+        terminates by remaining
     {
         transition {
-            index == tails.count -> true,
-            index >= MAX_BLOCKS -> false,
+            remaining == 0 -> index == calls.length,
             _ -> {
                 let decoded: |formation|::DecodeCallFormation = |formation|::decode_call_formation(bytes, pos.offset);
                 let row: |formation|::CallFormationRecord = decoded.value;
                 pos.offset = decoded.offset;
+                let at: u64 = tails.count;
                 transition {
-                    decoded.code != |formation|::OK || !local_formation(row) || row.site.tag != |formation|::TAG_CALL_SITE_EDGE -> false,
-                    !row.has_tail_callee || row.tail_callee == 0 || row.site.id <= previous -> false,
+                    decoded.code != |formation|::OK || !local_formation(row) || row.site.tag != |formation|::TAG_CALL_SITE_EDGE || row.site.id <= previous ->
+                        false,
+                    !row.has_tail_callee -> {
+                        transition index < calls.length && calls[index] == row.site.id {
+                            true -> edges(bytes, pos, owner, tails, calls, remaining - 1, index + 1, row.site.id),
+                            false -> false
+                        }
+                    },
+                    row.tail_callee == 0 || at >= tails.edges.length -> false,
                     _ -> {
-                        tails.edges[index] = row.site.id;
-                        tails.callees[index] = row.tail_callee;
+                        tails.edges[at] = row.site.id;
+                        tails.callees[at] = row.tail_callee;
+                        tails.count = at + 1;
                         match row.tail_callee == owner {
                             true -> {
                                 tails.owner_edge = row.site.id;
                             },
                             _ -> {}
                         };
-                        edges(bytes, pos, owner, tails, index + 1, row.site.id)
+                        edges(bytes, pos, owner, tails, calls, remaining - 1, index, row.site.id)
                     }
                 }
             }
@@ -5410,38 +5523,40 @@ public machine distinct_call_sites(
     sites: @[CallSite]
 ) -> bool {
     mutable ids: [u64; MAX_CALL_SITES];
-    transition sites.length <= ids.length {
-        true -> order_call_sites(sites, @mutable ids[..sites.length], false, 0, 0),
-        false -> false
-    }
+    order_call_sites(sites, @mutable ids[..], 0, 0) <= sites.length
 }
 
+// Return the split between operation IDs and edge IDs, or an out-of-range
+// split if the sites do not form two disjointly indexed sets.
 machine order_call_sites(
     sites: @[CallSite],
     ids: @mutable [u64],
-    operations_only: bool,
     index: u64,
     operations: u64
-) -> bool
-    requires index <= sites.length, operations <= index, sites.length == ids.length
+) -> u64
+    requires index <= sites.length, operations <= index
     terminates by sites.length - index
 {
     transition {
+        sites.length > ids.length -> sites.length +| 1,
         index == sites.length ->
-            |foundation|::order_unique_identities(@mutable ids[..operations]) == |foundation|::ERR_OK && |foundation|::order_unique_identities(@mutable ids[operations..]) == |foundation|::ERR_OK,
+            match |foundation|::order_unique_identities(@mutable ids[..operations]) == |foundation|::ERR_OK && |foundation|::order_unique_identities(@mutable ids[operations..sites.length]) == |foundation|::ERR_OK {
+                true -> operations,
+                false -> sites.length +| 1
+            },
         _ -> {
             let location: |formation|::CallSiteRecord = sites[index].location;
             let edges: u64 = index - operations;
             transition {
                 location.tag == |formation|::TAG_CALL_SITE_OPERATION && operations < ids.length -> {
                     ids[operations] = location.id;
-                    order_call_sites(sites, ids, operations_only, index + 1, operations + 1)
+                    order_call_sites(sites, ids, index + 1, operations + 1)
                 },
-                !operations_only && location.tag == |formation|::TAG_CALL_SITE_EDGE && edges < ids.length -> {
-                    ids[ids.length - edges - 1] = location.id;
-                    order_call_sites(sites, ids, operations_only, index + 1, operations)
+                location.tag == |formation|::TAG_CALL_SITE_EDGE && edges < sites.length -> {
+                    ids[sites.length - edges - 1] = location.id;
+                    order_call_sites(sites, ids, index + 1, operations)
                 },
-                _ -> false
+                _ -> sites.length +| 1
             }
         }
     }
@@ -5507,6 +5622,7 @@ public machine call_at(
         op_index >= caller.operation_count || op_index >= ops.length || caller.parameter_count > params.length || callee.parameter_count > expected.length ->
             false,
         recursive && !forwards_result(table.rows[block], ops[op_index], op_index) -> false,
+        ops[op_index].invoke_no_normal && !callee.declared_must_crash -> false,
         ops[op_index].constant != (callee.crash_mask as u64) -> false,
         !|inputs|::matches(@table.records, ops[op_index].record_arguments, callee.layout.parameters.span) -> false,
         !|frames|::covers_call(@table.records, ops[op_index].record_arguments, caller.layout.parameters.span, caller.frame, callee.frame, @caller.layout.first[..]) ->
