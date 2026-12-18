@@ -563,7 +563,7 @@ public machine test_build_bound_facts_csr_and_merge()
     mutable cursors: [u64; 3] = [0u64, 0u64, 0u64];
     mutable facts: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
 
-    let written: u64 = |ft|::build_bound_facts_csr(3u64, 5u64, @pairs[..], @mutable offsets[..], @mutable cursors[..], @mutable facts[..]);
+    let written: u64 = |ep|::search_build_bound_facts_csr(3u64, 5u64, @pairs[..], @mutable offsets[..], @mutable cursors[..], @mutable facts[..]);
     assert_true(written == 5u64);
     assert_true(offsets[0u64] == 0u64 && offsets[1u64] == 2u64 && offsets[2u64] == 5u64 && offsets[3u64] == 5u64);
 
@@ -604,7 +604,7 @@ public machine test_build_and_lookup_overflow_value_facts_csr()
     mutable overflow_offsets: [u64; 7] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     mutable overflow_facts: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
 
-    let summary: |ft|::OverflowCsrSummary = |ft|::build_overflow_value_facts_csr(
+    let summary: |ft|::OverflowCsrSummary = |ep|::search_build_overflow_value_facts_csr(
         @mutable overflow_pairs[..],
         6u64,
         @mutable overflow_keys[..],
@@ -1034,7 +1034,7 @@ public machine test_scratch_lifted_fact_tables_and_reach_above_128_nodes_and_64_
     deep_nodes[139u64] = mk_cmp(|ft|::PROP_LESS_OR_EQUAL, mk_lit_leaf(0u64), mk_val_leaf(42u64));
     mutable deep_stack: [u64; 16];
     mutable deep_visited: [bool; 140];
-    let deep_ok: |ft|::DirectBound = |ft|::arm_direct_bound_directions_with_scratch(
+    let deep_ok: |ft|::DirectBound = |ep|::search_arm_direct_bound_directions_with_scratch(
         @deep_nodes[..],
         @deep_children[..],
         0u64,
@@ -1045,7 +1045,7 @@ public machine test_scratch_lifted_fact_tables_and_reach_above_128_nodes_and_64_
     assert_true(deep_ok.present && deep_ok.has_lower && !deep_ok.has_upper);
 
     // Negative twin: 128-entry visited slice stops before node 139.
-    let deep_capped: |ft|::DirectBound = |ft|::arm_direct_bound_directions_with_scratch(
+    let deep_capped: |ft|::DirectBound = |ep|::search_arm_direct_bound_directions_with_scratch(
         @deep_nodes[..],
         @deep_children[..],
         0u64,
@@ -1069,7 +1069,7 @@ public machine test_scratch_lifted_fact_tables_and_reach_above_128_nodes_and_64_
     mutable arm_upper: [bool; 8];
     mutable disj_visited: [bool; 142];
     mutable disj_out: [u64; 8];
-    let unanimous_n: u64 = |ft|::unanimous_disjunction_bound_values_with_scratch(
+    let unanimous_n: u64 = |ep|::search_unanimous_disjunction_bound_values_with_scratch(
         @disj_nodes[..],
         @disj_children[..],
         140u64,
@@ -1086,7 +1086,7 @@ public machine test_scratch_lifted_fact_tables_and_reach_above_128_nodes_and_64_
     assert_true(unanimous_n == 1u64 && disj_out[0u64] == 7u64);
 
     // Negative twin: undersized arm scratch (`arm_lower.length < cand_lower.length`) fails closed (`0`).
-    let bad_arm_scratch: u64 = |ft|::unanimous_disjunction_bound_values_with_scratch(
+    let bad_arm_scratch: u64 = |ep|::search_unanimous_disjunction_bound_values_with_scratch(
         @disj_nodes[..],
         @disj_children[..],
         140u64,
@@ -1131,7 +1131,7 @@ public machine test_scratch_lifted_fact_tables_and_reach_above_128_nodes_and_64_
     mutable tstack: [u64; 256];
     mutable term_visited: [bool; 140];
     mutable pending: [u64; 16];
-    assert_true(!|rch|::beyond_rules_with_scratch(
+    assert_true(!|ep|::search_beyond_rules_with_scratch(
         @goal_v1[..],
         1u64,
         @defs[..],
@@ -1149,7 +1149,7 @@ public machine test_scratch_lifted_fact_tables_and_reach_above_128_nodes_and_64_
     ));
 
     // Negative twin: legacy 128-term `term_visited` fails closed (`true`) on the 140-term DAG.
-    assert_true(|rch|::beyond_rules_with_scratch(
+    assert_true(|ep|::search_beyond_rules_with_scratch(
         @goal_v1[..],
         1u64,
         @defs[..],
