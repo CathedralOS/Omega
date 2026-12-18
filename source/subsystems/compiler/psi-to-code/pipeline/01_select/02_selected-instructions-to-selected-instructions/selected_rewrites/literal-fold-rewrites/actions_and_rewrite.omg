@@ -214,7 +214,7 @@ machine is_strictly_sorted_u32_loop(
     }
 }
 
-machine is_strictly_sorted_u32(
+public machine is_strictly_sorted_u32(
     values: @[u32]
 ) -> bool {
     match values.length > 1u64 {
@@ -259,23 +259,29 @@ public machine partition_point_u32(
     partition_point_u32_loop(sorted, 0u64, sorted.length, needle)
 }
 
+// O(log K) ID lowering for callers that already validated `is_strictly_sorted_u32(removed_sorted)` once upfront.
+public machine lower_id_validated_sorted(
+    id: u32,
+    removed_sorted: @[u32]
+) -> LowerIdResult {
+    let pos: u64 = partition_point_u32(removed_sorted, id);
+    let hit_removed: bool = pos < removed_sorted.length && removed_sorted[pos] == id;
+    transition hit_removed || pos >(id as u64) {
+        true -> LowerIdResult { ok: false, value: 0u32 },
+        _ -> {
+            let shift: u32 = pos as u32;
+            LowerIdResult { ok: true, value: id - shift }
+        }
+    }
+}
+
 public machine lower_id_sorted(
     id: u32,
     removed_sorted: @[u32]
 ) -> LowerIdResult {
     transition !is_strictly_sorted_u32(removed_sorted) {
         true -> LowerIdResult { ok: false, value: 0u32 },
-        _ -> {
-            let pos: u64 = partition_point_u32(removed_sorted, id);
-            let hit_removed: bool = pos < removed_sorted.length && removed_sorted[pos] == id;
-            transition hit_removed || pos >(id as u64) {
-                true -> LowerIdResult { ok: false, value: 0u32 },
-                _ -> {
-                    let shift: u32 = pos as u32;
-                    LowerIdResult { ok: true, value: id - shift }
-                }
-            }
-        }
+        _ -> lower_id_validated_sorted(id, removed_sorted)
     }
 }
 
@@ -367,7 +373,7 @@ machine redensify_spill_vregs_loop(
     transition idx >= spill_vregs.length {
         true -> true,
         _ -> {
-            let lowered: LowerIdResult = lower_id_sorted(spill_vregs[idx], removed_vregs_sorted);
+            let lowered: LowerIdResult = lower_id_validated_sorted(spill_vregs[idx], removed_vregs_sorted);
             transition !lowered.ok {
                 true -> false,
                 _ -> {
