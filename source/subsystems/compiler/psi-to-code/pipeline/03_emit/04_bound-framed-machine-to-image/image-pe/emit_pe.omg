@@ -4,7 +4,9 @@
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/image-pe/src/emit_pe.rs` 1:1.
 
 use {wire}/codec_bytes.omg as cb;
+use {native_image}/imports_and_thunks.omg as thk;
 use headers.omg as hdr;
+use imports.omg as imp;
 use sections.omg as sec;
 use shared_component.omg as sc;
 
@@ -374,5 +376,295 @@ public machine apply_data_export_patches(
         buf[off + 1u64] = encoded[1];
         buf[off + 2u64] = encoded[2];
         buf[off + 3u64] = encoded[3];
+    }
+}
+
+public const PE_IMPORT_EMIT_OK: u8 = 0u8;
+public const PE_IMPORT_EMIT_ERR_SUBSYSTEM: u8 = 1u8;
+public const PE_IMPORT_EMIT_ERR_IMPORT_TABLE: u8 = 2u8;
+public const PE_IMPORT_EMIT_ERR_THUNK_PATCH: u8 = 3u8;
+public const PE_IMPORT_EMIT_ERR_IAT_CALL_PATCH: u8 = 4u8;
+public const PE_IMPORT_EMIT_ERR_RDATA_RVA: u8 = 5u8;
+public const PE_IMPORT_EMIT_ERR_CONTAINER: u8 = 6u8;
+public const PE_IMPORT_EMIT_ERR_BUFFER_TOO_SMALL: u8 = 7u8;
+
+public data PeEmitWithImportsResult [copy] {
+    ok: bool;
+    status: u8;
+    detail_code: u8;
+    output_too_small: bool;
+    bytes_written: u64;
+    plan: |sec|::PeSectionsPlan;
+    layout: |sec|::FinalImageLayout;
+    entry_rva: u32;
+    import_directory_rva: u32;
+    import_directory_size: u32;
+    iat_rva: u32;
+    iat_size: u32;
+    library_count: u64;
+}
+
+machine empty_pe_sections_plan(
+) -> |sec|::PeSectionsPlan
+    reaches none
+{
+    |sec|::PeSectionsPlan {
+        ok: false,
+        section_count: 0u64,
+        headers_size: 0u64,
+        text_virtual_size: 0u64,
+        text_raw: 0u64,
+        text_raw_size: 0u64,
+        has_rdata: false,
+        rdata_rva: 0u32,
+        rdata_virtual_size: 0u64,
+        rdata_raw: 0u64,
+        rdata_raw_size: 0u64,
+        has_data: false,
+        data_rva: 0u32,
+        data_raw: 0u64,
+        data_raw_size: 0u64,
+        has_reloc: false,
+        reloc_rva: 0u32,
+        reloc_raw: 0u64,
+        reloc_raw_size: 0u64,
+        has_bss: false,
+        bss_rva: 0u32,
+        size_of_image: 0u32
+    }
+}
+
+machine fail_emit_with_imports(
+    status: u8,
+    detail_code: u8,
+    output_too_small: bool,
+    plan: |sec|::PeSectionsPlan
+) -> PeEmitWithImportsResult
+    ensures result.bytes_written == 0u64
+    reaches none
+{
+    PeEmitWithImportsResult {
+        ok: false,
+        status: status,
+        detail_code: detail_code,
+        output_too_small: output_too_small,
+        bytes_written: 0u64,
+        plan: plan,
+        layout: |sec|::FinalImageLayout { text_address: 0u64, data_address: 0u64, bss_address: 0u64 },
+        entry_rva: 0u32,
+        import_directory_rva: 0u32,
+        import_directory_size: 0u32,
+        iat_rva: 0u32,
+        iat_size: 0u32,
+        library_count: 0u64
+    }
+}
+
+// Emits a 64-bit PE32+ executable with optional Windows DLL import directory,
+// ILT/IAT tables in `.rdata`, and `.text` import thunk / direct `CALL [rip + disp32]`
+// IAT slot patching (mirrors `emit_pe.rs::emit_pe`).
+public machine emit_pe_executable_with_imports(
+    isa: u8,
+    subsystem: u16,
+    stack_reserve: u64,
+    entry_text_offset: u64,
+    bss_size: u64,
+    text_bytes: @mutable [u8],
+    text_length: u64,
+    data_bytes: @[u8],
+    reloc_bytes: @[u8],
+    import_name_pool: @[u8],
+    imports: @[|imp|::PeImportSpec],
+    thunks: @[|imp|::PeImportThunkRecord],
+    iat_call_sites: @[|imp|::PeIatCallSite],
+    scratch_groups: @mutable [|imp|::PeLibraryGroup],
+    scratch_next_in_library: @mutable [u64],
+    scratch_hint_name_offsets: @mutable [u64],
+    out_iat_table_offsets: @mutable [u64],
+    rdata_scratch: @mutable [u8],
+    out: @mutable [u8]
+) -> PeEmitWithImportsResult
+    requires text_length <= text_bytes.length
+    ensures result.bytes_written <= out.length
+{
+    let empty_plan: |sec|::PeSectionsPlan = empty_pe_sections_plan();
+    let empty_section: [u8; 0] = [];
+    match imports.length == 0u64 {
+        true ->
+            match thunks.length > 0u64 {
+                true -> fail_emit_with_imports(PE_IMPORT_EMIT_ERR_THUNK_PATCH, |thk|::THUNK_ERR_BOUNDS, false, empty_plan),
+                false ->
+                    match iat_call_sites.length > 0u64 {
+                        true -> fail_emit_with_imports(PE_IMPORT_EMIT_ERR_IAT_CALL_PATCH, |thk|::THUNK_ERR_BOUNDS, false, empty_plan),
+                        false -> {
+                            let spec: PeContainerSpec = PeContainerSpec {
+                                isa: isa,
+                                kind: PE_KIND_EXECUTABLE,
+                                subsystem: subsystem,
+                                stack_reserve: stack_reserve,
+                                entry_text_offset: entry_text_offset,
+                                bss_size: bss_size,
+                                import_directory_rva: 0u32,
+                                import_directory_size: 0u32,
+                                iat_rva: 0u32,
+                                iat_size: 0u32,
+                                export_directory_rva: 0u32,
+                                export_directory_size: 0u32,
+                                exception_directory_rva: 0u32,
+                                exception_directory_size: 0u32
+                            };
+                            let emitted: PeEmitResult = emit_pe_container(
+                                spec,
+                                @text_bytes[0u64..text_length],
+                                @empty_section[..],
+                                data_bytes,
+                                reloc_bytes,
+                                out
+                            );
+                            match !emitted.ok {
+                                true -> {
+                                    let status: u8 = match emitted.output_too_small {
+                                        true -> PE_IMPORT_EMIT_ERR_BUFFER_TOO_SMALL,
+                                        false -> PE_IMPORT_EMIT_ERR_CONTAINER
+                                    };
+                                    fail_emit_with_imports(status, 0u8, emitted.output_too_small, emitted.plan)
+                                },
+                                false ->
+                                    PeEmitWithImportsResult {
+                                        ok: true,
+                                        status: PE_IMPORT_EMIT_OK,
+                                        detail_code: 0u8,
+                                        output_too_small: false,
+                                        bytes_written: emitted.bytes_written,
+                                        plan: emitted.plan,
+                                        layout: emitted.layout,
+                                        entry_rva: emitted.entry_rva,
+                                        import_directory_rva: 0u32,
+                                        import_directory_size: 0u32,
+                                        iat_rva: 0u32,
+                                        iat_size: 0u32,
+                                        library_count: 0u64
+                                    }
+                            }
+                        }
+                    }
+            },
+        false ->
+            match subsystem >= 10u16 && subsystem <= 12u16 {
+                true -> fail_emit_with_imports(PE_IMPORT_EMIT_ERR_SUBSYSTEM, 1u8, false, empty_plan),
+                false -> {
+                    let rdata_rva_opt: |sec|::OptU32 = |sec|::next_section_rva(|hdr|::TEXT_RVA, text_length);
+                    match !rdata_rva_opt.some {
+                        true -> fail_emit_with_imports(PE_IMPORT_EMIT_ERR_RDATA_RVA, 1u8, false, empty_plan),
+                        false -> {
+                            let import_table: |imp|::PeImportTableResult = |imp|::emit_pe_import_table(
+                                import_name_pool,
+                                imports,
+                                rdata_rva_opt.value,
+                                scratch_groups,
+                                scratch_next_in_library,
+                                scratch_hint_name_offsets,
+                                out_iat_table_offsets,
+                                rdata_scratch
+                            );
+                            match import_table.status != |imp|::IMPORT_TABLE_OK {
+                                true -> fail_emit_with_imports(PE_IMPORT_EMIT_ERR_IMPORT_TABLE, import_table.status, false, empty_plan),
+                                false ->
+                                    match import_table.import_directory_size > 4294967295u64 || import_table.iat_size > 4294967295u64 || import_table.bytes_written > rdata_scratch.length {
+                                        true -> fail_emit_with_imports(PE_IMPORT_EMIT_ERR_IMPORT_TABLE, |imp|::IMPORT_TABLE_ERR_RVA_OVERFLOW, false, empty_plan),
+                                        false -> {
+                                            let text_address: u64 = |hdr|::IMAGE_BASE + (|hdr|::TEXT_RVA as u64);
+                                            let thunk_status: u8 = match thunks.length > 0u64 {
+                                                true ->
+                                                    |imp|::patch_pe_import_thunks(
+                                                        isa,
+                                                        text_address,
+                                                        import_table.import_directory_rva,
+                                                        thunks,
+                                                        @out_iat_table_offsets[..],
+                                                        @mutable text_bytes[0u64..text_length]
+                                                    ),
+                                                false -> |thk|::THUNK_OK
+                                            };
+                                            match thunk_status != |thk|::THUNK_OK {
+                                                true -> fail_emit_with_imports(PE_IMPORT_EMIT_ERR_THUNK_PATCH, thunk_status, false, empty_plan),
+                                                false -> {
+                                                    let iat_call_status: u8 = match iat_call_sites.length > 0u64 {
+                                                        true ->
+                                                            |imp|::patch_pe_iat_calls(
+                                                                isa,
+                                                                text_address,
+                                                                import_table.import_directory_rva,
+                                                                iat_call_sites,
+                                                                @out_iat_table_offsets[..],
+                                                                @mutable text_bytes[0u64..text_length]
+                                                            ),
+                                                        false -> |thk|::THUNK_OK
+                                                    };
+                                                    match iat_call_status != |thk|::THUNK_OK {
+                                                        true -> fail_emit_with_imports(PE_IMPORT_EMIT_ERR_IAT_CALL_PATCH, iat_call_status, false, empty_plan),
+                                                        false -> {
+                                                            let import_dir_size_u32: u32 = import_table.import_directory_size as u32;
+                                                            let iat_size_u32: u32 = import_table.iat_size as u32;
+                                                            let spec: PeContainerSpec = PeContainerSpec {
+                                                                isa: isa,
+                                                                kind: PE_KIND_EXECUTABLE,
+                                                                subsystem: subsystem,
+                                                                stack_reserve: stack_reserve,
+                                                                entry_text_offset: entry_text_offset,
+                                                                bss_size: bss_size,
+                                                                import_directory_rva: import_table.import_directory_rva,
+                                                                import_directory_size: import_dir_size_u32,
+                                                                iat_rva: import_table.iat_rva,
+                                                                iat_size: iat_size_u32,
+                                                                export_directory_rva: 0u32,
+                                                                export_directory_size: 0u32,
+                                                                exception_directory_rva: 0u32,
+                                                                exception_directory_size: 0u32
+                                                            };
+                                                            let emitted: PeEmitResult = emit_pe_container(
+                                                                spec,
+                                                                @text_bytes[0u64..text_length],
+                                                                @rdata_scratch[0u64..import_table.bytes_written],
+                                                                data_bytes,
+                                                                reloc_bytes,
+                                                                out
+                                                            );
+                                                            match !emitted.ok {
+                                                                true -> {
+                                                                    let status: u8 = match emitted.output_too_small {
+                                                                        true -> PE_IMPORT_EMIT_ERR_BUFFER_TOO_SMALL,
+                                                                        false -> PE_IMPORT_EMIT_ERR_CONTAINER
+                                                                    };
+                                                                    fail_emit_with_imports(status, 0u8, emitted.output_too_small, emitted.plan)
+                                                                },
+                                                                false ->
+                                                                    PeEmitWithImportsResult {
+                                                                        ok: true,
+                                                                        status: PE_IMPORT_EMIT_OK,
+                                                                        detail_code: 0u8,
+                                                                        output_too_small: false,
+                                                                        bytes_written: emitted.bytes_written,
+                                                                        plan: emitted.plan,
+                                                                        layout: emitted.layout,
+                                                                        entry_rva: emitted.entry_rva,
+                                                                        import_directory_rva: import_table.import_directory_rva,
+                                                                        import_directory_size: import_dir_size_u32,
+                                                                        iat_rva: import_table.iat_rva,
+                                                                        iat_size: iat_size_u32,
+                                                                        library_count: import_table.library_count
+                                                                    }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
     }
 }

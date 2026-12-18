@@ -104,3 +104,80 @@ public machine pe_validate_import_thunk_footprints(
 ) -> u8 {
     |imp|::validate_pe_import_thunk_footprints(isa, text, thunks, expected_footprint_hash, regions)
 }
+
+public machine pe_install_import_thunks(
+    isa: u8,
+    text_length: u64,
+    import_count: u64,
+    out_thunks: @mutable [|imp|::PeImportThunkRecord],
+    text: @mutable [u8]
+) -> |imp|::PeInstallThunksResult {
+    |imp|::install_pe_import_thunks(isa, text_length, import_count, out_thunks, text)
+}
+
+public machine pe_patch_iat_calls(
+    isa: u8,
+    text_address: u64,
+    import_directory_rva: u32,
+    call_sites: @[|imp|::PeIatCallSite],
+    iat_table_offsets: @[u64],
+    text: @mutable [u8]
+) -> u8 {
+    |imp|::patch_pe_iat_calls(isa, text_address, import_directory_rva, call_sites, iat_table_offsets, text)
+}
+
+public machine pe_patch_thunk_calls(
+    isa: u8,
+    call_sites: @[|imp|::PeIatCallSite],
+    thunks: @[|imp|::PeImportThunkRecord],
+    text: @mutable [u8]
+) -> u8 {
+    |imp|::patch_pe_thunk_calls(isa, call_sites, thunks, text)
+}
+
+public machine pe_emit_executable_with_imports(
+    isa: u8,
+    subsystem: u16,
+    stack_reserve: u64,
+    entry_text_offset: u64,
+    bss_size: u64,
+    text_bytes: @mutable [u8],
+    text_length: u64,
+    data_bytes: @[u8],
+    reloc_bytes: @[u8],
+    import_name_pool: @[u8],
+    imports: @[|imp|::PeImportSpec],
+    thunks: @[|imp|::PeImportThunkRecord],
+    iat_call_sites: @[|imp|::PeIatCallSite],
+    scratch_groups: @mutable [|imp|::PeLibraryGroup],
+    scratch_next_in_library: @mutable [u64],
+    scratch_hint_name_offsets: @mutable [u64],
+    out_iat_table_offsets: @mutable [u64],
+    rdata_scratch: @mutable [u8],
+    out: @mutable [u8]
+) -> |epe|::PeEmitWithImportsResult
+    requires text_length <= text_bytes.length
+    ensures result.bytes_written <= out.length
+{
+    |epe|::emit_pe_executable_with_imports(
+        isa,
+        subsystem,
+        stack_reserve,
+        entry_text_offset,
+        bss_size,
+        text_bytes,
+        text_length,
+        data_bytes,
+        reloc_bytes,
+        import_name_pool,
+        imports,
+        thunks,
+        iat_call_sites,
+        scratch_groups,
+        scratch_next_in_library,
+        scratch_hint_name_offsets,
+        out_iat_table_offsets,
+        rdata_scratch,
+        out
+    )
+}

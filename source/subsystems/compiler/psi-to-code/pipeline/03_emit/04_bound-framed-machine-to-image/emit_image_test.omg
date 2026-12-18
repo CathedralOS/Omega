@@ -9,6 +9,7 @@ use {frame_application}/frame_application.omg as frame_app;
 use {native_image_elf}/static_executable.omg as image_elf;
 use {image_pe}/emit_pe.omg as image_pe;
 use {image_pe}/headers.omg as pe_headers;
+use {image_pe}/imports.omg as pe_imports;
 use {image_emission_structural_validation}/structural_validation.omg;
 use {native_artifact_emission_and_identity}/artifact_emission_and_identity.omg as artifact_emission;
 
@@ -840,6 +841,300 @@ public machine test_stage04_unbounded_slice_emission_above_caps(
     }
 }
 
+machine test_stage04_pe32_with_dll_imports_and_iat_calls(
+    test_state: @mutable EmitTestWorkspace
+)
+    crashes? Trap
+{
+    let model_id: [u8; 32] = sample_digest(0x41u8);
+    let empty_activations: [|bound_entries|::BoundFixedActivationCall; 0] = [];
+    let empty_homes: [|structural_validation|::IncomingHomeRow; 0] = [];
+    let empty_data: [u8; 0] = [];
+    let pe_slots: [|emit_stage|::BoundFrameSlotSpec; 1] = [|emit_stage|::BoundFrameSlotSpec { view_id: |frame_code|::X86_VIEW_RBX, offset_bytes: 40u64, size_bytes: 8u64 }];
+
+    // Pool: "kernel32.dll" (0..12), "WriteFile" (12..21), "ExitProcess" (21..32).
+    let import_pool: [u8; 32] = "kernel32.dllWriteFileExitProcess";
+    let pe_imports_list: [|pe_imports|::PeImportSpec; 2] = [
+        |pe_imports|::PeImportSpec {
+            library: |pe_imports|::PeImportNameSpan { offset: 0u64, length: 12u64 },
+            is_ordinal: false,
+            ordinal: 0u16,
+            export_name: |pe_imports|::PeImportNameSpan { offset: 12u64, length: 9u64 }
+        },
+        |pe_imports|::PeImportSpec {
+            library: |pe_imports|::PeImportNameSpan { offset: 0u64, length: 12u64 },
+            is_ordinal: false,
+            ordinal: 0u16,
+            export_name: |pe_imports|::PeImportNameSpan { offset: 21u64, length: 11u64 }
+        }
+    ];
+    let x86_body: [|emit_stage|::BoundBodyInstruction; 4] = [
+        |emit_stage|::BoundBodyInstruction {
+            opcode: |emit_stage|::BODY_OP_LOAD_CONST_U64,
+            destination_view_id: |frame_code|::X86_VIEW_RAX,
+            immediate_value: 0u64
+        },
+        |emit_stage|::BoundBodyInstruction {
+            opcode: |emit_stage|::BODY_OP_CALL_IMPORT,
+            destination_view_id: 0u16,
+            immediate_value: 0u64
+        },
+        |emit_stage|::BoundBodyInstruction {
+            opcode: |emit_stage|::BODY_OP_CALL_IMPORT,
+            destination_view_id: 0u16,
+            immediate_value: 1u64
+        },
+        |emit_stage|::BoundBodyInstruction {
+            opcode: |emit_stage|::BODY_OP_RETURN,
+            destination_view_id: 0u16,
+            immediate_value: 0u64
+        }
+    ];
+    let pe_request: |emit_stage|::Stage04EmitRequest = |emit_stage|::Stage04EmitRequest {
+        target_architecture: |target_profile|::ARCH_X86_64,
+        object_format: |target_profile|::FMT_COFF,
+        bound_body: sealed_bound_body(56u32, 1u32),
+        model_identity: model_id,
+        canonical_model_identity: model_id,
+        committed_frame_bytes: 56u64,
+        probe_interval_bytes: 4096u64,
+        probe_touches: 0u32,
+        bss_size: 0u64,
+        bss_alignment: 16u64,
+        evidence_scope_tag: |artifact_emission|::SCOPE_UNOPTIMIZED_COMPLETE,
+        pe_subsystem: |emit_stage|::PE_SUBSYSTEM_CONSOLE,
+        pe_stack_reserve: |image_pe|::WINDOWS_LOADER_STACK_RESERVE
+    };
+
+    // 1. Positive x86-64: non-zero import directory & IAT RVAs, valid Optional Header Data Directories,
+    //    and patched `CALL QWORD PTR [rip + disp32]` (`ff 15 <disp32>`) in `.text`.
+    let pe_res: |emit_stage|::Stage04EmittedImageResult = |emit_stage|::emit_bound_framed_image_with_pe_imports(
+        pe_request,
+        @empty_activations[..],
+        @pe_slots[..],
+        @x86_body[..],
+        @empty_homes[..],
+        @empty_data[..],
+        @import_pool[..],
+        @pe_imports_list[..],
+        @mutable test_state.emit_workspace,
+        @mutable test_state.output_image[..]
+    );
+    require_true(pe_res.status == |emit_stage|::EMIT_OK);
+    require_true(pe_res.import_directory_rva == 0x2000u32);
+    require_true(pe_res.import_directory_size == 40u32);
+    require_true(pe_res.iat_rva > pe_res.import_directory_rva && pe_res.iat_rva % 8u32 == 0u32);
+    require_true(pe_res.iat_size == 24u32);
+
+    // Optional Header Data Directory[1] (Import Table) at 0x110 and Data Directory[12] (IAT) at 0x168.
+    let dir_imp_rva: u32 = |codec_bytes|::u32_from_le_bytes(
+        test_state.output_image[0x110u64],
+        test_state.output_image[0x111u64],
+        test_state.output_image[0x112u64],
+        test_state.output_image[0x113u64]
+    );
+    let dir_imp_sz: u32 = |codec_bytes|::u32_from_le_bytes(
+        test_state.output_image[0x114u64],
+        test_state.output_image[0x115u64],
+        test_state.output_image[0x116u64],
+        test_state.output_image[0x117u64]
+    );
+    let dir_iat_rva: u32 = |codec_bytes|::u32_from_le_bytes(
+        test_state.output_image[0x168u64],
+        test_state.output_image[0x169u64],
+        test_state.output_image[0x16au64],
+        test_state.output_image[0x16bu64]
+    );
+    let dir_iat_sz: u32 = |codec_bytes|::u32_from_le_bytes(
+        test_state.output_image[0x16cu64],
+        test_state.output_image[0x16du64],
+        test_state.output_image[0x16eu64],
+        test_state.output_image[0x16fu64]
+    );
+    require_true(dir_imp_rva == pe_res.import_directory_rva && dir_imp_sz == pe_res.import_directory_size);
+    require_true(dir_iat_rva == pe_res.iat_rva && dir_iat_sz == pe_res.iat_size);
+
+    // Verify both `CALL [rip + disp32]` opcodes (`ff 15`) and non-zero patched displacements in `.text`.
+    match pe_res.prologue_byte_count <= 256u64 && pe_res.body_byte_count >= 13u64 && pe_res.body_byte_count <= 256u64 && pe_res.iat_rva >= 0x2000u32
+            && pe_res.iat_rva <= 0x100000u32 {
+        false -> require_true(false),
+        true -> {
+            let call0_off: u64 = pe_res.prologue_byte_count + (pe_res.body_byte_count - 13u64);
+            let call1_off: u64 = call0_off + 6u64;
+            require_true(byte_at(@test_state.output_image[..], pe_res.text_file_offset, call0_off) == 0xffu8);
+            require_true(byte_at(@test_state.output_image[..], pe_res.text_file_offset, call0_off + 1u64) == 0x15u8);
+            require_true(byte_at(@test_state.output_image[..], pe_res.text_file_offset, call1_off) == 0xffu8);
+            require_true(byte_at(@test_state.output_image[..], pe_res.text_file_offset, call1_off + 1u64) == 0x15u8);
+            let disp0: u32 = |codec_bytes|::u32_from_le_bytes(
+                byte_at(@test_state.output_image[..], pe_res.text_file_offset, call0_off + 2u64),
+                byte_at(@test_state.output_image[..], pe_res.text_file_offset, call0_off + 3u64),
+                byte_at(@test_state.output_image[..], pe_res.text_file_offset, call0_off + 4u64),
+                byte_at(@test_state.output_image[..], pe_res.text_file_offset, call0_off + 5u64)
+            );
+            let disp1: u32 = |codec_bytes|::u32_from_le_bytes(
+                byte_at(@test_state.output_image[..], pe_res.text_file_offset, call1_off + 2u64),
+                byte_at(@test_state.output_image[..], pe_res.text_file_offset, call1_off + 3u64),
+                byte_at(@test_state.output_image[..], pe_res.text_file_offset, call1_off + 4u64),
+                byte_at(@test_state.output_image[..], pe_res.text_file_offset, call1_off + 5u64)
+            );
+            let expect_disp0: u32 = pe_res.iat_rva - (|pe_headers|::TEXT_RVA + ((call0_off + 6u64) as u32));
+            let expect_disp1: u32 = (pe_res.iat_rva + 8u32) - (|pe_headers|::TEXT_RVA + ((call1_off + 6u64) as u32));
+            require_true(disp0 == expect_disp0 && disp1 == expect_disp1);
+        }
+    };
+
+    // 2. Positive AArch64 PE32+ with `BODY_OP_CALL_IMPORT` -> installed 12-byte thunk + `.rdata` IAT.
+    let arm_slots: [|emit_stage|::BoundFrameSlotSpec; 2] = [
+        |emit_stage|::BoundFrameSlotSpec { view_id: 38u16, offset_bytes: 0u64, size_bytes: 8u64 },
+        |emit_stage|::BoundFrameSlotSpec { view_id: 40u16, offset_bytes: 8u64, size_bytes: 8u64 }
+    ];
+    let arm_body: [|emit_stage|::BoundBodyInstruction; 2] = [
+        |emit_stage|::BoundBodyInstruction {
+            opcode: |emit_stage|::BODY_OP_CALL_IMPORT,
+            destination_view_id: 0u16,
+            immediate_value: 0u64
+        },
+        |emit_stage|::BoundBodyInstruction {
+            opcode: |emit_stage|::BODY_OP_RETURN,
+            destination_view_id: 0u16,
+            immediate_value: 0u64
+        }
+    ];
+    let a64_pe_req: |emit_stage|::Stage04EmitRequest = |emit_stage|::Stage04EmitRequest {
+        target_architecture: |target_profile|::ARCH_AARCH64,
+        object_format: |target_profile|::FMT_COFF,
+        bound_body: sealed_bound_body(32u32, 2u32),
+        model_identity: model_id,
+        canonical_model_identity: model_id,
+        committed_frame_bytes: 32u64,
+        probe_interval_bytes: 16384u64,
+        probe_touches: 0u32,
+        bss_size: 0u64,
+        bss_alignment: 16u64,
+        evidence_scope_tag: |artifact_emission|::SCOPE_UNOPTIMIZED_COMPLETE,
+        pe_subsystem: |emit_stage|::PE_SUBSYSTEM_CONSOLE,
+        pe_stack_reserve: |image_pe|::WINDOWS_LOADER_STACK_RESERVE
+    };
+    let a64_res: |emit_stage|::Stage04EmittedImageResult = |emit_stage|::emit_bound_framed_image_with_pe_imports(
+        a64_pe_req,
+        @empty_activations[..],
+        @arm_slots[..],
+        @arm_body[..],
+        @empty_homes[..],
+        @empty_data[..],
+        @import_pool[..],
+        @pe_imports_list[..],
+        @mutable test_state.emit_workspace,
+        @mutable test_state.output_image[..]
+    );
+    require_true(a64_res.status == |emit_stage|::EMIT_OK);
+    require_true(a64_res.import_directory_rva == 0x2000u32 && a64_res.iat_rva > 0x2000u32 && a64_res.iat_rva % 8u32 == 0u32);
+
+    // 3. Fail-closed negative twins:
+    // 3a. PE imports on non-COFF format (ELF) refuse fail-closed.
+    let elf_with_pe_imp: |emit_stage|::Stage04EmitRequest = |emit_stage|::Stage04EmitRequest {
+        target_architecture: |target_profile|::ARCH_X86_64,
+        object_format: |target_profile|::FMT_ELF,
+        bound_body: sealed_bound_body(56u32, 1u32),
+        model_identity: model_id,
+        canonical_model_identity: model_id,
+        committed_frame_bytes: 56u64,
+        probe_interval_bytes: 4096u64,
+        probe_touches: 0u32,
+        bss_size: 0u64,
+        bss_alignment: 16u64,
+        evidence_scope_tag: |artifact_emission|::SCOPE_UNOPTIMIZED_COMPLETE,
+        pe_subsystem: |emit_stage|::PE_SUBSYSTEM_CONSOLE,
+        pe_stack_reserve: |image_pe|::WINDOWS_LOADER_STACK_RESERVE
+    };
+    let elf_imp_err: |emit_stage|::Stage04EmittedImageResult = |emit_stage|::emit_bound_framed_image_with_pe_imports(
+        elf_with_pe_imp,
+        @empty_activations[..],
+        @pe_slots[..],
+        @x86_body[..],
+        @empty_homes[..],
+        @empty_data[..],
+        @import_pool[..],
+        @pe_imports_list[..],
+        @mutable test_state.emit_workspace,
+        @mutable test_state.output_image[..]
+    );
+    require_true(elf_imp_err.status == |emit_stage|::EMIT_ERR_PE_IMPORT);
+
+    // 3b. `BODY_OP_CALL_IMPORT` with out-of-range import index refuses fail-closed.
+    let bad_call_body: [|emit_stage|::BoundBodyInstruction; 2] = [
+        |emit_stage|::BoundBodyInstruction {
+            opcode: |emit_stage|::BODY_OP_CALL_IMPORT,
+            destination_view_id: 0u16,
+            immediate_value: 99u64
+        },
+        |emit_stage|::BoundBodyInstruction {
+            opcode: |emit_stage|::BODY_OP_RETURN,
+            destination_view_id: 0u16,
+            immediate_value: 0u64
+        }
+    ];
+    let bad_idx_err: |emit_stage|::Stage04EmittedImageResult = |emit_stage|::emit_bound_framed_image_with_pe_imports(
+        pe_request,
+        @empty_activations[..],
+        @pe_slots[..],
+        @bad_call_body[..],
+        @empty_homes[..],
+        @empty_data[..],
+        @import_pool[..],
+        @pe_imports_list[..],
+        @mutable test_state.emit_workspace,
+        @mutable test_state.output_image[..]
+    );
+    require_true(bad_idx_err.status == |emit_stage|::EMIT_ERR_BODY_ENCODING);
+
+    // 3c. EFI subsystem (10) with PE imports refuses fail-closed.
+    let efi_req: |emit_stage|::Stage04EmitRequest = |emit_stage|::Stage04EmitRequest {
+        target_architecture: |target_profile|::ARCH_X86_64,
+        object_format: |target_profile|::FMT_COFF,
+        bound_body: sealed_bound_body(56u32, 1u32),
+        model_identity: model_id,
+        canonical_model_identity: model_id,
+        committed_frame_bytes: 56u64,
+        probe_interval_bytes: 4096u64,
+        probe_touches: 0u32,
+        bss_size: 0u64,
+        bss_alignment: 16u64,
+        evidence_scope_tag: |artifact_emission|::SCOPE_UNOPTIMIZED_COMPLETE,
+        pe_subsystem: 10u16,
+        pe_stack_reserve: |image_pe|::WINDOWS_LOADER_STACK_RESERVE
+    };
+    let efi_err: |emit_stage|::Stage04EmittedImageResult = |emit_stage|::emit_bound_framed_image_with_pe_imports(
+        efi_req,
+        @empty_activations[..],
+        @pe_slots[..],
+        @x86_body[..],
+        @empty_homes[..],
+        @empty_data[..],
+        @import_pool[..],
+        @pe_imports_list[..],
+        @mutable test_state.emit_workspace,
+        @mutable test_state.output_image[..]
+    );
+    require_true(efi_err.status == |emit_stage|::EMIT_ERR_PE_IMPORT);
+
+    // 3d. Malformed empty DLL name refuses fail-closed.
+    let empty_name_imports: [|pe_imports|::PeImportSpec; 1] = [|pe_imports|::PeImportSpec { library: |pe_imports|::PeImportNameSpan { offset: 0u64, length: 0u64 }, is_ordinal: false, ordinal: 0u16, export_name: |pe_imports|::PeImportNameSpan { offset: 12u64, length: 9u64 } }];
+    let bad_dll_err: |emit_stage|::Stage04EmittedImageResult = |emit_stage|::emit_bound_framed_image_with_pe_imports(
+        pe_request,
+        @empty_activations[..],
+        @pe_slots[..],
+        @arm_body[..],
+        @empty_homes[..],
+        @empty_data[..],
+        @import_pool[..],
+        @empty_name_imports[..],
+        @mutable test_state.emit_workspace,
+        @mutable test_state.output_image[..]
+    );
+    require_true(bad_dll_err.status == |emit_stage|::EMIT_ERR_PE_IMPORT);
+}
+
 // Compile the group once. Each case still starts with fresh local storage.
 public machine test_emit_image_cases(
     test_state: @mutable EmitTestWorkspace
@@ -851,4 +1146,5 @@ public machine test_emit_image_cases(
     with_emit_workspace::<test_stage04_negative_twins_fail_closed>();
     with_emit_workspace::<test_stage04_aarch64_probed_multipage_frame>();
     with_emit_workspace::<test_stage04_unbounded_slice_emission_above_caps>();
+    with_emit_workspace::<test_stage04_pe32_with_dll_imports_and_iat_calls>();
 }
