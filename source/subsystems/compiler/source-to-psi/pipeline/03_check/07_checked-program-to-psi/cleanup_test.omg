@@ -158,3 +158,34 @@ public machine test_short_circuit_carries_roots_only_along_continuing_edges(
     |fixtures|::require_ok(|edges|::plan(@program, 0, 5, @mutable layout) == 5);
     |fixtures|::require_ok(layout.order[1] == 1 && |edges|::block_id(@layout, 4) == 4);
 }
+
+public machine test_retained_sum_parameters_discard_only_live_owned_roots(
+    bufs: @mutable |fixtures|::CanonicalPsiartTestBufs
+)
+    satisfies CleanupTests::run
+    crashes? Trap
+{
+    let input: @mutable |codec|::CanonicalPublishInput = @mutable bufs.workspace.input;
+    input.structural_types[0] = |codec|::PublishedStructuralTypeSpec {
+        id: 1,
+        multiplicity: |tags|::MULTIPLICITY_AFFINE,
+        shape_tag: |types|::TAG_SUM,
+        descriptor_cleanup: true,
+        no_code_affine_cleanup: true,
+        ..
+    };
+    input.structural_type_count = 1;
+    |fixtures|::require_ok(|codec|::push_parameter_place(input, 0, 1, |tags|::ACCESS_OWNED, false) == 1);
+    |fixtures|::require_ok(|codec|::push_parameter_place(input, 0, 1, |tags|::ACCESS_SHARED_BORROW, false) == 2);
+    |fixtures|::require_ok(|codec|::push_parameter_place(input, 0, 1, |tags|::ACCESS_OWNED, false) == 3);
+    |fixtures|::require_ok(|cleanup|::return_discards(input, |cleanup|::BlockRoots { .. }, 0, 0, false));
+    |fixtures|::require_ok(input.cleanup_action_count == 2 && input.cleanup_actions[0].place_id == 3 && input.cleanup_actions[1].place_id == 1);
+
+    // On the other arm, the call already took the first parameter.
+    input.struct_args[0] = |codec|::PublishedStructArg { place_id: 1, access: |tags|::ACCESS_OWNED, .. };
+    input.struct_arg_count = 1;
+    |fixtures|::require_ok(|cleanup|::return_discards(input, |cleanup|::BlockRoots { .. }, 0, 1, false));
+    |fixtures|::require_ok(input.cleanup_action_count == 3 && input.cleanup_actions[2].place_id == 3);
+    input.structural_types[0].no_code_affine_cleanup = false;
+    |fixtures|::require_ok(!|cleanup|::return_discards(input, |cleanup|::BlockRoots { .. }, 0, 2, false));
+}
