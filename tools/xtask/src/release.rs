@@ -3,7 +3,7 @@
 use crate::{execution, repository};
 use package_compilation::toolchain_library;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -80,6 +80,21 @@ fn invoke(
     Ok(output)
 }
 
+// Resolve target symlinks (such as mbx's target link on Windows) before invoking
+// tar, because Windows bsdtar refuses to extract through a symlinked working dir.
+fn resolve_directory(path: &Path) -> Result<PathBuf> {
+    let canonical = fs::canonicalize(path)?;
+    #[cfg(windows)]
+    if let Some(stripped) = canonical
+        .to_str()
+        .and_then(|text| text.strip_prefix(r"\\?\"))
+        .filter(|text| !text.starts_with(r"UNC\"))
+    {
+        return Ok(PathBuf::from(stripped));
+    }
+    Ok(canonical)
+}
+
 fn bundle(version: &str) -> Result<()> {
     if !version.starts_with(|character: char| character.is_ascii_digit())
         || !version
@@ -92,9 +107,9 @@ fn bundle(version: &str) -> Result<()> {
     let commit = clean_commit(&root)?;
     let target = host()?;
     let stem = format!("omega-{version}-{target}");
-    let work = root
-        .join("target")
-        .join(format!("bundle-{}", std::process::id()));
+    let target_dir = root.join("target");
+    fs::create_dir_all(&target_dir)?;
+    let work = resolve_directory(&target_dir)?.join(format!("bundle-{}", std::process::id()));
     fs::create_dir(&work)?;
     eprintln!("release-bundle: working in {}", work.display());
     let stage = work.join(&stem);
