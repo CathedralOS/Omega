@@ -3698,3 +3698,283 @@ public machine test_batch_and_abstraction_unbounded_beyond_128_nodes_and_64_decl
         }
     }
 }
+
+public machine test_levels_unbounded_slices()
+    satisfies PsiMathematicalKernelTests::run
+    crashes? Trap
+{
+    // Build two 72-parameter universe level maxima (> 16 MAX_NORMAL_PARAMS and > 64 MAX_WORK_STACK):
+    // - fwd_root: left-nested max of succ(u_0), succ(u_1), ..., succ(u_71)
+    // - rev_root: left-nested max of succ(u_71), succ(u_70), ..., succ(u_0)
+    // - sub_root: left-nested max of succ(u_0), ..., succ(u_70) (strictly <= fwd_root)
+    mutable nodes: [|lv|::LevelNode; 1024] = zero_value::<[|lv|::LevelNode; 1024]>();
+    mutable len: u32 = 0u32;
+
+    // Allocate leaf handles succ(u_0) .. succ(u_71) into leaves[0..72].
+    mutable leaves: [u32; 72] = zero_value::<[u32; 72]>();
+    len = build_succ_params(@mutable nodes[..], len, @mutable leaves[..], 0u64);
+    require_true(len == 144u32);
+
+    // Build left-nested max trees (deep left spine forces > 64 pending/work stack frames!).
+    let sub_built: |lv|::LevelAllocResult = build_left_max_fwd(@mutable nodes[..], len, @leaves[..], leaves[0u64], 1u64, 71u64);
+    require_true(sub_built.status == |lv|::LEVEL_OK);
+    let sub_root: u32 = sub_built.handle;
+    len = sub_built.next_len;
+
+    let fwd_built: |lv|::LevelAllocResult = |lv|::level_maximum(@mutable nodes[..], len, sub_root, leaves[71u64]);
+    require_true(fwd_built.status == |lv|::LEVEL_OK);
+    let fwd_root: u32 = fwd_built.handle;
+    len = fwd_built.next_len;
+
+    let rev_built: |lv|::LevelAllocResult = build_left_max_rev(@mutable nodes[..], len, @leaves[..], leaves[71u64], 71u64);
+    require_true(rev_built.status == |lv|::LEVEL_OK);
+    let rev_root: u32 = rev_built.handle;
+    len = rev_built.next_len;
+
+    // 1. level_parameter_arity_into beyond 64 stack frames:
+    require_true(|lv|::level_parameter_arity(@nodes[..], len, fwd_root) == |lv|::U32_MAX);
+    mutable arity_pend: [u32; 128] = zero_value::<[u32; 128]>();
+    let a_ok: |lv|::LevelArityResult = |lv|::level_parameter_arity_into(@nodes[..], len, fwd_root, @mutable arity_pend[..], 4096u64);
+    require_true(a_ok.ok && a_ok.arity == 72u32);
+    mutable tiny_pend: [u32; 16] = zero_value::<[u32; 16]>();
+    let a_oom: |lv|::LevelArityResult = |lv|::level_parameter_arity_into(@nodes[..], len, fwd_root, @mutable tiny_pend[..], 4096u64);
+    require_true(!a_oom.ok && a_oom.arity == |lv|::U32_MAX);
+
+    // 2. level_normalize_into beyond 16 params and 64 stack frames:
+    let legacy_norm: |lv|::NormalLevel = |lv|::level_normalize(@nodes[..], len, fwd_root);
+    require_true(!legacy_norm.ok);
+
+    mutable lp: [u32; 72] = zero_value::<[u32; 72]>();
+    mutable lo: [u64; 72] = zero_value::<[u64; 72]>();
+    mutable rp: [u32; 72] = zero_value::<[u32; 72]>();
+    mutable ro: [u64; 72] = zero_value::<[u64; 72]>();
+    mutable pend_h: [u32; 128] = zero_value::<[u32; 128]>();
+    mutable pend_off: [u64; 128] = zero_value::<[u64; 128]>();
+
+    let n_ok: |lv|::NormalLevelHeader = |lv|::level_normalize_into(
+        @nodes[..],
+        len,
+        rev_root,
+        @mutable lp[..],
+        @mutable lo[..],
+        @mutable pend_h[..],
+        @mutable pend_off[..],
+        4096u64
+    );
+    require_true(n_ok.ok && n_ok.count == 72u64 && n_ok.constant == 0u64 && n_ok.max_param_offset == 1u64);
+    require_true(lp[0u64] == 0u32 && lo[0u64] == 1u64 && lp[71u64] == 71u32 && lo[71u64] == 1u64);
+
+    // Fail-closed on undersized param slice (16 < 72):
+    mutable tiny_p: [u32; 16] = zero_value::<[u32; 16]>();
+    mutable tiny_o: [u64; 16] = zero_value::<[u64; 16]>();
+    let n_oom: |lv|::NormalLevelHeader = |lv|::level_normalize_into(
+        @nodes[..],
+        len,
+        rev_root,
+        @mutable tiny_p[..],
+        @mutable tiny_o[..],
+        @mutable pend_h[..],
+        @mutable pend_off[..],
+        4096u64
+    );
+    require_true(!n_oom.ok);
+
+    // 3. levels_equal_into, sorts_equal_into, and level_leq_into on 72-param levels:
+    let eq_res: |lv|::LevelCompareResult = |lv|::levels_equal_into(
+        @nodes[..],
+        len,
+        fwd_root,
+        rev_root,
+        @mutable lp[..],
+        @mutable lo[..],
+        @mutable rp[..],
+        @mutable ro[..],
+        @mutable pend_h[..],
+        @mutable pend_off[..],
+        4096u64
+    );
+    require_true(eq_res.ok && eq_res.holds);
+
+    let sort_eq: |lv|::LevelCompareResult = |lv|::sorts_equal_into(
+        @nodes[..],
+        len,
+        |lv|::Sort { kind: |lv|::SORT_TYPE, level: fwd_root },
+        |lv|::Sort { kind: |lv|::SORT_TYPE, level: rev_root },
+        @mutable lp[..],
+        @mutable lo[..],
+        @mutable rp[..],
+        @mutable ro[..],
+        @mutable pend_h[..],
+        @mutable pend_off[..],
+        4096u64
+    );
+    require_true(sort_eq.ok && sort_eq.holds);
+
+    let leq_yes: |lv|::LevelCompareResult = |lv|::level_leq_into(
+        @nodes[..],
+        len,
+        sub_root,
+        rev_root,
+        @mutable lp[..],
+        @mutable lo[..],
+        @mutable rp[..],
+        @mutable ro[..],
+        @mutable pend_h[..],
+        @mutable pend_off[..],
+        4096u64
+    );
+    require_true(leq_yes.ok && leq_yes.holds);
+
+    let leq_no: |lv|::LevelCompareResult = |lv|::level_leq_into(
+        @nodes[..],
+        len,
+        rev_root,
+        sub_root,
+        @mutable lp[..],
+        @mutable lo[..],
+        @mutable rp[..],
+        @mutable ro[..],
+        @mutable pend_h[..],
+        @mutable pend_off[..],
+        4096u64
+    );
+    require_true(leq_no.ok && !leq_no.holds);
+
+    // 4. level_instantiate_into beyond 64-frame work stack:
+    let c5: |lv|::LevelAllocResult = |lv|::level_constant(@mutable nodes[..], len, 5u32);
+    require_true(c5.status == |lv|::LEVEL_OK);
+    len = c5.next_len;
+    mutable args: [u32; 72] = zero_value::<[u32; 72]>();
+    fill_const_args(@mutable args[..], c5.handle, 0u64);
+
+    // Legacy 64-frame wrapper overflows work stack on depth-72 spine.
+    let legacy_inst: |lv|::LevelAllocResult = |lv|::level_instantiate(@mutable nodes[..], len, fwd_root, @args[..]);
+    require_true(legacy_inst.status == |lv|::LEVEL_ERR_STACK_OVERFLOW);
+
+    mutable wk: [u8; 256] = zero_value::<[u8; 256]>();
+    mutable wh: [u32; 256] = zero_value::<[u32; 256]>();
+    mutable vals: [u32; 256] = zero_value::<[u32; 256]>();
+    let inst_ok: |lv|::LevelAllocResult = |lv|::level_instantiate_into(
+        @mutable nodes[..],
+        len,
+        fwd_root,
+        @args[..],
+        @mutable wk[..],
+        @mutable wh[..],
+        @mutable vals[..],
+        8192u64
+    );
+    require_true(inst_ok.status == |lv|::LEVEL_OK);
+    let inst_idx: u64 = inst_ok.handle as u64;
+    require_true(inst_idx < nodes.length && nodes[inst_idx].tag == |lv|::LEVEL_CONSTANT && nodes[inst_idx].payload == 6u32);
+
+    // Fail-closed on undersized work_kind slice (16):
+    mutable tiny_wk: [u8; 16] = zero_value::<[u8; 16]>();
+    let inst_oom: |lv|::LevelAllocResult = |lv|::level_instantiate_into(
+        @mutable nodes[..],
+        inst_ok.next_len,
+        fwd_root,
+        @args[..],
+        @mutable tiny_wk[..],
+        @mutable wh[..],
+        @mutable vals[..],
+        8192u64
+    );
+    require_true(inst_oom.status == |lv|::LEVEL_ERR_STACK_OVERFLOW);
+
+    machine build_succ_params(
+        nodes: @mutable [|lv|::LevelNode],
+        len: u32,
+        leaves: @mutable [u32],
+        i: u64
+    ) -> u32
+        requires leaves.length == 72u64 && i <= 72u64
+        terminates by 72u64 - i
+        crashes? Trap
+    {
+        transition i < 72u64 {
+            false -> len,
+            true -> {
+                let p: |lv|::LevelAllocResult = |lv|::level_parameter(nodes, len, i as u32);
+                require_true(p.status == |lv|::LEVEL_OK);
+                let s: |lv|::LevelAllocResult = |lv|::level_successor(nodes, p.next_len, p.handle);
+                require_true(s.status == |lv|::LEVEL_OK);
+                leaves[i] = s.handle;
+                build_succ_params(nodes, s.next_len, leaves, i + 1u64)
+            }
+        }
+    }
+
+    machine build_left_max_fwd(
+        nodes: @mutable [|lv|::LevelNode],
+        len: u32,
+        leaves: @[u32],
+        acc: u32,
+        i: u64,
+        limit: u64
+    ) -> |lv|::LevelAllocResult
+        requires limit <= leaves.length && i <= limit
+        terminates by limit - i
+    {
+        transition i < limit {
+            false -> |lv|::LevelAllocResult {
+                    status: |lv|::LEVEL_OK,
+                    handle: acc,
+                    next_len: len,
+                    unbound_param: 0u32
+                },
+            true -> {
+                let m: |lv|::LevelAllocResult = |lv|::level_maximum(nodes, len, acc, leaves[i]);
+                match m.status == |lv|::LEVEL_OK {
+                    true -> build_left_max_fwd(nodes, m.next_len, leaves, m.handle, i + 1u64, limit),
+                    _ -> m
+                }
+            }
+        }
+    }
+
+    machine build_left_max_rev(
+        nodes: @mutable [|lv|::LevelNode],
+        len: u32,
+        leaves: @[u32],
+        acc: u32,
+        rem: u64
+    ) -> |lv|::LevelAllocResult
+        requires rem <= leaves.length
+        terminates by rem
+    {
+        transition rem > 0u64 {
+            false -> |lv|::LevelAllocResult {
+                    status: |lv|::LEVEL_OK,
+                    handle: acc,
+                    next_len: len,
+                    unbound_param: 0u32
+                },
+            true -> {
+                let idx: u64 = rem - 1u64;
+                let m: |lv|::LevelAllocResult = |lv|::level_maximum(nodes, len, acc, leaves[idx]);
+                match m.status == |lv|::LEVEL_OK {
+                    true -> build_left_max_rev(nodes, m.next_len, leaves, m.handle, idx),
+                    _ -> m
+                }
+            }
+        }
+    }
+
+    machine fill_const_args(
+        args: @mutable [u32],
+        val: u32,
+        i: u64
+    )
+        requires i <= args.length
+        terminates by args.length - i
+    {
+        transition i < args.length {
+            true -> {
+                args[i] = val;
+                fill_const_args(args, val, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+}

@@ -22,6 +22,7 @@ public const LEVEL_ERR_UNBOUND_PARAMETER: u8 = 5u8;
 
 public const MAX_NORMAL_PARAMS: u64 = 16u64;
 public const MAX_WORK_STACK: u64 = 64u64;
+public const DEFAULT_LEVEL_STEPS: u64 = 65536u64;
 
 public data LevelNode [copy] {
     tag: u8;
@@ -40,6 +41,23 @@ public data LevelAllocResult [copy] {
     handle: u32;
     next_len: u32;
     unbound_param: u32;
+}
+
+public data LevelArityResult [copy] {
+    ok: bool;
+    arity: u32;
+}
+
+public data NormalLevelHeader [copy] {
+    ok: bool;
+    constant: u64;
+    max_param_offset: u64;
+    count: u64;
+}
+
+public data LevelCompareResult [copy] {
+    ok: bool;
+    holds: bool;
 }
 
 public data NormalLevel [copy] {
@@ -163,29 +181,21 @@ public machine level_maximum(
     }
 }
 
-public machine level_parameter_arity(
+/// Caller-owned slice variant of `level_parameter_arity` supporting unbounded
+/// work stacks and caller-specified step budgets. Fails closed (`ok == false, arity == U32_MAX`)
+/// on empty/overflowed `pending`, exhausted `step_budget`, or invalid node handle/tag.
+public machine level_parameter_arity_into(
     nodes: @[LevelNode],
     len: u32,
-    root: u32
-) -> u32 {
-    mutable pending: [u32; 64];
-    zero_u32(@mutable pending[..], 0u64);
-    pending[0u64] = root;
-    walk(nodes, len, @mutable pending[..], 1u64, 0u32, 65536u64)
-
-    machine zero_u32(
-        buf: @mutable [u32],
-        slot_index: u64
-    )
-        requires slot_index <= buf.length
-        terminates by buf.length - slot_index
-    {
-        transition slot_index < buf.length {
-            true -> {
-                buf[slot_index] = 0u32;
-                zero_u32(buf, slot_index + 1u64)
-            },
-            _ -> {}
+    root: u32,
+    pending: @mutable [u32],
+    step_budget: u64
+) -> LevelArityResult {
+    match pending.length == 0u64 {
+        true -> LevelArityResult { ok: false, arity: U32_MAX },
+        _ -> {
+            pending[0u64] = root;
+            walk(nodes, len, pending, 1u64, 0u32, step_budget)
         }
     }
 
@@ -196,15 +206,15 @@ public machine level_parameter_arity(
         sp: u64,
         arity: u32,
         remaining_steps: u64
-    ) -> u32
+    ) -> LevelArityResult
         requires sp <= pending.length
         terminates by remaining_steps
     {
         transition sp == 0u64 {
-            true -> arity,
+            true -> LevelArityResult { ok: true, arity: arity },
             _ -> {
                 transition remaining_steps == 0u64 {
-                    true -> U32_MAX,
+                    true -> LevelArityResult { ok: false, arity: U32_MAX },
                     _ -> {
                         let next_sp: u64 = sp - 1u64;
                         let cur: u32 = pending[next_sp];
@@ -236,12 +246,12 @@ public machine level_parameter_arity(
                                                 pending[sp] = n.left;
                                                 walk(nodes, len, pending, sp + 1u64, arity, remaining_steps - 1u64)
                                             },
-                                            _ -> U32_MAX
+                                            _ -> LevelArityResult { ok: false, arity: U32_MAX }
                                         },
-                                    _ -> U32_MAX
+                                    _ -> LevelArityResult { ok: false, arity: U32_MAX }
                                 }
                             },
-                            _ -> U32_MAX
+                            _ -> LevelArityResult { ok: false, arity: U32_MAX }
                         }
                     }
                 }
@@ -250,257 +260,240 @@ public machine level_parameter_arity(
     }
 }
 
-machine normal_level_empty(
-) -> NormalLevel {
-    NormalLevel {
-        ok: true,
-        constant: 0u64,
-        max_param_offset: 0u64,
-        count: 0u64,
-        params: [
-            0u32,
-            0u32,
-            0u32,
-            0u32,
-            0u32,
-            0u32,
-            0u32,
-            0u32,
-            0u32,
-            0u32,
-            0u32,
-            0u32,
-            0u32,
-            0u32,
-            0u32,
-            0u32
-        ],
-        offsets: [
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64
-        ]
-    }
+public machine level_parameter_arity(
+    nodes: @[LevelNode],
+    len: u32,
+    root: u32
+) -> u32 {
+    mutable pending: [u32; 64] = zero_value::<[u32; 64]>();
+    let res: LevelArityResult = level_parameter_arity_into(nodes, len, root, @mutable pending[..], DEFAULT_LEVEL_STEPS);
+    res.arity
 }
 
-machine normal_record_param(
-    form: @mutable NormalLevel,
+machine normal_record_param_slice(
+    hdr: @mutable NormalLevelHeader,
+    out_params: @mutable [u32],
+    out_offsets: @mutable [u64],
+    param_cap: u64,
     param: u32,
     offset: u64
-) {
-    match offset > form.constant {
+)
+    requires param_cap <= out_params.length && param_cap <= out_offsets.length && hdr.count <= param_cap
+{
+    match offset > hdr.constant {
         true -> {
-            form.constant = offset;
+            hdr.constant = offset;
         },
         _ -> {}
     };
-    match offset > form.max_param_offset {
+    match offset > hdr.max_param_offset {
         true -> {
-            form.max_param_offset = offset;
+            hdr.max_param_offset = offset;
         },
         _ -> {}
     };
-    let n: u64 = form.count;
+    let n: u64 = hdr.count;
     match n == 0u64 {
-        true -> {
-            form.params[0u64] = param;
-            form.offsets[0u64] = offset;
-            form.count = 1u64;
-        },
-        _ ->
-            match n <= MAX_NORMAL_PARAMS {
+        true ->
+            match param_cap > 0u64 {
                 true -> {
-                    let last_index: u64 = n - 1u64;
-                    let last_param: u32 = form.params[last_index];
-                    match param > last_param {
-                        true ->
-                            match n < MAX_NORMAL_PARAMS {
-                                true -> {
-                                    form.params[n] = param;
-                                    form.offsets[n] = offset;
-                                    form.count = n + 1u64;
-                                },
-                                _ -> {
-                                    form.ok = false;
-                                }
-                            },
-                        _ ->
-                            match param == last_param {
-                                true ->
-                                    match offset > form.offsets[last_index] {
-                                        true -> {
-                                            form.offsets[last_index] = offset;
-                                        },
-                                        _ -> {}
-                                    },
-                                _ -> insert_sorted(form, param, offset, n)
-                            }
-                    }
+                    out_params[0u64] = param;
+                    out_offsets[0u64] = offset;
+                    hdr.count = 1u64;
                 },
                 _ -> {
-                    form.ok = false;
+                    hdr.ok = false;
                 }
+            },
+        _ -> {
+            let last_index: u64 = n - 1u64;
+            let last_param: u32 = out_params[last_index];
+            match param > last_param {
+                true ->
+                    match n < param_cap {
+                        true -> {
+                            out_params[n] = param;
+                            out_offsets[n] = offset;
+                            hdr.count = n + 1u64;
+                        },
+                        _ -> {
+                            hdr.ok = false;
+                        }
+                    },
+                _ ->
+                    match param == last_param {
+                        true ->
+                            match offset > out_offsets[last_index] {
+                                true -> {
+                                    out_offsets[last_index] = offset;
+                                },
+                                _ -> {}
+                            },
+                        _ -> insert_sorted(hdr, out_params, out_offsets, param_cap, param, offset, n)
+                    }
             }
+        }
     }
 
     machine lower_bound_param(
-        form: @NormalLevel,
+        params: @[u32],
         target: u32,
-        low_index: u64,
-        high_index: u64,
-        steps_remaining: u64
+        start: u64,
+        span: u64
     ) -> u64
-        requires low_index <= high_index && high_index <= MAX_NORMAL_PARAMS
-        ensures result <= high_index
-        terminates by steps_remaining
+        requires start <= params.length && span <= params.length - start
+        ensures result <= params.length
+        terminates by span
     {
-        transition low_index < high_index && steps_remaining > 0u64 {
+        transition span > 0u64 {
+            false -> start,
             true -> {
-                let mid_index: u64 = low_index + (high_index - low_index) / 2u64;
-                match form.params[mid_index] < target {
-                    true -> lower_bound_param(form, target, mid_index + 1u64, high_index, steps_remaining - 1u64),
-                    _ -> lower_bound_param(form, target, low_index, mid_index, steps_remaining - 1u64)
+                let remaining: u64 = span - 1u64;
+                let half: u64 = span / 2u64;
+                match half <= remaining && half < params.length - start {
+                    false -> start,
+                    true -> {
+                        let mid_index: u64 = start + half;
+                        match params[mid_index] < target {
+                            true -> lower_bound_param(params, target, mid_index + 1u64, remaining - half),
+                            _ -> lower_bound_param(params, target, start, half)
+                        }
+                    }
                 }
-            },
-            _ -> low_index
+            }
         }
     }
 
     machine insert_sorted(
-        form: @mutable NormalLevel,
+        hdr: @mutable NormalLevelHeader,
+        out_params: @mutable [u32],
+        out_offsets: @mutable [u64],
+        param_cap: u64,
         param: u32,
         offset: u64,
         n: u64
     )
-        requires n <= MAX_NORMAL_PARAMS
+        requires param_cap <= out_params.length && param_cap <= out_offsets.length && n <= param_cap
     {
-        let insert_at: u64 = lower_bound_param(form, param, 0u64, n, 64u64);
-        match insert_at < n && form.params[insert_at] == param {
+        let insert_at: u64 = lower_bound_param(@out_params[..n], param, 0u64, n);
+        match insert_at < n && out_params[insert_at] == param {
             true ->
-                match offset > form.offsets[insert_at] {
+                match offset > out_offsets[insert_at] {
                     true -> {
-                        form.offsets[insert_at] = offset;
+                        out_offsets[insert_at] = offset;
                     },
                     _ -> {}
                 },
             _ ->
-                match n < MAX_NORMAL_PARAMS {
+                match n < param_cap {
                     true -> {
-                        shift_right(form, n, insert_at);
-                        form.params[insert_at] = param;
-                        form.offsets[insert_at] = offset;
-                        form.count = n + 1u64;
+                        shift_right(out_params, out_offsets, n, insert_at);
+                        out_params[insert_at] = param;
+                        out_offsets[insert_at] = offset;
+                        hdr.count = n + 1u64;
                     },
                     _ -> {
-                        form.ok = false;
+                        hdr.ok = false;
                     }
                 }
         }
     }
 
     machine shift_right(
-        form: @mutable NormalLevel,
+        out_params: @mutable [u32],
+        out_offsets: @mutable [u64],
         pos: u64,
         stop: u64
     )
-        requires stop <= pos && pos < MAX_NORMAL_PARAMS
+        requires stop <= pos && pos < out_params.length && pos < out_offsets.length
         terminates by pos - stop
     {
         transition pos > stop {
             true -> {
                 let prev: u64 = pos - 1u64;
-                form.params[pos] = form.params[prev];
-                form.offsets[pos] = form.offsets[prev];
-                shift_right(form, prev, stop)
+                out_params[pos] = out_params[prev];
+                out_offsets[pos] = out_offsets[prev];
+                shift_right(out_params, out_offsets, prev, stop)
             },
             _ -> {}
         }
     }
 }
 
-public machine level_normalize(
+/// Caller-owned slice variant of `level_normalize` supporting unbounded distinct
+/// parameters and DFS work stacks. Fails closed (`ok == false`) if `pend_h`/`pend_off`
+/// are empty or overflow, `out_params`/`out_offsets` overflow, `step_budget` is
+/// exhausted, or any handle/tag is invalid.
+public machine level_normalize_into(
     nodes: @[LevelNode],
     len: u32,
-    root: u32
-) -> NormalLevel {
-    mutable form: NormalLevel = normal_level_empty();
-    mutable pend_h: [u32; 64];
-    mutable pend_off: [u64; 64];
-    zero_u32(@mutable pend_h[..], 0u64);
-    zero_u64(@mutable pend_off[..], 0u64);
-    pend_h[0u64] = root;
-    pend_off[0u64] = 0u64;
-    walk(nodes, len, @mutable pend_h[..], @mutable pend_off[..], 1u64, @mutable form, 65536u64);
-    match form.ok && form.count > 0u64 && form.max_param_offset >= form.constant {
-        true -> {
-            form.constant = 0u64;
-        },
-        _ -> {}
+    root: u32,
+    out_params: @mutable [u32],
+    out_offsets: @mutable [u64],
+    pend_h: @mutable [u32],
+    pend_off: @mutable [u64],
+    step_budget: u64
+) -> NormalLevelHeader {
+    let param_cap: u64 = match out_params.length <= out_offsets.length {
+        true -> out_params.length,
+        _ -> out_offsets.length
     };
-    form
-
-    machine zero_u32(
-        buf: @mutable [u32],
-        slot_index: u64
-    )
-        requires slot_index <= buf.length
-        terminates by buf.length - slot_index
-    {
-        transition slot_index < buf.length {
-            true -> {
-                buf[slot_index] = 0u32;
-                zero_u32(buf, slot_index + 1u64)
+    let stack_cap: u64 = match pend_h.length <= pend_off.length {
+        true -> pend_h.length,
+        _ -> pend_off.length
+    };
+    match stack_cap == 0u64 {
+        true -> NormalLevelHeader {
+                ok: false,
+                constant: 0u64,
+                max_param_offset: 0u64,
+                count: 0u64
             },
-            _ -> {}
-        }
-    }
-
-    machine zero_u64(
-        buf: @mutable [u64],
-        slot_index: u64
-    )
-        requires slot_index <= buf.length
-        terminates by buf.length - slot_index
-    {
-        transition slot_index < buf.length {
-            true -> {
-                buf[slot_index] = 0u64;
-                zero_u64(buf, slot_index + 1u64)
-            },
-            _ -> {}
+        _ -> {
+            mutable hdr: NormalLevelHeader = NormalLevelHeader {
+                ok: true,
+                constant: 0u64,
+                max_param_offset: 0u64,
+                count: 0u64
+            };
+            pend_h[0u64] = root;
+            pend_off[0u64] = 0u64;
+            walk(nodes, len, out_params, out_offsets, param_cap, pend_h, pend_off, stack_cap, 1u64, @mutable hdr, step_budget);
+            match hdr.ok && hdr.count > 0u64 && hdr.max_param_offset >= hdr.constant {
+                true -> {
+                    hdr.constant = 0u64;
+                },
+                _ -> {}
+            };
+            hdr
         }
     }
 
     machine walk(
         nodes: @[LevelNode],
         len: u32,
+        out_params: @mutable [u32],
+        out_offsets: @mutable [u64],
+        param_cap: u64,
         pend_h: @mutable [u32],
         pend_off: @mutable [u64],
+        stack_cap: u64,
         sp: u64,
-        form: @mutable NormalLevel,
+        hdr: @mutable NormalLevelHeader,
         remaining_steps: u64
     )
-        requires sp <= pend_h.length && pend_off.length == pend_h.length
+        requires param_cap <= out_params.length
+            && param_cap <= out_offsets.length
+            && stack_cap <= pend_h.length
+            && stack_cap <= pend_off.length
+            && sp <= stack_cap
         terminates by remaining_steps
     {
-        transition sp > 0u64 && form.ok {
+        transition sp > 0u64 && hdr.ok {
             true ->
                 match remaining_steps == 0u64 {
                     true -> {
-                        form.ok = false;
+                        hdr.ok = false;
                     },
                     _ -> {
                         let next_sp: u64 = sp - 1u64;
@@ -513,54 +506,212 @@ public machine level_normalize(
                                 match n.tag {
                                     0u8 -> {
                                         let v: u64 = (n.payload as u64) + off;
-                                        match v > form.constant {
+                                        match v > hdr.constant {
                                             true -> {
-                                                form.constant = v;
+                                                hdr.constant = v;
                                             },
                                             _ -> {}
                                         };
-                                        walk(nodes, len, pend_h, pend_off, next_sp, form, remaining_steps - 1u64)
+                                        walk(nodes, len, out_params, out_offsets, param_cap, pend_h, pend_off, stack_cap, next_sp, hdr, remaining_steps - 1u64)
                                     },
-                                    1u8 -> {
-                                        normal_record_param(form, n.payload, off);
-                                        walk(nodes, len, pend_h, pend_off, next_sp, form, remaining_steps - 1u64)
-                                    },
+                                    1u8 ->
+                                        match hdr.count <= param_cap {
+                                            true -> {
+                                                normal_record_param_slice(hdr, out_params, out_offsets, param_cap, n.payload, off);
+                                                walk(
+                                                    nodes,
+                                                    len,
+                                                    out_params,
+                                                    out_offsets,
+                                                    param_cap,
+                                                    pend_h,
+                                                    pend_off,
+                                                    stack_cap,
+                                                    next_sp,
+                                                    hdr,
+                                                    remaining_steps - 1u64
+                                                )
+                                            },
+                                            _ -> {
+                                                hdr.ok = false;
+                                            }
+                                        },
                                     2u8 ->
                                         match off < 1000000u64 {
                                             true -> {
                                                 pend_h[next_sp] = n.left;
                                                 pend_off[next_sp] = off + 1u64;
-                                                walk(nodes, len, pend_h, pend_off, sp, form, remaining_steps - 1u64)
+                                                walk(
+                                                    nodes,
+                                                    len,
+                                                    out_params,
+                                                    out_offsets,
+                                                    param_cap,
+                                                    pend_h,
+                                                    pend_off,
+                                                    stack_cap,
+                                                    sp,
+                                                    hdr,
+                                                    remaining_steps - 1u64
+                                                )
                                             },
                                             _ -> {
-                                                form.ok = false;
+                                                hdr.ok = false;
                                             }
                                         },
                                     3u8 ->
-                                        match sp < pend_h.length {
+                                        match sp < stack_cap {
                                             true -> {
                                                 pend_h[next_sp] = n.right;
                                                 pend_off[next_sp] = off;
                                                 pend_h[sp] = n.left;
                                                 pend_off[sp] = off;
-                                                walk(nodes, len, pend_h, pend_off, sp + 1u64, form, remaining_steps - 1u64)
+                                                walk(
+                                                    nodes,
+                                                    len,
+                                                    out_params,
+                                                    out_offsets,
+                                                    param_cap,
+                                                    pend_h,
+                                                    pend_off,
+                                                    stack_cap,
+                                                    sp + 1u64,
+                                                    hdr,
+                                                    remaining_steps - 1u64
+                                                )
                                             },
                                             _ -> {
-                                                form.ok = false;
+                                                hdr.ok = false;
                                             }
                                         },
                                     _ -> {
-                                        form.ok = false;
+                                        hdr.ok = false;
                                     }
                                 }
                             },
                             _ -> {
-                                form.ok = false;
+                                hdr.ok = false;
                             }
                         }
                     }
                 },
             _ -> {}
+        }
+    }
+}
+
+public machine level_normalize(
+    nodes: @[LevelNode],
+    len: u32,
+    root: u32
+) -> NormalLevel {
+    mutable form: NormalLevel = zero_value::<NormalLevel>();
+    mutable pend_h: [u32; 64] = zero_value::<[u32; 64]>();
+    mutable pend_off: [u64; 64] = zero_value::<[u64; 64]>();
+    let hdr: NormalLevelHeader = level_normalize_into(
+        nodes,
+        len,
+        root,
+        @mutable form.params[..],
+        @mutable form.offsets[..],
+        @mutable pend_h[..],
+        @mutable pend_off[..],
+        DEFAULT_LEVEL_STEPS
+    );
+    form.ok = hdr.ok;
+    form.constant = hdr.constant;
+    form.max_param_offset = hdr.max_param_offset;
+    form.count = hdr.count;
+    form
+}
+
+/// Caller-owned slice variant of `levels_equal` supporting unbounded normal-form
+/// parameter tables and work stacks.
+public machine levels_equal_into(
+    nodes: @[LevelNode],
+    len: u32,
+    left: u32,
+    right: u32,
+    left_params: @mutable [u32],
+    left_offsets: @mutable [u64],
+    right_params: @mutable [u32],
+    right_offsets: @mutable [u64],
+    pend_h: @mutable [u32],
+    pend_off: @mutable [u64],
+    step_budget: u64
+) -> LevelCompareResult {
+    let li: u64 = left as u64;
+    let ri: u64 = right as u64;
+    match left < len && right < len && li < nodes.length && ri < nodes.length {
+        true -> {
+            let ln: LevelNode = nodes[li];
+            let rn: LevelNode = nodes[ri];
+            match ln.tag == LEVEL_CONSTANT && rn.tag == LEVEL_CONSTANT {
+                true -> LevelCompareResult { ok: true, holds: ln.payload == rn.payload },
+                _ ->
+                    match ln.tag == LEVEL_PARAMETER && rn.tag == LEVEL_PARAMETER {
+                        true -> LevelCompareResult { ok: true, holds: ln.payload == rn.payload },
+                        _ ->
+                            match (ln.tag == LEVEL_CONSTANT && rn.tag == LEVEL_PARAMETER) || (ln.tag == LEVEL_PARAMETER && rn.tag == LEVEL_CONSTANT) {
+                                true -> LevelCompareResult { ok: true, holds: false },
+                                _ -> {
+                                    let lf: NormalLevelHeader = level_normalize_into(nodes, len, left, left_params, left_offsets, pend_h, pend_off, step_budget);
+                                    let rf: NormalLevelHeader = level_normalize_into(
+                                        nodes,
+                                        len,
+                                        right,
+                                        right_params,
+                                        right_offsets,
+                                        pend_h,
+                                        pend_off,
+                                        step_budget
+                                    );
+                                    match lf.ok && rf.ok {
+                                        false -> LevelCompareResult { ok: false, holds: false },
+                                        true ->
+                                            match lf.constant == rf.constant && lf.count == rf.count && lf.count <= left_params.length && lf.count <= left_offsets.length
+                                                    && rf.count <= right_params.length && rf.count <= right_offsets.length {
+                                                true ->
+                                                    LevelCompareResult {
+                                                        ok: true,
+                                                        holds: eq_pairs(
+                                                            @left_params[..],
+                                                            @left_offsets[..],
+                                                            @right_params[..],
+                                                            @right_offsets[..],
+                                                            lf.count,
+                                                            0u64
+                                                        )
+                                                    },
+                                                _ -> LevelCompareResult { ok: true, holds: false }
+                                            }
+                                    }
+                                }
+                            }
+                    }
+            }
+        },
+        _ -> LevelCompareResult { ok: false, holds: false }
+    }
+
+    machine eq_pairs(
+        lp: @[u32],
+        lo: @[u64],
+        rp: @[u32],
+        ro: @[u64],
+        count: u64,
+        pair_index: u64
+    ) -> bool
+        requires count <= lp.length && count <= lo.length && count <= rp.length && count <= ro.length && pair_index <= count
+        terminates by count - pair_index
+    {
+        transition pair_index < count {
+            true ->
+                match lp[pair_index] == rp[pair_index] && lo[pair_index] == ro[pair_index] {
+                    true -> eq_pairs(lp, lo, rp, ro, count, pair_index + 1u64),
+                    _ -> false
+                },
+            _ -> true
         }
     }
 }
@@ -571,6 +722,43 @@ public machine levels_equal(
     left: u32,
     right: u32
 ) -> bool {
+    mutable lp: [u32; 16] = zero_value::<[u32; 16]>();
+    mutable lo: [u64; 16] = zero_value::<[u64; 16]>();
+    mutable rp: [u32; 16] = zero_value::<[u32; 16]>();
+    mutable ro: [u64; 16] = zero_value::<[u64; 16]>();
+    mutable pend_h: [u32; 64] = zero_value::<[u32; 64]>();
+    mutable pend_off: [u64; 64] = zero_value::<[u64; 64]>();
+    let res: LevelCompareResult = levels_equal_into(
+        nodes,
+        len,
+        left,
+        right,
+        @mutable lp[..],
+        @mutable lo[..],
+        @mutable rp[..],
+        @mutable ro[..],
+        @mutable pend_h[..],
+        @mutable pend_off[..],
+        DEFAULT_LEVEL_STEPS
+    );
+    res.ok && res.holds
+}
+
+/// Caller-owned slice variant of `level_leq` supporting unbounded normal-form
+/// parameter tables and work stacks.
+public machine level_leq_into(
+    nodes: @[LevelNode],
+    len: u32,
+    left: u32,
+    right: u32,
+    left_params: @mutable [u32],
+    left_offsets: @mutable [u64],
+    right_params: @mutable [u32],
+    right_offsets: @mutable [u64],
+    pend_h: @mutable [u32],
+    pend_off: @mutable [u64],
+    step_budget: u64
+) -> LevelCompareResult {
     let li: u64 = left as u64;
     let ri: u64 = right as u64;
     match left < len && right < len && li < nodes.length && ri < nodes.length {
@@ -578,40 +766,97 @@ public machine levels_equal(
             let ln: LevelNode = nodes[li];
             let rn: LevelNode = nodes[ri];
             match ln.tag == LEVEL_CONSTANT && rn.tag == LEVEL_CONSTANT {
-                true -> ln.payload == rn.payload,
+                true -> LevelCompareResult { ok: true, holds: ln.payload <= rn.payload },
                 _ ->
-                    match ln.tag == LEVEL_PARAMETER && rn.tag == LEVEL_PARAMETER {
-                        true -> ln.payload == rn.payload,
+                    match ln.tag == LEVEL_CONSTANT && ln.payload == 0u32 && rn.tag == LEVEL_PARAMETER {
+                        true -> LevelCompareResult { ok: true, holds: true },
                         _ ->
-                            match (ln.tag == LEVEL_CONSTANT && rn.tag == LEVEL_PARAMETER) || (ln.tag == LEVEL_PARAMETER && rn.tag == LEVEL_CONSTANT) {
-                                true -> false,
+                            match ln.tag == LEVEL_PARAMETER && rn.tag == LEVEL_PARAMETER {
+                                true -> LevelCompareResult { ok: true, holds: ln.payload == rn.payload },
                                 _ -> {
-                                    let lf: NormalLevel = level_normalize(nodes, len, left);
-                                    let rf: NormalLevel = level_normalize(nodes, len, right);
-                                    match lf.ok && rf.ok && lf.constant == rf.constant && lf.count == rf.count && lf.count <= MAX_NORMAL_PARAMS {
-                                        true -> eq_pairs(lf, rf, 0u64),
-                                        _ -> false
+                                    let lf: NormalLevelHeader = level_normalize_into(nodes, len, left, left_params, left_offsets, pend_h, pend_off, step_budget);
+                                    let rf: NormalLevelHeader = level_normalize_into(
+                                        nodes,
+                                        len,
+                                        right,
+                                        right_params,
+                                        right_offsets,
+                                        pend_h,
+                                        pend_off,
+                                        step_budget
+                                    );
+                                    match lf.ok && rf.ok && lf.count <= left_params.length && lf.count <= left_offsets.length && rf.count <= right_params.length
+                                            && rf.count <= right_offsets.length {
+                                        true -> {
+                                            let l_floor: u64 = match lf.constant >= lf.max_param_offset {
+                                                true -> lf.constant,
+                                                _ -> lf.max_param_offset
+                                            };
+                                            let r_floor: u64 = match rf.constant >= rf.max_param_offset {
+                                                true -> rf.constant,
+                                                _ -> rf.max_param_offset
+                                            };
+                                            match l_floor > r_floor {
+                                                true -> LevelCompareResult { ok: true, holds: false },
+                                                _ ->
+                                                    LevelCompareResult {
+                                                        ok: true,
+                                                        holds: merge_check(
+                                                            @left_params[..],
+                                                            @left_offsets[..],
+                                                            lf.count,
+                                                            @right_params[..],
+                                                            @right_offsets[..],
+                                                            rf.count,
+                                                            0u64,
+                                                            0u64
+                                                        )
+                                                    }
+                                            }
+                                        },
+                                        _ -> LevelCompareResult { ok: false, holds: false }
                                     }
                                 }
                             }
                     }
             }
         },
-        _ -> false
+        _ -> LevelCompareResult { ok: false, holds: false }
     }
 
-    machine eq_pairs(
-        lf: NormalLevel,
-        rf: NormalLevel,
-        pair_index: u64
+    machine merge_check(
+        l_params: @[u32],
+        l_offsets: @[u64],
+        l_count: u64,
+        r_params: @[u32],
+        r_offsets: @[u64],
+        r_count: u64,
+        left_index: u64,
+        right_index: u64
     ) -> bool
-        requires lf.count == rf.count && lf.count <= MAX_NORMAL_PARAMS && pair_index <= lf.count
-        terminates by lf.count - pair_index
+        requires l_count <= l_params.length
+            && l_count <= l_offsets.length
+            && r_count <= r_params.length
+            && r_count <= r_offsets.length
+            && left_index <= l_count
+            && right_index <= r_count
+        terminates by r_count - right_index
     {
-        transition pair_index < lf.count {
+        transition left_index < l_count {
             true ->
-                match lf.params[pair_index] == rf.params[pair_index] && lf.offsets[pair_index] == rf.offsets[pair_index] {
-                    true -> eq_pairs(lf, rf, pair_index + 1u64),
+                match right_index < r_count {
+                    true -> {
+                        let lp: u32 = l_params[left_index];
+                        let rp: u32 = r_params[right_index];
+                        match rp < lp {
+                            true -> merge_check(l_params, l_offsets, l_count, r_params, r_offsets, r_count, left_index, right_index + 1u64),
+                            _ ->
+                                match rp == lp && l_offsets[left_index] <= r_offsets[right_index] {
+                                    true -> merge_check(l_params, l_offsets, l_count, r_params, r_offsets, r_count, left_index + 1u64, right_index + 1u64),
+                                    _ -> false
+                                }
+                        }
+                    },
                     _ -> false
                 },
             _ -> true
@@ -625,76 +870,45 @@ public machine level_leq(
     left: u32,
     right: u32
 ) -> bool {
-    let li: u64 = left as u64;
-    let ri: u64 = right as u64;
-    match left < len && right < len && li < nodes.length && ri < nodes.length {
-        true -> {
-            let ln: LevelNode = nodes[li];
-            let rn: LevelNode = nodes[ri];
-            match ln.tag == LEVEL_CONSTANT && rn.tag == LEVEL_CONSTANT {
-                true -> ln.payload <= rn.payload,
-                _ ->
-                    match ln.tag == LEVEL_CONSTANT && ln.payload == 0u32 && rn.tag == LEVEL_PARAMETER {
-                        true -> true,
-                        _ ->
-                            match ln.tag == LEVEL_PARAMETER && rn.tag == LEVEL_PARAMETER {
-                                true -> ln.payload == rn.payload,
-                                _ -> {
-                                    let lf: NormalLevel = level_normalize(nodes, len, left);
-                                    let rf: NormalLevel = level_normalize(nodes, len, right);
-                                    match lf.ok && rf.ok && lf.count <= MAX_NORMAL_PARAMS && rf.count <= MAX_NORMAL_PARAMS {
-                                        true -> {
-                                            let l_floor: u64 = match lf.constant >= lf.max_param_offset {
-                                                true -> lf.constant,
-                                                _ -> lf.max_param_offset
-                                            };
-                                            let r_floor: u64 = match rf.constant >= rf.max_param_offset {
-                                                true -> rf.constant,
-                                                _ -> rf.max_param_offset
-                                            };
-                                            match l_floor > r_floor {
-                                                true -> false,
-                                                _ -> merge_check(lf, rf, 0u64, 0u64)
-                                            }
-                                        },
-                                        _ -> false
-                                    }
-                                }
-                            }
-                    }
-            }
-        },
-        _ -> false
-    }
+    mutable lp: [u32; 16] = zero_value::<[u32; 16]>();
+    mutable lo: [u64; 16] = zero_value::<[u64; 16]>();
+    mutable rp: [u32; 16] = zero_value::<[u32; 16]>();
+    mutable ro: [u64; 16] = zero_value::<[u64; 16]>();
+    mutable pend_h: [u32; 64] = zero_value::<[u32; 64]>();
+    mutable pend_off: [u64; 64] = zero_value::<[u64; 64]>();
+    let res: LevelCompareResult = level_leq_into(
+        nodes,
+        len,
+        left,
+        right,
+        @mutable lp[..],
+        @mutable lo[..],
+        @mutable rp[..],
+        @mutable ro[..],
+        @mutable pend_h[..],
+        @mutable pend_off[..],
+        DEFAULT_LEVEL_STEPS
+    );
+    res.ok && res.holds
+}
 
-    machine merge_check(
-        lf: NormalLevel,
-        rf: NormalLevel,
-        left_index: u64,
-        right_index: u64
-    ) -> bool
-        requires lf.count <= MAX_NORMAL_PARAMS && rf.count <= MAX_NORMAL_PARAMS && left_index <= lf.count && right_index <= rf.count
-        terminates by rf.count - right_index
-    {
-        transition left_index < lf.count {
-            true ->
-                match right_index < rf.count {
-                    true -> {
-                        let lp: u32 = lf.params[left_index];
-                        let rp: u32 = rf.params[right_index];
-                        match rp < lp {
-                            true -> merge_check(lf, rf, left_index, right_index + 1u64),
-                            _ ->
-                                match rp == lp && lf.offsets[left_index] <= rf.offsets[right_index] {
-                                    true -> merge_check(lf, rf, left_index + 1u64, right_index + 1u64),
-                                    _ -> false
-                                }
-                        }
-                    },
-                    _ -> false
-                },
-            _ -> true
-        }
+/// Caller-owned slice variant of `sorts_equal`.
+public machine sorts_equal_into(
+    nodes: @[LevelNode],
+    len: u32,
+    left: Sort,
+    right: Sort,
+    left_params: @mutable [u32],
+    left_offsets: @mutable [u64],
+    right_params: @mutable [u32],
+    right_offsets: @mutable [u64],
+    pend_h: @mutable [u32],
+    pend_off: @mutable [u64],
+    step_budget: u64
+) -> LevelCompareResult {
+    match (left.kind == SORT_TYPE || left.kind == SORT_STRICT) && left.kind == right.kind {
+        false -> LevelCompareResult { ok: true, holds: false },
+        true -> levels_equal_into(nodes, len, left.level, right.level, left_params, left_offsets, right_params, right_offsets, pend_h, pend_off, step_budget)
     }
 }
 
@@ -707,52 +921,33 @@ public machine sorts_equal(
     (left.kind == SORT_TYPE || left.kind == SORT_STRICT) && left.kind == right.kind && levels_equal(nodes, len, left.level, right.level)
 }
 
-// Iterative worklist instantiation matching Rust `map_parameters` 1:1.
-public machine level_instantiate(
+/// Caller-owned slice variant of `level_instantiate` supporting unbounded work
+/// and value stacks and caller-specified step budgets.
+public machine level_instantiate_into(
     nodes: @mutable [LevelNode],
     len: u32,
     root: u32,
-    arguments: @[u32]
+    arguments: @[u32],
+    work_kind: @mutable [u8],
+    work_handle: @mutable [u32],
+    values: @mutable [u32],
+    step_budget: u64
 ) -> LevelAllocResult {
-    mutable work_kind: [u8; 64];
-    mutable work_handle: [u32; 64];
-    mutable values: [u32; 64];
-    zero_u8(@mutable work_kind[..], 0u64);
-    zero_u32(@mutable work_handle[..], 0u64);
-    zero_u32(@mutable values[..], 0u64);
-    work_kind[0] = 0u8;
-    work_handle[0] = root;
-    step(nodes, len, arguments, @mutable work_kind[..], @mutable work_handle[..], 1u64, @mutable values[..], 0u64, 65536u64)
-
-    machine zero_u8(
-        buf: @mutable [u8],
-        slot_index: u64
-    )
-        requires slot_index <= buf.length
-        terminates by buf.length - slot_index
-    {
-        transition slot_index < buf.length {
-            true -> {
-                buf[slot_index] = 0u8;
-                zero_u8(buf, slot_index + 1u64)
+    let work_cap: u64 = match work_kind.length <= work_handle.length {
+        true -> work_kind.length,
+        _ -> work_handle.length
+    };
+    match work_cap == 0u64 || values.length == 0u64 {
+        true -> LevelAllocResult {
+                status: LEVEL_ERR_STACK_OVERFLOW,
+                handle: 0u32,
+                next_len: len,
+                unbound_param: 0u32
             },
-            _ -> {}
-        }
-    }
-
-    machine zero_u32(
-        buf: @mutable [u32],
-        slot_index: u64
-    )
-        requires slot_index <= buf.length
-        terminates by buf.length - slot_index
-    {
-        transition slot_index < buf.length {
-            true -> {
-                buf[slot_index] = 0u32;
-                zero_u32(buf, slot_index + 1u64)
-            },
-            _ -> {}
+        _ -> {
+            work_kind[0u64] = 0u8;
+            work_handle[0u64] = root;
+            step(nodes, len, arguments, work_kind, work_handle, work_cap, 1u64, values, 0u64, step_budget)
         }
     }
 
@@ -762,12 +957,13 @@ public machine level_instantiate(
         arguments: @[u32],
         work_kind: @mutable [u8],
         work_handle: @mutable [u32],
+        work_cap: u64,
         wsp: u64,
         values: @mutable [u32],
         vsp: u64,
         remaining_steps: u64
     ) -> LevelAllocResult
-        requires wsp <= work_kind.length && work_handle.length == work_kind.length && vsp <= values.length
+        requires work_cap <= work_kind.length && work_cap <= work_handle.length && wsp <= work_cap && vsp <= values.length
         terminates by remaining_steps
     {
         transition wsp > 0u64 {
@@ -800,6 +996,7 @@ public machine level_instantiate(
                                                             arguments,
                                                             work_kind,
                                                             work_handle,
+                                                            work_cap,
                                                             next_wsp,
                                                             values,
                                                             vsp + 1u64,
@@ -826,6 +1023,7 @@ public machine level_instantiate(
                                                                     arguments,
                                                                     work_kind,
                                                                     work_handle,
+                                                                    work_cap,
                                                                     next_wsp,
                                                                     values,
                                                                     vsp + 1u64,
@@ -850,7 +1048,7 @@ public machine level_instantiate(
                                                 }
                                             },
                                             2u8 ->
-                                                match work_kind.length >= 2u64 && next_wsp <= work_kind.length - 2u64 {
+                                                match work_cap >= 2u64 && next_wsp <= work_cap - 2u64 {
                                                     true -> {
                                                         work_kind[next_wsp] = 1u8;
                                                         work_handle[next_wsp] = 0u32;
@@ -862,6 +1060,7 @@ public machine level_instantiate(
                                                             arguments,
                                                             work_kind,
                                                             work_handle,
+                                                            work_cap,
                                                             next_wsp + 2u64,
                                                             values,
                                                             vsp,
@@ -876,7 +1075,7 @@ public machine level_instantiate(
                                                         }
                                                 },
                                             3u8 ->
-                                                match work_kind.length >= 3u64 && next_wsp <= work_kind.length - 3u64 {
+                                                match work_cap >= 3u64 && next_wsp <= work_cap - 3u64 {
                                                     true -> {
                                                         work_kind[next_wsp] = 2u8;
                                                         work_handle[next_wsp] = 0u32;
@@ -890,6 +1089,7 @@ public machine level_instantiate(
                                                             arguments,
                                                             work_kind,
                                                             work_handle,
+                                                            work_cap,
                                                             next_wsp + 3u64,
                                                             values,
                                                             vsp,
@@ -928,7 +1128,18 @@ public machine level_instantiate(
                                             true -> built,
                                             _ -> {
                                                 values[vsp - 1u64] = built.handle;
-                                                step(nodes, built.next_len, arguments, work_kind, work_handle, next_wsp, values, vsp, remaining_steps - 1u64)
+                                                step(
+                                                    nodes,
+                                                    built.next_len,
+                                                    arguments,
+                                                    work_kind,
+                                                    work_handle,
+                                                    work_cap,
+                                                    next_wsp,
+                                                    values,
+                                                    vsp,
+                                                    remaining_steps - 1u64
+                                                )
                                             }
                                         }
                                     },
@@ -955,6 +1166,7 @@ public machine level_instantiate(
                                                     arguments,
                                                     work_kind,
                                                     work_handle,
+                                                    work_cap,
                                                     next_wsp,
                                                     values,
                                                     vsp - 1u64,
@@ -977,7 +1189,7 @@ public machine level_instantiate(
                 match vsp == 1u64 {
                     true -> LevelAllocResult {
                             status: LEVEL_OK,
-                            handle: values[0],
+                            handle: values[0u64],
                             next_len: len,
                             unbound_param: 0u32
                         },
@@ -990,4 +1202,17 @@ public machine level_instantiate(
                 }
         }
     }
+}
+
+// Iterative worklist instantiation matching Rust `map_parameters` 1:1.
+public machine level_instantiate(
+    nodes: @mutable [LevelNode],
+    len: u32,
+    root: u32,
+    arguments: @[u32]
+) -> LevelAllocResult {
+    mutable work_kind: [u8; 64] = zero_value::<[u8; 64]>();
+    mutable work_handle: [u32; 64] = zero_value::<[u32; 64]>();
+    mutable values: [u32; 64] = zero_value::<[u32; 64]>();
+    level_instantiate_into(nodes, len, root, arguments, @mutable work_kind[..], @mutable work_handle[..], @mutable values[..], DEFAULT_LEVEL_STEPS)
 }
