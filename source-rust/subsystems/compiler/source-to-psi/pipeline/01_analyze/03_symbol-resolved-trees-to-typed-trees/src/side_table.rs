@@ -42,6 +42,9 @@ use typed_trees::side_table::{
     TypedSideTableCounts,
 };
 
+/// Shared by direct initializer checks and queries reached during Psi execution.
+pub const LATE_CODE_LAYOUT_REASON: &str = "late native code-layout metadata is unavailable to same-product semantic constant, type, layout, or optimization evaluation";
+
 mod generics;
 mod refusals;
 use refusals::Destination;
@@ -3420,6 +3423,42 @@ impl<'input> SideTableTyper<'input> {
         machine_type
     }
 
+    fn type_constant_initializer(
+        &mut self,
+        constant: &ConstDefinition,
+        expected: Option<TypeId>,
+    ) -> Option<TypeId> {
+        let initializer = constant.value();
+        let first = self.refusal_messages.len();
+        // The checked initializer returns the declared carrier even if no
+        // product machine uses the constant.
+        let result = self.type_at_destination(initializer, expected, Destination::Result);
+        // A direct query always demands native metadata. Nested calls stay
+        // subject to the evaluator's control flow and crash checks.
+        if self
+            .dense_index
+            .expression_slot(initializer)
+            .and_then(|slot| self.typed.call_target_for_expression(slot))
+            .and_then(|symbol| self.resolved.intrinsic(symbol))
+            == Some(IntrinsicDeclaration::CodeLayout)
+        {
+            self.record_diagnostic(
+                TypeRefusalKind::ContractMismatch,
+                self.ast.expressions.source_span(initializer),
+                expected,
+                result,
+                LATE_CODE_LAYOUT_REASON.into(),
+            );
+        }
+        for message in &mut self.refusal_messages[first..] {
+            message.insert_str(
+                0,
+                &format!("constant `{}` evaluation: ", constant.name.as_str(self.ast)),
+            );
+        }
+        result
+    }
+
     fn type_const_declaration(
         &mut self,
         constant: &ConstDefinition,
@@ -3452,7 +3491,6 @@ impl<'input> SideTableTyper<'input> {
         let Item::Const(constant) = self.ast.items.item(handle) else {
             unreachable!()
         };
-        let initializer = constant.value();
         let span = constant.name.source_span();
         if started || self.constant_depth >= 64 {
             let message = if started {
@@ -3471,7 +3509,7 @@ impl<'input> SideTableTyper<'input> {
         }
         self.inferred_constants[index].2 = true;
         self.constant_depth += 1;
-        let carrier = self.type_expression(initializer, None);
+        let carrier = self.type_constant_initializer(constant, None);
         self.constant_depth -= 1;
         let Some(carrier) = carrier.filter(|&carrier| {
             !matches!(
@@ -4941,7 +4979,7 @@ impl<'input> SideTableTyper<'input> {
                         .and_then(|slot| self.typed.item_type(slot));
                     let initializer = constant.value();
                     if initializer.is_valid() {
-                        let _ = self.type_expression_with_expected(initializer, expected_type);
+                        let _ = self.type_constant_initializer(constant, expected_type);
                     }
                 }
                 Item::Machine(machine) => {

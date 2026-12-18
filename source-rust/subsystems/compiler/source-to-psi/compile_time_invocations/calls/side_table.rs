@@ -18,6 +18,7 @@ use prepared_source::side_table::{PreparedCallTarget, SpecId};
 use prepared_typed_trees_to_lowered_program::{
     SideTableLoweringInput, lower_from_side_tables_entry_only, lower_from_side_tables_initializer,
 };
+use symbol_resolved_trees_to_typed_trees::LATE_CODE_LAYOUT_REASON;
 use terminal_check_tables::compilation::CompilationForPublication;
 use terminal_check_tables::program::Elaboration;
 use terminal_check_tables::{PreparedCompilation, RootPurpose, TerminalCompilation};
@@ -328,7 +329,6 @@ fn execute_lowered(
         ..Default::default()
     };
 
-    const LATE_CODE_LAYOUT_REASON: &str = "late native code-layout metadata is unavailable to same-product semantic constant, type, layout, or optimization evaluation";
     let mut instance = program.instantiate(request).map_err(|error| match error {
         terminal_interpreter::TerminalArtifactInterpretError::Execution(
             terminal_interpreter::TerminalInterpretError::UnsupportedCapability(

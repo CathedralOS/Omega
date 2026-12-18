@@ -6,7 +6,7 @@
 //! and converts folded scalars into [`build_model::values::BuildTimeValue`] and
 //! canonical encodings.
 
-use diagnostics::{Diagnostic, DriverRefusalKind};
+use diagnostics::{CheckingRefusalKind, Diagnostic, DriverRefusalKind, RefusalKind};
 use prepared_source::side_table::PreparedPayload;
 use prepared_source::side_table::{PreparedConstValue, PreparedSideTable};
 use symbol_resolved_trees::side_table::ResolvedSideTable;
@@ -140,13 +140,16 @@ pub fn prepare_constants_from_side_tables(
                 diagnostic
                     .source_span
                     .get_or_insert(constant.name.source_span());
-                diagnostic.message.insert_str(
-                    0,
-                    &format!(
-                        "while evaluating constant `{}`, ",
-                        constant.name.as_str(syntax)
-                    ),
-                );
+                let name = constant.name.as_str(syntax);
+                let context = match diagnostic.refusal_kind {
+                    Some(RefusalKind::Checking(CheckingRefusalKind::UnprovedCrashCoverage)) => {
+                        "constant evaluation requires proof that no crash route can occur before execution: "
+                    }
+                    _ => "",
+                };
+                diagnostic
+                    .message
+                    .insert_str(0, &format!("constant `{name}` evaluation: {context}"));
             }
             return Err(diagnostics);
         }
