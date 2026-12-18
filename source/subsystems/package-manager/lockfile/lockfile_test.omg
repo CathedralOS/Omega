@@ -2523,3 +2523,189 @@ public machine test_unbounded_lock_target_occurrences_csr_and_fail_closed_valida
         }
     );
 }
+
+machine fill_lock_recovery_24_loop(
+    target_summaries: @mutable [|ltv|::LockTargetSummary],
+    reader_targets: @mutable [|lfr|::LockTargetSectionInput],
+    reader_occurrences: @mutable [|lfr|::LockOccurrenceInput],
+    acc_rows: @mutable [|lab|::AcceptanceStreamRow],
+    dec_rows: @mutable [|hd|::PolicyDecisionRow],
+    idx: u64
+)
+    requires target_summaries.length == 24u64 && reader_targets.length == 24u64 && reader_occurrences.length == 24u64
+    requires acc_rows.length == 24u64 && dec_rows.length == 24u64 && idx <= 24u64
+    terminates by 24u64 - idx
+{
+    transition (idx >= 24u64) {
+        true -> {},
+        false -> {
+            target_summaries[idx] = |ltv|::LockTargetSummary {
+                target_identity: idx + 1u64,
+                source_graph_hash: 777u64,
+                pkg_count: 1u64,
+                dep_request_count: 0u64,
+                authored_request_sum: 0u64,
+                decision_count: 1u64,
+                target_valid: 1u64
+            };
+            reader_targets[idx] = |lfr|::LockTargetSectionInput {
+                target_profile_id: idx + 1u64,
+                source_profile_id: idx + 1u64,
+                source_graph_digest: 777u64,
+                package_count: 1u64,
+                dependency_request_count: 0u64,
+                authored_request_count: 0u64,
+                decision_count: 1u64,
+                occurrence_start: idx,
+                occurrence_count: 1u64
+            };
+            reader_occurrences[idx] = |lfr|::LockOccurrenceInput { package_index: 0u64, purpose: |lfr|::LOCK_PURPOSE_PRODUCT };
+            acc_rows[idx] = |lab|::AcceptanceStreamRow {
+                kind: 1u64,
+                key_id: 100u64 + idx,
+                meaning_len: 8u64,
+                meaning_ends_with_lf: true
+            };
+            dec_rows[idx] = |hd|::PolicyDecisionRow {
+                subject_kind: |hd|::SUBJ_ROW,
+                digest_hi: 0u64,
+                digest_lo: idx,
+                disposition: |hd|::DISP_ACCEPT
+            };
+            fill_lock_recovery_24_loop(target_summaries, reader_targets, reader_occurrences, acc_rows, dec_rows, idx + 1u64)
+        }
+    }
+}
+
+public machine test_admit_package_lock_recovery_slice_24()
+    satisfies LockfilePrimitivesTests::run
+    crashes? Trap
+{
+    // 24 targets, 24 acceptance rows, 24 policy decisions (> legacy 16-entry cap on every table)
+    mutable target_summaries: [|ltv|::LockTargetSummary; 24] = zero_value::<[|ltv|::LockTargetSummary; 24]>();
+    mutable reader_targets: [|lfr|::LockTargetSectionInput; 24] = zero_value::<[|lfr|::LockTargetSectionInput; 24]>();
+    mutable reader_occurrences: [|lfr|::LockOccurrenceInput; 24] = zero_value::<[|lfr|::LockOccurrenceInput; 24]>();
+    mutable acc_rows: [|lab|::AcceptanceStreamRow; 24] = zero_value::<[|lab|::AcceptanceStreamRow; 24]>();
+    mutable dec_rows: [|hd|::PolicyDecisionRow; 24] = zero_value::<[|hd|::PolicyDecisionRow; 24]>();
+    fill_lock_recovery_24_loop(
+        @mutable target_summaries[..],
+        @mutable reader_targets[..],
+        @mutable reader_occurrences[..],
+        @mutable acc_rows[..],
+        @mutable dec_rows[..],
+        0u64
+    );
+
+    let lock_limits: |ltv|::PackageLockLimits = |ltv|::PackageLockLimits {
+        maximum_targets: 32u64,
+        maximum_packages: 64u64,
+        maximum_dependency_requests: 64u64,
+        maximum_decisions: 64u64
+    };
+    let reader_limits: |lfr|::LockRecoveryLimits = |lfr|::LockRecoveryLimits {
+        maximum_targets: 32u64,
+        maximum_packages: 64u64,
+        maximum_dependency_requests: 64u64,
+        maximum_decisions: 64u64
+    };
+    let coords: |ct|::CompCoordinates = |ct|::CompCoordinates {
+        package_id: 10u64,
+        purpose: 0u64,
+        target_id: 1u64,
+        has_exec_profile: false,
+        exec_profile_id: 0u64
+    };
+    let comp_bindings: [|ct|::SemanticBindingRow; 1] = zero_value::<[|ct|::SemanticBindingRow; 1]>();
+    let comp_perms: [|ct|::PermissionRow; 1] = zero_value::<[|ct|::PermissionRow; 1]>();
+    let native_hex: [u8; 1] = zero_value::<[u8; 1]>();
+    mutable native_out: [u8; 32] = zero_value::<[u8; 32]>();
+    mutable comp_budget: |ct|::CompBudget = |ct|::CompBudget { remaining_owned_bytes: 8192u64, remaining_elements: 64u64 };
+    let dec_limits: |hd|::PolicyLimits = |hd|::PolicyLimits { maximum_bytes: 16384u64, maximum_decisions: 32u64 };
+    let sorted_pkgs: [u64; 1] = [10u64];
+    let baselines: [|pm|::PolicyBaselineRow; 1] = [|pm|::PolicyBaselineRow { package_id: 10u64, context_id: 1u32, referenced_pkg: 10u64, has_boundary_owner: false, owner_pkg: 0u64 }];
+
+    let ok_res: |lf|::LockfileRecoveryResult = |lf|::admit_package_lock_recovery_slice(
+        @target_summaries[..],
+        24u64,
+        lock_limits,
+        @reader_targets[..],
+        @reader_occurrences[..],
+        reader_limits,
+        |lab|::CURRENT_ACCEPTANCE_SCHEMA,
+        1024u64,
+        @acc_rows[..],
+        24u64,
+        32u64,
+        16384u64,
+        128u64,
+        1u64,
+        2u64,
+        coords,
+        coords,
+        @comp_bindings[..],
+        0u64,
+        @comp_perms[..],
+        false,
+        @native_hex[0u64..0u64],
+        false,
+        @mutable native_out[..],
+        @mutable comp_budget,
+        777u64,
+        777u64,
+        888u64,
+        888u64,
+        false,
+        @dec_rows[..],
+        24u64,
+        dec_limits,
+        @sorted_pkgs[..],
+        1u64,
+        @baselines[..],
+        1u64
+    );
+    require_true(ok_res.status == |lf|::LOCK_ADMIT_OK && ok_res.targets_validated == 24u64 && ok_res.acceptance_rows == 24u64 && ok_res.decisions_captured == 24u64);
+
+    // Negative twin: 24th target has mismatched source graph hash -> fails closed at LOCK_ERR_TARGETS
+    target_summaries[23u64].source_graph_hash = 999u64;
+    comp_budget = |ct|::CompBudget { remaining_owned_bytes: 8192u64, remaining_elements: 64u64 };
+    let bad_hash: |lf|::LockfileRecoveryResult = |lf|::admit_package_lock_recovery_slice(
+        @target_summaries[..],
+        24u64,
+        lock_limits,
+        @reader_targets[..],
+        @reader_occurrences[..],
+        reader_limits,
+        |lab|::CURRENT_ACCEPTANCE_SCHEMA,
+        1024u64,
+        @acc_rows[..],
+        24u64,
+        32u64,
+        16384u64,
+        128u64,
+        1u64,
+        2u64,
+        coords,
+        coords,
+        @comp_bindings[..],
+        0u64,
+        @comp_perms[..],
+        false,
+        @native_hex[0u64..0u64],
+        false,
+        @mutable native_out[..],
+        @mutable comp_budget,
+        777u64,
+        777u64,
+        888u64,
+        888u64,
+        false,
+        @dec_rows[..],
+        24u64,
+        dec_limits,
+        @sorted_pkgs[..],
+        1u64,
+        @baselines[..],
+        1u64
+    );
+    require_true(bad_hash.status == |lf|::LOCK_ERR_TARGETS);
+}
