@@ -2181,3 +2181,105 @@ public machine test_wired_all_runtime_spill_uses_entrypoints()
     require_ok(|rsue|::rsu_spill_width_for_scalar_type(|vu|::SCALAR_KIND_UNSIGNED_INT, 128u16) == |vu|::WIDTH_PACKED128);
     require_ok(|rsue|::rsu_spill_width_for_scalar_type(|vu|::SCALAR_KIND_UNSIGNED_INT, 0u16) == |vu|::WIDTH_INVALID);
 }
+
+machine fill_72_dom_chain_with_diamond(
+    blocks: @mutable [|dom|::DomBlockSuccs],
+    i: u64
+)
+    requires
+    blocks.length == 72u64 && i <= 72u64
+    terminates by 72u64 - i
+{
+    transition i < 72u64 {
+        false -> {},
+        true -> {
+            blocks[i] = match i == 35u64 {
+                true -> |dom|::DomBlockSuccs { succ_count: 2u8, succ0: 36u32, succ1: 37u32 },
+                false ->
+                    match i == 36u64 || i == 37u64 {
+                        true -> |dom|::DomBlockSuccs { succ_count: 1u8, succ0: 38u32, succ1: 0u32 },
+                        false ->
+                            match i + 1u64 < 72u64 {
+                                true -> |dom|::DomBlockSuccs { succ_count: 1u8, succ0: (i + 1u64) as u32, succ1: 0u32 },
+                                false -> |dom|::DomBlockSuccs { succ_count: 0u8, succ0: 0u32, succ1: 0u32 }
+                            }
+                    }
+            };
+            fill_72_dom_chain_with_diamond(blocks, i + 1u64)
+        }
+    }
+}
+
+public machine test_block_dominance_with_scratch_beyond_64()
+    satisfies RuntimeSpillUsesTests::run
+    crashes? Trap
+{
+    // 72-block CFG (exceeding old 64-block DOM_MAX_BLOCKS cap) with a diamond 35 -> {36, 37} -> 38 -> ... -> 71.
+    mutable blocks: [|dom|::DomBlockSuccs; 72];
+    fill_72_dom_chain_with_diamond(@mutable blocks[..], 0u64);
+    mutable header: |dom|::BlockDominanceHeader;
+    mutable enter: [u32; 72];
+    mutable exit: [u32; 72];
+    mutable rank: [u32; 72];
+    mutable postorder: [u32; 72];
+    mutable walk_block: [u32; 72];
+    mutable walk_cursor: [u32; 72];
+    mutable pred_offsets: [u32; 73];
+    mutable pred_edges: [u32; 144];
+    mutable immediate: [u32; 72];
+    mutable first_child: [u32; 72];
+    mutable next_sibling: [u32; 72];
+
+    let st: u8 = |dom|::build_block_dominance_with_scratch(
+        9u64,
+        0u64,
+        72u64,
+        @blocks[..],
+        @mutable header,
+        @mutable enter[..],
+        @mutable exit[..],
+        @mutable rank[..],
+        @mutable postorder[..],
+        @mutable walk_block[..],
+        @mutable walk_cursor[..],
+        @mutable pred_offsets[..],
+        @mutable pred_edges[..],
+        @mutable immediate[..],
+        @mutable first_child[..],
+        @mutable next_sibling[..]
+    );
+    require_ok(st == |dom|::DOM_STATUS_OK && header.function_index == 9u64 && header.block_count == 72u64);
+    require_ok(|dom|::dominance_is_reachable_from(72u64, @enter[..], 0u64));
+    require_ok(|dom|::dominance_is_reachable_from(72u64, @enter[..], 71u64));
+    require_ok(|dom|::dominance_dominates_from(72u64, @enter[..], @exit[..], 0u64, 71u64));
+    require_ok(|dom|::dominance_dominates_from(72u64, @enter[..], @exit[..], 35u64, 38u64));
+    require_ok(!|dom|::dominance_dominates_from(72u64, @enter[..], @exit[..], 36u64, 38u64));
+
+    let uses_ok: [u64; 4] = [36u64, 37u64, 38u64, 71u64];
+    require_ok(|dom|::require_dominated_uses_from(header, @enter[..], @exit[..], 9u64, 72u64, 35u64, @uses_ok[..]) == |dom|::DOM_STATUS_OK);
+    // Negative twin: branch block 36 does not dominate merge block 38.
+    let uses_bad: [u64; 1] = [38u64];
+    require_ok(|dom|::require_dominated_uses_from(header, @enter[..], @exit[..], 9u64, 72u64, 36u64, @uses_bad[..]) == |dom|::DOM_STATUS_UNSUPPORTED_USE);
+
+    // Negative twin: undersized pred_offsets slice fails closed with DOM_STATUS_SOURCE_MISMATCH.
+    mutable tiny_offsets: [u32; 72];
+    let st_bad: u8 = |dom|::build_block_dominance_with_scratch(
+        9u64,
+        0u64,
+        72u64,
+        @blocks[..],
+        @mutable header,
+        @mutable enter[..],
+        @mutable exit[..],
+        @mutable rank[..],
+        @mutable postorder[..],
+        @mutable walk_block[..],
+        @mutable walk_cursor[..],
+        @mutable tiny_offsets[..],
+        @mutable pred_edges[..],
+        @mutable immediate[..],
+        @mutable first_child[..],
+        @mutable next_sibling[..]
+    );
+    require_ok(st_bad == |dom|::DOM_STATUS_SOURCE_MISMATCH && header.block_count == 0u64);
+}

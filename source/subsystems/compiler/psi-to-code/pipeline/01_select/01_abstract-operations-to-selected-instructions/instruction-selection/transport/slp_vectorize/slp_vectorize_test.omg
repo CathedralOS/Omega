@@ -330,3 +330,138 @@ public machine test_slp_occurrences_count_entry_defs_and_spill_addresses()
     require_true(occ[5u64] == 1u32);
     require_true(occ[6u64] == 1u32);
 }
+
+public machine test_slp_match_and_trace_with_scratch()
+    satisfies SlpVectorizeTests::run
+    crashes? Trap
+{
+    // Caller-owned worklist (80 > old 64 cap) and checkpoints (40 > old 32 cap)
+    // matching commutative binary SLP trees with displacement 8.
+    let pool: [|slp|::SlpTreeNode; 6] = [
+        |slp|::SlpTreeNode {
+            node_kind: |slp|::TREE_NODE_LOAD,
+            op: |slp|::SLP_OP_NONE,
+            base_register: 1u32,
+            byte_offset: 0u32,
+            place_id: 1u32,
+            access_origin: 1u32,
+            left_node: 0u64,
+            right_node: 0u64
+        },
+        |slp|::SlpTreeNode {
+            node_kind: |slp|::TREE_NODE_LOAD,
+            op: |slp|::SLP_OP_NONE,
+            base_register: 2u32,
+            byte_offset: 0u32,
+            place_id: 2u32,
+            access_origin: 2u32,
+            left_node: 0u64,
+            right_node: 0u64
+        },
+        |slp|::SlpTreeNode {
+            node_kind: |slp|::TREE_NODE_BINARY,
+            op: |slp|::SLP_OP_ADD,
+            base_register: 0u32,
+            byte_offset: 0u32,
+            place_id: 0u32,
+            access_origin: 0u32,
+            left_node: 0u64,
+            right_node: 1u64
+        },
+        |slp|::SlpTreeNode {
+            node_kind: |slp|::TREE_NODE_LOAD,
+            op: |slp|::SLP_OP_NONE,
+            base_register: 2u32,
+            byte_offset: 8u32,
+            place_id: 2u32,
+            access_origin: 2u32,
+            left_node: 0u64,
+            right_node: 0u64
+        },
+        |slp|::SlpTreeNode {
+            node_kind: |slp|::TREE_NODE_LOAD,
+            op: |slp|::SLP_OP_NONE,
+            base_register: 1u32,
+            byte_offset: 8u32,
+            place_id: 1u32,
+            access_origin: 1u32,
+            left_node: 0u64,
+            right_node: 0u64
+        },
+        |slp|::SlpTreeNode {
+            node_kind: |slp|::TREE_NODE_BINARY,
+            op: |slp|::SLP_OP_ADD,
+            base_register: 0u32,
+            byte_offset: 0u32,
+            place_id: 0u32,
+            access_origin: 0u32,
+            left_node: 3u64,
+            right_node: 4u64
+        }
+    ];
+    mutable worklist: [|slp|::MatchPair; 80];
+    mutable checkpoints: [|slp|::CommutativeCheckpoint; 40];
+    require_true(|slp|::slp_trees_match_lane_with_scratch(@pool[..], 2u64, 5u64, 8u32, 256u64, @mutable worklist[..], @mutable checkpoints[..]));
+    // Negative twin: wrong displacement fails closed.
+    require_true(!|slp|::slp_trees_match_lane_with_scratch(@pool[..], 2u64, 5u64, 16u32, 256u64, @mutable worklist[..], @mutable checkpoints[..]));
+
+    // Caller-owned trace frames (24 > old 16 cap) tracing a load leaf.
+    let rows: [|slp|::SlpInstructionRow; 1] = [make_load(1u32, 8u32, 0u32, 1u32, 10u32)];
+    let occs: [u32; 11] = [
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        2u32
+    ];
+    mutable used: [bool; 1] = [false];
+    mutable tree_pool: [|slp|::SlpTreeNode; 4];
+    mutable packs: [|slp|::SlpPackStep; 4];
+    mutable frames: [|slp|::TraceFrame; 24];
+    let traced: |slp|::SlpTraceResult = |slp|::trace_lane_tree_with_scratch(
+        @rows[..],
+        @occs[..],
+        1u32,
+        1u32,
+        32u32,
+        8u32,
+        10u32,
+        1u64,
+        false,
+        @mutable used[..],
+        @mutable tree_pool[..],
+        0u64,
+        @mutable packs[..],
+        0u64,
+        @mutable frames[..],
+        1024u64
+    );
+    require_true(traced.ok && traced.next_node_count == 1u64);
+    // Negative twin: overlapping store offset (0 vs load offset 0) fails closed.
+    used[0u64] = false;
+    let traced_overlap: |slp|::SlpTraceResult = |slp|::trace_lane_tree_with_scratch(
+        @rows[..],
+        @occs[..],
+        1u32,
+        1u32,
+        0u32,
+        8u32,
+        10u32,
+        1u64,
+        false,
+        @mutable used[..],
+        @mutable tree_pool[..],
+        0u64,
+        @mutable packs[..],
+        0u64,
+        @mutable frames[..],
+        1024u64
+    );
+    require_true(!traced_overlap.ok);
+}

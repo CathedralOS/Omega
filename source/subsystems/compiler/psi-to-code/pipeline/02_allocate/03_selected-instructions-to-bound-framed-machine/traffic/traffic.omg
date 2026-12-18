@@ -73,13 +73,16 @@ machine count_window_stores(
     }
 }
 
-machine finish_window(
+machine finish_window_with_scratch(
     totals: @mutable TrafficTotals,
     requests: @[|sch|::SpillRequest],
     req_len: u64,
-    overflowed: bool
+    overflowed: bool,
+    slots: @mutable [u32],
+    dp_a: @mutable [|sch|::StateEntry],
+    dp_b: @mutable [|sch|::StateEntry]
 )
-    requires req_len <= requests.length && req_len <= MAX_WINDOW_REQUESTS
+    requires req_len <= requests.length
 {
     match req_len == 0u64 && !overflowed {
         true -> {},
@@ -90,7 +93,7 @@ machine finish_window(
                     totals.unsupported = sat_add(totals.unsupported, 1u64);
                 },
                 false -> {
-                    let opt_res: |sch|::MinimumTrafficResult = |sch|::minimum_spill_traffic(requests, req_len);
+                    let opt_res: |sch|::MinimumTrafficResult = |sch|::minimum_spill_traffic_with_scratch(requests, req_len, slots, dp_a, dp_b);
                     match !opt_res.supported {
                         true -> {
                             totals.unsupported = sat_add(totals.unsupported, 1u64);
@@ -114,16 +117,20 @@ machine finish_window(
     }
 }
 
-// 1:1 port of `traffic::measure_block`.
-public machine measure_block_traffic(
+// Unbounded caller-scratch version of `traffic::measure_block`, lifting the
+// 256-request carry-window cap to caller-owned scratch slices.
+public machine measure_block_traffic_with_scratch(
     rows: @[|sc|::TrafficInstructionRow],
     row_count: u64,
+    requests: @mutable [|sch|::SpillRequest],
+    slots: @mutable [u32],
+    dp_a: @mutable [|sch|::StateEntry],
+    dp_b: @mutable [|sch|::StateEntry],
     totals: @mutable TrafficTotals
 )
     requires row_count <= rows.length
 {
-    mutable requests: [|sch|::SpillRequest; 256];
-    walk_block(rows, row_count, 0u64, @mutable requests[..], 0u64, false, totals)
+    walk_block(rows, row_count, 0u64, requests, 0u64, false, slots, dp_a, dp_b, totals)
 
     machine add_spill(
         totals: @mutable TrafficTotals,
@@ -148,34 +155,37 @@ public machine measure_block_traffic(
         requests: @mutable [|sch|::SpillRequest],
         req_len: u64,
         overflowed: bool,
+        slots: @mutable [u32],
+        dp_a: @mutable [|sch|::StateEntry],
+        dp_b: @mutable [|sch|::StateEntry],
         totals: @mutable TrafficTotals
     )
-        requires row_count <= rows.length && requests.length >= MAX_WINDOW_REQUESTS && idx <= row_count && req_len <= MAX_WINDOW_REQUESTS
+        requires row_count <= rows.length && idx <= row_count && req_len <= requests.length
         terminates by row_count - idx
     {
         transition idx < row_count {
-            false -> finish_window(totals, requests, req_len, overflowed),
+            false -> finish_window_with_scratch(totals, requests, req_len, overflowed, slots, dp_a, dp_b),
             true -> {
                 let inst: |sc|::TrafficInstructionRow = rows[idx];
                 match |sc|::is_direct_frame_access(inst.kind) {
                     true -> {
                         totals.frame_bytes = sat_add(totals.frame_bytes, inst.direct_access_bytes);
                         match !inst.is_spill_slot {
-                            true -> walk_block(rows, row_count, idx + 1u64, requests, req_len, overflowed, totals),
+                            true -> walk_block(rows, row_count, idx + 1u64, requests, req_len, overflowed, slots, dp_a, dp_b, totals),
                             false -> {
                                 add_spill(totals, inst.direct_access_writes, inst.direct_access_bytes);
                                 match inst.byte_offset == 0u32 && (inst.kind == |sc|::INST_STORE64 || inst.kind == |sc|::INST_LOAD64_FRAME) {
                                     true ->
-                                        match !overflowed && req_len < MAX_WINDOW_REQUESTS {
+                                        match !overflowed && req_len < requests.length {
                                             true -> {
                                                 requests[req_len] = |sch|::SpillRequest { slot: inst.slot_register, writes: inst.direct_access_writes };
-                                                walk_block(rows, row_count, idx + 1u64, requests, req_len + 1u64, false, totals)
+                                                walk_block(rows, row_count, idx + 1u64, requests, req_len + 1u64, false, slots, dp_a, dp_b, totals)
                                             },
-                                            false -> walk_block(rows, row_count, idx + 1u64, requests, req_len, true, totals)
+                                            false -> walk_block(rows, row_count, idx + 1u64, requests, req_len, true, slots, dp_a, dp_b, totals)
                                         },
                                     false -> {
-                                        finish_window(totals, requests, req_len, overflowed);
-                                        walk_block(rows, row_count, idx + 1u64, requests, 0u64, false, totals)
+                                        finish_window_with_scratch(totals, requests, req_len, overflowed, slots, dp_a, dp_b);
+                                        walk_block(rows, row_count, idx + 1u64, requests, 0u64, false, slots, dp_a, dp_b, totals)
                                     }
                                 }
                             }
@@ -184,11 +194,11 @@ public machine measure_block_traffic(
                     false ->
                         match inst.kind == |sc|::INST_FRAME_ADDRESS && inst.is_spill_slot {
                             true -> {
-                                finish_window(totals, requests, req_len, overflowed);
+                                finish_window_with_scratch(totals, requests, req_len, overflowed, slots, dp_a, dp_b);
                                 match inst.byte_offset == 0u32 && idx + 1u64 < row_count {
                                     false -> {
                                         totals.unresolved = sat_add(totals.unresolved, 1u64);
-                                        walk_block(rows, row_count, idx + 1u64, requests, 0u64, false, totals)
+                                        walk_block(rows, row_count, idx + 1u64, requests, 0u64, false, slots, dp_a, dp_b, totals)
                                     },
                                     true -> {
                                         let xfer: |sc|::IndirectTransferOutcome = |sc|::indirect_transfer(inst, rows[idx + 1u64]);
@@ -196,11 +206,11 @@ public machine measure_block_traffic(
                                             true -> {
                                                 add_spill(totals, xfer.writes, xfer.bytes);
                                                 totals.frame_bytes = sat_add(totals.frame_bytes, xfer.bytes);
-                                                walk_block(rows, row_count, idx + 1u64, requests, 0u64, false, totals)
+                                                walk_block(rows, row_count, idx + 1u64, requests, 0u64, false, slots, dp_a, dp_b, totals)
                                             },
                                             false -> {
                                                 totals.unresolved = sat_add(totals.unresolved, 1u64);
-                                                walk_block(rows, row_count, idx + 1u64, requests, 0u64, false, totals)
+                                                walk_block(rows, row_count, idx + 1u64, requests, 0u64, false, slots, dp_a, dp_b, totals)
                                             }
                                         }
                                     }
@@ -209,16 +219,31 @@ public machine measure_block_traffic(
                             false ->
                                 match inst.kind == |sc|::INST_CALL {
                                     true -> {
-                                        finish_window(totals, requests, req_len, overflowed);
-                                        walk_block(rows, row_count, idx + 1u64, requests, 0u64, false, totals)
+                                        finish_window_with_scratch(totals, requests, req_len, overflowed, slots, dp_a, dp_b);
+                                        walk_block(rows, row_count, idx + 1u64, requests, 0u64, false, slots, dp_a, dp_b, totals)
                                     },
-                                    false -> walk_block(rows, row_count, idx + 1u64, requests, req_len, overflowed, totals)
+                                    false -> walk_block(rows, row_count, idx + 1u64, requests, req_len, overflowed, slots, dp_a, dp_b, totals)
                                 }
                         }
                 }
             }
         }
     }
+}
+
+// 1:1 port of `traffic::measure_block`.
+public machine measure_block_traffic(
+    rows: @[|sc|::TrafficInstructionRow],
+    row_count: u64,
+    totals: @mutable TrafficTotals
+)
+    requires row_count <= rows.length
+{
+    mutable requests: [|sch|::SpillRequest; 256];
+    mutable slots: [u32; 256];
+    mutable dp_a: [|sch|::StateEntry; 513];
+    mutable dp_b: [|sch|::StateEntry; 513];
+    measure_block_traffic_with_scratch(rows, row_count, @mutable requests[..], @mutable slots[..], @mutable dp_a[..], @mutable dp_b[..], totals)
 }
 
 // 1:1 port of `traffic.rs::InitialCopies` flat u32 CSR, `capture` copy/coalesce/inserted

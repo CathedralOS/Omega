@@ -227,28 +227,30 @@ public machine find_unique_jump_preheader(
 
 // 1:1 port of the backward FP/vector liveness fixpoint and peak-live /
 // peak-live-across-call calculation across `loop_blocks` (lines 375-511).
-public machine compute_loop_fp_liveness_and_peaks(
+// Unbounded caller-scratch version of `compute_loop_fp_liveness_and_peaks`, lifting
+// the 256-block and 256-loop-block caps via caller-owned `param_mask_by_block`.
+public machine compute_loop_fp_liveness_and_peaks_with_scratch(
     blocks: @[|vdl|::BlockEdges],
     succ_pool: @[u64],
     in_loop: @[bool],
     loop_blocks: @[LoopBlockLivenessInfo],
     instructions: @[LoopFpInst],
+    param_mask_by_block: @mutable [u64],
     live_in: @mutable [u64],
     live_out: @mutable [u64]
 ) -> PeakFpLiveness
-    requires
-    blocks.length <= 256u64
     requires
     blocks.length == in_loop.length
     requires
     blocks.length == live_in.length
     requires
     blocks.length == live_out.length
-    requires loop_blocks.length <= 256u64
+    requires
+    blocks.length <= param_mask_by_block.length
+    requires loop_blocks.length <= 18446744073709551613u64
 {
-    mutable param_mask_by_block: [u64; 256];
-    init_liveness(live_in, live_out, @mutable param_mask_by_block[..], 0u64);
-    seed_loop_live_in_and_params(loop_blocks, live_in, @mutable param_mask_by_block[..], 0u64);
+    init_liveness(live_in, live_out, param_mask_by_block, 0u64);
+    seed_loop_live_in_and_params(loop_blocks, live_in, param_mask_by_block, 0u64);
     let max_rounds: u64 = loop_blocks.length + 2u64;
     run_liveness_fixpoint(blocks, succ_pool, in_loop, loop_blocks, @param_mask_by_block[..], live_in, live_out, max_rounds);
     compute_peaks(loop_blocks, instructions, @live_out[..], 0u64, PeakFpLiveness { peak_live_fp: 0u64, peak_live_across_call: 0u64 })
@@ -259,7 +261,7 @@ public machine compute_loop_fp_liveness_and_peaks(
         param_mask_by_block: @mutable [u64],
         block_index: u64
     )
-        requires live_in.length <= 256u64 && live_in.length == live_out.length && param_mask_by_block.length == 256u64 && block_index <= live_in.length
+        requires live_in.length == live_out.length && live_in.length <= param_mask_by_block.length && block_index <= live_in.length
         terminates by live_in.length - block_index
     {
         transition (block_index < live_in.length) {
@@ -279,7 +281,7 @@ public machine compute_loop_fp_liveness_and_peaks(
         param_mask_by_block: @mutable [u64],
         loop_index: u64
     )
-        requires live_in.length <= 256u64 && param_mask_by_block.length == 256u64 && loop_index <= loop_blocks.length
+        requires live_in.length <= param_mask_by_block.length && loop_index <= loop_blocks.length
         terminates by loop_blocks.length - loop_index
     {
         transition (loop_index < loop_blocks.length) {
@@ -308,7 +310,7 @@ public machine compute_loop_fp_liveness_and_peaks(
         edge_index: u64,
         acc_mask: u64
     ) -> u64
-        requires in_loop.length == live_in.length && in_loop.length <= 256u64 && param_mask_by_block.length == 256u64
+        requires in_loop.length == live_in.length && in_loop.length <= param_mask_by_block.length
         requires succ_start <= succ_pool.length && succ_count <= succ_pool.length - succ_start
         requires edge_index <= succ_count
         terminates by succ_count - edge_index
@@ -341,10 +343,10 @@ public machine compute_loop_fp_liveness_and_peaks(
         changed: bool
     ) -> bool
         requires
-        blocks.length <= 256u64 &&
         blocks.length == in_loop.length &&
         blocks.length == live_in.length &&
-        blocks.length == live_out.length && param_mask_by_block.length == 256u64
+        blocks.length == live_out.length &&
+        blocks.length <= param_mask_by_block.length
         requires remaining <= loop_blocks.length
         terminates by remaining
     {
@@ -408,10 +410,10 @@ public machine compute_loop_fp_liveness_and_peaks(
         budget: u64
     )
         requires
-        blocks.length <= 256u64 &&
         blocks.length == in_loop.length &&
         blocks.length == live_in.length &&
-        blocks.length == live_out.length && param_mask_by_block.length == 256u64
+        blocks.length == live_out.length &&
+        blocks.length <= param_mask_by_block.length
         terminates by budget
     {
         transition (budget == 0u64) {
@@ -512,6 +514,29 @@ public machine compute_loop_fp_liveness_and_peaks(
             }
         }
     }
+}
+
+public machine compute_loop_fp_liveness_and_peaks(
+    blocks: @[|vdl|::BlockEdges],
+    succ_pool: @[u64],
+    in_loop: @[bool],
+    loop_blocks: @[LoopBlockLivenessInfo],
+    instructions: @[LoopFpInst],
+    live_in: @mutable [u64],
+    live_out: @mutable [u64]
+) -> PeakFpLiveness
+    requires
+    blocks.length <= 256u64
+    requires
+    blocks.length == in_loop.length
+    requires
+    blocks.length == live_in.length
+    requires
+    blocks.length == live_out.length
+    requires loop_blocks.length <= 256u64
+{
+    mutable param_mask_by_block: [u64; 256];
+    compute_loop_fp_liveness_and_peaks_with_scratch(blocks, succ_pool, in_loop, loop_blocks, instructions, @mutable param_mask_by_block[..], live_in, live_out)
 }
 
 // 1:1 port of candidate priority ordering (`mat_pos.is_none()`, Reverse(uses),
