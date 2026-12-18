@@ -52,6 +52,40 @@ public data PendingPackage [copy] {
     path: |custody|::TextSpan;
 }
 
+public const INVALID_SLOT: u64 = 18446744073709551615u64;
+
+public data EntryImportsHeader [copy] {
+    capture_only: bool;
+    count: u64;
+    used: u64;
+    entry_length: u64;
+    local_count: u64;
+    package_count: u64;
+}
+
+public data SelectionHeader [copy] {
+    product: bool;
+    additional: u64;
+    count: u64;
+}
+
+public machine entry_imports_header_empty(
+) -> EntryImportsHeader {
+    EntryImportsHeader {
+        capture_only: false,
+        count: 0u64,
+        used: 0u64,
+        entry_length: 0u64,
+        local_count: 0u64,
+        package_count: 0u64
+    }
+}
+
+public machine selection_header_empty(
+) -> SelectionHeader {
+    SelectionHeader { product: false, additional: 0u64, count: 0u64 }
+}
+
 // Imports keep their original use ordinals. Repeated local paths select
 // one captured file regardless of the number of aliases.
 public data EntryImports [copy] {
@@ -68,6 +102,31 @@ public data EntryImports [copy] {
     local_count: u64;
     packages: [PendingPackage; IMPORT_CAPACITY];
     package_count: u64;
+}
+
+machine imports_to_header(
+    imports: @EntryImports
+) -> EntryImportsHeader {
+    EntryImportsHeader {
+        capture_only: imports.capture_only,
+        count: imports.count,
+        used: imports.used,
+        entry_length: imports.entry_length,
+        local_count: imports.local_count,
+        package_count: imports.package_count
+    }
+}
+
+machine write_header_to_imports(
+    imports: @mutable EntryImports,
+    header: EntryImportsHeader
+) {
+    imports.capture_only = header.capture_only;
+    imports.count = header.count;
+    imports.used = header.used;
+    imports.entry_length = header.entry_length;
+    imports.local_count = header.local_count;
+    imports.package_count = header.package_count;
 }
 
 public machine reset(
@@ -108,14 +167,19 @@ machine request_in_scope(
     !(context in Scope::Product) && select_import(source, source_id, generation, root, members, ordinal, imports, context, @packages[..0], @edges[..0], "")
 }
 
-public machine select_import(
+public machine select_import_slices(
     source: @[u8],
     source_id: u64,
     generation: u32,
     root: |ids|::Identifier,
     members: @[|ids|::Identifier],
     ordinal: u64,
-    imports: @mutable EntryImports,
+    header: @mutable EntryImportsHeader,
+    edges_buf: @mutable [Occurrence],
+    paths: @mutable [u8],
+    local_paths: @mutable [|custody|::TextSpan],
+    owners: @mutable [u64],
+    packages_buf: @mutable [PendingPackage],
     context: Scope,
     packages: @[|graph|::PackageKeyDigest],
     edges: @[|graph|::PackageDependencyEdge],
@@ -125,14 +189,14 @@ public machine select_import(
         true -> |files|::SCOPE_BUILD,
         false -> |files|::SCOPE_PRODUCT
     };
-    let at: u64 = imports.count;
+    let at: u64 = header.count;
     let start: u64 = root.source_span.span.start;
     let end: u64 = root.source_span.span.end;
     transition {
         root.kind != |ids|::IDENT_KIND_MISSING && (!valid(source.length, source_id, generation, root) || start >= end || end > source.length) -> false,
-        context in Scope::Product && (imports.entry_length == 0 || source_id > imports.local_count || source_id > imports.owners.length) -> false,
-        imports.capture_only && scope != |files|::SCOPE_BUILD -> false,
-        imports.capture_only && root.kind != |ids|::IDENT_KIND_MISSING -> true,
+        context in Scope::Product && (header.entry_length == 0 || source_id > header.local_count || source_id > owners.length) -> false,
+        header.capture_only && scope != |files|::SCOPE_BUILD -> false,
+        header.capture_only && root.kind != |ids|::IDENT_KIND_MISSING -> true,
         members.length == 0 || !valid_members(source.length, source_id, generation, members, 0) -> false,
         _ -> {
             mutable text: |ids|::IdentifierTextArena;
@@ -142,35 +206,46 @@ public machine select_import(
                 false -> false,
                 true -> {
                     let name: @[u8] = @text.owned_bytes[..length];
-                    let owner: u64 = match context in Scope::Product && source_id > 0 && source_id <= imports.owners.length {
-                        true -> imports.owners[source_id - 1],
+                    let owner: u64 = match context in Scope::Product && source_id > 0 && source_id <= owners.length {
+                        true -> owners[source_id - 1],
                         false -> 0
                     };
                     transition {
                         owner > packages.length -> false,
-                        root.kind == |ids|::IDENT_KIND_MISSING -> local_path(name, source_id, ordinal, owner, imports),
+                        root.kind == |ids|::IDENT_KIND_MISSING ->
+                            local_path_slices(name, source_id, ordinal, owner, header, edges_buf, paths, local_paths, owners),
                         !|bytes|::bytes_equal(@source[start..end], "omega") ->
                             match context {
-                                Scope::Build -> pending_package(@source[start..end], name, source_id, generation, ordinal, imports),
+                                Scope::Build -> pending_package_slices(@source[start..end], name, source_id, generation, ordinal, header, paths, packages_buf),
                                 Scope::Standalone -> false,
                                 Scope::Product { root as entry } -> {
                                     let slot: u64 = dependency(entry, packages, edges, aliases, owner, @source[start..end]);
-                                    slot < packages.length && local_path(name, source_id, ordinal, slot + 1, imports)
+                                    slot < packages.length && local_path_slices(
+                                        name,
+                                        source_id,
+                                        ordinal,
+                                        slot + 1,
+                                        header,
+                                        edges_buf,
+                                        paths,
+                                        local_paths,
+                                        owners
+                                    )
                                 }
                             },
-                        at >= imports.edges.length -> false,
+                        at >= edges_buf.length -> false,
                         _ -> {
                             let slot: u64 = lookup(name, |installed|::UNIT_COUNT);
                             let route: |files|::FileSelectionOutcome = |files|::select_toolchain_import(scope, name, slot < FILE_COUNT);
                             transition route.kind == |files|::SELECTION_SELECTED && slot < FILE_COUNT {
                                 false -> false,
                                 true -> {
-                                    imports.edges[at] = Occurrence {
+                                    edges_buf[at] = Occurrence {
                                         importer: Importer::Authored { source_id: source_id },
                                         ordinal: ordinal,
                                         target: Target::Installed { slot: slot }
                                     };
-                                    imports.count = at + 1;
+                                    header.count = at + 1;
                                     true
                                 }
                             }
@@ -229,6 +304,49 @@ public machine select_import(
             }
         }
     }
+}
+
+public machine select_import(
+    source: @[u8],
+    source_id: u64,
+    generation: u32,
+    root: |ids|::Identifier,
+    members: @[|ids|::Identifier],
+    ordinal: u64,
+    imports: @mutable EntryImports,
+    context: Scope,
+    packages: @[|graph|::PackageKeyDigest],
+    edges: @[|graph|::PackageDependencyEdge],
+    aliases: @[u8]
+) -> bool {
+    mutable header: EntryImportsHeader = EntryImportsHeader {
+        capture_only: imports.capture_only,
+        count: imports.count,
+        used: imports.used,
+        entry_length: imports.entry_length,
+        local_count: imports.local_count,
+        package_count: imports.package_count
+    };
+    let ok: bool = select_import_slices(
+        source,
+        source_id,
+        generation,
+        root,
+        members,
+        ordinal,
+        @mutable header,
+        @mutable imports.edges[..],
+        @mutable imports.paths[..],
+        @mutable imports.local_paths[..],
+        @mutable imports.owners[..],
+        @mutable imports.packages[..],
+        context,
+        packages,
+        edges,
+        aliases
+    );
+    write_header_to_imports(imports, header);
+    ok
 }
 
 const MAX_BLOCK_START: u64 = 18446744073709551615u64 - 64u64;
@@ -316,35 +434,37 @@ machine dependency(
     }
 }
 
-machine pending_package(
+machine pending_package_slices(
     root: @[u8],
     name: @[u8],
     source_id: u64,
     generation: u32,
     ordinal: u64,
-    imports: @mutable EntryImports
+    header: @mutable EntryImportsHeader,
+    paths: @mutable [u8],
+    packages_buf: @mutable [PendingPackage]
 ) -> bool {
-    let at: u64 = imports.package_count;
-    let used: u64 = imports.used;
+    let at: u64 = header.package_count;
+    let used: u64 = header.used;
     let start: u64 = used +| root.length;
     transition {
-        generation == 0 || imports.entry_length != 0 || at >= imports.packages.length -> false,
-        start <= used || start > imports.paths.length || start - used != root.length -> false,
+        generation == 0 || header.entry_length != 0 || at >= packages_buf.length -> false,
+        start <= used || start > paths.length || start - used != root.length -> false,
         _ -> {
-            let limit: u64 = write_path(@mutable imports.paths[..], start, name);
+            let limit: u64 = write_path(paths, start, name);
             transition limit > start {
                 false -> false,
                 true -> {
-                    copy_path(@mutable imports.paths[used..start], root, 0);
-                    imports.packages[at] = PendingPackage {
+                    copy_path(@mutable paths[used..start], root, 0);
+                    packages_buf[at] = PendingPackage {
                         source_id: source_id,
                         generation: generation,
                         ordinal: ordinal,
                         root: |custody|::TextSpan { start: used, len: root.length },
                         path: |custody|::TextSpan { start: start, len: limit - start }
                     };
-                    imports.used = limit;
-                    imports.package_count = at + 1;
+                    header.used = limit;
+                    header.package_count = at + 1;
                     true
                 }
             }
@@ -358,36 +478,55 @@ data Reservation [copy] {
     case Local(slot: u64);
 }
 
-machine local_path(
+machine local_path_slices(
     name: @[u8],
     source_id: u64,
     ordinal: u64,
     owner: u64,
-    imports: @mutable EntryImports
+    header: @mutable EntryImportsHeader,
+    edges_buf: @mutable [Occurrence],
+    paths: @mutable [u8],
+    local_paths: @mutable [|custody|::TextSpan],
+    owners: @mutable [u64]
 ) -> bool {
-    let at: u64 = imports.count;
-    transition at < imports.edges.length && (owner == 0 || !|bytes|::bytes_equal(name, "build")) {
+    let at: u64 = header.count;
+    transition at < edges_buf.length && (owner == 0 || !|bytes|::bytes_equal(name, "build")) {
         false -> false,
         true -> {
-            let reserved: Reservation = reserve(name, owner, imports);
+            let reserved: Reservation = reserve_slices(name, owner, header, paths, local_paths, owners);
             transition {
                 reserved in Reservation::Invalid -> false,
-                imports.capture_only -> true,
+                header.capture_only -> true,
                 _ -> {
                     let target: Target = match reserved {
                         Reservation::Local { slot } -> Target::Local { slot: slot },
                         _ -> Target::Entry
                     };
-                    imports.edges[at] = Occurrence {
+                    edges_buf[at] = Occurrence {
                         importer: Importer::Authored { source_id: source_id },
                         ordinal: ordinal,
                         target: target
                     };
-                    imports.count = at + 1;
+                    header.count = at + 1;
                     true
                 }
             }
         }
+    }
+}
+
+// Unbounded slice variant of `enqueue_local`. Returns the reserved local slot
+// (< `header.local_count`), or `INVALID_SLOT` if invalid, full, or matching the entry.
+public machine enqueue_local_slices(
+    name: @[u8],
+    header: @mutable EntryImportsHeader,
+    paths: @mutable [u8],
+    local_paths: @mutable [|custody|::TextSpan],
+    owners: @mutable [u64]
+) -> u64 {
+    match reserve_slices(name, 0u64, header, paths, local_paths, owners) {
+        Reservation::Local { slot } -> slot,
+        _ -> INVALID_SLOT
     }
 }
 
@@ -397,37 +536,65 @@ public machine enqueue_local(
     name: @[u8],
     imports: @mutable EntryImports
 ) -> u64 {
-    match reserve(name, 0, imports) {
-        Reservation::Local { slot } -> slot,
-        _ -> IMPORT_CAPACITY
+    mutable header: EntryImportsHeader = EntryImportsHeader {
+        capture_only: imports.capture_only,
+        count: imports.count,
+        used: imports.used,
+        entry_length: imports.entry_length,
+        local_count: imports.local_count,
+        package_count: imports.package_count
+    };
+    let slot: u64 = enqueue_local_slices(name, @mutable header, @mutable imports.paths[..], @mutable imports.local_paths[..], @mutable imports.owners[..]);
+    write_header_to_imports(imports, header);
+    match slot == INVALID_SLOT {
+        true -> IMPORT_CAPACITY,
+        false -> slot
     }
 }
 
 // A repeated alias or successor needs no new path bytes. Match its stem
 // against the existing, validated spelling before checking append capacity.
-machine reserve(
+machine reserve_slices(
     name: @[u8],
     owner: u64,
-    imports: @mutable EntryImports
+    header: @mutable EntryImportsHeader,
+    paths: @mutable [u8],
+    local_paths: @mutable [|custody|::TextSpan],
+    owners: @mutable [u64]
 ) -> Reservation {
-    let used: u64 = imports.used;
-    let entry: u64 = imports.entry_length;
-    let count: u64 = imports.local_count;
-    let slot: u64 = lookup_local(imports, name, true, owner);
+    let used: u64 = header.used;
+    let entry: u64 = header.entry_length;
+    let count: u64 = header.local_count;
+    let slot: u64 = lookup_local_slices(
+        EntryImportsHeader {
+            capture_only: header.capture_only,
+            count: header.count,
+            used: used,
+            entry_length: entry,
+            local_count: count,
+            package_count: header.package_count
+        },
+        @paths[..],
+        @local_paths[..],
+        @owners[..],
+        name,
+        true,
+        owner
+    );
     transition {
-        name.length == 0 || count > imports.local_paths.length || entry > used || used > imports.paths.length || slot > count -> Reservation::Invalid,
-        owner == 0 && entry > 0 && entry <= imports.paths.length && matches_path(@imports.paths[..entry], name, true) -> Reservation::Entry,
+        name.length == 0 || count > local_paths.length || entry > used || used > paths.length || slot > count -> Reservation::Invalid,
+        owner == 0 && entry > 0 && entry <= paths.length && matches_path(@paths[..entry], name, true) -> Reservation::Entry,
         slot < count -> Reservation::Local { slot: slot },
-        count >= imports.local_paths.length || count >= imports.owners.length -> Reservation::Invalid,
+        count >= local_paths.length || count >= owners.length -> Reservation::Invalid,
         _ -> {
-            let limit: u64 = write_path(@mutable imports.paths[..], used, name);
+            let limit: u64 = write_path(paths, used, name);
             transition limit > used {
                 false -> Reservation::Invalid,
                 true -> {
-                    imports.owners[count] = owner;
-                    imports.local_paths[count] = |custody|::TextSpan { start: used, len: limit - used };
-                    imports.used = limit;
-                    imports.local_count = count + 1;
+                    owners[count] = owner;
+                    local_paths[count] = |custody|::TextSpan { start: used, len: limit - used };
+                    header.used = limit;
+                    header.local_count = count + 1;
                     Reservation::Local { slot: count }
                 }
             }
@@ -486,25 +653,44 @@ machine matches_path(
     }
 }
 
+// Unbounded slice variant of `local_slot`. A miss returns `header.local_count`.
+// Malformed storage returns `INVALID_SLOT`.
+public machine local_slot_slices(
+    header: EntryImportsHeader,
+    paths: @[u8],
+    local_paths: @[|custody|::TextSpan],
+    owners: @[u64],
+    relative: @[u8]
+) -> u64 {
+    lookup_local_slices(header, paths, local_paths, owners, relative, false, 0u64)
+}
+
 // A miss returns local_count. Malformed storage returns IMPORT_CAPACITY.
 public machine local_slot(
     imports: @EntryImports,
     relative: @[u8]
 ) -> u64 {
-    lookup_local(imports, relative, false, 0)
+    let found: u64 = local_slot_slices(imports_to_header(imports), @imports.paths[..], @imports.local_paths[..], @imports.owners[..], relative);
+    match found == INVALID_SLOT {
+        true -> IMPORT_CAPACITY,
+        false -> found
+    }
 }
 
-machine lookup_local(
-    imports: @EntryImports,
+machine lookup_local_slices(
+    header: EntryImportsHeader,
+    paths: @[u8],
+    local_paths: @[|custody|::TextSpan],
+    owners: @[u64],
     relative: @[u8],
     stem: bool,
     owner: u64
 ) -> u64 {
-    let count: u64 = imports.local_count;
-    let used: u64 = imports.used;
-    transition count <= imports.local_paths.length && count <= imports.owners.length && used <= imports.paths.length {
-        true -> find(@imports.paths[..used], @imports.local_paths[..count], @imports.owners[..count], owner, relative, stem, 0),
-        false -> IMPORT_CAPACITY
+    let count: u64 = header.local_count;
+    let used: u64 = header.used;
+    transition count <= local_paths.length && count <= owners.length && used <= paths.length {
+        true -> find(@paths[..used], @local_paths[..count], @owners[..count], owner, relative, stem, 0),
+        false -> INVALID_SLOT
     }
 
     machine find(
@@ -526,7 +712,7 @@ machine lookup_local(
                 let len: u64 = paths[index].len;
                 let end: u64 = start +| len;
                 transition {
-                    start > end || end > pool.length || end - start != len -> IMPORT_CAPACITY,
+                    start > end || end > pool.length || end - start != len -> INVALID_SLOT,
                     index < owners.length && owners[index] == owner && matches_path(@pool[start..end], name, stem_only) -> index,
                     _ -> find(pool, paths, owners, owner, name, stem_only, index + 1)
                 }
@@ -565,6 +751,244 @@ public data Selection {
     count: u64;
 }
 
+machine clear_bool_slice(
+    dst: @mutable [bool],
+    index: u64,
+    count: u64
+)
+    requires count <= dst.length && index <= count
+    terminates by count - index
+{
+    transition index < count {
+        true -> {
+            dst[index] = false;
+            clear_bool_slice(dst, index + 1u64, count)
+        },
+        _ -> {}
+    }
+}
+
+public machine select_slices(
+    entry_header: EntryImportsHeader,
+    entry_edges: @[Occurrence],
+    entry_package_capacity: u64,
+    selection_header: @mutable SelectionHeader,
+    selection_active: @mutable [bool],
+    selection_edges: @mutable [Occurrence],
+    expanded: @mutable [bool]
+) -> bool {
+    closure_slices(entry_header, entry_edges, entry_package_capacity, selection_header, selection_active, selection_edges, expanded, false)
+}
+
+// Unbounded slice variant of `closure`. Lifts `IMPORT_CAPACITY` on `selection_edges`,
+// clears dirty `selection_active` and `expanded` scratch on entry, and verifies
+// caller scratch capacities (`>= CATALOG_FILE_COUNT`).
+public machine closure_slices(
+    entry_header: EntryImportsHeader,
+    entry_edges: @[Occurrence],
+    entry_package_capacity: u64,
+    selection_header: @mutable SelectionHeader,
+    selection_active: @mutable [bool],
+    selection_edges: @mutable [Occurrence],
+    expanded: @mutable [bool],
+    product: bool
+) -> bool {
+    selection_header.product = product;
+    selection_header.additional = 0u64;
+    selection_header.count = 0u64;
+    transition selection_active.length < CATALOG_FILE_COUNT || expanded.length < CATALOG_FILE_COUNT {
+        true -> false,
+        false -> {
+            clear_bool_slice(selection_active, 0u64, CATALOG_FILE_COUNT);
+            clear_bool_slice(expanded, 0u64, CATALOG_FILE_COUNT);
+            (product || entry_header.entry_length == 0) && (!product || entry_header.package_count == 0) && entry_header.package_count <= entry_package_capacity
+                && entry_header.count <= entry_edges.length && add_entry(entry_header, entry_edges, selection_header, selection_active, selection_edges, 0)
+                && expand(selection_header, selection_active, selection_edges, expanded, 0) && (product || add_core(
+                selection_header,
+                selection_active,
+                selection_edges,
+                FILE_COUNT,
+                0
+            ))
+        }
+    }
+
+    machine add_entry(
+        entry_header: EntryImportsHeader,
+        entry_edges: @[Occurrence],
+        selection_header: @mutable SelectionHeader,
+        selection_active: @mutable [bool],
+        selection_edges: @mutable [Occurrence],
+        i: u64
+    ) -> bool
+        requires i <= entry_header.count && entry_header.count <= entry_edges.length
+        terminates by entry_header.count - i
+    {
+        transition i == entry_header.count {
+            true -> true,
+            false -> {
+                let edge: Occurrence = entry_edges[i];
+                let valid: bool = match edge.target {
+                    Target::Entry -> selection_header.product && entry_header.entry_length > 0,
+                    Target::Installed { slot } -> slot >= |installed|::UNIT_COUNT && slot < FILE_COUNT,
+                    Target::Local { slot } -> slot < entry_header.local_count
+                };
+                let admitted: bool = valid && add(selection_header, selection_active, selection_edges, edge);
+                transition admitted {
+                    false -> false,
+                    true -> add_entry(entry_header, entry_edges, selection_header, selection_active, selection_edges, i + 1)
+                }
+            }
+        }
+    }
+
+    // Consume the pending targets in discovery order. Each use remains
+    // distinct, but a shared file contributes its outgoing edges just once.
+    machine expand(
+        selection_header: @mutable SelectionHeader,
+        selection_active: @mutable [bool],
+        selection_edges: @mutable [Occurrence],
+        expanded: @mutable [bool],
+        index: u64
+    ) -> bool
+        requires index <= selection_edges.length
+        terminates by selection_edges.length - index
+    {
+        transition {
+            index == selection_header.count -> true,
+            index >= selection_edges.length -> false,
+            _ -> {
+                let edge: Occurrence = selection_edges[index];
+                let slot: u64 = match edge.target {
+                    Target::Installed { slot } -> slot,
+                    _ -> FILE_COUNT
+                };
+                transition {
+                    slot == FILE_COUNT -> expand(selection_header, selection_active, selection_edges, expanded, index + 1),
+                    slot >= expanded.length -> false,
+                    (!selection_header.product && slot < PRELUDE_COUNT) || expanded[slot] ->
+                        expand(selection_header, selection_active, selection_edges, expanded, index + 1),
+                    _ -> {
+                        expanded[slot] = true;
+                        let added: bool = match slot < PRELUDE_COUNT {
+                            true -> add_core(selection_header, selection_active, selection_edges, slot, 0),
+                            false -> add_imports(selection_header, selection_active, selection_edges, slot, 0)
+                        };
+                        transition added {
+                            false -> false,
+                            true -> expand(selection_header, selection_active, selection_edges, expanded, index + 1)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine add_imports(
+        selection_header: @mutable SelectionHeader,
+        selection_active: @mutable [bool],
+        selection_edges: @mutable [Occurrence],
+        slot: u64,
+        i: u64
+    ) -> bool
+        requires i <= |optional_files|::IMPORT_COUNT
+        terminates by |optional_files|::IMPORT_COUNT - i
+    {
+        transition i == |optional_files|::IMPORT_COUNT {
+            true -> true,
+            false -> {
+                let edge: |core|::InstalledImport = |optional_files|::library_import(i);
+                transition edge.importer_slot != slot || (edge.target_slot >= |installed|::UNIT_COUNT && add_installed(
+                        selection_header,
+                        selection_active,
+                        selection_edges,
+                        edge
+                    )) {
+                    false -> false,
+                    true -> add_imports(selection_header, selection_active, selection_edges, slot, i + 1)
+                }
+            }
+        }
+    }
+
+    machine add_core(
+        selection_header: @mutable SelectionHeader,
+        selection_active: @mutable [bool],
+        selection_edges: @mutable [Occurrence],
+        importer: u64,
+        i: u64
+    ) -> bool
+        requires i <= |core|::IMPORT_COUNT
+        terminates by |core|::IMPORT_COUNT - i
+    {
+        transition i == |core|::IMPORT_COUNT {
+            true -> true,
+            false -> {
+                let edge: |core|::InstalledImport = |core|::installed_import(i);
+                let needed: bool = importer == FILE_COUNT || importer == edge.importer_slot;
+                transition !needed || (edge.importer_slot < PRELUDE_COUNT && edge.target_slot < PRELUDE_COUNT && add_installed(
+                        selection_header,
+                        selection_active,
+                        selection_edges,
+                        edge
+                    )) {
+                    false -> false,
+                    true -> add_core(selection_header, selection_active, selection_edges, importer, i + 1)
+                }
+            }
+        }
+    }
+
+    machine add_installed(
+        selection_header: @mutable SelectionHeader,
+        selection_active: @mutable [bool],
+        selection_edges: @mutable [Occurrence],
+        edge: |core|::InstalledImport
+    ) -> bool {
+        edge.target_slot < FILE_COUNT && add(
+            selection_header,
+            selection_active,
+            selection_edges,
+            Occurrence {
+                importer: Importer::Installed { slot: edge.importer_slot },
+                ordinal: edge.ordinal,
+                target: Target::Installed { slot: edge.target_slot }
+            }
+        )
+    }
+
+    machine add(
+        selection_header: @mutable SelectionHeader,
+        selection_active: @mutable [bool],
+        selection_edges: @mutable [Occurrence],
+        edge: Occurrence
+    ) -> bool {
+        let at: u64 = selection_header.count;
+        transition at < selection_edges.length {
+            false -> false,
+            true -> {
+                selection_edges[at] = edge;
+                selection_header.count = at + 1;
+                transition edge.target {
+                    Target::Installed { slot } -> {
+                        transition {
+                            slot >= selection_active.length -> false,
+                            (!selection_header.product && slot < PRELUDE_COUNT) || selection_active[slot] -> true,
+                            selection_header.product && !product_core(slot) -> false,
+                            _ -> {
+                                selection_active[slot] = true;
+                                selection_header.additional = selection_header.additional +| 1;
+                                true
+                            }
+                        }
+                    },
+                    _ -> true
+                }
+            }
+        }
+    }
+}
+
 public machine select(
     entry: @EntryImports,
     selection: @mutable Selection
@@ -579,158 +1003,22 @@ machine closure(
     selection: @mutable Selection,
     product: bool
 ) -> bool {
-    selection.product = product;
+    mutable header: SelectionHeader = selection_header_empty();
     mutable expanded: [bool; CATALOG_FILE_COUNT];
-    (product || entry.entry_length == 0) && (!product || entry.package_count == 0) && entry.package_count <= entry.packages.length && entry.count <= entry.edges.length
-        && add_entry(entry, selection, 0) && expand(selection, @mutable expanded[..], 0) && (product || add_core(selection, FILE_COUNT, 0))
-
-    machine add_entry(
-        entry: @EntryImports,
-        selection: @mutable Selection,
-        i: u64
-    ) -> bool
-        requires i <= entry.count && entry.count <= entry.edges.length
-        terminates by entry.count - i
-    {
-        transition i == entry.count {
-            true -> true,
-            false -> {
-                let edge: Occurrence = entry.edges[i];
-                let valid: bool = match edge.target {
-                    Target::Entry -> selection.product && entry.entry_length > 0,
-                    Target::Installed { slot } -> slot >= |installed|::UNIT_COUNT && slot < FILE_COUNT,
-                    Target::Local { slot } -> slot < entry.local_count
-                };
-                let admitted: bool = valid && add(selection, edge);
-                transition admitted {
-                    false -> false,
-                    true -> add_entry(entry, selection, i + 1)
-                }
-            }
-        }
-    }
-
-    // Consume the pending targets in discovery order. Each use remains
-    // distinct, but a shared file contributes its outgoing edges just once.
-    machine expand(
-        selection: @mutable Selection,
-        expanded: @mutable [bool],
-        index: u64
-    ) -> bool
-        requires index <= IMPORT_CAPACITY
-        terminates by IMPORT_CAPACITY - index
-    {
-        transition {
-            index == selection.count -> true,
-            index >= selection.edges.length -> false,
-            _ -> {
-                let slot: u64 = match selection.edges[index].target {
-                    Target::Installed { slot } -> slot,
-                    _ -> FILE_COUNT
-                };
-                transition {
-                    slot == FILE_COUNT -> expand(selection, expanded, index + 1),
-                    slot >= expanded.length -> false,
-                    (!selection.product && slot < PRELUDE_COUNT) || expanded[slot] -> expand(selection, expanded, index + 1),
-                    _ -> {
-                        expanded[slot] = true;
-                        let added: bool = match slot < PRELUDE_COUNT {
-                            true -> add_core(selection, slot, 0),
-                            false -> add_imports(selection, slot, 0)
-                        };
-                        transition added {
-                            false -> false,
-                            true -> expand(selection, expanded, index + 1)
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    machine add_imports(
-        selection: @mutable Selection,
-        slot: u64,
-        i: u64
-    ) -> bool
-        requires i <= |optional_files|::IMPORT_COUNT
-        terminates by |optional_files|::IMPORT_COUNT - i
-    {
-        transition i == |optional_files|::IMPORT_COUNT {
-            true -> true,
-            false -> {
-                let edge: |core|::InstalledImport = |optional_files|::library_import(i);
-                transition edge.importer_slot != slot || (edge.target_slot >= |installed|::UNIT_COUNT && add_installed(selection, edge)) {
-                    false -> false,
-                    true -> add_imports(selection, slot, i + 1)
-                }
-            }
-        }
-    }
-
-    machine add_core(
-        selection: @mutable Selection,
-        importer: u64,
-        i: u64
-    ) -> bool
-        requires i <= |core|::IMPORT_COUNT
-        terminates by |core|::IMPORT_COUNT - i
-    {
-        transition i == |core|::IMPORT_COUNT {
-            true -> true,
-            false -> {
-                let edge: |core|::InstalledImport = |core|::installed_import(i);
-                let needed: bool = importer == FILE_COUNT || importer == edge.importer_slot;
-                transition !needed || (edge.importer_slot < PRELUDE_COUNT && edge.target_slot < PRELUDE_COUNT && add_installed(selection, edge)) {
-                    false -> false,
-                    true -> add_core(selection, importer, i + 1)
-                }
-            }
-        }
-    }
-
-    machine add_installed(
-        selection: @mutable Selection,
-        edge: |core|::InstalledImport
-    ) -> bool {
-        edge.target_slot < FILE_COUNT && add(
-            selection,
-            Occurrence {
-                importer: Importer::Installed { slot: edge.importer_slot },
-                ordinal: edge.ordinal,
-                target: Target::Installed { slot: edge.target_slot }
-            }
-        )
-    }
-
-    machine add(
-        selection: @mutable Selection,
-        edge: Occurrence
-    ) -> bool {
-        let at: u64 = selection.count;
-        transition at < selection.edges.length {
-            false -> false,
-            true -> {
-                selection.edges[at] = edge;
-                selection.count = at + 1;
-                transition edge.target {
-                    Target::Installed { slot } -> {
-                        transition {
-                            slot >= selection.active.length -> false,
-                            (!selection.product && slot < PRELUDE_COUNT) || selection.active[slot] -> true,
-                            selection.product && !product_core(slot) -> false,
-                            _ -> {
-                                selection.active[slot] = true;
-                                selection.additional = selection.additional +| 1;
-                                true
-                            }
-                        }
-                    },
-                    _ -> true
-                }
-            }
-        }
-    }
+    let ok: bool = closure_slices(
+        imports_to_header(entry),
+        @entry.edges[..],
+        entry.packages.length,
+        @mutable header,
+        @mutable selection.active[..],
+        @mutable selection.edges[..],
+        @mutable expanded[..],
+        product
+    );
+    selection.product = header.product;
+    selection.additional = header.additional;
+    selection.count = header.count;
+    ok
 }
 
 // Recheck every catalog edge, including transitive edges and callers
