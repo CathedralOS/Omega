@@ -30,6 +30,14 @@ public machine isa_conformance_target_architecture(
     |harness|::target_architecture(target_profile)
 }
 
+public machine isa_conformance_byte_stream_from_slice(
+    input: @[u8]
+) -> |harness|::ByteStream
+    reaches none
+{
+    |harness|::byte_stream_from_slice(input)
+}
+
 public machine isa_conformance_narrow_load_family_for_width(
     width: u16
 ) -> u8
@@ -38,10 +46,44 @@ public machine isa_conformance_narrow_load_family_for_width(
     |narrow|::family_for_width(width)
 }
 
+public machine isa_conformance_run_narrow_load_conformance_slice(
+    architecture: u8,
+    bases: @[u16],
+    destination: u16,
+    offsets_width1: @[u32],
+    offsets_width2: @[u32],
+    exact: |narrow|::NarrowLoadExactHeader,
+    invalid_views: @[u16],
+    invalid_offsets: @[|narrow|::InvalidOffsetSpec]
+) -> |harness|::ConformanceVerdict
+    reaches none
+{
+    |narrow|::run_narrow_load_conformance_slice(architecture, bases, destination, offsets_width1, offsets_width2, exact, invalid_views, invalid_offsets)
+}
+
 public machine isa_conformance_representative_syscall_number(
     case_index: u64
 ) -> i64
     reaches none
 {
     |syscall|::representative_syscall_number(case_index)
+}
+
+public machine isa_conformance_validate_machine_effect_catalog_slice(
+    declarations: @[|syscall|::MachineEffectDeclaration]
+) -> bool
+    reaches none
+{
+    |syscall|::validate_machine_effect_catalog_slice(declarations)
+}
+
+public machine isa_conformance_run_system_call_effects_conformance_slice(
+    declarations: @[|syscall|::MachineEffectDeclaration],
+    key_variants: @[u16],
+    stack_pointer: u16,
+    other_normalized_foreign_families: @[u8]
+) -> |harness|::ConformanceVerdict
+    reaches none
+{
+    |syscall|::run_system_call_effects_conformance_slice(declarations, key_variants, stack_pointer, other_normalized_foreign_families)
 }
