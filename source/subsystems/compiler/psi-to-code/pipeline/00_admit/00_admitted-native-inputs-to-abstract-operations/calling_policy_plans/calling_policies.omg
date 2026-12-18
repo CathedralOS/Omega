@@ -12,11 +12,13 @@ public const ARCH_X86_64: u8 = 0u8;
 public const ARCH_AARCH64: u8 = 1u8;
 public const ARCH_ALPHA: u8 = 3u8;
 public const ARCH_WASM: u8 = 2u8;
+public const ARCH_RISCV64: u8 = 4u8;
 
 public const CTRL_CALL_RETURN: u8 = 0u8;
 public const CTRL_SUPERVISOR_X86_RAX: u8 = 1u8;
 public const CTRL_SUPERVISOR_AARCH64_X8: u8 = 2u8;
 public const CTRL_OTHER: u8 = 3u8;
+public const CTRL_SUPERVISOR_RISCV_A7: u8 = 4u8;
 
 public const CTRL_OK: u32 = 0u32;
 public const CTRL_REQUIRES_CALL_RETURN: u32 = 1u32;
@@ -98,6 +100,11 @@ public machine check_binding_entry_control(
                     },
                 arch == ARCH_AARCH64 ->
                     match entry_control == CTRL_SUPERVISOR_AARCH64_X8 && syscall_immediate == 0u32 {
+                        true -> CTRL_OK,
+                        _ -> CTRL_REQUIRES_SUPERVISOR_CALL
+                    },
+                arch == ARCH_RISCV64 ->
+                    match entry_control == CTRL_SUPERVISOR_RISCV_A7 && syscall_immediate == 0u32 {
                         true -> CTRL_OK,
                         _ -> CTRL_REQUIRES_SUPERVISOR_CALL
                     },

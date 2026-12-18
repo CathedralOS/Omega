@@ -67,13 +67,15 @@ public const ENTRY_CTRL_INTERRUPT_RETURN: u8 = 3u8;
 public const DERIVED_POLICY_NATIVE: u8 = 1u8;
 public const DERIVED_POLICY_NATIVE_SYSCALL: u8 = 2u8;
 
-// `MachineRegister` family tags (0..=15 fixed x86 GPRs, 16..=19 indexed families).
+// `MachineRegister` family tags (0..=15 fixed x86 GPRs, 16..=21 indexed families).
 public const REG_X86_RAX: u8 = 0u8;
 public const REG_X86_R15: u8 = 15u8;
 public const REG_X86_XMM: u8 = 16u8;
 public const REG_AARCH64_X: u8 = 17u8;
 public const REG_AARCH64_V: u8 = 18u8;
 public const REG_ALPHA: u8 = 19u8;
+public const REG_RISCV_X: u8 = 20u8;
+public const REG_RISCV_F: u8 = 21u8;
 
 // `MachineRegime` tags.
 public const REGIME_X86_LONG64: u8 = 1u8;
@@ -81,6 +83,7 @@ public const REGIME_AARCH64_A64: u8 = 2u8;
 public const REGIME_WASM32_LINEAR: u8 = 3u8;
 public const REGIME_WASM64_LINEAR: u8 = 4u8;
 public const REGIME_ALPHA: u8 = 5u8;
+public const REGIME_RISCV64: u8 = 6u8;
 
 // `EntryStack` tags.
 public const STACK_INTERRUPTED: u8 = 1u8;
@@ -477,7 +480,7 @@ public machine decode_value_shape(
     }
 }
 
-// Mirrors `decode_register` across all 20 compiler-owned `MachineRegister` cases.
+// Mirrors `decode_register` across all 22 compiler-owned `MachineRegister` cases.
 public machine decode_register(
     family: u8,
     index_u64: u64
@@ -491,7 +494,15 @@ public machine decode_register(
                         true -> DecodedRegister { status: DECODE_ERR_RANGE_U8, family: 0u8, index: 0u8 },
                         false -> DecodedRegister { status: DECODE_OK, family: family, index: index_u64 as u8 }
                     },
-                false -> DecodedRegister { status: DECODE_ERR_UNKNOWN_VARIANT, family: 0u8, index: 0u8 }
+                false ->
+                    match family == REG_RISCV_X || family == REG_RISCV_F {
+                        true ->
+                            match index_u64 > 31u64 {
+                                true -> DecodedRegister { status: DECODE_ERR_RANGE_U8, family: 0u8, index: 0u8 },
+                                false -> DecodedRegister { status: DECODE_OK, family: family, index: index_u64 as u8 }
+                            },
+                        false -> DecodedRegister { status: DECODE_ERR_UNKNOWN_VARIANT, family: 0u8, index: 0u8 }
+                    }
             }
     }
 }
@@ -756,7 +767,7 @@ public machine decode_state_plan(
     preemption_max_depth_u64: u64
 ) -> DecodedStatePlan {
     let regime_valid: bool = regime_kind == REGIME_X86_LONG64 || regime_kind == REGIME_AARCH64_A64 || regime_kind == REGIME_WASM32_LINEAR || regime_kind == REGIME_WASM64_LINEAR
-        || regime_kind == REGIME_ALPHA;
+        || regime_kind == REGIME_ALPHA || regime_kind == REGIME_RISCV64;
     let stack_valid: bool = stack_kind == STACK_INTERRUPTED || stack_kind == STACK_DEDICATED || stack_kind == STACK_PROVIDER_SELECTED;
     let preempt_valid: bool = preemption_kind == PREEMPT_NOT_APPLICABLE || preemption_kind == PREEMPT_MASKED || preemption_kind == PREEMPT_NESTABLE
         || preemption_kind == PREEMPT_PROVIDER_DEFINED;
