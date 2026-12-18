@@ -1095,3 +1095,243 @@ public machine propagate_claim_bearing_types_bfs(
         }
     }
 }
+
+// Unbounded O(V+E) flat-CSR counterpart to `propagate_claim_bearing_types_bfs`
+// lifting the 64-type bitmask ceiling. Returns `false` (fail-closed) when caller
+// scratch slices are undersized (`offsets.length <= type_count`,
+// `cursors.length < type_count`, `parent_targets.length < edges.length`,
+// `worklist.length < type_count`, or `needs_claim_walk.length < type_count`).
+public machine propagate_claim_bearing_types_bfs_csr(
+    type_count: u64,
+    edges: @[ClaimTypeEdge],
+    needs_claim_walk: @mutable [bool],
+    offsets: @mutable [u64],
+    cursors: @mutable [u64],
+    parent_targets: @mutable [u64],
+    worklist: @mutable [u64]
+) -> bool {
+    match type_count <= needs_claim_walk.length && type_count < offsets.length && type_count <= cursors.length && edges.length <= parent_targets.length
+            && type_count <= worklist.length {
+        false -> false,
+        true ->
+            match type_count == 0u64 || edges.length == 0u64 {
+                true -> true,
+                false -> {
+                    zero_u64(cursors, 0u64, type_count);
+                    count_degrees(type_count, edges, cursors, 0u64);
+                    match build_offsets(type_count, edges.length, offsets, cursors, 0u64, 0u64) {
+                        false -> false,
+                        true -> {
+                            scatter_parents(type_count, edges, cursors, parent_targets, 0u64);
+                            let seed_count: u64 = seed_worklist(type_count, @needs_claim_walk[..], worklist, 0u64, 0u64);
+                            bfs_csr(type_count, @offsets[..], @parent_targets[..], needs_claim_walk, worklist, 0u64, seed_count, type_count);
+                            true
+                        }
+                    }
+                }
+            }
+    }
+
+    machine zero_u64(
+        buf: @mutable [u64],
+        idx: u64,
+        count: u64
+    )
+        requires count <= buf.length && idx <= count
+        terminates by count - idx
+    {
+        transition idx < count {
+            false -> {},
+            true -> {
+                buf[idx] = 0u64;
+                zero_u64(buf, idx + 1u64, count)
+            }
+        }
+    }
+
+    machine count_degrees(
+        type_count: u64,
+        edges: @[ClaimTypeEdge],
+        cursors: @mutable [u64],
+        idx: u64
+    )
+        requires type_count <= cursors.length && idx <= edges.length
+        terminates by edges.length - idx
+    {
+        transition idx < edges.length {
+            false -> {},
+            true -> {
+                let e: ClaimTypeEdge = edges[idx];
+                match e.child_slot < type_count && e.parent_slot < type_count {
+                    true -> {
+                        let cur_deg: u64 = cursors[e.child_slot];
+                        match cur_deg < edges.length {
+                            true -> {
+                                cursors[e.child_slot] = cur_deg + 1u64;
+                            },
+                            false -> {}
+                        };
+                    },
+                    false -> {}
+                };
+                count_degrees(type_count, edges, cursors, idx + 1u64)
+            }
+        }
+    }
+
+    machine build_offsets(
+        type_count: u64,
+        edge_limit: u64,
+        offsets: @mutable [u64],
+        cursors: @mutable [u64],
+        idx: u64,
+        running: u64
+    ) -> bool
+        requires type_count < offsets.length && type_count <= cursors.length && idx <= type_count && running <= edge_limit
+        terminates by type_count - idx
+    {
+        transition idx == type_count {
+            true -> {
+                offsets[type_count] = running;
+                true
+            },
+            false -> {
+                let deg: u64 = cursors[idx];
+                match deg <= edge_limit - running {
+                    false -> false,
+                    true -> {
+                        offsets[idx] = running;
+                        cursors[idx] = running;
+                        build_offsets(type_count, edge_limit, offsets, cursors, idx + 1u64, running + deg)
+                    }
+                }
+            }
+        }
+    }
+
+    machine scatter_parents(
+        type_count: u64,
+        edges: @[ClaimTypeEdge],
+        cursors: @mutable [u64],
+        parent_targets: @mutable [u64],
+        idx: u64
+    )
+        requires type_count <= cursors.length && edges.length <= parent_targets.length && idx <= edges.length
+        terminates by edges.length - idx
+    {
+        transition idx < edges.length {
+            false -> {},
+            true -> {
+                let e: ClaimTypeEdge = edges[idx];
+                match e.child_slot < type_count && e.parent_slot < type_count {
+                    true -> {
+                        let pos: u64 = cursors[e.child_slot];
+                        match pos < parent_targets.length {
+                            true -> {
+                                parent_targets[pos] = e.parent_slot;
+                                cursors[e.child_slot] = pos + 1u64;
+                            },
+                            false -> {}
+                        };
+                    },
+                    false -> {}
+                };
+                scatter_parents(type_count, edges, cursors, parent_targets, idx + 1u64)
+            }
+        }
+    }
+
+    machine seed_worklist(
+        type_count: u64,
+        flags: @[bool],
+        worklist: @mutable [u64],
+        idx: u64,
+        tail: u64
+    ) -> u64
+        requires type_count <= flags.length && type_count <= worklist.length && idx <= type_count && tail <= idx
+        ensures result <= type_count
+        terminates by type_count - idx
+    {
+        transition idx < type_count {
+            false -> tail,
+            true -> {
+                let next_tail: u64 =
+                    match flags[idx] {
+                        true -> {
+                            worklist[tail] = idx;
+                            tail + 1u64
+                        },
+                        false -> tail
+                    };
+                seed_worklist(type_count, flags, worklist, idx + 1u64, next_tail)
+            }
+        }
+    }
+
+    machine enqueue_csr_parents(
+        type_count: u64,
+        parent_targets: @[u64],
+        cur: u64,
+        end: u64,
+        flags: @mutable [bool],
+        worklist: @mutable [u64],
+        tail: u64
+    ) -> u64
+        requires cur <= end && end <= parent_targets.length && type_count <= flags.length && type_count <= worklist.length && tail <= type_count
+        ensures result <= type_count
+        terminates by end - cur
+    {
+        transition cur < end {
+            false -> tail,
+            true -> {
+                let p: u64 = parent_targets[cur];
+                let next_tail: u64 =
+                    match p < type_count && !flags[p] && tail < type_count {
+                        true -> {
+                            flags[p] = true;
+                            worklist[tail] = p;
+                            tail + 1u64
+                        },
+                        false -> tail
+                    };
+                enqueue_csr_parents(type_count, parent_targets, cur + 1u64, end, flags, worklist, next_tail)
+            }
+        }
+    }
+
+    machine bfs_csr(
+        type_count: u64,
+        offsets: @[u64],
+        parent_targets: @[u64],
+        flags: @mutable [bool],
+        worklist: @mutable [u64],
+        head: u64,
+        tail: u64,
+        remaining_steps: u64
+    )
+        requires type_count < offsets.length && type_count <= flags.length && type_count <= worklist.length
+        requires head <= type_count && tail <= type_count
+        terminates by remaining_steps
+    {
+        transition remaining_steps > 0u64 && head < tail && head < type_count {
+            false -> {},
+            true -> {
+                let child: u64 = worklist[head];
+                let next_tail: u64 =
+                    match child < type_count {
+                        false -> tail,
+                        true -> {
+                            let start: u64 = offsets[child];
+                            let end: u64 = offsets[child + 1u64];
+                            match start <= end && end <= parent_targets.length {
+                                true -> enqueue_csr_parents(type_count, parent_targets, start, end, flags, worklist, tail),
+                                false -> tail
+                            }
+                        }
+                    };
+                bfs_csr(type_count, offsets, parent_targets, flags, worklist, head + 1u64, next_tail, remaining_steps - 1u64)
+            }
+        }
+    }
+}
+

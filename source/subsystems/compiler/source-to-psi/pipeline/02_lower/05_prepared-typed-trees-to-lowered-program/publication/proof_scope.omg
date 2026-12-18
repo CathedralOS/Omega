@@ -299,6 +299,78 @@ public machine authored_ceiling_owner(
     walk_ceiling_owner(nodes, @mutable seen[..], 0u64, start, limit)
 }
 
+// Unbounded O(V) indexed counterpart to `authored_ceiling_owner` lifting the
+// legacy 16-node cap and O(V^2) `seen_u32_contains` scan. Clears
+// `visited[0..nodes.length]` on entry for scratch reuse and fails closed
+// (`CEILING_ERR_CYCLE_OR_STALE`) if `visited` is undersized or a cycle exists.
+public machine authored_ceiling_owner_with_scratch(
+    nodes: @[ProvenanceNode],
+    start: u32,
+    visited: @mutable [bool]
+) -> CeilingOwnerResult {
+    match nodes.length <= visited.length {
+        false -> CeilingOwnerResult { status: CEILING_ERR_CYCLE_OR_STALE, owner_index: 0u32 },
+        true -> {
+            clear_visited(visited, 0u64, nodes.length);
+            walk_indexed(nodes, visited, start, nodes.length +| 1u64)
+        }
+    }
+
+    machine clear_visited(
+        buf: @mutable [bool],
+        idx: u64,
+        count: u64
+    )
+        requires count <= buf.length && idx <= count
+        terminates by count - idx
+    {
+        transition idx < count {
+            false -> {},
+            true -> {
+                buf[idx] = false;
+                clear_visited(buf, idx + 1u64, count)
+            }
+        }
+    }
+
+    machine walk_indexed(
+        nodes: @[ProvenanceNode],
+        visited: @mutable [bool],
+        current: u32,
+        rem: u64
+    ) -> CeilingOwnerResult
+        requires nodes.length <= visited.length
+        terminates by rem
+    {
+        match rem == 0u64 {
+            true -> CeilingOwnerResult { status: CEILING_ERR_CYCLE_OR_STALE, owner_index: 0u32 },
+            false -> {
+                let idx: u64 = current as u64;
+                match idx >= nodes.length {
+                    true -> CeilingOwnerResult { status: CEILING_ERR_CYCLE_OR_STALE, owner_index: 0u32 },
+                    false -> {
+                        let node: ProvenanceNode = nodes[idx];
+                        match !node.valid || visited[idx] {
+                            true -> CeilingOwnerResult { status: CEILING_ERR_CYCLE_OR_STALE, owner_index: 0u32 },
+                            false -> {
+                                visited[idx] = true;
+                                match node.has_authored_row {
+                                    true -> CeilingOwnerResult { status: CEILING_FOUND, owner_index: current },
+                                    false ->
+                                        match node.has_template {
+                                            true -> walk_indexed(nodes, visited, node.template_index, rem - 1u64),
+                                            false -> CeilingOwnerResult { status: CEILING_NONE, owner_index: 0u32 }
+                                        }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 public const ROSTER_OK: u8 = 0u8;
 public const ROSTER_ERR_LEN_MISMATCH: u8 = 1u8;
 public const ROSTER_ERR_DUPLICATE_OR_MISMATCH: u8 = 2u8;

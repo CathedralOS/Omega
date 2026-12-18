@@ -2090,3 +2090,128 @@ public machine test_boundary_trait_invokes_validation_and_propagation()
     // m2 keeps its authored invokes ceiling {7}.
     fail_if(row_counts[2u64] != 1u64 || rows[8u64] != 7u64);
 }
+
+machine fill_claim_chain(
+    edges: @mutable [|clm|::ClaimTypeEdge],
+    idx: u64,
+    edge_count: u64
+)
+    requires edge_count <= edges.length && idx <= edge_count
+    terminates by edge_count - idx
+{
+    transition idx < edge_count {
+        false -> {},
+        true -> {
+            edges[idx] = |clm|::ClaimTypeEdge { child_slot: idx + 1u64, parent_slot: idx };
+            fill_claim_chain(edges, idx + 1u64, edge_count)
+        }
+    }
+}
+
+machine fill_provenance_chain(
+    nodes: @mutable [|psc|::ProvenanceNode],
+    idx: u64,
+    count: u64
+)
+    requires count <= 100u64 && count <= nodes.length && idx <= count
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> {},
+        true -> {
+            let is_root: bool = idx == 0u64;
+            let parent: u32 =
+                match is_root {
+                    true -> 0u32,
+                    false -> (idx - 1u64) as u32
+                };
+            nodes[idx] = |psc|::ProvenanceNode {
+                valid: true,
+                has_authored_row: is_root,
+                has_template: !is_root,
+                template_index: parent
+            };
+            fill_provenance_chain(nodes, idx + 1u64, count)
+        }
+    }
+}
+
+machine dirty_pub_bools(
+    buf: @mutable [bool],
+    val: bool,
+    idx: u64
+)
+    requires idx <= buf.length
+    terminates by buf.length - idx
+{
+    transition idx < buf.length {
+        false -> {},
+        true -> {
+            buf[idx] = val;
+            dirty_pub_bools(buf, val, idx + 1u64)
+        }
+    }
+}
+
+public machine test_unbounded_claim_bfs_csr_and_ceiling_owner_indexed()
+    satisfies Stage05PublicationTests::run
+    crashes? Trap
+{
+    // 80-type reverse-parent chain 79 -> 78 -> ... -> 0 (> legacy 64-type cap).
+    mutable edges: [|clm|::ClaimTypeEdge; 79];
+    fill_claim_chain(@mutable edges[..], 0u64, 79u64);
+    mutable flags: [bool; 80];
+    dirty_pub_bools(@mutable flags[..], false, 0u64);
+    flags[79u64] = true;
+    mutable offsets: [u64; 81];
+    mutable cursors: [u64; 80];
+    mutable parent_targets: [u64; 79];
+    mutable worklist: [u64; 80];
+
+    let csr_ok: bool = |pub_ep|::publication_propagate_claim_bearing_types_bfs_csr(
+        80u64,
+        @edges[..],
+        @mutable flags[..],
+        @mutable offsets[..],
+        @mutable cursors[..],
+        @mutable parent_targets[..],
+        @mutable worklist[..]
+    );
+    fail_if(!csr_ok || !flags[0u64] || !flags[40u64] || !flags[79u64]);
+
+    // Negative twin: undersized offsets scratch fails closed (`false`).
+    let csr_bad: bool = |pub_ep|::publication_propagate_claim_bearing_types_bfs_csr(
+        80u64,
+        @edges[..],
+        @mutable flags[..],
+        @mutable offsets[0u64..80u64],
+        @mutable cursors[..],
+        @mutable parent_targets[..],
+        @mutable worklist[..]
+    );
+    fail_if(csr_bad);
+
+    // 32-node specialization provenance chain 31 -> 30 -> ... -> 0 (> legacy 16-hop cap).
+    mutable pnodes: [|psc|::ProvenanceNode; 32];
+    fill_provenance_chain(@mutable pnodes[..], 0u64, 32u64);
+    mutable pvisited: [bool; 32];
+    dirty_pub_bools(@mutable pvisited[..], true, 0u64);
+
+    let owner_ok: |psc|::CeilingOwnerResult = |pub_ep|::publication_authored_ceiling_owner_with_scratch(@pnodes[..], 31u32, @mutable pvisited[..]);
+    fail_if(owner_ok.status != |psc|::CEILING_FOUND || owner_ok.owner_index != 0u32);
+
+    // Close cycle 0 -> 31: must fail closed with `CEILING_ERR_CYCLE_OR_STALE`.
+    pnodes[0u64] = |psc|::ProvenanceNode {
+        valid: true,
+        has_authored_row: false,
+        has_template: true,
+        template_index: 31u32
+    };
+    let owner_cyc: |psc|::CeilingOwnerResult = |pub_ep|::publication_authored_ceiling_owner_with_scratch(@pnodes[..], 31u32, @mutable pvisited[..]);
+    fail_if(owner_cyc.status != |psc|::CEILING_ERR_CYCLE_OR_STALE);
+
+    // Negative twin: undersized visited scratch fails closed (`CEILING_ERR_CYCLE_OR_STALE`).
+    let owner_small: |psc|::CeilingOwnerResult = |pub_ep|::publication_authored_ceiling_owner_with_scratch(@pnodes[..], 31u32, @mutable pvisited[0u64..16u64]);
+    fail_if(owner_small.status != |psc|::CEILING_ERR_CYCLE_OR_STALE);
+}
+
