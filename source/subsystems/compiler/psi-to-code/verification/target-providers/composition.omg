@@ -349,37 +349,35 @@ machine u64_strictly_sorted_loop(
     }
 }
 
-const HEAPSORT_MAX_ROOT: u64 = 9223372036854775806u64;
-
 machine sift_down_u64(
     arr: @mutable [u64],
-    root: u64,
-    heap_len: u64,
-    fuel: u64
+    root_index: u64,
+    heap_size: u64
 )
-    requires heap_len <= arr.length && root < heap_len
-    terminates by fuel
+    requires heap_size <= arr.length && root_index < heap_size
+    terminates by heap_size - root_index
 {
-    transition fuel > 0u64 && root <= HEAPSORT_MAX_ROOT {
+    let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+    transition root_index < remaining_after_root {
         true -> {
-            let dbl: u64 = root + root;
-            let left: u64 = dbl + 1u64;
-            match left < heap_len {
+            let tail_count: u64 = remaining_after_root - root_index;
+            let left_child: u64 = heap_size - tail_count;
+            let largest_child: u64 = match tail_count > 1u64 {
                 true -> {
-                    let right: u64 = left + 1u64;
-                    let best: u64 = match right < heap_len && arr[left] < arr[right] {
-                        true -> right,
-                        _ -> left
-                    };
-                    match arr[root] < arr[best] {
-                        true -> {
-                            let tmp: u64 = arr[root];
-                            arr[root] = arr[best];
-                            arr[best] = tmp;
-                            sift_down_u64(arr, best, heap_len, fuel - 1u64)
-                        },
-                        _ -> {}
+                    let right_child: u64 = heap_size - (tail_count - 1u64);
+                    match arr[left_child] < arr[right_child] {
+                        true -> right_child,
+                        _ -> left_child
                     }
+                },
+                _ -> left_child
+            };
+            transition heap_size - largest_child < heap_size - root_index && arr[root_index] < arr[largest_child] {
+                true -> {
+                    let saved_root: u64 = arr[root_index];
+                    arr[root_index] = arr[largest_child];
+                    arr[largest_child] = saved_root;
+                    sift_down_u64(arr, largest_child, heap_size)
                 },
                 _ -> {}
             }
@@ -390,17 +388,17 @@ machine sift_down_u64(
 
 machine build_heap_u64(
     arr: @mutable [u64],
-    heap_len: u64,
-    idx: u64
+    heap_size: u64,
+    remaining_roots: u64
 )
-    requires heap_len <= arr.length && idx <= heap_len
-    terminates by idx
+    requires heap_size <= arr.length && remaining_roots <= heap_size
+    terminates by remaining_roots
 {
-    transition idx > 0u64 {
+    transition remaining_roots > 0u64 {
         true -> {
-            let pos: u64 = idx - 1u64;
-            sift_down_u64(arr, pos, heap_len, 64u64);
-            build_heap_u64(arr, heap_len, pos)
+            let root_index: u64 = remaining_roots - 1u64;
+            sift_down_u64(arr, root_index, heap_size);
+            build_heap_u64(arr, heap_size, root_index)
         },
         _ -> {}
     }
@@ -408,19 +406,19 @@ machine build_heap_u64(
 
 machine drain_heap_u64(
     arr: @mutable [u64],
-    end: u64
+    heap_size: u64
 )
-    requires end <= arr.length
-    terminates by end
+    requires heap_size <= arr.length
+    terminates by heap_size
 {
-    transition end > 1u64 {
+    transition heap_size > 1u64 {
         true -> {
-            let last: u64 = end - 1u64;
-            let tmp: u64 = arr[0u64];
-            arr[0u64] = arr[last];
-            arr[last] = tmp;
-            sift_down_u64(arr, 0u64, last, 64u64);
-            drain_heap_u64(arr, last)
+            let last_index: u64 = heap_size - 1u64;
+            let saved_root: u64 = arr[0u64];
+            arr[0u64] = arr[last_index];
+            arr[last_index] = saved_root;
+            sift_down_u64(arr, 0u64, last_index);
+            drain_heap_u64(arr, last_index)
         },
         _ -> {}
     }
@@ -491,27 +489,36 @@ machine sort_and_dedup_u64(
 
 machine binary_search_u64_loop(
     arr: @[u64],
-    lo: u64,
-    hi: u64,
-    target: u64,
-    fuel: u64
+    low_index: u64,
+    high_index: u64,
+    target: u64
 ) -> bool
-    requires lo <= hi && hi <= arr.length
-    terminates by fuel
+    requires low_index <= high_index && high_index <= arr.length
+    terminates by high_index - low_index
 {
-    transition fuel > 0u64 && lo < hi {
+    transition low_index < high_index {
         true -> {
-            let half: u64 = (hi - lo) / 2u64;
-            transition half < hi - lo {
+            let mid_index: u64 = low_index + (high_index - low_index) / 2u64;
+            transition mid_index >= low_index && mid_index < high_index {
                 true -> {
-                    let mid: u64 = lo + half;
-                    let cur: u64 = arr[mid];
-                    transition cur == target {
+                    let current_value: u64 = arr[mid_index];
+                    transition current_value == target {
                         true -> true,
                         _ -> {
-                            transition target < cur {
-                                true -> binary_search_u64_loop(arr, lo, mid, target, fuel - 1u64),
-                                _ -> binary_search_u64_loop(arr, mid + 1u64, hi, target, fuel - 1u64)
+                            transition target < current_value {
+                                true -> {
+                                    transition mid_index - low_index < high_index - low_index {
+                                        true -> binary_search_u64_loop(arr, low_index, mid_index, target),
+                                        _ -> false
+                                    }
+                                },
+                                _ -> {
+                                    let next_low: u64 = mid_index + 1u64;
+                                    transition next_low <= high_index && high_index - next_low < high_index - low_index {
+                                        true -> binary_search_u64_loop(arr, next_low, high_index, target),
+                                        _ -> false
+                                    }
+                                }
                             }
                         }
                     }
@@ -549,7 +556,7 @@ machine append_unique_u64_buffered(
                     transition new_n > arr.length {
                         true -> COMP_ERR_CAPACITY,
                         _ -> {
-                            transition binary_search_u64_loop(@arr[..], 0u64, new_n, val, 64u64) {
+                            transition binary_search_u64_loop(@arr[..], 0u64, new_n, val) {
                                 true -> COMP_OK,
                                 _ -> {
                                     transition new_n >= arr.length {
@@ -610,33 +617,33 @@ machine entries_strictly_sorted_loop(
 
 machine sift_down_entries(
     arr: @mutable [|si|::SynchronousEntryIdentity],
-    root: u64,
-    heap_len: u64,
-    fuel: u64
+    root_index: u64,
+    heap_size: u64
 )
-    requires heap_len <= arr.length && root < heap_len
-    terminates by fuel
+    requires heap_size <= arr.length && root_index < heap_size
+    terminates by heap_size - root_index
 {
-    transition fuel > 0u64 && root <= HEAPSORT_MAX_ROOT {
+    let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+    transition root_index < remaining_after_root {
         true -> {
-            let dbl: u64 = root + root;
-            let left: u64 = dbl + 1u64;
-            match left < heap_len {
+            let tail_count: u64 = remaining_after_root - root_index;
+            let left_child: u64 = heap_size - tail_count;
+            let largest_child: u64 = match tail_count > 1u64 {
                 true -> {
-                    let right: u64 = left + 1u64;
-                    let best: u64 = match right < heap_len && |si|::entry_lt(arr[left], arr[right]) {
-                        true -> right,
-                        _ -> left
-                    };
-                    match |si|::entry_lt(arr[root], arr[best]) {
-                        true -> {
-                            let tmp: |si|::SynchronousEntryIdentity = arr[root];
-                            arr[root] = arr[best];
-                            arr[best] = tmp;
-                            sift_down_entries(arr, best, heap_len, fuel - 1u64)
-                        },
-                        _ -> {}
+                    let right_child: u64 = heap_size - (tail_count - 1u64);
+                    match |si|::entry_lt(arr[left_child], arr[right_child]) {
+                        true -> right_child,
+                        _ -> left_child
                     }
+                },
+                _ -> left_child
+            };
+            transition heap_size - largest_child < heap_size - root_index && |si|::entry_lt(arr[root_index], arr[largest_child]) {
+                true -> {
+                    let saved_root: |si|::SynchronousEntryIdentity = arr[root_index];
+                    arr[root_index] = arr[largest_child];
+                    arr[largest_child] = saved_root;
+                    sift_down_entries(arr, largest_child, heap_size)
                 },
                 _ -> {}
             }
@@ -647,17 +654,17 @@ machine sift_down_entries(
 
 machine build_heap_entries(
     arr: @mutable [|si|::SynchronousEntryIdentity],
-    heap_len: u64,
-    idx: u64
+    heap_size: u64,
+    remaining_roots: u64
 )
-    requires heap_len <= arr.length && idx <= heap_len
-    terminates by idx
+    requires heap_size <= arr.length && remaining_roots <= heap_size
+    terminates by remaining_roots
 {
-    transition idx > 0u64 {
+    transition remaining_roots > 0u64 {
         true -> {
-            let pos: u64 = idx - 1u64;
-            sift_down_entries(arr, pos, heap_len, 64u64);
-            build_heap_entries(arr, heap_len, pos)
+            let root_index: u64 = remaining_roots - 1u64;
+            sift_down_entries(arr, root_index, heap_size);
+            build_heap_entries(arr, heap_size, root_index)
         },
         _ -> {}
     }
@@ -665,19 +672,19 @@ machine build_heap_entries(
 
 machine drain_heap_entries(
     arr: @mutable [|si|::SynchronousEntryIdentity],
-    end: u64
+    heap_size: u64
 )
-    requires end <= arr.length
-    terminates by end
+    requires heap_size <= arr.length
+    terminates by heap_size
 {
-    transition end > 1u64 {
+    transition heap_size > 1u64 {
         true -> {
-            let last: u64 = end - 1u64;
-            let tmp: |si|::SynchronousEntryIdentity = arr[0u64];
-            arr[0u64] = arr[last];
-            arr[last] = tmp;
-            sift_down_entries(arr, 0u64, last, 64u64);
-            drain_heap_entries(arr, last)
+            let last_index: u64 = heap_size - 1u64;
+            let saved_root: |si|::SynchronousEntryIdentity = arr[0u64];
+            arr[0u64] = arr[last_index];
+            arr[last_index] = saved_root;
+            sift_down_entries(arr, 0u64, last_index);
+            drain_heap_entries(arr, last_index)
         },
         _ -> {}
     }
@@ -748,27 +755,36 @@ machine sort_and_dedup_entries(
 
 machine binary_search_entry_loop(
     arr: @[|si|::SynchronousEntryIdentity],
-    lo: u64,
-    hi: u64,
-    target: |si|::SynchronousEntryIdentity,
-    fuel: u64
+    low_index: u64,
+    high_index: u64,
+    target: |si|::SynchronousEntryIdentity
 ) -> bool
-    requires lo <= hi && hi <= arr.length
-    terminates by fuel
+    requires low_index <= high_index && high_index <= arr.length
+    terminates by high_index - low_index
 {
-    transition fuel > 0u64 && lo < hi {
+    transition low_index < high_index {
         true -> {
-            let half: u64 = (hi - lo) / 2u64;
-            transition half < hi - lo {
+            let mid_index: u64 = low_index + (high_index - low_index) / 2u64;
+            transition mid_index >= low_index && mid_index < high_index {
                 true -> {
-                    let mid: u64 = lo + half;
-                    let cur: |si|::SynchronousEntryIdentity = arr[mid];
-                    transition |si|::entry_eq(cur, target) {
+                    let current_entry: |si|::SynchronousEntryIdentity = arr[mid_index];
+                    transition |si|::entry_eq(current_entry, target) {
                         true -> true,
                         _ -> {
-                            transition |si|::entry_lt(target, cur) {
-                                true -> binary_search_entry_loop(arr, lo, mid, target, fuel - 1u64),
-                                _ -> binary_search_entry_loop(arr, mid + 1u64, hi, target, fuel - 1u64)
+                            transition |si|::entry_lt(target, current_entry) {
+                                true -> {
+                                    transition mid_index - low_index < high_index - low_index {
+                                        true -> binary_search_entry_loop(arr, low_index, mid_index, target),
+                                        _ -> false
+                                    }
+                                },
+                                _ -> {
+                                    let next_low: u64 = mid_index + 1u64;
+                                    transition next_low <= high_index && high_index - next_low < high_index - low_index {
+                                        true -> binary_search_entry_loop(arr, next_low, high_index, target),
+                                        _ -> false
+                                    }
+                                }
                             }
                         }
                     }
@@ -806,7 +822,7 @@ machine append_unique_entry_buffered(
                     transition new_n > arr.length {
                         true -> COMP_ERR_CAPACITY,
                         _ -> {
-                            transition binary_search_entry_loop(@arr[..], 0u64, new_n, item, 64u64) {
+                            transition binary_search_entry_loop(@arr[..], 0u64, new_n, item) {
                                 true -> COMP_OK,
                                 _ -> {
                                     transition new_n >= arr.length {
@@ -3328,33 +3344,33 @@ machine digests_strictly_sorted_loop(
 
 machine sift_down_digests(
     arr: @mutable [|si|::Digest32],
-    root: u64,
-    heap_len: u64,
-    fuel: u64
+    root_index: u64,
+    heap_size: u64
 )
-    requires heap_len <= arr.length && root < heap_len
-    terminates by fuel
+    requires heap_size <= arr.length && root_index < heap_size
+    terminates by heap_size - root_index
 {
-    transition fuel > 0u64 && root <= HEAPSORT_MAX_ROOT {
+    let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+    transition root_index < remaining_after_root {
         true -> {
-            let dbl: u64 = root + root;
-            let left: u64 = dbl + 1u64;
-            match left < heap_len {
+            let tail_count: u64 = remaining_after_root - root_index;
+            let left_child: u64 = heap_size - tail_count;
+            let largest_child: u64 = match tail_count > 1u64 {
                 true -> {
-                    let right: u64 = left + 1u64;
-                    let best: u64 = match right < heap_len && |si|::digest_lt(arr[left], arr[right]) {
-                        true -> right,
-                        _ -> left
-                    };
-                    match |si|::digest_lt(arr[root], arr[best]) {
-                        true -> {
-                            let tmp: |si|::Digest32 = arr[root];
-                            arr[root] = arr[best];
-                            arr[best] = tmp;
-                            sift_down_digests(arr, best, heap_len, fuel - 1u64)
-                        },
-                        _ -> {}
+                    let right_child: u64 = heap_size - (tail_count - 1u64);
+                    match |si|::digest_lt(arr[left_child], arr[right_child]) {
+                        true -> right_child,
+                        _ -> left_child
                     }
+                },
+                _ -> left_child
+            };
+            transition heap_size - largest_child < heap_size - root_index && |si|::digest_lt(arr[root_index], arr[largest_child]) {
+                true -> {
+                    let saved_root: |si|::Digest32 = arr[root_index];
+                    arr[root_index] = arr[largest_child];
+                    arr[largest_child] = saved_root;
+                    sift_down_digests(arr, largest_child, heap_size)
                 },
                 _ -> {}
             }
@@ -3365,17 +3381,17 @@ machine sift_down_digests(
 
 machine build_heap_digests(
     arr: @mutable [|si|::Digest32],
-    heap_len: u64,
-    idx: u64
+    heap_size: u64,
+    remaining_roots: u64
 )
-    requires heap_len <= arr.length && idx <= heap_len
-    terminates by idx
+    requires heap_size <= arr.length && remaining_roots <= heap_size
+    terminates by remaining_roots
 {
-    transition idx > 0u64 {
+    transition remaining_roots > 0u64 {
         true -> {
-            let pos: u64 = idx - 1u64;
-            sift_down_digests(arr, pos, heap_len, 64u64);
-            build_heap_digests(arr, heap_len, pos)
+            let root_index: u64 = remaining_roots - 1u64;
+            sift_down_digests(arr, root_index, heap_size);
+            build_heap_digests(arr, heap_size, root_index)
         },
         _ -> {}
     }
@@ -3383,19 +3399,19 @@ machine build_heap_digests(
 
 machine drain_heap_digests(
     arr: @mutable [|si|::Digest32],
-    end: u64
+    heap_size: u64
 )
-    requires end <= arr.length
-    terminates by end
+    requires heap_size <= arr.length
+    terminates by heap_size
 {
-    transition end > 1u64 {
+    transition heap_size > 1u64 {
         true -> {
-            let last: u64 = end - 1u64;
-            let tmp: |si|::Digest32 = arr[0u64];
-            arr[0u64] = arr[last];
-            arr[last] = tmp;
-            sift_down_digests(arr, 0u64, last, 64u64);
-            drain_heap_digests(arr, last)
+            let last_index: u64 = heap_size - 1u64;
+            let saved_root: |si|::Digest32 = arr[0u64];
+            arr[0u64] = arr[last_index];
+            arr[last_index] = saved_root;
+            sift_down_digests(arr, 0u64, last_index);
+            drain_heap_digests(arr, last_index)
         },
         _ -> {}
     }
@@ -3466,27 +3482,36 @@ machine sort_and_dedup_digests(
 
 machine binary_search_digest_loop(
     arr: @[|si|::Digest32],
-    lo: u64,
-    hi: u64,
-    target: |si|::Digest32,
-    fuel: u64
+    low_index: u64,
+    high_index: u64,
+    target: |si|::Digest32
 ) -> bool
-    requires lo <= hi && hi <= arr.length
-    terminates by fuel
+    requires low_index <= high_index && high_index <= arr.length
+    terminates by high_index - low_index
 {
-    transition fuel > 0u64 && lo < hi {
+    transition low_index < high_index {
         true -> {
-            let half: u64 = (hi - lo) / 2u64;
-            transition half < hi - lo {
+            let mid_index: u64 = low_index + (high_index - low_index) / 2u64;
+            transition mid_index >= low_index && mid_index < high_index {
                 true -> {
-                    let mid: u64 = lo + half;
-                    let cur: |si|::Digest32 = arr[mid];
-                    transition |si|::digest_eq(cur, target) {
+                    let current_digest: |si|::Digest32 = arr[mid_index];
+                    transition |si|::digest_eq(current_digest, target) {
                         true -> true,
                         _ -> {
-                            transition |si|::digest_lt(target, cur) {
-                                true -> binary_search_digest_loop(arr, lo, mid, target, fuel - 1u64),
-                                _ -> binary_search_digest_loop(arr, mid + 1u64, hi, target, fuel - 1u64)
+                            transition |si|::digest_lt(target, current_digest) {
+                                true -> {
+                                    transition mid_index - low_index < high_index - low_index {
+                                        true -> binary_search_digest_loop(arr, low_index, mid_index, target),
+                                        _ -> false
+                                    }
+                                },
+                                _ -> {
+                                    let next_low: u64 = mid_index + 1u64;
+                                    transition next_low <= high_index && high_index - next_low < high_index - low_index {
+                                        true -> binary_search_digest_loop(arr, next_low, high_index, target),
+                                        _ -> false
+                                    }
+                                }
                             }
                         }
                     }
@@ -3524,7 +3549,7 @@ machine append_unique_digest_buffered(
                     transition new_n > arr.length {
                         true -> COMP_ERR_CAPACITY,
                         _ -> {
-                            transition binary_search_digest_loop(@arr[..], 0u64, new_n, item, 64u64) {
+                            transition binary_search_digest_loop(@arr[..], 0u64, new_n, item) {
                                 true -> COMP_OK,
                                 _ -> {
                                     transition new_n >= arr.length {

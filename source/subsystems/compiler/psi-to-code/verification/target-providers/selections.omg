@@ -1160,37 +1160,35 @@ machine installations_strictly_sorted_loop(
     }
 }
 
-const HEAPSORT_MAX_ROOT: u64 = 9223372036854775806u64;
-
 machine sift_down_installations(
     arr: @mutable [ProviderInstallationSelection],
-    root: u64,
-    heap_len: u64,
-    fuel: u64
+    root_index: u64,
+    heap_size: u64
 )
-    requires heap_len <= arr.length && root < heap_len
-    terminates by fuel
+    requires heap_size <= arr.length && root_index < heap_size
+    terminates by heap_size - root_index
 {
-    transition fuel > 0u64 && root <= HEAPSORT_MAX_ROOT {
+    let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+    transition root_index < remaining_after_root {
         true -> {
-            let dbl: u64 = root + root;
-            let left: u64 = dbl + 1u64;
-            match left < heap_len {
+            let tail_count: u64 = remaining_after_root - root_index;
+            let left_child: u64 = heap_size - tail_count;
+            let largest_child: u64 = match tail_count > 1u64 {
                 true -> {
-                    let right: u64 = left + 1u64;
-                    let best: u64 = match right < heap_len && installation_lt(arr[left], arr[right]) {
-                        true -> right,
-                        _ -> left
-                    };
-                    match installation_lt(arr[root], arr[best]) {
-                        true -> {
-                            let tmp: ProviderInstallationSelection = arr[root];
-                            arr[root] = arr[best];
-                            arr[best] = tmp;
-                            sift_down_installations(arr, best, heap_len, fuel - 1u64)
-                        },
-                        _ -> {}
+                    let right_child: u64 = heap_size - (tail_count - 1u64);
+                    match installation_lt(arr[left_child], arr[right_child]) {
+                        true -> right_child,
+                        _ -> left_child
                     }
+                },
+                _ -> left_child
+            };
+            transition heap_size - largest_child < heap_size - root_index && installation_lt(arr[root_index], arr[largest_child]) {
+                true -> {
+                    let saved_root: ProviderInstallationSelection = arr[root_index];
+                    arr[root_index] = arr[largest_child];
+                    arr[largest_child] = saved_root;
+                    sift_down_installations(arr, largest_child, heap_size)
                 },
                 _ -> {}
             }
@@ -1201,17 +1199,17 @@ machine sift_down_installations(
 
 machine build_heap_installations(
     arr: @mutable [ProviderInstallationSelection],
-    heap_len: u64,
-    idx: u64
+    heap_size: u64,
+    remaining_roots: u64
 )
-    requires heap_len <= arr.length && idx <= heap_len
-    terminates by idx
+    requires heap_size <= arr.length && remaining_roots <= heap_size
+    terminates by remaining_roots
 {
-    transition idx > 0u64 {
+    transition remaining_roots > 0u64 {
         true -> {
-            let pos: u64 = idx - 1u64;
-            sift_down_installations(arr, pos, heap_len, 64u64);
-            build_heap_installations(arr, heap_len, pos)
+            let root_index: u64 = remaining_roots - 1u64;
+            sift_down_installations(arr, root_index, heap_size);
+            build_heap_installations(arr, heap_size, root_index)
         },
         _ -> {}
     }
@@ -1219,19 +1217,19 @@ machine build_heap_installations(
 
 machine drain_heap_installations(
     arr: @mutable [ProviderInstallationSelection],
-    end: u64
+    heap_size: u64
 )
-    requires end <= arr.length
-    terminates by end
+    requires heap_size <= arr.length
+    terminates by heap_size
 {
-    transition end > 1u64 {
+    transition heap_size > 1u64 {
         true -> {
-            let last: u64 = end - 1u64;
-            let tmp: ProviderInstallationSelection = arr[0u64];
-            arr[0u64] = arr[last];
-            arr[last] = tmp;
-            sift_down_installations(arr, 0u64, last, 64u64);
-            drain_heap_installations(arr, last)
+            let last_index: u64 = heap_size - 1u64;
+            let saved_root: ProviderInstallationSelection = arr[0u64];
+            arr[0u64] = arr[last_index];
+            arr[last_index] = saved_root;
+            sift_down_installations(arr, 0u64, last_index);
+            drain_heap_installations(arr, last_index)
         },
         _ -> {}
     }
@@ -1302,27 +1300,36 @@ public machine sort_and_dedup_installations(
 
 machine binary_search_installation_loop(
     arr: @[ProviderInstallationSelection],
-    lo: u64,
-    hi: u64,
-    target: ProviderInstallationSelection,
-    fuel: u64
+    low_index: u64,
+    high_index: u64,
+    target: ProviderInstallationSelection
 ) -> bool
-    requires lo <= hi && hi <= arr.length
-    terminates by fuel
+    requires low_index <= high_index && high_index <= arr.length
+    terminates by high_index - low_index
 {
-    transition fuel > 0u64 && lo < hi {
+    transition low_index < high_index {
         true -> {
-            let half: u64 = (hi - lo) / 2u64;
-            transition half < hi - lo {
+            let mid_index: u64 = low_index + (high_index - low_index) / 2u64;
+            transition mid_index >= low_index && mid_index < high_index {
                 true -> {
-                    let mid: u64 = lo + half;
-                    let cur: ProviderInstallationSelection = arr[mid];
-                    transition installation_eq(cur, target) {
+                    let current_item: ProviderInstallationSelection = arr[mid_index];
+                    transition installation_eq(current_item, target) {
                         true -> true,
                         _ -> {
-                            transition installation_lt(target, cur) {
-                                true -> binary_search_installation_loop(arr, lo, mid, target, fuel - 1u64),
-                                _ -> binary_search_installation_loop(arr, mid + 1u64, hi, target, fuel - 1u64)
+                            transition installation_lt(target, current_item) {
+                                true -> {
+                                    transition mid_index - low_index < high_index - low_index {
+                                        true -> binary_search_installation_loop(arr, low_index, mid_index, target),
+                                        _ -> false
+                                    }
+                                },
+                                _ -> {
+                                    let next_low: u64 = mid_index + 1u64;
+                                    transition next_low <= high_index && high_index - next_low < high_index - low_index {
+                                        true -> binary_search_installation_loop(arr, next_low, high_index, target),
+                                        _ -> false
+                                    }
+                                }
                             }
                         }
                     }
@@ -1360,7 +1367,7 @@ machine append_unique_installation_buffered(
                     transition new_n > arr.length {
                         true -> SEL_ERR_CAPACITY,
                         _ -> {
-                            transition binary_search_installation_loop(@arr[..], 0u64, new_n, item, 64u64) {
+                            transition binary_search_installation_loop(@arr[..], 0u64, new_n, item) {
                                 true -> SEL_OK,
                                 _ -> {
                                     transition new_n >= arr.length {
