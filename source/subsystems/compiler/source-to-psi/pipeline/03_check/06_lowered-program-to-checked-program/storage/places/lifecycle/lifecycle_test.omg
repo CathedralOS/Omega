@@ -365,3 +365,81 @@ public machine test_lifecycle_entrypoints_wiring()
     assert_true(|ep|::lifecycle_descriptor_graph_refusal_reason(|owned|::DESC_ERR_MISSING_OR_AMBIGUOUS_MACHINE, 0u64) == |owned|::REFUSAL_FOREIGN_IDENTITY);
     assert_true(|ep|::lifecycle_storage_family_refusal_reason(999u64) == |owned|::REFUSAL_UNSUPPORTED);
 }
+
+public machine test_recast_use_csr_sorts_dedups_compacts_and_fails_closed()
+    satisfies StorageLifecycleTests::run
+    crashes? Trap
+{
+    let pairs: [|cln|::RecastUsePair; 6] = [
+        |cln|::RecastUsePair {
+            recast_index: 2u32,
+            location: |cln|::RecastLocation { block_id: 2u64, position: 5u64 }
+        },
+        |cln|::RecastUsePair {
+            recast_index: 0u32,
+            location: |cln|::RecastLocation { block_id: 2u64, position: 1u64 }
+        },
+        |cln|::RecastUsePair {
+            recast_index: 2u32,
+            location: |cln|::RecastLocation { block_id: 1u64, position: 3u64 }
+        },
+        |cln|::RecastUsePair {
+            recast_index: 0u32,
+            location: |cln|::RecastLocation { block_id: 1u64, position: 4u64 }
+        },
+        |cln|::RecastUsePair {
+            recast_index: 2u32,
+            location: |cln|::RecastLocation { block_id: 2u64, position: 5u64 }
+        },
+        |cln|::RecastUsePair {
+            recast_index: 0u32,
+            location: |cln|::RecastLocation { block_id: 1u64, position: 4u64 }
+        }
+    ];
+    mutable offsets: [u32; 5] = [0u32, 0u32, 0u32, 0u32, 0u32];
+    mutable points: [|cln|::RecastLocation; 6] = [
+        |cln|::RecastLocation { block_id: 0u64, position: 0u64 },
+        |cln|::RecastLocation { block_id: 0u64, position: 0u64 },
+        |cln|::RecastLocation { block_id: 0u64, position: 0u64 },
+        |cln|::RecastLocation { block_id: 0u64, position: 0u64 },
+        |cln|::RecastLocation { block_id: 0u64, position: 0u64 },
+        |cln|::RecastLocation { block_id: 0u64, position: 0u64 }
+    ];
+    mutable scratch: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+
+    let out: |cln|::RecastUseCsrOutcome = |cln|::build_recast_use_csr(4u64, @pairs[..], 6u64, @mutable offsets[..], @mutable points[..], @mutable scratch[..]);
+    assert_true(out.ok && out.total_points == 4u64);
+    // Bucket 0: [(1,4), (2,1)], Bucket 1: [], Bucket 2: [(1,3), (2,5)], Bucket 3: []
+    assert_true(offsets[0] == 0u32 && offsets[1] == 2u32 && offsets[2] == 2u32 && offsets[3] == 4u32 && offsets[4] == 4u32);
+    assert_true(points[0].block_id == 1u64 && points[0].position == 4u64);
+    assert_true(points[1].block_id == 2u64 && points[1].position == 1u64);
+    assert_true(points[2].block_id == 1u64 && points[2].position == 3u64);
+    assert_true(points[3].block_id == 2u64 && points[3].position == 5u64);
+
+    // Negative twin 1: out-of-range recast_index fails closed.
+    let bad_pairs: [|cln|::RecastUsePair; 1] = [|cln|::RecastUsePair { recast_index: 9u32, location: |cln|::RecastLocation { block_id: 1u64, position: 0u64 } }];
+    let bad_idx: |cln|::RecastUseCsrOutcome = |cln|::build_recast_use_csr(
+        4u64,
+        @bad_pairs[..],
+        1u64,
+        @mutable offsets[..],
+        @mutable points[..],
+        @mutable scratch[..]
+    );
+    assert_true(!bad_idx.ok && bad_idx.total_points == 0u64);
+
+    // Negative twin 2: short points_out buffer fails closed.
+    mutable short_points: [|cln|::RecastLocation; 2] = [
+        |cln|::RecastLocation { block_id: 0u64, position: 0u64 },
+        |cln|::RecastLocation { block_id: 0u64, position: 0u64 }
+    ];
+    let bad_cap: |cln|::RecastUseCsrOutcome = |cln|::build_recast_use_csr(
+        4u64,
+        @pairs[..],
+        6u64,
+        @mutable offsets[..],
+        @mutable short_points[..],
+        @mutable scratch[..]
+    );
+    assert_true(!bad_cap.ok && bad_cap.total_points == 0u64);
+}

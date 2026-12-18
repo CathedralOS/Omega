@@ -922,3 +922,307 @@ public machine cleanup_arrival_indexed(
         }
     }
 }
+
+// ---------------------------------------------------------------------------
+// Flat 2-pass CSR for recast consumption points (consumptions.rs::RecastUseBuckets)
+// ---------------------------------------------------------------------------
+
+public data RecastLocation [copy] {
+    block_id: u64;
+    position: u64;
+}
+
+public data RecastUsePair [copy] {
+    recast_index: u32;
+    location: RecastLocation;
+}
+
+public data RecastUseCsrOutcome [copy] {
+    ok: bool;
+    total_points: u64;
+}
+
+machine recast_location_lt(
+    left: RecastLocation,
+    right: RecastLocation
+) -> bool {
+    left.block_id < right.block_id || (left.block_id == right.block_id && left.position < right.position)
+}
+
+machine recast_location_eq(
+    left: RecastLocation,
+    right: RecastLocation
+) -> bool {
+    left.block_id == right.block_id && left.position == right.position
+}
+
+public machine build_recast_use_csr(
+    recast_count: u64,
+    pairs: @[RecastUsePair],
+    pair_count: u64,
+    offsets_out: @mutable [u32],
+    points_out: @mutable [RecastLocation],
+    write_scratch: @mutable [u32]
+) -> RecastUseCsrOutcome
+    requires pair_count <= pairs.length
+    requires recast_count < offsets_out.length
+    requires write_scratch.length >= recast_count
+    ensures result.total_points <= points_out.length
+{
+    transition pair_count > points_out.length || pair_count > 4294967295u64 || recast_count > 4294967295u64 {
+        true -> RecastUseCsrOutcome { ok: false, total_points: 0u64 },
+        false -> {
+            zero_u32(offsets_out, 0u64, recast_count + 1u64);
+            let counted_ok: bool = count_pass(recast_count, pairs, pair_count, offsets_out, 0u64);
+            transition !counted_ok {
+                true -> RecastUseCsrOutcome { ok: false, total_points: 0u64 },
+                false -> {
+                    prefix_sum(recast_count, offsets_out, write_scratch, 0u64);
+                    scatter_pass(recast_count, pairs, pair_count, write_scratch, points_out, 0u64);
+                    let compacted: u64 = compact_buckets(recast_count, pair_count, offsets_out, points_out, 0u64, 0u64, 0u64);
+                    offsets_out[recast_count] = compacted as u32;
+                    RecastUseCsrOutcome { ok: true, total_points: compacted }
+                }
+            }
+        }
+    }
+
+    machine zero_u32(
+        buf: @mutable [u32],
+        i: u64,
+        n: u64
+    )
+        requires n <= buf.length && i <= n
+        terminates by n - i
+    {
+        transition i < n {
+            true -> {
+                buf[i] = 0u32;
+                zero_u32(buf, i + 1u64, n)
+            },
+            _ -> {}
+        }
+    }
+
+    machine count_pass(
+        recast_count: u64,
+        pairs: @[RecastUsePair],
+        pair_count: u64,
+        offsets: @mutable [u32],
+        i: u64
+    ) -> bool
+        requires pair_count <= pairs.length && pair_count <= 4294967295u64
+        requires recast_count <= 4294967295u64 && recast_count < offsets.length && i <= pair_count
+        terminates by pair_count - i
+    {
+        transition i < pair_count {
+            false -> true,
+            true -> {
+                let slot: u64 = pairs[i].recast_index as u64;
+                transition slot < recast_count {
+                    false -> false,
+                    true -> {
+                        let target: u64 = slot + 1u64;
+                        transition target < offsets.length {
+                            false -> false,
+                            true -> {
+                                let cur: u32 = offsets[target];
+                                transition cur < 4294967295u32 {
+                                    false -> false,
+                                    true -> {
+                                        offsets[target] = cur + 1u32;
+                                        count_pass(recast_count, pairs, pair_count, offsets, i + 1u64)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine prefix_sum(
+        recast_count: u64,
+        offsets: @mutable [u32],
+        write: @mutable [u32],
+        slot: u64
+    )
+        requires recast_count < offsets.length && write.length >= recast_count
+        requires slot <= recast_count
+        terminates by recast_count - slot
+    {
+        transition slot < recast_count {
+            true -> {
+                write [slot] = offsets[slot];
+                offsets[slot + 1u64] = offsets[slot] +| offsets[slot + 1u64];
+                prefix_sum(recast_count, offsets, write, slot + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine scatter_one(
+        recast_count: u64,
+        pair: RecastUsePair,
+        write: @mutable [u32],
+        points: @mutable [RecastLocation]
+    )
+        requires write.length >= recast_count
+    {
+        let slot: u64 = pair.recast_index as u64;
+        transition slot < recast_count {
+            true -> {
+                let pos: u64 = write [slot] as u64;
+                transition pos < points.length {
+                    true -> {
+                        points[pos] = pair.location;
+                        write [slot] = write [slot] +| 1u32;
+                    },
+                    false -> {}
+                }
+            },
+            false -> {}
+        }
+    }
+
+    machine scatter_pass(
+        recast_count: u64,
+        pairs: @[RecastUsePair],
+        pair_count: u64,
+        write: @mutable [u32],
+        points: @mutable [RecastLocation],
+        i: u64
+    )
+        requires pair_count <= pairs.length && write.length >= recast_count && i <= pair_count
+        terminates by pair_count - i
+    {
+        transition i < pair_count {
+            true -> {
+                scatter_one(recast_count, pairs[i], write, points);
+                scatter_pass(recast_count, pairs, pair_count, write, points, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine insert_sorted_unique(
+        points: @mutable [RecastLocation],
+        bucket_start: u64,
+        write_pos: u64,
+        item: RecastLocation
+    ) -> u64
+        requires bucket_start <= write_pos && write_pos <= points.length
+        ensures result >= write_pos && result <= points.length
+    {
+        let pos: u64 = find_insert_pos(points, bucket_start, write_pos, item, bucket_start);
+        transition pos < write_pos && recast_location_eq(points[pos], item) {
+            true -> write_pos,
+            false -> {
+                transition write_pos < points.length {
+                    false -> write_pos,
+                    true -> {
+                        shift_right(points, pos, write_pos);
+                        points[pos] = item;
+                        write_pos + 1u64
+                    }
+                }
+            }
+        }
+    }
+
+    machine find_insert_pos(
+        points: @[RecastLocation],
+        bucket_start: u64,
+        write_pos: u64,
+        item: RecastLocation,
+        i: u64
+    ) -> u64
+        requires bucket_start <= i && i <= write_pos && write_pos <= points.length
+        ensures result >= bucket_start && result <= write_pos
+        terminates by write_pos - i
+    {
+        transition i < write_pos {
+            false -> write_pos,
+            true -> {
+                transition recast_location_lt(points[i], item) {
+                    true -> find_insert_pos(points, bucket_start, write_pos, item, i + 1u64),
+                    false -> i
+                }
+            }
+        }
+    }
+
+    machine shift_right(
+        points: @mutable [RecastLocation],
+        stop_pos: u64,
+        cursor: u64
+    )
+        requires stop_pos <= cursor && cursor < points.length
+        terminates by cursor - stop_pos
+    {
+        transition cursor > stop_pos {
+            true -> {
+                points[cursor] = points[cursor - 1u64];
+                shift_right(points, stop_pos, cursor - 1u64)
+            },
+            false -> {}
+        }
+    }
+
+    machine compact_one_bucket(
+        points: @mutable [RecastLocation],
+        bucket_start: u64,
+        write_pos: u64,
+        read_pos: u64,
+        orig_end: u64
+    ) -> u64
+        requires bucket_start <= write_pos && write_pos <= read_pos && read_pos <= orig_end && orig_end <= points.length
+        ensures result <= orig_end
+        terminates by orig_end - read_pos
+    {
+        transition read_pos < orig_end {
+            false -> write_pos,
+            true -> {
+                let item: RecastLocation = points[read_pos];
+                let next_write: u64 = insert_sorted_unique(points, bucket_start, write_pos, item);
+                transition bucket_start <= next_write && next_write <= read_pos + 1u64 {
+                    true -> compact_one_bucket(points, bucket_start, next_write, read_pos + 1u64, orig_end),
+                    false -> write_pos
+                }
+            }
+        }
+    }
+
+    machine compact_buckets(
+        recast_count: u64,
+        point_limit: u64,
+        offsets: @mutable [u32],
+        points: @mutable [RecastLocation],
+        slot: u64,
+        prev_end: u64,
+        write_pos: u64
+    ) -> u64
+        requires recast_count < offsets.length
+        requires point_limit <= points.length && point_limit <= 4294967295u64
+        requires slot <= recast_count
+        requires write_pos <= prev_end && prev_end <= point_limit
+        ensures result <= point_limit
+        terminates by recast_count - slot
+    {
+        transition slot < recast_count {
+            false -> write_pos,
+            true -> {
+                let orig_end: u64 = offsets[slot + 1u64] as u64;
+                offsets[slot] = write_pos as u32;
+                transition prev_end <= orig_end && orig_end <= point_limit {
+                    false -> write_pos,
+                    true -> {
+                        let next_write: u64 = compact_one_bucket(points, write_pos, write_pos, prev_end, orig_end);
+                        compact_buckets(recast_count, point_limit, offsets, points, slot + 1u64, orig_end, next_write)
+                    }
+                }
+            }
+        }
+    }
+}
