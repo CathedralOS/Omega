@@ -6519,6 +6519,7 @@ fn simd_scoped_selected_package_and_shared_erasure_diagnostics() {
     }
 }
 
+#[test]
 fn theorem_requirement_parameter_and_premise_twins() {
     let positive = r#"
 data DoubleNonnegative = machine(value: i32)
