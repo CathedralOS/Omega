@@ -1181,35 +1181,56 @@ machine shift_term_step(
     }
 }
 
+public machine term_shift_slice(
+    arena: @mutable IntegerProofArena,
+    root_term: u32,
+    shift_cutoff: u32,
+    shift_amount: u32,
+    work_kind: @mutable [u8],
+    work_handle: @mutable [u32],
+    work_cutoff: @mutable [u32],
+    value_stack: @mutable [u32],
+    step_budget: u64
+) -> u32 {
+    match shift_amount == 0u32 {
+        true -> root_term,
+        false ->
+            match work_kind.length >= 5u64 && work_handle.length == work_kind.length && work_cutoff.length == work_kind.length && value_stack.length > 0u64 {
+                false -> {
+                    arena.status = ARITH_STATUS_STACK_OVERFLOW;
+                    0u32
+                },
+                true -> {
+                    work_kind[0u64] = 0u8;
+                    work_handle[0u64] = root_term;
+                    work_cutoff[0u64] = shift_cutoff;
+                    shift_term_step(arena, shift_amount, work_kind, work_handle, work_cutoff, 1u64, value_stack, 0u64, step_budget)
+                }
+            }
+    }
+}
+
 public machine term_shift(
     arena: @mutable IntegerProofArena,
     root_term: u32,
     shift_cutoff: u32,
     shift_amount: u32
 ) -> u32 {
-    match shift_amount == 0u32 {
-        true -> root_term,
-        false -> {
-            mutable work_kind: [u8; 128];
-            mutable work_handle: [u32; 128];
-            mutable work_cutoff: [u32; 128];
-            mutable value_stack: [u32; 128];
-            work_kind[0u64] = 0u8;
-            work_handle[0u64] = root_term;
-            work_cutoff[0u64] = shift_cutoff;
-            shift_term_step(
-                arena,
-                shift_amount,
-                @mutable work_kind[..],
-                @mutable work_handle[..],
-                @mutable work_cutoff[..],
-                1u64,
-                @mutable value_stack[..],
-                0u64,
-                8192u64
-            )
-        }
-    }
+    mutable work_kind: [u8; 128];
+    mutable work_handle: [u32; 128];
+    mutable work_cutoff: [u32; 128];
+    mutable value_stack: [u32; 128];
+    term_shift_slice(
+        arena,
+        root_term,
+        shift_cutoff,
+        shift_amount,
+        @mutable work_kind[..],
+        @mutable work_handle[..],
+        @mutable work_cutoff[..],
+        @mutable value_stack[..],
+        8192u64
+    )
 }
 
 // --- High-Level Proof Combinators (`arrow`, `ascribe`, `tagged_sum`, `sym`, `trans`, `cong`, `transport`, `two_disc`) ---
@@ -3780,6 +3801,24 @@ machine struct_eq_step(
     }
 }
 
+public machine terms_structurally_equal_slice(
+    arena: @IntegerProofArena,
+    left_root: u32,
+    right_root: u32,
+    left_stack: @mutable [u32],
+    right_stack: @mutable [u32],
+    step_budget: u64
+) -> bool {
+    match left_stack.length >= 4u64 && right_stack.length == left_stack.length {
+        false -> false,
+        true -> {
+            left_stack[0u64] = left_root;
+            right_stack[0u64] = right_root;
+            struct_eq_step(arena, left_stack, right_stack, 1u64, step_budget)
+        }
+    }
+}
+
 public machine terms_structurally_equal(
     arena: @IntegerProofArena,
     left_root: u32,
@@ -3787,9 +3826,7 @@ public machine terms_structurally_equal(
 ) -> bool {
     mutable left_stack: [u32; 128];
     mutable right_stack: [u32; 128];
-    left_stack[0u64] = left_root;
-    right_stack[0u64] = right_root;
-    struct_eq_step(arena, @mutable left_stack[..], @mutable right_stack[..], 1u64, 4096u64)
+    terms_structurally_equal_slice(arena, left_root, right_root, @mutable left_stack[..], @mutable right_stack[..], 4096u64)
 }
 
 machine peel_pi_step(
@@ -3798,7 +3835,6 @@ machine peel_pi_step(
     binder_count: u8,
     remaining_steps: u64
 ) -> PiStripResult
-    requires remaining_steps <= 64u64
     terminates by remaining_steps
 {
     let term_index: u64 = current_term as u64;
@@ -3831,11 +3867,19 @@ machine peel_pi_step(
     }
 }
 
+public machine peel_pi_binders_with_limit(
+    arena: @IntegerProofArena,
+    root_term: u32,
+    max_binders: u64
+) -> PiStripResult {
+    peel_pi_step(arena, root_term, 0u8, max_binders)
+}
+
 public machine peel_pi_binders(
     arena: @IntegerProofArena,
     root_term: u32
 ) -> PiStripResult {
-    peel_pi_step(arena, root_term, 0u8, 64u64)
+    peel_pi_binders_with_limit(arena, root_term, 64u64)
 }
 
 public machine classify_conclusion_term(
@@ -4061,6 +4105,24 @@ machine verify_closed_step(
     }
 }
 
+public machine verify_term_closed_before_slice(
+    arena: @IntegerProofArena,
+    root_term: u32,
+    declaration_limit: u32,
+    term_stack: @mutable [u32],
+    depth_stack: @mutable [u32],
+    step_budget: u64
+) -> u8 {
+    match term_stack.length >= 4u64 && depth_stack.length == term_stack.length {
+        false -> ARITH_STATUS_STACK_OVERFLOW,
+        true -> {
+            term_stack[0u64] = root_term;
+            depth_stack[0u64] = 0u32;
+            verify_closed_step(arena, declaration_limit, term_stack, depth_stack, 1u64, step_budget)
+        }
+    }
+}
+
 public machine verify_term_closed_before(
     arena: @IntegerProofArena,
     root_term: u32,
@@ -4068,9 +4130,7 @@ public machine verify_term_closed_before(
 ) -> u8 {
     mutable term_stack: [u32; 128];
     mutable depth_stack: [u32; 128];
-    term_stack[0u64] = root_term;
-    depth_stack[0u64] = 0u32;
-    verify_closed_step(arena, declaration_limit, @mutable term_stack[..], @mutable depth_stack[..], 1u64, 4096u64)
+    verify_term_closed_before_slice(arena, root_term, declaration_limit, @mutable term_stack[..], @mutable depth_stack[..], 4096u64)
 }
 
 machine push_term_children_only(
@@ -4106,6 +4166,24 @@ machine push_term_children_only(
             term_stack[base_depth + 2u64] = current_node.third_child;
             term_stack[base_depth + 3u64] = current_node.fourth_child;
             base_depth + 4u64
+        }
+    }
+}
+
+machine zero_bool_prefix_step(
+    flags: @mutable [bool],
+    count: u64,
+    idx: u64
+)
+    requires count <= flags.length
+    requires idx <= count
+    terminates by count - idx
+{
+    match idx == count {
+        true -> {},
+        false -> {
+            flags[idx] = false;
+            zero_bool_prefix_step(flags, count, idx + 1u64)
         }
     }
 }
@@ -4228,26 +4306,31 @@ machine collect_term_constants_step(
 machine collect_body_constants(
     arena: @IntegerProofArena,
     body_term: u32,
+    term_stack: @mutable [u32],
     visited_decls: @mutable [bool],
     decl_stack: @mutable [u32],
-    decl_depth: u64
+    decl_depth: u64,
+    term_step_budget: u64
 ) -> u64
+    requires term_stack.length >= 4u64
     requires decl_depth <= decl_stack.length
     ensures result <= decl_stack.length || result == INTEGER_ASSUMPTION_ERR
 {
-    mutable term_stack: [u32; 128];
     term_stack[0u64] = body_term;
-    collect_term_constants_step(arena, @mutable term_stack[..], 1u64, visited_decls, decl_stack, decl_depth, 4096u64)
+    collect_term_constants_step(arena, term_stack, 1u64, visited_decls, decl_stack, decl_depth, term_step_budget)
 }
 
 machine assumption_closure_step(
     arena: @IntegerProofArena,
+    term_stack: @mutable [u32],
     visited_decls: @mutable [bool],
     decl_stack: @mutable [u32],
     decl_depth: u64,
     assumption_count: u64,
+    term_step_budget: u64,
     remaining_steps: u64
 ) -> u64
+    requires term_stack.length >= 4u64
     requires decl_depth <= decl_stack.length
     requires assumption_count <= INTEGER_DECL_CAPACITY
     terminates by remaining_steps
@@ -4265,7 +4348,17 @@ machine assumption_closure_step(
                         false -> INTEGER_ASSUMPTION_ERR,
                         true -> {
                             transition visited_decls[decl_index] {
-                                true -> assumption_closure_step(arena, visited_decls, decl_stack, next_decl_depth, assumption_count, remaining_steps - 1u64),
+                                true ->
+                                    assumption_closure_step(
+                                        arena,
+                                        term_stack,
+                                        visited_decls,
+                                        decl_stack,
+                                        next_decl_depth,
+                                        assumption_count,
+                                        term_step_budget,
+                                        remaining_steps - 1u64
+                                    ),
                                 false -> {
                                     visited_decls[decl_index] = true;
                                     let decl_record: ProofDeclaration = arena.declarations[decl_index];
@@ -4276,33 +4369,42 @@ machine assumption_closure_step(
                                                 true -> assumption_count + 1u64,
                                                 false -> assumption_count
                                             };
-                                            mutable term_stack: [u32; 128];
                                             term_stack[0u64] = decl_record.type_term;
                                             let after_type_depth: u64 = collect_term_constants_step(
                                                 arena,
-                                                @mutable term_stack[..],
+                                                term_stack,
                                                 1u64,
                                                 visited_decls,
                                                 decl_stack,
                                                 next_decl_depth,
-                                                4096u64
+                                                term_step_budget
                                             );
                                             transition after_type_depth <= decl_stack.length {
                                                 false -> INTEGER_ASSUMPTION_ERR,
                                                 true -> {
                                                     let after_body_depth: u64 = match decl_record.has_body {
                                                         true ->
-                                                            collect_body_constants(arena, decl_record.body_term, visited_decls, decl_stack, after_type_depth),
+                                                            collect_body_constants(
+                                                                arena,
+                                                                decl_record.body_term,
+                                                                term_stack,
+                                                                visited_decls,
+                                                                decl_stack,
+                                                                after_type_depth,
+                                                                term_step_budget
+                                                            ),
                                                         false -> after_type_depth
                                                     };
                                                     transition after_body_depth <= decl_stack.length && next_assumptions <= INTEGER_DECL_CAPACITY {
                                                         true ->
                                                             assumption_closure_step(
                                                                 arena,
+                                                                term_stack,
                                                                 visited_decls,
                                                                 decl_stack,
                                                                 after_body_depth,
                                                                 next_assumptions,
+                                                                term_step_budget,
                                                                 remaining_steps - 1u64
                                                             ),
                                                         false -> INTEGER_ASSUMPTION_ERR
@@ -4321,29 +4423,48 @@ machine assumption_closure_step(
     }
 }
 
-// Mirrors `judgment_assumption_closure` / `assumption_closure_count_checked`:
-// returns the number of reachable assumption declarations from `root_declaration`,
-// or `INTEGER_ASSUMPTION_ERR` on malformed arenas, handles, tags, or limit exhaustion.
+// Mirrors `judgment_assumption_closure` / `assumption_closure_count_checked` over
+// caller-owned scratch slices (dirty-scratch safe): returns the number of reachable
+// assumption declarations from `root_declaration`, or `INTEGER_ASSUMPTION_ERR` on
+// malformed arenas, undersized scratch, handles, tags, or step budget exhaustion.
+public machine count_reachable_assumptions_slice(
+    arena: @IntegerProofArena,
+    root_declaration: u32,
+    term_stack: @mutable [u32],
+    visited_decls: @mutable [bool],
+    decl_stack: @mutable [u32],
+    term_step_budget: u64,
+    decl_step_budget: u64
+) -> u64 {
+    match arena.status != ARITH_STATUS_OK || term_stack.length < 4u64 || decl_stack.length == 0u64 || arena.declaration_count > visited_decls.length {
+        true -> INTEGER_ASSUMPTION_ERR,
+        false -> {
+            zero_bool_prefix_step(visited_decls, arena.declaration_count, 0u64);
+            decl_stack[0u64] = root_declaration;
+            assumption_closure_step(arena, term_stack, visited_decls, decl_stack, 1u64, 0u64, term_step_budget, decl_step_budget)
+        }
+    }
+}
+
 public machine count_reachable_assumptions(
     arena: @IntegerProofArena,
     root_declaration: u32
 ) -> u64 {
-    match arena.status != ARITH_STATUS_OK {
-        true -> INTEGER_ASSUMPTION_ERR,
-        false -> {
-            mutable visited_decls: [bool; 256];
-            mutable decl_stack: [u32; 256];
-            decl_stack[0u64] = root_declaration;
-            assumption_closure_step(arena, @mutable visited_decls[..], @mutable decl_stack[..], 1u64, 0u64, 512u64)
-        }
-    }
+    mutable term_stack: [u32; 128];
+    mutable visited_decls: [bool; 256];
+    mutable decl_stack: [u32; 256];
+    count_reachable_assumptions_slice(arena, root_declaration, @mutable term_stack[..], @mutable visited_decls[..], @mutable decl_stack[..], 4096u64, 512u64)
 }
 
 machine verify_signature_step(
     arena: @IntegerProofArena,
     core_table: IntegerCore,
     declaration_index: u64,
-    total_declarations: u64
+    total_declarations: u64,
+    term_stack: @mutable [u32],
+    depth_stack: @mutable [u32],
+    term_step_budget: u64,
+    max_pi_binders: u64
 ) -> VerificationReport
     requires total_declarations <= INTEGER_DECL_CAPACITY
     requires declaration_index <= total_declarations
@@ -4378,7 +4499,14 @@ machine verify_signature_step(
                                 failing_declaration: decl_id
                             },
                         false -> {
-                            let type_status: u8 = verify_term_closed_before(arena, decl_record.type_term, decl_id);
+                            let type_status: u8 = verify_term_closed_before_slice(
+                                arena,
+                                decl_record.type_term,
+                                decl_id,
+                                term_stack,
+                                depth_stack,
+                                term_step_budget
+                            );
                             transition type_status != ARITH_STATUS_OK {
                                 true ->
                                     VerificationReport {
@@ -4389,7 +4517,8 @@ machine verify_signature_step(
                                     },
                                 false -> {
                                     let body_status: u8 = match decl_record.has_body {
-                                        true -> verify_term_closed_before(arena, decl_record.body_term, decl_id),
+                                        true ->
+                                            verify_term_closed_before_slice(arena, decl_record.body_term, decl_id, term_stack, depth_stack, term_step_budget),
                                         false -> ARITH_STATUS_OK
                                     };
                                     transition body_status != ARITH_STATUS_OK {
@@ -4401,7 +4530,7 @@ machine verify_signature_step(
                                                 failing_declaration: decl_id
                                             },
                                         false -> {
-                                            let stripped: PiStripResult = peel_pi_binders(arena, decl_record.type_term);
+                                            let stripped: PiStripResult = peel_pi_binders_with_limit(arena, decl_record.type_term, max_pi_binders);
                                             let conclusion_tag: u8 = classify_conclusion_term(arena, core_table, stripped.conclusion_term);
                                             let shape_ok: bool = stripped.valid && stripped.binder_count == decl_record.expected_binder_count
                                                 && conclusion_tag == decl_record.conclusion_kind;
@@ -4413,7 +4542,17 @@ machine verify_signature_step(
                                                         assumption_count: 0u64,
                                                         failing_declaration: decl_id
                                                     },
-                                                true -> verify_signature_step(arena, core_table, declaration_index + 1u64, total_declarations)
+                                                true ->
+                                                    verify_signature_step(
+                                                        arena,
+                                                        core_table,
+                                                        declaration_index + 1u64,
+                                                        total_declarations,
+                                                        term_stack,
+                                                        depth_stack,
+                                                        term_step_budget,
+                                                        max_pi_binders
+                                                    )
                                             }
                                         }
                                     }
@@ -4427,11 +4566,16 @@ machine verify_signature_step(
     }
 }
 
-// Verifies every declaration in `arena` has zero assumptions, closed de Bruijn
-// terms, acyclic declaration ordering, and matching Pi arity + conclusion shape.
-public machine verify_theorem_signature(
+// Verifies every declaration in `arena` over caller-owned term/depth stacks has
+// zero assumptions, closed de Bruijn terms, acyclic declaration ordering, and
+// matching Pi arity + conclusion shape.
+public machine verify_theorem_signature_slice(
     arena: @IntegerProofArena,
-    core_table: IntegerCore
+    core_table: IntegerCore,
+    term_stack: @mutable [u32],
+    depth_stack: @mutable [u32],
+    term_step_budget: u64,
+    max_pi_binders: u64
 ) -> VerificationReport {
     match arena.status != ARITH_STATUS_OK {
         true -> VerificationReport {
@@ -4440,27 +4584,50 @@ public machine verify_theorem_signature(
                 assumption_count: 0u64,
                 failing_declaration: 0u32
             },
-        false -> {
-            let total_declarations: u64 = arena.declaration_count;
-            match total_declarations <= INTEGER_DECL_CAPACITY {
-                true -> verify_signature_step(arena, core_table, 0u64, total_declarations),
-                false -> VerificationReport {
-                        status: ARITH_STATUS_DECL_FULL,
+        false ->
+            match term_stack.length < 4u64 || depth_stack.length != term_stack.length {
+                true ->
+                    VerificationReport {
+                        status: ARITH_STATUS_STACK_OVERFLOW,
                         checked_declarations: 0u64,
                         assumption_count: 0u64,
                         failing_declaration: 0u32
+                    },
+                false -> {
+                    let total_declarations: u64 = arena.declaration_count;
+                    match total_declarations <= INTEGER_DECL_CAPACITY {
+                        true -> verify_signature_step(arena, core_table, 0u64, total_declarations, term_stack, depth_stack, term_step_budget, max_pi_binders),
+                        false ->
+                            VerificationReport {
+                                status: ARITH_STATUS_DECL_FULL,
+                                checked_declarations: 0u64,
+                                assumption_count: 0u64,
+                                failing_declaration: 0u32
+                            }
                     }
+                }
             }
-        }
     }
 }
 
+public machine verify_theorem_signature(
+    arena: @IntegerProofArena,
+    core_table: IntegerCore
+) -> VerificationReport {
+    mutable term_stack: [u32; 128];
+    mutable depth_stack: [u32; 128];
+    verify_theorem_signature_slice(arena, core_table, @mutable term_stack[..], @mutable depth_stack[..], 4096u64, 64u64)
+}
+
 // Verifies that `declaration_index` is a non-assumption whose canonical type
-// structurally matches `expected_type_term` (rejects forged conclusions).
-public machine verify_declaration_against_expected_type(
+// structurally matches `expected_type_term` over caller-owned equality stacks.
+public machine verify_declaration_against_expected_type_slice(
     arena: @IntegerProofArena,
     declaration_index: u32,
-    expected_type_term: u32
+    expected_type_term: u32,
+    left_stack: @mutable [u32],
+    right_stack: @mutable [u32],
+    step_budget: u64
 ) -> bool {
     let slot_index: u64 = declaration_index as u64;
     match arena.status == ARITH_STATUS_OK && slot_index < arena.declaration_count && slot_index < INTEGER_DECL_CAPACITY {
@@ -4469,10 +4636,20 @@ public machine verify_declaration_against_expected_type(
             let decl_record: ProofDeclaration = arena.declarations[slot_index];
             match decl_record.kind >= PROOF_DECL_ASSUMPTION {
                 true -> false,
-                false -> terms_structurally_equal(arena, decl_record.type_term, expected_type_term)
+                false -> terms_structurally_equal_slice(arena, decl_record.type_term, expected_type_term, left_stack, right_stack, step_budget)
             }
         }
     }
+}
+
+public machine verify_declaration_against_expected_type(
+    arena: @IntegerProofArena,
+    declaration_index: u32,
+    expected_type_term: u32
+) -> bool {
+    mutable left_stack: [u32; 128];
+    mutable right_stack: [u32; 128];
+    verify_declaration_against_expected_type_slice(arena, declaration_index, expected_type_term, @mutable left_stack[..], @mutable right_stack[..], 4096u64)
 }
 
 // --- Exact Executable `KernelIntValue` Semantics (`NonNeg Nat | NegSucc Nat`) ---

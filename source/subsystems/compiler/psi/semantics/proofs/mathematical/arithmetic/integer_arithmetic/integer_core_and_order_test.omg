@@ -473,3 +473,245 @@ public machine test_kernel_int_arithmetic_compare_clamp_mul_and_pow2_laws(
     |ico|::integer_arena_init(@mutable buffers.arena);
     require_true(buffers.arena.status == |ico|::ARITH_STATUS_OK);
 }
+
+machine build_nested_pi_chain_step(
+    arena: @mutable |ico|::IntegerProofArena,
+    domain_term: u32,
+    body_term: u32,
+    remaining: u64
+) -> u32
+    terminates by remaining
+{
+    match remaining == 0u64 {
+        true -> body_term,
+        false -> {
+            let wrapped: u32 = |ico|::term_pi(arena, domain_term, body_term);
+            build_nested_pi_chain_step(arena, domain_term, wrapped, remaining - 1u64)
+        }
+    }
+}
+
+machine fill_bool_slice_step(
+    flags: @mutable [bool],
+    val: bool,
+    idx: u64
+)
+    requires idx <= flags.length
+    terminates by flags.length - idx
+{
+    match idx == flags.length {
+        true -> {},
+        false -> {
+            flags[idx] = val;
+            fill_bool_slice_step(flags, val, idx + 1u64)
+        }
+    }
+}
+
+public machine test_unbounded_slice_shift_equality_peel_closed_and_assumptions(
+    buffers: @mutable IntegerArithmeticTestBufs
+)
+    satisfies IntegerCoreAndOrderTests::run
+    crashes? Trap
+{
+    |ico|::integer_arena_init(@mutable buffers.arena);
+    |ico|::integer_theory_reset(@mutable buffers.theory);
+
+    // 1. Build a 140-deep Pi chain (exceeds old 64-binder peel limit and 128-entry stack limits).
+    let sort_zero: u32 = |ico|::term_sort_type(@mutable buffers.arena, 0u32);
+    let inner_bound_var: u32 = |ico|::term_variable(@mutable buffers.arena, 139u32);
+    let deep_closed_pi: u32 = build_nested_pi_chain_step(@mutable buffers.arena, sort_zero, inner_bound_var, 140u64);
+    require_true(buffers.arena.status == |ico|::ARITH_STATUS_OK);
+
+    // peel_pi_binders_with_limit succeeds for 140 binders; legacy 64-binder wrapper fails closed.
+    let stripped_140: |ico|::PiStripResult = |ico|::peel_pi_binders_with_limit(@buffers.arena, deep_closed_pi, 160u64);
+    require_true(stripped_140.valid && stripped_140.binder_count == 140u8 && stripped_140.conclusion_term == inner_bound_var);
+    let stripped_64: |ico|::PiStripResult = |ico|::peel_pi_binders(@buffers.arena, deep_closed_pi);
+    require_true(!stripped_64.valid);
+
+    // verify_term_closed_before_slice succeeds with 200-slot stacks, fails closed on <4 or 128-slot stacks.
+    mutable term_stack: [u32; 200];
+    mutable depth_stack: [u32; 200];
+    require_true(|ico|::verify_term_closed_before_slice(@buffers.arena, deep_closed_pi, 0u32, @mutable term_stack[..], @mutable depth_stack[..], 4096u64) == |ico|::ARITH_STATUS_OK);
+    mutable tiny_stack3: [u32; 3];
+    mutable tiny_depth3: [u32; 3];
+    require_true(|ico|::verify_term_closed_before_slice(@buffers.arena, deep_closed_pi, 0u32, @mutable tiny_stack3[..], @mutable tiny_depth3[..], 4096u64) == |ico|::ARITH_STATUS_STACK_OVERFLOW);
+    require_true(|ico|::verify_term_closed_before(@buffers.arena, deep_closed_pi, 0u32) == |ico|::ARITH_STATUS_STACK_OVERFLOW);
+
+    // term_shift_slice & terms_structurally_equal_slice on a 140-deep open term (free var 140 -> 143).
+    let inner_free_var: u32 = |ico|::term_variable(@mutable buffers.arena, 140u32);
+    let inner_expected_var: u32 = |ico|::term_variable(@mutable buffers.arena, 143u32);
+    let deep_open_pi: u32 = build_nested_pi_chain_step(@mutable buffers.arena, sort_zero, inner_free_var, 140u64);
+    let deep_expected_pi: u32 = build_nested_pi_chain_step(@mutable buffers.arena, sort_zero, inner_expected_var, 140u64);
+    mutable work_kind: [u8; 320];
+    mutable work_handle: [u32; 320];
+    mutable work_cutoff: [u32; 320];
+    mutable value_stack: [u32; 320];
+    let shifted_deep: u32 = |ico|::term_shift_slice(
+        @mutable buffers.arena,
+        deep_open_pi,
+        0u32,
+        3u32,
+        @mutable work_kind[..],
+        @mutable work_handle[..],
+        @mutable work_cutoff[..],
+        @mutable value_stack[..],
+        4096u64
+    );
+    require_true(buffers.arena.status == |ico|::ARITH_STATUS_OK);
+    require_true(|ico|::terms_structurally_equal_slice(
+        @buffers.arena,
+        shifted_deep,
+        deep_expected_pi,
+        @mutable term_stack[..],
+        @mutable depth_stack[..],
+        4096u64
+    ));
+    // Fail-closed negative twins: <4 equality stack and legacy 128-slot equality stack on 140-deep term.
+    require_true(!|ico|::terms_structurally_equal_slice(
+        @buffers.arena,
+        shifted_deep,
+        deep_expected_pi,
+        @mutable tiny_stack3[..],
+        @mutable tiny_depth3[..],
+        4096u64
+    ));
+    require_true(!|ico|::terms_structurally_equal(@buffers.arena, shifted_deep, deep_expected_pi));
+
+    // Fail-closed negative twin for term_shift_slice with <5 worklist stack.
+    mutable tiny_kind4: [u8; 4];
+    mutable tiny_handle4: [u32; 4];
+    mutable tiny_cutoff4: [u32; 4];
+    _ = |ico|::term_shift_slice(
+        @mutable buffers.arena,
+        deep_open_pi,
+        0u32,
+        1u32,
+        @mutable tiny_kind4[..],
+        @mutable tiny_handle4[..],
+        @mutable tiny_cutoff4[..],
+        @mutable value_stack[..],
+        4096u64
+    );
+    require_true(buffers.arena.status == |ico|::ARITH_STATUS_STACK_OVERFLOW);
+
+    // 2. verify_theorem_signature_slice, verify_declaration_against_expected_type_slice, and
+    //    dirty-scratch count_reachable_assumptions_slice on standard integer theory.
+    |ico|::integer_arena_init(@mutable buffers.arena);
+    |ico|::integer_theory_reset(@mutable buffers.theory);
+    require_true(|ico|::ensure_standard_integer_theory(@mutable buffers.arena, @mutable buffers.theory));
+    let core_table: |ico|::IntegerCore = buffers.theory.core;
+    let pow2_table: |ico|::IntegerPow2Laws = buffers.theory.pow2_laws;
+
+    let sig_ok: |ico|::VerificationReport = |ico|::verify_theorem_signature_slice(
+        @buffers.arena,
+        core_table,
+        @mutable term_stack[..],
+        @mutable depth_stack[..],
+        4096u64,
+        128u64
+    );
+    require_true(sig_ok.status == |ico|::ARITH_STATUS_OK && sig_ok.assumption_count == 0u64);
+    let sig_bad: |ico|::VerificationReport = |ico|::verify_theorem_signature_slice(
+        @buffers.arena,
+        core_table,
+        @mutable tiny_stack3[..],
+        @mutable tiny_depth3[..],
+        4096u64,
+        128u64
+    );
+    require_true(sig_bad.status == |ico|::ARITH_STATUS_STACK_OVERFLOW);
+
+    let pow2_decl: |ico|::ProofDeclaration = |ico|::arena_get_declaration(@buffers.arena, pow2_table.int_pow2_mono);
+    require_true(|ico|::verify_declaration_against_expected_type_slice(
+        @buffers.arena,
+        pow2_table.int_pow2_mono,
+        pow2_decl.type_term,
+        @mutable term_stack[..],
+        @mutable depth_stack[..],
+        4096u64
+    ));
+    require_true(!|ico|::verify_declaration_against_expected_type_slice(
+        @buffers.arena,
+        pow2_table.int_pow2_mono,
+        pow2_decl.type_term,
+        @mutable tiny_stack3[..],
+        @mutable tiny_depth3[..],
+        4096u64
+    ));
+
+    // Dirty visited_decls scratch must be cleared cleanly by count_reachable_assumptions_slice.
+    mutable visited_decls: [bool; 256];
+    mutable decl_stack: [u32; 256];
+    fill_bool_slice_step(@mutable visited_decls[..], true, 0u64);
+    require_true(|ico|::count_reachable_assumptions_slice(
+        @buffers.arena,
+        pow2_table.int_pow2_mono,
+        @mutable term_stack[..],
+        @mutable visited_decls[..],
+        @mutable decl_stack[..],
+        4096u64,
+        512u64
+    ) == 0u64);
+
+    // Inject one assumption + dependent definition; dirty visited_decls must still detect 1 assumption.
+    let empty_type: u32 = |ico|::term_empty(@mutable buffers.arena);
+    let axiom_decl: u32 = |ico|::arena_push_declaration(
+        @mutable buffers.arena,
+        |ico|::ProofDeclaration {
+            level_arity: 0u32,
+            type_term: empty_type,
+            has_body: false,
+            body_term: 0u32,
+            kind: |ico|::PROOF_DECL_ASSUMPTION,
+            layer_tag: |ico|::LAYER_INTEGER_ORDER,
+            expected_binder_count: 0u8,
+            conclusion_kind: |ico|::CONCLUSION_EMPTY
+        }
+    );
+    let dep_body: u32 = |ico|::term_constant_zero(@mutable buffers.arena, axiom_decl);
+    let dep_decl: u32 = |ico|::arena_push_declaration(
+        @mutable buffers.arena,
+        |ico|::ProofDeclaration {
+            level_arity: 0u32,
+            type_term: empty_type,
+            has_body: true,
+            body_term: dep_body,
+            kind: |ico|::PROOF_DECL_DEFINITION,
+            layer_tag: |ico|::LAYER_INTEGER_ORDER,
+            expected_binder_count: 0u8,
+            conclusion_kind: |ico|::CONCLUSION_EMPTY
+        }
+    );
+    fill_bool_slice_step(@mutable visited_decls[..], true, 0u64);
+    require_true(|ico|::count_reachable_assumptions_slice(
+        @buffers.arena,
+        dep_decl,
+        @mutable term_stack[..],
+        @mutable visited_decls[..],
+        @mutable decl_stack[..],
+        4096u64,
+        512u64
+    ) == 1u64);
+
+    // Fail-closed negative twins: undersized visited_decls or <4 term_stack returns INTEGER_ASSUMPTION_ERR.
+    mutable small_visited: [bool; 4];
+    require_true(|ico|::count_reachable_assumptions_slice(
+        @buffers.arena,
+        dep_decl,
+        @mutable term_stack[..],
+        @mutable small_visited[..],
+        @mutable decl_stack[..],
+        4096u64,
+        512u64
+    ) == |ico|::INTEGER_ASSUMPTION_ERR);
+    require_true(|ico|::count_reachable_assumptions_slice(
+        @buffers.arena,
+        dep_decl,
+        @mutable tiny_stack3[..],
+        @mutable visited_decls[..],
+        @mutable decl_stack[..],
+        4096u64,
+        512u64
+    ) == |ico|::INTEGER_ASSUMPTION_ERR);
+}
