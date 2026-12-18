@@ -349,7 +349,6 @@ fn structural_result_capture(
     Some(())
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn foreign_scalar_result_custody(
     geometry: Option<&calling_conventions::terminal_layout::NativeGeometry<'_>>,
     function: &selected_instructions::SelectedFunction,

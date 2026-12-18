@@ -378,7 +378,6 @@ pub(super) fn validate(
     Ok(associations.helpers)
 }
 
-#[allow(clippy::too_many_arguments)]
 fn check_closure<'a>(
     module: &'a TerminalModule,
     graph: &'a [DescriptorMachine],

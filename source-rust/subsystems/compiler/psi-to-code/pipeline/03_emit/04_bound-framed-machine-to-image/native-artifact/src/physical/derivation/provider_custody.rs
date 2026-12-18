@@ -59,7 +59,6 @@ pub(crate) fn rejoin_admitted_provider_execution(
     .ok_or("installed D41 settlement has an invalid provider execution")
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn metadata_port_effect_custody(
     module: &terminal_psi::TerminalModule,
     object: &image_emission::ObjectArtifact,
@@ -152,7 +151,6 @@ pub(crate) fn metadata_port_effect_custody(
     Ok(effect.clone())
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn direct_port_read_custody(
     object: &image_emission::ObjectArtifact,
     image: &[u8],

@@ -30,7 +30,6 @@ pub(super) mod fragment_call;
 
 mod fragment_comparison;
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn derive_operator_physical_span(
     occurrence: &OptimizedOperatorOccurrence,
     realization: &BoundaryApplicationRealization,
@@ -162,7 +161,6 @@ fn derive_checked_call_span(
     .map(Some)
 }
 
-#[allow(clippy::too_many_arguments)]
 fn validate_checked_call_relocation(
     expected_callee: semantic_vocabulary::MachineId,
     emitted_callee: semantic_vocabulary::MachineId,
@@ -255,7 +253,6 @@ fn derive_integer_comparison_span(
     .map(Some)
 }
 
-#[allow(clippy::too_many_arguments)]
 fn derive_span(
     function: &image_emission::ObjectFunction,
     code_offset: usize,

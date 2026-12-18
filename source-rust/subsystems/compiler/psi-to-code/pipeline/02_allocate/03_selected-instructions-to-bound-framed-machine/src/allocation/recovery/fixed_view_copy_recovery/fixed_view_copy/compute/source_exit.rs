@@ -7,7 +7,6 @@ use super::{
 };
 use register_model::RegisterConstraintKey;
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn build_source_exit_copies(
     function_index: usize,
     source_function: &selected_instructions::SelectedFunction,

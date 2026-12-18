@@ -54,7 +54,6 @@ pub(crate) fn macho_data_segment_index(image: &FinalImage, dylib: bool) -> Optio
     Some(pagezero_segments + 1) // TEXT precedes DATA.
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn plan_macho_container(
     image: &FinalImage,
     import_count: usize,

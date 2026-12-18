@@ -2,7 +2,6 @@
 
 use super::*;
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn encode_address_routed(
     target: NativeTarget,
     instruction: SelectedInstructionId,
@@ -140,7 +139,6 @@ pub(super) fn encode_address_routed(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn encode_scalar(
     target: NativeTarget,
     instruction: SelectedInstructionId,
@@ -237,7 +235,6 @@ fn validate_operand_slices(
 /// Validate an encoded form's operand views, implicit effects, and declared byte
 /// length directly against borrowed slices and intern into `store` with zero
 /// temporary allocations on footprint cache hits.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn intern_validated_form(
     store: &mut SelectedFormEncodedRowStore,
     instruction: SelectedInstructionId,

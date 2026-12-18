@@ -94,7 +94,6 @@ pub(crate) fn destination_block(
     Ok(block)
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn build_site_copies(
     function_index: usize,
     source_function: &selected_instructions::SelectedFunction,

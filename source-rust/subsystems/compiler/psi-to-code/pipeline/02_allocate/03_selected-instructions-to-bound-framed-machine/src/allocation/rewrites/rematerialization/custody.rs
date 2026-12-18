@@ -11,7 +11,6 @@ use super::{
     StagedOptimizedActiveResidentRematerializationPressureCustodyReceipt,
 };
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn pressure_custody_receipt(
     source: StagedOptimizedAllocationLegalityCustodyReceipt,
     choices: &ValidatedSpillChoices,

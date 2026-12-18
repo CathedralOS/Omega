@@ -28,7 +28,6 @@ enum CaseShape {
     Link,
 }
 
-#[allow(clippy::too_many_arguments)]
 fn frame_with_saves(
     environment: &register_environment::ValidatedTargetRegisterEnvironment,
     abi: FrameAbiPreservationConvention,

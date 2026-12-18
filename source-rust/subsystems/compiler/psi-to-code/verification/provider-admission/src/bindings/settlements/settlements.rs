@@ -322,7 +322,6 @@ fn matches_same_stack_selection(
         && identities.index_of(requirement) == Some(same_stack.requirement_identity())
 }
 
-#[allow(clippy::too_many_arguments)]
 fn rejoin_component_call(
     call: &crate::ComponentCallFacts<'_>,
     authority: &crate::AdmittedNativeCallableAuthority,
@@ -379,7 +378,6 @@ fn rejoin_component_call(
     })
 }
 
-#[allow(clippy::too_many_arguments)]
 fn rejoin_normalized_foreign_call(
     selected_plan: &build_providers::plans::ProviderPlan,
     external_binding_rows: &[calling_conventions::ExternalBindingRow],

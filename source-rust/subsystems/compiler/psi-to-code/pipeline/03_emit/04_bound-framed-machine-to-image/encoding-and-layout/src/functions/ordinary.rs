@@ -372,7 +372,6 @@ pub(crate) fn layout(
     })
 }
 
-#[allow(clippy::too_many_arguments)]
 fn resolve_row(
     architecture: Architecture,
     block: &EncodedLayoutBlock,
@@ -588,7 +587,6 @@ fn validate_foreign_fixup(
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
 fn validate_unresolved_field(
     instruction: &EncodedLayoutRow,
     instruction_offset: u64,
@@ -696,7 +694,6 @@ fn validate_callback_materializations(
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
 fn resolve_branch(
     architecture: Architecture,
     block: &EncodedLayoutBlock,

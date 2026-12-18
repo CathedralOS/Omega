@@ -48,7 +48,6 @@ use terminal_psi::BoundaryMachineResult;
 use terminal_psi::OperationKind;
 use terminal_psi::OperationResult;
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn derive_normalized_foreign_child(
     result_geometry: &calling_conventions::terminal_layout::StructuralLayoutResolver<'_>,
     occurrence: &OptimizedBoundaryOccurrence,
@@ -1144,7 +1143,6 @@ fn admitted_callback_relocation<'a>(
     ))
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn normalized_foreign_structural_parameter_shapes(
     structural_arguments: &[terminal_psi::StructuralArgument],
     structural_parameters: &[terminal_psi::StructuralParameterDeclaration],

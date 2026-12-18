@@ -60,7 +60,6 @@ impl HomeProbe {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn place(
     function: usize,
     legality: &FunctionAllocationLegality,

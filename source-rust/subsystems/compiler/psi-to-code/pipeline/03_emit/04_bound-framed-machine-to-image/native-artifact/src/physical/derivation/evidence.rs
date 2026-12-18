@@ -84,7 +84,6 @@ fn blocked(subject: NativePhysicalEvidenceGapSubject) -> NativePhysicalEvidenceD
     ))
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn derive_physical_evidence(
     scope: &NativePhysicalEvidenceScope,
     terminal_artifact: terminal_codec::TerminalExecutionView<'_>,
@@ -120,7 +119,6 @@ pub(crate) fn derive_physical_evidence(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 fn derive_object_physical_evidence(
     scope: &NativePhysicalEvidenceScope,
     terminal_artifact: terminal_codec::TerminalExecutionView<'_>,
@@ -914,7 +912,6 @@ pub(crate) fn boundary_occurrence_identity(
     OptimizedBoundaryOccurrenceIdentity::from_canonical_bytes(&canonical)
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn physical_child_identity(
     parent: &PhysicalChildParent,
     projection: NativeOptimizationProjectionIdentity,

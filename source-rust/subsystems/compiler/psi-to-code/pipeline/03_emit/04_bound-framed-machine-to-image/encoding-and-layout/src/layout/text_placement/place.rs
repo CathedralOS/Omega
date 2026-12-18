@@ -369,7 +369,6 @@ fn section_coordinate(
         .ok_or(RelocationFreeTextSectionPlacementError::OffsetOverflow)
 }
 
-#[allow(clippy::too_many_arguments)]
 fn resolve(
     architecture: Architecture,
     caller: MachineId,
@@ -498,7 +497,6 @@ fn resolve(
     })
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn resolve_foreign(
     architecture: Architecture,
     caller: MachineId,

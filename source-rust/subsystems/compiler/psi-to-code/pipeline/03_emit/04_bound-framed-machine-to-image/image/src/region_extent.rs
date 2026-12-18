@@ -199,7 +199,6 @@ impl ExtentKind {
     /// Replay a retained inventory against the final `bytes`: the whole-extent
     /// evidence, every region row, the gap partition, and the inventory's
     /// digest and fingerprint over all of them.
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn replay<R: PlacedRegion, E: ImageDigest, G: ImageDigest, I: ImageDigest>(
         &self,
         base_address: u64,

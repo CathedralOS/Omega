@@ -32,7 +32,6 @@ fn value_bindings(parameters: &[ValueDeclaration], arguments: &[ValueId]) -> Vec
         .collect()
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn lower_terminator(
     module: &terminal_psi::TerminalModule,
     block: &terminal_psi::Block,

@@ -26,7 +26,6 @@ pub(super) fn frame_permissions(
     ))
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn validate_preservation_writes(
     machine: &ExitRowRequirements,
     encoding: &ExitInstructionEncoding,
@@ -70,7 +69,6 @@ pub(super) fn validate_preservation_writes(
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn validate_internal_call(
     target: NativeTarget,
     physical: &ValidatedPhysicalRegisterModel,
@@ -279,7 +277,6 @@ pub(super) fn reads_selector(
     reads.next().is_some_and(|(_, view)| *view == selector) && reads.next().is_none()
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn validate_process_exit(
     _physical: &ValidatedPhysicalRegisterModel,
     instruction: &ExitSourceRequirements,
@@ -576,7 +573,6 @@ pub(super) fn validate_current_non_return(
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn validate_return(
     target: NativeTarget,
     stack_pointer: RegisterViewId,

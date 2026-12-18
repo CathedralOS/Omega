@@ -154,7 +154,6 @@ impl CallingProgram {
     /// Evaluate two declarations against the same calling policy, target, and
     /// provider admission, hoisting layout admission, runtime supply admission,
     /// execution requirements, and scalar completion once across both calls.
-    #[allow(clippy::too_many_arguments)]
     pub fn evaluate_pair(
         &self,
         analysis: &terminal_interpreter::TerminalCallableAnalysis<'_, '_>,

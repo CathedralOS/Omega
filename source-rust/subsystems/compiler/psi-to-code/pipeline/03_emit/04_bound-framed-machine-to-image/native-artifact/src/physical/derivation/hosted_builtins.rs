@@ -162,7 +162,6 @@ fn bind_scalar_form(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn derive_hosted_builtin_child(
     builtin: &HostedBuiltinSettlement,
     occurrence: &OptimizedBoundaryOccurrence,

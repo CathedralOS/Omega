@@ -165,7 +165,6 @@ fn derive_frame_layout(
     })
 }
 
-#[allow(clippy::too_many_arguments)]
 fn function_layout(
     environment: &ValidatedTargetRegisterEnvironment,
     abi: FrameAbiPreservationConvention,

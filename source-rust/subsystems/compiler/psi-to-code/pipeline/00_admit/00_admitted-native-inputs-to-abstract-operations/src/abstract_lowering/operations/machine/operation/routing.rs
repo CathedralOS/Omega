@@ -11,7 +11,6 @@ use super::{
 };
 use crate::abstract_lowering::operations::LoweringError;
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn lower(
     operation: &terminal_psi::Operation,
     block: &terminal_psi::Block,

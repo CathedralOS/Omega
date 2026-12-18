@@ -812,7 +812,6 @@ fn boundary_realization_coverage(
     Ok((bodies, needs_contract))
 }
 
-#[allow(clippy::too_many_arguments)]
 fn inspect_machine<'module>(
     module: &'module TerminalModule,
     index: &ClosureIndex,
@@ -1050,7 +1049,6 @@ fn enqueue_callee<'module>(
     });
 }
 
-#[allow(clippy::too_many_arguments)]
 fn inspect_boundary<'module>(
     module: &'module TerminalModule,
     index: &ClosureIndex,

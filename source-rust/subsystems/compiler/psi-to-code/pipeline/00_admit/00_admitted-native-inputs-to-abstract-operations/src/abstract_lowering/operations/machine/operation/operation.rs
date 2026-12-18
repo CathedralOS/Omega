@@ -32,7 +32,6 @@ fn unsigned_scalar(
     Ok(result)
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn lower_operation(
     operation: &terminal_psi::Operation,
     block: &terminal_psi::Block,

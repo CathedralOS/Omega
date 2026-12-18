@@ -1,7 +1,6 @@
 use super::*;
 use machine_code::{FunctionTargetFrameLayout, TargetFrameLayoutPlan};
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn validate_frame_protocol_application(
     source: &FunctionFragmentEmissionPlan,
     protocol: &TargetFrameProtocolEncodingPlan,
@@ -138,7 +137,6 @@ pub(crate) fn unique_protocol(
     Ok(row)
 }
 
-#[allow(clippy::too_many_arguments)]
 fn validate_function(
     source: &FunctionFragment,
     candidate: &FunctionFragment,

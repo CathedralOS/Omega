@@ -130,7 +130,6 @@ pub(crate) fn boundary_internal_call_exists(
         })
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn derive_boundary_internal_call_child(
     module: &terminal_psi::TerminalModule,
     object: &image_emission::ObjectArtifact,

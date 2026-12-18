@@ -767,7 +767,6 @@ pub(crate) fn sole_terminal_operation(
     Some(operation)
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn normalized_foreign_call_relocation(
     locator_identity: [u8; 32],
     boundary_plan_identity: [u8; 32],
@@ -794,7 +793,6 @@ pub(crate) fn normalized_foreign_call_relocation(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn normalized_foreign_call_import_field(
     locator_identity: [u8; 32],
     boundary_plan_identity: [u8; 32],
