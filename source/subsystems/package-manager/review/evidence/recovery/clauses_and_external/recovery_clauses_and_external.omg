@@ -87,6 +87,16 @@ public machine cursor_new(
     ByteCursor { bytes: bytes, len: len, pos: 0u64 }
 }
 
+public machine slice_cursor_finish(
+    bytes: @[u8],
+    pos: u64
+) -> u8 {
+    match pos == bytes.length {
+        true -> REC_OK,
+        false -> REC_TRAILING_BYTES
+    }
+}
+
 public machine cursor_finish(
     c: ByteCursor
 ) -> u8 {
@@ -96,37 +106,35 @@ public machine cursor_finish(
     }
 }
 
-machine read_u8(
-    c: @mutable ByteCursor,
+machine read_u8_slice(
+    bytes: @[u8],
+    pos: @mutable u64,
     out: @mutable u8
 ) -> u8
-    requires c.len <= MAX_INPUT
-    requires c.pos <= c.len
-    ensures c.len <= MAX_INPUT
-    ensures c.pos <= c.len
+    requires $pos <= bytes.length
+    ensures $pos <= bytes.length
 {
-    match c.pos >= c.len {
+    transition $pos >= bytes.length {
         true -> REC_UNEXPECTED_END,
         false -> {
-            let p: u64 = c.pos;
-            $out = c.bytes[p];
-            c.pos = p + 1u64;
+            let p: u64 = $pos;
+            $out = bytes[p];
+            $pos = p + 1u64;
             REC_OK
         }
     }
 }
 
-machine read_bool(
-    c: @mutable ByteCursor,
+machine read_bool_slice(
+    bytes: @[u8],
+    pos: @mutable u64,
     out: @mutable bool
 ) -> u8
-    requires c.len <= MAX_INPUT
-    requires c.pos <= c.len
-    ensures c.len <= MAX_INPUT
-    ensures c.pos <= c.len
+    requires $pos <= bytes.length
+    ensures $pos <= bytes.length
 {
     mutable raw: u8 = 0u8;
-    let st: u8 = read_u8(c, @mutable raw);
+    let st: u8 = read_u8_slice(bytes, pos, @mutable raw);
     match st != REC_OK {
         true -> st,
         false ->
@@ -144,36 +152,34 @@ machine read_bool(
     }
 }
 
-machine read_u64_le(
-    c: @mutable ByteCursor,
+machine read_u64_le_slice(
+    bytes: @[u8],
+    pos: @mutable u64,
     out: @mutable u64
 ) -> u8
-    requires c.len <= MAX_INPUT
-    requires c.pos <= c.len
-    ensures c.len <= MAX_INPUT
-    ensures c.pos <= c.len
+    requires $pos <= bytes.length
+    ensures $pos <= bytes.length
 {
-    match c.len < 8u64 || c.pos > c.len - 8u64 {
+    transition bytes.length < 8u64 || $pos > bytes.length - 8u64 {
         true -> REC_UNEXPECTED_END,
         false -> {
-            let p: u64 = c.pos;
-            let lo: u64 = (c.bytes[p] as u64) | ((c.bytes[p + 1u64] as u64) << 8u64) | ((c.bytes[p + 2u64] as u64) << 16u64) | ((c.bytes[p + 3u64] as u64) << 24u64);
-            let hi: u64 = (c.bytes[p + 4u64] as u64) | ((c.bytes[p + 5u64] as u64) << 8u64) | ((c.bytes[p + 6u64] as u64) << 16u64) | ((c.bytes[p + 7u64] as u64) << 24u64);
+            let p: u64 = $pos;
+            let lo: u64 = (bytes[p] as u64) | ((bytes[p + 1u64] as u64) << 8u64) | ((bytes[p + 2u64] as u64) << 16u64) | ((bytes[p + 3u64] as u64) << 24u64);
+            let hi: u64 = (bytes[p + 4u64] as u64) | ((bytes[p + 5u64] as u64) << 8u64) | ((bytes[p + 6u64] as u64) << 16u64) | ((bytes[p + 7u64] as u64) << 24u64);
             $out = lo | ((hi & 0xffffffffu64) << 32u64);
-            c.pos = p + 8u64;
+            $pos = p + 8u64;
             REC_OK
         }
     }
 }
 
-// 1:1 port of `structural_expressions/tags.rs::primitive_type`.
-public machine decode_primitive_type(
-    c: @mutable ByteCursor
+// Unbounded caller-slice port of `structural_expressions/tags.rs::primitive_type`.
+public machine decode_primitive_type_slice(
+    bytes: @[u8],
+    pos: @mutable u64
 ) -> PrimitiveDecodeResult
-    requires c.len <= MAX_INPUT
-    requires c.pos <= c.len
-    ensures c.len <= MAX_INPUT
-    ensures c.pos <= c.len
+    requires $pos <= bytes.length
+    ensures $pos <= bytes.length
 {
     let err_zero: PrimitiveDecodeResult = PrimitiveDecodeResult {
         status: REC_INVALID_TAG,
@@ -182,7 +188,7 @@ public machine decode_primitive_type(
         bit_width: 0u64
     };
     mutable tag: u8 = 0u8;
-    let st: u8 = read_u8(c, @mutable tag);
+    let st: u8 = read_u8_slice(bytes, pos, @mutable tag);
     match st != REC_OK {
         true -> PrimitiveDecodeResult { status: st, tag: 0u8, is_signed: false, bit_width: 0u64 },
         false ->
@@ -213,12 +219,12 @@ public machine decode_primitive_type(
                     },
                 3u8 -> {
                     mutable signed: bool = false;
-                    let s1: u8 = read_bool(c, @mutable signed);
+                    let s1: u8 = read_bool_slice(bytes, pos, @mutable signed);
                     match s1 != REC_OK {
                         true -> PrimitiveDecodeResult { status: s1, tag: 0u8, is_signed: false, bit_width: 0u64 },
                         false -> {
                             mutable width: u64 = 0u64;
-                            let s2: u8 = read_u64_le(c, @mutable width);
+                            let s2: u8 = read_u64_le_slice(bytes, pos, @mutable width);
                             match s2 != REC_OK {
                                 true -> PrimitiveDecodeResult { status: s2, tag: 0u8, is_signed: false, bit_width: 0u64 },
                                 false ->
@@ -242,7 +248,7 @@ public machine decode_primitive_type(
                 },
                 13u8 -> {
                     mutable signed: bool = false;
-                    let s1: u8 = read_bool(c, @mutable signed);
+                    let s1: u8 = read_bool_slice(bytes, pos, @mutable signed);
                     match s1 != REC_OK {
                         true -> PrimitiveDecodeResult { status: s1, tag: 0u8, is_signed: false, bit_width: 0u64 },
                         false -> PrimitiveDecodeResult {
@@ -258,17 +264,32 @@ public machine decode_primitive_type(
     }
 }
 
-// 1:1 port of `structural_expressions/tags.rs::integer_binary`.
-public machine decode_integer_binary_tag(
+// 1:1 port of `structural_expressions/tags.rs::primitive_type`.
+public machine decode_primitive_type(
     c: @mutable ByteCursor
-) -> TagDecodeResult
+) -> PrimitiveDecodeResult
     requires c.len <= MAX_INPUT
     requires c.pos <= c.len
     ensures c.len <= MAX_INPUT
     ensures c.pos <= c.len
 {
+    let len: u64 = c.len;
+    mutable pos: u64 = c.pos;
+    let res: PrimitiveDecodeResult = decode_primitive_type_slice(@c.bytes[0u64..len], @mutable pos);
+    c.pos = pos;
+    res
+}
+
+// Unbounded caller-slice port of `structural_expressions/tags.rs::integer_binary`.
+public machine decode_integer_binary_tag_slice(
+    bytes: @[u8],
+    pos: @mutable u64
+) -> TagDecodeResult
+    requires $pos <= bytes.length
+    ensures $pos <= bytes.length
+{
     mutable tag: u8 = 0u8;
-    let st: u8 = read_u8(c, @mutable tag);
+    let st: u8 = read_u8_slice(bytes, pos, @mutable tag);
     match st != REC_OK {
         true -> TagDecodeResult { status: st, tag: 0u8 },
         false ->
@@ -279,8 +300,8 @@ public machine decode_integer_binary_tag(
     }
 }
 
-// 1:1 port of `external.rs::binding` tag classification (tags 2, 3, 4 retired).
-public machine decode_external_binding_tag(
+// 1:1 port of `structural_expressions/tags.rs::integer_binary`.
+public machine decode_integer_binary_tag(
     c: @mutable ByteCursor
 ) -> TagDecodeResult
     requires c.len <= MAX_INPUT
@@ -288,8 +309,23 @@ public machine decode_external_binding_tag(
     ensures c.len <= MAX_INPUT
     ensures c.pos <= c.len
 {
+    let len: u64 = c.len;
+    mutable pos: u64 = c.pos;
+    let res: TagDecodeResult = decode_integer_binary_tag_slice(@c.bytes[0u64..len], @mutable pos);
+    c.pos = pos;
+    res
+}
+
+// Unbounded caller-slice port of `external.rs::binding` tag classification (tags 2, 3, 4 retired).
+public machine decode_external_binding_tag_slice(
+    bytes: @[u8],
+    pos: @mutable u64
+) -> TagDecodeResult
+    requires $pos <= bytes.length
+    ensures $pos <= bytes.length
+{
     mutable tag: u8 = 0u8;
-    let st: u8 = read_u8(c, @mutable tag);
+    let st: u8 = read_u8_slice(bytes, pos, @mutable tag);
     match st != REC_OK {
         true -> TagDecodeResult { status: st, tag: 0u8 },
         false ->
@@ -303,6 +339,42 @@ public machine decode_external_binding_tag(
     }
 }
 
+// 1:1 port of `external.rs::binding` tag classification (tags 2, 3, 4 retired).
+public machine decode_external_binding_tag(
+    c: @mutable ByteCursor
+) -> TagDecodeResult
+    requires c.len <= MAX_INPUT
+    requires c.pos <= c.len
+    ensures c.len <= MAX_INPUT
+    ensures c.pos <= c.len
+{
+    let len: u64 = c.len;
+    mutable pos: u64 = c.pos;
+    let res: TagDecodeResult = decode_external_binding_tag_slice(@c.bytes[0u64..len], @mutable pos);
+    c.pos = pos;
+    res
+}
+
+// Unbounded caller-slice port of `external.rs::locator` tag classification (`0..=4`).
+public machine decode_foreign_locator_tag_slice(
+    bytes: @[u8],
+    pos: @mutable u64
+) -> TagDecodeResult
+    requires $pos <= bytes.length
+    ensures $pos <= bytes.length
+{
+    mutable tag: u8 = 0u8;
+    let st: u8 = read_u8_slice(bytes, pos, @mutable tag);
+    match st != REC_OK {
+        true -> TagDecodeResult { status: st, tag: 0u8 },
+        false ->
+            match tag > LOC_WASM_IMPORT {
+                true -> TagDecodeResult { status: REC_INVALID_TAG, tag: 0u8 },
+                false -> TagDecodeResult { status: REC_OK, tag: tag }
+            }
+    }
+}
+
 // 1:1 port of `external.rs::locator` tag classification (`0..=4`).
 public machine decode_foreign_locator_tag(
     c: @mutable ByteCursor
@@ -312,16 +384,11 @@ public machine decode_foreign_locator_tag(
     ensures c.len <= MAX_INPUT
     ensures c.pos <= c.len
 {
-    mutable tag: u8 = 0u8;
-    let st: u8 = read_u8(c, @mutable tag);
-    match st != REC_OK {
-        true -> TagDecodeResult { status: st, tag: 0u8 },
-        false ->
-            match tag > LOC_WASM_IMPORT {
-                true -> TagDecodeResult { status: REC_INVALID_TAG, tag: 0u8 },
-                false -> TagDecodeResult { status: REC_OK, tag: tag }
-            }
-    }
+    let len: u64 = c.len;
+    mutable pos: u64 = c.pos;
+    let res: TagDecodeResult = decode_foreign_locator_tag_slice(@c.bytes[0u64..len], @mutable pos);
+    c.pos = pos;
+    res
 }
 
 // 1:1 port of `contracts.rs::callable_contract` kind/binding/retired-witness-lane checks.
@@ -358,17 +425,16 @@ public machine decode_callable_contract_header(
     }
 }
 
-// 1:1 port of `contracts.rs::contract_fact` tag check (tag 4 retired carry permission).
-public machine decode_contract_fact_tag(
-    c: @mutable ByteCursor
+// Unbounded caller-slice port of `contracts.rs::contract_fact` tag check (tag 4 retired carry permission).
+public machine decode_contract_fact_tag_slice(
+    bytes: @[u8],
+    pos: @mutable u64
 ) -> TagDecodeResult
-    requires c.len <= MAX_INPUT
-    requires c.pos <= c.len
-    ensures c.len <= MAX_INPUT
-    ensures c.pos <= c.len
+    requires $pos <= bytes.length
+    ensures $pos <= bytes.length
 {
     mutable tag: u8 = 0u8;
-    let st: u8 = read_u8(c, @mutable tag);
+    let st: u8 = read_u8_slice(bytes, pos, @mutable tag);
     match st != REC_OK {
         true -> TagDecodeResult { status: st, tag: 0u8 },
         false ->
@@ -383,17 +449,32 @@ public machine decode_contract_fact_tag(
     }
 }
 
-// 1:1 port of `contracts.rs::binder_argument` (value tag 3 retired evidence projection).
-public machine decode_binder_argument_tags(
+// 1:1 port of `contracts.rs::contract_fact` tag check (tag 4 retired carry permission).
+public machine decode_contract_fact_tag(
     c: @mutable ByteCursor
-) -> BinderArgResult
+) -> TagDecodeResult
     requires c.len <= MAX_INPUT
     requires c.pos <= c.len
     ensures c.len <= MAX_INPUT
     ensures c.pos <= c.len
 {
+    let len: u64 = c.len;
+    mutable pos: u64 = c.pos;
+    let res: TagDecodeResult = decode_contract_fact_tag_slice(@c.bytes[0u64..len], @mutable pos);
+    c.pos = pos;
+    res
+}
+
+// Unbounded caller-slice port of `contracts.rs::binder_argument` (value tag 3 retired evidence projection).
+public machine decode_binder_argument_tags_slice(
+    bytes: @[u8],
+    pos: @mutable u64
+) -> BinderArgResult
+    requires $pos <= bytes.length
+    ensures $pos <= bytes.length
+{
     mutable kind: u8 = 0u8;
-    let s1: u8 = read_u8(c, @mutable kind);
+    let s1: u8 = read_u8_slice(bytes, pos, @mutable kind);
     match s1 != REC_OK {
         true -> BinderArgResult { status: s1, kind: 0u8, value_tag: 0u8 },
         false ->
@@ -401,7 +482,7 @@ public machine decode_binder_argument_tags(
                 true -> BinderArgResult { status: REC_INVALID_TAG, kind: 0u8, value_tag: 0u8 },
                 false -> {
                     mutable vtag: u8 = 0u8;
-                    let s2: u8 = read_u8(c, @mutable vtag);
+                    let s2: u8 = read_u8_slice(bytes, pos, @mutable vtag);
                     match s2 != REC_OK {
                         true -> BinderArgResult { status: s2, kind: 0u8, value_tag: 0u8 },
                         false ->
@@ -419,17 +500,32 @@ public machine decode_binder_argument_tags(
     }
 }
 
-// 1:1 port of `declarations.rs::{alias_atom,proposition_shape body,operator_spelling}`.
-public machine decode_proposition_body_tag(
+// 1:1 port of `contracts.rs::binder_argument` (value tag 3 retired evidence projection).
+public machine decode_binder_argument_tags(
     c: @mutable ByteCursor
-) -> TagDecodeResult
+) -> BinderArgResult
     requires c.len <= MAX_INPUT
     requires c.pos <= c.len
     ensures c.len <= MAX_INPUT
     ensures c.pos <= c.len
 {
+    let len: u64 = c.len;
+    mutable pos: u64 = c.pos;
+    let res: BinderArgResult = decode_binder_argument_tags_slice(@c.bytes[0u64..len], @mutable pos);
+    c.pos = pos;
+    res
+}
+
+// Unbounded caller-slice port of `declarations.rs::{alias_atom,proposition_shape body,operator_spelling}`.
+public machine decode_proposition_body_tag_slice(
+    bytes: @[u8],
+    pos: @mutable u64
+) -> TagDecodeResult
+    requires $pos <= bytes.length
+    ensures $pos <= bytes.length
+{
     mutable tag: u8 = 0u8;
-    let st: u8 = read_u8(c, @mutable tag);
+    let st: u8 = read_u8_slice(bytes, pos, @mutable tag);
     match st != REC_OK {
         true -> TagDecodeResult { status: st, tag: 0u8 },
         false ->
@@ -442,7 +538,8 @@ public machine decode_proposition_body_tag(
     }
 }
 
-public machine decode_operator_spelling_tag(
+// 1:1 port of `declarations.rs::{alias_atom,proposition_shape body,operator_spelling}`.
+public machine decode_proposition_body_tag(
     c: @mutable ByteCursor
 ) -> TagDecodeResult
     requires c.len <= MAX_INPUT
@@ -450,8 +547,22 @@ public machine decode_operator_spelling_tag(
     ensures c.len <= MAX_INPUT
     ensures c.pos <= c.len
 {
+    let len: u64 = c.len;
+    mutable pos: u64 = c.pos;
+    let res: TagDecodeResult = decode_proposition_body_tag_slice(@c.bytes[0u64..len], @mutable pos);
+    c.pos = pos;
+    res
+}
+
+public machine decode_operator_spelling_tag_slice(
+    bytes: @[u8],
+    pos: @mutable u64
+) -> TagDecodeResult
+    requires $pos <= bytes.length
+    ensures $pos <= bytes.length
+{
     mutable tag: u8 = 0u8;
-    let st: u8 = read_u8(c, @mutable tag);
+    let st: u8 = read_u8_slice(bytes, pos, @mutable tag);
     match st != REC_OK {
         true -> TagDecodeResult { status: st, tag: 0u8 },
         false ->
@@ -460,4 +571,19 @@ public machine decode_operator_spelling_tag(
                 false -> TagDecodeResult { status: REC_OK, tag: tag }
             }
     }
+}
+
+public machine decode_operator_spelling_tag(
+    c: @mutable ByteCursor
+) -> TagDecodeResult
+    requires c.len <= MAX_INPUT
+    requires c.pos <= c.len
+    ensures c.len <= MAX_INPUT
+    ensures c.pos <= c.len
+{
+    let len: u64 = c.len;
+    mutable pos: u64 = c.pos;
+    let res: TagDecodeResult = decode_operator_spelling_tag_slice(@c.bytes[0u64..len], @mutable pos);
+    c.pos = pos;
+    res
 }

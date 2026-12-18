@@ -188,3 +188,115 @@ public machine test_physical_calling_policy_state_plan_and_shapes()
     assert_true(vs.byte_size == 4u32 && vs.alignment == 2u16);
     assert_true(|rec|::cursor_finish(cvs) == |rec|::REC_OK);
 }
+
+machine fill_calling_blocks_264(
+    buf: @mutable [u8],
+    idx: u64
+)
+    requires buf.length == 264u64 && idx <= 4u64
+    terminates by 4u64 - idx
+{
+    transition idx < 4u64 {
+        false -> {},
+        true -> {
+            // Each block is 66 bytes (4 * 66 = 264 > MAX_INPUT = 128):
+            // [0..11): terminal disposition: count=3, [0, 9, 15]
+            // [11..16): entry control: SupervisorCall(Aarch64X(8+idx), 0x0080)
+            // [16..60): state plan (44 bytes): Aarch64A64 el=1, interrupted={0,2}, saved={0}, restored={0}, transitive={}, Dedicated(3), Nestable(4)
+            // [60..64): intrinsic: PrimitiveIntegerComparison(op=2, num_tag=3) + StaticInterrupt(4)? -> 3 bytes + 3 bytes?
+            // Let's make [60..63): PrimitiveIntegerComparison(2, 3) (3 bytes) and [63..66): BuiltinFunction(0x0102) (3 bytes) -> total 66 bytes!
+            let b: u64 = idx * 66u64;
+            buf[b + 0u64] = 3u8;
+            buf[b + 8u64] = 0u8;
+            buf[b + 9u64] = 9u8;
+            buf[b + 10u64] = 15u8;
+
+            buf[b + 11u64] = |rec|::ENTRY_SUPERVISOR_CALL;
+            buf[b + 12u64] = |rec|::REG_AARCH64_X;
+            buf[b + 13u64] = (8u64 + idx) as u8;
+            buf[b + 14u64] = 0x80u8;
+            buf[b + 15u64] = 0x00u8;
+
+            buf[b + 16u64] = 1u8;
+            buf[b + 17u64] = 1u8;
+            buf[b + 18u64] = 2u8;
+            buf[b + 26u64] = 0u8;
+            buf[b + 27u64] = 2u8;
+            buf[b + 28u64] = 1u8;
+            buf[b + 36u64] = 0u8;
+            buf[b + 37u64] = 1u8;
+            buf[b + 45u64] = 0u8;
+            buf[b + 46u64] = 0u8;
+            buf[b + 54u64] = 1u8;
+            buf[b + 55u64] = 3u8;
+            buf[b + 56u64] = 0u8;
+            buf[b + 57u64] = 2u8;
+            buf[b + 58u64] = 4u8;
+            buf[b + 59u64] = 0u8;
+
+            buf[b + 60u64] = |rec|::INTR_PRIMITIVE_INTEGER_COMPARISON;
+            buf[b + 61u64] = 2u8;
+            buf[b + 62u64] = 3u8;
+
+            buf[b + 63u64] = |rec|::INTR_BUILTIN_FUNCTION;
+            buf[b + 64u64] = 2u8;
+            buf[b + 65u64] = 1u8;
+            fill_calling_blocks_264(buf, idx + 1u64)
+        }
+    }
+}
+
+machine verify_calling_blocks_264(
+    buf: @[u8],
+    pos: @mutable u64,
+    idx: u64
+) -> bool
+    requires buf.length == 264u64 && idx <= 4u64
+    terminates by 4u64 - idx
+{
+    transition idx < 4u64 {
+        false -> true,
+        true -> {
+            let td: |rec|::MaskResult = |rec|::decode_terminal_disposition_slice(buf, pos);
+            let ec: |rec|::EntryControlValue = |rec|::decode_entry_control_slice(buf, pos);
+            let sp: |rec|::StatePlanValue = |rec|::decode_state_plan_slice(buf, pos);
+            let ic: |rec|::IntrinsicTagResult = |rec|::decode_intrinsic_tag_op_slice(buf, pos);
+            let ib: |rec|::IntrinsicTagResult = |rec|::decode_intrinsic_tag_op_slice(buf, pos);
+            let ok: bool = td.status == |rec|::REC_OK && td.count == 3u64 && td.mask == (1u16 | (1u16 << 9u16) | (1u16 << 15u16)) && ec.status == |rec|::REC_OK
+                && ec.kind == |rec|::ENTRY_SUPERVISOR_CALL && ec.reg_index == ((8u64 + idx) as u8) && ec.immediate == 128u16 && sp.status == |rec|::REC_OK
+                && sp.interrupted_mask == 5u16 && sp.stack_class == 3u16 && sp.max_depth == 4u16 && ic.status == |rec|::REC_OK && ic.tag == |rec|::INTR_PRIMITIVE_INTEGER_COMPARISON
+                && ic.op == 2u8 && ic.aux == 3u8 && ib.status == |rec|::REC_OK && ib.tag == |rec|::INTR_BUILTIN_FUNCTION && ib.op == 2u8 && ib.aux == 1u8;
+            match ok {
+                true -> verify_calling_blocks_264(buf, pos, idx + 1u64),
+                false -> false
+            }
+        }
+    }
+}
+
+public machine test_unbounded_terminal_and_physical_calling_slice_cursor()
+    satisfies RecoveryTerminalAndPhysicalCallingTests::run
+    crashes? Trap
+{
+    // 1. Decode 264 bytes (> MAX_INPUT = 128) across 4 full blocks from a caller-owned slice.
+    mutable buf264: [u8; 264];
+    fill_calling_blocks_264(@mutable buf264[..], 0u64);
+    mutable pos: u64 = 0u64;
+    assert_true(verify_calling_blocks_264(@buf264[..], @mutable pos, 0u64));
+    assert_true(pos == 264u64 && |rec|::slice_cursor_finish(@buf264[..], pos) == |rec|::REC_OK);
+
+    // Negative twin 1: non-canonical duplicate state entry inside block 3 (past byte 198 > 128)
+    // fails closed and rolls back cursor position atomically.
+    buf264[225u64] = 0u8;
+    mutable pos_sp: u64 = 214u64;
+    assert_true(|rec|::decode_state_plan_slice(@buf264[..], @mutable pos_sp).status == |rec|::REC_NON_CANONICAL && pos_sp == 214u64);
+
+    // Negative twin 2: retired intrinsic gap tag 6 at byte 258 fails closed and preserves cursor.
+    buf264[258u64] = 6u8;
+    mutable pos_intr: u64 = 258u64;
+    assert_true(|rec|::decode_intrinsic_tag_op_slice(@buf264[..], @mutable pos_intr).status == |rec|::REC_INVALID_TAG && pos_intr == 258u64);
+
+    // Negative twin 3: truncated builtin at byte 261 fails closed with REC_UNEXPECTED_END and rolls back.
+    mutable pos_trunc: u64 = 261u64;
+    assert_true(|rec|::decode_intrinsic_tag_op_slice(@buf264[0u64..263u64], @mutable pos_trunc).status == |rec|::REC_UNEXPECTED_END && pos_trunc == 261u64);
+}

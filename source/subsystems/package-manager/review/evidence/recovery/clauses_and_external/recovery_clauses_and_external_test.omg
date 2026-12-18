@@ -123,3 +123,107 @@ public machine test_retired_vocabulary_external_and_contract_recovery()
     let op19: |rce|::TagDecodeResult = |rce|::decode_operator_spelling_tag(@mutable c_cur);
     assert_true(op18.status == |rce|::REC_OK && op18.tag == 18u8 && op19.status == |rce|::REC_INVALID_TAG);
 }
+
+machine fill_clause_records_200(
+    buf: @mutable [u8],
+    idx: u64
+)
+    requires buf.length == 200u64 && idx <= 10u64
+    terminates by 10u64 - idx
+{
+    transition idx < 10u64 {
+        false -> {},
+        true -> {
+            // Each record is 20 bytes:
+            // [0..10): fixed integer (tag=3, signed=1, width=64+idx LE)
+            // [10]: int binary tag (idx)
+            // [11]: external binding (BIND_NORMALIZED_SYSCALL = 6)
+            // [12]: foreign locator (LOC_WASM_IMPORT = 4)
+            // [13]: contract fact (0)
+            // [14..16): binder arg (kind=1, value_tag=2)
+            // [16]: proposition body (0)
+            // [17]: operator spelling (idx)
+            // [18..20): unbounded integer (tag=13, signed=0)
+            let base: u64 = idx * 20u64;
+            buf[base + 0u64] = 3u8;
+            buf[base + 1u64] = 1u8;
+            buf[base + 2u64] = (64u64 + idx) as u8;
+            buf[base + 3u64] = 0u8;
+            buf[base + 4u64] = 0u8;
+            buf[base + 5u64] = 0u8;
+            buf[base + 6u64] = 0u8;
+            buf[base + 7u64] = 0u8;
+            buf[base + 8u64] = 0u8;
+            buf[base + 9u64] = 0u8;
+            buf[base + 10u64] = idx as u8;
+            buf[base + 11u64] = |rce|::BIND_NORMALIZED_SYSCALL;
+            buf[base + 12u64] = |rce|::LOC_WASM_IMPORT;
+            buf[base + 13u64] = 0u8;
+            buf[base + 14u64] = 1u8;
+            buf[base + 15u64] = 2u8;
+            buf[base + 16u64] = 0u8;
+            buf[base + 17u64] = idx as u8;
+            buf[base + 18u64] = 13u8;
+            buf[base + 19u64] = 0u8;
+            fill_clause_records_200(buf, idx + 1u64)
+        }
+    }
+}
+
+machine verify_clause_records_200(
+    buf: @[u8],
+    pos: @mutable u64,
+    idx: u64
+) -> bool
+    requires buf.length == 200u64 && $pos <= buf.length && idx <= 10u64
+    ensures $pos <= buf.length
+    terminates by 10u64 - idx
+{
+    transition idx < 10u64 {
+        false -> true,
+        true -> {
+            let p0: |rce|::PrimitiveDecodeResult = |rce|::decode_primitive_type_slice(buf, pos);
+            let b0: |rce|::TagDecodeResult = |rce|::decode_integer_binary_tag_slice(buf, pos);
+            let e0: |rce|::TagDecodeResult = |rce|::decode_external_binding_tag_slice(buf, pos);
+            let l0: |rce|::TagDecodeResult = |rce|::decode_foreign_locator_tag_slice(buf, pos);
+            let f0: |rce|::TagDecodeResult = |rce|::decode_contract_fact_tag_slice(buf, pos);
+            let a0: |rce|::BinderArgResult = |rce|::decode_binder_argument_tags_slice(buf, pos);
+            let pb: |rce|::TagDecodeResult = |rce|::decode_proposition_body_tag_slice(buf, pos);
+            let op: |rce|::TagDecodeResult = |rce|::decode_operator_spelling_tag_slice(buf, pos);
+            let p1: |rce|::PrimitiveDecodeResult = |rce|::decode_primitive_type_slice(buf, pos);
+            let ok: bool = p0.status == |rce|::REC_OK && p0.tag == |rce|::PRIM_INTEGER && p0.is_signed && p0.bit_width == 64u64 + idx && b0.status == |rce|::REC_OK
+                && b0.tag == (idx as u8) && e0.status == |rce|::REC_OK && e0.tag == |rce|::BIND_NORMALIZED_SYSCALL && l0.status == |rce|::REC_OK
+                && l0.tag == |rce|::LOC_WASM_IMPORT && f0.status == |rce|::REC_OK && f0.tag == 0u8 && a0.status == |rce|::REC_OK && a0.kind == 1u8
+                && a0.value_tag == 2u8 && pb.status == |rce|::REC_OK && pb.tag == 0u8 && op.status == |rce|::REC_OK && op.tag == (idx as u8) && p1.status == |rce|::REC_OK
+                && p1.tag == |rce|::PRIM_UNBOUNDED_INTEGER && !p1.is_signed;
+            match ok {
+                true -> verify_clause_records_200(buf, pos, idx + 1u64),
+                false -> false
+            }
+        }
+    }
+}
+
+public machine test_unbounded_clauses_and_external_slice_cursor()
+    satisfies RecoveryClausesAndExternalTests::run
+    crashes? Trap
+{
+    // 1. Decode 200 bytes (> MAX_INPUT = 64) sequentially from a caller-owned slice.
+    mutable buf200: [u8; 200];
+    fill_clause_records_200(@mutable buf200[..], 0u64);
+    mutable pos: u64 = 0u64;
+    assert_true(verify_clause_records_200(@buf200[..], @mutable pos, 0u64));
+    assert_true(pos == 200u64 && |rce|::slice_cursor_finish(@buf200[..], pos) == |rce|::REC_OK);
+
+    // Negative twin 1: retired contract fact tag (4) at byte 193 (past 64-byte cap).
+    mutable pos_fact: u64 = 193u64;
+    buf200[193u64] = 4u8;
+    assert_true(|rce|::decode_contract_fact_tag_slice(@buf200[..], @mutable pos_fact).status == |rce|::REC_RETIRED_VOCABULARY);
+
+    // Negative twin 2: trailing bytes check when slice is not fully consumed.
+    assert_true(|rce|::slice_cursor_finish(@buf200[..], 199u64) == |rce|::REC_TRAILING_BYTES);
+
+    // Negative twin 3: truncated integer past byte 180 fails closed with REC_UNEXPECTED_END.
+    mutable pos_trunc: u64 = 180u64;
+    assert_true(|rce|::decode_primitive_type_slice(@buf200[0u64..189u64], @mutable pos_trunc).status == |rce|::REC_UNEXPECTED_END);
+}
