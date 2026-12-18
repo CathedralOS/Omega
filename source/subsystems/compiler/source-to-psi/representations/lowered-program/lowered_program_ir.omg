@@ -347,6 +347,8 @@ public data LoweredCrashRoute [copy] {
 public const MAX_FIELD_BOUNDS: u64 = 128;
 const FIELD_BOUND_BUCKETS: u64 = 256u64;
 const FIELD_BOUND_BUCKET_MASK: u64 = FIELD_BOUND_BUCKETS - 1u64;
+const BOUNDARY_MEMBER_BUCKETS: u64 = 128u64;
+const BOUNDARY_MEMBER_BUCKET_MASK: u64 = BOUNDARY_MEMBER_BUCKETS - 1u64;
 public data FieldBound [copy] {
     // One-based guard slot for a complete disjunction. Neither arm is unconditional.
     alternative: u32;
@@ -567,12 +569,24 @@ public data LoweredProgram {
     param_field_bound_max_owner: u64;
     boundary_requires: [BoundaryRequirementPrecondition; MAX_BOUNDARY_REQUIRES];
     boundary_requires_count: u64;
+    // Epoch-stamped FIFO per-member boundary-requires chain (`(epoch << 16) | (slot + 1)`).
+    boundary_requires_first: [u32; BOUNDARY_MEMBER_BUCKETS];
+    boundary_requires_last: [u32; BOUNDARY_MEMBER_BUCKETS];
+    boundary_requires_next: [u16; MAX_BOUNDARY_REQUIRES];
+    boundary_requires_epoch: u16;
+    boundary_requires_indexed_count: u64;
     literal_bytes: [u8; MAX_LITERAL_BYTES];
     literal_count: u64;
     crash_routes: [LoweredCrashRoute; MAX_CRASH_ROUTES];
     crash_conditions: [CrashCondition; MAX_CRASH_ROUTES];
     boundary_crashes: [BoundaryCrash; MAX_CRASH_ROUTES];
     boundary_crash_count: u64;
+    // Epoch-stamped FIFO per-member boundary-crash chain (`(epoch << 16) | (slot + 1)`).
+    boundary_crash_first: [u32; BOUNDARY_MEMBER_BUCKETS];
+    boundary_crash_last: [u32; BOUNDARY_MEMBER_BUCKETS];
+    boundary_crash_next: [u16; MAX_CRASH_ROUTES];
+    boundary_crash_epoch: u16;
+    boundary_crash_indexed_count: u64;
     requirement_crash_ceilings: [RequirementCrashCeiling; MAX_LOWERED_MACHINES];
     requirement_crash_ceiling_count: u64;
     // One-based trait requirement symbol satisfied by each lowered machine
@@ -623,6 +637,11 @@ public data LoweredProgram {
     deref_ensures: [DerefPostcondition; MAX_LOWERED_MACHINES];
     boundary_result_ranges: [BoundaryResultRange; MAX_BOUNDARY_RESULT_RANGES];
     boundary_result_range_count: u64;
+    // Epoch-stamped LIFO per-member boundary-result-range chain (`(epoch << 16) | (slot + 1)`).
+    boundary_result_range_head: [u32; BOUNDARY_MEMBER_BUCKETS];
+    boundary_result_range_next: [u16; MAX_BOUNDARY_RESULT_RANGES];
+    boundary_result_range_epoch: u16;
+    boundary_result_range_indexed_count: u64;
     // An empty result type or a false guarantee rules out normal return.
     // A residual guarantee alone provides no such evidence.
     // Concrete machine supplied to a single const callback parameter.
@@ -711,7 +730,31 @@ public machine lookup_boundary_result_range(
 ) -> BoundaryResultRange {
     transition member == 0u32 || program.boundary_result_range_count == 0u64 || program.boundary_result_range_count > MAX_BOUNDARY_RESULT_RANGES {
         true -> BoundaryResultRange { .. },
-        false -> scan(program, member, program.boundary_result_range_count)
+        false ->
+            match boundary_result_range_index_ready(program) {
+                true -> scan_indexed(program, member, first_boundary_result_range_for_member(program, member), program.boundary_result_range_count),
+                false -> scan(program, member, program.boundary_result_range_count)
+            }
+    }
+
+    machine scan_indexed(
+        program: @LoweredProgram,
+        member: u32,
+        slot_one_based: u64,
+        budget: u64
+    ) -> BoundaryResultRange
+        terminates by budget
+    {
+        transition slot_one_based == 0u64 || budget == 0u64 || slot_one_based > MAX_BOUNDARY_RESULT_RANGES {
+            true -> BoundaryResultRange { .. },
+            false -> {
+                let row: BoundaryResultRange = program.boundary_result_ranges[slot_one_based - 1u64];
+                transition row.member == member {
+                    true -> row,
+                    false -> scan_indexed(program, member, next_boundary_result_range_for_member(program, slot_one_based), budget - 1u64)
+                }
+            }
+        }
     }
 
     machine scan(
@@ -933,6 +976,8 @@ public machine init_lowered_program(
     program.result_ranges = zero_value::<[EntryRange; MAX_LOWERED_MACHINES]>();
     program.deref_ensures = zero_value::<[DerefPostcondition; MAX_LOWERED_MACHINES]>();
     program.boundary_result_range_count = 0u64;
+    bump_boundary_result_range_epoch(program);
+    program.boundary_result_range_indexed_count = 0u64;
     program.callback_symbols = zero_value::<[u32; MAX_LOWERED_MACHINES]>();
     program.impossible_return = zero_value::<[bool; MAX_LOWERED_MACHINES]>();
     program.residual_ensures = zero_value::<[bool; MAX_LOWERED_MACHINES]>();
@@ -944,6 +989,8 @@ public machine init_lowered_program(
     program.param_field_bound_indexed_count = 0u64;
     program.param_field_bound_max_owner = 0u64;
     program.boundary_requires_count = 0;
+    bump_boundary_requires_epoch(program);
+    program.boundary_requires_indexed_count = 0u64;
     program.affine_records = zero_value::<[bool; MAX_RECORD_SYMBOLS]>();
     program.records = zero_value::<[SourceRecord; MAX_RECORD_SYMBOLS]>();
     program.field_count = 0;
@@ -952,6 +999,8 @@ public machine init_lowered_program(
     program.progress = zero_value::<[MachineProgress; MAX_LOWERED_MACHINES]>();
     program.crash_route_count = 0;
     program.boundary_crash_count = 0;
+    bump_boundary_crash_epoch(program);
+    program.boundary_crash_indexed_count = 0u64;
     program.requirement_crash_ceiling_count = 0;
     program.machine_requirement = zero_value::<[u32; MAX_LOWERED_MACHINES]>();
     program.machine_result_lifetime_binder = zero_value::<[bool; MAX_LOWERED_MACHINES]>();
@@ -1775,6 +1824,408 @@ public machine next_guard_for_machine(
     transition one_based_slot > 0u64 && one_based_slot <= MAX_ENTRY_GUARDS {
         false -> 0u64,
         true -> program.guard_next[one_based_slot - 1u64] as u64
+    }
+}
+
+machine boundary_member_bucket(
+    member: u32
+) -> u64
+    ensures result < BOUNDARY_MEMBER_BUCKETS
+{
+    (member as u64) & BOUNDARY_MEMBER_BUCKET_MASK
+}
+
+machine bump_boundary_requires_epoch(
+    program: @mutable LoweredProgram
+) {
+    match program.boundary_requires_epoch < 65535u16 {
+        true -> {
+            program.boundary_requires_epoch = program.boundary_requires_epoch + 1u16;
+        },
+        false -> {
+            program.boundary_requires_first = zero_value::<[u32; BOUNDARY_MEMBER_BUCKETS]>();
+            program.boundary_requires_last = zero_value::<[u32; BOUNDARY_MEMBER_BUCKETS]>();
+            program.boundary_requires_epoch = 1u16;
+        }
+    }
+}
+
+machine link_boundary_requires_slot(
+    program: @mutable LoweredProgram,
+    epoch: u16,
+    slot: u64,
+    member: u32
+) {
+    transition slot < MAX_BOUNDARY_REQUIRES {
+        false -> {},
+        true -> {
+            program.boundary_requires_next[slot] = 0u16;
+            let bucket: u64 = boundary_member_bucket(member);
+            let packed: u32 = pack_chain_slot(epoch, (slot + 1u64) as u16);
+            let tail: u64 = chain_slot_entry(@program.boundary_requires_last[..], epoch, bucket);
+            transition tail > 0u64 && tail <= MAX_BOUNDARY_REQUIRES {
+                true -> {
+                    program.boundary_requires_next[tail - 1u64] = (slot + 1u64) as u16;
+                    program.boundary_requires_last[bucket] = packed;
+                },
+                false -> {
+                    program.boundary_requires_first[bucket] = packed;
+                    program.boundary_requires_last[bucket] = packed;
+                }
+            }
+        }
+    }
+}
+
+public machine rebuild_boundary_requires_index(
+    program: @mutable LoweredProgram
+) {
+    bump_boundary_requires_epoch(program);
+    let limit: u64 = match program.boundary_requires_count <= MAX_BOUNDARY_REQUIRES {
+        true -> program.boundary_requires_count,
+        false -> MAX_BOUNDARY_REQUIRES
+    };
+    reindex(program, 0u64, limit);
+    program.boundary_requires_indexed_count = limit;
+
+    machine reindex(
+        program: @mutable LoweredProgram,
+        slot: u64,
+        limit: u64
+    )
+        requires slot <= limit && limit <= MAX_BOUNDARY_REQUIRES
+        terminates by limit - slot
+    {
+        transition slot < limit {
+            false -> {},
+            true -> {
+                let epoch: u16 = program.boundary_requires_epoch;
+                let member: u32 = program.boundary_requires[slot].member;
+                link_boundary_requires_slot(program, epoch, slot, member);
+                reindex(program, slot + 1u64, limit)
+            }
+        }
+    }
+}
+
+machine index_appended_boundary_requires(
+    program: @mutable LoweredProgram,
+    slot: u64,
+    member: u32
+) {
+    transition {
+        program.boundary_requires_epoch == 0u16 && slot == 0u64 -> {
+            program.boundary_requires_epoch = 1u16;
+            link_boundary_requires_slot(program, 1u16, 0u64, member);
+            program.boundary_requires_indexed_count = 1u64;
+        },
+        program.boundary_requires_epoch != 0u16 && program.boundary_requires_indexed_count == slot && slot < MAX_BOUNDARY_REQUIRES -> {
+            let epoch: u16 = program.boundary_requires_epoch;
+            link_boundary_requires_slot(program, epoch, slot, member);
+            program.boundary_requires_indexed_count = slot + 1u64;
+        },
+        _ -> rebuild_boundary_requires_index(program)
+    }
+}
+
+public machine append_boundary_requires(
+    program: @mutable LoweredProgram,
+    row: BoundaryRequirementPrecondition
+) -> bool {
+    let slot: u64 = program.boundary_requires_count;
+    transition slot < MAX_BOUNDARY_REQUIRES {
+        false -> {
+            record_refusal(program, LOWER_REFUSAL_CAPACITY, 0u64, 0u64, row.member);
+            false
+        },
+        true -> {
+            program.boundary_requires[slot] = row;
+            program.boundary_requires_count = slot + 1u64;
+            index_appended_boundary_requires(program, slot, row.member);
+            true
+        }
+    }
+}
+
+public machine boundary_requires_index_ready(
+    program: @LoweredProgram
+) -> bool {
+    program.boundary_requires_epoch != 0u16 && program.boundary_requires_indexed_count == program.boundary_requires_count && program.boundary_requires_count <= MAX_BOUNDARY_REQUIRES
+}
+
+public machine first_boundary_requires_for_member(
+    program: @LoweredProgram,
+    member: u32
+) -> u64 {
+    chain_slot_entry(@program.boundary_requires_first[..], program.boundary_requires_epoch, boundary_member_bucket(member))
+}
+
+public machine next_boundary_requires_for_member(
+    program: @LoweredProgram,
+    one_based_slot: u64
+) -> u64 {
+    transition one_based_slot > 0u64 && one_based_slot <= MAX_BOUNDARY_REQUIRES {
+        false -> 0u64,
+        true -> program.boundary_requires_next[one_based_slot - 1u64] as u64
+    }
+}
+
+machine bump_boundary_crash_epoch(
+    program: @mutable LoweredProgram
+) {
+    match program.boundary_crash_epoch < 65535u16 {
+        true -> {
+            program.boundary_crash_epoch = program.boundary_crash_epoch + 1u16;
+        },
+        false -> {
+            program.boundary_crash_first = zero_value::<[u32; BOUNDARY_MEMBER_BUCKETS]>();
+            program.boundary_crash_last = zero_value::<[u32; BOUNDARY_MEMBER_BUCKETS]>();
+            program.boundary_crash_epoch = 1u16;
+        }
+    }
+}
+
+machine link_boundary_crash_slot(
+    program: @mutable LoweredProgram,
+    epoch: u16,
+    slot: u64,
+    member: u32
+) {
+    transition slot < MAX_CRASH_ROUTES {
+        false -> {},
+        true -> {
+            program.boundary_crash_next[slot] = 0u16;
+            let bucket: u64 = boundary_member_bucket(member);
+            let packed: u32 = pack_chain_slot(epoch, (slot + 1u64) as u16);
+            let tail: u64 = chain_slot_entry(@program.boundary_crash_last[..], epoch, bucket);
+            transition tail > 0u64 && tail <= MAX_CRASH_ROUTES {
+                true -> {
+                    program.boundary_crash_next[tail - 1u64] = (slot + 1u64) as u16;
+                    program.boundary_crash_last[bucket] = packed;
+                },
+                false -> {
+                    program.boundary_crash_first[bucket] = packed;
+                    program.boundary_crash_last[bucket] = packed;
+                }
+            }
+        }
+    }
+}
+
+public machine rebuild_boundary_crash_index(
+    program: @mutable LoweredProgram
+) {
+    bump_boundary_crash_epoch(program);
+    let limit: u64 = match program.boundary_crash_count <= MAX_CRASH_ROUTES {
+        true -> program.boundary_crash_count,
+        false -> MAX_CRASH_ROUTES
+    };
+    reindex(program, 0u64, limit);
+    program.boundary_crash_indexed_count = limit;
+
+    machine reindex(
+        program: @mutable LoweredProgram,
+        slot: u64,
+        limit: u64
+    )
+        requires slot <= limit && limit <= MAX_CRASH_ROUTES
+        terminates by limit - slot
+    {
+        transition slot < limit {
+            false -> {},
+            true -> {
+                let epoch: u16 = program.boundary_crash_epoch;
+                let member: u32 = program.boundary_crashes[slot].member;
+                link_boundary_crash_slot(program, epoch, slot, member);
+                reindex(program, slot + 1u64, limit)
+            }
+        }
+    }
+}
+
+machine index_appended_boundary_crash(
+    program: @mutable LoweredProgram,
+    slot: u64,
+    member: u32
+) {
+    transition {
+        program.boundary_crash_epoch == 0u16 && slot == 0u64 -> {
+            program.boundary_crash_epoch = 1u16;
+            link_boundary_crash_slot(program, 1u16, 0u64, member);
+            program.boundary_crash_indexed_count = 1u64;
+        },
+        program.boundary_crash_epoch != 0u16 && program.boundary_crash_indexed_count == slot && slot < MAX_CRASH_ROUTES -> {
+            let epoch: u16 = program.boundary_crash_epoch;
+            link_boundary_crash_slot(program, epoch, slot, member);
+            program.boundary_crash_indexed_count = slot + 1u64;
+        },
+        _ -> rebuild_boundary_crash_index(program)
+    }
+}
+
+public machine append_boundary_crash(
+    program: @mutable LoweredProgram,
+    row: BoundaryCrash
+) -> bool {
+    let slot: u64 = program.boundary_crash_count;
+    transition slot < MAX_CRASH_ROUTES {
+        false -> {
+            record_refusal(program, LOWER_REFUSAL_CAPACITY, 0u64, 0u64, row.member);
+            false
+        },
+        true -> {
+            program.boundary_crashes[slot] = row;
+            program.boundary_crash_count = slot + 1u64;
+            index_appended_boundary_crash(program, slot, row.member);
+            true
+        }
+    }
+}
+
+public machine boundary_crash_index_ready(
+    program: @LoweredProgram
+) -> bool {
+    program.boundary_crash_epoch != 0u16 && program.boundary_crash_indexed_count == program.boundary_crash_count && program.boundary_crash_count <= MAX_CRASH_ROUTES
+}
+
+public machine first_boundary_crash_for_member(
+    program: @LoweredProgram,
+    member: u32
+) -> u64 {
+    chain_slot_entry(@program.boundary_crash_first[..], program.boundary_crash_epoch, boundary_member_bucket(member))
+}
+
+public machine next_boundary_crash_for_member(
+    program: @LoweredProgram,
+    one_based_slot: u64
+) -> u64 {
+    transition one_based_slot > 0u64 && one_based_slot <= MAX_CRASH_ROUTES {
+        false -> 0u64,
+        true -> program.boundary_crash_next[one_based_slot - 1u64] as u64
+    }
+}
+
+machine bump_boundary_result_range_epoch(
+    program: @mutable LoweredProgram
+) {
+    match program.boundary_result_range_epoch < 65535u16 {
+        true -> {
+            program.boundary_result_range_epoch = program.boundary_result_range_epoch + 1u16;
+        },
+        false -> {
+            program.boundary_result_range_head = zero_value::<[u32; BOUNDARY_MEMBER_BUCKETS]>();
+            program.boundary_result_range_epoch = 1u16;
+        }
+    }
+}
+
+machine link_boundary_result_range_slot(
+    program: @mutable LoweredProgram,
+    epoch: u16,
+    slot: u64,
+    member: u32
+) {
+    transition slot < MAX_BOUNDARY_RESULT_RANGES {
+        false -> {},
+        true -> {
+            let bucket: u64 = boundary_member_bucket(member);
+            let prev: u64 = chain_slot_entry(@program.boundary_result_range_head[..], epoch, bucket);
+            program.boundary_result_range_next[slot] = match prev <= MAX_BOUNDARY_RESULT_RANGES {
+                true -> prev as u16,
+                false -> 0u16
+            };
+            program.boundary_result_range_head[bucket] = pack_chain_slot(epoch, (slot + 1u64) as u16);
+        }
+    }
+}
+
+public machine rebuild_boundary_result_range_index(
+    program: @mutable LoweredProgram
+) {
+    bump_boundary_result_range_epoch(program);
+    let limit: u64 = match program.boundary_result_range_count <= MAX_BOUNDARY_RESULT_RANGES {
+        true -> program.boundary_result_range_count,
+        false -> MAX_BOUNDARY_RESULT_RANGES
+    };
+    reindex(program, 0u64, limit);
+    program.boundary_result_range_indexed_count = limit;
+
+    machine reindex(
+        program: @mutable LoweredProgram,
+        slot: u64,
+        limit: u64
+    )
+        requires slot <= limit && limit <= MAX_BOUNDARY_RESULT_RANGES
+        terminates by limit - slot
+    {
+        transition slot < limit {
+            false -> {},
+            true -> {
+                let epoch: u16 = program.boundary_result_range_epoch;
+                let member: u32 = program.boundary_result_ranges[slot].member;
+                link_boundary_result_range_slot(program, epoch, slot, member);
+                reindex(program, slot + 1u64, limit)
+            }
+        }
+    }
+}
+
+machine index_appended_boundary_result_range(
+    program: @mutable LoweredProgram,
+    slot: u64,
+    member: u32
+) {
+    transition {
+        program.boundary_result_range_epoch == 0u16 && slot == 0u64 -> {
+            program.boundary_result_range_epoch = 1u16;
+            link_boundary_result_range_slot(program, 1u16, 0u64, member);
+            program.boundary_result_range_indexed_count = 1u64;
+        },
+        program.boundary_result_range_epoch != 0u16 && program.boundary_result_range_indexed_count == slot && slot < MAX_BOUNDARY_RESULT_RANGES -> {
+            let epoch: u16 = program.boundary_result_range_epoch;
+            link_boundary_result_range_slot(program, epoch, slot, member);
+            program.boundary_result_range_indexed_count = slot + 1u64;
+        },
+        _ -> rebuild_boundary_result_range_index(program)
+    }
+}
+
+public machine append_boundary_result_range(
+    program: @mutable LoweredProgram,
+    row: BoundaryResultRange
+) -> bool {
+    let slot: u64 = program.boundary_result_range_count;
+    transition slot < MAX_BOUNDARY_RESULT_RANGES {
+        false -> false,
+        true -> {
+            program.boundary_result_ranges[slot] = row;
+            program.boundary_result_range_count = slot + 1u64;
+            index_appended_boundary_result_range(program, slot, row.member);
+            true
+        }
+    }
+}
+
+public machine boundary_result_range_index_ready(
+    program: @LoweredProgram
+) -> bool {
+    program.boundary_result_range_epoch != 0u16 && program.boundary_result_range_indexed_count == program.boundary_result_range_count && program.boundary_result_range_count <= MAX_BOUNDARY_RESULT_RANGES
+}
+
+public machine first_boundary_result_range_for_member(
+    program: @LoweredProgram,
+    member: u32
+) -> u64 {
+    chain_slot_entry(@program.boundary_result_range_head[..], program.boundary_result_range_epoch, boundary_member_bucket(member))
+}
+
+public machine next_boundary_result_range_for_member(
+    program: @LoweredProgram,
+    one_based_slot: u64
+) -> u64 {
+    transition one_based_slot > 0u64 && one_based_slot <= MAX_BOUNDARY_RESULT_RANGES {
+        false -> 0u64,
+        true -> program.boundary_result_range_next[one_based_slot - 1u64] as u64
     }
 }
 
