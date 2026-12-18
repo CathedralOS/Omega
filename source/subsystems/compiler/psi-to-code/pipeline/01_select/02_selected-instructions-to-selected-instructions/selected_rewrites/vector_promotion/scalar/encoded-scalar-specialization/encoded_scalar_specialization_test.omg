@@ -1444,3 +1444,32 @@ public machine test_function_lattice_buckets_join_poison_and_fail_closed()
     require_true(|ess|::const_lattice_equal(|ess|::lattice_buckets_get(@heads[..], @nodes[..], r4.next_node_count, 1u64, 9u32), |ess|::const_top()));
     require_true(|ess|::const_lattice_equal(|ess|::lattice_buckets_get(@heads[..], @nodes[..], r4.next_node_count, 2u64, 9u32), |ess|::const_bottom()));
 }
+
+public machine test_function_set_buckets_insert_contains_and_fail_closed()
+    satisfies EncodedScalarSpecializationTests::run
+    crashes? Trap
+{
+    mutable heads: [u32; 3] = zero_value::<[u32; 3]>();
+    mutable nodes: [|ess|::SetBucketNode; 2] = zero_value::<[|ess|::SetBucketNode; 2]>();
+    require_true(|ess|::lattice_buckets_init(@mutable heads[..], 3u64));
+    require_true(!|ess|::set_buckets_contains(@heads[..], @nodes[..], 0u64, 1u64, 5u32));
+
+    let s1: |ess|::SetBucketInsertOutcome = |ess|::set_buckets_insert(@mutable heads[..], @mutable nodes[..], 0u64, 1u64, 5u32);
+    require_true(s1.ok && s1.inserted && s1.next_node_count == 1u64);
+    // Duplicate insert is idempotent without allocating a new node.
+    let s2: |ess|::SetBucketInsertOutcome = |ess|::set_buckets_insert(@mutable heads[..], @mutable nodes[..], s1.next_node_count, 1u64, 5u32);
+    require_true(s2.ok && !s2.inserted && s2.next_node_count == 1u64);
+    let s3: |ess|::SetBucketInsertOutcome = |ess|::set_buckets_insert(@mutable heads[..], @mutable nodes[..], s2.next_node_count, 1u64, 9u32);
+    require_true(s3.ok && s3.inserted && s3.next_node_count == 2u64);
+
+    require_true(|ess|::set_buckets_contains(@heads[..], @nodes[..], s3.next_node_count, 1u64, 5u32));
+    require_true(|ess|::set_buckets_contains(@heads[..], @nodes[..], s3.next_node_count, 1u64, 9u32));
+    require_true(!|ess|::set_buckets_contains(@heads[..], @nodes[..], s3.next_node_count, 0u64, 5u32));
+    require_true(!|ess|::set_buckets_contains(@heads[..], @nodes[..], s3.next_node_count, 2u64, 9u32));
+
+    // Fail-closed twins: full node pool on new key and OOB function index.
+    let full: |ess|::SetBucketInsertOutcome = |ess|::set_buckets_insert(@mutable heads[..], @mutable nodes[..], s3.next_node_count, 2u64, 1u32);
+    require_true(!full.ok && full.next_node_count == 2u64);
+    let oob: |ess|::SetBucketInsertOutcome = |ess|::set_buckets_insert(@mutable heads[..], @mutable nodes[..], s3.next_node_count, 9u64, 1u32);
+    require_true(!oob.ok);
+}
