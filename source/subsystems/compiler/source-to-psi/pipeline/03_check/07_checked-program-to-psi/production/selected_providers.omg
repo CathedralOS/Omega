@@ -1,6 +1,7 @@
 // compile_product::prepare_product and side_table_lowering::attach_provider_contracts.
 // The declaration list includes uncalled methods. The reachable boundary
 // applications contribute candidates separately, never the schema shape.
+use {syntax_trees_text}/storage/relocation.omg as syntax;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
@@ -39,8 +40,7 @@ machine name(
     }
 }
 
-// Only builtin type IDs with an exact declaration spelling are closed here.
-// A nominal or applied type needs its authored identity, not its storage type.
+// Synthesized prelude requirements have no source declaration.
 machine spelling(
     id: u32
 ) -> @[u8] {
@@ -60,8 +60,20 @@ machine spelling(
     }
 }
 
+machine declared(
+    pool: @|types|::BoundaryTypes,
+    span: |syntax|::SyntaxSpan
+) -> @[u8] {
+    transition span.start < span.end && span.end <= pool.used && span.end <= pool.bytes.length {
+        true -> @pool.bytes[span.start..span.end],
+        false -> @pool.bytes[..0]
+    }
+}
+
 machine arguments(
+    pool: @|types|::BoundaryTypes,
     args: @[u32],
+    names: @[|syntax|::SyntaxSpan],
     work: @mutable |surface|::Declaration,
     index: u64
 ) -> bool
@@ -70,8 +82,16 @@ machine arguments(
 {
     transition {
         index == args.length -> true,
-        !|surface|::append_parameter(work, spelling(args[index])) -> false,
-        _ -> arguments(args, work, index + 1)
+        _ -> {
+            let added: bool = match index < names.length {
+                true -> |surface|::append_parameter(work, declared(pool, names[index])),
+                false -> |surface|::append_parameter(work, spelling(args[index]))
+            };
+            transition added {
+                false -> false,
+                true -> arguments(pool, args, names, work, index + 1)
+            }
+        }
     }
 }
 
@@ -83,15 +103,52 @@ machine method(
     work: @mutable Workspace
 ) -> bool {
     let signature: u32 = |types|::boundary_signature(typed, member);
+    let slot: u64 = (member as u64) -| 1;
     let offset: u64 = |types|::type_data_a(@typed.pool, signature) as u64;
     let count: u64 = |types|::type_data_b(@typed.pool, signature) as u64;
     let result: u32 = |types|::type_data_c(@typed.pool, signature);
-    let output: @[u8] = spelling(result);
     transition {
-        signature == |types|::TYPE_NONE || (result != |types|::TYPE_UNIT && output.length == 0) -> false,
+        signature == |types|::TYPE_NONE || slot >= typed.boundary_types.methods.length -> false,
         offset > typed.pool.args.length || count > typed.pool.args.length - offset || offset + count >(typed.pool.args_count as u64) -> false,
-        !|surface|::begin_method(@mutable work.declaration, name(resolved, owner), name(resolved, member), output) -> false,
-        _ -> arguments(@typed.pool.args[offset..offset + count], @mutable work.declaration, 0)
+        _ -> {
+            let row: |types|::DeclaredBoundary = typed.boundary_types.methods[slot];
+            transition row {
+                |types|::DeclaredBoundary::Unsupported -> false,
+                |types|::DeclaredBoundary::Absent -> {
+                    let text: @[u8] = spelling(result);
+                    (result == |types|::TYPE_UNIT || text.length > 0) && |surface|::begin_method(
+                        @mutable work.declaration,
+                        name(resolved, owner),
+                        name(resolved, member),
+                        text
+                    ) && arguments(
+                        @typed.boundary_types,
+                        @typed.pool.args[offset..offset + count],
+                        @typed.boundary_types.parameters[..0],
+                        @mutable work.declaration,
+                        0
+                    )
+                },
+                |types|::DeclaredBoundary::Method { first, count as n, result as span } -> {
+                    let start: u64 = first as u64;
+                    let text: @[u8] = declared(@typed.boundary_types, span);
+                    transition {
+                        (n as u64) != count || (result != |types|::TYPE_UNIT && text.length == 0) -> false,
+                        start > typed.boundary_types.parameters.length || count > typed.boundary_types.parameters.length - start || start + count > typed.boundary_types.count ->
+                            false,
+                        !|surface|::begin_method(@mutable work.declaration, name(resolved, owner), name(resolved, member), text) -> false,
+                        _ ->
+                            arguments(
+                                @typed.boundary_types,
+                                @typed.pool.args[offset..offset + count],
+                                @typed.boundary_types.parameters[start..start + count],
+                                @mutable work.declaration,
+                                0
+                            )
+                    }
+                }
+            }
+        }
     }
 }
 

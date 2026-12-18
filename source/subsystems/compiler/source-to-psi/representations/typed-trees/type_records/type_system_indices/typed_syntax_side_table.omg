@@ -385,6 +385,23 @@ public const BOUNDARY_CRASH_TRAP: u8 = 1u8;
 public const BOUNDARY_CRASH_ABORT: u8 = 2u8;
 public const BOUNDARY_CRASH_GUARANTEED: u8 = 4u8;
 
+// A service schema identifies the types written on its requirement.
+// Interned type IDs already erase aliases and can be shared by methods
+// with different declared signatures.
+public data DeclaredBoundary [copy] {
+    case Absent;
+    case Unsupported;
+    case Method(first: u32, count: u32, result: |rel|::SyntaxSpan);
+}
+
+public data BoundaryTypes {
+    methods: [DeclaredBoundary; MAX_TYPED_SYMBOLS];
+    parameters: [|rel|::SyntaxSpan; MAX_TYPED_SYMBOLS];
+    count: u64;
+    bytes: [u8; |symbols|::MAX_NAME_BYTES];
+    used: u64;
+}
+
 public data TypedSyntaxSideTable {
     data_parameters: [DataParameters; MAX_TYPED_SYMBOLS];
     field_applications: [FieldApplication; MAX_TYPES];
@@ -427,6 +444,7 @@ public data TypedSyntaxSideTable {
     numeric_policy_modules: [bool; MAX_TYPED_SYMBOLS];
     // Indexed by the exact requirement symbol, including overloaded names.
     // Only ordinary, normally returning boundary signatures can use this lane.
+    boundary_types: BoundaryTypes;
     boundary_owner: [u32; MAX_TYPED_SYMBOLS];
     // Bitmask of BOUNDARY_CRASH_* flags for boundary trait requirements checked by Stage 06.
     boundary_crashes: [u8; MAX_TYPED_SYMBOLS];
@@ -2213,6 +2231,9 @@ public machine init_typed_side_table(
     typed.boundary_indexed_count = 0u64;
     typed.waiting = zero_value::<[WaitingContract; MAX_TYPED_SYMBOLS]>();
     typed.callable_contracts = zero_value::<[CallableContract; MAX_TYPED_SYMBOLS]>();
+    typed.boundary_types.count = 0;
+    typed.boundary_types.used = 0;
+    typed.boundary_types.methods = zero_value::<[DeclaredBoundary; MAX_TYPED_SYMBOLS]>();
     typed.boundary_owner = zero_value::<[u32; MAX_TYPED_SYMBOLS]>();
     typed.boundary_crashes = zero_value::<[u8; MAX_TYPED_SYMBOLS]>();
     typed.data_parameters = zero_value::<[DataParameters; MAX_TYPED_SYMBOLS]>();
