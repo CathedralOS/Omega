@@ -799,3 +799,127 @@ public machine test_wired_all_effects_check_entrypoints()
     mutable one_reach: [bool; 1] = [false];
     require_true(!|ece|::ec_has_reachable_normal_return(1u64, 0u64, @one_blk[..], @empty_succs[..], @mutable one_reach[..], @mutable stk[..]));
 }
+
+public machine test_fx_state_pool_reuse_and_worklist_dedup_twins()
+    satisfies Stage06EffectsCheckTests::run
+    crashes? Trap
+{
+    // Shared reusable pool buffers across two machines (zero reallocation).
+    mutable slab: [|fx|::FxState; 4] = [
+        |fx|::empty_fx_state(),
+        |fx|::empty_fx_state(),
+        |fx|::empty_fx_state(),
+        |fx|::empty_fx_state()
+    ];
+    mutable block_slot: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    mutable worklist: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    mutable spill: [u64; 2] = [777u64, 777u64];
+    let meta0: |fx|::FxPoolMeta = |fx|::fx_pool_meta_new();
+
+    // Machine 1 (positive twin): diamond CFG (0 -> 1, 0 -> 2; 1 -> 3, 2 -> 3) where
+    // block 0 does fxsave64(slot 0), block 1 does fxrstor64(arbitrary) then restores
+    // canonical from slot 0, block 2 stays canonical, block 3 returns cleanly.
+    // Worklist capacity is only 4 (deduplication prevents redundant pushes of block 3).
+    let ok_ops: [|fx|::FxOp; 3] = [
+        |fx|::FxOp {
+            kind: |fx|::FX_OP_FXSAVE,
+            op_id: 1u32,
+            image_slot: 0u32,
+            root_mask: 1u64,
+            is_exclusive_static: true
+        },
+        |fx|::FxOp {
+            kind: |fx|::FX_OP_FXRSTOR,
+            op_id: 2u32,
+            image_slot: 1u32,
+            root_mask: 0u64,
+            is_exclusive_static: false
+        },
+        |fx|::FxOp {
+            kind: |fx|::FX_OP_FXRSTOR,
+            op_id: 3u32,
+            image_slot: 0u32,
+            root_mask: 0u64,
+            is_exclusive_static: true
+        }
+    ];
+    let ok_blocks: [|fx|::FxBlock; 4] = [
+        |fx|::FxBlock {
+            op_start: 0u32,
+            op_end: 1u32,
+            term_kind: |fx|::FX_TERM_BRANCH,
+            edge_id: 10u32,
+            succ_start: 0u32,
+            succ_end: 2u32
+        },
+        |fx|::FxBlock {
+            op_start: 1u32,
+            op_end: 3u32,
+            term_kind: |fx|::FX_TERM_BRANCH,
+            edge_id: 11u32,
+            succ_start: 2u32,
+            succ_end: 3u32
+        },
+        |fx|::FxBlock {
+            op_start: 0u32,
+            op_end: 0u32,
+            term_kind: |fx|::FX_TERM_BRANCH,
+            edge_id: 12u32,
+            succ_start: 3u32,
+            succ_end: 4u32
+        },
+        |fx|::FxBlock {
+            op_start: 0u32,
+            op_end: 0u32,
+            term_kind: |fx|::FX_TERM_RETURN,
+            edge_id: 13u32,
+            succ_start: 0u32,
+            succ_end: 0u32
+        }
+    ];
+    let succs: [u32; 4] = [1u32, 2u32, 3u32, 3u32];
+    let r_ok: |fx|::FxCheckResult = |fx|::validate_fx_control_pooled(
+        4u64,
+        0u64,
+        @ok_blocks[..],
+        @ok_ops[..],
+        @succs[..],
+        @mutable slab[..],
+        @mutable block_slot[..],
+        @mutable worklist[..],
+        @mutable spill[..],
+        meta0
+    );
+    require_true(r_ok.error_code == |fx|::FX_OK);
+    // <= 64 blocks never touch spill words.
+    require_true(spill[0u64] == 777u64);
+
+    // Machine 2 (negative twin, reusing the exact same pool): block 1 does NOT restore
+    // canonical before joining into return block 3 -> FX_ERR_RETURN at edge 13!
+    let bad_blocks: [|fx|::FxBlock; 4] = [
+        ok_blocks[0u64],
+        |fx|::FxBlock {
+            op_start: 1u32,
+            op_end: 2u32,
+            term_kind: |fx|::FX_TERM_BRANCH,
+            edge_id: 11u32,
+            succ_start: 2u32,
+            succ_end: 3u32
+        },
+        ok_blocks[2u64],
+        ok_blocks[3u64]
+    ];
+    let r_bad: |fx|::FxCheckResult = |fx|::validate_fx_control_pooled(
+        4u64,
+        0u64,
+        @bad_blocks[..],
+        @ok_ops[..],
+        @succs[..],
+        @mutable slab[..],
+        @mutable block_slot[..],
+        @mutable worklist[..],
+        @mutable spill[..],
+        meta0
+    );
+    require_true(r_bad.error_code == |fx|::FX_ERR_RETURN && r_bad.site_id == 13u32 && r_bad.source_fxrstor_op == 2u32);
+}

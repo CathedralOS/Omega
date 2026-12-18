@@ -4,6 +4,7 @@
 use lineage.omg as lin;
 use leaves.omg as lf;
 use projected_callables.omg as pc;
+use bitset.omg as bs;
 use storage_entrypoints.omg as se;
 
 public trait StorageTests {
@@ -1313,4 +1314,69 @@ public machine test_leaves_into_beyond_64_depth_and_fail_closed()
         @mutable empty_walk[..]
     );
     assert_true(walk_fail.status == |lin|::STATUS_BUFFER_TOO_SMALL);
+}
+
+public machine test_inline_bitset_inline_and_spill_twins()
+    satisfies StorageTests::run
+    crashes? Trap
+{
+    // 1. Inline fast path (<= 64): spill buffer stays untouched even if pre-filled with sentinel.
+    mutable spill: [u64; 4] = [999u64, 999u64, 999u64, 999u64];
+    let b0: |bs|::InlineBitsetHeader = |se|::places_inline_bitset_new();
+    assert_true(|bs|::inline_bitset_is_empty(b0, @spill[..]));
+    let m1: |bs|::InlineBitsetMutation = |bs|::inline_bitset_insert(b0, @mutable spill[..], 7u64);
+    assert_true(m1.ok && m1.changed_or_prev && !m1.header.spill_dirty && spill[0u64] == 999u64);
+    assert_true(|bs|::inline_bitset_contains(m1.header, @spill[..], 7u64));
+    assert_true(!|bs|::inline_bitset_contains(m1.header, @spill[..], 8u64));
+    let s1: |bs|::InlineBitsetSingleton = |bs|::inline_bitset_exact_singleton(m1.header, @spill[..]);
+    assert_true(s1.found && s1.bit_index == 7u64);
+
+    // Duplicate insert returns changed_or_prev = false.
+    let m2: |bs|::InlineBitsetMutation = |bs|::inline_bitset_insert(m1.header, @mutable spill[..], 7u64);
+    assert_true(m2.ok && !m2.changed_or_prev);
+
+    // `set` returns previous value.
+    let m3: |bs|::InlineBitsetMutation = |bs|::inline_bitset_set(m2.header, @mutable spill[..], 7u64, false);
+    assert_true(m3.ok && m3.changed_or_prev && |bs|::inline_bitset_is_empty(m3.header, @spill[..]));
+
+    // O(dirty) clear_dirty on inline-only bitset does NOT touch spill buffer.
+    let cleared_inline: |bs|::InlineBitsetHeader = |bs|::inline_bitset_clear_dirty(m1.header, @mutable spill[..]);
+    assert_true(|bs|::inline_bitset_is_empty(cleared_inline, @spill[..]) && spill[0u64] == 999u64);
+
+    // 2. Exact boundary tests for `all_ones` and `all_set` at 0, 64, 65, and 130.
+    let all0: |bs|::InlineBitsetMutation = |bs|::inline_bitset_all_ones(0u64, @mutable spill[..]);
+    assert_true(all0.ok && |bs|::inline_bitset_all_set(all0.header, @spill[..], 0u64) && !|bs|::inline_bitset_all_set(all0.header, @spill[..], 1u64));
+
+    let all64: |bs|::InlineBitsetMutation = |bs|::inline_bitset_all_ones(64u64, @mutable spill[..]);
+    assert_true(all64.ok && !all64.header.spill_dirty && |bs|::inline_bitset_all_set(all64.header, @spill[..], 64u64));
+    assert_true(!|bs|::inline_bitset_all_set(all64.header, @spill[..], 65u64));
+
+    let all65: |bs|::InlineBitsetMutation = |bs|::inline_bitset_all_ones(65u64, @mutable spill[..]);
+    assert_true(all65.ok && all65.header.spill_dirty && |bs|::inline_bitset_all_set(all65.header, @spill[..], 65u64));
+    assert_true(!|bs|::inline_bitset_all_set(all65.header, @spill[..], 66u64));
+    assert_true(|bs|::inline_bitset_contains(all65.header, @spill[..], 64u64));
+    assert_true(!|bs|::inline_bitset_contains(all65.header, @spill[..], 65u64));
+
+    // Removing bit 64 breaks `all_set(65)` while keeping `all_set(64)`.
+    let rm64: |bs|::InlineBitsetMutation = |bs|::inline_bitset_remove(all65.header, @mutable spill[..], 64u64);
+    assert_true(rm64.ok && rm64.changed_or_prev && |bs|::inline_bitset_all_set(rm64.header, @spill[..], 64u64));
+    assert_true(!|bs|::inline_bitset_all_set(rm64.header, @spill[..], 65u64));
+
+    // Spill singleton + clear_dirty + intersects twins.
+    let clean_sp: |bs|::InlineBitsetHeader = |bs|::inline_bitset_clear_dirty(rm64.header, @mutable spill[..]);
+    assert_true(|bs|::inline_bitset_is_empty(clean_sp, @spill[..]) && !clean_sp.spill_dirty);
+    let sp_ins: |bs|::InlineBitsetMutation = |bs|::inline_bitset_insert(clean_sp, @mutable spill[..], 130u64);
+    assert_true(sp_ins.ok && sp_ins.changed_or_prev && sp_ins.header.spill_dirty);
+    let sp_sing: |bs|::InlineBitsetSingleton = |bs|::inline_bitset_exact_singleton(sp_ins.header, @spill[..]);
+    assert_true(sp_sing.found && sp_sing.bit_index == 130u64);
+
+    mutable spill_other: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    let other_ins: |bs|::InlineBitsetMutation = |bs|::inline_bitset_insert(|bs|::inline_bitset_new(), @mutable spill_other[..], 130u64);
+    assert_true(|bs|::inline_bitset_intersects(sp_ins.header, @spill[..], other_ins.header, @spill_other[..]));
+    let other_rm: |bs|::InlineBitsetMutation = |bs|::inline_bitset_remove(other_ins.header, @mutable spill_other[..], 130u64);
+    assert_true(!|bs|::inline_bitset_intersects(sp_ins.header, @spill[..], other_rm.header, @spill_other[..]));
+
+    // Negative twin: out-of-capacity spill fails closed (`ok == false`).
+    let oob: |bs|::InlineBitsetMutation = |bs|::inline_bitset_insert(clean_sp, @mutable spill[..], 400u64);
+    assert_true(!oob.ok);
 }

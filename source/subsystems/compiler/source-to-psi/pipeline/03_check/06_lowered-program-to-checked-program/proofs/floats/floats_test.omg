@@ -953,4 +953,13 @@ public machine test_wired_floats_entrypoints()
     expect(!|entrypoints|::is_f64_nan(0u64));
     expect(|entrypoints|::cmp_negated(|io|::CMP_NE) == |io|::CMP_EQ);
     expect(|entrypoints|::cmp_negated(|io|::CMP_EQ) == 0u8);
+
+    // O(1) float-order endpoint pre-filter twins (PR #21551).
+    expect(|io|::float_endpoint_has_no_order_edges(|io|::TERM_VAR, 0u8, false));
+    // `NON_ZERO` alone (from `x != 0.0`) still has no positive order edges.
+    expect(|io|::float_endpoint_has_no_order_edges(|io|::TERM_VAR, 4u8, false));
+    // Negative twins: `NON_NAN` set, literal endpoint, or unindexed fallback must NOT skip.
+    expect(!|io|::float_endpoint_has_no_order_edges(|io|::TERM_VAR, |io|::FLOAT_FACT_NON_NAN_BIT, false));
+    expect(!|io|::float_endpoint_has_no_order_edges(|io|::TERM_F64_LIT, 0u8, false));
+    expect(!|io|::float_endpoint_has_no_order_edges(|io|::TERM_VAR, 0u8, true));
 }
