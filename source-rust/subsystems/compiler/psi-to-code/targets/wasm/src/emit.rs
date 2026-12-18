@@ -77,9 +77,7 @@ pub(crate) fn emit_wasm_module(
         &mut arena,
         layout.stack_limit,
         &mut types,
-        request
-            .selections
-            .contains(optimization_core::Optimization::WasmPostLoweringOptimizations),
+        request.selections,
     )?;
 
     let imported_count = import_plan.imports.len() as u32;

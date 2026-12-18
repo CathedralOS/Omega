@@ -52,7 +52,7 @@ pub(crate) fn lower_plan_functions(
     arena: &mut MemoryArena,
     stack_limit: u64,
     types: &mut Vec<FuncType>,
-    post_lowering_optimizations: bool,
+    selections: &optimization_core::OptimizationSelections,
 ) -> Result<
     (
         Vec<DefinedFunction>,
@@ -203,6 +203,10 @@ pub(crate) fn lower_plan_functions(
         worker_step_defs.push(step_def);
     }
 
+    let vector_plan = (!is_memory64
+        && !arena.is_shared
+        && selections.contains(optimization_core::Optimization::AutoVectorize))
+    .then_some(plan);
     let mut defined_funcs = Vec::with_capacity(plan.functions.len() + worker_step_defs.len());
     for func in &plan.functions {
         let meta = &fn_metas[&func.machine];
@@ -218,6 +222,7 @@ pub(crate) fn lower_plan_functions(
         }
         let def = lower_single_function(
             func,
+            vector_plan,
             meta,
             module,
             providers,
@@ -238,7 +243,7 @@ pub(crate) fn lower_plan_functions(
         defined_funcs.push(def);
     }
     defined_funcs.extend(worker_step_defs);
-    if post_lowering_optimizations {
+    if selections.contains(optimization_core::Optimization::WasmPostLoweringOptimizations) {
         super::rotate::select_rotates(&mut defined_funcs, types, imported_count);
         super::arithmetic::expose_arithmetic(&mut defined_funcs, types, imported_count);
         super::reductions::lower_reductions(&mut defined_funcs, types, arena.is_shared);
@@ -888,6 +893,7 @@ impl<'a> FnLowerCtx<'a> {
 
 pub(super) fn lower_single_function(
     func: &AbstractFunction,
+    vector_plan: Option<&AbstractOperationPlan>,
     meta: &CompiledFunctionMeta,
     module: &TerminalModule,
     providers: &AdmittedNativeProviders<'_>,
@@ -1000,6 +1006,9 @@ pub(super) fn lower_single_function(
 
     for (blk_idx, blk) in func.blocks.iter().enumerate() {
         let mut blk_insns = Vec::new();
+        if let Some(plan) = vector_plan {
+            super::vectorize::prepend(plan, func, blk, &mut ctx, &mut blk_insns);
+        }
         let mut term_opt = None;
         for op in &blk.operations {
             if let Some(term) = try_lower_terminator_op(

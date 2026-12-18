@@ -35,6 +35,7 @@ provider-realization = { package = "admitted-native-inputs-to-abstract-operation
 target-lowering = { package = "abstract-operations-to-target-operations", path = "pipeline/01_select/01_abstract-operations-to-selected-instructions/target-lowering" }
 instruction-selection = { package = "target-operations-to-selected-instructions", path = "pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection" }
 selected-rewrites = { package = "selected-instructions-to-selected-instructions", path = "pipeline/01_select/02_selected-instructions-to-selected-instructions" }
+selected-instruction-analyses = { path = "representations/selected-instructions/analyses" }
 allocation = { package = "selected-instructions-to-bound-framed-machine", path = "pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine" }
 installation-admission = { path = "verification/installation-admission" }
 provider-admission = { path = "verification/provider-admission" }

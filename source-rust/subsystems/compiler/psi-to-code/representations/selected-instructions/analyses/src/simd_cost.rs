@@ -74,3 +74,84 @@ impl RegisterBudget {
             .saturating_add(self.spill_cycles(gpr, vector).saturating_mul(4))
     }
 }
+
+/// Per-vector work in an independent Wasm SIMD128 loop. These are portable
+/// scheduling estimates, not measurements of a particular engine. Wasm has
+/// no integer multiply-accumulate instruction. Charge both operations and
+/// model a JIT overlapping independent load-to-store chains across copies.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct WasmSimd128 {
+    pub loads: u16,
+    pub multiplies: u16,
+    pub other_arithmetic: u16,
+    pub broadcasts: u16,
+    pub peak_vectors: u16,
+}
+
+impl WasmSimd128 {
+    const BUDGET: RegisterBudget = RegisterBudget {
+        gpr: 10,
+        vector: 12,
+        gpr_spill_cycles: 5,
+        vector_spill_cycles: 6,
+    };
+
+    /// Compare equal work at each doubling. At a tie in throughput prefer
+    /// fewer dynamic instructions. A fixed trip bound limits the alternatives.
+    pub fn group_width(self, max_vectors: u64) -> u32 {
+        let mut best_width = 1;
+        let mut best = self.cost(1);
+        for width in [2, 4] {
+            if u64::from(width) > max_vectors {
+                break;
+            }
+            best = (best.0 * 2, best.1 * 2);
+            let candidate = self.cost(width);
+            if candidate < best {
+                best = candidate;
+                best_width = width;
+            }
+        }
+        best_width
+    }
+
+    fn cost(self, width: u32) -> (u32, u32) {
+        let loads = u32::from(self.loads);
+        let multiplies = u32::from(self.multiplies);
+        let arithmetic = u32::from(self.other_arithmetic);
+        // Two loads, one store, two simple ALU ops or one multiply per
+        // cycle. The scaled index and backedge are shared by the group.
+        let instructions = 6 + width * (2 * (loads + 1) + arithmetic + multiplies);
+        let issue = instructions
+            .max(width * (2 * loads).max(4))
+            .max(width * (2 * arithmetic + 4 * multiplies));
+        let vectors = self
+            .broadcasts
+            .saturating_add(self.peak_vectors.saturating_mul(width as u16));
+        let cycles = Self::BUDGET.bottleneck_q4(4, issue, self.loads.saturating_add(4), vectors);
+        (cycles, instructions)
+    }
+}
+
+#[cfg(test)]
+mod wasm_tests {
+    use super::WasmSimd128;
+
+    #[test]
+    fn equal_work_respects_capacity_and_spill_pressure() {
+        let mut demand = WasmSimd128 {
+            loads: 2,
+            broadcasts: 1,
+            multiplies: 1,
+            other_arithmetic: 1,
+            peak_vectors: 2,
+        };
+        assert_eq!(demand.group_width(1), 1);
+        assert_eq!(demand.group_width(3), 2);
+        assert_eq!(demand.group_width(4), 4);
+        demand.peak_vectors = 4;
+        assert_eq!(demand.group_width(4), 2);
+        demand.peak_vectors = 7;
+        assert_eq!(demand.group_width(4), 1);
+    }
+}

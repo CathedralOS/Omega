@@ -10,6 +10,7 @@ mod reductions;
 mod rotate;
 pub mod scalar;
 pub mod storage;
+mod vectorize;
 
 pub use function::CompiledFunctionMeta;
 pub(crate) use function::lower_plan_functions;

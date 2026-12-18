@@ -874,6 +874,96 @@ fn assert_wasm_protocol_refused(build: &str, main: &str, reason: &str) {
 }
 
 #[test]
+fn wasm32_wasi_auto_vectorized_integer_loops_agree() {
+    let _wasmtime = require_wasmtime();
+    let scratch = project::stage(
+        "wasm32-auto-vectorize",
+        &[
+            (
+                "build.omg",
+                include_str!("fixtures/simd/positive/auto_vectorize_wasm/build.omg"),
+            ),
+            (
+                "main.omg",
+                include_str!("fixtures/simd/positive/auto_vectorize_wasm/main.omg"),
+            ),
+        ],
+    );
+    for (directory, options) in [
+        ("vector", &[][..]),
+        ("scalar", &["--disable-optimization", "AutoVectorize"]),
+    ] {
+        let output = project::omega(
+            scratch.path(),
+            &[
+                &[
+                    "build",
+                    "--compare-tests",
+                    "--target",
+                    "wasm32_wasi",
+                    "--build-dir",
+                    directory,
+                ][..],
+                options,
+                &["build.omg"],
+            ]
+            .concat(),
+        );
+        let vectorized = directory == "vector";
+        assert_compare_passed(
+            directory,
+            "wasm32_wasi",
+            &output,
+            &[
+                "check_multiply_add",
+                "check_halfwords",
+                "check_truncation",
+                "check_narrow_store",
+                "check_offset_conversions",
+            ],
+        );
+        // Compare the published entry modules as well. Scalar execution alone
+        // would pass every arithmetic check if the optimizer never fired.
+        let image = std::fs::read(
+            scratch
+                .path()
+                .join(directory)
+                .join("auto_vectorize_wasm.wasm"),
+        )
+        .unwrap();
+        for (instruction, encoding) in [
+            ("i32x4.splat followed by local.set", &[0xfd, 0x11, 0x21][..]),
+            ("i16x8.splat followed by local.set", &[0xfd, 0x10, 0x21]),
+            ("fourth v128.load", &[0xfd, 0x00, 0, 48]),
+            ("fourth v128.store", &[0xfd, 0x0b, 0, 48]),
+            ("i32x4.mul", &[0xfd, 0xb5, 0x01]),
+            ("i32x4.add", &[0xfd, 0xae, 0x01]),
+            ("i16x8.add", &[0xfd, 0x8e, 0x01]),
+            ("i32x4.shl", &[0xfd, 0xab, 0x01]),
+            ("i32x4.shr_s", &[0xfd, 0xac, 0x01]),
+            ("v128.store64_lane", &[0xfd, 0x5b, 0, 0, 0]),
+        ] {
+            assert_eq!(
+                image.windows(encoding.len()).any(|bytes| bytes == encoding),
+                vectorized,
+                "{directory} module: {instruction}"
+            );
+        }
+        // Both wrapping loops store a second vector at byte offset eight.
+        // The saturating twin must keep its distinct conversion.
+        let second_store = [0xfd, 0x5b, 0, 8, 0];
+        assert_eq!(
+            image
+                .windows(second_store.len())
+                .filter(|bytes| *bytes == second_store)
+                .count(),
+            if vectorized { 2 } else { 0 },
+            "{directory} module: displaced narrow stores"
+        );
+    }
+}
+
+#[test]
 fn wasm32_wasi_simd_and_atomics_agree() {
     let _wt = require_wasmtime();
     let build = r#"use main.omg as app;
