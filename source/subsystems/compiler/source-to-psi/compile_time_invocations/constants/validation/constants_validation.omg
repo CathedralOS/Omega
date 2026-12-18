@@ -249,6 +249,391 @@ public machine insert_sorted_symbol(
 
 // --- Receipt custody and constant validation (`validate_constant_evaluations`) ---
 
+machine sym_le(
+    a: SymbolKey,
+    b: SymbolKey
+) -> bool {
+    !sym_lt(b, a)
+}
+
+machine copy_valid_decl_symbols_loop(
+    decls: @[ConstantDeclRow],
+    idx: u64,
+    out: @mutable [SymbolKey]
+) -> bool
+    requires decls.length <= out.length
+    requires idx <= decls.length
+    terminates by decls.length - idx
+{
+    match idx < decls.length {
+        false -> true,
+        true -> {
+            let d: ConstantDeclRow = decls[idx];
+            match d.is_valid_symbol {
+                false -> false,
+                true -> {
+                    out[idx] = d.symbol;
+                    copy_valid_decl_symbols_loop(decls, idx + 1u64, out)
+                }
+            }
+        }
+    }
+}
+
+machine syms_sorted_asc_loop(
+    buf: @[SymbolKey],
+    count: u64,
+    idx: u64
+) -> bool
+    requires count <= buf.length
+    requires idx >= 1u64
+    requires idx <= count
+    terminates by count - idx
+{
+    match idx < count {
+        false -> true,
+        true ->
+            match sym_le(buf[idx - 1u64], buf[idx]) {
+                true -> syms_sorted_asc_loop(buf, count, idx + 1u64),
+                false -> false
+            }
+    }
+}
+
+machine sift_down_syms(
+    buf: @mutable [SymbolKey],
+    root: u64,
+    end: u64
+) -> u64
+    requires end <= buf.length
+    requires root <= end
+    terminates by end - root
+{
+    match end >= 2u64 && root < end / 2u64 && root < 9223372036854775807u64 {
+        false -> root,
+        true -> {
+            let left: u64 = root * 2u64 + 1u64;
+            match left < end && root < end && left < 18446744073709551615u64 {
+                false -> root,
+                true -> {
+                    let right: u64 = left + 1u64;
+                    let best_after_left: u64 = match sym_lt(buf[root], buf[left]) {
+                        true -> left,
+                        false -> root
+                    };
+                    let best: u64 = match right < end {
+                        true ->
+                            match sym_lt(buf[best_after_left], buf[right]) {
+                                true -> right,
+                                false -> best_after_left
+                            },
+                        false -> best_after_left
+                    };
+                    match best > root && best < end && end - best < end - root {
+                        true -> {
+                            let tmp: SymbolKey = buf[root];
+                            buf[root] = buf[best];
+                            buf[best] = tmp;
+                            sift_down_syms(buf, best, end)
+                        },
+                        false -> root
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine heapify_syms(
+    buf: @mutable [SymbolKey],
+    remaining: u64,
+    count: u64
+) -> u64
+    requires count <= buf.length
+    requires remaining <= count
+    terminates by remaining
+{
+    match remaining == 0u64 {
+        true -> count,
+        false -> {
+            let root: u64 = remaining - 1u64;
+            let _: u64 = sift_down_syms(buf, root, count);
+            heapify_syms(buf, root, count)
+        }
+    }
+}
+
+machine drain_heap_syms(
+    buf: @mutable [SymbolKey],
+    end: u64
+) -> u64
+    requires end <= buf.length
+    terminates by end
+{
+    match end <= 1u64 {
+        true -> end,
+        false -> {
+            let last: u64 = end - 1u64;
+            let top: SymbolKey = buf[0u64];
+            buf[0u64] = buf[last];
+            buf[last] = top;
+            let _: u64 = sift_down_syms(buf, 0u64, last);
+            drain_heap_syms(buf, last)
+        }
+    }
+}
+
+machine dedup_sorted_syms_loop(
+    buf: @mutable [SymbolKey],
+    count: u64,
+    read_idx: u64,
+    write_len: u64
+) -> u64
+    requires count <= buf.length
+    requires write_len >= 1u64
+    requires write_len <= read_idx
+    requires read_idx <= count
+    ensures result <= count
+    terminates by count - read_idx
+{
+    match read_idx < count {
+        false -> write_len,
+        true -> {
+            let cur: SymbolKey = buf[read_idx];
+            match sym_eq(buf[write_len - 1u64], cur) {
+                true -> dedup_sorted_syms_loop(buf, count, read_idx + 1u64, write_len),
+                false -> {
+                    buf[write_len] = cur;
+                    dedup_sorted_syms_loop(buf, count, read_idx + 1u64, write_len + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine sort_and_dedup_syms(
+    buf: @mutable [SymbolKey],
+    count: u64
+) -> u64
+    requires count <= buf.length
+    ensures result <= buf.length
+{
+    match count <= 1u64 {
+        true -> count,
+        false -> {
+            match syms_sorted_asc_loop(@buf[..], count, 1u64) {
+                true -> {},
+                false -> {
+                    let _: u64 = heapify_syms(buf, count / 2u64, count);
+                    let _: u64 = drain_heap_syms(buf, count);
+                }
+            };
+            dedup_sorted_syms_loop(buf, count, 1u64, 1u64)
+        }
+    }
+}
+
+machine receipt_slot_lt(
+    a: ReceiptSlot,
+    b: ReceiptSlot
+) -> bool {
+    match a.constant_index != b.constant_index {
+        true -> a.constant_index < b.constant_index,
+        false ->
+            match a.has_target != b.has_target {
+                true -> !a.has_target && b.has_target,
+                false ->
+                    match a.target_id != b.target_id {
+                        true -> a.target_id < b.target_id,
+                        false -> a.receipt_index < b.receipt_index
+                    }
+            }
+    }
+}
+
+machine slots_sorted_asc_loop(
+    slots: @[ReceiptSlot],
+    count: u64,
+    idx: u64
+) -> bool
+    requires count <= slots.length
+    requires idx >= 1u64
+    requires idx <= count
+    terminates by count - idx
+{
+    match idx < count {
+        false -> true,
+        true ->
+            match !receipt_slot_lt(slots[idx], slots[idx - 1u64]) {
+                true -> slots_sorted_asc_loop(slots, count, idx + 1u64),
+                false -> false
+            }
+    }
+}
+
+machine sift_down_slots(
+    slots: @mutable [ReceiptSlot],
+    root: u64,
+    end: u64
+) -> u64
+    requires end <= slots.length
+    requires root <= end
+    terminates by end - root
+{
+    match end >= 2u64 && root < end / 2u64 && root < 9223372036854775807u64 {
+        false -> root,
+        true -> {
+            let left: u64 = root * 2u64 + 1u64;
+            match left < end && root < end && left < 18446744073709551615u64 {
+                false -> root,
+                true -> {
+                    let right: u64 = left + 1u64;
+                    let best_after_left: u64 = match receipt_slot_lt(slots[root], slots[left]) {
+                        true -> left,
+                        false -> root
+                    };
+                    let best: u64 = match right < end {
+                        true ->
+                            match receipt_slot_lt(slots[best_after_left], slots[right]) {
+                                true -> right,
+                                false -> best_after_left
+                            },
+                        false -> best_after_left
+                    };
+                    match best > root && best < end && end - best < end - root {
+                        true -> {
+                            let tmp: ReceiptSlot = slots[root];
+                            slots[root] = slots[best];
+                            slots[best] = tmp;
+                            sift_down_slots(slots, best, end)
+                        },
+                        false -> root
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine heapify_slots(
+    slots: @mutable [ReceiptSlot],
+    remaining: u64,
+    count: u64
+) -> u64
+    requires count <= slots.length
+    requires remaining <= count
+    terminates by remaining
+{
+    match remaining == 0u64 {
+        true -> count,
+        false -> {
+            let root: u64 = remaining - 1u64;
+            let _: u64 = sift_down_slots(slots, root, count);
+            heapify_slots(slots, root, count)
+        }
+    }
+}
+
+machine drain_heap_slots(
+    slots: @mutable [ReceiptSlot],
+    end: u64
+) -> u64
+    requires end <= slots.length
+    terminates by end
+{
+    match end <= 1u64 {
+        true -> end,
+        false -> {
+            let last: u64 = end - 1u64;
+            let top: ReceiptSlot = slots[0u64];
+            slots[0u64] = slots[last];
+            slots[last] = top;
+            let _: u64 = sift_down_slots(slots, 0u64, last);
+            drain_heap_slots(slots, last)
+        }
+    }
+}
+
+machine sort_receipt_slots_heapsort(
+    slots: @mutable [ReceiptSlot],
+    count: u64
+) -> u64
+    requires count <= slots.length
+{
+    match count <= 1u64 {
+        true -> count,
+        false ->
+            match slots_sorted_asc_loop(@slots[..], count, 1u64) {
+                true -> count,
+                false -> {
+                    let _: u64 = heapify_slots(slots, count / 2u64, count);
+                    let _: u64 = drain_heap_slots(slots, count);
+                    count
+                }
+            }
+    }
+}
+
+machine has_sorted_slot_conflict_loop(
+    slots: @[ReceiptSlot],
+    count: u64,
+    idx: u64
+) -> bool
+    requires count <= slots.length
+    requires idx >= 1u64
+    requires idx <= count
+    terminates by count - idx
+{
+    match idx < count {
+        false -> false,
+        true -> {
+            let prev: ReceiptSlot = slots[idx - 1u64];
+            let cur: ReceiptSlot = slots[idx];
+            match prev.constant_index == cur.constant_index && (!prev.has_target || !cur.has_target || prev.target_id == cur.target_id) {
+                true -> true,
+                false -> has_sorted_slot_conflict_loop(slots, count, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine lower_bound_slot_const(
+    slots: @[ReceiptSlot],
+    slot_len: u64,
+    constant_index: u64,
+    lo: u64,
+    span: u64
+) -> u64
+    requires slot_len <= slots.length
+    requires lo <= slot_len
+    requires span <= slot_len - lo
+    ensures result <= slot_len
+    terminates by span
+{
+    match span == 0u64 {
+        true -> lo,
+        false -> {
+            let half: u64 = span / 2u64;
+            match half < span && half < slot_len - lo {
+                false -> lo,
+                true -> {
+                    let mid: u64 = lo + half;
+                    match slots[mid].constant_index < constant_index {
+                        true -> {
+                            let rem: u64 = span - half;
+                            match rem >= 1u64 {
+                                true -> lower_bound_slot_const(slots, slot_len, constant_index, mid + 1u64, rem - 1u64),
+                                false -> lo
+                            }
+                        },
+                        false -> lower_bound_slot_const(slots, slot_len, constant_index, lo, half)
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine has_conflicting_receipt_loop(
     slots: @[ReceiptSlot],
     slot_len: u64,
@@ -309,7 +694,6 @@ data IndexReceiptsOutcome [copy] {
 
 machine index_receipts_loop(
     program_owner_id: u64,
-    decls: @[ConstantDeclRow],
     wanted: @[SymbolKey],
     wanted_len: u64,
     receipts: @[EvaluationReceiptRow],
@@ -344,23 +728,23 @@ machine index_receipts_loop(
                 true -> IndexReceiptsOutcome { status: owner_err, slot_len: slot_len },
                 false ->
                     match lu.found && r.machine_generated_from_wanted {
-                        false -> index_receipts_loop(program_owner_id, decls, wanted, wanted_len, receipts, idx + 1u64, slots, slot_len),
+                        false -> index_receipts_loop(program_owner_id, wanted, wanted_len, receipts, idx + 1u64, slots, slot_len),
                         true ->
-                            match has_conflicting_receipt_loop(@slots[..], slot_len, lu.index, r.has_target, r.target_id, 0u64) {
-                                true -> IndexReceiptsOutcome { status: CONST_VAL_ERR_AMBIGUOUS_CUSTODY, slot_len: slot_len },
+                            match slot_len < slots.length {
                                 false ->
-                                    match slot_len < slots.length {
-                                        false -> IndexReceiptsOutcome { status: CONST_VAL_ERR_CAPACITY, slot_len: slot_len },
-                                        true -> {
-                                            slots[slot_len] = ReceiptSlot {
-                                                constant_index: lu.index,
-                                                receipt_index: idx,
-                                                has_target: r.has_target,
-                                                target_id: r.target_id
-                                            };
-                                            index_receipts_loop(program_owner_id, decls, wanted, wanted_len, receipts, idx + 1u64, slots, slot_len + 1u64)
-                                        }
-                                    }
+                                    match has_conflicting_receipt_loop(@slots[..], slot_len, lu.index, r.has_target, r.target_id, 0u64) {
+                                        true -> IndexReceiptsOutcome { status: CONST_VAL_ERR_AMBIGUOUS_CUSTODY, slot_len: slot_len },
+                                        false -> IndexReceiptsOutcome { status: CONST_VAL_ERR_CAPACITY, slot_len: slot_len }
+                                    },
+                                true -> {
+                                    slots[slot_len] = ReceiptSlot {
+                                        constant_index: lu.index,
+                                        receipt_index: idx,
+                                        has_target: r.has_target,
+                                        target_id: r.target_id
+                                    };
+                                    index_receipts_loop(program_owner_id, wanted, wanted_len, receipts, idx + 1u64, slots, slot_len + 1u64)
+                                }
                             }
                     }
             }
@@ -368,7 +752,7 @@ machine index_receipts_loop(
     }
 }
 
-machine count_receipts_for_const_loop(
+machine count_sorted_slot_run_loop(
     slots: @[ReceiptSlot],
     slot_len: u64,
     constant_index: u64,
@@ -382,17 +766,15 @@ machine count_receipts_for_const_loop(
 {
     match idx < slot_len {
         false -> acc,
-        true -> {
-            let inc: u64 = match slots[idx].constant_index == constant_index {
-                true -> 1u64,
-                false -> 0u64
-            };
-            count_receipts_for_const_loop(slots, slot_len, constant_index, idx + 1u64, acc + inc)
-        }
+        true ->
+            match slots[idx].constant_index == constant_index {
+                false -> acc,
+                true -> count_sorted_slot_run_loop(slots, slot_len, constant_index, idx + 1u64, acc + 1u64)
+            }
     }
 }
 
-machine verify_const_receipts_loop(
+machine verify_sorted_const_receipts_loop(
     decl: ConstantDeclRow,
     constant_index: u64,
     receipts: @[EvaluationReceiptRow],
@@ -409,7 +791,7 @@ machine verify_const_receipts_loop(
         true -> {
             let s: ReceiptSlot = slots[idx];
             match s.constant_index == constant_index {
-                false -> verify_const_receipts_loop(decl, constant_index, receipts, slots, slot_len, idx + 1u64),
+                false -> CONST_VAL_OK,
                 true ->
                     match s.receipt_index < receipts.length {
                         false -> CONST_VAL_ERR_NO_RECEIPT,
@@ -423,7 +805,7 @@ machine verify_const_receipts_loop(
                                         true ->
                                             match decl.materialization_matches {
                                                 false -> CONST_VAL_ERR_MATERIALIZATION_MISMATCH,
-                                                true -> verify_const_receipts_loop(decl, constant_index, receipts, slots, slot_len, idx + 1u64)
+                                                true -> verify_sorted_const_receipts_loop(decl, constant_index, receipts, slots, slot_len, idx + 1u64)
                                             }
                                     }
                             }
@@ -456,7 +838,8 @@ machine verify_all_decls_loop(
             match lu.found {
                 false -> CONST_VAL_ERR_STALE_DECL,
                 true -> {
-                    let rcount: u64 = count_receipts_for_const_loop(slots, slot_len, lu.index, 0u64, 0u64);
+                    let first_slot: u64 = lower_bound_slot_const(slots, slot_len, lu.index, 0u64, slot_len);
+                    let rcount: u64 = count_sorted_slot_run_loop(slots, slot_len, lu.index, first_slot, 0u64);
                     match !d.has_eval_entry {
                         true ->
                             match d.has_eval_expr || rcount > 0u64 {
@@ -477,7 +860,7 @@ machine verify_all_decls_loop(
                                             match rcount == 0u64 {
                                                 true -> CONST_VAL_ERR_NO_RECEIPT,
                                                 false -> {
-                                                    let st: u8 = verify_const_receipts_loop(d, lu.index, receipts, slots, slot_len, 0u64);
+                                                    let st: u8 = verify_sorted_const_receipts_loop(d, lu.index, receipts, slots, slot_len, first_slot);
                                                     match st == CONST_VAL_OK {
                                                         false -> st,
                                                         true -> verify_all_decls_loop(decls, wanted, wanted_len, receipts, slots, slot_len, idx + 1u64)
@@ -493,7 +876,11 @@ machine verify_all_decls_loop(
     }
 }
 
-// Mirrors `constants::validate_constant_evaluations`.
+// Mirrors `constants::validate_constant_evaluations` in O((D + R) log (D + R)):
+// builds the sorted unique declaration index via heapsort when `wanted_buf` fits
+// `decls`, collects matching receipts in O(R log D), sorts `slots_buf` once with
+// heapsort to detect ambiguous custody in O(R), and verifies each declaration's
+// contiguous receipt run via binary search.
 public machine validate_constant_receipts(
     program_owner_id: u64,
     decls: @[ConstantDeclRow],
@@ -501,17 +888,37 @@ public machine validate_constant_receipts(
     wanted_buf: @mutable [SymbolKey],
     slots_buf: @mutable [ReceiptSlot]
 ) -> u8 {
-    let ins: InsertSymOutcome = insert_wanted_decls_loop(decls, 0u64, wanted_buf, 0u64);
+    let ins: InsertSymOutcome = match decls.length <= wanted_buf.length {
+        true ->
+            match copy_valid_decl_symbols_loop(decls, 0u64, wanted_buf) {
+                false -> InsertSymOutcome { inserted: false, overflow: false, len: 0u64 },
+                true -> {
+                    let unique_len: u64 = sort_and_dedup_syms(wanted_buf, decls.length);
+                    InsertSymOutcome { inserted: true, overflow: false, len: unique_len }
+                }
+            },
+        false -> insert_wanted_decls_loop(decls, 0u64, wanted_buf, 0u64)
+    };
     match ins.overflow {
         true -> CONST_VAL_ERR_CAPACITY,
         false ->
             match !ins.inserted {
                 true -> CONST_VAL_ERR_STALE_DECL,
                 false -> {
-                    let indexed: IndexReceiptsOutcome = index_receipts_loop(program_owner_id, decls, @wanted_buf[..], ins.len, receipts, 0u64, slots_buf, 0u64);
+                    let indexed: IndexReceiptsOutcome = index_receipts_loop(program_owner_id, @wanted_buf[..], ins.len, receipts, 0u64, slots_buf, 0u64);
                     match indexed.status != CONST_VAL_OK {
                         true -> indexed.status,
-                        false -> verify_all_decls_loop(decls, @wanted_buf[..], ins.len, receipts, @slots_buf[..], indexed.slot_len, 0u64)
+                        false -> {
+                            let _: u64 = sort_receipt_slots_heapsort(slots_buf, indexed.slot_len);
+                            let conflict: bool = match indexed.slot_len <= 1u64 {
+                                true -> false,
+                                false -> has_sorted_slot_conflict_loop(@slots_buf[..], indexed.slot_len, 1u64)
+                            };
+                            match conflict {
+                                true -> CONST_VAL_ERR_AMBIGUOUS_CUSTODY,
+                                false -> verify_all_decls_loop(decls, @wanted_buf[..], ins.len, receipts, @slots_buf[..], indexed.slot_len, 0u64)
+                            }
+                        }
                     }
                 }
             }
@@ -519,6 +926,59 @@ public machine validate_constant_receipts(
 }
 
 // --- Transitive reached-provider filtering (`References::reached_providers`) ---
+
+machine owners_sorted_loop(
+    owners: @[SymbolOwnerRow],
+    idx: u64
+) -> bool
+    requires idx >= 1u64
+    requires idx <= owners.length
+    terminates by owners.length - idx
+{
+    match idx < owners.length {
+        false -> true,
+        true ->
+            match sym_le(owners[idx - 1u64].symbol, owners[idx].symbol) {
+                true -> owners_sorted_loop(owners, idx + 1u64),
+                false -> false
+            }
+    }
+}
+
+machine lower_bound_owner_row(
+    owners: @[SymbolOwnerRow],
+    target: SymbolKey,
+    lo: u64,
+    span: u64
+) -> u64
+    requires lo <= owners.length
+    requires span <= owners.length - lo
+    ensures result <= owners.length
+    terminates by span
+{
+    match span == 0u64 {
+        true -> lo,
+        false -> {
+            let half: u64 = span / 2u64;
+            match half < span && half < owners.length - lo {
+                false -> lo,
+                true -> {
+                    let mid: u64 = lo + half;
+                    match sym_lt(owners[mid].symbol, target) {
+                        true -> {
+                            let rem: u64 = span - half;
+                            match rem >= 1u64 {
+                                true -> lower_bound_owner_row(owners, target, mid + 1u64, rem - 1u64),
+                                false -> lo
+                            }
+                        },
+                        false -> lower_bound_owner_row(owners, target, lo, half)
+                    }
+                }
+            }
+        }
+    }
+}
 
 machine find_owner_row_loop(
     owners: @[SymbolOwnerRow],
@@ -538,8 +998,132 @@ machine find_owner_row_loop(
     }
 }
 
+machine lookup_owner_row(
+    owners: @[SymbolOwnerRow],
+    owners_sorted: bool,
+    target: SymbolKey
+) -> LookupIndex {
+    match owners_sorted {
+        false -> find_owner_row_loop(owners, target, 0u64),
+        true -> {
+            let pos: u64 = lower_bound_owner_row(owners, target, 0u64, owners.length);
+            match pos < owners.length && sym_eq(owners[pos].symbol, target) {
+                true -> LookupIndex { found: true, index: pos },
+                false -> LookupIndex { found: false, index: 0u64 }
+            }
+        }
+    }
+}
+
+machine conformances_sorted_loop(
+    conformances: @[ConformanceRealizationRow],
+    idx: u64
+) -> bool
+    requires idx >= 1u64
+    requires idx <= conformances.length
+    terminates by conformances.length - idx
+{
+    match idx < conformances.length {
+        false -> true,
+        true ->
+            match sym_le(conformances[idx - 1u64].conformance_symbol, conformances[idx].conformance_symbol) {
+                true -> conformances_sorted_loop(conformances, idx + 1u64),
+                false -> false
+            }
+    }
+}
+
+machine lower_bound_conformance_row(
+    conformances: @[ConformanceRealizationRow],
+    target: SymbolKey,
+    lo: u64,
+    span: u64
+) -> u64
+    requires lo <= conformances.length
+    requires span <= conformances.length - lo
+    ensures result <= conformances.length
+    terminates by span
+{
+    match span == 0u64 {
+        true -> lo,
+        false -> {
+            let half: u64 = span / 2u64;
+            match half < span && half < conformances.length - lo {
+                false -> lo,
+                true -> {
+                    let mid: u64 = lo + half;
+                    match sym_lt(conformances[mid].conformance_symbol, target) {
+                        true -> {
+                            let rem: u64 = span - half;
+                            match rem >= 1u64 {
+                                true -> lower_bound_conformance_row(conformances, target, mid + 1u64, rem - 1u64),
+                                false -> lo
+                            }
+                        },
+                        false -> lower_bound_conformance_row(conformances, target, lo, half)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine edges_sorted_loop(
+    edges: @[MachineRefEdge],
+    idx: u64
+) -> bool
+    requires idx >= 1u64
+    requires idx <= edges.length
+    terminates by edges.length - idx
+{
+    match idx < edges.length {
+        false -> true,
+        true ->
+            match sym_le(edges[idx - 1u64].machine_symbol, edges[idx].machine_symbol) {
+                true -> edges_sorted_loop(edges, idx + 1u64),
+                false -> false
+            }
+    }
+}
+
+machine lower_bound_edge_row(
+    edges: @[MachineRefEdge],
+    target: SymbolKey,
+    lo: u64,
+    span: u64
+) -> u64
+    requires lo <= edges.length
+    requires span <= edges.length - lo
+    ensures result <= edges.length
+    terminates by span
+{
+    match span == 0u64 {
+        true -> lo,
+        false -> {
+            let half: u64 = span / 2u64;
+            match half < span && half < edges.length - lo {
+                false -> lo,
+                true -> {
+                    let mid: u64 = lo + half;
+                    match sym_lt(edges[mid].machine_symbol, target) {
+                        true -> {
+                            let rem: u64 = span - half;
+                            match rem >= 1u64 {
+                                true -> lower_bound_edge_row(edges, target, mid + 1u64, rem - 1u64),
+                                false -> lo
+                            }
+                        },
+                        false -> lower_bound_edge_row(edges, target, lo, half)
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine expand_symbol_and_owners(
     owners: @[SymbolOwnerRow],
+    owners_sorted: bool,
     symbol: SymbolKey,
     reached: @mutable [SymbolKey],
     reached_len: u64
@@ -551,7 +1135,7 @@ machine expand_symbol_and_owners(
     match r1.overflow {
         true -> r1,
         false -> {
-            let lu: LookupIndex = find_owner_row_loop(owners, symbol, 0u64);
+            let lu: LookupIndex = lookup_owner_row(owners, owners_sorted, symbol);
             match lu.found && lu.index < owners.length {
                 false -> r1,
                 true -> {
@@ -582,6 +1166,7 @@ machine expand_symbol_and_owners(
 
 machine expand_all_symbols_loop(
     owners: @[SymbolOwnerRow],
+    owners_sorted: bool,
     symbols: @[SymbolKey],
     idx: u64,
     len: u64,
@@ -597,10 +1182,10 @@ machine expand_all_symbols_loop(
     match idx < len {
         false -> InsertSymOutcome { inserted: true, overflow: false, len: reached_len },
         true -> {
-            let r: InsertSymOutcome = expand_symbol_and_owners(owners, symbols[idx], reached, reached_len);
+            let r: InsertSymOutcome = expand_symbol_and_owners(owners, owners_sorted, symbols[idx], reached, reached_len);
             match r.overflow {
                 true -> r,
-                false -> expand_all_symbols_loop(owners, symbols, idx + 1u64, len, reached, r.len)
+                false -> expand_all_symbols_loop(owners, owners_sorted, symbols, idx + 1u64, len, reached, r.len)
             }
         }
     }
@@ -608,6 +1193,7 @@ machine expand_all_symbols_loop(
 
 machine subject_coords_reached_loop(
     owners: @[SymbolOwnerRow],
+    owners_sorted: bool,
     reached: @[SymbolKey],
     reached_len: u64,
     coords: @[SymbolKey],
@@ -630,16 +1216,16 @@ machine subject_coords_reached_loop(
                 true -> true,
                 false ->
                     match check_parent {
-                        false -> subject_coords_reached_loop(owners, reached, reached_len, coords, start, len, rel + 1u64, check_parent),
+                        false -> subject_coords_reached_loop(owners, owners_sorted, reached, reached_len, coords, start, len, rel + 1u64, check_parent),
                         true -> {
-                            let olu: LookupIndex = find_owner_row_loop(owners, sym, 0u64);
+                            let olu: LookupIndex = lookup_owner_row(owners, owners_sorted, sym);
                             let parent_hit: bool = match olu.found && olu.index < owners.length && owners[olu.index].has_parent {
                                 true -> family_position(reached, reached_len, owners[olu.index].parent).found,
                                 false -> false
                             };
                             match parent_hit {
                                 true -> true,
-                                false -> subject_coords_reached_loop(owners, reached, reached_len, coords, start, len, rel + 1u64, check_parent)
+                                false -> subject_coords_reached_loop(owners, owners_sorted, reached, reached_len, coords, start, len, rel + 1u64, check_parent)
                             }
                         }
                     }
@@ -650,6 +1236,7 @@ machine subject_coords_reached_loop(
 
 machine subject_is_reached(
     owners: @[SymbolOwnerRow],
+    owners_sorted: bool,
     reached: @[SymbolKey],
     reached_len: u64,
     coords: @[SymbolKey],
@@ -662,9 +1249,9 @@ machine subject_is_reached(
         true -> false,
         false ->
             match sel.subject_kind {
-                0u8 -> subject_coords_reached_loop(owners, reached, reached_len, coords, sel.coord_start, sel.coord_len, 0u64, false),
-                1u8 -> subject_coords_reached_loop(owners, reached, reached_len, coords, sel.coord_start, sel.coord_len, 0u64, true),
-                2u8 -> subject_coords_reached_loop(owners, reached, reached_len, coords, sel.coord_start, sel.coord_len, 0u64, true),
+                0u8 -> subject_coords_reached_loop(owners, owners_sorted, reached, reached_len, coords, sel.coord_start, sel.coord_len, 0u64, false),
+                1u8 -> subject_coords_reached_loop(owners, owners_sorted, reached, reached_len, coords, sel.coord_start, sel.coord_len, 0u64, true),
+                2u8 -> subject_coords_reached_loop(owners, owners_sorted, reached, reached_len, coords, sel.coord_start, sel.coord_len, 0u64, true),
                 _ -> false
             }
     }
@@ -707,8 +1294,40 @@ machine push_conformance_realizations_loop(
     }
 }
 
+machine push_conformance_run_sorted_loop(
+    conformances: @[ConformanceRealizationRow],
+    target: SymbolKey,
+    idx: u64,
+    calls: @mutable [SymbolKey],
+    calls_len: u64
+) -> PushCallsOutcome
+    requires idx <= conformances.length
+    requires calls_len <= calls.length
+    ensures result.calls_len <= calls.length
+    terminates by conformances.length - idx
+{
+    match idx < conformances.length {
+        false -> PushCallsOutcome { ok: true, calls_len: calls_len },
+        true -> {
+            let row: ConformanceRealizationRow = conformances[idx];
+            match sym_eq(row.conformance_symbol, target) {
+                false -> PushCallsOutcome { ok: true, calls_len: calls_len },
+                true ->
+                    match calls_len < calls.length {
+                        false -> PushCallsOutcome { ok: false, calls_len: calls_len },
+                        true -> {
+                            calls[calls_len] = row.realization_machine;
+                            push_conformance_run_sorted_loop(conformances, target, idx + 1u64, calls, calls_len + 1u64)
+                        }
+                    }
+            }
+        }
+    }
+}
+
 machine enqueue_provider_calls(
     conformances: @[ConformanceRealizationRow],
+    conformances_sorted: bool,
     sel: ProviderSelectionRow,
     calls: @mutable [SymbolKey],
     calls_len: u64
@@ -737,7 +1356,21 @@ machine enqueue_provider_calls(
                     };
                     match c2_out.ok {
                         false -> c2_out,
-                        true -> push_conformance_realizations_loop(conformances, sel.provider_symbol, sel.head_symbol, 0u64, calls, c2_out.calls_len)
+                        true ->
+                            match conformances_sorted {
+                                false -> push_conformance_realizations_loop(conformances, sel.provider_symbol, sel.head_symbol, 0u64, calls, c2_out.calls_len),
+                                true -> {
+                                    let p_pos: u64 = lower_bound_conformance_row(conformances, sel.provider_symbol, 0u64, conformances.length);
+                                    let p_out: PushCallsOutcome = push_conformance_run_sorted_loop(conformances, sel.provider_symbol, p_pos, calls, c2_out.calls_len);
+                                    match !p_out.ok || sym_eq(sel.head_symbol, sel.provider_symbol) {
+                                        true -> p_out,
+                                        false -> {
+                                            let h_pos: u64 = lower_bound_conformance_row(conformances, sel.head_symbol, 0u64, conformances.length);
+                                            push_conformance_run_sorted_loop(conformances, sel.head_symbol, h_pos, calls, p_out.calls_len)
+                                        }
+                                    }
+                                }
+                            }
                     }
                 }
             }
@@ -795,6 +1428,51 @@ machine visit_machine_edges_loop(
     }
 }
 
+machine visit_machine_edges_sorted_run(
+    edges: @[MachineRefEdge],
+    machine_sym: SymbolKey,
+    idx: u64,
+    symbols: @mutable [SymbolKey],
+    symbols_len: u64,
+    calls: @mutable [SymbolKey],
+    calls_len: u64
+) -> FollowEdgesOutcome
+    requires idx <= edges.length
+    requires symbols_len <= symbols.length
+    requires calls_len <= calls.length
+    ensures result.symbols_len <= symbols.length
+    ensures result.calls_len <= calls.length
+    terminates by edges.length - idx
+{
+    match idx < edges.length {
+        false -> FollowEdgesOutcome { ok: true, symbols_len: symbols_len, calls_len: calls_len },
+        true -> {
+            let e: MachineRefEdge = edges[idx];
+            match sym_eq(e.machine_symbol, machine_sym) {
+                false -> FollowEdgesOutcome { ok: true, symbols_len: symbols_len, calls_len: calls_len },
+                true -> {
+                    let s_ins: InsertSymOutcome = insert_sorted_symbol(symbols, symbols_len, e.referenced_symbol);
+                    match s_ins.overflow {
+                        true -> FollowEdgesOutcome { ok: false, symbols_len: s_ins.len, calls_len: calls_len },
+                        false ->
+                            match e.is_call {
+                                false -> visit_machine_edges_sorted_run(edges, machine_sym, idx + 1u64, symbols, s_ins.len, calls, calls_len),
+                                true ->
+                                    match calls_len < calls.length {
+                                        false -> FollowEdgesOutcome { ok: false, symbols_len: s_ins.len, calls_len: calls_len },
+                                        true -> {
+                                            calls[calls_len] = e.referenced_symbol;
+                                            visit_machine_edges_sorted_run(edges, machine_sym, idx + 1u64, symbols, s_ins.len, calls, calls_len + 1u64)
+                                        }
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
 data FollowCallsOutcome [copy] {
     ok: bool;
     symbols_len: u64;
@@ -803,6 +1481,7 @@ data FollowCallsOutcome [copy] {
 
 machine follow_calls_dfs_loop(
     edges: @[MachineRefEdge],
+    edges_sorted: bool,
     symbols: @mutable [SymbolKey],
     symbols_len: u64,
     visited: @mutable [SymbolKey],
@@ -833,16 +1512,22 @@ machine follow_calls_dfs_loop(
                     },
                 false ->
                     match !ins.inserted {
-                        true -> follow_calls_dfs_loop(edges, symbols, symbols_len, visited, visited_len, calls, next_calls),
+                        true -> follow_calls_dfs_loop(edges, edges_sorted, symbols, symbols_len, visited, visited_len, calls, next_calls),
                         false -> {
-                            let step: FollowEdgesOutcome = visit_machine_edges_loop(edges, callee, 0u64, symbols, symbols_len, calls, next_calls);
+                            let step: FollowEdgesOutcome = match edges_sorted {
+                                false -> visit_machine_edges_loop(edges, callee, 0u64, symbols, symbols_len, calls, next_calls),
+                                true -> {
+                                    let e_pos: u64 = lower_bound_edge_row(edges, callee, 0u64, edges.length);
+                                    visit_machine_edges_sorted_run(edges, callee, e_pos, symbols, symbols_len, calls, next_calls)
+                                }
+                            };
                             match step.ok && ins.len == visited_len + 1u64 && 1048577u64 * (visited.length - ins.len) + step.calls_len < 1048577u64 * (visited.length - visited_len) + calls_len {
                                 false -> FollowCallsOutcome {
                                         ok: false,
                                         symbols_len: step.symbols_len,
                                         visited_len: ins.len
                                     },
-                                true -> follow_calls_dfs_loop(edges, symbols, step.symbols_len, visited, ins.len, calls, step.calls_len)
+                                true -> follow_calls_dfs_loop(edges, edges_sorted, symbols, step.symbols_len, visited, ins.len, calls, step.calls_len)
                             }
                         }
                     }
@@ -859,7 +1544,9 @@ data MarkProvidersOutcome [copy] {
 
 machine mark_reached_providers_loop(
     owners: @[SymbolOwnerRow],
+    owners_sorted: bool,
     conformances: @[ConformanceRealizationRow],
+    conformances_sorted: bool,
     coords: @[SymbolKey],
     reached: @[SymbolKey],
     reached_len: u64,
@@ -882,13 +1569,30 @@ machine mark_reached_providers_loop(
         false -> MarkProvidersOutcome { ok: true, added: added, calls_len: calls_len },
         true ->
             match used[idx] {
-                true -> mark_reached_providers_loop(owners, conformances, coords, reached, reached_len, selections, used, idx + 1u64, added, calls, calls_len),
+                true ->
+                    mark_reached_providers_loop(
+                        owners,
+                        owners_sorted,
+                        conformances,
+                        conformances_sorted,
+                        coords,
+                        reached,
+                        reached_len,
+                        selections,
+                        used,
+                        idx + 1u64,
+                        added,
+                        calls,
+                        calls_len
+                    ),
                 false ->
-                    match subject_is_reached(owners, reached, reached_len, coords, selections[idx]) {
+                    match subject_is_reached(owners, owners_sorted, reached, reached_len, coords, selections[idx]) {
                         false ->
                             mark_reached_providers_loop(
                                 owners,
+                                owners_sorted,
                                 conformances,
+                                conformances_sorted,
                                 coords,
                                 reached,
                                 reached_len,
@@ -901,13 +1605,15 @@ machine mark_reached_providers_loop(
                             ),
                         true -> {
                             used[idx] = true;
-                            let enq: PushCallsOutcome = enqueue_provider_calls(conformances, selections[idx], calls, calls_len);
+                            let enq: PushCallsOutcome = enqueue_provider_calls(conformances, conformances_sorted, selections[idx], calls, calls_len);
                             match enq.ok {
                                 false -> MarkProvidersOutcome { ok: false, added: added + 1u64, calls_len: enq.calls_len },
                                 true ->
                                     mark_reached_providers_loop(
                                         owners,
+                                        owners_sorted,
                                         conformances,
+                                        conformances_sorted,
                                         coords,
                                         reached,
                                         reached_len,
@@ -943,8 +1649,11 @@ machine checked_add_u64(
 
 machine reached_providers_fixpoint_loop(
     owners: @[SymbolOwnerRow],
+    owners_sorted: bool,
     conformances: @[ConformanceRealizationRow],
+    conformances_sorted: bool,
     edges: @[MachineRefEdge],
+    edges_sorted: bool,
     coords: @[SymbolKey],
     overrides: @[ProviderSelectionRow],
     defaults: @[ProviderSelectionRow],
@@ -968,13 +1677,15 @@ machine reached_providers_fixpoint_loop(
     requires calls.length <= 1048576u64
     terminates by rem_unmatched
 {
-    let exp: InsertSymOutcome = expand_all_symbols_loop(owners, @symbols[..], 0u64, symbols_len, reached, reached_len);
+    let exp: InsertSymOutcome = expand_all_symbols_loop(owners, owners_sorted, @symbols[..], 0u64, symbols_len, reached, reached_len);
     match exp.overflow {
         true -> false,
         false -> {
             let m_ov: MarkProvidersOutcome = mark_reached_providers_loop(
                 owners,
+                owners_sorted,
                 conformances,
+                conformances_sorted,
                 coords,
                 @reached[..],
                 exp.len,
@@ -990,7 +1701,9 @@ machine reached_providers_fixpoint_loop(
                 true -> {
                     let m_def: MarkProvidersOutcome = mark_reached_providers_loop(
                         owners,
+                        owners_sorted,
                         conformances,
+                        conformances_sorted,
                         coords,
                         @reached[..],
                         exp.len,
@@ -1017,6 +1730,7 @@ machine reached_providers_fixpoint_loop(
                                                 true -> {
                                                     let fl: FollowCallsOutcome = follow_calls_dfs_loop(
                                                         edges,
+                                                        edges_sorted,
                                                         symbols,
                                                         symbols_len,
                                                         visited,
@@ -1029,8 +1743,11 @@ machine reached_providers_fixpoint_loop(
                                                         true ->
                                                             reached_providers_fixpoint_loop(
                                                                 owners,
+                                                                owners_sorted,
                                                                 conformances,
+                                                                conformances_sorted,
                                                                 edges,
+                                                                edges_sorted,
                                                                 coords,
                                                                 overrides,
                                                                 defaults,
@@ -1082,7 +1799,9 @@ machine count_true_loop(
     }
 }
 
-// Mirrors `References::reached_providers`, including the O(1) empty-provider fast path.
+// Mirrors `References::reached_providers`, including the O(1) empty-provider
+// fast path and O(log N + outdeg) binary search on sorted `owners`,
+// `conformances`, and `edges` tables (with seamless linear fallback if unsorted).
 public machine filter_reached_providers(
     owners: @[SymbolOwnerRow],
     conformances: @[ConformanceRealizationRow],
@@ -1112,10 +1831,25 @@ public machine filter_reached_providers(
                     match !total_sum.ok {
                         true -> ReachedProvidersOutcome { ok: false, override_count: 0u64, default_count: 0u64 },
                         false -> {
+                            let owners_sorted: bool = match owners.length <= 1u64 {
+                                true -> true,
+                                false -> owners_sorted_loop(owners, 1u64)
+                            };
+                            let conformances_sorted: bool = match conformances.length <= 1u64 {
+                                true -> true,
+                                false -> conformances_sorted_loop(conformances, 1u64)
+                            };
+                            let edges_sorted: bool = match edges.length <= 1u64 {
+                                true -> true,
+                                false -> edges_sorted_loop(edges, 1u64)
+                            };
                             let ok: bool = reached_providers_fixpoint_loop(
                                 owners,
+                                owners_sorted,
                                 conformances,
+                                conformances_sorted,
                                 edges,
+                                edges_sorted,
                                 coords,
                                 overrides,
                                 defaults,
