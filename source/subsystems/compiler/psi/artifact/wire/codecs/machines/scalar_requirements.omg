@@ -128,7 +128,7 @@ machine term(
                 _ -> Term::Constant { bits: 0 }
             }
         },
-        size.value == 1 && (tag.value == 34 || tag.value == 35) -> {
+        size.value == 1 && (tag.value == 34 || tag.value == 35 || tag.value == 36) -> {
             let root: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
             let place: u64 = |homes|::local_id(locals, root.value);
             mutable path: |homes|::FieldPath;
@@ -136,7 +136,16 @@ machine term(
             let depth: u64 = path.len;
             transition {
                 root.status != |err|::CODEC_OK || place == 0 || place > formals || place > locals.slots.length -> Term::Invalid,
-                status != |err|::CODEC_OK || depth == 0 || depth > path.segments.length -> Term::Invalid,
+                status != |err|::CODEC_OK || depth > path.segments.length -> Term::Invalid,
+                // The same length field selected by OP_BYTE_SEQUENCE_LENGTH.
+                tag.value == 36 -> {
+                    let view: |homes|::Place = locals.slots[place - 1];
+                    match depth == 0 && view.byte_view && view.count == 2 && |scalar|::same_type(ty, |scalar|::unsigned_type(64)) {
+                        true -> Term::Field { place: place, slot: 1 },
+                        false -> Term::Invalid
+                    }
+                },
+                depth == 0 -> Term::Invalid,
                 path.segments[depth - 1].tag != |paths|::SEG_FIELD -> Term::Invalid,
                 _ -> {
                     path.len = depth - 1;
