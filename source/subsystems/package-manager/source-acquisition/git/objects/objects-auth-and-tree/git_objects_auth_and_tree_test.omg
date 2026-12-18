@@ -551,3 +551,169 @@ public machine test_git_auth_and_tree_fail_closed_boundaries()
     dir.entry_count = 9u64;
     assert_eq_u64(|goat|::flat_git_dir_lookup(@dir, @ninth_name, 7u64), |goat|::GIT_DIR_NOT_FOUND);
 }
+
+machine fill_pool_name_24_loop(
+    pool: @mutable [u8],
+    base: u64,
+    id: u64,
+    pos: u64
+)
+    requires base <= 1200u64 && base <= pool.length && 24u64 <= pool.length - base && id < 100u64 && pos <= 24u64
+    terminates by 24u64 - pos
+{
+    transition (pos < 24u64) {
+        false -> {},
+        true -> {
+            let b: u8 = match pos == 22u64 {
+                true -> (65u64 + (id / 26u64)) as u8,
+                false ->
+                    match pos == 23u64 {
+                        true -> (97u64 + (id % 26u64)) as u8,
+                        false -> 120u8
+                    }
+            };
+            pool[base + pos] = b;
+            fill_pool_name_24_loop(pool, base, id, pos + 1u64)
+        }
+    }
+}
+
+machine init_pool_and_push_48_loop(
+    hdr: @mutable |goat|::FlatGitDirectoryHeader,
+    pool: @mutable [u8],
+    entries: @mutable [|goat|::GitDirectorySpanEntry],
+    hashes: @mutable [u64],
+    buckets: @mutable [u64],
+    idx: u64
+)
+    requires pool.length >= 1200u64 && entries.length >= 48u64 && hashes.length >= 48u64 && buckets.length >= 128u64 && idx <= 48u64
+    terminates by 48u64 - idx
+    crashes? Trap
+{
+    transition (idx < 48u64) {
+        false -> {},
+        true -> {
+            let base: u64 = idx * 24u64;
+            fill_pool_name_24_loop(pool, base, idx, 0u64);
+            let e: |goat|::GitDirectorySpanEntry = |goat|::GitDirectorySpanEntry { name_start: base, name_len: 24u64, is_tree: false };
+            let ok: u64 = match |goat|::flat_git_dir_slice_push_unique(hdr, @pool[..], entries, hashes, buckets, e) {
+                true -> 1u64,
+                false -> 0u64
+            };
+            assert_eq_u64(ok, 1u64);
+            init_pool_and_push_48_loop(hdr, pool, entries, hashes, buckets, idx + 1u64)
+        }
+    }
+}
+
+machine verify_lookup_48_loop(
+    hdr: @|goat|::FlatGitDirectoryHeader,
+    pool: @[u8],
+    entries: @[|goat|::GitDirectorySpanEntry],
+    hashes: @[u64],
+    buckets: @[u64],
+    idx: u64
+)
+    requires pool.length >= 1200u64 && idx <= 48u64
+    terminates by 48u64 - idx
+    crashes? Trap
+{
+    transition (idx < 48u64) {
+        false -> {},
+        true -> {
+            let base: u64 = idx * 24u64;
+            let found: u64 = |goat|::flat_git_dir_slice_lookup(hdr, pool, entries, hashes, buckets, @pool[base..base + 24u64]);
+            assert_eq_u64(found, idx);
+            verify_lookup_48_loop(hdr, pool, entries, hashes, buckets, idx + 1u64)
+        }
+    }
+}
+
+machine init_steps_20_loop(
+    steps: @mutable [u64],
+    idx: u64
+)
+    requires steps.length >= 20u64 && idx <= 20u64
+    terminates by 20u64 - idx
+{
+    transition (idx < 20u64) {
+        false -> {},
+        true -> {
+            steps[idx] = match idx < 10u64 {
+                true -> |goat|::STEP_NORMAL,
+                false -> |goat|::STEP_DOTDOT
+            };
+            init_steps_20_loop(steps, idx + 1u64)
+        }
+    }
+}
+
+public machine test_unbounded_slice_tree_auth_and_48_entry_flat_dir()
+    satisfies GitObjectsAuthAndTreeTests::run
+    crashes? Trap
+{
+    // 1. 24-byte filenames (> 16-byte legacy cap) in validate_portable_git_component_slice & git_tree_entry_order_slice.
+    mutable name_a: [u8; 24];
+    mutable name_b: [u8; 24];
+    fill_pool_name_24_loop(@mutable name_a[..], 0u64, 0u64, 0u64);
+    fill_pool_name_24_loop(@mutable name_b[..], 0u64, 1u64, 0u64);
+    assert_eq_u64(|goat|::validate_portable_git_component_slice(@name_a[..]), |goat|::COMP_OK);
+    assert_eq_u64(|goat|::git_tree_entry_order_slice(@name_a[..], false, @name_b[..], false), |goat|::ORD_LESS);
+    name_b[23u64] = 46u8; // trailing '.'
+    assert_eq_u64(|goat|::validate_portable_git_component_slice(@name_b[..]), |goat|::COMP_ERR_TRAILING_DOT_OR_SPACE);
+
+    // 2. 20-step symlink depth (> 8-step legacy cap).
+    mutable steps20: [u64; 20];
+    init_steps_20_loop(@mutable steps20[..], 0u64);
+    assert_eq_u64(|goat|::validate_git_symlink_depth_slice(0u64, @steps20[..]), |goat|::SYMLINK_OK);
+    steps20[0u64] = |goat|::STEP_DOTDOT;
+    assert_eq_u64(|goat|::validate_git_symlink_depth_slice(0u64, @steps20[..]), |goat|::SYMLINK_ERR_ESCAPES);
+
+    // 3. 48-entry / 128-bucket open-addressed flat directory index with 24-byte names (> 32-entry & 16-byte caps).
+    mutable hdr: |goat|::FlatGitDirectoryHeader = |goat|::FlatGitDirectoryHeader { entry_count: 0u64, index_active: false };
+    mutable pool: [u8; 1200];
+    mutable entries: [|goat|::GitDirectorySpanEntry; 48];
+    mutable hashes: [u64; 48];
+    mutable buckets: [u64; 128];
+    |goat|::flat_git_dir_slice_reset(@mutable hdr, @mutable buckets[..]);
+    init_pool_and_push_48_loop(@mutable hdr, @mutable pool[..], @mutable entries[..], @mutable hashes[..], @mutable buckets[..], 0u64);
+
+    assert_eq_u64(hdr.entry_count, 48u64);
+    let active_48: u64 = match hdr.index_active {
+        true -> 1u64,
+        false -> 0u64
+    };
+    assert_eq_u64(active_48, 1u64);
+    verify_lookup_48_loop(@hdr, @pool[..], @entries[..], @hashes[..], @buckets[..], 0u64);
+
+    // Tree order over all 48 24-byte span entries is ascending.
+    let ordered_48: u64 = match |goat|::entries_already_in_git_tree_order_spans(@pool[..], @entries[..], 48u64) {
+        true -> 1u64,
+        false -> 0u64
+    };
+    assert_eq_u64(ordered_48, 1u64);
+
+    // Absent 24-byte name returns NOT_FOUND; duplicate push fails closed.
+    fill_pool_name_24_loop(@mutable pool[..], 1152u64, 50u64, 0u64);
+    assert_eq_u64(
+        |goat|::flat_git_dir_slice_lookup(@hdr, @pool[..], @entries[..], @hashes[..], @buckets[..], @pool[1152u64..1176u64]),
+        |goat|::GIT_DIR_NOT_FOUND
+    );
+    let first_entry: |goat|::GitDirectorySpanEntry = entries[0u64];
+    let dup_ok: u64 = match |goat|::flat_git_dir_slice_push_unique(
+            @mutable hdr,
+            @pool[..],
+            @mutable entries[..],
+            @mutable hashes[..],
+            @mutable buckets[..],
+            first_entry
+        ) {
+        true -> 1u64,
+        false -> 0u64
+    };
+    assert_eq_u64(dup_ok, 0u64);
+
+    // Clearing the index drops open-addressed buckets while linear lookup still finds entry 0.
+    |goat|::flat_git_dir_slice_clear_index(@mutable hdr, @mutable buckets[..]);
+    assert_eq_u64(|goat|::flat_git_dir_slice_lookup(@hdr, @pool[..], @entries[..], @hashes[..], @buckets[..], @pool[0u64..24u64]), 0u64);
+}
