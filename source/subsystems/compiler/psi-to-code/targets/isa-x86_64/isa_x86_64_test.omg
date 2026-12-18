@@ -2543,6 +2543,31 @@ public machine test_wired_all_isa_x86_64_entrypoints(
     let wc_ok: |sfe|::AppendResult = |x86_entry|::x86_encode_saturating_f32x4_to_i32x4(0u8, @mutable bufs.sel_buf[..]);
     let wc_bad: |sfe|::AppendResult = |x86_entry|::x86_encode_saturating_f32x4_to_i32x4(16u8, @mutable bufs.sel_buf[..]);
     assert_true(wc_ok.ok && wc_ok.next_len > 0u64 && !wc_bad.ok);
+
+    // 20. encoding/branch_forms_encoding selected jump form
+    let jump_key: |branch_forms|::BranchAlternativeKey = |branch_forms|::BranchAlternativeKey { family: |branch_forms|::FAMILY_JUMP, variant: 0u32 };
+    let jump_ok: |branch_forms|::BranchFormResult = |x86_entry|::x86_encode_selected_jump_form(true, jump_key, -16i64);
+    assert_true(jump_ok.ok && jump_ok.byte_length == 5u8 && jump_ok.family == |branch_forms|::FAMILY_JUMP);
+    assert_true(jump_ok.bytes[0u64] == 233u8 && jump_ok.bytes[1u64] == 240u8 && jump_ok.bytes[2u64] == 255u8 && jump_ok.bytes[3u64] == 255u8 && jump_ok.bytes[4u64] == 255u8);
+    let jump_bytes: [u8; 5] = [
+        jump_ok.bytes[0u64],
+        jump_ok.bytes[1u64],
+        jump_ok.bytes[2u64],
+        jump_ok.bytes[3u64],
+        jump_ok.bytes[4u64]
+    ];
+    let jump_valid: |branch_forms|::BranchFormResult = |x86_entry|::x86_validate_selected_jump_form(true, jump_key, -16i64, @jump_bytes[..]);
+    assert_true(jump_valid.ok && jump_valid.byte_length == 5u8);
+    let jump_bad_bytes: [u8; 5] = [235u8, 240u8, 255u8, 255u8, 255u8];
+    let jump_mismatch: |branch_forms|::BranchFormResult = |x86_entry|::x86_validate_selected_jump_form(true, jump_key, -16i64, @jump_bad_bytes[..]);
+    assert_true(!jump_mismatch.ok && jump_mismatch.error == |branch_forms|::BRANCH_ERR_ENCODED_FORM_MISMATCH);
+    let jump_non_canon: |branch_forms|::BranchFormResult = |x86_entry|::x86_encode_selected_jump_form(false, jump_key, 0i64);
+    assert_true(!jump_non_canon.ok && jump_non_canon.error == |branch_forms|::BRANCH_ERR_NON_CANONICAL_MODEL);
+    let jump_bad_variant: |branch_forms|::BranchAlternativeKey = |branch_forms|::BranchAlternativeKey { family: |branch_forms|::FAMILY_JUMP, variant: 1u32 };
+    let jump_alt_err: |branch_forms|::BranchFormResult = |x86_entry|::x86_encode_selected_jump_form(true, jump_bad_variant, 0i64);
+    assert_true(!jump_alt_err.ok && jump_alt_err.error == |branch_forms|::BRANCH_ERR_ALTERNATIVE_MISMATCH);
+    let jump_oob: |branch_forms|::BranchFormResult = |x86_entry|::x86_encode_selected_jump_form(true, jump_key, 2147483648i64);
+    assert_true(!jump_oob.ok && jump_oob.error == |branch_forms|::BRANCH_ERR_ENCODED_FORM_MISMATCH);
 }
 
 // Compile the group once. Each case still starts with fresh local storage.

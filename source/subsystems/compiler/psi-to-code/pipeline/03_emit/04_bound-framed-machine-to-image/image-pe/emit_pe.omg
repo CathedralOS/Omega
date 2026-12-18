@@ -6,6 +6,7 @@
 use {wire}/codec_bytes.omg as cb;
 use headers.omg as hdr;
 use sections.omg as sec;
+use shared_component.omg as sc;
 
 public const PE_KIND_EXECUTABLE: u8 = 0u8;
 public const PE_KIND_DLL: u8 = 1u8;
@@ -308,5 +309,70 @@ public machine emit_pe_container(
                 }
             }
         }
+    }
+}
+
+// Patches deferred `.data` export RVAs into `.rdata`'s Export Address Table once
+// `plan_pe_sections` fixes `data_rva` (mirrors `emit_pe.rs:204-213`).
+public machine apply_data_export_patches(
+    rdata: @mutable [u8],
+    export_directory_rdata_offset: u64,
+    data_rva: u32,
+    patches: @[|sc|::DataExportPatch]
+) -> bool
+    reaches none
+{
+    patch_loop(rdata, export_directory_rdata_offset, data_rva, patches, 0u64)
+
+    machine patch_loop(
+        rdata: @mutable [u8],
+        export_dir_off: u64,
+        data_rva: u32,
+        patches: @[|sc|::DataExportPatch],
+        index: u64
+    ) -> bool
+        requires index <= patches.length
+        reaches none
+        terminates by patches.length - index
+    {
+        transition index < patches.length {
+            false -> true,
+            true -> {
+                let patch: |sc|::DataExportPatch = patches[index];
+                match patch.symbol_offset > 4294967295u32 - data_rva || patch.eat_offset > 18446744073709551615u64 - export_dir_off {
+                    true -> false,
+                    false -> {
+                        let patch_offset: u64 = export_dir_off + patch.eat_offset;
+                        match rdata.length >= 4u64 {
+                            false -> false,
+                            true ->
+                                match patch_offset <= rdata.length - 4u64 {
+                                    false -> false,
+                                    true -> {
+                                        let rva: u32 = data_rva + patch.symbol_offset;
+                                        put_u32_le_at(rdata, patch_offset, rva);
+                                        patch_loop(rdata, export_dir_off, data_rva, patches, index + 1u64)
+                                    }
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine put_u32_le_at(
+        buf: @mutable [u8],
+        off: u64,
+        value: u32
+    )
+        requires buf.length >= 4u64 && off <= buf.length - 4u64
+        reaches none
+    {
+        let encoded: [u8; 4] = |cb|::u32_to_le_bytes(value);
+        buf[off] = encoded[0];
+        buf[off + 1u64] = encoded[1];
+        buf[off + 2u64] = encoded[2];
+        buf[off + 3u64] = encoded[3];
     }
 }

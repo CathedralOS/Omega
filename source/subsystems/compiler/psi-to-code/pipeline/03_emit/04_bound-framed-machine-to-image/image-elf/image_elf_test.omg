@@ -2280,6 +2280,131 @@ public machine test_wired_all_image_elf_entrypoints(
     let shared_shstr: @[u8] = |iee|::elf_shared_section_names();
     require_ok(shared_shstr.length > 0u64 && shared_shstr[0u64] == 0u8);
 
+    // 7b. shared_component dynsym export relocation + .rela.dyn / .rela.plt batch emitters
+    mutable syms: [|dt|::ElfDynamicSymbol; 3] = [
+        |dt|::ElfDynamicSymbol {
+            name: 0u32,
+            info: 0u8,
+            other: 0u8,
+            section_index: 0u16,
+            value: 0u64,
+            size: 0u64
+        },
+        |dt|::ElfDynamicSymbol {
+            name: 1u32,
+            info: 18u8,
+            other: 0u8,
+            section_index: 1u16,
+            value: 32u64,
+            size: 16u64
+        },
+        |dt|::ElfDynamicSymbol {
+            name: 8u32,
+            info: 17u8,
+            other: 0u8,
+            section_index: 2u16,
+            value: 16u64,
+            size: 8u64
+        }
+    ];
+    require_ok(|iee|::elf_relocate_shared_dynsym_exports(@mutable syms[..], 4096u64, 8192u64) == |sc|::SHARED_OK);
+    require_ok(syms[0u64].value == 0u64 && syms[1u64].value == 4128u64 && syms[2u64].value == 8208u64);
+    // Negative twin: export value overflow fails closed.
+    syms[1u64].value = 18446744073709551610u64;
+    require_ok(|iee|::elf_relocate_shared_dynsym_exports(@mutable syms[..], 4096u64, 8192u64) == |sc|::SHARED_ERR_RANGE);
+
+    // .rela.dyn R_X86_64_RELATIVE batch emission + negative twins
+    let data_relocs: [|sc|::SharedDataRelativeReloc; 2] = [
+        |sc|::SharedDataRelativeReloc { data_offset: 8u64, target_address: 4128u64, addend: 16i64 },
+        |sc|::SharedDataRelativeReloc { data_offset: 24u64, target_address: 8208u64, addend: -8i64 }
+    ];
+    mutable rela_dyn_buf: [u8; 48];
+    let dyn_res: |sc|::SharedBatchResult = |iee|::elf_encode_shared_data_relative_relocations(
+        |tp|::ARCH_X86_64,
+        8192u64,
+        @data_relocs[..],
+        @mutable rela_dyn_buf[..]
+    );
+    require_ok(dyn_res.status == |sc|::SHARED_OK && dyn_res.bytes_written == 48u64);
+    let r0_off: u64 = |cb|::u64_from_le_bytes(
+        rela_dyn_buf[0u64],
+        rela_dyn_buf[1u64],
+        rela_dyn_buf[2u64],
+        rela_dyn_buf[3u64],
+        rela_dyn_buf[4u64],
+        rela_dyn_buf[5u64],
+        rela_dyn_buf[6u64],
+        rela_dyn_buf[7u64]
+    );
+    let r0_info: u64 = |cb|::u64_from_le_bytes(
+        rela_dyn_buf[8u64],
+        rela_dyn_buf[9u64],
+        rela_dyn_buf[10u64],
+        rela_dyn_buf[11u64],
+        rela_dyn_buf[12u64],
+        rela_dyn_buf[13u64],
+        rela_dyn_buf[14u64],
+        rela_dyn_buf[15u64]
+    );
+    let r0_add: u64 = |cb|::u64_from_le_bytes(
+        rela_dyn_buf[16u64],
+        rela_dyn_buf[17u64],
+        rela_dyn_buf[18u64],
+        rela_dyn_buf[19u64],
+        rela_dyn_buf[20u64],
+        rela_dyn_buf[21u64],
+        rela_dyn_buf[22u64],
+        rela_dyn_buf[23u64]
+    );
+    let r1_add: u64 = |cb|::u64_from_le_bytes(
+        rela_dyn_buf[40u64],
+        rela_dyn_buf[41u64],
+        rela_dyn_buf[42u64],
+        rela_dyn_buf[43u64],
+        rela_dyn_buf[44u64],
+        rela_dyn_buf[45u64],
+        rela_dyn_buf[46u64],
+        rela_dyn_buf[47u64]
+    );
+    require_ok(r0_off == 8200u64 && r0_info == 8u64 && r0_add == 4144u64 && r1_add == 8200u64);
+    // Negative twin: negative addend underflow fails closed.
+    let bad_reloc: [|sc|::SharedDataRelativeReloc; 1] = [|sc|::SharedDataRelativeReloc { data_offset: 0u64, target_address: 4u64, addend: -16i64 }];
+    require_ok(|iee|::elf_encode_shared_data_relative_relocations(|tp|::ARCH_X86_64, 8192u64, @bad_reloc[..], @mutable rela_dyn_buf[..]).status == |sc|::SHARED_ERR_RANGE);
+
+    // .rela.plt R_X86_64_JUMP_SLOT batch emission + negative twin (symbol index 0)
+    let jump_bindings: [|sc|::SharedJumpSlotBinding; 1] = [|sc|::SharedJumpSlotBinding { request_index: 2u64, dynamic_symbol_index: 5u32 }];
+    mutable rela_plt_buf: [u8; 24];
+    let plt_res: |sc|::SharedBatchResult = |iee|::elf_encode_shared_jump_slot_relocations(
+        |tp|::ARCH_X86_64,
+        12288u64,
+        @jump_bindings[..],
+        @mutable rela_plt_buf[..]
+    );
+    require_ok(plt_res.status == |sc|::SHARED_OK && plt_res.bytes_written == 24u64);
+    let p0_off: u64 = |cb|::u64_from_le_bytes(
+        rela_plt_buf[0u64],
+        rela_plt_buf[1u64],
+        rela_plt_buf[2u64],
+        rela_plt_buf[3u64],
+        rela_plt_buf[4u64],
+        rela_plt_buf[5u64],
+        rela_plt_buf[6u64],
+        rela_plt_buf[7u64]
+    );
+    let p0_info: u64 = |cb|::u64_from_le_bytes(
+        rela_plt_buf[8u64],
+        rela_plt_buf[9u64],
+        rela_plt_buf[10u64],
+        rela_plt_buf[11u64],
+        rela_plt_buf[12u64],
+        rela_plt_buf[13u64],
+        rela_plt_buf[14u64],
+        rela_plt_buf[15u64]
+    );
+    require_ok(p0_off == 12328u64 && p0_info == ((5u64 << 32u64) | 7u64));
+    let bad_binding: [|sc|::SharedJumpSlotBinding; 1] = [|sc|::SharedJumpSlotBinding { request_index: 0u64, dynamic_symbol_index: 0u32 }];
+    require_ok(|iee|::elf_encode_shared_jump_slot_relocations(|tp|::ARCH_X86_64, 12288u64, @bad_binding[..], @mutable rela_plt_buf[..]).status == |sc|::SHARED_ERR_INVALID);
+
     // 8. static_executable.omg (positive known arch vs fail-closed unknown arch)
     require_ok(|iee|::elf_page_size(|tp|::ARCH_X86_64) == 4096u64);
     require_ok(|iee|::elf_page_size(99u8) == 0u64);

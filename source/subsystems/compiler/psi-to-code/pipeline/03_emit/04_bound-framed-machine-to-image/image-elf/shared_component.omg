@@ -4,6 +4,7 @@
 
 use {wire}/codec_bytes.omg as cb;
 use {backend_target}/target_profile.omg as tp;
+use dynamic_tables.omg as dt;
 use static_executable.omg as se;
 
 public const SHARED_OK: u8 = 0u8;
@@ -1133,6 +1134,222 @@ public machine verify_export_within_load_segment(
                 false -> data_length
             };
             symbol_value >= segment_start && symbol_value - segment_start <= segment_length && symbol_size <= segment_length - (symbol_value - segment_start)
+        }
+    }
+}
+
+public data SharedDataRelativeReloc [copy] {
+    data_offset: u64;
+    target_address: u64;
+    addend: i64;
+}
+
+public data SharedJumpSlotBinding [copy] {
+    request_index: u64;
+    dynamic_symbol_index: u32;
+}
+
+public data SharedBatchResult [copy] {
+    status: u8;
+    bytes_written: u64;
+}
+
+// Relocates `.dynsym` export values by `text_offset` (`section_index == 1`) or
+// `data_offset` (`section_index == 2`), leaving `SHN_UNDEF` imports untouched.
+// Mirrors `shared_component/contents.rs:481-493`.
+public machine relocate_shared_dynsym_exports(
+    symbols: @mutable [|dt|::ElfDynamicSymbol],
+    text_offset: u64,
+    data_offset: u64
+) -> u8
+    reaches none
+{
+    reloc_loop(symbols, text_offset, data_offset, 0u64)
+
+    machine reloc_loop(
+        symbols: @mutable [|dt|::ElfDynamicSymbol],
+        text_offset: u64,
+        data_offset: u64,
+        index: u64
+    ) -> u8
+        requires index <= symbols.length
+        reaches none
+        terminates by symbols.length - index
+    {
+        transition index < symbols.length {
+            false -> SHARED_OK,
+            true -> {
+                let sym: |dt|::ElfDynamicSymbol = symbols[index];
+                match sym.section_index == 1u16 {
+                    true ->
+                        match sym.value > 18446744073709551615u64 - text_offset {
+                            true -> SHARED_ERR_RANGE,
+                            false -> {
+                                symbols[index].value = sym.value + text_offset;
+                                reloc_loop(symbols, text_offset, data_offset, index + 1u64)
+                            }
+                        },
+                    false ->
+                        match sym.section_index == 2u16 {
+                            true ->
+                                match sym.value > 18446744073709551615u64 - data_offset {
+                                    true -> SHARED_ERR_RANGE,
+                                    false -> {
+                                        symbols[index].value = sym.value + data_offset;
+                                        reloc_loop(symbols, text_offset, data_offset, index + 1u64)
+                                    }
+                                },
+                            false -> reloc_loop(symbols, text_offset, data_offset, index + 1u64)
+                        }
+                }
+            }
+        }
+    }
+}
+
+machine checked_add_signed_u64(
+    base: u64,
+    delta: i64
+) -> |cb|::OptU64
+    reaches none
+{
+    match delta >= 0i64 {
+        true -> {
+            let pos: u64 = delta as u64;
+            match pos > 18446744073709551615u64 - base {
+                true -> |cb|::OptU64 { some: false, value: 0u64 },
+                false -> |cb|::OptU64 { some: true, value: base + pos }
+            }
+        },
+        false -> {
+            let mag: u64 = ((0i64 - (delta + 1i64)) as u64) + 1u64;
+            match mag > base {
+                true -> |cb|::OptU64 { some: false, value: 0u64 },
+                false -> |cb|::OptU64 { some: true, value: base - mag }
+            }
+        }
+    }
+}
+
+// Encodes `.rela.dyn` `R_*_RELATIVE` entries for all `.data` relative relocations.
+// Mirrors `shared_component/contents.rs:494-516`.
+public machine encode_shared_data_relative_relocations(
+    arch: u8,
+    data_offset: u64,
+    relocations: @[SharedDataRelativeReloc],
+    output: @mutable [u8]
+) -> SharedBatchResult
+    ensures result.bytes_written <= output.length
+    reaches none
+{
+    let relative_kind: u64 = shared_relative_reloc_kind(arch);
+    match relative_kind == 0u64 {
+        true -> SharedBatchResult { status: SHARED_ERR_INVALID, bytes_written: 0u64 },
+        false ->
+            match relocations.length > 1000000u64 || output.length < relocations.length * 24u64 {
+                true -> SharedBatchResult { status: SHARED_ERR_RANGE, bytes_written: 0u64 },
+                false -> encode_loop(relative_kind, data_offset, relocations, output, 0u64)
+            }
+    }
+
+    machine encode_loop(
+        relative_kind: u64,
+        data_offset: u64,
+        relocations: @[SharedDataRelativeReloc],
+        output: @mutable [u8],
+        index: u64
+    ) -> SharedBatchResult
+        requires relocations.length <= 1000000u64 && index <= relocations.length && output.length >= relocations.length * 24u64
+        ensures result.bytes_written <= output.length
+        reaches none
+        terminates by relocations.length - index
+    {
+        transition index < relocations.length {
+            false -> SharedBatchResult { status: SHARED_OK, bytes_written: relocations.length * 24u64 },
+            true -> {
+                let reloc: SharedDataRelativeReloc = relocations[index];
+                let resolved: |cb|::OptU64 = checked_add_signed_u64(reloc.target_address, reloc.addend);
+                match !resolved.some || reloc.data_offset > 18446744073709551615u64 - data_offset {
+                    true -> SharedBatchResult { status: SHARED_ERR_RANGE, bytes_written: 0u64 },
+                    false -> {
+                        let entry_off: u64 = index * 24u64;
+                        let st: u8 = encode_rela_dyn_entry(
+                            @mutable output[entry_off..entry_off + 24u64],
+                            data_offset + reloc.data_offset,
+                            relative_kind,
+                            resolved.value
+                        );
+                        match st != SHARED_OK {
+                            true -> SharedBatchResult { status: st, bytes_written: 0u64 },
+                            false -> encode_loop(relative_kind, data_offset, relocations, output, index + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Encodes `.rela.plt` `R_*_JUMP_SLOT` entries for all shared-component import bindings.
+// Mirrors `shared_component/contents.rs:526-546`.
+public machine encode_shared_jump_slot_relocations(
+    arch: u8,
+    got_offset: u64,
+    bindings: @[SharedJumpSlotBinding],
+    output: @mutable [u8]
+) -> SharedBatchResult
+    ensures result.bytes_written <= output.length
+    reaches none
+{
+    let jump_slot_kind: u64 = shared_jump_slot_reloc_kind(arch);
+    match jump_slot_kind == 0u64 {
+        true -> SharedBatchResult { status: SHARED_ERR_INVALID, bytes_written: 0u64 },
+        false ->
+            match bindings.length > 1000000u64 || output.length < bindings.length * 24u64 {
+                true -> SharedBatchResult { status: SHARED_ERR_RANGE, bytes_written: 0u64 },
+                false -> encode_loop(jump_slot_kind, got_offset, bindings, output, 0u64)
+            }
+    }
+
+    machine encode_loop(
+        jump_slot_kind: u64,
+        got_offset: u64,
+        bindings: @[SharedJumpSlotBinding],
+        output: @mutable [u8],
+        index: u64
+    ) -> SharedBatchResult
+        requires bindings.length <= 1000000u64 && index <= bindings.length && output.length >= bindings.length * 24u64
+        ensures result.bytes_written <= output.length
+        reaches none
+        terminates by bindings.length - index
+    {
+        transition index < bindings.length {
+            false -> SharedBatchResult { status: SHARED_OK, bytes_written: bindings.length * 24u64 },
+            true -> {
+                let binding: SharedJumpSlotBinding = bindings[index];
+                match binding.request_index > 2305843009213693948u64 {
+                    true -> SharedBatchResult { status: SHARED_ERR_RANGE, bytes_written: 0u64 },
+                    false -> {
+                        let slot_delta: u64 = (binding.request_index + 3u64) * 8u64;
+                        match slot_delta > 18446744073709551615u64 - got_offset {
+                            true -> SharedBatchResult { status: SHARED_ERR_RANGE, bytes_written: 0u64 },
+                            false -> {
+                                let entry_off: u64 = index * 24u64;
+                                let st: u8 = encode_rela_plt_entry(
+                                    @mutable output[entry_off..entry_off + 24u64],
+                                    got_offset + slot_delta,
+                                    binding.dynamic_symbol_index,
+                                    jump_slot_kind
+                                );
+                                match st != SHARED_OK {
+                                    true -> SharedBatchResult { status: st, bytes_written: 0u64 },
+                                    false -> encode_loop(jump_slot_kind, got_offset, bindings, output, index + 1u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }

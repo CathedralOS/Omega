@@ -121,6 +121,40 @@ public machine elf_shared_section_names(
     |sc|::shared_section_names()
 }
 
+public machine elf_relocate_shared_dynsym_exports(
+    symbols: @mutable [|dt|::ElfDynamicSymbol],
+    text_offset: u64,
+    data_offset: u64
+) -> u8
+    reaches none
+{
+    |sc|::relocate_shared_dynsym_exports(symbols, text_offset, data_offset)
+}
+
+public machine elf_encode_shared_data_relative_relocations(
+    arch: u8,
+    data_offset: u64,
+    relocations: @[|sc|::SharedDataRelativeReloc],
+    output: @mutable [u8]
+) -> |sc|::SharedBatchResult
+    ensures result.bytes_written <= output.length
+    reaches none
+{
+    |sc|::encode_shared_data_relative_relocations(arch, data_offset, relocations, output)
+}
+
+public machine elf_encode_shared_jump_slot_relocations(
+    arch: u8,
+    got_offset: u64,
+    bindings: @[|sc|::SharedJumpSlotBinding],
+    output: @mutable [u8]
+) -> |sc|::SharedBatchResult
+    ensures result.bytes_written <= output.length
+    reaches none
+{
+    |sc|::encode_shared_jump_slot_relocations(arch, got_offset, bindings, output)
+}
+
 // 8. static_executable.omg
 public machine elf_page_size(
     arch: u8
