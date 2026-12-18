@@ -491,3 +491,250 @@ public machine test_unbounded_review_context_slices()
     );
     require_true(hdr_dup.status == |rc|::RC_ERR_BOUNDARY_ID_OR_IDENTITY && hdr_dup.boundary_count == 0u64);
 }
+
+machine fill_strict_and_unsorted_indexed_tables(
+    bounds: @mutable [|rc|::BoundaryRow],
+    mechs: @mutable [|rc|::MechanismInputRow],
+    settlements: @mutable [|rc|::SettlementInputRow],
+    comps: @mutable [|rc|::ComponentSettlementRow],
+    cands: @mutable [|rc|::InstalledCandidateRow],
+    index: u64
+)
+    requires index <= 32 && bounds.length >= 32 && mechs.length >= 32 && settlements.length >= 24 && comps.length >= 32 && cands.length >= 32
+    terminates by 32 - index
+{
+    transition index < 32 {
+        true -> {
+            // Strictly ascending boundaries (id and identity) -> zero-scratch fast path.
+            let bid: u64 = 200u64 + index;
+            bounds[index] = |rc|::BoundaryRow {
+                boundary_id: bid,
+                identity: 2000u64 + index,
+                param_arity: 1u64
+            };
+            mechs[index] = |rc|::MechanismInputRow {
+                boundary_id: bid,
+                mech_kind: |rc|::MECH_COMPILER_INTRINSIC,
+                syscall_number: 0u64,
+                syscall_target: 0u64,
+                mechanism_id: 6000u64 + index
+            };
+            // Reverse-ordered components with 8 inactive rows mixed in (24 active).
+            match index < 24u64 {
+                true -> {
+                    let comp_bid: u64 = 524u64 - index;
+                    comps[index] = |rc|::ComponentSettlementRow {
+                        is_component: true,
+                        receiving_boundary: comp_bid,
+                        authority_id: 9000u64 + comp_bid
+                    };
+                    settlements[index] = |rc|::SettlementInputRow {
+                        boundary_id: comp_bid,
+                        exec_kind: |rc|::EXEC_OTHER,
+                        native_exec_id: 0u64,
+                        native_schema_digest: 0u64,
+                        realization_kind: |rc|::REAL_COMPONENT,
+                        foreign_binding_id: 0u64
+                    };
+                },
+                _ -> {
+                    comps[index] = |rc|::ComponentSettlementRow {
+                        is_component: false,
+                        receiving_boundary: 999u64,
+                        authority_id: 1u64
+                    };
+                }
+            };
+            // Reverse-ordered candidates sharing 16 requirement_id buckets (2 per requirement).
+            let rev_req: u64 = 716u64 - (index / 2u64);
+            let variant: u64 = index % 2u64;
+            cands[index] = |rc|::InstalledCandidateRow {
+                requirement_id: rev_req,
+                provider_id: 11u64,
+                candidate_identity: 100u64 + variant,
+                machine_id: 500u64 + index
+            };
+            fill_strict_and_unsorted_indexed_tables(bounds, mechs, settlements, comps, cands, index + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine fill_primitive_lifecycle_plans(
+    plans: @mutable [|rc|::PrimitiveLifecycleInputRow],
+    index: u64
+)
+    requires index <= 36 && plans.length >= 36
+    terminates by 36 - index
+{
+    transition index < 36 {
+        true -> {
+            // Every 3rd row is non-primitive (12 skipped -> 24 active primitives),
+            // inserted in reverse boundary_id order.
+            let active: bool = (index % 3u64) != 0u64;
+            let bid: u64 = 900u64 - index;
+            plans[index] = |rc|::PrimitiveLifecycleInputRow {
+                boundary_id: bid,
+                operation: 40u64 + index,
+                is_compiler_primitive: active
+            };
+            fill_primitive_lifecycle_plans(plans, index + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+public machine test_indexed_queries_zero_scratch_and_primitive_lifecycles()
+    satisfies ReviewContextTests::run
+    crashes? Trap
+    reaches none
+{
+    mutable bounds_in: [|rc|::BoundaryRow; 32];
+    mutable mechs_in: [|rc|::MechanismInputRow; 32];
+    mutable settlements: [|rc|::SettlementInputRow; 24];
+    mutable comps_in: [|rc|::ComponentSettlementRow; 32];
+    mutable cands_in: [|rc|::InstalledCandidateRow; 32];
+    // Strictly ascending identities succeed even with a 1-slot scratch slice.
+    mutable tiny_scratch: [u64; 1];
+    mutable out_bounds: [|rc|::BoundaryRow; 32];
+    mutable out_mechs: [|rc|::MechanismIndexRow; 32];
+    mutable out_comps: [|rc|::ComponentSettlementRow; 32];
+    mutable out_cands: [|rc|::InstalledCandidateRow; 32];
+
+    fill_strict_and_unsorted_indexed_tables(
+        @mutable bounds_in[..],
+        @mutable mechs_in[..],
+        @mutable settlements[..],
+        @mutable comps_in[..],
+        @mutable cands_in[..],
+        0u64
+    );
+
+    let hdr: |rc|::ReviewContextHeader = |rc|::build_review_context_into(
+        2u64,
+        @bounds_in[..],
+        32u64,
+        @mechs_in[..],
+        32u64,
+        @settlements[..],
+        24u64,
+        @comps_in[..],
+        32u64,
+        @cands_in[..],
+        32u64,
+        @mutable tiny_scratch[..],
+        @mutable out_bounds[..],
+        @mutable out_mechs[..],
+        @mutable out_comps[..],
+        @mutable out_cands[..]
+    );
+    // 8 inactive components filtered out -> 24 active components indexed.
+    require_true(hdr.status == |rc|::RC_OK && hdr.boundary_count == 32u64 && hdr.component_count == 24u64 && hdr.candidate_count == 32u64);
+
+    // Indexed component authority: hit, inactive-filtered miss, and competing refusal.
+    let ca_hit: |rc|::StatusValueResult = |rc|::component_authority_indexed(hdr.status, @out_comps[..], hdr.component_count, 501u64);
+    require_true(ca_hit.status == |rc|::RC_OK && ca_hit.found && ca_hit.value == 9501u64);
+    let ca_inactive: |rc|::StatusValueResult = |rc|::component_authority_indexed(hdr.status, @out_comps[..], hdr.component_count, 999u64);
+    require_true(ca_inactive.status == |rc|::RC_OK && !ca_inactive.found);
+
+    // Add duplicate active component for boundary 501 and confirm indexed refusal.
+    comps_in[24] = |rc|::ComponentSettlementRow {
+        is_component: true,
+        receiving_boundary: 501u64,
+        authority_id: 99999u64
+    };
+    let hdr_comp_dup: |rc|::ReviewContextHeader = |rc|::build_review_context_into(
+        2u64,
+        @bounds_in[..],
+        32u64,
+        @mechs_in[..],
+        32u64,
+        @settlements[..],
+        24u64,
+        @comps_in[..],
+        32u64,
+        @cands_in[..],
+        32u64,
+        @mutable tiny_scratch[..],
+        @mutable out_bounds[..],
+        @mutable out_mechs[..],
+        @mutable out_comps[..],
+        @mutable out_cands[..]
+    );
+    require_true(hdr_comp_dup.status == |rc|::RC_OK && hdr_comp_dup.component_count == 25u64);
+    let ca_dup: |rc|::StatusValueResult = |rc|::component_authority_indexed(hdr_comp_dup.status, @out_comps[..], hdr_comp_dup.component_count, 501u64);
+    require_true(ca_dup.status == |rc|::RC_ERR_COMPONENT_AUTH_COMPETING);
+
+    // Indexed checked_adapter over 32 unsorted candidates across 16 requirement buckets.
+    mutable spec: |rc|::SelectedAdapterSpec;
+    spec.plan_target = 2u64;
+    spec.binding_kind = |rc|::BIND_CHECKED_ADAPTER;
+    spec.provider_id = 11u64;
+    spec.machine_identity = 100u64;
+    spec.machine_package_id = 9u64;
+    spec.origin_package_id = 9u64;
+    spec.has_specialization = true;
+    spec.specialized_machine_identity = 101u64;
+    // index=31 has rev_req = 716 - 15 = 701, variant = 1 -> machine_id = 531.
+    let ad_hit: |rc|::StatusValueResult = |rc|::checked_adapter_indexed(hdr.status, hdr.target_profile, @out_cands[..], hdr.candidate_count, 701u64, @spec);
+    require_true(ad_hit.status == |rc|::RC_OK && ad_hit.found && ad_hit.value == 531u64);
+
+    let ad_miss: |rc|::StatusValueResult = |rc|::checked_adapter_indexed(hdr.status, hdr.target_profile, @out_cands[..], hdr.candidate_count, 777u64, @spec);
+    require_true(ad_miss.status == |rc|::RC_ERR_ADAPTER_NOT_INSTALLED);
+
+    // Duplicate exact candidate inside same requirement bucket fails closed.
+    cands_in[30].candidate_identity = 101u64;
+    let hdr_cand_dup: |rc|::ReviewContextHeader = |rc|::build_review_context_into(
+        2u64,
+        @bounds_in[..],
+        32u64,
+        @mechs_in[..],
+        32u64,
+        @settlements[..],
+        24u64,
+        @comps_in[..],
+        24u64,
+        @cands_in[..],
+        32u64,
+        @mutable tiny_scratch[..],
+        @mutable out_bounds[..],
+        @mutable out_mechs[..],
+        @mutable out_comps[..],
+        @mutable out_cands[..]
+    );
+    require_true(hdr_cand_dup.status == |rc|::RC_OK);
+    let ad_dup: |rc|::StatusValueResult = |rc|::checked_adapter_indexed(
+        hdr_cand_dup.status,
+        hdr_cand_dup.target_profile,
+        @out_cands[..],
+        hdr_cand_dup.candidate_count,
+        701u64,
+        @spec
+    );
+    require_true(ad_dup.status == |rc|::RC_ERR_ADAPTER_DUPLICATE);
+
+    // Primitive lifecycle indexing: 36 plans -> 24 active primitives, stable on duplicate boundary_id.
+    mutable lc_plans: [|rc|::PrimitiveLifecycleInputRow; 36];
+    mutable lc_out: [|rc|::PrimitiveLifecycleIndexRow; 24];
+    mutable lc_small: [|rc|::PrimitiveLifecycleIndexRow; 23];
+    fill_primitive_lifecycle_plans(@mutable lc_plans[..], 0u64);
+    // Give index 29 the same boundary_id as index 2 (898) to verify stable first-entry selection.
+    lc_plans[29].boundary_id = 898u64;
+    lc_plans[29].operation = 999u64;
+
+    let lc_res: |rc|::StatusCountResult = |rc|::index_primitive_lifecycles_into(@lc_plans[..], 36u64, @mutable lc_out[..]);
+    require_true(lc_res.status == |rc|::RC_OK && lc_res.count == 24u64);
+
+    // Boundary 898 must return index 2's operation (42), not index 29's (999).
+    let lc_dup_bid: |rc|::LookupResult = |rc|::lookup_primitive_lifecycle_indexed(lc_res.status, @lc_out[..], lc_res.count, 898u64);
+    require_true(lc_dup_bid.found && lc_dup_bid.value == 42u64 && lc_dup_bid.extra == 2u64);
+
+    // Boundary 865 (index 35, active) resolves; boundary 900 (index 0, non-primitive) is absent.
+    let lc_last: |rc|::LookupResult = |rc|::lookup_primitive_lifecycle_indexed(lc_res.status, @lc_out[..], lc_res.count, 865u64);
+    require_true(lc_last.found && lc_last.value == 75u64 && lc_last.extra == 35u64);
+    require_true(!|rc|::lookup_primitive_lifecycle_indexed(lc_res.status, @lc_out[..], lc_res.count, 900u64).found);
+
+    // Undersized output buffer (23 < 24 active primitives) fails closed with RC_ERR_CAPACITY.
+    let lc_small_res: |rc|::StatusCountResult = |rc|::index_primitive_lifecycles_into(@lc_plans[..], 36u64, @mutable lc_small[..]);
+    require_true(lc_small_res.status == |rc|::RC_ERR_CAPACITY && lc_small_res.count == 0u64);
+}
