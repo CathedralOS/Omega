@@ -1795,3 +1795,150 @@ public machine test_custody_claim_tables_and_lifecycle_unbounded_slices()
     );
     assert_true(completed_outcome.status == |cu|::CUSTODY_OK && completed_outcome.count == 0u64);
 }
+
+machine fill_transfer_fixture_20(
+    caller_entries: @mutable [|cu|::LiveClaimRow],
+    transfers: @mutable [|cu|::ClaimTransferSpec],
+    callee_entry_claims: @mutable [|cu|::EntryClaimSpec],
+    dirty_matched: @mutable [bool],
+    claim_cursor: u64,
+    claim_count: u64
+)
+    requires claim_count == 20u64
+        && caller_entries.length >= 21u64
+        && transfers.length >= 20u64
+        && callee_entry_claims.length >= 20u64
+        && dirty_matched.length >= 20u64
+        && claim_cursor <= claim_count
+    terminates by claim_count - claim_cursor
+{
+    transition claim_cursor < claim_count {
+        false -> {},
+        true -> {
+            let suffix: |af|::PathKey = |af|::PathKey { len: 1u64, seg0: claim_cursor, seg1: 0u64 };
+            let caller_claim_id: u64 = 1000u64 + claim_cursor;
+            let callee_claim_id: u64 = 2000u64 + claim_cursor;
+            caller_entries[claim_cursor] = |cu|::live_claim_at(caller_claim_id, 50u64, suffix, |af|::MULT_LINEAR);
+            transfers[claim_cursor] = |cu|::ClaimTransferSpec {
+                argument_index: 0u64,
+                claim_id: caller_claim_id,
+                path: suffix,
+                is_active: true
+            };
+            callee_entry_claims[claim_cursor] = |cu|::EntryClaimSpec {
+                claim_id: callee_claim_id,
+                input_place: 80u64,
+                path: suffix,
+                is_active: true
+            };
+            dirty_matched[claim_cursor] = true;
+            fill_transfer_fixture_20(caller_entries, transfers, callee_entry_claims, dirty_matched, claim_cursor + 1u64, claim_count)
+        }
+    }
+}
+
+public machine test_custody_transfer_claims_unbounded_slices()
+    satisfies InterpreterMemoryCustodyTests::run
+    crashes? Trap
+{
+    // 1. Transfer 20 linear claims (> legacy MAX_CLAIMS = 16) on owned arg 0 (place 50 -> param place 80),
+    //    preserving 1 unrelated caller claim (place 77) and attaching 2 extra content claims (total 22 callee claims).
+    mutable caller_entries: [|cu|::LiveClaimRow; 24];
+    mutable transfers: [|cu|::ClaimTransferSpec; 20];
+    mutable callee_entry_claims: [|cu|::EntryClaimSpec; 20];
+    mutable matched_flags: [bool; 20];
+    fill_transfer_fixture_20(@mutable caller_entries[..], @mutable transfers[..], @mutable callee_entry_claims[..], @mutable matched_flags[..], 0u64, 20u64);
+    caller_entries[20u64] = |cu|::live_claim_at(9999u64, 77u64, |af|::empty_path(), |af|::MULT_LINEAR);
+
+    let caller_args: [|cu|::StructuralArgSpec; 1] = [|cu|::StructuralArgSpec { place: 50u64, path: |af|::empty_path(), access: |af|::ACCESS_OWNED }];
+    let callee_params: [|cu|::StructuralParamSpec; 1] = [|cu|::StructuralParamSpec { place: 80u64, multiplicity: |af|::MULT_LINEAR, has_value: true }];
+    let content_claims: [|cu|::ContentEntryClaimSpec; 2] = [
+        |cu|::ContentEntryClaimSpec { claim_id: 7001u64, input_root_place: 80u64 },
+        |cu|::ContentEntryClaimSpec { claim_id: 7002u64, input_root_place: 80u64 }
+    ];
+    mutable callee_entries: [|cu|::LiveClaimRow; 24];
+
+    let transferred: |cu|::TransferClaimsSliceOutcome = |mce|::custody_transfer_claims_slice(
+        @mutable caller_entries[..],
+        21u64,
+        @caller_args[..],
+        1u64,
+        @transfers[..],
+        20u64,
+        @callee_params[..],
+        1u64,
+        @callee_entry_claims[..],
+        20u64,
+        @content_claims[..],
+        2u64,
+        @mutable callee_entries[..],
+        @mutable matched_flags[..]
+    );
+    assert_true(transferred.status == |cu|::CUSTODY_OK);
+    assert_true(transferred.remaining_count == 1u64 && transferred.callee_count == 22u64);
+    assert_true(|mce|::custody_claim_slice_find(@caller_entries[..], transferred.remaining_count, 9999u64).found);
+    assert_true(!|mce|::custody_place_is_claimed_slice(@caller_entries[..], transferred.remaining_count, 50u64));
+    assert_true(|mce|::custody_place_is_claimed_slice(@callee_entries[..], transferred.callee_count, 80u64));
+    assert_true(|mce|::custody_claim_slice_find(@callee_entries[..], transferred.callee_count, 2019u64).found);
+    assert_true(|mce|::custody_claim_slice_find(@callee_entries[..], transferred.callee_count, 7002u64).found);
+
+    // 2. Undersized matched_flags fails closed with CUSTODY_ERR_CLAIM_TRANSFER_MISMATCH.
+    fill_transfer_fixture_20(@mutable caller_entries[..], @mutable transfers[..], @mutable callee_entry_claims[..], @mutable matched_flags[..], 0u64, 20u64);
+    let short_flags: |cu|::TransferClaimsSliceOutcome = |mce|::custody_transfer_claims_slice(
+        @mutable caller_entries[..],
+        20u64,
+        @caller_args[..],
+        1u64,
+        @transfers[..],
+        20u64,
+        @callee_params[..],
+        1u64,
+        @callee_entry_claims[..],
+        20u64,
+        @content_claims[..],
+        2u64,
+        @mutable callee_entries[..],
+        @mutable matched_flags[0u64..19u64]
+    );
+    assert_true(short_flags.status == |cu|::CUSTODY_ERR_CLAIM_TRANSFER_MISMATCH);
+
+    // 3. Undersized callee_entries (20 slots for 20 transferred + 2 content claims) fails closed with CUSTODY_ERR_CAPACITY.
+    let short_callee: |cu|::TransferClaimsSliceOutcome = |mce|::custody_transfer_claims_slice(
+        @mutable caller_entries[..],
+        20u64,
+        @caller_args[..],
+        1u64,
+        @transfers[..],
+        20u64,
+        @callee_params[..],
+        1u64,
+        @callee_entry_claims[..],
+        20u64,
+        @content_claims[..],
+        2u64,
+        @mutable callee_entries[0u64..20u64],
+        @mutable matched_flags[..]
+    );
+    assert_true(short_callee.status == |cu|::CUSTODY_ERR_CAPACITY);
+
+    // 4. Leftover overlapping claim on owned argument 0 fails closed with CUSTODY_ERR_CLAIM_TRANSFER_MISMATCH.
+    fill_transfer_fixture_20(@mutable caller_entries[..], @mutable transfers[..], @mutable callee_entry_claims[..], @mutable matched_flags[..], 0u64, 20u64);
+    caller_entries[20u64] = |cu|::live_claim_at(8888u64, 50u64, |af|::PathKey { len: 1u64, seg0: 99u64, seg1: 0u64 }, |af|::MULT_LINEAR);
+    let leftover_overlap: |cu|::TransferClaimsSliceOutcome = |mce|::custody_transfer_claims_slice(
+        @mutable caller_entries[..],
+        21u64,
+        @caller_args[..],
+        1u64,
+        @transfers[..],
+        20u64,
+        @callee_params[..],
+        1u64,
+        @callee_entry_claims[..],
+        20u64,
+        @content_claims[..],
+        0u64,
+        @mutable callee_entries[..],
+        @mutable matched_flags[..]
+    );
+    assert_true(leftover_overlap.status == |cu|::CUSTODY_ERR_CLAIM_TRANSFER_MISMATCH);
+}
