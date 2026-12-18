@@ -306,11 +306,11 @@ public machine test_optimization_rollback_and_display(
         all_psi_rb: |req|::OptimizationRollback,
         tag: u8
     )
-        requires tag >= 1u8 && tag <= 70u8
-        terminates by 70u8 - tag
+        requires tag >= 1u8 && tag <= |req|::PAST_RULES
+        terminates by |req|::PAST_RULES - tag
         crashes? Trap
     {
-        transition tag <= 69u8 {
+        transition tag <= |req|::LAST_RULE {
             true -> {
                 let one_tag: [u8; 1] = [tag];
                 let req_one: |req|::OptimizationRollback = |req|::rollback_from_tags(@one_tag[..]).rollback;

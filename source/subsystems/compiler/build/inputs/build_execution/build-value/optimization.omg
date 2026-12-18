@@ -15,7 +15,7 @@ public const OPT_EXTRACT_ERR_NEGATIVE_RULE: u8 = 5u8;
 
 public data OptimizationCounters [copy] {
     human_report: i64;
-    selected: [i64; 69];
+    selected: [i64; |cat|::OPT_COUNT];
 }
 
 public data OptimizationExtractResult [copy] {
