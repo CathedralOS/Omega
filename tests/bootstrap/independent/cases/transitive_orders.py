@@ -26417,6 +26417,334 @@ machine main() -> u8 reaches none {
     )
 
 
+def local_max_cast_slice_sum_cap_and_match_bool_cases():
+    def neg_case(name, src, status, needle):
+        pkt, _, _, rows = encode([("app", 1)], [], [(0, src)], 0, b"main", paths=["main.omg"])
+        return (name, pkt, (status, rows[0][1] + src.index(needle)))
+
+    pos_max_and_cast = rb"""
+data Node [copy] { valid: bool; has_origin: bool; origin_index: u32; value: u8; }
+
+machine checked_add_u32(left: u32, right: u32) -> u32 reaches none {
+    let max_u32: u32 = 4294967295u32;
+    match left <= max_u32 - right {
+        true -> left + right,
+        false -> max_u32
+    }
+}
+
+machine walk_origin(nodes: @[Node], symbol_index: u32) -> u8
+    reaches none
+    requires (symbol_index as u64) < nodes.length
+    terminates by symbol_index as u64
+{
+    let cur: u64 = symbol_index as u64;
+    let node: Node = nodes[cur];
+    match !node.valid || !node.has_origin {
+        true -> node.value,
+        false -> {
+            let orig: u64 = node.origin_index as u64;
+            transition orig < nodes.length && orig < cur {
+                true -> walk_origin(nodes, node.origin_index),
+                false -> node.value
+            }
+        }
+    }
+}
+
+machine main() -> u8 reaches none {
+    let a: u32 = checked_add_u32(10u32, 20u32);
+    let b: u32 = checked_add_u32(4294967290u32, 100u32);
+    let nodes: [Node; 3] = [
+        Node { valid: true, has_origin: false, origin_index: 0u32, value: 12u8 },
+        Node { valid: true, has_origin: true, origin_index: 0u32, value: 99u8 },
+        Node { valid: true, has_origin: true, origin_index: 1u32, value: 77u8 }
+    ];
+    let v: u8 = walk_origin(@nodes[0..3], 2u32);
+    match a == 30u32 && b == 4294967295u32 && v == 12u8 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+
+    pos_sum_cap_and_match_bool = rb"""
+data Buf [copy] { length: u64; bytes: [u8; 32]; }
+data Row [copy] { kind: u8; idx: u64; }
+
+machine write_range(buf: @mutable Buf, offset: u64, width: u64) -> u8
+    reaches none
+    requires width <= 8u64
+    requires offset <= 32u64
+    requires offset + width <= 32u64
+{
+    match width > 0u64 {
+        true -> {
+            buf.bytes[offset] = 7u8;
+            1u8
+        },
+        false -> 0u8
+    }
+}
+
+machine write_clamped_le(buf: @mutable Buf, offset: u64, width: u64) -> u8 reaches none {
+    match width == 1u64 || width == 4u64 || width == 8u64 {
+        false -> 0u8,
+        true -> {
+            let bounded: u64 = match buf.length <= 32u64 {
+                true -> buf.length,
+                false -> 32u64
+            };
+            match bounded < width || offset > bounded - width {
+                true -> 0u8,
+                false -> write_range(buf, offset, width)
+            }
+        }
+    }
+}
+
+machine write_clamped_gt(buf: @mutable Buf, offset: u64, width: u64) -> u8 reaches none {
+    match width == 4u64 {
+        false -> 0u8,
+        true -> {
+            let bounded: u64 = match buf.length > 32u64 {
+                true -> 32u64,
+                false -> buf.length
+            };
+            match bounded < width || offset > bounded - width {
+                true -> 0u8,
+                false -> write_range(buf, offset, width)
+            }
+        }
+    }
+}
+
+machine select_sym(row: Row, a: @[u64], b: @[u64]) -> u64 reaches none {
+    let has_sym: bool = match row.kind == 1u8 {
+        true -> row.idx < a.length,
+        false -> row.idx < b.length
+    };
+    match has_sym {
+        false -> 0u64,
+        true -> match row.kind == 1u8 {
+            true -> a[row.idx],
+            false -> b[row.idx]
+        }
+    }
+}
+
+machine select_both_arms(flag: bool, x: u64, a: @[u64]) -> u64 reaches none {
+    let ok: bool = match flag {
+        true -> x < a.length && x < 2u64,
+        false -> x < a.length && x < 4u64
+    };
+    match ok {
+        true -> a[x],
+        false -> 0u64
+    }
+}
+
+machine main() -> u8 reaches none {
+    mutable buf: Buf;
+    buf.length = 16u64;
+    let w1: u8 = write_clamped_le(@mutable buf, 12u64, 4u64);
+    let w2: u8 = write_clamped_gt(@mutable buf, 0u64, 4u64);
+    let a: [u64; 2] = [11u64, 22u64];
+    let b: [u64; 3] = [33u64, 44u64, 55u64];
+    let s1: u64 = select_sym(Row { kind: 1u8, idx: 1u64 }, @a[0..2], @b[0..3]);
+    let s2: u64 = select_sym(Row { kind: 2u8, idx: 2u64 }, @a[0..2], @b[0..3]);
+    let s3: u64 = select_both_arms(false, 1u64, @a[0..2]);
+    match w1 == 1u8 && w2 == 1u8 && buf.bytes[12] == 7u8 && s1 == 22u64 && s2 == 55u64 && s3 == 22u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+
+    neg_cases = [
+        neg_case(
+            "local-max-mutable-refused",
+            b"machine bad(right: u32) -> u32 reaches none {\n"
+            b"    mutable max_u32: u32 = 4294967295u32;\n"
+            b"    max_u32 - right\n"
+            b"}\n"
+            b"machine main() -> u8 reaches none { 42u8 }",
+            2,
+            b"- right",
+        ),
+        neg_case(
+            "local-max-too-small-refused",
+            b"machine bad(right: u32) -> u32 reaches none {\n"
+            b"    let cap: u32 = 100u32;\n"
+            b"    cap - right\n"
+            b"}\n"
+            b"machine main() -> u8 reaches none { 42u8 }",
+            2,
+            b"- right",
+        ),
+        neg_case(
+            "cast-slice-alias-mutable-refused",
+            b"machine bad(nodes: @[u64], idx: u32) -> u64\n"
+            b"    requires (idx as u64) < nodes.length\n"
+            b"{\n"
+            b"    mutable cur: u64 = idx as u64;\n"
+            b"    nodes[cur]\n"
+            b"}\n"
+            b"machine main() -> u8 reaches none { 42u8 }",
+            2,
+            b"nodes[cur]",
+        ),
+        neg_case(
+            "cast-slice-alias-non-strict-refused",
+            b"machine bad(nodes: @[u64], idx: u32) -> u64\n"
+            b"    requires (idx as u64) <= nodes.length\n"
+            b"{\n"
+            b"    let cur: u64 = idx as u64;\n"
+            b"    nodes[cur]\n"
+            b"}\n"
+            b"machine main() -> u8 reaches none { 42u8 }",
+            2,
+            b"nodes[cur]",
+        ),
+        neg_case(
+            "cast-slice-alias-signed-refused",
+            b"machine bad(nodes: @[u64], idx: i32) -> u64\n"
+            b"    requires nodes.length > 0u64\n"
+            b"{\n"
+            b"    let cur: u64 = idx as u64;\n"
+            b"    nodes[cur]\n"
+            b"}\n"
+            b"machine main() -> u8 reaches none { 42u8 }",
+            2,
+            b"idx as u64",
+        ),
+        neg_case(
+            "sum-cap-mutable-bounded-refused",
+            b"data Buf [copy] { length: u64; }\n"
+            b"machine need(off: u64, w: u64) -> u8 requires off + w <= 32u64 { 1u8 }\n"
+            b"machine bad(buf: @mutable Buf, off: u64, w: u64) -> u8 {\n"
+            b"    mutable bounded: u64 = match buf.length <= 32u64 { true -> buf.length, false -> 32u64 };\n"
+            b"    match bounded < w || off > bounded - w { true -> 0u8, false -> need(off, w) }\n"
+            b"}\n"
+            b"machine main() -> u8 reaches none { 42u8 }",
+            2,
+            b"need(off, w)",
+        ),
+        neg_case(
+            "sum-cap-unbounded-fallback-refused",
+            b"data Buf [copy] { length: u64; }\n"
+            b"machine need(off: u64, w: u64) -> u8 requires off + w <= 32u64 { 1u8 }\n"
+            b"machine bad(buf: @mutable Buf, off: u64, w: u64) -> u8 {\n"
+            b"    let bounded: u64 = match buf.length <= 32u64 { true -> buf.length, false -> 33u64 };\n"
+            b"    match bounded < w || off > bounded - w { true -> 0u8, false -> need(off, w) }\n"
+            b"}\n"
+            b"machine main() -> u8 reaches none { 42u8 }",
+            2,
+            b"need(off, w)",
+        ),
+        neg_case(
+            "sum-cap-looser-arm-guard-refused",
+            b"data Buf [copy] { length: u64; }\n"
+            b"machine need(off: u64, w: u64) -> u8 requires off + w <= 32u64 { 1u8 }\n"
+            b"machine bad(buf: @mutable Buf, off: u64, w: u64) -> u8 {\n"
+            b"    let bounded: u64 = match buf.length <= 40u64 { true -> buf.length, false -> 32u64 };\n"
+            b"    match bounded < w || off > bounded - w { true -> 0u8, false -> need(off, w) }\n"
+            b"}\n"
+            b"machine main() -> u8 reaches none { 42u8 }",
+            2,
+            b"need(off, w)",
+        ),
+        neg_case(
+            "sum-cap-missing-nonunderflow-refused",
+            b"data Buf [copy] { length: u64; }\n"
+            b"machine need(off: u64, w: u64) -> u8 requires off + w <= 32u64 { 1u8 }\n"
+            b"machine bad(buf: @mutable Buf, off: u64, w: u64) -> u8 {\n"
+            b"    let bounded: u64 = match buf.length <= 32u64 { true -> buf.length, false -> 32u64 };\n"
+            b"    match off > bounded - w { true -> 0u8, false -> need(off, w) }\n"
+            b"}\n"
+            b"machine main() -> u8 reaches none { 42u8 }",
+            2,
+            b"- w",
+        ),
+        neg_case(
+            "match-bool-swapped-branch-refused",
+            b"data Row [copy] { kind: u8; idx: u64; }\n"
+            b"machine bad(row: Row, a: @[u64], b: @[u64]) -> u64 {\n"
+            b"    let has_sym: bool = match row.kind == 1u8 { true -> row.idx < a.length, false -> row.idx < b.length };\n"
+            b"    match has_sym {\n"
+            b"        false -> 0u64,\n"
+            b"        true -> match row.kind == 1u8 { true -> b[row.idx], false -> a[row.idx] }\n"
+            b"    }\n"
+            b"}\n"
+            b"machine main() -> u8 reaches none { 42u8 }",
+            2,
+            b"b[row.idx]",
+        ),
+        neg_case(
+            "match-bool-different-cond-refused",
+            b"data Row [copy] { kind: u8; idx: u64; }\n"
+            b"machine bad(row: Row, a: @[u64], b: @[u64]) -> u64 {\n"
+            b"    let has_sym: bool = match row.kind == 1u8 { true -> row.idx < a.length, false -> row.idx < b.length };\n"
+            b"    match has_sym {\n"
+            b"        false -> 0u64,\n"
+            b"        true -> match row.kind == 2u8 { true -> a[row.idx], false -> 0u64 }\n"
+            b"    }\n"
+            b"}\n"
+            b"machine main() -> u8 reaches none { 42u8 }",
+            2,
+            b"a[row.idx]",
+        ),
+        neg_case(
+            "match-bool-mutable-cond-refused",
+            b"machine bad(k0: u8, idx: u64, a: @[u64], b: @[u64]) -> u64 {\n"
+            b"    mutable k: u8 = k0;\n"
+            b"    let has_sym: bool = match k == 1u8 { true -> idx < a.length, false -> idx < b.length };\n"
+            b"    match has_sym {\n"
+            b"        false -> 0u64,\n"
+            b"        true -> match k == 1u8 { true -> a[idx], false -> b[idx] }\n"
+            b"    }\n"
+            b"}\n"
+            b"machine main() -> u8 reaches none { 42u8 }",
+            2,
+            b"a[idx]",
+        ),
+        neg_case(
+            "match-bool-only-one-arm-implies-refused",
+            b"machine bad(flag: bool, x: u64, a: @[u64], b: @[u64]) -> u64 {\n"
+            b"    let ok: bool = match flag { true -> x < a.length, false -> x < b.length };\n"
+            b"    match ok { true -> a[x], false -> 0u64 }\n"
+            b"}\n"
+            b"machine main() -> u8 reaches none { 42u8 }",
+            2,
+            b"a[x]",
+        ),
+        neg_case(
+            "match-bool-negated-guard-refused",
+            b"data Row [copy] { kind: u8; idx: u64; }\n"
+            b"machine bad(row: Row, a: @[u64], b: @[u64]) -> u64 {\n"
+            b"    let has_sym: bool = match row.kind == 1u8 { true -> row.idx < a.length, false -> row.idx < b.length };\n"
+            b"    match has_sym {\n"
+            b"        false -> 0u64,\n"
+            b"        true -> match row.kind != 1u8 { true -> a[row.idx], false -> 0u64 }\n"
+            b"    }\n"
+            b"}\n"
+            b"machine main() -> u8 reaches none { 42u8 }",
+            2,
+            b"a[row.idx]",
+        ),
+    ]
+
+    return (
+        [
+            ("local-max-sub-and-cast-slice-alias",
+             encode([("app", 1)], [], [(0, pos_max_and_cast)], 0, b"main", paths=["main.omg"])[0], 42),
+            ("bounded-match-sum-cap-and-general-match-bool",
+             encode([("app", 1)], [], [(0, pos_sum_cap_and_match_bool)], 0, b"main", paths=["main.omg"])[0], 42),
+        ],
+        neg_cases,
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -26819,6 +27147,9 @@ if __name__ == "__main__":
     pb_pr130_pos, pb_pr130_neg = policy_binary_guarded_local_return_cast_rank_and_projected_local_cases()
     programs.extend(pb_pr130_pos)
     refusals.extend(pb_pr130_neg)
+    lm_pr131_pos, lm_pr131_neg = local_max_cast_slice_sum_cap_and_match_bool_cases()
+    programs.extend(lm_pr131_pos)
+    refusals.extend(lm_pr131_neg)
     run_cases(__doc__, programs, refusals)
 
 

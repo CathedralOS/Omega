@@ -1300,7 +1300,8 @@ machine OmegaScalarCompiler::prove_difference_const(
 // Both operands must denote their checked values from the comparison. A
 // residual capacity is usable only after its subtraction passed the Exact check.
 machine OmegaScalarCompiler::guard_sum_ceiling_at(@mutable self, left: i32, left_offset: i32, left_field: i32,
-    right: i32, right_offset: i32, right_field: i32, low: i32, high: i32, subject: i32, other: i32, strict: i32) -> i32 {
+    right: i32, right_offset: i32, right_field: i32, low: i32, high: i32, subject: i32, other: i32, strict: i32,
+    scope: i32, scope_truth: i32, use_active: i32, stable_only: i32) -> i32 {
     transition self.value_kinds[subject] {
         OmegaCheckedValueKind::ExactAddition -> operator()
         OmegaCheckedValueKind::ExactWordArithmetic -> operator()
@@ -1310,11 +1311,19 @@ machine OmegaScalarCompiler::guard_sum_ceiling_at(@mutable self, left: i32, left
     machine capacity() {
         transition self.value_kinds[other] {
             OmegaCheckedValueKind::ExactSubtraction -> difference(self.parser.binary_expressions[self.value_payloads[other]])
+            OmegaCheckedValueKind::ExactWordArithmetic -> sub_capacity(self.parser.binary_expressions[self.parser.expressions[other].payload0])
+            OmegaCheckedValueKind::WidthBoundArithmetic -> sub_capacity(self.parser.binary_expressions[self.parser.expressions[other].payload0])
+            _ -> return 0
+        }
+    }
+    machine sub_capacity(row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Subtract -> difference(row)
             _ -> return 0
         }
     }
     machine difference(row: OmegaBinaryExpressionSyntax) {
-        return (self.literal_below_ceiling(row.left, low, high, strict) == 1) &&
+        return (self.guard_expr_below_word_ceiling(row.left, low, high, strict, scope, scope_truth, use_active, stable_only) == 1) &&
             (self.same_sum_places_at(left, left_offset, left_field, right, right_offset, right_field, subject, row.right) == 1);
     }
     machine operator() {
@@ -1325,8 +1334,121 @@ machine OmegaScalarCompiler::guard_sum_ceiling_at(@mutable self, left: i32, left
         }
     }
     machine operands(sum: OmegaBinaryExpressionSyntax) {
-        return (self.literal_below_ceiling(other, low, high, strict) == 1) &&
+        return (self.guard_expr_below_word_ceiling(other, low, high, strict, scope, scope_truth, use_active, stable_only) == 1) &&
             (self.same_sum_places_at(left, left_offset, left_field, right, right_offset, right_field, sum.left, sum.right) == 1);
+    }
+}
+
+machine OmegaScalarCompiler::guard_expr_below_word_ceiling(
+    @mutable self, expr: i32, low: i32, high: i32, strict: i32,
+    scope: i32, scope_truth: i32, use_active: i32, stable_only: i32
+) -> i32 {
+    return (self.literal_below_ceiling(expr, low, high, strict) == 1) ||
+        (self.transitive_guard_word_ceiling(expr, low, high, strict, scope, scope_truth, use_active, stable_only) == 1) ||
+        (self.match_expr_below_word_ceiling(expr, low, high, strict) == 1);
+}
+
+// Prove that an immutable value initialized from a pure MatchExpr is bounded
+// by `(low, high)` (or `+ 1` when `strict == 1`): every arm and fallback must
+// be either a constant below the ceiling or a scalar place whose ceiling is
+// directly implied by that arm's pure branch condition.
+machine OmegaScalarCompiler::match_expr_below_word_ceiling(
+    @mutable self, expr: i32, low: i32, high: i32, strict: i32
+) -> i32 {
+    let origin: i32 = self.immutable_value_source(expr);
+    transition self.value_kinds[origin] {
+        OmegaCheckedValueKind::MatchExpr -> limit(self.parser.expressions[origin])
+        _ -> return 0
+    }
+    machine limit(row: OmegaExpressionSyntax) {
+        transition row.payload1 >= 0 {
+            true -> cap(row)
+            _ -> return 0
+        }
+    }
+    machine cap(row: OmegaExpressionSyntax) {
+        transition strict {
+            0 -> walk(row, row.payload0, low, high, -1, 0)
+            _ -> strict_cap(row)
+        }
+    }
+    machine strict_cap(row: OmegaExpressionSyntax) {
+        transition (low == -1) && (high == -1) {
+            true -> return 0
+            _ -> walk(row, row.payload0, omega_next_limb(low), omega_next_high(low, high), -1, 0)
+        }
+    }
+    machine walk(row: OmegaExpressionSyntax, idx: i32, cap_low: i32, cap_high: i32, single_cond: i32, arm_count: i32) {
+        transition idx >= 0 {
+            true -> check_arm(row, self.parser.match_arms[idx], cap_low, cap_high, single_cond, arm_count)
+            _ -> check_fallback(row, cap_low, cap_high, single_cond)
+        }
+    }
+    machine check_arm(row: OmegaExpressionSyntax, choice: OmegaValueMatchArm,
+        cap_low: i32, cap_high: i32, single_cond: i32, arm_count: i32) {
+        transition (self.pure_value(choice.condition) == 1) && (self.pure_value(choice.value) == 1) {
+            true -> check_arm_cond(row, choice, cap_low, cap_high, arm_count)
+            _ -> return 0
+        }
+    }
+    machine check_arm_cond(row: OmegaExpressionSyntax, choice: OmegaValueMatchArm,
+        cap_low: i32, cap_high: i32, arm_count: i32) {
+        transition row.payload2 < 0 {
+            true -> check_arm_val(row, choice, cap_low, cap_high, choice.condition, arm_count)
+            _ -> check_arm_val(row, choice, cap_low, cap_high, -1, arm_count)
+        }
+    }
+    machine check_arm_val(row: OmegaExpressionSyntax, choice: OmegaValueMatchArm,
+        cap_low: i32, cap_high: i32, arm_cond: i32, arm_count: i32) {
+        transition self.match_arm_below_word_ceiling(choice.value, cap_low, cap_high, arm_cond, 1) {
+            1 -> next_arm(row, choice, cap_low, cap_high, arm_cond, arm_count + 1)
+            _ -> return 0
+        }
+    }
+    machine next_arm(row: OmegaExpressionSyntax, choice: OmegaValueMatchArm,
+        cap_low: i32, cap_high: i32, arm_cond: i32, arm_count: i32) {
+        transition (arm_count == 1) && (choice.next_arm < 0) {
+            true -> walk(row, choice.next_arm, cap_low, cap_high, arm_cond, arm_count)
+            _ -> walk(row, choice.next_arm, cap_low, cap_high, -1, arm_count)
+        }
+    }
+    machine check_fallback(row: OmegaExpressionSyntax, cap_low: i32, cap_high: i32, single_cond: i32) {
+        transition self.pure_value(row.payload1) {
+            1 -> return self.match_arm_below_word_ceiling(row.payload1, cap_low, cap_high, single_cond, 0)
+            _ -> return 0
+        }
+    }
+}
+
+machine OmegaScalarCompiler::match_arm_below_word_ceiling(
+    @mutable self, value: i32, cap_low: i32, cap_high: i32, arm_cond: i32, arm_truth: i32
+) -> i32 {
+    transition self.literal_below_ceiling(value, cap_low, cap_high, 0) {
+        1 -> return 1
+        _ -> check_place()
+    }
+    machine check_place() {
+        transition arm_cond >= 0 {
+            true -> place_kind()
+            _ -> return 0
+        }
+    }
+    machine place_kind() {
+        transition self.value_kinds[value] {
+            OmegaCheckedValueKind::Place -> place_guard()
+            _ -> return 0
+        }
+    }
+    machine place_guard() {
+        let root: i32 = self.place_roots[value];
+        let off: i32 = self.place_offsets[value];
+        transition (root >= 0) && (off >= 0) && (self.place_extent[value] == 8) &&
+            (omega_unsigned_width(self.place_types[value]) > 0) {
+            true -> return self.predicate_implies_in_scope(
+                OmegaGuardGoal::WordCeiling(root, off, cap_low, cap_high),
+                arm_cond, arm_truth, arm_cond, arm_truth, 0, 0, 0)
+            _ -> return 0
+        }
     }
 }
 

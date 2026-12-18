@@ -1458,9 +1458,10 @@ machine OmegaScalarCompiler::prove_actual_scalar_order(
         }
     }
     machine full_width() {
-        transition self.value_kinds[right] {
-            OmegaCheckedValueKind::WideLiteral -> literal_ceiling(self.value_payloads[right], self.wide_literal_highs[right])
-            OmegaCheckedValueKind::Literal -> literal_ceiling(self.value_payloads[right], 0)
+        let rsrc: i32 = self.immutable_value_source(right);
+        transition self.value_kinds[rsrc] {
+            OmegaCheckedValueKind::WideLiteral -> literal_ceiling(self.value_payloads[rsrc], self.wide_literal_highs[rsrc])
+            OmegaCheckedValueKind::Literal -> literal_ceiling(self.value_payloads[rsrc], 0)
             _ -> full_width_left(self.immutable_value_source(left))
         }
     }
@@ -1509,9 +1510,15 @@ machine OmegaScalarCompiler::prove_actual_scalar_order(
     }
     machine literal_ceiling(low: i32, high: i32) {
         transition strict {
-            0 -> return self.prove_word_ceiling(source, state_index, before, left, low, high, guard, truth)
-            _ -> return ((low != 0) || (high != 0)) && (self.prove_word_ceiling(source, state_index, before, left,
-                omega_previous_limb(low), omega_previous_high(low, high), guard, truth) == 1)
+            0 -> literal_ceiling_result(self.prove_word_ceiling(source, state_index, before, left, low, high, guard, truth))
+            _ -> literal_ceiling_result(((low != 0) || (high != 0)) && (self.prove_word_ceiling(source, state_index, before, left,
+                omega_previous_limb(low), omega_previous_high(low, high), guard, truth) == 1))
+        }
+    }
+    machine literal_ceiling_result(ok: i32) {
+        transition ok {
+            1 -> return 1
+            _ -> full_width_left(self.immutable_value_source(left))
         }
     }
     machine bases(a: i32, b: i32) {
@@ -3316,6 +3323,18 @@ machine OmegaScalarCompiler::prove_index_at_length(@mutable self, source: @[u8],
     machine direct_record_field(origin: i32) {
         transition self.value_kinds[origin] {
             OmegaCheckedValueKind::Place -> direct_record_field_check(origin)
+            OmegaCheckedValueKind::RepresentationCast -> direct_widened_cast(origin)
+            _ -> base(self.order_base(index))
+        }
+    }
+    machine direct_widened_cast(origin: i32) {
+        let inner: i32 = self.value_payloads[origin];
+        let src_w: i32 = omega_unsigned_width(self.cell_types[98304 + inner]);
+        let dst_w: i32 = omega_unsigned_width(self.cell_types[98304 + origin]);
+        transition (origin != index) && (inner >= 0) && (src_w > 0) && (dst_w >= src_w) &&
+            (self.parameter_order(source, state_index, before,
+                self.ordered_scalar_cell(source, state_index, before, origin, 1, 1), 0, slot, 8, guard, truth, strict) == 1) {
+            true -> return 1
             _ -> base(self.order_base(index))
         }
     }
