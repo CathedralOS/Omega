@@ -328,3 +328,38 @@ public machine test_wired_subject_encoding_entrypoints()
     mutable tiny: |fs|::BoundedEncoder = |ep|::subject_encoding_encoder_counting(2u64);
     assert_true(|ep|::subject_encoding_encode_optional_alias(@mutable tiny, true, 4u64, 97u8, 16u64) != |fs|::ENC_OK);
 }
+
+machine fill_service_lens_loop(
+    lens: @mutable [u64],
+    idx: u64
+)
+    requires idx <= lens.length
+    terminates by lens.length - idx
+{
+    transition (idx >= lens.length) {
+        true -> {},
+        false -> {
+            lens[idx] = 3u64;
+            fill_service_lens_loop(lens, idx + 1u64)
+        }
+    }
+}
+
+public machine test_unbounded_slice_encode_reach_32()
+    satisfies SubjectEncodingTests::run
+    crashes? Trap
+{
+    // 32 services (> legacy 8-service cap): 4-byte count + 32 * (4-byte len + 3-byte name) = 228 bytes
+    mutable lens: [u64; 32];
+    fill_service_lens_loop(@mutable lens[..], 0u64);
+    mutable enc: |fs|::BoundedEncoder = |fs|::encoder_new(256u64, 512u64);
+    assert_true(|sse|::encode_reach_slice(@mutable enc, @lens[..], 16u64) == |fs|::ENC_OK);
+    assert_true(enc.len == 228u64);
+    // First 4 bytes are little-endian service count 32u32
+    assert_true(enc.buf[0] == 32u8 && enc.buf[1] == 0u8 && enc.buf[2] == 0u8 && enc.buf[3] == 0u8);
+
+    // Empty slice short-circuits after 4-byte count
+    mutable empty_enc: |fs|::BoundedEncoder = |fs|::encoder_counting(64u64);
+    assert_true(|sse|::encode_reach_slice(@mutable empty_enc, @lens[0u64..0u64], 16u64) == |fs|::ENC_OK);
+    assert_true(empty_enc.len == 4u64);
+}

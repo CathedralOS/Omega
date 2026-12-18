@@ -170,3 +170,53 @@ public machine test_transaction_forward_recovery_and_inspection_open()
     assert_eq_u64(|wat|::plan_inspection_open(true, false, false), |wat|::INSPECT_ERR_BUSY);
     assert_eq_u64(|wat|::plan_inspection_open(true, true, true), |wat|::INSPECT_ERR_IO);
 }
+
+machine fill_captured_tree_rows_loop(
+    rows: @mutable [|wat|::CapturedTreeRow],
+    idx: u64
+)
+    requires rows.length <= 1024u64 && idx <= rows.length
+    terminates by rows.length - idx
+{
+    transition (idx >= rows.length) {
+        true -> {},
+        false -> {
+            let row: |wat|::CapturedTreeRow = match idx == 0u64 {
+                true -> |wat|::CapturedTreeRow {
+                        parent_dir_id: 1u64,
+                        self_dir_id: 10u64,
+                        node_kind: |wat|::NODE_DIR,
+                        byte_len: 0u64
+                    },
+                false -> |wat|::CapturedTreeRow {
+                        parent_dir_id: 10u64,
+                        self_dir_id: 100u64 + idx,
+                        node_kind: |wat|::NODE_FILE,
+                        byte_len: 25u64
+                    }
+            };
+            rows[idx] = row;
+            fill_captured_tree_rows_loop(rows, idx + 1u64)
+        }
+    }
+}
+
+public machine test_unbounded_slice_workspace_member_projection_48()
+    satisfies WorkspaceAcquisitionAndTransactionTests::run
+    crashes? Trap
+{
+    // 1 member dir + 47 descendant files * 25 bytes = 1175 bytes (> legacy 8-entry cap)
+    mutable rows: [|wat|::CapturedTreeRow; 48];
+    fill_captured_tree_rows_loop(@mutable rows[..], 0u64);
+
+    let ok: |wat|::MemberProjectionResult = |wat|::project_workspace_member_single_pass_slice(@rows[..], 10u64, 5u64, 25u64, 60u64, 2000u64);
+    assert_eq_u64(ok.status, |wat|::PROJ_OK);
+    assert_eq_u64(ok.projected_count, 47u64);
+    assert_eq_u64(ok.total_entries, 52u64);
+    assert_eq_u64(ok.total_bytes, 1200u64);
+    assert_eq_u64(ok.tree_scans, 1u64);
+
+    // Byte ceiling enforcement
+    let over: |wat|::MemberProjectionResult = |wat|::project_workspace_member_single_pass_slice(@rows[..], 10u64, 5u64, 25u64, 60u64, 1199u64);
+    assert_eq_u64(over.status, |wat|::PROJ_ERR_CEILING_EXCEEDED);
+}
