@@ -26,3 +26,19 @@ public machine retain_formation_terms(
 ) -> |hlp|::FormationResult {
     |hlp|::retain_formation_terms(nodes, node_count, root)
 }
+
+public machine retain_formation_terms_into(
+    nodes: @[|hlp|::FormationNode],
+    node_count: u64,
+    root: u64,
+    stack: @mutable [u64]
+) -> |hlp|::FormationResult {
+    |hlp|::retain_formation_terms_into(nodes, node_count, root, stack)
+}
+
+public machine plan_within_clause_call_with_guards(
+    input: @|hlp|::WithinClauseCallInput,
+    crash_guards_false: @[bool]
+) -> |hlp|::WithinClauseCallResult {
+    |hlp|::plan_within_clause_call_with_guards(input, crash_guards_false)
+}

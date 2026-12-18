@@ -251,3 +251,107 @@ public machine test_terms_helpers_and_applied_entrypoints_wiring()
     let res: |ao|::CallbackRelationResult = |entry|::plan_callback_result_relation(@cb);
     assert_true(res.status != |ao|::ao_ok());
 }
+
+machine init_deep_formation_tree_step(
+    nodes: @mutable [|hlp|::FormationNode],
+    depth: u64,
+    idx: u64
+)
+    requires depth <= 20u64
+    requires nodes.length >= 41u64
+    requires idx <= depth
+    terminates by depth - idx
+{
+    match idx == depth {
+        true -> {
+            nodes[depth + depth] = |hlp|::FormationNode {
+                kind: |hlp|::term_scalar(),
+                child_count: 0u64,
+                child0: 0u64,
+                child1: 0u64
+            };
+        },
+        false -> {
+            let next_ctor: u64 = match idx + 1u64 == depth {
+                true -> depth + depth,
+                false -> idx + 1u64
+            };
+            nodes[idx] = |hlp|::FormationNode {
+                kind: |hlp|::term_constructed(),
+                child_count: 2u64,
+                child0: depth + idx,
+                child1: next_ctor
+            };
+            nodes[depth + idx] = |hlp|::FormationNode {
+                kind: |hlp|::term_scalar(),
+                child_count: 0u64,
+                child0: 0u64,
+                child1: 0u64
+            };
+            init_deep_formation_tree_step(nodes, depth, idx + 1u64)
+        }
+    }
+}
+
+public machine test_formation_retention_unbounded_stack_and_crash_guards_twins()
+    satisfies Stage05ClauseTermsHelpersAndAppliedTests::run
+    crashes? Trap
+{
+    // Depth-20 binary tree: pushes stack depth to 21 (>16) and takes 41 steps (>32).
+    mutable nodes: [|hlp|::FormationNode; 41];
+    init_deep_formation_tree_step(@mutable nodes[..], 20u64, 0u64);
+
+    // Positive twin: caller-owned 32-slot stack retains all 21 scalars.
+    mutable stack_32: [u64; 32];
+    let ok_res: |hlp|::FormationResult = |entry|::retain_formation_terms_into(@nodes[..], 41u64, 0u64, @mutable stack_32[..]);
+    assert_true(ok_res.status == |hlp|::hlp_ok());
+    assert_true(ok_res.retained_scalars == 21u64);
+    assert_true(!ok_res.skipped_stack_alloc);
+
+    // Negative twin 1: undersized 16-slot stack and legacy wrapper fail closed with hlp_err_capacity().
+    mutable stack_16: [u64; 16];
+    let short_res: |hlp|::FormationResult = |entry|::retain_formation_terms_into(@nodes[..], 41u64, 0u64, @mutable stack_16[..]);
+    assert_true(short_res.status == |hlp|::hlp_err_capacity());
+    let legacy_res: |hlp|::FormationResult = |hlp|::retain_formation_terms(@nodes[..], 41u64, 0u64);
+    assert_true(legacy_res.status == |hlp|::hlp_err_capacity());
+
+    // Negative twin 2: cyclic unary constructed node exhausts step budget and fails closed.
+    mutable cyclic: [|hlp|::FormationNode; 1];
+    cyclic[0u64] = |hlp|::FormationNode {
+        kind: |hlp|::term_constructed(),
+        child_count: 1u64,
+        child0: 0u64,
+        child1: 0u64
+    };
+    let cyc_res: |hlp|::FormationResult = |entry|::retain_formation_terms_into(@cyclic[..], 1u64, 0u64, @mutable stack_32[..]);
+    assert_true(cyc_res.status == |hlp|::hlp_err_capacity());
+
+    // Unbounded crash guards (>4) with fail-closed count > slice length check.
+    mutable base_guards: [bool; 4];
+    let guards_8: [bool; 8] = [true, true, true, true, true, true, true, true];
+    mutable call_in: |hlp|::WithinClauseCallInput = |hlp|::WithinClauseCallInput {
+        type_scope_len: 0u64,
+        type_sources_len: 0u64,
+        actual_places_len: 0u64,
+        has_ensures: true,
+        is_storage_description: false,
+        has_body: true,
+        admit_result: false,
+        requires_count: 0u64,
+        has_reading_clause_calls: false,
+        all_requires_in_enclosing: true,
+        crash_guard_count: 8u64,
+        crash_guards_false: base_guards
+    };
+    let guards_ok: |hlp|::WithinClauseCallResult = |entry|::plan_within_clause_call_with_guards(@call_in, @guards_8[..]);
+    assert_true(guards_ok.status == |hlp|::hlp_ok() && guards_ok.admits_callee);
+
+    call_in.crash_guard_count = 9u64;
+    let guards_short: |hlp|::WithinClauseCallResult = |entry|::plan_within_clause_call_with_guards(@call_in, @guards_8[..]);
+    assert_true(guards_short.status == |hlp|::hlp_err_crash_guard_open());
+
+    let guards_open: [bool; 8] = [true, true, true, true, true, true, false, true];
+    call_in.crash_guard_count = 8u64;
+    let guards_bad: |hlp|::WithinClauseCallResult = |entry|::plan_within_clause_call_with_guards(@call_in, @guards_open[..]);
+    assert_true(guards_bad.status == |hlp|::hlp_err_crash_guard_open());
+}

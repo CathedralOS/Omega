@@ -203,7 +203,7 @@ machine flatten_and_stack_loop(
     out_count: u64,
     steps_left: u64
 ) -> FlattenResult
-    requires sp <= stack.length && stack.length <= 64u64
+    requires sp <= stack.length
     requires out_count <= out_conjuncts.length
     ensures result.count <= out_conjuncts.length
     terminates by steps_left
@@ -222,7 +222,7 @@ machine flatten_and_stack_loop(
                             let node: ExprNodeRow = nodes[cur];
                             match node.kind == EXPR_AND && !node.has_clause_truth {
                                 true ->
-                                    match next_sp + 2u64 > stack.length {
+                                    match next_sp + 1u64 >= stack.length {
                                         true -> FlattenResult { status: STATUS_FOREIGN, count: 0u64, used_stack: true },
                                         false -> {
                                             stack[next_sp] = node.right_idx;
@@ -246,12 +246,13 @@ machine flatten_and_stack_loop(
     }
 }
 
-// Mirrors conjunction splitting in form_domain_predicate_for_carrier with a
-// zero-stack fast path for single non-And facts.
-public machine flatten_and_conjuncts(
+// Unbounded scratch-backed conjunction splitting with a zero-stack fast path
+// for single non-And facts.
+public machine flatten_and_conjuncts_into(
     nodes: @[ExprNodeRow],
     root_idx: u64,
-    out_conjuncts: @mutable [u64]
+    out_conjuncts: @mutable [u64],
+    stack: @mutable [u64]
 ) -> FlattenResult
     ensures result.count <= out_conjuncts.length
 {
@@ -268,30 +269,35 @@ public machine flatten_and_conjuncts(
                             FlattenResult { status: STATUS_OK, count: 1u64, used_stack: false }
                         }
                     },
-                false -> {
-                    mutable stack: [u64; 16] = [
-                        root.right_idx,
-                        root.left_idx,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64
-                    ];
-                    flatten_and_stack_loop(nodes, @mutable stack[..], 2u64, out_conjuncts, 0u64, 64u64)
-                }
+                false ->
+                    match stack.length < 2u64 {
+                        true -> FlattenResult { status: STATUS_FOREIGN, count: 0u64, used_stack: true },
+                        false -> {
+                            stack[0u64] = root.right_idx;
+                            stack[1u64] = root.left_idx;
+                            let step_budget: u64 = match nodes.length <= 1048576u64 {
+                                true -> nodes.length * 2u64 + 2u64,
+                                false -> 2097154u64
+                            };
+                            flatten_and_stack_loop(nodes, stack, 2u64, out_conjuncts, 0u64, step_budget)
+                        }
+                    }
             }
         }
     }
+}
+
+// Mirrors conjunction splitting in form_domain_predicate_for_carrier with a
+// zero-stack fast path for single non-And facts (legacy 16-slot wrapper).
+public machine flatten_and_conjuncts(
+    nodes: @[ExprNodeRow],
+    root_idx: u64,
+    out_conjuncts: @mutable [u64]
+) -> FlattenResult
+    ensures result.count <= out_conjuncts.length
+{
+    mutable stack: [u64; 16];
+    flatten_and_conjuncts_into(nodes, root_idx, out_conjuncts, @mutable stack[..])
 }
 
 machine contains_param_symbol_loop(
