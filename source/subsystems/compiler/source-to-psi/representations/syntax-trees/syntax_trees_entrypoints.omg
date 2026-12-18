@@ -1,0 +1,54 @@
+// Canonical package entrypoints wiring the root modules of
+// `source/subsystems/compiler/source-to-psi/representations/syntax-trees`.
+
+use declarations.omg;
+use mathematics.omg as math;
+use syntax_trees.omg as trees;
+use storage/relocation.omg as rel;
+
+public machine clear_tables(
+    tables: @mutable |trees|::SyntaxTreeTables
+) {
+    |trees|::clear(tables);
+}
+
+public machine operand_checkpoint(
+    tables: @|trees|::SyntaxTreeTables
+) -> |trees|::OperandCheckpoint {
+    |trees|::operand_checkpoint(tables)
+}
+
+public machine rewind_operand(
+    tables: @mutable |trees|::SyntaxTreeTables,
+    checkpoint: |trees|::OperandCheckpoint
+) {
+    |trees|::rewind_operand(tables, checkpoint);
+}
+
+public machine pattern_at(
+    tables: @|trees|::SyntaxTreeTables,
+    terminal: bool,
+    slot: u64
+) -> |trees|::PatternEntry {
+    |trees|::pattern_at(tables, terminal, slot)
+}
+
+public machine subject_at(
+    tables: @|trees|::SyntaxTreeTables,
+    terminal: bool,
+    slot: u64
+) -> |rel|::PageHandle {
+    |trees|::subject_at(tables, terminal, slot)
+}
+
+public machine package_declaration(
+    path: |rel|::PageHandleSpan
+) -> |declarations|::PackageDeclaration {
+    |declarations|::PackageDeclaration { path: path }
+}
+
+public machine math_ordinary_type(
+    reference: |rel|::PageHandle
+) -> |math|::TypeNode {
+    |math|::TypeNode::Ordinary { reference: reference }
+}

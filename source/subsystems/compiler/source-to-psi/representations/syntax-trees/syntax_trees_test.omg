@@ -4,6 +4,10 @@ use expressions/values.omg;
 use statements/control_flow.omg;
 use names/identifiers.omg as id;
 use storage/relocation.omg as rel;
+use declarations.omg;
+use mathematics.omg as math;
+use syntax_trees.omg as trees;
+use syntax_trees_entrypoints.omg as entry;
 
 public data SyntaxTreesTestBufs {
     arena: |id|::IdentifierTextArena;
@@ -499,4 +503,37 @@ public machine test_path_offsets_beyond_the_owned_text_capacity(
     let normalized: |id|::Identifier = |id|::ident_from_path(@source[..], @mutable bufs.arena, @members[..]);
     require_true(normalized.kind == |id|::IDENT_KIND_OWNED && bufs.arena.owned_len == 4);
     require_true(text_matches(@bufs.arena.owned_bytes[0..4], "A::B", 0));
+}
+
+public machine test_syntax_trees_entrypoints_wiring(
+    bufs: @mutable SyntaxTreesTestBufs
+)
+    satisfies SyntaxTreesTests::run
+    crashes? Trap
+{
+    let _arena_ok: bool = bufs.arena.owned_len <= bufs.arena.owned_bytes.length;
+    require_true(_arena_ok);
+
+    mutable tables: |trees|::SyntaxTreeTables;
+    |entry|::clear_tables(@mutable tables);
+    let cp: |trees|::OperandCheckpoint = |entry|::operand_checkpoint(@tables);
+    let inserted: |rel|::PageHandle = |values|::insert(
+        @mutable tables.expressions,
+        1u32,
+        |rel|::SyntaxSourceSpan { .. },
+        |values|::ExpressionNode::Boolean { value: true }
+    );
+    require_true(inserted.arena_index == 1u32 && tables.expressions.count == 1u64);
+    |entry|::rewind_operand(@mutable tables, cp);
+    require_true(tables.expressions.count == 0u64);
+
+    // Fail-closed: empty tables return missing pattern and empty subject handle.
+    let missing_pat: |trees|::PatternEntry = |entry|::pattern_at(@tables, false, 0u64);
+    let missing_subj: |rel|::PageHandle = |entry|::subject_at(@tables, true, 0u64);
+    require_true(!missing_pat.found && missing_subj.arena_index == 0u32);
+
+    // declarations & mathematics root wrappers preserve spans and handles.
+    let pkg: |declarations|::PackageDeclaration = |entry|::package_declaration(|rel|::PageHandleSpan { start: inserted, count: 2u32 });
+    let ty: |math|::TypeNode = |entry|::math_ordinary_type(inserted);
+    require_true(pkg.path.start.arena_index == 1u32 && pkg.path.count == 2u32 && (ty in |math|::TypeNode::Ordinary));
 }
