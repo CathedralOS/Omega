@@ -2,7 +2,7 @@
 // parking/re-entering, cleanup frontier delta overlay, and concrete scalar spills.
 
 use cleanup_delta.omg as cd;
-use frame_and_cleanup_entrypoints.omg as entry;
+use frame_and_cleanup.omg as entry;
 use frame_store.omg as fs;
 use scalar_spills.omg as sp;
 

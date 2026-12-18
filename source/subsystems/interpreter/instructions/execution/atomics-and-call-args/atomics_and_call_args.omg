@@ -1,6 +1,9 @@
-// Unified package entrypoint for `interpreter/instructions/execution/atomics-and-call-args`:
-// wires atomic u64 execution, call-argument carrier partitioning, and
-// component-reference origin resolution behind one surface.
+// Package entry point for `interpreter_atomics_and_call_args`.
+//
+// Directory map:
+// - `atomic_operations.omg`: atomic u64 execution and ordering checks.
+// - `call_arguments.omg`: call-argument carrier partitioning.
+// - `component_references.omg`: component reference origin resolution.
 
 use atomic_operations.omg as atom;
 use call_arguments.omg as args;

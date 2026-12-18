@@ -3,7 +3,7 @@
 // processor state / descriptor table / TSS activation.
 
 use processor_state.omg as proc;
-use vm_and_processor_entrypoints.omg as entry;
+use vm_and_processor.omg as entry;
 use vm_dispatch.omg as vm;
 
 public trait VmAndProcessorTests {

@@ -2,7 +2,7 @@
 // call-argument carrier partitioning, and component reference re-anchoring.
 
 use atomic_operations.omg as atom;
-use atomics_and_call_args_entrypoints.omg as entry;
+use atomics_and_call_args.omg as entry;
 use call_arguments.omg as args;
 use component_references.omg as cref;
 

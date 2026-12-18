@@ -1,6 +1,9 @@
-// Unified package entrypoint for `interpreter/instructions/execution/frame-and-cleanup`:
-// wires cleanup-frontier delta overlays, intrusive frame-store slots, and
-// concrete scalar spill codecs behind one surface.
+// Package entry point for `interpreter_frame_and_cleanup`.
+//
+// Directory map:
+// - `cleanup_delta.omg`: cleanup-frontier delta overlays.
+// - `frame_store.omg`: intrusive free-list frame store parking/re-entry.
+// - `scalar_spills.omg`: concrete scalar spill codecs.
 
 use cleanup_delta.omg as cd;
 use frame_store.omg as fs;

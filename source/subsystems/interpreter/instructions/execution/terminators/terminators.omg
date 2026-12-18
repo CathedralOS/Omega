@@ -1,6 +1,10 @@
-// Unified package entrypoint for `interpreter/instructions/execution/terminators`:
-// wires cleanup frontier deltas, return completion, structural return checks,
-// and terminator successor/external-completion dispatch behind one surface.
+// Package entry point for `interpreter_terminators`.
+//
+// Directory map:
+// - `cleanup_delta.omg`: terminator cleanup frontier deltas.
+// - `return_completion.omg`: return completion and opened-owner installation.
+// - `structural_return.omg`: range-scoped structural return frontier checks.
+// - `terminator_dispatch.omg`: successor and external-completion dispatch.
 
 use cleanup_delta.omg as cd;
 use return_completion.omg as rc;

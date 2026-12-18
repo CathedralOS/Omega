@@ -3,7 +3,7 @@ use call_dispatch.omg as cd;
 use component_arguments.omg as carg;
 use component_contents_and_scalars.omg as ccs;
 use component_dispatch.omg as comp;
-use calls_and_components_entrypoints.omg as cc_ep;
+use calls_and_components.omg as cc_ep;
 
 public trait CallsAndComponentsTests {
     machine run()
