@@ -1,0 +1,1171 @@
+//! Machine and state signature contract lowering and canonical clause text formatting.
+
+use super::*;
+
+pub(crate) fn lower_machine_contracts(
+    context: &mut SideTableContext<'_>,
+    machine_id: MachineId,
+    conformance: Option<syntax_trees::item::ItemHandle>,
+    spec_type_args: &[u32],
+    machine_decl: &Machine,
+    state: Option<&State>,
+    signature: &mut Signature,
+) -> Checked<()> {
+    let enclosing_conf_type_params = enclosing_conformance_type_parameters(context, machine_decl);
+    let has_type_params = super::super::declarations::needs_static_arguments(context, machine_decl)
+        || enclosing_conf_type_params.is_some_and(|params| !params.is_empty());
+    if has_type_params && spec_type_args.is_empty() {
+        return Ok(());
+    }
+    let mut contracts: Vec<CapabilityContract> = context
+        .syntax
+        .items
+        .capability_contracts(machine_decl.contracts)
+        .to_vec();
+    if let Some(state_node) = state {
+        contracts.extend(
+            context
+                .syntax
+                .items
+                .capability_contracts(state_node.contracts)
+                .iter()
+                .cloned(),
+        );
+    }
+    let has_param_or_return_domains = state.is_some_and(|state_node| {
+        context
+            .syntax
+            .items
+            .state_parameters(state_node.parameters)
+            .iter()
+            .any(|&param_handle| {
+                let param = context.syntax.items.state_parameter(param_handle);
+                type_reference_has_non_policy_domain(context, param.type_reference)
+            })
+            || (state_node.return_type.is_valid()
+                && type_reference_has_non_policy_domain(context, state_node.return_type))
+    });
+    let has_satisfies = !machine_decl.satisfies.is_empty() || enclosing_conf_type_params.is_some();
+    if contracts.is_empty()
+        && !has_param_or_return_domains
+        && !has_satisfies
+        && !indexed_signature(context, signature)
+    {
+        maybe_synthesize_pure_boolean_literal_ensures(
+            context,
+            machine_id,
+            spec_type_args,
+            machine_decl,
+            state,
+            signature,
+        )?;
+        return Ok(());
+    }
+
+    let mut requires_scope =
+        ClauseScope::from_signature(context, machine_id, spec_type_args, state, signature, false);
+    let mut ensures_scope =
+        ClauseScope::from_signature(context, machine_id, spec_type_args, state, signature, true);
+    requires_scope.conformance = conformance;
+    ensures_scope.conformance = conformance;
+    if state.is_some() {
+        for type_param in context
+            .syntax
+            .items
+            .type_parameters(machine_decl.type_parameters)
+        {
+            if matches!(type_param.kind, TypeParameterKind::Value { .. })
+                && !is_theorem_type_parameter(context, type_param)
+            {
+                let name = type_param.name.as_str(context.syntax).to_owned();
+                requires_scope.formal_names.push(name.clone());
+                ensures_scope.formal_names.push(name);
+            }
+        }
+    }
+    ensures_scope.is_boundary_ensures =
+        machine_decl.boundary || is_float_meaning_wrapper(context, machine_decl, state);
+    if let Some(conf_params) = enclosing_conf_type_params {
+        let conf_param_count = context.syntax.items.type_parameters(conf_params).len();
+        let conf_args = &spec_type_args[..spec_type_args.len().min(conf_param_count)];
+        let machine_args = spec_type_args.get(conf_param_count..).unwrap_or(&[]);
+        let conf_const = const_bindings_from_type_params(context, conf_params, conf_args);
+        let conf_composite =
+            composite_const_bindings_from_type_params(context, conf_params, conf_args);
+        let conf_types = type_param_bindings_from_type_params(context, conf_params, conf_args);
+        requires_scope.const_bindings.extend(conf_const.clone());
+        ensures_scope.const_bindings.extend(conf_const);
+        requires_scope
+            .composite_const_bindings
+            .extend(conf_composite.clone());
+        ensures_scope
+            .composite_const_bindings
+            .extend(conf_composite);
+        requires_scope
+            .type_param_bindings
+            .extend(conf_types.clone());
+        ensures_scope.type_param_bindings.extend(conf_types);
+        let const_bindings =
+            const_bindings_from_type_params(context, machine_decl.type_parameters, machine_args);
+        let composite_bindings = composite_const_bindings_from_type_params(
+            context,
+            machine_decl.type_parameters,
+            machine_args,
+        );
+        let type_param_bindings = type_param_bindings_from_type_params(
+            context,
+            machine_decl.type_parameters,
+            machine_args,
+        );
+        requires_scope.const_bindings.extend(const_bindings.clone());
+        ensures_scope.const_bindings.extend(const_bindings);
+        requires_scope
+            .composite_const_bindings
+            .extend(composite_bindings.clone());
+        ensures_scope
+            .composite_const_bindings
+            .extend(composite_bindings);
+        requires_scope
+            .type_param_bindings
+            .extend(type_param_bindings.clone());
+        ensures_scope
+            .type_param_bindings
+            .extend(type_param_bindings);
+    } else {
+        let effective_type_params = if machine_decl.type_parameters.is_empty()
+            && !spec_type_args.is_empty()
+        {
+            let target_span = machine_decl.name.source_span();
+            fn find_enclosing_type_params(
+                syntax: &syntax_trees::SyntaxTrees,
+                machine: &syntax_trees::item::Machine,
+                target_span: source_text::SourceSpan,
+            ) -> Option<arena::HandleSpan<syntax_trees::item::TypeParameter>> {
+                for nested in machine.nested_machines.handles() {
+                    if let Item::Machine(child) = syntax.items.item(nested) {
+                        if child.name.source_span() == target_span {
+                            return Some(machine.type_parameters);
+                        }
+                        if let Some(found) = find_enclosing_type_params(syntax, child, target_span)
+                        {
+                            return if !found.is_empty() {
+                                Some(found)
+                            } else {
+                                Some(machine.type_parameters)
+                            };
+                        }
+                    }
+                }
+                None
+            }
+            context
+                .syntax
+                .roots
+                .items
+                .iter()
+                .find_map(|&root_handle| {
+                    let Item::Machine(root_m) = context.syntax.items.item(root_handle) else {
+                        return None;
+                    };
+                    if root_m.type_parameters.is_empty() {
+                        return None;
+                    }
+                    find_enclosing_type_params(context.syntax, root_m, target_span)
+                })
+                .unwrap_or(machine_decl.type_parameters)
+        } else {
+            machine_decl.type_parameters
+        };
+        let const_bindings =
+            const_bindings_from_type_params(context, effective_type_params, spec_type_args);
+        let composite_bindings = composite_const_bindings_from_type_params(
+            context,
+            effective_type_params,
+            spec_type_args,
+        );
+        let type_param_bindings =
+            type_param_bindings_from_type_params(context, effective_type_params, spec_type_args);
+        requires_scope.const_bindings.extend(const_bindings.clone());
+        ensures_scope.const_bindings.extend(const_bindings);
+        requires_scope
+            .composite_const_bindings
+            .extend(composite_bindings.clone());
+        ensures_scope
+            .composite_const_bindings
+            .extend(composite_bindings);
+        requires_scope
+            .type_param_bindings
+            .extend(type_param_bindings.clone());
+        ensures_scope
+            .type_param_bindings
+            .extend(type_param_bindings);
+    }
+
+    let mut requires_clauses = Vec::new();
+    let mut ensures_clauses = Vec::new();
+    if indexed_signature(context, signature)
+        && let Some(header) = state
+    {
+        bind_signature_indices(
+            context,
+            context
+                .syntax
+                .items
+                .state_parameters(header.parameters)
+                .iter()
+                .map(|&handle| context.syntax.items.state_parameter(handle).type_reference),
+            header.return_type,
+            &requires_scope,
+            &ensures_scope,
+            &mut requires_clauses,
+            &mut ensures_clauses,
+        )?;
+    }
+    let mut authored_crash_routes: Vec<terminal_psi::CrashRouteBucket> = Vec::new();
+
+    if let Some(state_node) = state {
+        for (position, &param_handle) in context
+            .syntax
+            .items
+            .state_parameters(state_node.parameters)
+            .iter()
+            .enumerate()
+        {
+            let param = context.syntax.items.state_parameter(param_handle);
+            expand_formal_domain_predicates(
+                context,
+                &requires_scope,
+                position,
+                param.type_reference,
+                &mut requires_clauses,
+            )?;
+        }
+        if state_node.return_type.is_valid() {
+            expand_result_domain_predicates(
+                context,
+                &ensures_scope,
+                state_node.return_type,
+                signature.result,
+                &mut ensures_clauses,
+            )?;
+        }
+    }
+
+    let mut ensures_texts = Vec::new();
+    if !machine_decl.satisfies.is_empty() {
+        inherit_satisfies_trait_contracts(
+            context,
+            machine_id,
+            machine_decl,
+            &requires_scope,
+            &ensures_scope,
+            signature,
+            &mut requires_clauses,
+            &mut ensures_clauses,
+            &mut ensures_texts,
+            &mut authored_crash_routes,
+        )?;
+    }
+    inherit_enclosing_conformance_trait_contracts(
+        context,
+        machine_id,
+        conformance,
+        machine_decl,
+        &requires_scope,
+        &ensures_scope,
+        signature,
+        &mut requires_clauses,
+        &mut ensures_clauses,
+        &mut ensures_texts,
+        &mut authored_crash_routes,
+    )?;
+
+    let evidence_bindings: Vec<(String, String)> = if !spec_type_args.is_empty() {
+        context
+            .syntax
+            .items
+            .type_parameters(machine_decl.type_parameters)
+            .iter()
+            .zip(spec_type_args.iter())
+            .filter_map(|(param, &raw_arg)| {
+                let TypeParameterKind::Const { type_reference } = param.kind else {
+                    return None;
+                };
+                let item_handle = context.service_implementation(raw_arg, type_reference)?;
+                let Item::Conformance(conf) = context.syntax.items.item(item_handle) else {
+                    return None;
+                };
+                let bound_name = conf.alias.as_ref()?.as_str(context.syntax).to_owned();
+                Some((param.name.as_str(context.syntax).to_owned(), bound_name))
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+
+    let mut requires_texts: Vec<Option<crate::ClauseText>> = vec![None; requires_clauses.len()];
+    ensures_texts.resize(ensures_clauses.len(), None);
+
+    for contract in contracts {
+        let facts: Vec<ProofFact> = context.syntax.items.proof_facts(contract.facts).to_vec();
+        match contract.kind {
+            CapabilityContractKind::Requires => {
+                for fact in facts {
+                    let before = requires_clauses.len();
+                    let rendered = clause_text_from_proof_fact(
+                        context.syntax,
+                        &requires_scope.formal_names,
+                        &requires_scope.const_bindings,
+                        &evidence_bindings,
+                        false,
+                        &fact,
+                    );
+                    lower_signature_fact(
+                        context,
+                        &requires_scope,
+                        fact.clone(),
+                        signature,
+                        false,
+                        &mut requires_clauses,
+                    )?;
+                    let mut rendered = rendered;
+                    if matches!(&requires_clauses[before..], [Proposition::Falsehood])
+                        && let Some(reason) =
+                            array_equation_mismatch(context, &requires_scope, &fact)
+                    {
+                        rendered.pieces = vec![crate::Piece::Text(reason)];
+                    }
+                    requires_texts.resize(requires_clauses.len(), None);
+                    for slot in &mut requires_texts[before..] {
+                        *slot = Some(rendered.clone());
+                    }
+                }
+            }
+            CapabilityContractKind::Ensures => {
+                for fact in facts {
+                    let before = ensures_clauses.len();
+                    let rendered = clause_text_from_proof_fact(
+                        context.syntax,
+                        &ensures_scope.formal_names,
+                        &ensures_scope.const_bindings,
+                        &evidence_bindings,
+                        true,
+                        &fact,
+                    );
+                    lower_signature_fact(
+                        context,
+                        &ensures_scope,
+                        fact,
+                        signature,
+                        true,
+                        &mut ensures_clauses,
+                    )?;
+                    ensures_texts.resize(ensures_clauses.len(), None);
+                    for slot in &mut ensures_texts[before..] {
+                        *slot = Some(rendered.clone());
+                    }
+                }
+            }
+            CapabilityContractKind::Crashes {
+                cause, modality, ..
+            } => {
+                if modality == language_core::OperationalModality::Must {
+                    signature.operational.must_crash = true;
+                } else if facts.is_empty()
+                    && !machine_decl.is_public
+                    && !machine_decl.boundary
+                    && can_narrow_generic_callback_crash(context, &requires_scope, state, cause)
+                {
+                    continue;
+                }
+                if !facts.is_empty() {
+                    let mut guard_clauses = Vec::new();
+                    for fact in facts {
+                        lower_proof_fact(context, &requires_scope, fact, &mut guard_clauses)?;
+                    }
+                    let guard = crash_guard_from_clauses(guard_clauses, machine_id)?;
+                    push_crash_route(&mut authored_crash_routes, cause, guard);
+                } else {
+                    push_crash_route(
+                        &mut authored_crash_routes,
+                        cause,
+                        terminal_psi::CrashRouteGuard::Truth,
+                    );
+                }
+            }
+            CapabilityContractKind::EnsuresForResultCase { result_case } => {
+                lower_ensures_for_result_case(
+                    context,
+                    machine_id,
+                    &ensures_scope,
+                    result_case,
+                    facts,
+                    &mut ensures_clauses,
+                )?;
+                ensures_texts.resize(ensures_clauses.len(), None);
+            }
+        }
+    }
+
+    if !authored_crash_routes.is_empty() {
+        authored_crash_routes.sort_by_key(|bucket| bucket.cause);
+        signature.crashes = crate::body::CrashCeiling::Authored(authored_crash_routes);
+    }
+
+    let mut aligned_requires_texts = Vec::new();
+    if !requires_clauses.is_empty() {
+        let authored_requires = requires_clauses.clone();
+        signature.requires = crate::canonical::clauses(
+            requires_clauses,
+            crate::canonical::Repeated::Merge,
+            machine_id,
+        )?;
+        if requires_texts.iter().any(Option::is_some) {
+            aligned_requires_texts = signature
+                .requires
+                .iter()
+                .enumerate()
+                .map(|(index, clause)| {
+                    authored_requires
+                        .iter()
+                        .enumerate()
+                        .find_map(|(pos, candidate)| {
+                            (candidate == clause)
+                                .then(|| requires_texts.get(pos).and_then(Option::clone))
+                                .flatten()
+                        })
+                        .unwrap_or_else(|| crate::ClauseText {
+                            pieces: vec![crate::Piece::Text(format!("clause {}", index + 1))],
+                            source: None,
+                        })
+                })
+                .collect();
+        }
+    }
+    let mut aligned_ensures_texts = Vec::new();
+    if !ensures_clauses.is_empty() {
+        let authored_ensures = ensures_clauses.clone();
+        signature.ensures = crate::canonical::clauses(
+            ensures_clauses,
+            crate::canonical::Repeated::Merge,
+            machine_id,
+        )?;
+        if ensures_texts.iter().any(Option::is_some) {
+            aligned_ensures_texts = signature
+                .ensures
+                .iter()
+                .enumerate()
+                .map(|(index, clause)| {
+                    authored_ensures
+                        .iter()
+                        .enumerate()
+                        .find_map(|(pos, candidate)| {
+                            (candidate == clause)
+                                .then(|| ensures_texts.get(pos).and_then(Option::clone))
+                                .flatten()
+                        })
+                        .unwrap_or_else(|| crate::ClauseText {
+                            pieces: vec![crate::Piece::Text(format!("clause {}", index + 1))],
+                            source: None,
+                        })
+                })
+                .collect();
+        }
+    } else {
+        maybe_synthesize_pure_boolean_literal_ensures(
+            context,
+            machine_id,
+            spec_type_args,
+            machine_decl,
+            state,
+            signature,
+        )?;
+    }
+    if !aligned_requires_texts.is_empty() || !aligned_ensures_texts.is_empty() {
+        context.set_machine_contract_texts(
+            machine_id,
+            aligned_requires_texts,
+            aligned_ensures_texts,
+        );
+    }
+    Ok(())
+}
+
+pub(crate) fn format_scalar_carrier_name(scalar_type: ScalarType) -> String {
+    match scalar_type {
+        ScalarType::Boolean => "bool".to_owned(),
+        ScalarType::Integer(int_type) => {
+            let prefix = match int_type.sign() {
+                IntegerSign::Signed => "i",
+                IntegerSign::Unsigned => "u",
+            };
+            match int_type.carrier() {
+                semantic_vocabulary::IntegerCarrier::Address => "address".to_owned(),
+                semantic_vocabulary::IntegerCarrier::Fixed
+                | semantic_vocabulary::IntegerCarrier::Unbounded => match int_type.bits() {
+                    Some(bits) => format!("{prefix}{bits}"),
+                    None => prefix.to_owned(),
+                },
+            }
+        }
+        ScalarType::IeeeFloat(format) => match format {
+            semantic_vocabulary::IeeeFloatFormat::Binary32 => "f32".to_owned(),
+            semantic_vocabulary::IeeeFloatFormat::Binary64 => "f64".to_owned(),
+        },
+        ScalarType::Callable(_) => "callable".to_owned(),
+    }
+}
+
+pub(crate) fn format_domain_membership_statement(
+    context: &SideTableContext<'_>,
+    domain_def: Option<&DomainDefinition>,
+    carrier_label: Option<&str>,
+    fallback_name: &str,
+    const_arguments: &[String],
+) -> String {
+    let syntax = context.syntax;
+    let Some(definition) = domain_def else {
+        return format!("domain `{fallback_name}`");
+    };
+    // Follow the same single membership expansion as the proof. Stop at
+    // conjunctions and applied domains rather than guessing a failing branch.
+    let mut definition = definition;
+    let mut seen = Vec::new();
+    while const_arguments.is_empty()
+        && definition.type_parameters.is_empty()
+        && let [ProofFact::Membership(member)] = syntax.items.proof_facts(definition.facts)
+        && member.domain_arguments.is_empty()
+        && !seen.contains(&definition.name.source_span())
+        && let Some(parent) = resolve_membership_domain(
+            context,
+            syntax.items.identifier_path_members(member.domain),
+            member.value,
+            None,
+        )
+    {
+        seen.push(definition.name.source_span());
+        definition = parent;
+    }
+    let domain_name = definition.name.as_str(syntax);
+    let qualified_name = match carrier_label {
+        Some(carrier)
+            if matches!(
+                syntax
+                    .type_references
+                    .type_reference(definition.target_type),
+                syntax_trees::types::TypeReferenceNode::FixedArray { .. }
+            ) =>
+        {
+            format!(
+                "{carrier}::{}",
+                domain_name.rsplit("::").next().unwrap_or(domain_name)
+            )
+        }
+        Some(carrier) if !domain_name.contains("::") => format!("{carrier}::{domain_name}"),
+        _ => domain_name.to_owned(),
+    };
+    let facts = syntax.items.proof_facts(definition.facts);
+    if facts.is_empty() {
+        return format!("domain `{qualified_name}`");
+    }
+    let const_param_names: Vec<String> = syntax
+        .items
+        .type_parameters(definition.type_parameters)
+        .iter()
+        .map(|param| param.name.as_str(syntax).to_owned())
+        .collect();
+    let rendered_facts: Vec<String> = facts
+        .iter()
+        .map(|fact| {
+            let clause_text =
+                clause_text_from_proof_fact(syntax, &const_param_names, &[], &[], false, fact);
+            let mut rendered = String::new();
+            for piece in &clause_text.pieces {
+                match piece {
+                    crate::Piece::Text(text) => rendered.push_str(text),
+                    crate::Piece::Formal(position) => {
+                        if let Some(arg) = const_arguments.get(*position) {
+                            rendered.push_str(arg);
+                        } else if let Some(param_name) = const_param_names.get(*position) {
+                            rendered.push_str(param_name);
+                        }
+                    }
+                }
+            }
+            rendered
+        })
+        .collect();
+    format!(
+        "domain `{qualified_name}` requires `{}`",
+        rendered_facts.join(", ")
+    )
+}
+
+pub(super) fn clause_text_from_proof_fact(
+    syntax: &syntax_trees::SyntaxTrees,
+    formal_names: &[String],
+    const_bindings: &[(String, ScalarTerm, ScalarType)],
+    evidence_bindings: &[(String, String)],
+    is_ensures: bool,
+    fact: &ProofFact,
+) -> crate::ClauseText {
+    let mut out = crate::ClauseText::default();
+    match fact {
+        ProofFact::Expression(handle) => {
+            out.source = crate::SourceOrigin::of(syntax.expressions.source_span(*handle)).span();
+            write_clause_text_from_syntax(
+                syntax,
+                formal_names,
+                const_bindings,
+                evidence_bindings,
+                is_ensures,
+                *handle,
+                &mut out,
+            );
+        }
+        ProofFact::Membership(membership) => {
+            out.source =
+                crate::SourceOrigin::of(syntax.expressions.source_span(membership.value)).span();
+            write_clause_text_from_syntax(
+                syntax,
+                formal_names,
+                const_bindings,
+                evidence_bindings,
+                is_ensures,
+                membership.value,
+                &mut out,
+            );
+            out.push_text(" in ");
+            let parts = syntax.items.identifier_path_members(membership.domain);
+            for (index, part) in parts.iter().enumerate() {
+                if index != 0 {
+                    out.push_text("::");
+                }
+                out.push_text(part.as_str(syntax));
+            }
+        }
+    }
+    out
+}
+
+pub(super) fn write_clause_text_from_syntax(
+    syntax: &syntax_trees::SyntaxTrees,
+    formal_names: &[String],
+    const_bindings: &[(String, ScalarTerm, ScalarType)],
+    evidence_bindings: &[(String, String)],
+    is_ensures: bool,
+    handle: syntax_trees::expression::ExpressionHandle,
+    out: &mut crate::ClauseText,
+) {
+    use syntax_trees::expression::ExpressionNode;
+    if !handle.is_valid() {
+        return;
+    }
+    match syntax.expressions.expression(handle) {
+        ExpressionNode::Name {
+            members,
+            application,
+        } if application.is_none() => {
+            let parts = syntax.expressions.identifier_path_members(*members);
+            if let [single] = parts {
+                let name = single.as_str(syntax);
+                if !(is_ensures && name == "result")
+                    && let Some(position) = formal_names.iter().position(|formal| formal == name)
+                {
+                    out.pieces.push(crate::Piece::Formal(position));
+                    return;
+                }
+                if let Some((_, term, _)) = const_bindings.iter().find(|(n, _, _)| n == name) {
+                    match term {
+                        ScalarTerm::Integer {
+                            value: IntegerValue::Unsigned(v),
+                            ..
+                        } => {
+                            out.push_text(&v.to_string());
+                            return;
+                        }
+                        ScalarTerm::Integer {
+                            value: IntegerValue::Signed(v),
+                            ..
+                        } => {
+                            out.push_text(&v.to_string());
+                            return;
+                        }
+                        ScalarTerm::Boolean(b) => {
+                            out.push_text(if *b { "true" } else { "false" });
+                            return;
+                        }
+                        _ => {}
+                    }
+                }
+                if let Some((_, bound)) = evidence_bindings.iter().find(|(param, _)| param == name)
+                {
+                    out.push_text(bound);
+                    return;
+                }
+            }
+            if parts.len() == 2
+                && let Some((_, bound)) = evidence_bindings
+                    .iter()
+                    .find(|(param, _)| param == parts[0].as_str(syntax))
+            {
+                out.push_text(bound);
+                out.push_text(".");
+                out.push_text(parts[1].as_str(syntax));
+                return;
+            }
+            out.push_text(&syntax.expressions.expression(handle).display_name(syntax));
+        }
+        ExpressionNode::Binary(binary) => {
+            write_clause_text_from_syntax(
+                syntax,
+                formal_names,
+                const_bindings,
+                evidence_bindings,
+                is_ensures,
+                binary.left,
+                out,
+            );
+            out.push_text(" ");
+            out.push_text(binary.operator.display_name());
+            out.push_text(binary.policy.operator_suffix());
+            out.push_text(" ");
+            write_clause_text_from_syntax(
+                syntax,
+                formal_names,
+                const_bindings,
+                evidence_bindings,
+                is_ensures,
+                binary.right,
+                out,
+            );
+        }
+        ExpressionNode::Unary(unary) => {
+            out.push_text(unary.operator.display_name());
+            let grouped = matches!(
+                syntax.expressions.expression(unary.operand),
+                ExpressionNode::Binary(_)
+            );
+            if grouped {
+                out.push_text("(");
+            }
+            write_clause_text_from_syntax(
+                syntax,
+                formal_names,
+                const_bindings,
+                evidence_bindings,
+                is_ensures,
+                unary.operand,
+                out,
+            );
+            if grouped {
+                out.push_text(")");
+            }
+        }
+        ExpressionNode::Member(member) => {
+            write_clause_text_from_syntax(
+                syntax,
+                formal_names,
+                const_bindings,
+                evidence_bindings,
+                is_ensures,
+                member.receiver,
+                out,
+            );
+            out.push_text(".");
+            match member.position {
+                Some(position) => out.push_text(&position.to_string()),
+                None => out.push_text(member.member.as_str(syntax)),
+            }
+        }
+        ExpressionNode::Indexed(indexed) => {
+            write_clause_text_from_syntax(
+                syntax,
+                formal_names,
+                const_bindings,
+                evidence_bindings,
+                is_ensures,
+                indexed.collection,
+                out,
+            );
+            out.push_text("[");
+            write_clause_text_from_syntax(
+                syntax,
+                formal_names,
+                const_bindings,
+                evidence_bindings,
+                is_ensures,
+                indexed.index,
+                out,
+            );
+            out.push_text("]");
+        }
+        ExpressionNode::Range(range) => {
+            let separator = if range.end_inclusive { "..=" } else { ".." };
+            if range.start.is_valid() {
+                write_clause_text_from_syntax(
+                    syntax,
+                    formal_names,
+                    const_bindings,
+                    evidence_bindings,
+                    is_ensures,
+                    range.start,
+                    out,
+                );
+            }
+            out.push_text(separator);
+            if range.end.is_valid() {
+                write_clause_text_from_syntax(
+                    syntax,
+                    formal_names,
+                    const_bindings,
+                    evidence_bindings,
+                    is_ensures,
+                    range.end,
+                    out,
+                );
+            }
+        }
+        ExpressionNode::Borrow(borrow) => {
+            out.push_text(borrow.access.borrow_prefix());
+            write_clause_text_from_syntax(
+                syntax,
+                formal_names,
+                const_bindings,
+                evidence_bindings,
+                is_ensures,
+                borrow.target,
+                out,
+            );
+        }
+        ExpressionNode::Cast(cast) => {
+            write_clause_text_from_syntax(
+                syntax,
+                formal_names,
+                const_bindings,
+                evidence_bindings,
+                is_ensures,
+                cast.value,
+                out,
+            );
+            out.push_text(" as ");
+            let parts = syntax
+                .expressions
+                .identifier_path_members(cast.target_label);
+            for (index, part) in parts.iter().enumerate() {
+                if index != 0 {
+                    out.push_text("::");
+                }
+                out.push_text(part.as_str(syntax));
+            }
+        }
+        ExpressionNode::Membership(membership) => {
+            write_clause_text_from_syntax(
+                syntax,
+                formal_names,
+                const_bindings,
+                evidence_bindings,
+                is_ensures,
+                membership.value,
+                out,
+            );
+            out.push_text(" in ");
+            let parts = syntax
+                .expressions
+                .identifier_path_members(membership.domain);
+            for (index, part) in parts.iter().enumerate() {
+                if index != 0 {
+                    out.push_text("::");
+                }
+                out.push_text(part.as_str(syntax));
+            }
+        }
+        ExpressionNode::Call(call) => {
+            if call.receiver.is_valid() {
+                let bound_receiver = match syntax.expressions.expression(call.receiver) {
+                    ExpressionNode::Name {
+                        members,
+                        application,
+                    } if application.is_none() => {
+                        let parts = syntax.expressions.identifier_path_members(*members);
+                        if let [single] = parts {
+                            let name = single.as_str(syntax);
+                            evidence_bindings
+                                .iter()
+                                .find(|(param, _)| param == name)
+                                .map(|(_, bound)| bound.as_str())
+                        } else {
+                            None
+                        }
+                    }
+                    _ => None,
+                };
+                if let Some(bound) = bound_receiver {
+                    out.push_text(bound);
+                    out.push_text(".");
+                } else {
+                    write_clause_text_from_syntax(
+                        syntax,
+                        formal_names,
+                        const_bindings,
+                        evidence_bindings,
+                        is_ensures,
+                        call.receiver,
+                        out,
+                    );
+                    out.push_text(if call.target_is_static { "::" } else { "." });
+                }
+            }
+            out.push_text(call.target.as_str(syntax));
+            out.push_text("(");
+            let args = syntax.expressions.expression_handles(call.arguments);
+            for (index, &arg) in args.iter().enumerate() {
+                if index != 0 {
+                    out.push_text(", ");
+                }
+                write_clause_text_from_syntax(
+                    syntax,
+                    formal_names,
+                    const_bindings,
+                    evidence_bindings,
+                    is_ensures,
+                    arg,
+                    out,
+                );
+            }
+            out.push_text(")");
+        }
+        _ => {
+            out.push_text(&syntax.expressions.expression(handle).display_name(syntax));
+        }
+    }
+}
+
+/// Lowers `requires` and `ensures` clauses on a callable `StateSignature` into `signature`.
+/// Returns each canonical requirement's zero-based authored clause, if any.
+/// A single requires clause can contribute multiple independent proof obligations.
+pub(crate) fn lower_state_signature_contracts(
+    context: &SideTableContext<'_>,
+    machine_id: MachineId,
+    spec_type_args: &[u32],
+    state_sig_handle: StateSignatureHandle,
+    signature: &mut Signature,
+) -> Checked<Vec<Option<usize>>> {
+    let state_sig = context.syntax.items.state_signature(state_sig_handle);
+    let contracts: Vec<CapabilityContract> = context
+        .syntax
+        .items
+        .capability_contracts(state_sig.contracts)
+        .to_vec();
+    let param_handles: Vec<syntax_trees::item::StateParameterHandle> = context
+        .syntax
+        .items
+        .state_parameters(state_sig.parameters)
+        .to_vec();
+    let has_domain_predicates = param_handles.iter().any(|&handle| {
+        let param = context.syntax.items.state_parameter(handle);
+        type_reference_has_non_policy_domain(context, param.type_reference)
+    }) || (state_sig.return_type.is_valid()
+        && type_reference_has_non_policy_domain(context, state_sig.return_type));
+    if contracts.is_empty() && !indexed_signature(context, signature) && !has_domain_predicates {
+        return Ok(Vec::new());
+    }
+    let requires_scope = ClauseScope::from_state_signature(
+        context,
+        machine_id,
+        spec_type_args,
+        state_sig,
+        signature,
+        false,
+    );
+    let ensures_scope = ClauseScope::from_state_signature(
+        context,
+        machine_id,
+        spec_type_args,
+        state_sig,
+        signature,
+        true,
+    );
+    let mut requires_clauses = Vec::new();
+    let mut ensures_clauses = Vec::new();
+    if indexed_signature(context, signature) {
+        bind_signature_indices(
+            context,
+            context
+                .syntax
+                .items
+                .state_parameters(state_sig.parameters)
+                .iter()
+                .map(|&handle| context.syntax.items.state_parameter(handle).type_reference),
+            state_sig.return_type,
+            &requires_scope,
+            &ensures_scope,
+            &mut requires_clauses,
+            &mut ensures_clauses,
+        )?;
+    }
+    let mut authored_crash_routes: Vec<terminal_psi::CrashRouteBucket> = Vec::new();
+    for (position, &param_handle) in param_handles.iter().enumerate() {
+        let param = context.syntax.items.state_parameter(param_handle);
+        expand_formal_domain_predicates(
+            context,
+            &requires_scope,
+            position,
+            param.type_reference,
+            &mut requires_clauses,
+        )?;
+    }
+    if state_sig.return_type.is_valid() {
+        expand_result_domain_predicates(
+            context,
+            &ensures_scope,
+            state_sig.return_type,
+            signature.result,
+            &mut ensures_clauses,
+        )?;
+    }
+    let mut origins = vec![None; requires_clauses.len()];
+    let mut authored = 0;
+    for contract in contracts {
+        let facts: Vec<ProofFact> = context.syntax.items.proof_facts(contract.facts).to_vec();
+        match contract.kind {
+            CapabilityContractKind::Requires => {
+                for fact in facts {
+                    lower_signature_fact(
+                        context,
+                        &requires_scope,
+                        fact,
+                        signature,
+                        false,
+                        &mut requires_clauses,
+                    )?;
+                }
+                origins.resize(requires_clauses.len(), Some(authored));
+                authored += 1;
+            }
+            CapabilityContractKind::Ensures => {
+                for fact in facts {
+                    lower_signature_fact(
+                        context,
+                        &ensures_scope,
+                        fact,
+                        signature,
+                        true,
+                        &mut ensures_clauses,
+                    )?;
+                }
+            }
+            CapabilityContractKind::Crashes {
+                cause, modality, ..
+            } => {
+                if modality == language_core::OperationalModality::Must {
+                    signature.operational.must_crash = true;
+                }
+                if !facts.is_empty() {
+                    let mut guard_clauses = Vec::new();
+                    for fact in facts {
+                        lower_proof_fact(context, &requires_scope, fact, &mut guard_clauses)?;
+                    }
+                    let guard = crash_guard_from_clauses(guard_clauses, machine_id)?;
+                    push_crash_route(&mut authored_crash_routes, cause, guard);
+                } else {
+                    push_crash_route(
+                        &mut authored_crash_routes,
+                        cause,
+                        terminal_psi::CrashRouteGuard::Truth,
+                    );
+                }
+            }
+            CapabilityContractKind::EnsuresForResultCase { result_case } => {
+                lower_ensures_for_result_case(
+                    context,
+                    machine_id,
+                    &ensures_scope,
+                    result_case,
+                    facts,
+                    &mut ensures_clauses,
+                )?;
+            }
+        }
+    }
+    if !authored_crash_routes.is_empty() {
+        authored_crash_routes.sort_by_key(|bucket| bucket.cause);
+        signature.crashes = crate::body::CrashCeiling::Authored(authored_crash_routes);
+    }
+    if !requires_clauses.is_empty() {
+        (signature.requires, origins) = crate::canonical::associated_clauses(
+            requires_clauses.into_iter().zip(origins).collect(),
+            crate::canonical::Repeated::Merge,
+            machine_id,
+        )?
+        .into_iter()
+        .unzip();
+    }
+    if !ensures_clauses.is_empty() {
+        signature.ensures = crate::canonical::clauses(
+            ensures_clauses,
+            crate::canonical::Repeated::Merge,
+            machine_id,
+        )?;
+    }
+    Ok(origins)
+}
+
+pub(in super::super) fn format_type_reference_name(
+    syntax: &syntax_trees::SyntaxTrees,
+    handle: syntax_trees::types::TypeReferenceHandle,
+) -> Option<String> {
+    use syntax_trees::types::TypeReferenceNode;
+    if !handle.is_valid() {
+        return None;
+    }
+    match syntax.type_references.type_reference(handle) {
+        TypeReferenceNode::Named(ident) => Some(ident.as_str(syntax).to_owned()),
+        TypeReferenceNode::Generic { base_name, .. } => Some(base_name.as_str(syntax).to_owned()),
+        TypeReferenceNode::StaticSelection(path) | TypeReferenceNode::ConstructorCarrier(path) => {
+            let parts: Vec<&str> = path
+                .path
+                .iter()
+                .map(|segment| segment.as_str(syntax))
+                .collect();
+            (!parts.is_empty()).then(|| parts.join("::"))
+        }
+        TypeReferenceNode::Constrained { base_type, .. } => {
+            format_type_reference_name(syntax, *base_type)
+        }
+        TypeReferenceNode::Reference {
+            referee, access, ..
+        } => {
+            let inner = format_type_reference_name(syntax, *referee)?;
+            let prefix = match access {
+                language_core::ReferenceAccess::Shared => "@",
+                language_core::ReferenceAccess::Mutable => "@mutable ",
+                language_core::ReferenceAccess::WriteOnly => "@out ",
+            };
+            Some(format!("{prefix}{inner}"))
+        }
+        TypeReferenceNode::Slice { element_type } => {
+            let inner = format_type_reference_name(syntax, *element_type)?;
+            Some(format!("[{inner}]"))
+        }
+        TypeReferenceNode::FixedArray { element_type, .. } => {
+            let inner = format_type_reference_name(syntax, *element_type)?;
+            Some(format!("[{inner}]"))
+        }
+        _ => None,
+    }
+}
+
+pub(in super::super) fn format_domain_qualified_name(
+    syntax: &syntax_trees::SyntaxTrees,
+    definition: &DomainDefinition,
+) -> String {
+    let domain_name = definition.name.as_str(syntax);
+    if domain_name.contains("::") {
+        return domain_name.to_owned();
+    }
+    match format_type_reference_name(syntax, definition.target_type) {
+        Some(carrier) if !carrier.is_empty() => format!("{carrier}::{domain_name}"),
+        _ => domain_name.to_owned(),
+    }
+}

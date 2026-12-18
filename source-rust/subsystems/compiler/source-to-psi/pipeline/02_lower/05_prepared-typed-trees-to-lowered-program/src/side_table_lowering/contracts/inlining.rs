@@ -1,0 +1,1694 @@
+//! Inlined contract machine calls, record identity propositions, and byte predicate lowering.
+
+use super::*;
+
+pub(super) fn can_narrow_generic_callback_crash(
+    context: &SideTableContext<'_>,
+    scope: &ClauseScope<'_>,
+    state: Option<&State>,
+    cause: syntax_trees::item::CrashCause,
+) -> bool {
+    let mut found_callback = false;
+    for &(_, ty_id) in &scope.type_param_bindings {
+        let raw = ty_id.raw();
+        if (raw & 0x4000_0000) == 0 {
+            continue;
+        }
+        let Some(callback_machine) = static_callback(context, raw) else {
+            return false;
+        };
+        found_callback = true;
+        let callback_declares_cause = context
+            .syntax
+            .items
+            .capability_contracts(callback_machine.contracts)
+            .iter()
+            .any(|contract| {
+                matches!(
+                    contract.kind,
+                    CapabilityContractKind::Crashes { cause: c, .. } if c == cause
+                )
+            });
+        if callback_declares_cause {
+            return false;
+        }
+    }
+    if !found_callback {
+        return false;
+    }
+    // Only narrow when the specialized machine's own body does not directly `crash <cause>`.
+    if let Some(state_node) = state {
+        for &stmt_handle in context.syntax.items.statements(state_node.statements) {
+            if let StatementNode::Transition(transition) =
+                context.syntax.statements.statement(stmt_handle)
+                && matches!(transition.exit, TransitionExit::Crash(c) if c == cause)
+            {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+pub(super) fn try_lower_inline_call_struct_member(
+    context: &SideTableContext<'_>,
+    scope: &ClauseScope<'_>,
+    receiver_expr: ExpressionHandle,
+    member_name: &str,
+    expected_scalar: Option<ScalarType>,
+) -> Checked<Option<(ScalarTerm, ScalarType)>> {
+    let ExpressionNode::Call(call) = context.syntax.expressions.expression(receiver_expr) else {
+        return Ok(None);
+    };
+    let Some((params, body_expr)) =
+        resolve_inline_callable_body(context, scope, receiver_expr, call)
+    else {
+        return Ok(None);
+    };
+    let ExpressionNode::StructLiteral(struct_lit) =
+        context.syntax.expressions.expression(body_expr)
+    else {
+        return Ok(None);
+    };
+    let field_expr = context
+        .syntax
+        .expressions
+        .struct_fields(struct_lit.fields)
+        .iter()
+        .find_map(|field| {
+            (field.name.as_str(context.syntax) == member_name).then_some(field.value)
+        });
+    let Some(field_expr) = field_expr else {
+        return Ok(None);
+    };
+    let args = context
+        .syntax
+        .expressions
+        .expression_handles(call.arguments);
+    if params.len() != args.len() {
+        return Ok(None);
+    }
+    let bindings: Vec<(String, ExpressionHandle)> =
+        params.into_iter().zip(args.iter().copied()).collect();
+    let Some(inlined_scope) = scope.push_arg_substitutions(bindings) else {
+        return Ok(None);
+    };
+    lower_scalar_term(context, &inlined_scope, field_expr, expected_scalar).map(Some)
+}
+
+pub(in super::super) fn resolved_inline_machine<'a>(
+    context: &'a SideTableContext<'a>,
+    conformance: Option<syntax_trees::item::ItemHandle>,
+    spec_type_args: &[u32],
+    call_expr: ExpressionHandle,
+    call: &syntax_trees::expression::TableCallExpression,
+) -> Option<&'a Machine> {
+    // Typing selects an overload after name resolution. Inline the same
+    // declaration as the executable call, including its exact operand widths.
+    if let Some(slot) = context.dense_index.expression_slot(call_expr)
+        && let Some(symbol) = context.typed.call_target_for_expression(slot)
+        && let Some(item) = context.item_for_symbol(symbol)
+        && let Item::Machine(machine) = context.syntax.items.item(item)
+    {
+        // An abstract operand (such as the result of a generic machine)
+        // only selects a concrete overload after specialization.
+        let arguments = context
+            .syntax
+            .expressions
+            .expression_handles(call.arguments);
+        if !spec_type_args.is_empty()
+            && let Some(selected) = symbol_resolved_trees::side_table::SymbolId::new(symbol)
+            && let Some(overload) = context.resolved.machine_overload(selected)
+            && arguments.iter().any(|&argument| {
+                context
+                    .effective_expression_type(None, argument)
+                    .is_some_and(|ty| {
+                        context.typed.type_pool.kind(ty)
+                            == Some(typed_trees::side_table::TypeKind::GenericParam)
+                    })
+            })
+        {
+            let mut matches = context
+                .resolved
+                .machine_overloads
+                .iter()
+                .filter(|entry| entry.group == overload.group)
+                .filter_map(|entry| {
+                    let item = context.item_for_symbol(entry.machine_symbol.raw())?;
+                    let Item::Machine(candidate) = context.syntax.items.item(item) else {
+                        return None;
+                    };
+                    let state = context.syntax.items.state(
+                        *context
+                            .syntax
+                            .items
+                            .state_handles(candidate.states)
+                            .first()?,
+                    );
+                    let parameters = context.syntax.items.state_parameters(state.parameters);
+                    (parameters.len() == arguments.len()
+                        && parameters
+                            .iter()
+                            .zip(arguments)
+                            .all(|(&parameter, &argument)| {
+                                let formal = context.syntax.items.state_parameter(parameter);
+                                let Some(actual) =
+                                    context.effective_expression_type(None, argument)
+                                else {
+                                    return false;
+                                };
+                                context.type_reference_type(formal.type_reference)
+                                    == Some(substitute_generic_param_type(
+                                        context,
+                                        actual,
+                                        spec_type_args,
+                                    ))
+                            }))
+                    .then_some(candidate)
+                });
+            let unique = matches.next()?;
+            return matches.next().is_none().then_some(unique);
+        }
+        return Some(machine);
+    }
+    if let Some(sym) = context
+        .effective_expression_symbol(None, call_expr)
+        .or_else(|| {
+            call.callee
+                .is_valid()
+                .then(|| context.effective_expression_symbol(None, call.callee))
+                .flatten()
+        })
+        && let Some(item_handle) = context.item_for_symbol(sym.raw())
+        && let Item::Machine(machine) = context.syntax.items.item(item_handle)
+    {
+        return Some(machine);
+    }
+    let symbol = context.effective_expression_symbol(None, call_expr)?;
+    if let Some((owner, signature_index)) = context.resolved.trait_method(symbol) {
+        let item = conformance
+            .filter(|&item| context.conformance_satisfies_trait(item, owner))
+            .or_else(|| {
+                // Only the target-consistent Build binding can supply an external body.
+                let binding = context.prepared.provider_binding(owner.raw(), None)?;
+                if binding.kind
+                    != prepared_source::side_table::ProviderBindingKind::BoundaryRequirement
+                {
+                    return None;
+                }
+                context.item_for_symbol(binding.provider_symbol_id)
+            })?;
+        if !context.conformance_satisfies_trait(item, owner) {
+            return None;
+        }
+        return conformance_method(
+            context,
+            item,
+            typed_trees::side_table::TraitMethodId {
+                trait_symbol: owner.raw(),
+                signature_index,
+            },
+        );
+    }
+    context.machine_decl(context.machine_source_for_symbol(symbol.raw())?)
+}
+
+pub(super) fn try_eval_const_int_expr(
+    context: &SideTableContext<'_>,
+    scope: &ClauseScope<'_>,
+    expr_handle: ExpressionHandle,
+) -> Option<i128> {
+    match context.syntax.expressions.expression(expr_handle) {
+        ExpressionNode::Integer(lit) => {
+            let mag = lit.magnitude_u128()?;
+            if lit.is_negative() {
+                i128::try_from(mag).ok().map(|v| -v)
+            } else {
+                i128::try_from(mag).ok()
+            }
+        }
+        ExpressionNode::Name { members, .. } => {
+            let idents = context.syntax.expressions.identifier_path_members(*members);
+            if idents.len() == 1 {
+                let name = idents[0].as_str(context.syntax);
+                if let Some((substituted, caller_scope)) = scope.resolve_arg_substitution(name) {
+                    return try_eval_const_int_expr(context, &caller_scope, substituted);
+                }
+            }
+            let symbol = context.effective_expression_symbol(None, expr_handle)?;
+            match context.prepared.symbol_const_value(symbol.raw())? {
+                prepared_source::side_table::PreparedConstValue::Uint(value) => {
+                    Some(i128::from(value))
+                }
+                prepared_source::side_table::PreparedConstValue::Int(value) => Some(value.into()),
+                _ => None,
+            }
+        }
+        ExpressionNode::Binary(bin) => {
+            let l = try_eval_const_int_expr(context, scope, bin.left)?;
+            let r = try_eval_const_int_expr(context, scope, bin.right)?;
+            match bin.operator {
+                BinaryOperator::Add => l.checked_add(r),
+                BinaryOperator::Subtract => l.checked_sub(r),
+                BinaryOperator::Multiply => l.checked_mul(r),
+                BinaryOperator::Divide if r != 0 => l.checked_div(r),
+                BinaryOperator::Modulo if r != 0 => l.checked_rem(r),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+pub(super) fn try_eval_const_bool_expr(
+    context: &SideTableContext<'_>,
+    scope: &ClauseScope<'_>,
+    expr_handle: ExpressionHandle,
+) -> Option<bool> {
+    match context.syntax.expressions.expression(expr_handle) {
+        ExpressionNode::Boolean(b) => Some(*b),
+        ExpressionNode::Name { members, .. } => {
+            let idents = context.syntax.expressions.identifier_path_members(*members);
+            if idents.len() == 1
+                && let Some((substituted, caller_scope)) =
+                    scope.resolve_arg_substitution(idents[0].as_str(context.syntax))
+            {
+                return try_eval_const_bool_expr(context, &caller_scope, substituted);
+            }
+            None
+        }
+        ExpressionNode::Binary(bin) => match bin.operator {
+            BinaryOperator::Equal
+            | BinaryOperator::NotEqual
+            | BinaryOperator::Less
+            | BinaryOperator::LessOrEqual
+            | BinaryOperator::Greater
+            | BinaryOperator::GreaterOrEqual => {
+                let l = try_eval_const_int_expr(context, scope, bin.left)?;
+                let r = try_eval_const_int_expr(context, scope, bin.right)?;
+                Some(match bin.operator {
+                    BinaryOperator::Equal => l == r,
+                    BinaryOperator::NotEqual => l != r,
+                    BinaryOperator::Less => l < r,
+                    BinaryOperator::LessOrEqual => l <= r,
+                    BinaryOperator::Greater => l > r,
+                    BinaryOperator::GreaterOrEqual => l >= r,
+                    _ => unreachable!(),
+                })
+            }
+            BinaryOperator::And => Some(
+                try_eval_const_bool_expr(context, scope, bin.left)?
+                    && try_eval_const_bool_expr(context, scope, bin.right)?,
+            ),
+            BinaryOperator::Or => Some(
+                try_eval_const_bool_expr(context, scope, bin.left)?
+                    || try_eval_const_bool_expr(context, scope, bin.right)?,
+            ),
+            _ => None,
+        },
+        ExpressionNode::Unary(unary) if unary.operator == UnaryOperator::LogicalNot => {
+            try_eval_const_bool_expr(context, scope, unary.operand).map(|b| !b)
+        }
+        _ => None,
+    }
+}
+
+pub(super) fn lower_inlined_machine_proposition(
+    context: &SideTableContext<'_>,
+    scope: &ClauseScope<'_>,
+    machine: &Machine,
+    call_args: &[ExpressionHandle],
+) -> Checked<Option<Proposition>> {
+    let state_handles = context.syntax.items.state_handles(machine.states);
+    if state_handles.len() != 1 {
+        return Ok(None);
+    }
+    let state = context.syntax.items.state(state_handles[0]);
+    let formal_params = context.syntax.items.state_parameters(state.parameters);
+    if formal_params.len() != call_args.len() {
+        return Ok(None);
+    }
+    let bindings: Vec<(String, ExpressionHandle)> = formal_params
+        .iter()
+        .zip(call_args.iter().copied())
+        .map(|(&param_handle, arg_expr)| {
+            (
+                context
+                    .syntax
+                    .items
+                    .state_parameter(param_handle)
+                    .name
+                    .as_str(context.syntax)
+                    .to_owned(),
+                arg_expr,
+            )
+        })
+        .collect();
+    let Some(mut inlined_scope) = scope.push_arg_substitutions(bindings) else {
+        return Ok(None);
+    };
+    let stmts = context.syntax.items.statements(state.statements);
+    if stmts.is_empty() {
+        return Ok(None);
+    }
+    // Bind pure leading `let name = expr;` statements sequentially as substitutions.
+    for &stmt_handle in &stmts[..stmts.len() - 1] {
+        let StatementNode::LocalData(local) = context.syntax.statements.statement(stmt_handle)
+        else {
+            return Ok(None);
+        };
+        if !local.initial_value.is_valid() {
+            return Ok(None);
+        }
+        let local_name = local.name.as_str(context.syntax).to_owned();
+        let Some(next_scope) =
+            inlined_scope.push_local_substitution(local_name, local.initial_value)
+        else {
+            return Ok(None);
+        };
+        inlined_scope = next_scope;
+    }
+    let last_stmt = stmts[stmts.len() - 1];
+    match context.syntax.statements.statement(last_stmt) {
+        StatementNode::Expression(expr) => {
+            lower_proposition(context, &inlined_scope, *expr).map(Some)
+        }
+        StatementNode::Transition(transition)
+            if matches!(transition.guard, TransitionGuardNode::Always)
+                && transition.exit == TransitionExit::Ordinary =>
+        {
+            match context
+                .syntax
+                .statements
+                .transition_target(transition.target)
+            {
+                TransitionTargetNode::Value(expr) | TransitionTargetNode::Named(expr) => {
+                    lower_proposition(context, &inlined_scope, *expr).map(Some)
+                }
+                TransitionTargetNode::Terminal => Ok(None),
+            }
+        }
+        StatementNode::Dispatch(dispatch_handle) => {
+            let dispatch = context.syntax.statements.dispatch(*dispatch_handle);
+            let subjects = context
+                .syntax
+                .statements
+                .expression_handles(dispatch.subjects);
+            if subjects.len() != 1 || dispatch.arms.len() != 2 {
+                return Ok(None);
+            }
+            let subject_expr = subjects[0];
+            let mut true_target: Option<ExpressionHandle> = None;
+            let mut false_target: Option<ExpressionHandle> = None;
+            for arm in dispatch.arms.iter() {
+                if !matches!(arm.guard, TransitionGuardNode::Always) || arm.patterns.len() != 1 {
+                    return Ok(None);
+                }
+                let target_expr = match context.syntax.statements.transition_target(arm.target) {
+                    TransitionTargetNode::Value(expr) | TransitionTargetNode::Named(expr) => *expr,
+                    TransitionTargetNode::Terminal => return Ok(None),
+                };
+                match &arm.patterns[0].pattern {
+                    syntax_trees::expression::MatchPattern::Value(pat_expr) => {
+                        match context.syntax.expressions.expression(*pat_expr) {
+                            ExpressionNode::Boolean(true) => true_target = Some(target_expr),
+                            ExpressionNode::Boolean(false) => false_target = Some(target_expr),
+                            _ => return Ok(None),
+                        }
+                    }
+                    syntax_trees::expression::MatchPattern::Wildcard => {
+                        if true_target.is_none() {
+                            true_target = Some(target_expr);
+                        } else if false_target.is_none() {
+                            false_target = Some(target_expr);
+                        }
+                    }
+                    _ => return Ok(None),
+                }
+            }
+            let (Some(on_true), Some(on_false)) = (true_target, false_target) else {
+                return Ok(None);
+            };
+            if let Some(const_guard) =
+                try_eval_const_bool_expr(context, &inlined_scope, subject_expr)
+            {
+                let chosen = if const_guard { on_true } else { on_false };
+                return lower_proposition(context, &inlined_scope, chosen).map(Some);
+            }
+            let guard_prop = lower_proposition(context, &inlined_scope, subject_expr)?;
+            let true_prop = lower_proposition(context, &inlined_scope, on_true)?;
+            let false_prop = lower_proposition(context, &inlined_scope, on_false)?;
+            let combined = match (true_prop, false_prop) {
+                (t, Proposition::Falsehood) => {
+                    let mut parts = Vec::new();
+                    push_flattened_conjunction(guard_prop, &mut parts);
+                    push_flattened_conjunction(t, &mut parts);
+                    crate::canonical::conjunction(parts, scope.machine_id)?
+                }
+                (Proposition::Truth, f) => {
+                    let mut parts = Vec::new();
+                    push_flattened_disjunction(guard_prop, &mut parts);
+                    push_flattened_disjunction(f, &mut parts);
+                    crate::canonical::disjunction(parts, scope.machine_id)?
+                }
+                (t, f) => {
+                    let pos = Proposition::Implication {
+                        premise: Box::new(guard_prop.clone()),
+                        conclusion: Box::new(t),
+                    };
+                    let neg = Proposition::Implication {
+                        premise: Box::new(negate_proposition(guard_prop)),
+                        conclusion: Box::new(f),
+                    };
+                    crate::canonical::conjunction(vec![pos, neg], scope.machine_id)?
+                }
+            };
+            Ok(Some(combined))
+        }
+        _ => Ok(None),
+    }
+}
+
+pub(super) fn resolve_inline_callable_body(
+    context: &SideTableContext<'_>,
+    scope: &ClauseScope<'_>,
+    call_expr: ExpressionHandle,
+    call: &syntax_trees::expression::TableCallExpression,
+) -> Option<(Vec<String>, ExpressionHandle)> {
+    // Build and product scopes can each contain the same mathematical source.
+    // Only expand the definition selected for this occurrence by Stage 02.
+    if let Some(symbol) = context
+        .resolved
+        .expression_symbol(context.dense_index, call_expr)
+        && let Some(&(_, handle)) = context
+            .resolved
+            .mathematical_definitions
+            .iter()
+            .find(|(candidate, _)| *candidate == symbol)
+    {
+        let definition = context.syntax.items.mathematical_definition(handle);
+        let MathematicalDefinitionBody::Definition(body) = definition.body else {
+            return None;
+        };
+        if !body.is_valid() {
+            return None;
+        }
+        let parameters = context
+            .syntax
+            .items
+            .mathematical_parameters(definition.parameters)
+            .iter()
+            .map(|&parameter| {
+                context
+                    .syntax
+                    .items
+                    .mathematical_parameter(parameter)
+                    .name
+                    .as_str(context.syntax)
+                    .to_owned()
+            })
+            .collect();
+        return Some((parameters, body));
+    }
+    // Check pure single-expression helpers (root, conformance member, or nested).
+    let machine = resolved_inline_machine(
+        context,
+        scope.conformance,
+        scope.spec_type_args,
+        call_expr,
+        call,
+    )?;
+    let state_handles = context.syntax.items.state_handles(machine.states);
+    if state_handles.len() != 1 {
+        return None;
+    }
+    let state = context.syntax.items.state(state_handles[0]);
+    let expression = inline_state_expression(context, state, None)?;
+    Some((inline_parameter_names(context, state), expression))
+}
+
+pub(super) fn inline_parameter_names(context: &SideTableContext<'_>, state: &State) -> Vec<String> {
+    context
+        .syntax
+        .items
+        .state_parameters(state.parameters)
+        .iter()
+        .map(|&param_handle| {
+            context
+                .syntax
+                .items
+                .state_parameter(param_handle)
+                .name
+                .as_str(context.syntax)
+                .to_owned()
+        })
+        .collect()
+}
+
+pub(super) fn inline_state_expression(
+    context: &SideTableContext<'_>,
+    state: &State,
+    scalar_scope: Option<&ClauseScope<'_>>,
+) -> Option<ExpressionHandle> {
+    let stmts = context.syntax.items.statements(state.statements);
+    if stmts.len() != 1 {
+        return None;
+    }
+    let body_expr = match context.syntax.statements.statement(stmts[0]) {
+        StatementNode::Expression(expr) => *expr,
+        StatementNode::Transition(transition)
+            if matches!(transition.guard, TransitionGuardNode::Always)
+                && transition.exit == TransitionExit::Ordinary =>
+        {
+            match context
+                .syntax
+                .statements
+                .transition_target(transition.target)
+            {
+                TransitionTargetNode::Value(expr) => *expr,
+                _ => return None,
+            }
+        }
+        StatementNode::Dispatch(dispatch_handle) => {
+            let dispatch = context.syntax.statements.dispatch(*dispatch_handle);
+            let arm = if let [arm] = dispatch.arms.as_ref()
+                && matches!(arm.guard, TransitionGuardNode::Always)
+                && arm.patterns.iter().all(|pattern| {
+                    matches!(
+                        pattern.pattern,
+                        syntax_trees::expression::MatchPattern::Wildcard
+                    )
+                }) {
+                arm
+            } else {
+                let [subject] = context
+                    .syntax
+                    .statements
+                    .expression_handles(dispatch.subjects)
+                else {
+                    return None;
+                };
+                let selected = try_eval_const_bool_expr(context, scalar_scope?, *subject)?;
+                let index = super::super::bodies::constant_boolean_arm(
+                    context.syntax,
+                    &dispatch.arms,
+                    selected,
+                )?;
+                &dispatch.arms[index]
+            };
+            match context.syntax.statements.transition_target(arm.target) {
+                TransitionTargetNode::Value(expr) => *expr,
+                _ => return None,
+            }
+        }
+        _ => return None,
+    };
+    Some(body_expr)
+}
+
+pub(in super::super) fn carrier_name_for_type_reference(
+    context: &SideTableContext<'_>,
+    mut type_reference: syntax_trees::types::TypeReferenceHandle,
+) -> Option<String> {
+    while type_reference.is_valid() {
+        match context
+            .syntax
+            .type_references
+            .type_reference(type_reference)
+        {
+            syntax_trees::types::TypeReferenceNode::Reference { referee, .. } => {
+                type_reference = *referee;
+            }
+            syntax_trees::types::TypeReferenceNode::Constrained { base_type, .. } => {
+                type_reference = *base_type;
+            }
+            syntax_trees::types::TypeReferenceNode::Named(ident) => {
+                let raw = ident.as_str(context.syntax);
+                return Some(raw.to_owned());
+            }
+            syntax_trees::types::TypeReferenceNode::Generic {
+                base_name,
+                arguments,
+                ..
+            } if arguments.is_empty() => {
+                return Some(base_name.as_str(context.syntax).to_owned());
+            }
+            _ => return None,
+        }
+    }
+    None
+}
+
+pub(super) fn inlined_argument_semantic_domain(
+    context: &SideTableContext<'_>,
+    scope: &ClauseScope<'_>,
+    expr_handle: ExpressionHandle,
+) -> Option<symbol_resolved_trees::side_table::SymbolId> {
+    match context.syntax.expressions.expression(expr_handle) {
+        ExpressionNode::Cast(cast) => {
+            if !cast.semantic_domain.is_empty()
+                && matches!(
+                    cast.form,
+                    language_core::cast_form::CastForm::Entry(entry)
+                        if entry.kind == language_core::cast_form::CastEntryKind::Add
+                )
+            {
+                return context.semantic_domain_for_expression(expr_handle);
+            }
+            None
+        }
+        ExpressionNode::Name { members, .. } => {
+            let idents = context.syntax.expressions.identifier_path_members(*members);
+            if idents.len() == 1 {
+                let name = idents[0].as_str(context.syntax);
+                if let Some((substituted, caller_scope)) = scope.resolve_arg_substitution(name) {
+                    return inlined_argument_semantic_domain(context, &caller_scope, substituted);
+                }
+                if let Some(pos) = scope.formal_names.iter().position(|n| n == name) {
+                    return scope.formal_domains.get(pos).cloned().flatten();
+                }
+            } else if idents.len() == 2
+                && idents[0].as_str(context.syntax) == "self"
+                && let Some(data_def) = scope.self_data_definition
+            {
+                let field_name = idents[1].as_str(context.syntax);
+                for member in context.syntax.items.data_members(data_def.members) {
+                    if let syntax_trees::item::DataMember::Field(field) = member
+                        && field.name.as_str(context.syntax) == field_name
+                    {
+                        return context.semantic_domain_for_type_reference(field.type_reference);
+                    }
+                }
+            }
+            None
+        }
+        _ => None,
+    }
+}
+
+pub(super) fn check_inlined_machine_argument_domains(
+    context: &SideTableContext<'_>,
+    scope: &ClauseScope<'_>,
+    machine: &Machine,
+    args: &[ExpressionHandle],
+) -> Checked<()> {
+    let state_handles = context.syntax.items.state_handles(machine.states);
+    let Some(&entry_state) = state_handles.first() else {
+        return Ok(());
+    };
+    let state = context.syntax.items.state(entry_state);
+    let params = context.syntax.items.state_parameters(state.parameters);
+    for (&param_handle, &arg_expr) in params.iter().zip(args.iter()) {
+        let param = context.syntax.items.state_parameter(param_handle);
+        let Some(expected_domain) =
+            context.semantic_domain_for_type_reference(param.type_reference)
+        else {
+            continue;
+        };
+        let actual_domain = inlined_argument_semantic_domain(context, scope, arg_expr);
+        if actual_domain == Some(expected_domain) {
+            continue;
+        }
+        let carrier = carrier_name_for_type_reference(context, param.type_reference)
+            .unwrap_or_else(|| "value".to_owned());
+        let display = |domain: symbol_resolved_trees::side_table::SymbolId| {
+            context.qualified_domain_name(domain.raw(), &carrier)
+        };
+        let expected_domain = display(expected_domain);
+        let detail = match actual_domain.map(display) {
+            None => format!(
+                "this value's type carries no domain and the parameter it is passed for declares `{expected_domain}`"
+            ),
+            Some(found) => format!(
+                "this value's type carries `{found}` and the parameter it is passed for declares `{expected_domain}`"
+            ),
+        };
+        return Err(crate::reject(
+            scope.machine_id,
+            crate::SourceOrigin::of(context.syntax.expressions.source_span(arg_expr)),
+            detail,
+        ));
+    }
+    Ok(())
+}
+
+pub(super) fn try_inline_proposition_call(
+    context: &SideTableContext<'_>,
+    scope: &ClauseScope<'_>,
+    call_expr: ExpressionHandle,
+    call: &syntax_trees::expression::TableCallExpression,
+) -> Checked<Option<Proposition>> {
+    if let Some((params, body_expr)) = resolve_inline_callable_body(context, scope, call_expr, call)
+    {
+        let args = context
+            .syntax
+            .expressions
+            .expression_handles(call.arguments);
+        if params.len() == args.len() {
+            if let Some(machine) = resolved_inline_machine(
+                context,
+                scope.conformance,
+                scope.spec_type_args,
+                call_expr,
+                call,
+            ) {
+                check_inlined_machine_argument_domains(context, scope, machine, args)?;
+            }
+            let bindings: Vec<(String, ExpressionHandle)> =
+                params.into_iter().zip(args.iter().copied()).collect();
+            if let Some(inlined_scope) = scope.push_arg_substitutions(bindings) {
+                return lower_proposition(context, &inlined_scope, body_expr).map(Some);
+            }
+        }
+    }
+    if let Some(machine) = resolved_inline_machine(
+        context,
+        scope.conformance,
+        scope.spec_type_args,
+        call_expr,
+        call,
+    ) {
+        let args = context
+            .syntax
+            .expressions
+            .expression_handles(call.arguments);
+        check_inlined_machine_argument_domains(context, scope, machine, args)?;
+        return lower_inlined_machine_proposition(context, scope, machine, args);
+    }
+    Ok(None)
+}
+
+pub(super) fn try_inline_scalar_call(
+    context: &SideTableContext<'_>,
+    scope: &ClauseScope<'_>,
+    call_expr: ExpressionHandle,
+    call: &syntax_trees::expression::TableCallExpression,
+    expected_scalar: Option<ScalarType>,
+) -> Checked<Option<(ScalarTerm, ScalarType)>> {
+    let args = context
+        .syntax
+        .expressions
+        .expression_handles(call.arguments);
+    enum ScalarBody<'a> {
+        Machine(&'a Machine, &'a State),
+        Definition(ExpressionHandle),
+    }
+    let (params, body) = if let Some(machine) = resolved_inline_machine(
+        context,
+        scope.conformance,
+        scope.spec_type_args,
+        call_expr,
+        call,
+    ) {
+        let [entry] = context.syntax.items.state_handles(machine.states) else {
+            return Ok(None);
+        };
+        let state = context.syntax.items.state(*entry);
+        (
+            inline_parameter_names(context, state),
+            ScalarBody::Machine(machine, state),
+        )
+    } else if let Some((params, expression)) =
+        resolve_inline_callable_body(context, scope, call_expr, call)
+    {
+        (params, ScalarBody::Definition(expression))
+    } else {
+        return Ok(None);
+    };
+    if params.len() != args.len() {
+        return Ok(None);
+    }
+    let bindings = params.into_iter().zip(args.iter().copied()).collect();
+    let Some(inlined_scope) = scope.push_arg_substitutions(bindings) else {
+        return Ok(None);
+    };
+    let expression = match body {
+        ScalarBody::Definition(expression) => expression,
+        ScalarBody::Machine(machine, state) => {
+            check_inlined_machine_argument_domains(context, scope, machine, args)?;
+            // Admission precedes branch selection. Each route is a conjunction,
+            // so at least one fact on every possible route must be disproved.
+            for contract in context
+                .syntax
+                .items
+                .capability_contracts(machine.contracts)
+                .iter()
+                .chain(context.syntax.items.capability_contracts(state.contracts))
+            {
+                if let CapabilityContractKind::Crashes { modality, .. } = contract.kind {
+                    let facts = context.syntax.items.proof_facts(contract.facts);
+                    if modality == language_core::OperationalModality::Must
+                        || !facts.iter().any(|fact| {
+                            matches!(fact, ProofFact::Expression(guard)
+                        if try_eval_const_bool_expr(context, &inlined_scope, *guard) == Some(false))
+                        })
+                    {
+                        return Err(crate::reject(
+                            scope.machine_id,
+                            crate::SourceOrigin::of(
+                                context.syntax.expressions.source_span(call_expr),
+                            ),
+                            format!(
+                                "call `{}` has no observation-free, reach-free, crash-free value denotation",
+                                machine.name.as_str(context.syntax)
+                            ),
+                        ));
+                    }
+                }
+            }
+            let Some(expression) = inline_state_expression(context, state, Some(&inlined_scope))
+            else {
+                return Ok(None);
+            };
+            expression
+        }
+    };
+    lower_scalar_term(context, &inlined_scope, expression, expected_scalar).map(Some)
+}
+
+pub(super) fn scalar_term_from_prepared_const(
+    const_val: prepared_source::side_table::PreparedConstValue,
+    expected_scalar: Option<ScalarType>,
+) -> Option<(ScalarTerm, ScalarType)> {
+    match const_val {
+        prepared_source::side_table::PreparedConstValue::Bool(value) => {
+            Some((ScalarTerm::Boolean(value), ScalarType::Boolean))
+        }
+        prepared_source::side_table::PreparedConstValue::Uint(value) => {
+            let int_ty = match expected_scalar {
+                Some(ScalarType::Integer(ty)) => ty,
+                _ => IntegerType::new(IntegerSign::Unsigned, 64).ok()?,
+            };
+            let term = ScalarTerm::integer_literal(int_ty, bignum::BigInt::from(value)).ok()?;
+            Some((term, ScalarType::Integer(int_ty)))
+        }
+        prepared_source::side_table::PreparedConstValue::Int(value) => {
+            let int_ty = match expected_scalar {
+                Some(ScalarType::Integer(ty)) => ty,
+                _ => IntegerType::new(IntegerSign::Signed, 64).ok()?,
+            };
+            let term = ScalarTerm::integer_literal(int_ty, bignum::BigInt::from(value)).ok()?;
+            Some((term, ScalarType::Integer(int_ty)))
+        }
+        prepared_source::side_table::PreparedConstValue::FloatBits(bits) => {
+            let format = match expected_scalar {
+                Some(ScalarType::IeeeFloat(fmt)) => fmt,
+                _ => IeeeFloatFormat::Binary64,
+            };
+            let ieee = match format {
+                IeeeFloatFormat::Binary32 => {
+                    IeeeFloatValue::Binary32((f64::from_bits(bits) as f32).to_bits())
+                }
+                IeeeFloatFormat::Binary64 => IeeeFloatValue::Binary64(bits),
+            };
+            Some((
+                ScalarTerm::IeeeFloatLiteral(ieee),
+                ScalarType::IeeeFloat(format),
+            ))
+        }
+        _ => None,
+    }
+}
+
+pub(super) fn builtin_integer_bound_term(
+    type_name: &str,
+    bound_name: &str,
+    expected_scalar: Option<ScalarType>,
+) -> Option<(ScalarTerm, ScalarType)> {
+    let (sign, bits, raw_val): (IntegerSign, u16, i128) = match (type_name, bound_name) {
+        ("u8", "MIN") => (IntegerSign::Unsigned, 8, 0),
+        ("u8", "MAX") => (IntegerSign::Unsigned, 8, u8::MAX as i128),
+        ("u16", "MIN") => (IntegerSign::Unsigned, 16, 0),
+        ("u16", "MAX") => (IntegerSign::Unsigned, 16, u16::MAX as i128),
+        ("u32", "MIN") => (IntegerSign::Unsigned, 32, 0),
+        ("u32", "MAX") => (IntegerSign::Unsigned, 32, u32::MAX as i128),
+        ("u64", "MIN") => (IntegerSign::Unsigned, 64, 0),
+        ("u64", "MAX") => (IntegerSign::Unsigned, 64, u64::MAX as i128),
+        ("i8", "MIN") => (IntegerSign::Signed, 8, i8::MIN as i128),
+        ("i8", "MAX") => (IntegerSign::Signed, 8, i8::MAX as i128),
+        ("i16", "MIN") => (IntegerSign::Signed, 16, i16::MIN as i128),
+        ("i16", "MAX") => (IntegerSign::Signed, 16, i16::MAX as i128),
+        ("i32", "MIN") => (IntegerSign::Signed, 32, i32::MIN as i128),
+        ("i32", "MAX") => (IntegerSign::Signed, 32, i32::MAX as i128),
+        ("i64", "MIN") => (IntegerSign::Signed, 64, i64::MIN as i128),
+        ("i64", "MAX") => (IntegerSign::Signed, 64, i64::MAX as i128),
+        _ => return None,
+    };
+    let int_ty = match expected_scalar {
+        Some(ScalarType::Integer(ty)) => ty,
+        _ => IntegerType::new(sign, bits).ok()?,
+    };
+    let term = ScalarTerm::integer_literal(int_ty, bignum::BigInt::from(raw_val)).ok()?;
+    Some((term, ScalarType::Integer(int_ty)))
+}
+
+/// Keep the scalar source of each projection so substituting a call's
+/// arguments also substitutes the captured inputs of its IEEE equation.
+pub(super) fn float_projection(
+    context: &SideTableContext<'_>,
+    scope: &ClauseScope<'_>,
+    expression: ExpressionHandle,
+) -> Checked<Option<(ScalarTerm, IeeeFloatFormat)>> {
+    let ExpressionNode::Call(call) = context.syntax.expressions.expression(expression) else {
+        return Ok(None);
+    };
+    let [argument] = context
+        .syntax
+        .expressions
+        .expression_handles(call.arguments)
+    else {
+        return Ok(None);
+    };
+    let format = match intrinsic_expression(context, expression) {
+        Some(IntrinsicDeclaration::FloatProjection32) => IeeeFloatFormat::Binary32,
+        Some(IntrinsicDeclaration::FloatProjection64) => IeeeFloatFormat::Binary64,
+        _ => return Ok(None),
+    };
+    let expected = ScalarType::IeeeFloat(format);
+    let (term, actual) = lower_scalar_term(context, scope, *argument, Some(expected))?;
+    if actual != expected {
+        return Err(refuse(
+            scope.machine_id,
+            Construct::Machine,
+            Unserved::Expression("float projection has the wrong carrier"),
+        ));
+    }
+    Ok(Some((term, format)))
+}
+
+pub(super) fn float_meaning_row(
+    context: &SideTableContext<'_>,
+    scope: &ClauseScope<'_>,
+    expression: ExpressionHandle,
+    rows: &mut Vec<semantic_vocabulary::FloatMeaningClauseValue>,
+    depth: usize,
+) -> Checked<Option<semantic_vocabulary::FloatMeaningSlot>> {
+    use numerics::float_projection::FloatProjectionOperation;
+    use numerics::float_semantics::{FloatSemanticOperation, FloatSemanticValueKind};
+    use semantic_vocabulary::{
+        FloatMeaningClauseOperand as Operand, FloatMeaningClauseValue as Value, FloatMeaningSlot,
+    };
+
+    let invalid = || {
+        refuse(
+            scope.machine_id,
+            Construct::Machine,
+            Unserved::Expression("invalid float meaning equation"),
+        )
+    };
+    if depth >= 64 {
+        return Err(invalid());
+    }
+    let row = if let Some((source, format)) = float_projection(context, scope, expression)? {
+        let operation = match format {
+            IeeeFloatFormat::Binary32 => FloatProjectionOperation::Meaning32,
+            IeeeFloatFormat::Binary64 => FloatProjectionOperation::Meaning64,
+        };
+        Value::Projection {
+            source,
+            contract: operation.contract_identity(),
+        }
+    } else {
+        let ExpressionNode::Call(call) = context.syntax.expressions.expression(expression) else {
+            return Ok(None);
+        };
+        if !matches!(
+            intrinsic_expression(context, expression),
+            Some(IntrinsicDeclaration::FloatSemantics | IntrinsicDeclaration::FloatComparison)
+        ) {
+            return Ok(None);
+        }
+        let arguments = context
+            .syntax
+            .expressions
+            .expression_handles(call.arguments);
+        let Some(operation) = FloatSemanticOperation::for_float_operands(
+            call.target.as_str(context.syntax),
+            arguments.len(),
+            FloatSemanticValueKind::Meaning,
+        ) else {
+            return Ok(None);
+        };
+        if operation.parameters().first() == Some(&FloatSemanticValueKind::Format) {
+            return Ok(None);
+        }
+        let mut format = None;
+        let mut operands = Vec::with_capacity(arguments.len());
+        for &argument in arguments {
+            let slot = float_meaning_row(context, scope, argument, rows, depth + 1)?
+                .ok_or_else(invalid)?;
+            let supplied = rows[slot.0 as usize].format().ok_or_else(invalid)?;
+            if format
+                .replace(supplied)
+                .is_some_and(|previous| previous != supplied)
+            {
+                return Err(invalid());
+            }
+            operands.push(Operand::Meaning(slot));
+        }
+        Value::Application {
+            contract: operation.contract_identity(),
+            format: format.ok_or_else(invalid)?,
+            operands,
+        }
+    };
+    let index = rows
+        .iter()
+        .position(|known| *known == row)
+        .unwrap_or_else(|| {
+            rows.push(row);
+            rows.len() - 1
+        });
+    Ok(Some(FloatMeaningSlot(
+        u32::try_from(index).map_err(|_| invalid())?,
+    )))
+}
+
+pub(super) fn float_identity(
+    context: &SideTableContext<'_>,
+    scope: &ClauseScope<'_>,
+    left: ExpressionHandle,
+    right: ExpressionHandle,
+) -> Checked<Option<Proposition>> {
+    let mut rows = Vec::new();
+    let Some(left) = float_meaning_row(context, scope, left, &mut rows, 0)? else {
+        return Ok(None);
+    };
+    let Some(right) = float_meaning_row(context, scope, right, &mut rows, 0)? else {
+        return Ok(None);
+    };
+    let equation = semantic_vocabulary::ClauseIdentity::float_meaning(
+        rows,
+        left.min(right).0,
+        left.max(right).0,
+    );
+    equation.validate_float_meaning().map_err(|_| {
+        refuse(
+            scope.machine_id,
+            Construct::Machine,
+            Unserved::Expression("invalid float meaning identity"),
+        )
+    })?;
+    Ok(Some(Proposition::DeclarationIdentity(equation)))
+}
+
+pub(super) fn try_lower_identity_call(
+    context: &SideTableContext<'_>,
+    scope: &ClauseScope<'_>,
+    expression: ExpressionHandle,
+    call: &syntax_trees::expression::TableCallExpression,
+) -> Checked<Option<Proposition>> {
+    if !is_identity(context, expression, call) {
+        return Ok(None);
+    }
+    let args = context
+        .syntax
+        .expressions
+        .expression_handles(call.arguments);
+    if args.len() != 2 {
+        return Ok(None);
+    }
+    let static_args: &[syntax_trees::expression::StaticMachineArgument] =
+        if !call.machine_arguments.is_empty() {
+            &call.machine_arguments
+        } else if let ExpressionNode::Name {
+            application: Some(app),
+            ..
+        } = context.syntax.expressions.expression(call.callee)
+        {
+            &app.arguments
+        } else {
+            &[]
+        };
+    if let Some(first_type_arg) = static_args.first() {
+        let intrinsic = context
+            .resolved
+            .static_argument_symbol(context.dense_index, first_type_arg)
+            .and_then(|symbol| context.resolved.intrinsic(symbol.raw()));
+        if matches!(
+            intrinsic,
+            Some(IntrinsicDeclaration::IntervalSet | IntrinsicDeclaration::CountedQuantity)
+        ) {
+            return Ok(None);
+        }
+        if matches!(
+            intrinsic,
+            Some(IntrinsicDeclaration::FloatMeaning | IntrinsicDeclaration::FloatClass)
+        ) {
+            if intrinsic == Some(IntrinsicDeclaration::FloatMeaning)
+                && let Some(identity) = float_identity(context, scope, args[0], args[1])?
+            {
+                return Ok(Some(identity));
+            }
+            if scope.is_boundary_ensures
+                || scope.is_state_signature
+                || ((scope.result_value.is_some() || scope.result_place.is_some())
+                    && (is_float_meaning_term(context, args[0])
+                        || is_float_meaning_term(context, args[1])))
+            {
+                return Ok(Some(Proposition::Truth));
+            }
+            return Ok(None);
+        }
+        if matches!(
+            intrinsic,
+            Some(IntrinsicDeclaration::MathematicalInteger | IntrinsicDeclaration::Natural)
+        ) {
+            let left_math = lower_integer_math_term(context, scope, args[0])?;
+            let right_math = lower_integer_math_term(context, scope, args[1])?;
+            return lower_integer_math_comparison(
+                scope.machine_id,
+                BinaryOperator::Equal,
+                left_math,
+                right_math,
+            )
+            .map(Some);
+        }
+        // A primitive float argument may have no static type slot. Generic
+        // substitutions and direct arguments must use the same bit identity.
+        let scalar = match intrinsic {
+            Some(IntrinsicDeclaration::Binary32) => {
+                Some(ScalarType::IeeeFloat(IeeeFloatFormat::Binary32))
+            }
+            Some(IntrinsicDeclaration::Binary64) => {
+                Some(ScalarType::IeeeFloat(IeeeFloatFormat::Binary64))
+            }
+            _ if first_type_arg.type_reference.is_valid() => context
+                .type_reference_type(first_type_arg.type_reference)
+                .and_then(|raw_type| {
+                    let concrete =
+                        substitute_generic_param_type(context, raw_type, scope.spec_type_args);
+                    scalar_type_from_type_id(context, concrete)
+                }),
+            _ => None,
+        };
+        if let Some(expected) = scalar {
+            if matches!(expected, ScalarType::IeeeFloat(_))
+                && (static_args.len() != 1 || !content::foundation_identity(context, call))
+            {
+                return Ok(None);
+            }
+            let (left, left_type) = lower_scalar_term(context, scope, args[0], Some(expected))?;
+            let (right, right_type) = lower_scalar_term(context, scope, args[1], Some(expected))?;
+            if left_type != expected || right_type != expected {
+                return Err(refuse(
+                    scope.machine_id,
+                    Construct::Machine,
+                    Unserved::Contract("scalar identity requires matching carriers"),
+                ));
+            }
+            return crate::canonical::equal(left, right, scope.machine_id).map(Some);
+        }
+        if static_args.len() == 1
+            && let Some(expected_owner) =
+                resolve_record_identity_owner(context, scope, first_type_arg)
+            && let Some(proposition) =
+                try_lower_record_identity(context, scope, expected_owner, args[0], args[1])?
+        {
+            return Ok(Some(proposition));
+        }
+    }
+    if is_integer_math_expr(context, scope, args[0])
+        || is_integer_math_expr(context, scope, args[1])
+    {
+        let left_math = lower_integer_math_term(context, scope, args[0])?;
+        let right_math = lower_integer_math_term(context, scope, args[1])?;
+        return lower_integer_math_comparison(
+            scope.machine_id,
+            BinaryOperator::Equal,
+            left_math,
+            right_math,
+        )
+        .map(Some);
+    }
+    Ok(None)
+}
+
+pub(super) fn resolve_structural_place_with_version(
+    context: &SideTableContext<'_>,
+    scope: &ClauseScope<'_>,
+    expr_handle: ExpressionHandle,
+) -> Option<(
+    ContentPlaceVersion,
+    PlaceId,
+    Vec<CanonicalStructuralPathSegment>,
+    StructuralTypeId,
+)> {
+    if let ExpressionNode::Call(call) = context.syntax.expressions.expression(expr_handle)
+        && intrinsic_expression(context, expr_handle) == Some(IntrinsicDeclaration::Old)
+    {
+        let args = context
+            .syntax
+            .expressions
+            .expression_handles(call.arguments);
+        if args.len() == 1 {
+            let old_scope = scope.with_place_version(ContentPlaceVersion::Entry);
+            return resolve_structural_place_with_version(context, &old_scope, args[0]);
+        }
+        return None;
+    }
+    let (root, path, record_id) = resolve_structural_place(context, scope, expr_handle)?;
+    Some((scope.place_version, root, path, record_id))
+}
+
+pub(super) fn collect_record_identity_propositions(
+    context: &SideTableContext<'_>,
+    machine_id: MachineId,
+    left_version: ContentPlaceVersion,
+    left_root: PlaceId,
+    left_path: &[CanonicalStructuralPathSegment],
+    right_version: ContentPlaceVersion,
+    right_root: PlaceId,
+    right_path: &[CanonicalStructuralPathSegment],
+    record_id: StructuralTypeId,
+    depth: usize,
+    propositions: &mut Vec<Proposition>,
+) -> Checked<bool> {
+    if depth >= 32 {
+        return Ok(false);
+    }
+    let Some(record) = context.records.get(record_id) else {
+        return Ok(false);
+    };
+    if !record.erased.is_empty() {
+        return Ok(false);
+    }
+    let StorageShape::Record(fields) = &record.shape else {
+        return Ok(false);
+    };
+    for field in fields {
+        let mut next_left_path = left_path.to_vec();
+        next_left_path.push(CanonicalStructuralPathSegment::Field(field.id));
+        let mut next_right_path = right_path.to_vec();
+        next_right_path.push(CanonicalStructuralPathSegment::Field(field.id));
+        match field.value_type {
+            ValueType::Scalar(
+                scalar_type @ (ScalarType::Integer(_)
+                | ScalarType::Boolean
+                | ScalarType::IeeeFloat(_)),
+                _,
+            ) => {
+                let left_term =
+                    scalar_field_term(left_version, left_root, next_left_path, scalar_type);
+                let right_term =
+                    scalar_field_term(right_version, right_root, next_right_path, scalar_type);
+                propositions.push(crate::canonical::equal(left_term, right_term, machine_id)?);
+            }
+            ValueType::Record(nested_record_id, _, _) => {
+                if !collect_record_identity_propositions(
+                    context,
+                    machine_id,
+                    left_version,
+                    left_root,
+                    &next_left_path,
+                    right_version,
+                    right_root,
+                    &next_right_path,
+                    nested_record_id,
+                    depth + 1,
+                    propositions,
+                )? {
+                    return Ok(false);
+                }
+            }
+            _ => return Ok(false),
+        }
+    }
+    Ok(true)
+}
+
+pub(super) fn resolve_record_identity_owner(
+    context: &SideTableContext<'_>,
+    scope: &ClauseScope<'_>,
+    type_arg: &syntax_trees::expression::StaticMachineArgument,
+) -> Option<u32> {
+    if type_arg.type_reference.is_valid()
+        && let Some(raw_type) = context.type_reference_type(type_arg.type_reference)
+    {
+        let concrete = substitute_generic_param_type(context, raw_type, scope.spec_type_args);
+        let type_row = context.typed.type_pool.row(concrete)?;
+        return matches!(type_row.kind, TypeKind::Data | TypeKind::GenericInstance)
+            .then_some(type_row.data_first);
+    }
+    let symbol = context
+        .resolved
+        .static_argument_symbol(context.dense_index, type_arg)?;
+    if let Some(&(_, bound_type)) = scope
+        .type_param_bindings
+        .iter()
+        .find(|(parameter, _)| *parameter == symbol)
+    {
+        let concrete = substitute_generic_param_type(context, bound_type, scope.spec_type_args);
+        let type_row = context.typed.type_pool.row(concrete)?;
+        return matches!(type_row.kind, TypeKind::Data | TypeKind::GenericInstance)
+            .then_some(type_row.data_first);
+    }
+    Some(symbol.raw())
+}
+
+pub(super) fn try_lower_record_identity(
+    context: &SideTableContext<'_>,
+    scope: &ClauseScope<'_>,
+    expected_owner: u32,
+    left_expr: ExpressionHandle,
+    right_expr: ExpressionHandle,
+) -> Checked<Option<Proposition>> {
+    let Some((left_version, left_root, left_path, left_record_id)) =
+        resolve_structural_place_with_version(context, scope, left_expr)
+    else {
+        return Ok(None);
+    };
+    let Some((right_version, right_root, right_path, right_record_id)) =
+        resolve_structural_place_with_version(context, scope, right_expr)
+    else {
+        return Ok(None);
+    };
+    if left_record_id != right_record_id {
+        return Ok(None);
+    }
+    let actual_owner = context
+        .record_metadata_for(left_record_id)
+        .and_then(|metadata| metadata.owner)
+        .map(symbol_resolved_trees::side_table::SymbolId::raw);
+    if actual_owner != Some(expected_owner) {
+        return Ok(None);
+    }
+    let mut propositions = Vec::new();
+    if !collect_record_identity_propositions(
+        context,
+        scope.machine_id,
+        left_version,
+        left_root,
+        &left_path,
+        right_version,
+        right_root,
+        &right_path,
+        left_record_id,
+        0,
+        &mut propositions,
+    )? {
+        return Ok(None);
+    }
+    if propositions.is_empty() {
+        return Ok(Some(Proposition::Truth));
+    }
+    crate::canonical::conjunction(propositions, scope.machine_id).map(Some)
+}
+
+pub(super) fn try_lower_byte_predicate_call(
+    context: &SideTableContext<'_>,
+    scope: &ClauseScope<'_>,
+    call: &syntax_trees::expression::TableCallExpression,
+    predicate: ByteSequencePredicate,
+) -> Checked<Option<Proposition>> {
+    let args = context
+        .syntax
+        .expressions
+        .expression_handles(call.arguments);
+    if args.len() != 1 {
+        return Err(refuse(
+            scope.machine_id,
+            Construct::Machine,
+            Unserved::Expression("byte predicate requires exactly one argument"),
+        ));
+    }
+    let arg = args[0];
+    if let ExpressionNode::Borrow(borrow) = context.syntax.expressions.expression(arg) {
+        if borrow.access != language_core::ReferenceAccess::Shared {
+            return Err(refuse(
+                scope.machine_id,
+                Construct::Machine,
+                Unserved::Expression("logical byte observation requires a shared borrow"),
+            ));
+        }
+        if let ExpressionNode::Indexed(indexed) =
+            context.syntax.expressions.expression(borrow.target)
+            && let ExpressionNode::Range(range) =
+                context.syntax.expressions.expression(indexed.index)
+            && (range.start.is_valid() || range.end.is_valid())
+        {
+            return Err(refuse(
+                scope.machine_id,
+                Construct::Machine,
+                Unserved::Expression("logical byte observation requires a shared exact whole view"),
+            ));
+        }
+    }
+    let Some((root_place, path, record_id)) = resolve_structural_place(context, scope, arg) else {
+        return Err(refuse(
+            scope.machine_id,
+            Construct::Machine,
+            Unserved::Expression("byte predicate of something that is not storage"),
+        ));
+    };
+    let Some(record) = context.records.get(record_id) else {
+        return Err(refuse(
+            scope.machine_id,
+            Construct::Machine,
+            Unserved::Expression("byte predicate of unknown record type"),
+        ));
+    };
+    match record.shape {
+        StorageShape::ByteSequence(_) => crate::canonical::equal(
+            ScalarTerm::byte_sequence_predicate(predicate, root_place, path),
+            ScalarTerm::Boolean(true),
+            scope.machine_id,
+        )
+        .map(Some),
+        StorageShape::FixedArray {
+            element,
+            length: ArrayExtent::Literal(length),
+            ..
+        } => {
+            let u8_ty = IntegerType::new(IntegerSign::Unsigned, 8).expect("u8");
+            let is_u8 = matches!(
+                context.records.get(element).map(|row| &row.shape),
+                Some(StorageShape::PrimitiveScalar {
+                    scalar_type: ScalarType::Integer(int_ty),
+                    ..
+                }) if *int_ty == u8_ty
+            );
+            if !is_u8 {
+                return Err(refuse(
+                    scope.machine_id,
+                    Construct::Machine,
+                    Unserved::Expression("byte predicate requires a byte view or fixed u8 array"),
+                ));
+            }
+            lower_fixed_byte_predicate(scope.machine_id, root_place, path, length, predicate)
+                .map(Some)
+        }
+        _ => Err(refuse(
+            scope.machine_id,
+            Construct::Machine,
+            Unserved::Expression("byte predicate requires a byte view or fixed u8 array"),
+        )),
+    }
+}
+
+pub(super) fn lower_fixed_byte_predicate(
+    machine_id: MachineId,
+    root: PlaceId,
+    path: Vec<CanonicalStructuralPathSegment>,
+    length: u64,
+    predicate: ByteSequencePredicate,
+) -> Checked<Proposition> {
+    let u8_ty = IntegerType::new(IntegerSign::Unsigned, 8).expect("u8");
+    let byte_at = |position: u64| {
+        let mut full = Vec::with_capacity(path.len() + 1);
+        full.extend_from_slice(&path);
+        full.push(CanonicalStructuralPathSegment::FixedIndex(position));
+        ScalarTerm::IntegerField {
+            version: ContentPlaceVersion::Current,
+            root,
+            path: full,
+            scalar_type: u8_ty,
+        }
+    };
+    let lit = |value: u8| ScalarTerm::Integer {
+        scalar_type: u8_ty,
+        value: IntegerValue::Unsigned(u128::from(value)),
+    };
+    let within = |position: u64, low: u8, high: u8| -> Checked<Proposition> {
+        if position >= length {
+            return Ok(Proposition::Falsehood);
+        }
+        if low == u8::MIN && high == u8::MAX {
+            return Ok(Proposition::Truth);
+        }
+        let b = byte_at(position);
+        if low == high {
+            return crate::canonical::equal(b, lit(low), machine_id);
+        }
+        if low == u8::MIN {
+            return Ok(Proposition::LessOrEqual(b, lit(high)));
+        }
+        if high == u8::MAX {
+            return Ok(Proposition::LessOrEqual(lit(low), b));
+        }
+        crate::canonical::conjunction(
+            vec![
+                Proposition::LessOrEqual(lit(low), b.clone()),
+                Proposition::LessOrEqual(b, lit(high)),
+            ],
+            machine_id,
+        )
+    };
+    let all = |mut conjuncts: Vec<Proposition>| -> Checked<Proposition> {
+        if conjuncts.contains(&Proposition::Falsehood) {
+            return Ok(Proposition::Falsehood);
+        }
+        conjuncts.retain(|c| *c != Proposition::Truth);
+        match conjuncts.len() {
+            0 => Ok(Proposition::Truth),
+            1 if !matches!(conjuncts[0], Proposition::Conjunction(_)) => {
+                Ok(conjuncts.pop().expect("single conjunct"))
+            }
+            _ => crate::canonical::conjunction(conjuncts, machine_id),
+        }
+    };
+    let any = |mut disjuncts: Vec<Proposition>| -> Checked<Proposition> {
+        if disjuncts.contains(&Proposition::Truth) {
+            return Ok(Proposition::Truth);
+        }
+        disjuncts.retain(|d| *d != Proposition::Falsehood);
+        match disjuncts.len() {
+            0 => Ok(Proposition::Falsehood),
+            1 => Ok(disjuncts.pop().expect("single disjunct")),
+            _ => {
+                crate::canonical::clauses(disjuncts, crate::canonical::Repeated::Merge, machine_id)
+                    .map(Proposition::Disjunction)
+            }
+        }
+    };
+    let implies = |premise: Proposition, conclusion: Proposition| -> Proposition {
+        if premise == Proposition::Falsehood || conclusion == Proposition::Truth {
+            return Proposition::Truth;
+        }
+        Proposition::Implication {
+            premise: Box::new(premise),
+            conclusion: Box::new(conclusion),
+        }
+    };
+    let byte_range = |low: u8, high: u8| -> Checked<Proposition> {
+        match length {
+            0 => Ok(Proposition::Truth),
+            1 => within(0, low, high),
+            _ => {
+                let mut bounds = Vec::with_capacity(length as usize);
+                for pos in 0..length {
+                    bounds.push(within(pos, low, high)?);
+                }
+                crate::canonical::conjunction(bounds, machine_id)
+            }
+        }
+    };
+    match predicate {
+        ByteSequencePredicate::AsciiOnly => byte_range(0x00, 0x7F),
+        ByteSequencePredicate::NoNul => byte_range(0x01, 0xFF),
+        ByteSequencePredicate::NonEmpty => Ok(if length > 0 {
+            Proposition::Truth
+        } else {
+            Proposition::Falsehood
+        }),
+        ByteSequencePredicate::ValidUtf8 => {
+            if length == 0 {
+                return Ok(Proposition::Truth);
+            }
+            let continuation = |pos: u64| within(pos, 0x80, 0xBF);
+            let continuations = |start: u64, count: u64| -> Checked<Proposition> {
+                if count == 0 {
+                    return Ok(Proposition::Truth);
+                }
+                if start.saturating_add(count) > length {
+                    return Ok(Proposition::Falsehood);
+                }
+                let mut bytes = Vec::with_capacity(count as usize);
+                for pos in start..start + count {
+                    bytes.push(continuation(pos)?);
+                }
+                all(bytes)
+            };
+            let mut rules = Vec::new();
+            let push_rule = |rules: &mut Vec<Proposition>, rule: Proposition| {
+                if rule != Proposition::Truth {
+                    rules.push(rule);
+                }
+            };
+            for pos in 0..length {
+                let legal = any(vec![within(pos, 0x00, 0xBF)?, within(pos, 0xC2, 0xF4)?])?;
+                push_rule(&mut rules, legal);
+                push_rule(
+                    &mut rules,
+                    implies(within(pos, 0xC2, 0xDF)?, continuations(pos + 1, 1)?),
+                );
+                push_rule(
+                    &mut rules,
+                    implies(
+                        within(pos, 0xE0, 0xE0)?,
+                        all(vec![within(pos + 1, 0xA0, 0xBF)?, continuation(pos + 2)?])?,
+                    ),
+                );
+                push_rule(
+                    &mut rules,
+                    implies(
+                        any(vec![within(pos, 0xE1, 0xEC)?, within(pos, 0xEE, 0xEF)?])?,
+                        continuations(pos + 1, 2)?,
+                    ),
+                );
+                push_rule(
+                    &mut rules,
+                    implies(
+                        within(pos, 0xED, 0xED)?,
+                        all(vec![within(pos + 1, 0x80, 0x9F)?, continuation(pos + 2)?])?,
+                    ),
+                );
+                push_rule(
+                    &mut rules,
+                    implies(
+                        within(pos, 0xF0, 0xF0)?,
+                        all(vec![
+                            within(pos + 1, 0x90, 0xBF)?,
+                            continuations(pos + 2, 2)?,
+                        ])?,
+                    ),
+                );
+                push_rule(
+                    &mut rules,
+                    implies(within(pos, 0xF1, 0xF3)?, continuations(pos + 1, 3)?),
+                );
+                push_rule(
+                    &mut rules,
+                    implies(
+                        within(pos, 0xF4, 0xF4)?,
+                        all(vec![
+                            within(pos + 1, 0x80, 0x8F)?,
+                            continuations(pos + 2, 2)?,
+                        ])?,
+                    ),
+                );
+                let claimed = match pos {
+                    0 => Proposition::Falsehood,
+                    1 => within(0, 0xC2, 0xF4)?,
+                    _ => {
+                        let mut candidates = Vec::with_capacity(if pos >= 3 { 3 } else { 2 });
+                        candidates.push(within(pos - 1, 0xC2, 0xF4)?);
+                        candidates.push(all(vec![
+                            within(pos - 2, 0xE0, 0xF4)?,
+                            continuation(pos - 1)?,
+                        ])?);
+                        if pos >= 3 {
+                            candidates.push(all(vec![
+                                within(pos - 3, 0xF0, 0xF4)?,
+                                continuations(pos - 2, 2)?,
+                            ])?);
+                        }
+                        any(candidates)?
+                    }
+                };
+                push_rule(&mut rules, implies(continuation(pos)?, claimed));
+            }
+            all(rules)
+        }
+    }
+}
