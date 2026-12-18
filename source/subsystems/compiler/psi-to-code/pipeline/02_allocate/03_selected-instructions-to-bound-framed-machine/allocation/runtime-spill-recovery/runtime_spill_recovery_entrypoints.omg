@@ -46,6 +46,108 @@ public machine spill_recovery_find_shortage_clique(
     |fr|::find_shortage_clique(adjacency, peer_count, seeds, seed_count, capacity, out_members)
 }
 
+public machine spill_recovery_find_shortage_clique_bitset(
+    adj_words: @[u64],
+    row_words: u64,
+    peer_count: u64,
+    seeds: @[u64],
+    seed_count: u64,
+    capacity: u64,
+    degrees_scratch: @mutable [u64],
+    order_scratch: @mutable [u64],
+    chosen_words_scratch: @mutable [u64],
+    out_members: @mutable [u64]
+) -> u64
+    ensures result <= out_members.length
+{
+    |fr|::find_shortage_clique_bitset(
+        adj_words,
+        row_words,
+        peer_count,
+        seeds,
+        seed_count,
+        capacity,
+        degrees_scratch,
+        order_scratch,
+        chosen_words_scratch,
+        out_members
+    )
+}
+
+public machine spill_recovery_find_shortage_witness_bitset(
+    adj_words: @[u64],
+    row_words: u64,
+    peer_count: u64,
+    seeds: @[u64],
+    seed_count: u64,
+    capacity: u64,
+    degrees_scratch: @mutable [u64],
+    order_scratch: @mutable [u64],
+    chosen_words_scratch: @mutable [u64],
+    cand_members_scratch: @mutable [u64],
+    out_members: @mutable [u64]
+) -> u64
+    ensures result <= out_members.length
+{
+    |fr|::find_shortage_witness_bitset(
+        adj_words,
+        row_words,
+        peer_count,
+        seeds,
+        seed_count,
+        capacity,
+        degrees_scratch,
+        order_scratch,
+        chosen_words_scratch,
+        cand_members_scratch,
+        out_members
+    )
+}
+
+public machine spill_recovery_certify_shortage_bitset(
+    domain_rows: @[|fr|::FrontierDomainRow],
+    sorted_views: @[u32],
+    edges: @[|fr|::FrontierEdge],
+    failures: @[u32],
+    has_consecutive_tuples: bool,
+    peers_scratch: @mutable [u32],
+    peer_row_indices_scratch: @mutable [u64],
+    adj_words_scratch: @mutable [u64],
+    degrees_scratch: @mutable [u64],
+    order_scratch: @mutable [u64],
+    chosen_words_scratch: @mutable [u64],
+    seeds_scratch: @mutable [u64],
+    witness_peers_scratch: @mutable [u64],
+    cand_members_scratch: @mutable [u64],
+    members_out: @mutable [u32],
+    obstruction_out: @mutable [u32],
+    rematerialize_out: @mutable [u32]
+) -> |fr|::ShortageCertificateSummary
+    ensures result.member_count <= members_out.length
+    ensures result.obstruction_count <= obstruction_out.length
+    ensures result.rematerialize_count <= rematerialize_out.length
+{
+    |fr|::certify_shortage_bitset(
+        domain_rows,
+        sorted_views,
+        edges,
+        failures,
+        has_consecutive_tuples,
+        peers_scratch,
+        peer_row_indices_scratch,
+        adj_words_scratch,
+        degrees_scratch,
+        order_scratch,
+        chosen_words_scratch,
+        seeds_scratch,
+        witness_peers_scratch,
+        cand_members_scratch,
+        members_out,
+        obstruction_out,
+        rematerialize_out
+    )
+}
+
 // 3. next_use.omg
 public machine spill_recovery_access_reads(
     access: u8
