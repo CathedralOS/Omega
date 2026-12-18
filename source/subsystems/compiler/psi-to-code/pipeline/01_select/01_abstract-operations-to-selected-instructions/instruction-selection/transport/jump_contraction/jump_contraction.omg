@@ -1,3 +1,13 @@
+// Entry point for transport jump contraction (`jump_contraction`).
+//
+// Directory map:
+// - `passes/`: boolean branch fusion (`boolean_branch_fusion.omg`) and fixed view
+//   forwarding (`forward_fixed_views.omg`).
+// - `jump_contraction.omg`: fallthrough redirect chains and unified package entrypoints.
+
+use passes/boolean_branch_fusion.omg as bbf;
+use passes/forward_fixed_views.omg as ffv;
+
 /*
 jump_contraction.omg:
 1:1 Omega port of the core control-flow contraction, block fallthrough ordering,
@@ -1390,4 +1400,33 @@ public machine block_in_sorted_dead_returns(
     requires dead_return_count <= dead_return_blocks.length
 {
     find_sorted_u64_span(dead_return_blocks, dead_return_count, block_id, 0u64, dead_return_count) < dead_return_count
+}
+
+// 1. boolean_branch_fusion.omg
+public machine jc_invert_branch_for_fallthrough(
+    branch_kind: u8,
+    fallthrough_is_true: bool
+) -> u8 {
+    |bbf|::invert_branch_for_fallthrough(branch_kind, fallthrough_is_true)
+}
+
+// 2. forward_fixed_views.omg
+public machine jc_views_overlap_mask(
+    mask_left: u64,
+    mask_right: u64
+) -> bool {
+    |ffv|::views_overlap_mask(mask_left, mask_right)
+}
+
+// 3. jump_contraction.omg
+public machine jc_fallthrough_redirect_blocks_chain(
+    fallthrough_next: @[u32],
+    fallthrough_claimed: @[bool],
+    entry_block_index: u32,
+    source_block_index: u32,
+    target_block_index: u32
+) -> bool
+    requires fallthrough_next.length == fallthrough_claimed.length
+{
+    fallthrough_redirect_blocks_chain(fallthrough_next, fallthrough_claimed, entry_block_index, source_block_index, target_block_index)
 }

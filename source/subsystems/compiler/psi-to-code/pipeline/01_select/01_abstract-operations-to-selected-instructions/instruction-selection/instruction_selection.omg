@@ -24,7 +24,7 @@ use {float_constant_hoist}/float_constant_hoist.omg as is_fch;
 use {forward_fixed_views}/forward_fixed_views.omg as is_ffv;
 use {ieee_float_arithmetic}/ieee_float_arithmetic.omg as is_ifa;
 use {interrupt_installation_guards}/interrupt_installation_guards.omg as is_iig;
-use {jump_contraction}/boolean_branch_fusion.omg as is_jc;
+use {jump_contraction}/passes/boolean_branch_fusion.omg as is_jc;
 use {local_slot_forwarding}/dead_store_and_address_propagation.omg as is_lsf;
 use {memory_atomics_and_accessors}/memory_atomics_and_accessors.omg as is_maa;
 use {packed_simd_and_crypto_lowering}/packed_integer_and_float.omg as is_psc;
