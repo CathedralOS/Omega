@@ -46,6 +46,7 @@ public data ExpansionNode [copy] {
     prefix: u32;
     machine_id: u32;
     operation_id: u32;
+    len: u32;
     has_suffix: bool;
     suffix: u32;
 }
@@ -60,9 +61,20 @@ public data OptInlineCallPath [copy] {
     path: InlineCallPath;
 }
 
+public data InlinePathPushResult [copy] {
+    some: bool;
+    path: InlineCallPath;
+    node_count: u64;
+}
+
 public data InlinePathEntry [copy] {
     machine_id: u32;
     operation_id: u32;
+}
+
+public data InlinePathFlattenResult [copy] {
+    count: u64;
+    overflowed: bool;
 }
 
 public data InlinePathArena {
@@ -76,11 +88,6 @@ public data InlinePathFlat {
     overflowed: bool;
 }
 
-data InlineVisitStack {
-    pending: [u32; 64];
-    depth: u64;
-}
-
 public machine inline_path_empty(
 ) -> InlineCallPath {
     InlineCallPath { has_root: false, root: 0u32 }
@@ -92,6 +99,77 @@ public machine inline_path_is_empty(
     !path.has_root
 }
 
+machine sat_add_u32(
+    a: u32,
+    b: u32
+) -> u32 {
+    let max_u32: u32 = 4294967295u32;
+    match a > max_u32 - b {
+        true -> max_u32,
+        false -> a + b
+    }
+}
+
+// O(1) cached expansion length mirroring `InlineCallPath::len`.
+public machine inline_path_len_slices(
+    nodes: @[ExpansionNode],
+    node_count: u64,
+    path: InlineCallPath
+) -> u32
+    requires node_count <= nodes.length
+{
+    match path.has_root {
+        false -> 0u32,
+        true -> {
+            let idx: u64 = path.root as u64;
+            match idx < node_count {
+                true -> nodes[idx].len,
+                false -> 0u32
+            }
+        }
+    }
+}
+
+// Unbounded slice-backed expansion node allocation mirroring `InlineCallPath::through`.
+public machine inline_path_through_slices(
+    nodes: @mutable [ExpansionNode],
+    node_count: u64,
+    prefix: InlineCallPath,
+    machine_id: u32,
+    operation_id: u32,
+    nested: InlineCallPath
+) -> InlinePathPushResult
+    requires node_count <= nodes.length
+    ensures result.node_count <= nodes.length
+{
+    match node_count < nodes.length && node_count < 4294967295u64 {
+        false -> InlinePathPushResult {
+                some: false,
+                path: inline_path_empty(),
+                node_count: node_count
+            },
+        true -> {
+            let pre_len: u32 = inline_path_len_slices(@nodes[..], node_count, prefix);
+            let suf_len: u32 = inline_path_len_slices(@nodes[..], node_count, nested);
+            let total_len: u32 = sat_add_u32(sat_add_u32(1u32, pre_len), suf_len);
+            nodes[node_count] = ExpansionNode {
+                has_prefix: prefix.has_root,
+                prefix: prefix.root,
+                machine_id: machine_id,
+                operation_id: operation_id,
+                len: total_len,
+                has_suffix: nested.has_root,
+                suffix: nested.root
+            };
+            InlinePathPushResult {
+                some: true,
+                path: InlineCallPath { has_root: true, root: node_count as u32 },
+                node_count: node_count + 1u64
+            }
+        }
+    }
+}
+
 public machine inline_path_through(
     arena: @mutable InlinePathArena,
     prefix: InlineCallPath,
@@ -99,23 +177,121 @@ public machine inline_path_through(
     operation_id: u32,
     nested: InlineCallPath
 ) -> OptInlineCallPath {
-    let idx: u64 = arena.count;
-    match idx < CALL_MAX_INLINE_NODES {
+    match arena.count <= CALL_MAX_INLINE_NODES {
         false -> OptInlineCallPath { some: false, path: inline_path_empty() },
         true -> {
-            arena.nodes[idx] = ExpansionNode {
-                has_prefix: prefix.has_root,
-                prefix: prefix.root,
-                machine_id: machine_id,
-                operation_id: operation_id,
-                has_suffix: nested.has_root,
-                suffix: nested.root
-            };
-            arena.count = idx + 1u64;
-            OptInlineCallPath {
-                some: true,
-                path: InlineCallPath { has_root: true, root: idx as u32 }
-            }
+            let pushed: InlinePathPushResult = inline_path_through_slices(@mutable arena.nodes[..], arena.count, prefix, machine_id, operation_id, nested);
+            arena.count = pushed.node_count;
+            OptInlineCallPath { some: pushed.some, path: pushed.path }
+        }
+    }
+}
+
+// Unbounded slice-backed in-order flattening mirroring `InlineCallPath::iter`,
+// emitting nodes without a prefix directly so right-leaning chains use 0 stack slots.
+public machine inline_path_flatten_slices(
+    nodes: @[ExpansionNode],
+    node_count: u64,
+    path: InlineCallPath,
+    stack_pending: @mutable [u32],
+    out_entries: @mutable [InlinePathEntry]
+) -> InlinePathFlattenResult
+    requires node_count <= nodes.length
+    requires stack_pending.length <= 1048576u64 && out_entries.length <= 1048576u64
+    ensures result.count <= out_entries.length
+{
+    match path.has_root {
+        false -> InlinePathFlattenResult { count: 0u64, overflowed: false },
+        true -> {
+            let max_steps: u64 = out_entries.length * 2u64 + stack_pending.length + 1u64;
+            walk(nodes, node_count, true, path.root, stack_pending, 0u64, out_entries, 0u64, max_steps)
+        }
+    }
+
+    machine walk(
+        nodes: @[ExpansionNode],
+        node_count: u64,
+        has_cur: bool,
+        cur: u32,
+        stack_pending: @mutable [u32],
+        stack_depth: u64,
+        out_entries: @mutable [InlinePathEntry],
+        out_count: u64,
+        fuel: u64
+    ) -> InlinePathFlattenResult
+        requires node_count <= nodes.length && stack_depth <= stack_pending.length && out_count <= out_entries.length
+        ensures result.count <= out_entries.length
+        terminates by fuel
+    {
+        match fuel == 0u64 {
+            true -> InlinePathFlattenResult { count: out_count, overflowed: true },
+            false ->
+                match has_cur {
+                    true -> {
+                        let idx: u64 = cur as u64;
+                        match idx < node_count {
+                            false -> InlinePathFlattenResult { count: out_count, overflowed: true },
+                            true -> {
+                                let node: ExpansionNode = nodes[idx];
+                                match node.has_prefix {
+                                    true ->
+                                        match stack_depth < stack_pending.length {
+                                            false -> InlinePathFlattenResult { count: out_count, overflowed: true },
+                                            true -> {
+                                                stack_pending[stack_depth] = cur;
+                                                walk(
+                                                    nodes,
+                                                    node_count,
+                                                    true,
+                                                    node.prefix,
+                                                    stack_pending,
+                                                    stack_depth + 1u64,
+                                                    out_entries,
+                                                    out_count,
+                                                    fuel - 1u64
+                                                )
+                                            }
+                                        },
+                                    false ->
+                                        match out_count < out_entries.length {
+                                            false -> InlinePathFlattenResult { count: out_count, overflowed: true },
+                                            true -> {
+                                                out_entries[out_count] = InlinePathEntry { machine_id: node.machine_id, operation_id: node.operation_id };
+                                                walk(
+                                                    nodes,
+                                                    node_count,
+                                                    node.has_suffix,
+                                                    node.suffix,
+                                                    stack_pending,
+                                                    stack_depth,
+                                                    out_entries,
+                                                    out_count + 1u64,
+                                                    fuel - 1u64
+                                                )
+                                            }
+                                        }
+                                }
+                            }
+                        }
+                    },
+                    false ->
+                        match stack_depth == 0u64 {
+                            true -> InlinePathFlattenResult { count: out_count, overflowed: false },
+                            false -> {
+                                let new_d: u64 = stack_depth - 1u64;
+                                let popped: u32 = stack_pending[new_d];
+                                let pidx: u64 = popped as u64;
+                                match pidx < node_count && out_count < out_entries.length {
+                                    false -> InlinePathFlattenResult { count: out_count, overflowed: true },
+                                    true -> {
+                                        let node: ExpansionNode = nodes[pidx];
+                                        out_entries[out_count] = InlinePathEntry { machine_id: node.machine_id, operation_id: node.operation_id };
+                                        walk(nodes, node_count, node.has_suffix, node.suffix, stack_pending, new_d, out_entries, out_count + 1u64, fuel - 1u64)
+                                    }
+                                }
+                            }
+                        }
+                }
         }
     }
 }
@@ -127,81 +303,82 @@ public machine inline_path_flatten(
 ) {
     out.count = 0u64;
     out.overflowed = false;
-    match path.has_root && arena.count <= CALL_MAX_INLINE_NODES {
-        false -> {},
+    match arena.count <= CALL_MAX_INLINE_NODES {
+        false -> {
+            out.overflowed = path.has_root;
+        },
         true -> {
-            mutable stack: InlineVisitStack;
-            stack.depth = 0u64;
-            _ = walk(arena, true, path.root, @mutable stack, out, 256u64);
+            mutable stack_pending: [u32; 64];
+            let res: InlinePathFlattenResult = inline_path_flatten_slices(
+                @arena.nodes[..],
+                arena.count,
+                path,
+                @mutable stack_pending[..],
+                @mutable out.entries[..]
+            );
+            out.count = res.count;
+            out.overflowed = res.overflowed;
         }
     }
+}
 
-    machine walk(
-        arena: @InlinePathArena,
-        has_cur: bool,
-        cur: u32,
-        stack: @mutable InlineVisitStack,
-        out: @mutable InlinePathFlat,
-        fuel: u64
-    ) -> u8
-        requires arena.count <= CALL_MAX_INLINE_NODES
-        terminates by fuel
-    {
-        match fuel == 0u64 {
-            true -> {
-                out.overflowed = true;
-                0u8
-            },
-            false ->
-                match has_cur {
-                    true -> {
-                        let idx: u64 = cur as u64;
-                        match idx < arena.count && stack.depth < CALL_MAX_INLINE_NODES {
-                            false -> {
-                                out.overflowed = true;
-                                0u8
-                            },
-                            true -> {
-                                let d: u64 = stack.depth;
-                                stack.pending[d] = cur;
-                                stack.depth = d + 1u64;
-                                let node: ExpansionNode = arena.nodes[idx];
-                                walk(arena, node.has_prefix, node.prefix, stack, out, fuel - 1u64)
-                            }
-                        }
-                    },
-                    false ->
-                        match stack.depth == 0u64 {
-                            true -> 0u8,
-                            false -> {
-                                let new_d: u64 = stack.depth - 1u64;
-                                match new_d < CALL_MAX_INLINE_NODES {
-                                    false -> {
-                                        out.overflowed = true;
-                                        0u8
-                                    },
-                                    true -> {
-                                        let popped: u32 = stack.pending[new_d];
-                                        stack.depth = new_d;
-                                        let pidx: u64 = popped as u64;
-                                        match pidx < arena.count && out.count < CALL_MAX_INLINE_NODES {
-                                            false -> {
-                                                out.overflowed = true;
-                                                0u8
-                                            },
-                                            true -> {
-                                                let node: ExpansionNode = arena.nodes[pidx];
-                                                let c: u64 = out.count;
-                                                out.entries[c] = InlinePathEntry { machine_id: node.machine_id, operation_id: node.operation_id };
-                                                out.count = c + 1u64;
-                                                walk(arena, node.has_suffix, node.suffix, stack, out, fuel - 1u64)
-                                            }
-                                        }
+// Unbounded slice-backed grouping-independent equality mirroring
+// `PartialEq for InlineCallPath`, with O(1) root-equality and O(1) cached-length fast reject.
+public machine inline_path_eq_slices(
+    nodes: @[ExpansionNode],
+    node_count: u64,
+    left: InlineCallPath,
+    right: InlineCallPath,
+    stack_pending: @mutable [u32],
+    scratch_left: @mutable [InlinePathEntry],
+    scratch_right: @mutable [InlinePathEntry]
+) -> bool
+    requires node_count <= nodes.length
+    requires stack_pending.length <= 1048576u64 && scratch_left.length <= 1048576u64 && scratch_right.length <= 1048576u64
+{
+    match !left.has_root && !right.has_root {
+        true -> true,
+        false ->
+            match left.has_root && right.has_root {
+                false -> false,
+                true ->
+                    match left.root == right.root {
+                        true -> true,
+                        false ->
+                            match inline_path_len_slices(nodes, node_count, left) != inline_path_len_slices(nodes, node_count, right) {
+                                true -> false,
+                                false -> {
+                                    let flat_l: InlinePathFlattenResult = inline_path_flatten_slices(nodes, node_count, left, stack_pending, scratch_left);
+                                    let flat_r: InlinePathFlattenResult = inline_path_flatten_slices(nodes, node_count, right, stack_pending, scratch_right);
+                                    match !flat_l.overflowed && !flat_r.overflowed && flat_l.count == flat_r.count {
+                                        false -> false,
+                                        true -> compare_entries(@scratch_left[..], @scratch_right[..], flat_l.count, 0u64)
                                     }
                                 }
                             }
-                        }
+                    }
+            }
+    }
+
+    machine compare_entries(
+        a: @[InlinePathEntry],
+        b: @[InlinePathEntry],
+        len: u64,
+        idx: u64
+    ) -> bool
+        requires len <= a.length && len <= b.length && idx <= len
+        terminates by len - idx
+    {
+        match idx < len {
+            false -> true,
+            true -> {
+                let ea: InlinePathEntry = a[idx];
+                let eb: InlinePathEntry = b[idx];
+                match ea.machine_id == eb.machine_id && ea.operation_id == eb.operation_id {
+                    false -> false,
+                    true -> compare_entries(a, b, len, idx + 1u64)
                 }
+            }
         }
     }
 }
@@ -213,46 +390,19 @@ public machine inline_path_eq(
     scratch_left: @mutable InlinePathFlat,
     scratch_right: @mutable InlinePathFlat
 ) -> bool {
-    match !left.has_root && !right.has_root {
-        true -> true,
-        false ->
-            match left.has_root && right.has_root {
-                false -> false,
-                true ->
-                    match left.root == right.root {
-                        true -> true,
-                        false -> {
-                            inline_path_flatten(arena, left, scratch_left);
-                            inline_path_flatten(arena, right, scratch_right);
-                            match !scratch_left.overflowed && !scratch_right.overflowed && scratch_left.count == scratch_right.count && scratch_left.count <= CALL_MAX_INLINE_NODES {
-                                false -> false,
-                                true -> compare_flat(scratch_left, scratch_right, scratch_left.count, 0u64)
-                            }
-                        }
-                    }
-            }
-    }
-
-    machine compare_flat(
-        a: @InlinePathFlat,
-        b: @InlinePathFlat,
-        len: u64,
-        idx: u64
-    ) -> bool
-        requires len <= CALL_MAX_INLINE_NODES
-        requires idx <= len
-        terminates by len - idx
-    {
-        match idx < len {
-            false -> true,
-            true -> {
-                let ea: InlinePathEntry = a.entries[idx];
-                let eb: InlinePathEntry = b.entries[idx];
-                match ea.machine_id == eb.machine_id && ea.operation_id == eb.operation_id {
-                    false -> false,
-                    true -> compare_flat(a, b, len, idx + 1u64)
-                }
-            }
+    match arena.count <= CALL_MAX_INLINE_NODES {
+        false -> !left.has_root && !right.has_root,
+        true -> {
+            mutable stack_pending: [u32; 64];
+            inline_path_eq_slices(
+                @arena.nodes[..],
+                arena.count,
+                left,
+                right,
+                @mutable stack_pending[..],
+                @mutable scratch_left.entries[..],
+                @mutable scratch_right.entries[..]
+            )
         }
     }
 }

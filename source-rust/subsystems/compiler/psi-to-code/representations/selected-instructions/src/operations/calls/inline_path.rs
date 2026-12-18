@@ -13,37 +13,85 @@ struct Expansion {
     prefix: InlineCallPath,
     machine: MachineId,
     operation: OperationId,
+    len: u32,
     suffix: InlineCallPath,
 }
 
+struct InlineCallPathIter<'a> {
+    next: Option<&'a Expansion>,
+    pending: Vec<&'a Expansion>,
+    remaining: Option<usize>,
+}
+
+impl<'a> Iterator for InlineCallPathIter<'a> {
+    type Item = (MachineId, OperationId);
+
+    #[inline]
+    fn next(&mut self) -> Option<Self::Item> {
+        let node = match self.next {
+            Some(mut current) => {
+                while let Some(prefix) = current.prefix.0.as_deref() {
+                    self.pending.push(current);
+                    current = prefix;
+                }
+                current
+            }
+            None => self.pending.pop()?,
+        };
+        self.next = node.suffix.0.as_deref();
+        if let Some(remaining) = &mut self.remaining {
+            *remaining = remaining.saturating_sub(1);
+        }
+        Some((node.machine, node.operation))
+    }
+
+    #[inline]
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        match self.remaining {
+            Some(remaining) => (remaining, Some(remaining)),
+            None => (0, None),
+        }
+    }
+}
+
 impl InlineCallPath {
+    #[inline]
     pub fn is_empty(&self) -> bool {
         self.0.is_none()
+    }
+
+    #[inline]
+    pub fn len(&self) -> usize {
+        self.0.as_deref().map_or(0, |node| node.len as usize)
     }
 
     /// The consumed caller's path, then the local call in the callee,
     /// then any earlier expansions of that local call.
     pub fn through(&self, machine: MachineId, operation: OperationId, nested: &Self) -> Self {
+        let len = 1u32
+            .saturating_add(self.0.as_deref().map_or(0, |node| node.len))
+            .saturating_add(nested.0.as_deref().map_or(0, |node| node.len));
         Self(Some(Arc::new(Expansion {
             prefix: self.clone(),
             machine,
             operation,
+            len,
             suffix: nested.clone(),
         })))
     }
 
     pub fn iter(&self) -> impl Iterator<Item = (MachineId, OperationId)> + '_ {
-        let mut next = self.0.as_deref();
-        let mut pending = Vec::new();
-        std::iter::from_fn(move || {
-            while let Some(node) = next {
-                pending.push(node);
-                next = node.prefix.0.as_deref();
-            }
-            let node = pending.pop()?;
-            next = node.suffix.0.as_deref();
-            Some((node.machine, node.operation))
-        })
+        let root = self.0.as_deref();
+        let remaining = match root {
+            None => Some(0),
+            Some(node) if node.len < u32::MAX => Some(node.len as usize),
+            Some(_) => None,
+        };
+        InlineCallPathIter {
+            next: root,
+            pending: Vec::new(),
+            remaining,
+        }
     }
 }
 
@@ -51,7 +99,9 @@ impl PartialEq for InlineCallPath {
     fn eq(&self, other: &Self) -> bool {
         match (&self.0, &other.0) {
             (None, None) => true,
-            (Some(left), Some(right)) => Arc::ptr_eq(left, right) || self.iter().eq(other.iter()),
+            (Some(left), Some(right)) => {
+                Arc::ptr_eq(left, right) || (left.len == right.len && self.iter().eq(other.iter()))
+            }
             _ => false,
         }
     }
@@ -126,8 +176,17 @@ mod tests {
             prefix = prefix.through(machine, operation, &empty);
             suffix = empty.through(machine, operation, &suffix);
         }
+        assert_eq!(prefix.len(), 16_384);
+        assert_eq!(suffix.len(), 16_384);
+        let mut right_iter = suffix.iter();
+        assert_eq!(right_iter.size_hint(), (16_384, Some(16_384)));
+        assert_eq!(right_iter.next(), Some((machine, operation)));
+        assert_eq!(right_iter.size_hint(), (16_383, Some(16_383)));
         assert_eq!(prefix.iter().count(), 16_384);
         assert_eq!(prefix, suffix);
+        let shorter = empty.through(machine, operation, &empty);
+        assert_eq!(shorter.len(), 1);
+        assert_ne!(prefix, shorter);
         let shared = prefix.clone();
         drop(prefix);
         assert_eq!(shared, suffix);
