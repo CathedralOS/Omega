@@ -46,6 +46,38 @@ public machine settlement_key_eq(
     |ev|::settlement_key_eq(a, b)
 }
 
+public machine validate_exact_physical_child_coordinates(
+    projection_id: u64,
+    expected: @[|ev|::PhysicalOccurrence],
+    children: @[|ev|::PhysicalChildCoord],
+    seen: @mutable [u8]
+) -> u8
+    requires expected.length <= seen.length
+{
+    |ev|::validate_exact_physical_child_coordinates(projection_id, expected, children, seen)
+}
+
+public machine validate_exact_physical_child_coordinates_indexed(
+    projection_id: u64,
+    expected: @[|ev|::PhysicalOccurrence],
+    children: @[|ev|::PhysicalChildCoord],
+    order_scratch: @mutable [u64],
+    seen: @mutable [u8]
+) -> u8
+    requires expected.length <= order_scratch.length
+    requires expected.length <= seen.length
+{
+    |ev|::validate_exact_physical_child_coordinates_indexed(projection_id, expected, children, order_scratch, seen)
+}
+
+public machine validate_provider_execution_reports(
+    plans: @[|ev|::SelectedPlanRow],
+    reported: @[|ev|::ProviderExecutionRow],
+    required: @[|ev|::ProviderExecutionRow]
+) -> u8 {
+    |ev|::validate_provider_execution_reports(plans, reported, required)
+}
+
 public machine is_local_single_component_filename(
     name: @[u8]
 ) -> bool {
