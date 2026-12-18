@@ -4403,3 +4403,418 @@ public machine test_unbounded_typing_and_conversion_slices()
         }
     }
 }
+
+public machine test_inductive_unbounded_beyond_32_args_and_64_nodes()
+    satisfies PsiMathematicalKernelTests::run
+    crashes? Trap
+{
+    mutable arena: [|tw|::TermNode; 320] = zero_value::<[|tw|::TermNode; 320]>();
+    mutable len: u32 = 0u32;
+
+    // 0: Two (neutral leaf), 1: Constant(10) (inductive head), 2: Constant(20) (constructor head)
+    let r_two: |tw|::TermOpResult = |tw|::term_push(
+        @mutable arena[..],
+        len,
+        |tw|::TermNode {
+            tag: |tw|::TERM_TWO,
+            payload: 0u32,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    require_true(r_two.status == |tw|::KERNEL_OK);
+    len = r_two.next_len;
+    let two_h: u32 = r_two.handle;
+
+    let r_ind: |tw|::TermOpResult = |tw|::term_push(
+        @mutable arena[..],
+        len,
+        |tw|::TermNode {
+            tag: |tw|::TERM_CONSTANT,
+            payload: 10u32,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    require_true(r_ind.status == |tw|::KERNEL_OK);
+    len = r_ind.next_len;
+    let ind_h: u32 = r_ind.handle;
+
+    let r_ctor: |tw|::TermOpResult = |tw|::term_push(
+        @mutable arena[..],
+        len,
+        |tw|::TermNode {
+            tag: |tw|::TERM_CONSTANT,
+            payload: 20u32,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    require_true(r_ctor.status == |tw|::KERNEL_OK);
+    len = r_ctor.next_len;
+    let ctor_h: u32 = r_ctor.handle;
+
+    // 1. Build a 78-deep Pi chain of neutral nodes (arena_len = 81 > 64!).
+    let r_clean_dag: |tw|::TermOpResult = build_pi_chain_ind(@mutable arena[..], len, two_h, two_h, 78u64);
+    require_true(r_clean_dag.status == |tw|::KERNEL_OK);
+    len = r_clean_dag.next_len;
+    let clean_root: u32 = r_clean_dag.handle;
+    require_true(len == 81u32);
+
+    // Build a dirty DAG with inductive Constant(10) nested inside a handle > 64.
+    let r_dirty_dag: |tw|::TermOpResult = |tw|::term_push(
+        @mutable arena[..],
+        len,
+        |tw|::TermNode {
+            tag: |tw|::TERM_PI,
+            payload: 0u32,
+            c0: clean_root,
+            c1: ind_h,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    require_true(r_dirty_dag.status == |tw|::KERNEL_OK);
+    len = r_dirty_dag.next_len;
+    let dirty_root: u32 = r_dirty_dag.handle;
+
+    // Legacy 64-slot wrapper fails closed (`true`) once arena_len > 64.
+    require_true(|ind|::contains_any_inductive(@arena[..], len, clean_root, 10u32, 1u32));
+
+    // Unbounded `contains_any_inductive_into` accurately distinguishes clean vs dirty DAGs beyond 64 nodes.
+    mutable seen: [bool; 320] = zero_value::<[bool; 320]>();
+    mutable pending: [u32; 320] = zero_value::<[u32; 320]>();
+    require_true(!|math_ep|::math_contains_any_inductive_into(@arena[..], len, clean_root, 10u32, 1u32, @mutable seen[..], @mutable pending[..]));
+    require_true(|math_ep|::math_contains_any_inductive_into(@arena[..], len, dirty_root, 10u32, 1u32, @mutable seen[..], @mutable pending[..]));
+
+    // Negative twins: undersized `seen` or `pending` slice fails closed (`true`).
+    mutable tiny_seen: [bool; 16] = zero_value::<[bool; 16]>();
+    mutable tiny_pending: [u32; 1] = zero_value::<[u32; 1]>();
+    require_true(|math_ep|::math_contains_any_inductive_into(@arena[..], len, clean_root, 10u32, 1u32, @mutable tiny_seen[..], @mutable pending[..]));
+    require_true(|math_ep|::math_contains_any_inductive_into(@arena[..], len, clean_root, 10u32, 1u32, @mutable seen[..], @mutable tiny_pending[..]));
+
+    // 2. Build a 40-param + 40-index (= 80-arg > 32 and > 64!) inductive head:
+    //    `I v_{depth+39} ... v_{depth+0} clean_root ... clean_root` with depth_after_params = 5.
+    let r_params: |tw|::TermOpResult = build_param_apps(@mutable arena[..], len, ind_h, 5u32, 40u32, 0u32);
+    require_true(r_params.status == |tw|::KERNEL_OK);
+    len = r_params.next_len;
+    let r_ok_head: |tw|::TermOpResult = build_const_apps(@mutable arena[..], len, r_params.handle, clean_root, 40u64);
+    require_true(r_ok_head.status == |tw|::KERNEL_OK);
+    len = r_ok_head.next_len;
+    let ok_head_term: u32 = r_ok_head.handle;
+
+    // `unwind_app` succeeds on an 80-arg spine (> 64!) and fails closed on 79-slot output.
+    mutable unw_args: [u32; 80] = zero_value::<[u32; 80]>();
+    let unw_ok: |ind|::UnwindResult = |ind|::unwind_app(@arena[..], len, ok_head_term, @mutable unw_args[..]);
+    require_true(unw_ok.ok && unw_ok.head == ind_h && unw_ok.arg_count == 80u64);
+    require_true(unw_args[40u64] == clean_root && unw_args[79u64] == clean_root);
+
+    mutable unw_short: [u32; 79] = zero_value::<[u32; 79]>();
+    let unw_fail: |ind|::UnwindResult = |ind|::unwind_app(@arena[..], len, ok_head_term, @mutable unw_short[..]);
+    require_true(!unw_fail.ok && unw_fail.arg_count == 0u64);
+
+    // `check_inductive_head_shape_into` succeeds for 40 params + 40 indices; legacy 32-arg wrapper refuses.
+    let idx_counts: [u32; 1] = [40u32];
+    mutable out_indices: [u32; 40] = zero_value::<[u32; 40]>();
+    let legacy_res: |ind|::HeadCheckResult = |ind|::check_inductive_head_shape(
+        @arena[..],
+        len,
+        ok_head_term,
+        10u32,
+        1u32,
+        true,
+        0u32,
+        @idx_counts[..],
+        40u32,
+        5u32,
+        @mutable out_indices[..]
+    );
+    require_true(legacy_res.status == |ind|::IND_ERR_WRONG_HEAD);
+
+    let ok_res: |ind|::HeadCheckResult = |math_ep|::math_check_inductive_head_shape_into(
+        @arena[..],
+        len,
+        ok_head_term,
+        10u32,
+        1u32,
+        true,
+        0u32,
+        @idx_counts[..],
+        40u32,
+        5u32,
+        @mutable out_indices[..],
+        @mutable unw_args[..],
+        @mutable seen[..],
+        @mutable pending[..]
+    );
+    require_true(ok_res.status == |ind|::IND_OK && ok_res.mutual_index == 0u32 && ok_res.index_count == 40u64);
+    require_true(out_indices[0u64] == clean_root && out_indices[39u64] == clean_root);
+
+    // Negative twin 1: non-strictly-positive 40th index is refused with `IND_ERR_NON_STRICTLY_POSITIVE`.
+    let r_bad_39: |tw|::TermOpResult = build_const_apps(@mutable arena[..], len, r_params.handle, clean_root, 39u64);
+    require_true(r_bad_39.status == |tw|::KERNEL_OK);
+    len = r_bad_39.next_len;
+    let r_bad_head: |tw|::TermOpResult = |tw|::term_push(
+        @mutable arena[..],
+        len,
+        |tw|::TermNode {
+            tag: |tw|::TERM_APPLY,
+            payload: 0u32,
+            c0: r_bad_39.handle,
+            c1: dirty_root,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    require_true(r_bad_head.status == |tw|::KERNEL_OK);
+    len = r_bad_head.next_len;
+
+    let bad_pos_res: |ind|::HeadCheckResult = |math_ep|::math_check_inductive_head_shape_into(
+        @arena[..],
+        len,
+        r_bad_head.handle,
+        10u32,
+        1u32,
+        true,
+        0u32,
+        @idx_counts[..],
+        40u32,
+        5u32,
+        @mutable out_indices[..],
+        @mutable unw_args[..],
+        @mutable seen[..],
+        @mutable pending[..]
+    );
+    require_true(bad_pos_res.status == |ind|::IND_ERR_NON_STRICTLY_POSITIVE);
+
+    // Negative twin 2: undersized `scratch_args` fails closed (`IND_ERR_WRONG_HEAD`),
+    // and undersized `scratch_seen` fails closed (`IND_ERR_NON_STRICTLY_POSITIVE`).
+    let short_args_res: |ind|::HeadCheckResult = |math_ep|::math_check_inductive_head_shape_into(
+        @arena[..],
+        len,
+        ok_head_term,
+        10u32,
+        1u32,
+        true,
+        0u32,
+        @idx_counts[..],
+        40u32,
+        5u32,
+        @mutable out_indices[..],
+        @mutable unw_short[..],
+        @mutable seen[..],
+        @mutable pending[..]
+    );
+    require_true(short_args_res.status == |ind|::IND_ERR_WRONG_HEAD);
+
+    let short_seen_res: |ind|::HeadCheckResult = |math_ep|::math_check_inductive_head_shape_into(
+        @arena[..],
+        len,
+        ok_head_term,
+        10u32,
+        1u32,
+        true,
+        0u32,
+        @idx_counts[..],
+        40u32,
+        5u32,
+        @mutable out_indices[..],
+        @mutable unw_args[..],
+        @mutable tiny_seen[..],
+        @mutable pending[..]
+    );
+    require_true(short_seen_res.status == |ind|::IND_ERR_NON_STRICTLY_POSITIVE);
+
+    // 3. `match_constructor` on a 70-arg constructor (`10 params + 60 fields > 64!`).
+    let r_ctor_params: |tw|::TermOpResult = build_const_apps(@mutable arena[..], len, ctor_h, two_h, 10u64);
+    require_true(r_ctor_params.status == |tw|::KERNEL_OK);
+    len = r_ctor_params.next_len;
+    let r_ctor_f0: |tw|::TermOpResult = |tw|::term_push(
+        @mutable arena[..],
+        len,
+        |tw|::TermNode {
+            tag: |tw|::TERM_APPLY,
+            payload: 0u32,
+            c0: r_ctor_params.handle,
+            c1: clean_root,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    require_true(r_ctor_f0.status == |tw|::KERNEL_OK);
+    len = r_ctor_f0.next_len;
+    let r_ctor_mid: |tw|::TermOpResult = build_const_apps(@mutable arena[..], len, r_ctor_f0.handle, two_h, 58u64);
+    require_true(r_ctor_mid.status == |tw|::KERNEL_OK);
+    len = r_ctor_mid.next_len;
+    let r_ctor_last: |tw|::TermOpResult = |tw|::term_push(
+        @mutable arena[..],
+        len,
+        |tw|::TermNode {
+            tag: |tw|::TERM_APPLY,
+            payload: 0u32,
+            c0: r_ctor_mid.handle,
+            c1: dirty_root,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    require_true(r_ctor_last.status == |tw|::KERNEL_OK);
+    len = r_ctor_last.next_len;
+
+    let ctors: [|ind|::ConstructorInfo; 1] = [|ind|::ConstructorInfo { decl_id: 20u32, inductive: 10u32, constructor_index: 3u32, num_params: 10u32, num_fields: 60u32 }];
+    let rec: |ind|::RecursorInfo = |ind|::RecursorInfo {
+        inductive: 10u32,
+        block_base: 10u32,
+        num_mutual: 1u32,
+        inductive_level_arity: 0u32,
+        num_params: 10u32,
+        num_indices: 0u32,
+        num_minors: 1u32
+    };
+    mutable out_fields: [u32; 60] = zero_value::<[u32; 60]>();
+    let matched_ok: |ind|::MatchCtorResult = |ind|::match_constructor(@arena[..], len, @ctors[..], rec, r_ctor_last.handle, @mutable out_fields[..]);
+    require_true(matched_ok.matched && matched_ok.constructor_index == 3u32 && matched_ok.field_count == 60u64);
+    require_true(out_fields[0u64] == clean_root && out_fields[59u64] == dirty_root);
+
+    // Negative twin: 59-slot `out_fields` fails closed (`matched == false`).
+    mutable short_fields: [u32; 59] = zero_value::<[u32; 59]>();
+    let matched_short: |ind|::MatchCtorResult = |ind|::match_constructor(@arena[..], len, @ctors[..], rec, r_ctor_last.handle, @mutable short_fields[..]);
+    require_true(!matched_short.matched && matched_short.field_count == 0u64);
+
+    machine build_pi_chain_ind(
+        terms: @mutable [|tw|::TermNode],
+        cur_len: u32,
+        dom: u32,
+        body: u32,
+        rem: u64
+    ) -> |tw|::TermOpResult
+        terminates by rem
+    {
+        transition rem > 0u64 {
+            false -> |tw|::TermOpResult {
+                    status: |tw|::KERNEL_OK,
+                    handle: body,
+                    next_len: cur_len,
+                    budget: |tw|::budget_default()
+                },
+            true -> {
+                let r: |tw|::TermOpResult = |tw|::term_push(
+                    terms,
+                    cur_len,
+                    |tw|::TermNode {
+                        tag: |tw|::TERM_PI,
+                        payload: 0u32,
+                        c0: dom,
+                        c1: body,
+                        c2: 0u32,
+                        c3: 0u32
+                    }
+                );
+                match r.status == |tw|::KERNEL_OK {
+                    true -> build_pi_chain_ind(terms, r.next_len, dom, r.handle, rem - 1u64),
+                    _ -> r
+                }
+            }
+        }
+    }
+
+    machine build_const_apps(
+        terms: @mutable [|tw|::TermNode],
+        cur_len: u32,
+        cur: u32,
+        arg: u32,
+        rem: u64
+    ) -> |tw|::TermOpResult
+        terminates by rem
+    {
+        transition rem > 0u64 {
+            false -> |tw|::TermOpResult {
+                    status: |tw|::KERNEL_OK,
+                    handle: cur,
+                    next_len: cur_len,
+                    budget: |tw|::budget_default()
+                },
+            true -> {
+                let r: |tw|::TermOpResult = |tw|::term_push(
+                    terms,
+                    cur_len,
+                    |tw|::TermNode {
+                        tag: |tw|::TERM_APPLY,
+                        payload: 0u32,
+                        c0: cur,
+                        c1: arg,
+                        c2: 0u32,
+                        c3: 0u32
+                    }
+                );
+                match r.status == |tw|::KERNEL_OK {
+                    true -> build_const_apps(terms, r.next_len, r.handle, arg, rem - 1u64),
+                    _ -> r
+                }
+            }
+        }
+    }
+
+    machine build_param_apps(
+        terms: @mutable [|tw|::TermNode],
+        cur_len: u32,
+        cur: u32,
+        depth_after: u32,
+        np: u32,
+        idx: u32
+    ) -> |tw|::TermOpResult
+        requires idx <= np && depth_after <= 1000u32 && np <= 1000u32
+        terminates by np - idx
+    {
+        transition idx < np {
+            false -> |tw|::TermOpResult {
+                    status: |tw|::KERNEL_OK,
+                    handle: cur,
+                    next_len: cur_len,
+                    budget: |tw|::budget_default()
+                },
+            true -> {
+                let var_id: u32 = depth_after + (np - 1u32 - idx);
+                let rv: |tw|::TermOpResult = |tw|::term_push(
+                    terms,
+                    cur_len,
+                    |tw|::TermNode {
+                        tag: |tw|::TERM_VARIABLE,
+                        payload: var_id,
+                        c0: 0u32,
+                        c1: 0u32,
+                        c2: 0u32,
+                        c3: 0u32
+                    }
+                );
+                match rv.status == |tw|::KERNEL_OK {
+                    false -> rv,
+                    true -> {
+                        let ra: |tw|::TermOpResult = |tw|::term_push(
+                            terms,
+                            rv.next_len,
+                            |tw|::TermNode {
+                                tag: |tw|::TERM_APPLY,
+                                payload: 0u32,
+                                c0: cur,
+                                c1: rv.handle,
+                                c2: 0u32,
+                                c3: 0u32
+                            }
+                        );
+                        match ra.status == |tw|::KERNEL_OK {
+                            true -> build_param_apps(terms, ra.next_len, ra.handle, depth_after, np, idx + 1u32),
+                            _ -> ra
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
