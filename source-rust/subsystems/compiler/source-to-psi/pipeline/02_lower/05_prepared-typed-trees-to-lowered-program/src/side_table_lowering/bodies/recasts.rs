@@ -8,14 +8,101 @@ use semantic_vocabulary::StructuralTypeId;
 use terminal_psi::{ByteSequenceCarrier, StructuralAccess};
 
 impl BodyLowerer<'_, '_> {
+    // A direct representation cast of an array range borrows the selected
+    // storage, not the transient slice descriptor. Keep same-element casts
+    // on the collection path, where the measured length proves the extent.
+    fn storage_window(
+        &self,
+        operand: ExpressionHandle,
+        place: &Expression,
+        target: Option<ValueType>,
+        access: ReferenceAccess,
+        source: SourceOrigin,
+    ) -> Checked<Option<crate::body::BorrowWindow>> {
+        let ExpressionKind::CollectionSubslice {
+            base: view,
+            start,
+            end,
+            ..
+        } = &place.kind
+        else {
+            return Ok(None);
+        };
+        let ExpressionKind::CollectionView {
+            base,
+            access: supplied,
+            ..
+        } = &view.kind
+        else {
+            return Ok(None);
+        };
+        let (Some(ValueType::Record(backing, ..)), Some(ValueType::Record(destination, ..))) =
+            (base.result, target)
+        else {
+            return Ok(None);
+        };
+        let shape = |record| self.context.records.get(record).map(|record| &record.shape);
+        let Some(StorageShape::FixedArray {
+            element, length, ..
+        }) = shape(backing)
+        else {
+            return Ok(None);
+        };
+        match shape(destination) {
+            Some(StorageShape::FixedArray {
+                element: selected, ..
+            }) if selected != element => {}
+            Some(StorageShape::Record(_) | StorageShape::Sum(_)) => {}
+            _ => return Ok(None),
+        }
+        let expressions = &self.context.syntax.expressions;
+        let ExpressionNode::Borrow(borrow) = expressions.expression(operand) else {
+            return Ok(None);
+        };
+        let ExpressionNode::Indexed(indexed) = expressions.expression(borrow.target) else {
+            return Ok(None);
+        };
+        let ExpressionNode::Range(range) = expressions.expression(indexed.index) else {
+            return Ok(None);
+        };
+        let invalid = |reason| crate::reject(self.machine_id, source, reason);
+        if *supplied != access || borrow.access != access {
+            return Err(invalid(
+                "a storage window cast must preserve the borrow access",
+            ));
+        }
+        let Some(length) = length.literal() else {
+            return Ok(None);
+        };
+        let endpoint = |bound: Option<&Expression>, default| match bound.map(|value| &value.kind) {
+            None => Some(default),
+            Some(ExpressionKind::Integer(IntegerValue::Unsigned(value))) => {
+                u64::try_from(*value).ok()
+            }
+            _ => None,
+        };
+        let (Some(start), Some(end)) = (
+            endpoint(start.as_deref(), 0),
+            endpoint(end.as_deref(), length),
+        ) else {
+            return Ok(None);
+        };
+        let end = end
+            .checked_add(u64::from(range.end_inclusive))
+            .filter(|&end| start <= end && end <= length)
+            .ok_or_else(|| invalid("recast window is outside the backing array"))?;
+        Ok(Some(crate::body::BorrowWindow::Fixed { start, end }))
+    }
+
     pub(super) fn recast_reference(
         &mut self,
-        operand: Expression,
+        handle: ExpressionHandle,
         target: Option<ValueType>,
         access: ReferenceAccess,
         source: SourceOrigin,
     ) -> Checked<Expression> {
-        let (place, home, window, explicit) = match operand.kind {
+        let operand = self.lower_expression(handle)?;
+        let (mut place, home, mut window, explicit) = match operand.kind {
             ExpressionKind::Borrow {
                 access,
                 place,
@@ -24,6 +111,13 @@ impl BodyLowerer<'_, '_> {
             } => (place, home, window, Some(access)),
             _ => (Box::new(operand), None, None, None),
         };
+        if let Some(selected) = self.storage_window(handle, &place, target, access, source)?
+            && let ExpressionKind::CollectionSubslice { base: view, .. } = &mut place.kind
+            && let ExpressionKind::CollectionView { base, .. } = &mut view.kind
+        {
+            place = base.clone();
+            window = Some(selected);
+        }
         let requested = borrowed_access(access);
         let shape = |record| self.context.records.get(record).map(|record| &record.shape);
         if let (Some(ValueType::Record(backing, ..)), Some(ValueType::Record(destination, ..))) =

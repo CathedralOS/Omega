@@ -5111,8 +5111,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     return self.remove_marker(&cast);
                 }
                 if let Some(access) = cast.form.recast_access() {
-                    let operand = self.lower_expression(cast.value)?;
-                    return self.recast_reference(operand, result_type, access, source);
+                    return self.recast_reference(cast.value, result_type, access, source);
                 }
                 let mut operand = self.lower_expression(cast.value)?;
                 if let language_core::cast_form::CastForm::Entry(entry) = cast.form
@@ -5381,7 +5380,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                     clauses,
                                     const_values: Vec::new(),
                                     stated: terminal_check_tables::program::EstablishedCondition::DomainMembership(
-                                        format!("domain `{name}`"),
+                                        domain_statement(self.context.syntax, definition, name),
                                     ),
                                 },
                                 None => ExpressionKind::Requalify(Box::new(operand)),
@@ -5464,7 +5463,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                     clauses,
                                     const_values: Vec::new(),
                                     stated: terminal_check_tables::program::EstablishedCondition::DomainMembership(
-                                        format!("domain `{domain_name}`"),
+                                        domain_statement(self.context.syntax, self.context.domain_definition_by_name(&domain_name), &domain_name),
                                     ),
                                 },
                                 result: effective,
@@ -10373,6 +10372,24 @@ fn extract_call_path(
         return first.as_str(context.syntax).to_owned();
     }
     target_name.to_owned()
+}
+
+fn domain_statement(
+    syntax: &syntax_trees::SyntaxTrees,
+    definition: Option<&syntax_trees::item::DomainDefinition>,
+    name: &str,
+) -> String {
+    let Some(definition) = definition else {
+        return format!("domain `{name}`");
+    };
+    let name = definition.name.as_str(syntax);
+    match syntax.items.proof_facts(definition.facts) {
+        [syntax_trees::item::ProofFact::Expression(predicate)] => {
+            let requirement = syntax.expressions.expression(*predicate).display_name(syntax);
+            format!("domain `{name}` requires `{requirement}`")
+        }
+        _ => format!("domain `{name}`"),
+    }
 }
 
 fn element_value_type_for_record(
