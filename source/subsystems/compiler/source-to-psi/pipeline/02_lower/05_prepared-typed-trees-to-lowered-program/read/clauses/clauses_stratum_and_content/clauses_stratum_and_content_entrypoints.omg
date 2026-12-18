@@ -39,3 +39,41 @@ public machine is_mathematical_data(
 ) -> bool {
     |ps|::is_mathematical_data(decls, edges, decl_idx)
 }
+
+public machine contains_itself_with_scratch(
+    decls: @[|ps|::DataDeclRow],
+    edges: @[|ps|::FieldEdgeRow],
+    decl_idx: u64,
+    visited: @mutable [bool],
+    stack: @mutable [u64]
+) -> bool {
+    |ps|::contains_itself_with_scratch(decls, edges, decl_idx, visited, stack)
+}
+
+public machine is_mathematical_data_with_scratch(
+    decls: @[|ps|::DataDeclRow],
+    edges: @[|ps|::FieldEdgeRow],
+    decl_idx: u64,
+    outer_visited: @mutable [bool],
+    outer_stack: @mutable [u64],
+    cycle_visited: @mutable [bool],
+    cycle_stack: @mutable [u64]
+) -> bool {
+    |ps|::is_mathematical_data_with_scratch(
+        decls,
+        edges,
+        decl_idx,
+        outer_visited,
+        outer_stack,
+        cycle_visited,
+        cycle_stack
+    )
+}
+
+public machine is_proof_machine(
+    machines: @[|ps|::MachineStratumSpec],
+    idx: u64
+) -> bool {
+    |ps|::is_proof_machine(machines, idx)
+}
+
