@@ -1,5 +1,6 @@
 // Expected exit: 0.
 use buddy.omg;
+use conservation.omg;
 use ipc.omg;
 use scheduler.omg;
 use {omega}/language/core/authority/process_authority.omg;
@@ -69,7 +70,7 @@ machine run_workload(
         crashes? Trap
         requires step_index < 24
     {
-        let page: u64 = |buddy|::allocate(pool, 0);
+        let page: u64 = |conservation|::allocate(pool, 0);
         transition page < 8 {
             true -> enqueue_page(pool, ring, sender, receiver, stats, step_index, page),
             false -> next_step(pool, ring, sender, receiver, stats, step_index)
@@ -126,7 +127,7 @@ machine run_workload(
         crashes? Trap
         requires step_index < 24 && page < 8
     {
-        _ = |buddy|::free(pool, page, 0);
+        |conservation|::release_page(pool, page);
         transition stats.backpressure_count < 1000000 {
             true -> bump_backpressure(pool, ring, sender, receiver, stats, step_index, page),
             false -> next_step(pool, ring, sender, receiver, stats, step_index)
@@ -182,7 +183,7 @@ machine run_workload(
         crashes? Trap
         requires step_index < 24 && page < 8 && stats.received_count < 1000000
     {
-        _ = |buddy|::free(pool, page, 0);
+        |conservation|::release_page(pool, page);
         stats.received_count = stats.received_count + 1;
         stats.checksum = mix(stats.checksum, page * 10 + 3);
         transition {
@@ -248,24 +249,25 @@ public machine entry_start()
     crashes? Trap
     reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput
 {
+    |conservation|::fragmentation();
     mutable pool: |buddy|::Buddy = |buddy|::init();
-    let first_page: u64 = |buddy|::allocate(@mutable pool, 0);
-    let second_page: u64 = |buddy|::allocate(@mutable pool, 0);
-    let pair_block: u64 = |buddy|::allocate(@mutable pool, 1);
-    let quad_block: u64 = |buddy|::allocate(@mutable pool, 2);
-    let oom_page: u64 = |buddy|::allocate(@mutable pool, 0);
-    let unaligned_free: bool = |buddy|::free(@mutable pool, 3, 1);
-    let wrong_order_free: bool = |buddy|::free(@mutable pool, 0, 1);
-    let freed_first: bool = |buddy|::free(@mutable pool, first_page, 0);
-    let freed_second: bool = |buddy|::free(@mutable pool, second_page, 0);
-    let freed_pair: bool = |buddy|::free(@mutable pool, pair_block, 1);
-    let freed_quad: bool = |buddy|::free(@mutable pool, quad_block, 2);
-    let double_free: bool = |buddy|::free(@mutable pool, quad_block, 2);
+    let first_page: u64 = |conservation|::allocate(@mutable pool, 0);
+    let second_page: u64 = |conservation|::allocate(@mutable pool, 0);
+    let pair_block: u64 = |conservation|::allocate(@mutable pool, 1);
+    let quad_block: u64 = |conservation|::allocate(@mutable pool, 2);
+    let oom_page: u64 = |conservation|::allocate(@mutable pool, 0);
+    let unaligned_free: bool = |conservation|::free(@mutable pool, 3, 1);
+    let wrong_order_free: bool = |conservation|::free(@mutable pool, 0, 1);
+    let freed_first: bool = |conservation|::free(@mutable pool, first_page, 0);
+    let freed_second: bool = |conservation|::free(@mutable pool, second_page, 0);
+    let freed_pair: bool = |conservation|::free(@mutable pool, pair_block, 1);
+    let freed_quad: bool = |conservation|::free(@mutable pool, quad_block, 2);
+    let double_free: bool = |conservation|::free(@mutable pool, quad_block, 2);
     let phase_one_ok: bool = first_page == 0 && second_page == 1 && pair_block == 2 && quad_block == 4 && oom_page == 8 && !unaligned_free && !wrong_order_free
         && freed_first && freed_second && freed_pair && freed_quad && !double_free && pool.free_pages == 8 && pool.nodes[0] == 0 && pool.split_count == 3
         && pool.coalesce_count == 3;
 
-    let pinned_block: u64 = |buddy|::allocate(@mutable pool, 2);
+    let pinned_block: u64 = |conservation|::allocate(@mutable pool, 2);
     mutable ring: |ipc|::Ring = |ipc|::Ring { pages: [0, 0], head: 0, tail: 0, count: 0 };
     mutable sender: |scheduler|::Task = |scheduler|::Task { weight: 3, vruntime: 0 };
     mutable receiver: |scheduler|::Task = |scheduler|::Task { weight: 1, vruntime: 0 };
@@ -277,7 +279,7 @@ public machine entry_start()
         checksum: 17
     };
     run_workload(@mutable pool, @mutable ring, @mutable sender, @mutable receiver, @mutable stats, 0);
-    let unpinned: bool = |buddy|::free(@mutable pool, pinned_block, 2);
+    let unpinned: bool = |conservation|::free(@mutable pool, pinned_block, 2);
     let final_checksum: u64 = mix(mix(mix(mix(stats.checksum, sender.vruntime), receiver.vruntime), pool.split_count), pool.coalesce_count);
     let phase_two_ok: bool = pinned_block == 0 && unpinned && stats.sent_count == 6 && stats.received_count == 6 && stats.backpressure_count == 5
         && stats.idle_receive_count == 0 && sender.vruntime == 11 && receiver.vruntime == 18 && pool.split_count == 13 && pool.coalesce_count == 13
