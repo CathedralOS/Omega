@@ -64,27 +64,58 @@ public machine egraph_key_hash(
     h ^ (h >> 32u64)
 }
 
-machine find_root_loop(
+public data EGraphSliceHeader [copy] {
+    node_count: u64;
+    key_count: u64;
+}
+
+public data RepairSliceResult [copy] {
+    ok: bool;
+    merged: bool;
+    other_id: u64;
+}
+
+data InsertKeySliceResult [copy] {
+    ok: bool;
+    had_existing: bool;
+    existing_id: u64;
+    next_key_count: u64;
+}
+
+public machine egraph_slice_header_empty(
+) -> EGraphSliceHeader {
+    EGraphSliceHeader { node_count: 0u64, key_count: 0u64 }
+}
+
+machine find_root_slice_loop(
     parents: @[u64],
     cur: u64,
-    seen_mask: u64,
-    rem_unseen: u64
+    rem: u64
 ) -> u64
-    requires cur < parents.length && cur < 64u64 && rem_unseen <= 64u64
-    ensures result < parents.length && result < 64u64
-    terminates by rem_unseen
+    requires cur < parents.length
+    ensures result < parents.length
+    terminates by rem
 {
-    let bit: u64 = 1u64 << cur;
-    match rem_unseen == 0u64 || (seen_mask & bit) != 0u64 {
+    match rem == 0u64 {
         true -> cur,
         false -> {
             let p: u64 = parents[cur];
-            match p == cur || p >= parents.length || p >= 64u64 {
+            match p == cur || p >= parents.length {
                 true -> cur,
-                false -> find_root_loop(parents, p, seen_mask | bit, rem_unseen - 1u64)
+                false -> find_root_slice_loop(parents, p, rem - 1u64)
             }
         }
     }
+}
+
+public machine egraph_root_slices(
+    parents: @[u64],
+    id: u64
+) -> u64
+    requires id < parents.length
+    ensures result < parents.length
+{
+    find_root_slice_loop(parents, id, parents.length)
 }
 
 public machine egraph_root(
@@ -94,22 +125,22 @@ public machine egraph_root(
     requires id < 64u64
     ensures result < 64u64
 {
-    find_root_loop(@eg.parents[..], id, 0u64, 64u64)
+    egraph_root_slices(@eg.parents[..], id)
 }
 
-public machine egraph_canonical_key(
-    eg: @EGraphHashcons,
+public machine egraph_canonical_key_slices(
+    parents: @[u64],
     raw: EGraphKey
 ) -> EGraphKey {
     match raw.kind == KEY_KIND_LEAF {
         true -> raw,
         false -> {
-            let r0: u64 = match raw.arg0 < 64u64 {
-                true -> egraph_root(eg, raw.arg0),
+            let r0: u64 = match raw.arg0 < parents.length {
+                true -> egraph_root_slices(parents, raw.arg0),
                 false -> raw.arg0
             };
-            let r1: u64 = match raw.kind == KEY_KIND_BINARY && raw.arg1 < 64u64 {
-                true -> egraph_root(eg, raw.arg1),
+            let r1: u64 = match raw.kind == KEY_KIND_BINARY && raw.arg1 < parents.length {
+                true -> egraph_root_slices(parents, raw.arg1),
                 false -> raw.arg1
             };
             EGraphKey {
@@ -123,29 +154,79 @@ public machine egraph_canonical_key(
     }
 }
 
-machine find_key_probe(
+public machine egraph_canonical_key(
     eg: @EGraphHashcons,
+    raw: EGraphKey
+) -> EGraphKey {
+    egraph_canonical_key_slices(@eg.parents[..], raw)
+}
+
+machine next_bucket_slot(
+    slot: u64,
+    cap: u64
+) -> u64
+    requires cap > 0u64 && slot < cap
+    ensures result < cap
+{
+    match slot + 1u64 == cap {
+        true -> 0u64,
+        false -> slot + 1u64
+    }
+}
+
+machine cyclic_bucket_dist(
+    pos: u64,
+    home: u64,
+    cap: u64
+) -> u64
+    requires pos < cap && home < cap
+{
+    match pos >= home {
+        true -> pos - home,
+        false -> cap - (home - pos)
+    }
+}
+
+machine find_key_probe_slices(
+    active_keys: @[EGraphKey],
+    key_buckets: @[u32],
+    node_count: u64,
     key: EGraphKey,
     slot: u64,
     rem: u64
 ) -> u64
-    requires slot < 128u64
+    requires key_buckets.length > 0u64 && slot < key_buckets.length && node_count <= active_keys.length
     terminates by rem
 {
     match rem == 0u64 {
         true -> EGRAPH_NOT_FOUND,
         false -> {
-            let stored: u32 = eg.key_buckets[slot];
+            let stored: u32 = key_buckets[slot];
             match stored == 0u32 {
                 true -> EGRAPH_NOT_FOUND,
                 false -> {
                     let id: u64 = (stored - 1u32) as u64;
-                    match id < 64u64 && egraph_key_eq(eg.active_keys[id], key) {
+                    match id < node_count && egraph_key_eq(active_keys[id], key) {
                         true -> id,
-                        false -> find_key_probe(eg, key, (slot + 1u64) & EGRAPH_BUCKET_MASK, rem - 1u64)
+                        false -> find_key_probe_slices(active_keys, key_buckets, node_count, key, next_bucket_slot(slot, key_buckets.length), rem - 1u64)
                     }
                 }
             }
+        }
+    }
+}
+
+public machine egraph_find_key_slices(
+    active_keys: @[EGraphKey],
+    key_buckets: @[u32],
+    node_count: u64,
+    key: EGraphKey
+) -> u64 {
+    match key_buckets.length == 0u64 || node_count > active_keys.length {
+        true -> EGRAPH_NOT_FOUND,
+        false -> {
+            let start: u64 = egraph_key_hash(key) % key_buckets.length;
+            find_key_probe_slices(active_keys, key_buckets, node_count, key, start, key_buckets.length)
         }
     }
 }
@@ -154,38 +235,69 @@ public machine egraph_find_key(
     eg: @EGraphHashcons,
     key: EGraphKey
 ) -> u64 {
-    let start: u64 = egraph_key_hash(key) & EGRAPH_BUCKET_MASK;
-    find_key_probe(eg, key, start, EGRAPH_BUCKET_CAP)
+    let n: u64 = match eg.node_count <= EGRAPH_MAX_NODES {
+        true -> eg.node_count,
+        false -> EGRAPH_MAX_NODES
+    };
+    egraph_find_key_slices(@eg.active_keys[..], @eg.key_buckets[..], n, key)
 }
 
-machine insert_key_probe(
-    eg: @mutable EGraphHashcons,
+machine insert_key_probe_slices(
+    active_keys: @[EGraphKey],
+    key_buckets: @mutable [u32],
+    node_count: u64,
+    key_count: u64,
     id: u64,
     key: EGraphKey,
     slot: u64,
     rem: u64
-) -> InsertKeyResult
-    requires id < 64u64 && slot < 128u64
+) -> InsertKeySliceResult
+    requires key_buckets.length > 0u64 && slot < key_buckets.length && node_count <= active_keys.length && id < 4294967294u64
     terminates by rem
 {
     match rem == 0u64 {
-        true -> InsertKeyResult { had_existing: false, existing_id: 0u64 },
+        true -> InsertKeySliceResult {
+                ok: false,
+                had_existing: false,
+                existing_id: 0u64,
+                next_key_count: key_count
+            },
         false -> {
-            let stored: u32 = eg.key_buckets[slot];
+            let stored: u32 = key_buckets[slot];
             match stored == 0u32 {
                 true -> {
-                    eg.key_buckets[slot] = (id + 1u64) as u32;
-                    eg.key_count = match eg.key_count < 128u64 {
-                        true -> eg.key_count + 1u64,
-                        false -> eg.key_count
+                    key_buckets[slot] = (id + 1u64) as u32;
+                    let next_kc: u64 = match key_count < 18446744073709551615u64 {
+                        true -> key_count + 1u64,
+                        false -> key_count
                     };
-                    InsertKeyResult { had_existing: false, existing_id: 0u64 }
+                    InsertKeySliceResult {
+                        ok: true,
+                        had_existing: false,
+                        existing_id: 0u64,
+                        next_key_count: next_kc
+                    }
                 },
                 false -> {
                     let other: u64 = (stored - 1u32) as u64;
-                    match other < 64u64 && egraph_key_eq(eg.active_keys[other], key) {
-                        true -> InsertKeyResult { had_existing: true, existing_id: other },
-                        false -> insert_key_probe(eg, id, key, (slot + 1u64) & EGRAPH_BUCKET_MASK, rem - 1u64)
+                    match other < node_count && egraph_key_eq(active_keys[other], key) {
+                        true -> InsertKeySliceResult {
+                                ok: true,
+                                had_existing: true,
+                                existing_id: other,
+                                next_key_count: key_count
+                            },
+                        false ->
+                            insert_key_probe_slices(
+                                active_keys,
+                                key_buckets,
+                                node_count,
+                                key_count,
+                                id,
+                                key,
+                                next_bucket_slot(slot, key_buckets.length),
+                                rem - 1u64
+                            )
                     }
                 }
             }
@@ -194,44 +306,45 @@ machine insert_key_probe(
 }
 
 // Mirrors backward-shift deletion in `meaning.rs::remove_key_if_owner` and
-// `float_meaning.rs::remove_key_if_owner` 1:1.
-machine backward_shift_loop(
-    eg: @mutable EGraphHashcons,
+// `float_meaning.rs::remove_key_if_owner` over arbitrary bucket slice lengths.
+machine backward_shift_slices_loop(
+    active_keys: @[EGraphKey],
+    key_buckets: @mutable [u32],
+    node_count: u64,
     empty: u64,
     cur: u64,
     rem: u64
 )
-    requires empty < 128u64 && cur < 128u64
+    requires key_buckets.length > 0u64 && empty < key_buckets.length && cur < key_buckets.length && node_count <= active_keys.length
     terminates by rem
 {
     match rem == 0u64 {
         true -> {
-            eg.key_buckets[empty] = 0u32;
+            key_buckets[empty] = 0u32;
         },
         false -> {
-            let cur_stored: u32 = eg.key_buckets[cur];
+            let cur_stored: u32 = key_buckets[cur];
             match cur_stored == 0u32 {
                 true -> {
-                    eg.key_buckets[empty] = 0u32;
+                    key_buckets[empty] = 0u32;
                 },
                 false -> {
                     let cur_id: u64 = (cur_stored - 1u32) as u64;
-                    let should_shift: bool = match cur_id < 64u64 {
+                    let cap: u64 = key_buckets.length;
+                    let should_shift: bool = match cur_id < node_count {
                         true -> {
-                            let home: u64 = egraph_key_hash(eg.active_keys[cur_id]) & EGRAPH_BUCKET_MASK;
-                            let dist_empty: u64 = (empty -% home) & EGRAPH_BUCKET_MASK;
-                            let dist_cur: u64 = (cur -% home) & EGRAPH_BUCKET_MASK;
-                            dist_empty < dist_cur
+                            let home: u64 = egraph_key_hash(active_keys[cur_id]) % cap;
+                            cyclic_bucket_dist(empty, home, cap) < cyclic_bucket_dist(cur, home, cap)
                         },
                         false -> false
                     };
-                    let next_cur: u64 = (cur + 1u64) & EGRAPH_BUCKET_MASK;
+                    let next_cur: u64 = next_bucket_slot(cur, cap);
                     match should_shift {
                         true -> {
-                            eg.key_buckets[empty] = cur_stored;
-                            backward_shift_loop(eg, cur, next_cur, rem - 1u64)
+                            key_buckets[empty] = cur_stored;
+                            backward_shift_slices_loop(active_keys, key_buckets, node_count, cur, next_cur, rem - 1u64)
                         },
-                        false -> backward_shift_loop(eg, empty, next_cur, rem - 1u64)
+                        false -> backward_shift_slices_loop(active_keys, key_buckets, node_count, empty, next_cur, rem - 1u64)
                     }
                 }
             }
@@ -239,40 +352,72 @@ machine backward_shift_loop(
     }
 }
 
-machine remove_key_probe(
-    eg: @mutable EGraphHashcons,
+machine remove_key_probe_slices(
+    active_keys: @[EGraphKey],
+    key_buckets: @mutable [u32],
+    node_count: u64,
+    hdr: @mutable EGraphSliceHeader,
     id: u64,
     old_key: EGraphKey,
     slot: u64,
     rem: u64
 )
-    requires id < 64u64 && slot < 128u64
+    requires key_buckets.length > 0u64 && slot < key_buckets.length && node_count <= active_keys.length
     terminates by rem
 {
     match rem == 0u64 {
         true -> {},
         false -> {
-            let stored: u32 = eg.key_buckets[slot];
+            let stored: u32 = key_buckets[slot];
             match stored == 0u32 {
                 true -> {},
                 false -> {
                     let other: u64 = (stored - 1u32) as u64;
                     match other == id {
                         true -> {
-                            eg.key_count = match eg.key_count > 0u64 {
-                                true -> eg.key_count - 1u64,
+                            hdr.key_count = match hdr.key_count > 0u64 {
+                                true -> hdr.key_count - 1u64,
                                 false -> 0u64
                             };
-                            backward_shift_loop(eg, slot, (slot + 1u64) & EGRAPH_BUCKET_MASK, EGRAPH_BUCKET_CAP)
+                            let next_slot: u64 = next_bucket_slot(slot, key_buckets.length);
+                            backward_shift_slices_loop(active_keys, key_buckets, node_count, slot, next_slot, key_buckets.length)
                         },
                         false ->
-                            match other < 64u64 && egraph_key_eq(eg.active_keys[other], old_key) {
+                            match other < node_count && egraph_key_eq(active_keys[other], old_key) {
                                 true -> {},
-                                false -> remove_key_probe(eg, id, old_key, (slot + 1u64) & EGRAPH_BUCKET_MASK, rem - 1u64)
+                                false ->
+                                    remove_key_probe_slices(
+                                        active_keys,
+                                        key_buckets,
+                                        node_count,
+                                        hdr,
+                                        id,
+                                        old_key,
+                                        next_bucket_slot(slot, key_buckets.length),
+                                        rem - 1u64
+                                    )
                             }
                     }
                 }
             }
+        }
+    }
+}
+
+public machine egraph_remove_key_if_owner_slices(
+    active_keys: @[EGraphKey],
+    key_buckets: @mutable [u32],
+    hdr: @mutable EGraphSliceHeader,
+    id: u64
+) -> bool {
+    let n: u64 = hdr.node_count;
+    match key_buckets.length == 0u64 || n > active_keys.length || id >= n {
+        true -> false,
+        false -> {
+            let old_key: EGraphKey = active_keys[id];
+            let start: u64 = egraph_key_hash(old_key) % key_buckets.length;
+            remove_key_probe_slices(active_keys, key_buckets, n, hdr, id, old_key, start, key_buckets.length);
+            true
         }
     }
 }
@@ -283,32 +428,92 @@ public machine egraph_remove_key_if_owner(
 )
     requires id < 64u64
 {
-    let old_key: EGraphKey = eg.active_keys[id];
-    let start: u64 = egraph_key_hash(old_key) & EGRAPH_BUCKET_MASK;
-    remove_key_probe(eg, id, old_key, start, EGRAPH_BUCKET_CAP)
+    let n: u64 = match eg.node_count <= EGRAPH_MAX_NODES {
+        true -> eg.node_count,
+        false -> EGRAPH_MAX_NODES
+    };
+    mutable hdr: EGraphSliceHeader = EGraphSliceHeader { node_count: n, key_count: eg.key_count };
+    let _ok: bool = egraph_remove_key_if_owner_slices(@eg.active_keys[..], @mutable eg.key_buckets[..], @mutable hdr, id);
+    eg.key_count = hdr.key_count;
+}
+
+public machine egraph_intern_slices(
+    parents: @mutable [u64],
+    active_keys: @mutable [EGraphKey],
+    key_buckets: @mutable [u32],
+    hdr: @mutable EGraphSliceHeader,
+    raw: EGraphKey
+) -> InternResult {
+    let n: u64 = hdr.node_count;
+    match key_buckets.length == 0u64 || n > parents.length || n > active_keys.length {
+        true -> InternResult { ok: false, id: 0u64, was_existing: false },
+        false -> {
+            let key: EGraphKey = egraph_canonical_key_slices(@parents[0u64..n], raw);
+            let existing: u64 = egraph_find_key_slices(active_keys, key_buckets, n, key);
+            match existing != EGRAPH_NOT_FOUND {
+                true -> InternResult { ok: true, id: existing, was_existing: true },
+                false ->
+                    match n < parents.length && n < active_keys.length && n < 4294967294u64 && hdr.key_count < 18446744073709551615u64 && key_buckets.length > hdr.key_count + 1u64 {
+                        false -> InternResult { ok: false, id: 0u64, was_existing: false },
+                        true -> {
+                            parents[n] = n;
+                            active_keys[n] = key;
+                            let start: u64 = egraph_key_hash(key) % key_buckets.length;
+                            let ins: InsertKeySliceResult = insert_key_probe_slices(
+                                active_keys,
+                                key_buckets,
+                                n + 1u64,
+                                hdr.key_count,
+                                n,
+                                key,
+                                start,
+                                key_buckets.length
+                            );
+                            match ins.ok {
+                                false -> InternResult { ok: false, id: 0u64, was_existing: false },
+                                true -> {
+                                    hdr.node_count = n + 1u64;
+                                    hdr.key_count = ins.next_key_count;
+                                    InternResult { ok: true, id: n, was_existing: false }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
 }
 
 public machine egraph_intern(
     eg: @mutable EGraphHashcons,
     raw: EGraphKey
 ) -> InternResult {
-    let key: EGraphKey = egraph_canonical_key(eg, raw);
-    let existing: u64 = egraph_find_key(eg, key);
-    match existing != EGRAPH_NOT_FOUND {
-        true -> InternResult { ok: true, id: existing, was_existing: true },
-        false ->
-            match eg.node_count >= 64u64 {
-                true -> InternResult { ok: false, id: 0u64, was_existing: false },
+    mutable hdr: EGraphSliceHeader = EGraphSliceHeader { node_count: eg.node_count, key_count: eg.key_count };
+    let res: InternResult = egraph_intern_slices(@mutable eg.parents[..], @mutable eg.active_keys[..], @mutable eg.key_buckets[..], @mutable hdr, raw);
+    eg.node_count = hdr.node_count;
+    eg.key_count = hdr.key_count;
+    res
+}
+
+public machine egraph_union_slices(
+    parents: @mutable [u64],
+    node_count: u64,
+    a: u64,
+    b: u64
+) -> bool {
+    match node_count > parents.length || a >= node_count || b >= node_count {
+        true -> false,
+        false -> {
+            let ra: u64 = egraph_root_slices(@parents[0u64..node_count], a);
+            let rb: u64 = egraph_root_slices(@parents[0u64..node_count], b);
+            match ra == rb {
+                true -> true,
                 false -> {
-                    let id: u64 = eg.node_count;
-                    eg.node_count = id + 1u64;
-                    eg.parents[id] = id;
-                    eg.active_keys[id] = key;
-                    let start: u64 = egraph_key_hash(key) & EGRAPH_BUCKET_MASK;
-                    _ = insert_key_probe(eg, id, key, start, EGRAPH_BUCKET_CAP);
-                    InternResult { ok: true, id: id, was_existing: false }
+                    parents[rb] = ra;
+                    true
                 }
             }
+        }
     }
 }
 
@@ -319,12 +524,46 @@ public machine egraph_union(
 )
     requires a < 64u64 && b < 64u64
 {
-    let ra: u64 = egraph_root(eg, a);
-    let rb: u64 = egraph_root(eg, b);
-    match ra == rb {
-        true -> {},
+    let _ok: bool = egraph_union_slices(@mutable eg.parents[..], EGRAPH_MAX_NODES, a, b);
+}
+
+// Mirrors `meaning.rs::finish` / `float_meaning.rs::finish` congruence repair step over arbitrary slices.
+public machine egraph_repair_node_slices(
+    parents: @mutable [u64],
+    active_keys: @mutable [EGraphKey],
+    key_buckets: @mutable [u32],
+    hdr: @mutable EGraphSliceHeader,
+    id: u64,
+    raw: EGraphKey
+) -> RepairSliceResult {
+    let n: u64 = hdr.node_count;
+    match key_buckets.length == 0u64 || n > parents.length || n > active_keys.length || id >= n || id >= 4294967294u64 {
+        true -> RepairSliceResult { ok: false, merged: false, other_id: 0u64 },
         false -> {
-            eg.parents[rb] = ra;
+            let new_key: EGraphKey = egraph_canonical_key_slices(@parents[0u64..n], raw);
+            let old_key: EGraphKey = active_keys[id];
+            match egraph_key_eq(old_key, new_key) {
+                true -> RepairSliceResult { ok: true, merged: false, other_id: id },
+                false -> {
+                    let _rm: bool = egraph_remove_key_if_owner_slices(active_keys, key_buckets, hdr, id);
+                    active_keys[id] = new_key;
+                    let start: u64 = egraph_key_hash(new_key) % key_buckets.length;
+                    let ins: InsertKeySliceResult = insert_key_probe_slices(active_keys, key_buckets, n, hdr.key_count, id, new_key, start, key_buckets.length);
+                    match !ins.ok {
+                        true -> RepairSliceResult { ok: false, merged: false, other_id: id },
+                        false -> {
+                            hdr.key_count = ins.next_key_count;
+                            match ins.had_existing && ins.existing_id != id && ins.existing_id < n {
+                                true -> {
+                                    let _u: bool = egraph_union_slices(parents, n, id, ins.existing_id);
+                                    RepairSliceResult { ok: true, merged: true, other_id: ins.existing_id }
+                                },
+                                false -> RepairSliceResult { ok: true, merged: false, other_id: id }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -337,22 +576,19 @@ public machine egraph_repair_node(
 ) -> RepairResult
     requires id < 64u64
 {
-    let new_key: EGraphKey = egraph_canonical_key(eg, raw);
-    let old_key: EGraphKey = eg.active_keys[id];
-    match egraph_key_eq(old_key, new_key) {
-        true -> RepairResult { merged: false, other_id: id },
-        false -> {
-            egraph_remove_key_if_owner(eg, id);
-            eg.active_keys[id] = new_key;
-            let start: u64 = egraph_key_hash(new_key) & EGRAPH_BUCKET_MASK;
-            let ins: InsertKeyResult = insert_key_probe(eg, id, new_key, start, EGRAPH_BUCKET_CAP);
-            match ins.had_existing && ins.existing_id != id && ins.existing_id < 64u64 {
-                true -> {
-                    egraph_union(eg, id, ins.existing_id);
-                    RepairResult { merged: true, other_id: ins.existing_id }
-                },
-                false -> RepairResult { merged: false, other_id: id }
-            }
-        }
-    }
+    let n: u64 = match eg.node_count <= EGRAPH_MAX_NODES {
+        true -> eg.node_count,
+        false -> EGRAPH_MAX_NODES
+    };
+    mutable hdr: EGraphSliceHeader = EGraphSliceHeader { node_count: n, key_count: eg.key_count };
+    let res: RepairSliceResult = egraph_repair_node_slices(
+        @mutable eg.parents[..],
+        @mutable eg.active_keys[..],
+        @mutable eg.key_buckets[..],
+        @mutable hdr,
+        id,
+        raw
+    );
+    eg.key_count = hdr.key_count;
+    RepairResult { merged: res.merged, other_id: res.other_id }
 }
