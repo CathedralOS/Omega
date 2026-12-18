@@ -1,4 +1,4 @@
-//! Developer-only counters shared by source and structural checking.
+// Developer-only timing and unit counters shared by source and structural checking under the `publication-profile` feature.
 use std::io::Write;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed};
 use std::time::Instant;
@@ -7,9 +7,9 @@ static ACTIVE: AtomicUsize = AtomicUsize::new(0);
 
 #[derive(Default)]
 pub struct Counter {
-    calls: AtomicU64,
-    units: AtomicU64,
-    nanos: AtomicU64,
+    calls: AtomicU64, // Number of completed `Sample` / `record` observations.
+    units: AtomicU64, // Caller-defined work units accumulated across those calls.
+    nanos: AtomicU64, // Sum of wall-clock nanoseconds across all worker threads (not deduplicated).
 }
 
 impl Counter {
@@ -51,7 +51,7 @@ pub(crate) fn clock() -> Option<Instant> {
 
 pub struct Sample {
     counter: &'static Counter,
-    start: Instant,
+    start: Instant, // Captured when `ACTIVE > 0`; elapsed time is recorded on drop.
     units: usize,
 }
 

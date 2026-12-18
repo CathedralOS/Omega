@@ -1,4 +1,21 @@
-//! Ground arithmetic that can be checked once the selected scalar values exist.
+// Ground arithmetic range extraction for operations whose bounds depend on
+// target-selected scalar applications (such as layout sizes and alignments).
+// We walk each proof-bearing scalar leaf in a machine, trace its goal term back
+// through SSA definitions, block-parameter unions, dominating branch guards,
+// storage reads, and callee/boundary `ensures` clauses, and emit a postfix
+// `IntegerBoundStep` program (`TargetScalarRange`) that the target evaluator
+// checks once concrete application values are known.
+//
+// We short-circuit early if the module declares no scalar applications or the
+// machine never observes one via `requires`, `ReadScalarApplication`, or a
+// callee's `ensures`. When a range uses a boundary call's `ensures` clause, we
+// re-check the expression with `BoundaryResults::Ignored` so we do not emit a
+// redundant target range if ordinary dominating bounds already prove it.
+//
+// Scope boundary: this module only extracts finite ground bound programs for
+// target-dependent arithmetic. Loop-carried storage values require an inductive
+// proof and return `None`, symbolic layout observations are skipped, and
+// `ExactShiftLeftRepresentable` is left to the ordinary checker.
 
 mod calls;
 pub use calls::{
@@ -31,10 +48,10 @@ type Step = IntegerBoundStep<ScalarRangeObservation>;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TargetScalarRange {
-    pub obligation: ObligationId,
+    pub obligation: ObligationId, // Unique per machine; duplicates fail validation at the end of extraction.
     pub owner: ProofDeclarationId,
     requirement: ScalarRangeRequirement,
-    steps: Vec<Step>,
+    steps: Vec<Step>, // Postfix stack program over `IntegerBoundStep`, optionally multiplied by branch guards.
 }
 
 impl TargetScalarRange {
@@ -293,11 +310,11 @@ struct GroundRange<'a, 'machine, 'm> {
     storage: &'a OnceCell<Option<storage::StorageValues<'a>>>,
     dominators: &'a OnceCell<Option<crate::control_graph::DominatorTree>>,
     branches: &'a OnceCell<Vec<guards::Branch>>,
-    allow_interval_bounds: bool,
+    allow_interval_bounds: bool, // False when exact term equality is required without widening to carrier intervals.
     boundary_results: BoundaryResults,
-    active: Vec<ValueId>,
+    active: Vec<ValueId>, // Cycle-detection stack of SSA values currently being expanded.
     steps: Vec<Step>,
-    remaining: usize,
+    remaining: usize, // Fuel budget (4096 visits) to cap worst-case DAG expansion; depth is also capped at 64.
 }
 
 impl<'machine> GroundRange<'_, 'machine, '_> {

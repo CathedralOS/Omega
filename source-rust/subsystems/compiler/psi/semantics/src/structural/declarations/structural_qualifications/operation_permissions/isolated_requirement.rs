@@ -1,5 +1,6 @@
-//! An abstract callback can change the storage reachable from its arguments.
-//! A caller can still prove that it kept a separate, owned field private.
+// Proves when an abstract static-reach requirement call cannot observe a machine's privately
+// owned governed input fields.
+
 use super::*;
 use crate::descriptor_lifetimes::DescriptorFlowStep;
 use crate::slot_worklist::SlotWorklist;
@@ -22,7 +23,7 @@ fn governed(
 struct PrivateInputs<'a> {
     types: &'a crate::descriptor_lifetimes::StructuralTypeIndex<'a>,
     graph: &'a DescriptorMachine,
-    governed: Vec<(PlaceId, Vec<StructuralPathSegment>)>,
+    governed: Vec<(PlaceId, Vec<StructuralPathSegment>)>, // Sorted by `PlaceId`: owned inline storage paths carrying operation rules.
 }
 
 impl<'a> PrivateInputs<'a> {
@@ -235,8 +236,8 @@ fn abstract_call(
 // Flow rows are sorted by position. The worklist retains the exposed set
 // after draining, so joins and backedges cost one bit per flow position.
 struct Exposure<'a> {
-    flow: &'a [(DescriptorPosition, DescriptorFlowStep)],
-    work: SlotWorklist,
+    flow: &'a [(DescriptorPosition, DescriptorFlowStep)], // Sorted by `DescriptorPosition` for binary search and adjacent-slot fast path.
+    work: SlotWorklist, // Drained worklist whose visited bitset retains every flow slot where a private input may be exposed.
 }
 
 impl Exposure<'_> {

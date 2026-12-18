@@ -1,5 +1,7 @@
-//! Keep a caller's other callback fields when every location a lent
-//! package may modify can be placed in the caller's live storage.
+// Narrows conservative call-site payload invalidations for Terminal package
+// calls whose lent storage can be bounded to local data-only homes
+// (`callable_values::terminal` submodule).
+
 #[cfg(test)]
 use super::super::borrowed_call_frame::numeric_storage;
 use super::super::borrowed_call_frame::{
@@ -79,6 +81,8 @@ pub(super) fn refine_package_writes(
     }
 }
 
+// A shared borrow of numeric storage is only read-only when it has no interior
+// (e.g. atomic) mutation; otherwise a closed callback could still write through it.
 fn read_only_numeric_storage(type_index: &StructuralTypeIndex<'_>, id: StructuralTypeId) -> bool {
     numeric_storage_indexed(type_index, id)
         && shared_mutation_indexed(type_index, id, &[]) == SharedMutation::None

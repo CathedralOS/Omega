@@ -1,4 +1,6 @@
-//! A dependent field can take a value projected under the same live witness.
+// Support file for `packages`: validates dependent field stores into an opened
+// package, ensuring the written value comes from a live projection under the
+// same witness tuple.
 use super::*;
 
 pub(super) fn checked_store(
@@ -89,6 +91,9 @@ pub(super) fn checked_store(
     let materialized = match source {
         Projected::Reference(place) => Some(place),
         Projected::Descriptor(_) => None,
+        // An owned carrier moved out of a package is not a projected reference
+        // or descriptor and cannot be stored back through this witness-checked
+        // field-store path.
         Projected::Owner(_) => {
             return Err("a moved owner is not a projected reference for this store");
         }

@@ -1,7 +1,22 @@
-//! A selection must satisfy its complete published operational contract.
-//!
-//! Named envelopes belong to the selected declaration, independently of any
-//! descriptor. Compare parameters by their ordered signature positions.
+// Structural validation and refinement checking for published callable
+// operational envelopes (`service_reach`, `invocations`, `suspends`, `blocks`,
+// and `termination` progress premises).
+//
+// Every callable contract, public declaration envelope, named machine envelope,
+// and boundary envelope must name only declared services and well-typed formal
+// parameter positions in strict canonical order (`Parameter < Service <
+// ProjectedParameter`). We walk mixed scalar/structural formal namespaces with
+// `FormalCursor` without allocating a flattened formal table, and resolve
+// cross-package named invocation paths (`InvocationPathSegment`) to/from local
+// `DescriptorPathSegment`s so numeric field/case IDs never leak across package
+// boundaries. `callable_envelope_refines` and `callable_operational_refines`
+// verify that a selected machine uses only permissions granted by its required
+// callable contract.
+
+// This module validates envelope well-formedness and static contract
+// refinement. It does not solve which descriptors can flow to a `CallMachine`
+// site (see `callable_values`) or derive service reach from machine bodies
+// (see `static_reach`).
 
 use semantic_vocabulary::{InvocationPathSegment as NamedStep, ScalarType, ServiceId};
 use terminal_psi::{
@@ -241,8 +256,8 @@ fn validate_envelope(
 // A new invocation kind or an unordered premise can move back in the signature.
 #[derive(Default)]
 struct FormalCursor {
-    position: usize,
-    structural_count: usize,
+    position: usize,         // Last sought signature position in `order`.
+    structural_count: usize, // Count of `Structural` formals strictly before `position`.
 }
 
 impl FormalCursor {
@@ -759,7 +774,7 @@ fn progress_path_step(
 /// The non-service axes shared by closed callables and open static schemas.
 #[derive(Clone, Copy)]
 pub struct CallableOperationalView<'a> {
-    pub invocations: &'a [TerminalCallableInvocation],
+    pub invocations: &'a [TerminalCallableInvocation], // Canonical order: `Parameter < Service < ProjectedParameter`.
     pub suspends: bool,
     pub blocks: bool,
     pub termination: &'a TerminalCallableTermination,

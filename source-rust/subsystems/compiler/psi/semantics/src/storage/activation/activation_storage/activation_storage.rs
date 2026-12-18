@@ -1,3 +1,20 @@
+// Activation-storage claim shape validation and per-machine/module custody
+// dataflow (`flow.rs`).
+//
+// An `EstablishActivationClaim` operation reserves a closed byte bound backed
+// by a plain `BoundedOwned` byte sequence and returns a two-case affine sum
+// (`established` carrying one opaque linear mutable byte view, `rejected`
+// empty) with a single conditional claim binding under the established case.
+// `activation_claim_shape` verifies that structural contract; `flow` then
+// tracks every live claim and derived loan across control flow, enforces
+// LIFO release, suspension, and non-escape rules, computes peak co-live stack
+// demand, and classifies cycle-scoped claim lifetimes (`Iteration` vs
+// `Activation`).
+//
+// Scope boundary: this module validates serial activation-local custody only;
+// simultaneous live instances of one establishment site, live pending claims
+// across suspension, and owned transfers out of the activation are rejected.
+
 use semantic_vocabulary::{StructuralFieldId, StructuralTypeId};
 use terminal_psi::{
     ByteSequenceCarrier, Operation, OperationKind, StructuralAccess, StructuralMultiplicity,
@@ -6,8 +23,8 @@ use terminal_psi::{
 
 #[derive(Debug, Clone, Copy)]
 pub struct ActivationClaimShape {
-    pub claim_type: StructuralTypeId,
-    pub claim_field: StructuralFieldId,
+    pub claim_type: StructuralTypeId, // Opaque linear `BorrowedView(MutableBorrow)` carrier inside the established case.
+    pub claim_field: StructuralFieldId, // Sole relevant payload field of the established case.
 }
 
 pub fn activation_claim_shape(

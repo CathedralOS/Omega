@@ -1,9 +1,7 @@
-//! Universal (`∀`) masked-subgraph acyclicity check for interrupt wait loops.
-//!
-//! Instead of checking whether *some* block in an SCC unmasks interrupts (an
-//! existential shortcut that misses masked inner sub-cycles such as `R11_02`),
-//! delete all `must_unmask` edges and all proved strictly-consumed wake-claim
-//! self-edges, then require the remaining reachable masked subgraph to be a DAG.
+// Support module for `sync_model`: verifies that the reachable
+// interrupt-masked CFG subgraph is a DAG after deleting `must_unmask` edges
+// and uncontested consumed-wake edges, catching masked inner sub-cycles that
+// existential SCC checks miss.
 
 use super::predicates::ValuePredicate;
 use crate::storage::synchronization::lock_order::{ConflictCheck, LockResource};
@@ -14,10 +12,10 @@ use std::ops::Range;
 /// one-based handles so block and predicate zero are distinct from absence.
 #[derive(Default)]
 pub(in crate::storage::synchronization) struct MaskedCfgEdge {
-    target: Option<NonZeroUsize>,
-    must_unmask: bool,
+    target: Option<NonZeroUsize>, // 1-based target block slot; None for an absent/pruned edge.
+    must_unmask: bool,            // True when taking this edge is guaranteed to unmask interrupts.
     /// A conflicting non-zero write can re-arm a consumed wake cell.
-    consumed_wake: Option<NonZeroUsize>,
+    consumed_wake: Option<NonZeroUsize>, // 1-based index into `wait_predicates` if this edge consumes a wake claim.
 }
 
 impl MaskedCfgEdge {

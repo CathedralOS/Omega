@@ -1,6 +1,4 @@
-//! A provider's lifetime anchors keep inputs live without locating its bytes
-//! inside those inputs. Validate the declared frontier independently of the
-//! spatial reference-result contract and preserve unavailable metadata.
+// Validates declared boundary result lifetimes and writable reference outputs, builds provider lifetime debts and result slots, and compares boundary lifetimes across component modules.
 
 use terminal_psi::{
     BoundaryLifetimeDependency, BoundaryMachineDeclaration, BoundaryMachineResult,

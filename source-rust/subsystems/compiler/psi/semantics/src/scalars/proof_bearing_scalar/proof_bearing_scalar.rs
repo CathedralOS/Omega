@@ -1,3 +1,21 @@
+// Semantics and schema cohort for proof-bearing integer scalar leaf operations
+// (`Exact` arithmetic/shifts/casts, plus wrapping/saturating division and
+// remainder) and their `TrappingInteger` counterparts.
+//
+// Each operation tag is bound to a single `ProofBearingScalarLeafSchema` row in
+// `ProofBearingScalarSemanticRow::ALL` and cross-checked once (via `OnceLock`)
+// against `numerics::integer_policy::integer_policy_bridge` so the schema's goal
+// shape cannot drift from the arithmetic-policy catalog. From a checked operation
+// we construct its `ScalarTerm` denotation, derive the `CanonicalScalarGoal`
+// from that term (in `canonical_goal.rs`), and emit `result == denotation` as
+// the normal-path result equation. `TrappingInteger` operations reuse the exact
+// same schema row and denotation builder so their completion predicate is
+// guaranteed to match the `Exact` primitive's canonical goal.
+//
+// Scope boundary: this module only derives per-operation goals and result
+// equations; it does not discharge proof obligations, track control-flow facts,
+// or handle goal-free scalar leaves (which live in `leaf_operations/`).
+
 use numerics::{
     arithmetic::ArithmeticDomain,
     integer_policy::{
@@ -259,10 +277,10 @@ pub(crate) fn proof_bearing_scalar_semantic_row(
 pub struct ProofBearingScalarLeafSemantics {
     tag: OperationSemanticTag,
     schema: ProofBearingScalarLeafSchema,
-    obligation: ObligationId,
-    canonical_goal: CanonicalScalarGoal,
+    obligation: ObligationId, // Caller-owned proof obligation discharged by `canonical_goal`.
+    canonical_goal: CanonicalScalarGoal, // Always matches `schema.goal`; verified before construction.
     denotation: ScalarTerm,
-    result_equation: Proposition,
+    result_equation: Proposition, // `Equal(result_value, denotation)` valid only when `canonical_goal` holds.
 }
 
 impl ProofBearingScalarLeafSemantics {
@@ -561,9 +579,9 @@ pub(crate) fn proof_bearing_scalar_leaf_denotation(
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TrappingIntegerSemantics {
     result_type: IntegerType,
-    operand_type: IntegerType,
-    completes: CanonicalScalarGoal,
-    result_equation: Proposition,
+    operand_type: IntegerType, // Right operand (arithmetic), count (shift), or source (convert) for failure rules.
+    completes: CanonicalScalarGoal, // Negation of this goal is the `Trap` crash predicate.
+    result_equation: Proposition, // Holds on the normal (non-trapping) successor.
 }
 
 impl TrappingIntegerSemantics {

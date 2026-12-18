@@ -1,8 +1,33 @@
-//! Ownership tracking for plain affine storage, separate from scalar contents.
-//!
-//! Values exist even without scalar fields (e.g. empty sum cases), so moves track
-//! region availability while scalar reaching definitions stay separate. Lowering uses
-//! the edge cleanup schedule; the checker reconstructs and verifies it from the same ops.
+// Ownership tracking for plain affine storage, separate from scalar contents.
+//
+// Values exist even without scalar fields (for example, empty sum cases), so we
+// track region availability independently of scalar reaching definitions. Each
+// tracked `PlaceId` gets a `Region` trie whose `base` flag gives the default
+// availability for unmentioned descendants and whose sorted `children` vector
+// records exceptions. `unavailable_children` and `partition_count` summarize
+// each subtree so mutations and whole-value queries stay O(path depth).
+//
+// A walk (`walk/walk.rs`) intersects incoming block frontiers to a fixpoint
+// (`State::meet`), then makes a final pass over settled frontiers to schedule
+// reverse-order edge cleanup and retirements, classify stores as filling a
+// vacancy vs. replacing occupied storage, enforce borrowed-storage restoration
+// windows and call fences (`fences.rs`), and optionally publish or verify
+// logical claim transport (`claims.rs`) in lockstep. Lowering installs the
+// resulting `Plan`; the receiving checker reconstructs and verifies the exact
+// same schedule from the operations without trusting the supplied actions.
+
+// Scope boundary: this module owns storage availability, cleanup schedules,
+// restoration windows, and claim transport. It does not check scalar value
+// semantics or general loan aliasing; when reference backings, active sum
+// cases, or call fences are needed, we query the module's descriptor analysis
+// and fence tables through `MachineAffine` (`machine.rs`). Standalone `plan`
+// and `verify` serve only no-code affine storage without a module.
+
+// Submodules split the work into frontier regions (`regions/`), CFG and
+// operation walking (`walk/`), logical claim tracking (`claims.rs`), call
+// fences (`fences.rs`), type-permission checks (`permissions.rs`), module-aware
+// caching (`machine.rs`), and fallback double-move diagnosis
+// (`transferred_inputs.rs`). Unit tests live in `tests.rs`.
 
 mod transferred_inputs;
 pub use transferred_inputs::transferred_input_at;
@@ -383,12 +408,12 @@ enum StoreTarget {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Region {
-    mode: Mode,
-    partition_count: usize,
-    base: bool,
-    whole: bool,
-    unavailable_children: usize,
-    children: Vec<(AffineSegment, Region)>,
+    mode: Mode, // Value, Initializing (partial literal), or Components (decomposed wrapper).
+    partition_count: usize, // Count of Mode::Components nodes in this subtree (including self).
+    base: bool, // Default availability for any child segment not listed in `children`.
+    whole: bool, // Cached `mode == Mode::Value && base && unavailable_children == 0`.
+    unavailable_children: usize, // Count of direct entries in `children` whose `!child.whole`.
+    children: Vec<(AffineSegment, Region)>, // Sorted by `AffineSegment`; pruned when a child matches `base` in Mode::Value.
 }
 
 /// Tracks whether restrictions apply to the whole wrapper or specific nested fields.
@@ -429,14 +454,14 @@ enum ReferenceExit {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct State {
-    regions: Vec<Option<Region>>,
+    regions: Vec<Option<Region>>, // Indexed by `PlaceId - 1`; `None` means the home is not currently live.
     // A source owner can still supply a proof after its no-code home retired.
     // Empty without proof observations; an occupied row tracks that place.
     erased_sources: Vec<Option<bool>>,
-    // Allocation order of live owned homes; normal-edge disposal walks this frontier.
+    // Allocation order of live owned homes; normal-edge disposal walks this frontier in reverse.
     active: Vec<PlaceId>,
     claims: claims::ClaimsState,
-    residents: resident::Contents,
+    residents: resident::Contents, // Sparse vacancies and locally installed claims on remote resident extents.
 }
 
 #[derive(Clone, Copy)]

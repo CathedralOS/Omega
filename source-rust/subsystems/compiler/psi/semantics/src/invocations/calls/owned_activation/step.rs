@@ -1,5 +1,5 @@
-//! A step invokes only the worker that issued this ready owner. The result
-//! returns its backing on completion or a suspended owner of that same worker.
+// Validates `step_fixed`, `step_split`, and their `_progress` variants against their originating preparation, worker effects, and `ActivationStep` / `SplitActivationStep` layouts.
+
 use application_identity::conformance_identity::{
     MachineOperandSelectionIdentity as Operand, requirement_application_commitment,
 };
@@ -17,16 +17,16 @@ use terminal_psi::{
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StepShape {
     pub selected: TerminalPreparedActivationEntry,
-    pub ready_owner: StructuralTypeId,
-    pub result: StructuralTypeId,
+    pub ready_owner: StructuralTypeId, // Consumed linear `ReadyActivation` carrier.
+    pub result: StructuralTypeId, // `ActivationStep` (fixed) or `SplitActivationStep` (split) sum type.
     pub returned: StructuralCaseId,
-    pub value: StructuralFieldId,
-    pub retained: StructuralFieldId,
+    pub value: StructuralFieldId, // `Returned::value` carrying the worker's result.
+    pub retained: StructuralFieldId, // `Returned::retained` returning the exclusive backing slice.
     pub parked: StructuralCaseId,
-    pub owner: StructuralFieldId,
-    pub suspended_owner: StructuralTypeId,
-    pub rejected: Option<(StructuralCaseId, StructuralFieldId)>,
-    pub execution_carrier: Option<StructuralTypeId>,
+    pub owner: StructuralFieldId, // `Parked::owner` holding the linear `SuspendedActivation`.
+    pub suspended_owner: StructuralTypeId, // Artifact-local `SuspendedActivation` carrier.
+    pub rejected: Option<(StructuralCaseId, StructuralFieldId)>, // `Some((Rejected, owner))` only for split-storage steps.
+    pub execution_carrier: Option<StructuralTypeId>, // `Some` exclusive byte-slice carrier only for split-storage steps.
 }
 
 /// `preparation` comes from the execution owner, not from a search for

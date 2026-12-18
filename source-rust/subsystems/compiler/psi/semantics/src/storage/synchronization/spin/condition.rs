@@ -1,5 +1,5 @@
-//! A retry condition compares one observed word with a typed literal.
-//! Reversing the operands or negating the branch preserves that comparison.
+// Represents retry comparison operands (`Operand`), masked comparisons (`Comparison`),
+// and retry predicates (`SpinCondition`) with domain-level exclusion checks.
 
 use super::Scalar;
 use crate::synchronization::progress::ScalarFact;
@@ -65,9 +65,9 @@ impl Operand {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(in super::super) struct Comparison {
-    pub(in super::super) pivot: Operand,
-    pub(in super::super) order: Ordering,
-    pub(in super::super) mask: Option<Operand>,
+    pub(in super::super) pivot: Operand, // Right-hand literal or formal parameter being compared against.
+    pub(in super::super) order: Ordering, // Expected ordering of `(observed & mask)` relative to `pivot`.
+    pub(in super::super) mask: Option<Operand>, // Optional bitmask applied to the observed word before comparison.
 }
 
 /// An observed word can be restricted to the bits selected by one or more
@@ -126,7 +126,7 @@ impl Comparison {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(in super::super) struct SpinCondition {
     pub(in super::super) comparison: Comparison,
-    pub(in super::super) positive: bool,
+    pub(in super::super) positive: bool, // True if the retry triggers when `comparison` matches; false if negated.
 }
 
 impl SpinCondition {

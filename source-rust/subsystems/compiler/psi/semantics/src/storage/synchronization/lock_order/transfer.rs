@@ -1,3 +1,7 @@
+// Per-operation and per-edge transfer functions, place-binding joins, callee
+// summary application, RPO traversal, and crash-free must-execute reachability
+// for `lock_order`.
+
 use super::*;
 use crate::storage::synchronization::sync_model::MaskedCfgEdge;
 use std::ops::Range;
@@ -672,10 +676,10 @@ pub(super) fn intersect_stores(
 
 pub(super) struct JoinEdge<'a> {
     pub(super) block: (MachineId, BlockId),
-    pub(super) previous: &'a [IncomingEdge],
-    pub(super) incoming: IncomingEdge,
-    pub(super) loop_header: bool,
-    pub(super) back_edge: bool,
+    pub(super) previous: &'a [IncomingEdge], // Edges already merged into `block` before this visit.
+    pub(super) incoming: IncomingEdge,       // `(source_block_idx, arm_idx)` currently arriving.
+    pub(super) loop_header: bool,            // True when `block` is the target of an RPO back edge.
+    pub(super) back_edge: bool, // True when `visit_order[target] <= visit_order[source]`.
 }
 
 /// Every predecessor must identify the field. Keep each possible target so later
@@ -1168,9 +1172,9 @@ pub(super) fn must_execute_without_crash(
 }
 
 pub(super) struct ReachableCfg {
-    pub order: Vec<usize>,
-    pub successor_ranges: Vec<Range<usize>>,
-    pub successors: Vec<MaskedCfgEdge>,
+    pub order: Vec<usize>, // Reachable block ordinals in reverse postorder.
+    pub successor_ranges: Vec<Range<usize>>, // Per-block slice range into `successors` (`0..0` if unreachable).
+    pub successors: Vec<MaskedCfgEdge>, // Flat outgoing edge pool preserving feasible-arm order.
 }
 
 /// Record each feasible arm once, including missing targets so the indices

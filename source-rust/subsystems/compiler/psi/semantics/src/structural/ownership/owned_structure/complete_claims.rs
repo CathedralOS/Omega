@@ -1,3 +1,7 @@
+// Support module for `owned_structure`: builds per-declaration claim rosters
+// (`ClaimRoster` / `ClaimTypes`) and validates complete linear-claim frontiers
+// across records, sums, and fixed arrays.
+
 use crate::exactly_one::exactly_one;
 use semantic_vocabulary::{StructuralCaseId, StructuralTypeId};
 use terminal_psi::{
@@ -142,6 +146,7 @@ impl ClaimRoster {
 /// and the roster prepared from them.
 pub struct ClaimTypes<'types> {
     declarations: ClaimDeclarations<'types>,
+    // Always sorted ascending by `StructuralTypeId` and aligned 1:1 with `ClaimDeclarations::Rows`.
     roster: std::borrow::Cow<'types, ClaimRoster>,
 }
 
@@ -232,6 +237,7 @@ fn lookup_slot<T>(
     if target < first || target > identity(rows.last()?) {
         return None;
     }
+    // Try a direct `target - first` offset probe for dense IDs before binary search.
     if let Ok(offset) = usize::try_from(target.get() - first.get())
         && rows.get(offset).is_some_and(|row| identity(row) == target)
     {

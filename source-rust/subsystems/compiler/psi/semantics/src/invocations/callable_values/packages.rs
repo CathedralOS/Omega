@@ -1,7 +1,7 @@
-//! Callable values keep their original descriptor IDs through a package.
-//! These rows change the type of the query only at a checked record field
-//! write, a checked field read, or the matching indirect call. They supply
-//! no candidate callees.
+// Records package-admitted callable contract transitions at checked field
+// writes, field reads, and opened indirect calls without supplying candidate
+// callees (`callable_values` submodule).
+
 use super::*;
 use semantic_vocabulary::StructuralFieldId;
 use std::hash::{Hash, Hasher};
@@ -58,10 +58,13 @@ struct PackageCallableWrite {
     key_hash: u64,
 }
 
+// Linear scan up to `INLINE_SITE_LIMIT` (16) entries so small machines avoid
+// hashing and bucket allocation; promotes to a power-of-two open-addressed
+// index (`buckets`) past 16 entries, rehashing at 50% load.
 #[derive(Default)]
 struct PackageWriteTable {
     entries: Vec<PackageCallableWrite>,
-    buckets: Vec<u32>,
+    buckets: Vec<u32>, // Empty while inline; otherwise indices into `entries` or `EMPTY_SITE_BUCKET`.
 }
 
 impl PackageWriteTable {
@@ -176,7 +179,7 @@ impl PackageWriteTable {
 #[derive(Default)]
 struct OpenedCallTable {
     entries: Vec<OpenedCall>,
-    buckets: Vec<u32>,
+    buckets: Vec<u32>, // Empty while inline (<= 16 entries); otherwise open-addressed indices into `entries`.
 }
 
 impl OpenedCallTable {
@@ -267,10 +270,10 @@ pub struct PackageCallableSites {
 
 struct OpenedCall {
     operation: OperationId,
-    operation_hash: u64,
+    operation_hash: u64, // Populated lazily when `OpenedCallTable` promotes past 16 entries.
     contract: CallableContractId,
-    admitted: Vec<CallableContractId>,
-    stored_arguments: Vec<Option<StructuralTypeId>>,
+    admitted: Vec<CallableContractId>, // Sorted deduplicated concrete contracts admitted at this call.
+    stored_arguments: Vec<Option<StructuralTypeId>>, // Parallel to `contract`'s structural parameters.
 }
 
 impl PackageCallableSites {

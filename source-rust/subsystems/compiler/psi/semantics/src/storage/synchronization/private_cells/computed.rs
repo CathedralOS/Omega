@@ -1,5 +1,6 @@
-//! Obtain a computed call's possible bodies from the original executable entry.
-//! A helper's formal keeps its caller's selection and checked provider bindings.
+// Resolve indirect callable invocations from either a frame's concrete
+// `ScalarFact::Literal` or the lazily computed whole-program
+// `ReachableCallableInvocations` table.
 
 use super::super::progress::ScalarFact;
 use super::super::selected::{BoundaryResolver, SelectedCall};
@@ -18,8 +19,8 @@ pub(super) enum Dispatch {
 }
 
 pub(super) struct Invocations {
-    entry: MachineId,
-    reached: OnceCell<Option<ReachableCallableInvocations>>,
+    entry: MachineId, // Original executable entry used to root callable reachability.
+    reached: OnceCell<Option<ReachableCallableInvocations>>, // Computed on first indirect call without a concrete local literal.
 }
 
 impl Invocations {

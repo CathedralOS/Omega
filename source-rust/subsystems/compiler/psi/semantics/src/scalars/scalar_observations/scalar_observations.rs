@@ -1,3 +1,20 @@
+// Target-independent scalar observations over storage and catalog metadata:
+// `ReadScalarApplication` equations, layout alignment lower bounds, fixed-array
+// length queries, `StorageAlignment` bounds (including fresh inline allocation
+// tracking), and structural read-projection endpoint typing.
+//
+// For `StorageAlignment`, we trace the queried place back up to 16 steps through
+// immutable whole-value moves, whole-collection views, and local references; if
+// it originates in a fresh inline allocation whose projection stays inline, we
+// compute its exact alignment floor via `ReferenceStorageGeometry` and cap it
+// by `location_alignment_limit`. Otherwise we fall back to `[1, cap]` (or
+// `[1, None]` when the cap depends on target sizes).
+//
+// Scope boundary: this module never substitutes concrete target type sizes or
+// target-chosen alignments; target-dependent bounds are deferred to
+// `scalar_target_ranges` and target layout passes. Dynamic array index bounds
+// are likewise left to contract proof checks rather than structural read typing.
+
 #[cfg(test)]
 mod tests;
 
@@ -434,6 +451,8 @@ fn fresh_inline_alignment_with_index<'a>(
             _ => segment.clone(),
         })
         .collect();
+    // Walk up to 16 immutable forwarding steps (moves, whole-collection views, local refs)
+    // to find an originating fresh inline allocation without risking a cycle.
     for step in 0..16 {
         let (producer, root) = if step == 0 {
             (first_producer, first_root)

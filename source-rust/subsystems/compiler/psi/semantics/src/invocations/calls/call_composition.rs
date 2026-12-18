@@ -1,3 +1,18 @@
+// This module decides when a caller's structural argument can be presented to a
+// callee parameter whose carrier differs by a view or fixed-extent projection:
+// mutable and shared borrows of inline `BoundedOwned` byte fields as
+// `BorrowedView`s (here), borrowed `BoundedOwned` owners matching capacity and
+// byte predicates (`bounded_byte_owner`), and fixed-array / bounded-view window
+// loans (`fixed_byte_view`).
+//
+// Each entry point returns `Some(capacity_or_predicates)` only when access
+// modes, multiplicities, path projections, and byte-sequence predicates all
+// align; any mismatch fails closed with `None`.
+
+// Scope boundary: we only validate carrier and predicate compatibility at the
+// call boundary. Loan lifetime validity and aliasing still belong to the
+// descriptor analysis.
+
 pub(crate) mod bounded_byte_owner;
 pub(crate) mod fixed_byte_view;
 pub use bounded_byte_owner::bounded_byte_owner_capacity;
@@ -117,6 +132,9 @@ fn inline_byte_field_capacity<'types>(
         return None;
     }
     let field = runtime_structural_field(types, root_type, &argument.path)?;
+    // A mutable borrow could overwrite bytes and break a predicate that the
+    // owning field's type still promises, so only shared borrows may drop
+    // field-level byte predicates when presenting a raw `BorrowedView`.
     if access != StructuralAccess::SharedBorrow && !field.field_type.byte_predicates().is_empty() {
         return None;
     }

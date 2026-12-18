@@ -1,3 +1,6 @@
+// Computes physical byte sizes, alignments, field offsets, byte windows, and
+// storage-recast compatibility for structural types and projection paths.
+
 use semantic_vocabulary::{
     AuthoredFieldStorage, ScalarApplicationId, ScalarType, StructuralTypeId, TargetCarrierLayout,
 };
@@ -9,15 +12,15 @@ use terminal_psi::{
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ReferenceStorageProjection {
-    pub byte_offset: u64,
-    pub logical_scalar: ScalarType,
-    pub stored_scalar: ScalarType,
+    pub byte_offset: u64,           // Byte offset from the enclosing root storage.
+    pub logical_scalar: ScalarType, // Declared scalar type presented to the program.
+    pub stored_scalar: ScalarType, // Physical scalar codec stored at `byte_offset` (may differ from `logical_scalar` under authored storage).
 }
 
 pub enum ReferenceScalarStorage<'recipe> {
     Contiguous(ReferenceStorageProjection),
     Fragmented {
-        byte_offset: u64,
+        byte_offset: u64, // Base offset of the record containing the bit fragments.
         logical_scalar: ScalarType,
         fragments: &'recipe semantic_vocabulary::AuthoredBitFragments,
     },
@@ -25,10 +28,10 @@ pub enum ReferenceScalarStorage<'recipe> {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ReferenceStorageRegion {
-    pub byte_offset: u64,
-    pub byte_length: u64,
-    pub scalar: Option<ReferenceStorageProjection>,
-    pub array: Option<ReferenceArrayWindow>,
+    pub byte_offset: u64, // Static byte offset from the enclosing root.
+    pub byte_length: u64, // Contiguous footprint in bytes.
+    pub scalar: Option<ReferenceStorageProjection>, // Present when the path terminates at a contiguous scalar cell.
+    pub array: Option<ReferenceArrayWindow>, // Present when the path terminates at a `FixedRange` slice of a fixed array.
 }
 
 impl ReferenceStorageRegion {
@@ -49,10 +52,10 @@ impl ReferenceStorageRegion {
 /// the required residue of a start measured from the field.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ReferenceByteWindow {
-    pub(crate) extent: u64,
-    pub(crate) target_size: u64,
-    pub(crate) target_alignment: u64,
-    pub(crate) start_residue: u64,
+    pub(crate) extent: u64, // Total byte length of the backing `[u8; extent]` array.
+    pub(crate) target_size: u64, // Exact byte size required for `end - start`.
+    pub(crate) target_alignment: u64, // Required power-of-two alignment of the recast target.
+    pub(crate) start_residue: u64, // Required `start % target_alignment` so `field_offset + start` is aligned.
 }
 
 impl ReferenceByteWindow {
@@ -436,9 +439,9 @@ fn sum_spans_cover_storage<'spans>(
 
 pub struct ReferenceStorageGeometry<Types, Extents, Records = UnselectedRecordStorage> {
     types: Types,
-    extents: Extents,
-    carriers: Option<TargetCarrierLayout>,
-    records: Records,
+    extents: Extents, // Resolves `ArrayExtent::Application` extents on demand.
+    carriers: Option<TargetCarrierLayout>, // Target pointer/descriptor/tag sizes; `None` rejects target-dependent shapes.
+    records: Records, // Resolves `TargetLayout` record realizations and optional physical carrier overrides.
 }
 
 impl<'types, Types, Extents> ReferenceStorageGeometry<Types, Extents, UnselectedRecordStorage>
@@ -1095,6 +1098,8 @@ where
         {
             return None;
         }
+        // We need `(region.byte_offset + start) % target_alignment == 0`, so
+        // `start % target_alignment` must equal `(-region.byte_offset) mod target_alignment`.
         Some(ReferenceByteWindow {
             extent,
             target_size,

@@ -1,3 +1,6 @@
+// Converts a `ByteSequencePredicateEvaluated` effect observation into its canonical equality
+// proposition.
+
 use super::StructuralEffectObservation;
 use semantic_vocabulary::{Proposition, ScalarTerm, ScalarType, StructuralTypeId};
 use terminal_psi::{

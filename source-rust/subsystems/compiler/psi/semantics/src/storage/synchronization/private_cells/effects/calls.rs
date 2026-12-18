@@ -1,4 +1,7 @@
-//! Visit each selected export and its local callees once, callee first.
+// Compute `NormalEffects` for an exported entry and its local callees in
+// callee-first postorder, skipping guard constructors whose cleanup must stay
+// attached at the call site.
+
 use super::NormalEffects;
 use crate::synchronization::{facts::Facts, selected::SelectedCall};
 use semantic_vocabulary::{BoundaryMachineId, MachineId};

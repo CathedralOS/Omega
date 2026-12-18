@@ -1,3 +1,5 @@
+// Extracts `u64` ordering relations (`=`, `<`, `<=`) from entry/call contract propositions for `scalar_ordering`.
+
 use super::{Relation, Term};
 use semantic_vocabulary::{
     IntegerSign, IntegerType, IntegerValue, Proposition, ScalarTerm, ScalarType,

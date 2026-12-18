@@ -1,18 +1,23 @@
-//! Own each abstract binder and verify reuse by a separately opened value copy.
+// Support file for `packages`: validates witness binder uniqueness across
+// schemas and openings, and verifies live-copy evidence whenever multiple
+// openings share a copied package's witness tuple.
 use super::*;
 use terminal_psi::TerminalPackageCatalog;
 
 pub(super) struct WitnessBinders {
     /// Untrusted portable IDs can be sparse, so index by the observed roster.
-    pub(super) types: Vec<StructuralTypeId>,
-    openings: Vec<OpeningWitness>,
-    observations: Vec<Option<(u32, OperationId)>>,
+    pub(super) types: Vec<StructuralTypeId>, // Sorted deduplicated roster of all schema and opening witness IDs.
+    openings: Vec<OpeningWitness>, // Parallel to `catalog.openings`.
+    observations: Vec<Option<(u32, OperationId)>>, // First observed `(opening_index, op_id)` per shared witness group.
 }
 
 #[derive(Clone, Copy)]
 enum OpeningWitness {
     Fresh,
-    Shared { group: usize, observed: bool },
+    Shared {
+        group: usize,   // Anchor opening index owning this shared witness tuple.
+        observed: bool, // Must become true before `require_copy_evidence` so dead copies cannot slip through.
+    },
 }
 
 impl WitnessBinders {

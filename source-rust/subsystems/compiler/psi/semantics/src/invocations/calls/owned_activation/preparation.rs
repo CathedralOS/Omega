@@ -1,5 +1,5 @@
-//! Which result places receive the execution owner or the rejected inputs.
-//! The interpreter and native emitter must not guess a case tag or offset.
+// Validates the `ActivationPreparation` sum layout (`Ready` / `Rejected` cases and retained backing carrier) for `owned_activation::prepare_shape`.
+
 use semantic_vocabulary::{StructuralCaseId, StructuralFieldId, StructuralTypeId};
 use terminal_psi::{
     BoundaryMachineDeclaration, BoundaryMachineResult, BoundaryParameterKind, StructuralFieldType,
@@ -9,14 +9,14 @@ use terminal_psi::{
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PreparationShape {
     pub selected: terminal_psi::TerminalPreparedActivationEntry,
-    pub result: StructuralTypeId,
+    pub result: StructuralTypeId, // `ActivationPreparation` sum type.
     pub ready: StructuralCaseId,
-    pub owner: StructuralFieldId,
-    pub owner_type: StructuralTypeId,
+    pub owner: StructuralFieldId, // `Ready::owner` field holding the linear `ReadyActivation`.
+    pub owner_type: StructuralTypeId, // Artifact-local `ReadyActivation` carrier.
     pub rejected: StructuralCaseId,
-    pub arguments: StructuralFieldId,
-    pub retained: StructuralFieldId,
-    pub retained_carrier: StructuralTypeId,
+    pub arguments: StructuralFieldId, // `Rejected::arguments` returning the caller's arguments unchanged.
+    pub retained: StructuralFieldId, // `Rejected::retained` returning the exclusive backing slice unchanged.
+    pub retained_carrier: StructuralTypeId, // Resolved mutable byte-slice carrier of `retained`.
 }
 
 /// This checks the source members and their physical carriers, not the size

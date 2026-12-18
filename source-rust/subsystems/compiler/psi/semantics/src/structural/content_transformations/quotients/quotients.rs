@@ -1,3 +1,21 @@
+// Nominal quotient catalog validation and copy-adaptation lookup.
+//
+// A quotient type wraps a carrier's storage shape under a distinct nominal identity so ordinary
+// code cannot observe or forge representatives. `validate_quotient_catalog` checks four layers in
+// order:
+// 1. `representations`: every quotient declaration pairs 1:1 with a valid, non-cyclic carrier
+//    sharing the exact same shape and nominal storage identities.
+// 2. `operation`: every declared public-to-representative call correspondence matches its call
+//    arity, input adaptations (which cannot escape the call), and normal return origins.
+// 3. `opacity`: no operation or `StructuralCase` terminator across the module observes or
+//    produces an opaque quotient outside whole-value transport and licensed adaptations.
+// 4. Adaptation receipts: every cataloged adaptation binds its exact `StructuralLeafCopy`
+//    endpoints via `quotient_copy_adaptation` and copies only unrestricted, unqualified storage.
+
+// Scope boundary: quotient carriers and adapted values must be unrestricted and carry no linear
+// claims, qualifications, atomics, or borrowed views. Refusing those shapes up front in
+// `representations.rs` keeps quotient adaptation a pure nominal type change with no custody flow.
+
 use semantic_vocabulary::{PlaceId, StructuralTypeId};
 use terminal_psi::{
     Operation, OperationKind, StructuralMultiplicity, TerminalMachine, TerminalModule,

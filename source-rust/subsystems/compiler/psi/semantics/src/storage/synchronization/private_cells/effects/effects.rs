@@ -1,6 +1,18 @@
-//! A selected provider can acquire locks, write through a borrowed argument, or
-//! run a destructor that releases locks. Translate the proven normal-return
-//! effects in execution order before the caller makes its next observation.
+// Guarded normal-return effect summaries (`NormalEffects`) for selected
+// providers, capturing ordered atomic observations, waits, lock acquisitions,
+// writes, returned scalars, and exact returned reference origins.
+//
+// Each `NormalEffects` holds a finite set of `NormalReturn` paths whose
+// `Decision` guards refer only to scalar inputs, plus `ReturnedReference`
+// entries mapping returned structural fields back to their exact shared-borrow
+// parameter sources. When composing a callee into a caller (`append_call`), we
+// take the feasible path product under a size budget tied to `program_size`,
+// running `compact_stores` to drop overwritten fixed-path writes that occur
+// before any intervening wait, acquisition, or observation.
+//
+// Callee-first traversal lives in `calls.rs`; body extraction lives in
+// `sequence.rs`; guard lock extraction lives in `guards.rs`; and caller-side
+// replay lives in `receive.rs`.
 
 mod calls;
 mod guards;
@@ -68,9 +80,9 @@ pub(in crate::storage::synchronization) struct ReturnedReference {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct NormalReturn {
-    when: Vec<Decision>,
-    events: Vec<Effect>,
-    scalar_result: Option<ReturnedScalar>,
+    when: Vec<Decision>, // Scalar-input guards that must hold for this return path.
+    events: Vec<Effect>, // Ordered atomic observations, waits, acquisitions, and writes.
+    scalar_result: Option<ReturnedScalar>, // Returned scalar operand or observation ordinal, if any.
 }
 
 /// A read ordinal counts observations in this one returned event sequence.
@@ -85,8 +97,8 @@ enum ReturnedScalar {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Decision {
-    selector: Selector,
-    answer: bool,
+    selector: Selector, // Canonicalized scalar predicate (see `Decision::new`).
+    answer: bool,       // Required boolean outcome of `selector` on this path.
 }
 
 impl Decision {

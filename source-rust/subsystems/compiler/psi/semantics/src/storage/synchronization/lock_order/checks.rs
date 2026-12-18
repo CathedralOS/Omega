@@ -1,3 +1,7 @@
+// Extract single-cell lock/signal waits, bind and deduplicate lock-order
+// edges, and verify multi-worker lock-and-signal protocols via
+// `ProtocolComposition` with per-wait parked-worker simulation.
+
 use super::super::sync_model::lock_resource_must_equal;
 use super::*;
 use std::hash::{BuildHasher, Hash};
@@ -5,13 +9,13 @@ use std::hash::{BuildHasher, Hash};
 struct SignalEntry<'a> {
     resource: &'a LockResource,
     condition: &'a SpinCondition,
-    resettable: bool,
-    initially_enabled: bool,
+    resettable: bool, // True if any worker can write a blocking value or non-literal RMW to `resource`.
+    initially_enabled: bool, // True if `initial_stores` (or zero-init local) discharges `condition` before start.
 }
 
 struct LockEntry<'a> {
     resource: &'a LockResource,
-    condition: &'a SpinCondition,
+    condition: &'a SpinCondition, // Every acquisition of `resource` must share one blocking predicate.
     machine: MachineId,
     operation: OperationId,
 }
@@ -69,6 +73,7 @@ impl SignalIndexTable {
             self.rebuild(signals, (signals.len() * 2).next_power_of_two().max(32));
             return;
         }
+        // Keep load factor under 70% (`len / cap >= 7 / 10`) without division.
         if signals.len() * 10 >= self.slots.len() * 7 {
             self.rebuild(signals, self.slots.len() * 2);
             return;
@@ -137,6 +142,7 @@ impl LockIndexTable {
             self.rebuild(locks, (locks.len() * 2).next_power_of_two().max(32));
             return;
         }
+        // Keep load factor under 70% (`len / cap >= 7 / 10`) without division.
         if locks.len() * 10 >= self.slots.len() * 7 {
             self.rebuild(locks, self.slots.len() * 2);
             return;

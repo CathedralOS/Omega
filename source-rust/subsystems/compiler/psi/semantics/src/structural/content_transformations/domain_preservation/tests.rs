@@ -1,3 +1,6 @@
+// Unit tests for `domain_preservation`: covers `ViewExtent` storage
+// dependencies and sum-case membership / payload-read predicate closure.
+
 use super::*;
 use semantic_vocabulary::{
     IntegerSign, IntegerType, IntegerValue, StructuralCaseId, StructuralCaseSubject,

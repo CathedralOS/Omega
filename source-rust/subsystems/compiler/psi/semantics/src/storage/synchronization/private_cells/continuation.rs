@@ -1,5 +1,5 @@
-//! Losing exact storage facts can obscure a later checked wait. Locate
-//! obligations only in the unfinished suffix of the selected call stack.
+// Scan the unfinished call-stack suffix after exact storage facts are lost to
+// locate any remaining unproved waits, cycles, or import obligations.
 
 use super::super::facts::Facts;
 use super::super::progress::{PrivateWaitFailure, ProgressFailure, ProgressScope};
@@ -17,7 +17,9 @@ type Suffix = (MachineId, BlockId, usize);
 type SharedPlaces = Facts<PlaceId, ()>;
 
 // A wait before an offset was never checked with the assumptions at that
-// offset. Only intersect facts from visits that scan the very same suffix.
+// offset. Only intersect facts from visits that scan the very same suffix;
+// re-scan only when the shared-place set shrinks, since a weaker sharing
+// assumption can expose waits that an earlier visit excused.
 fn needs_scan(
     visited: &mut Facts<Suffix, SharedPlaces>,
     suffix: Suffix,

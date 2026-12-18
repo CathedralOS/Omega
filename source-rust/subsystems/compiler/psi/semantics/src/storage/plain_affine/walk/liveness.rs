@@ -1,3 +1,6 @@
+// Computes backward place liveness (including reference-backing dependencies)
+// and per-block last-use positions for borrowed address headers.
+
 use super::*;
 
 /// The inline array whose established contents a retained runtime selector
@@ -583,8 +586,8 @@ pub struct BorrowedAddressLiveness {
 }
 
 pub(super) struct BorrowedAddressUses {
-    end: u32,
-    last_uses: Vec<(PlaceId, u32)>,
+    end: u32,                       // Operation count of the block (the terminator position).
+    last_uses: Vec<(PlaceId, u32)>, // Sorted by `PlaceId`; maps each live header to its latest use position in the block.
 }
 
 impl BorrowedAddressLiveness {

@@ -1,6 +1,24 @@
-//! Project a read-only retry loop onto the comparisons that can take its
-//! backedge. Straight-line computations and short-circuit joins are visited
-//! once. The retry must carry the original borrowed resources to its header.
+// We project a read-only retry loop (either a whole machine via `derive` or its
+// entry cycle via `leading_retry`) onto a DAG `Predicate` describing exactly
+// which atomic-load comparisons take the backedge to `header`. We first attempt
+// a direct comparison pass (`scalar_types: None`) and fall back to the general
+// scalar-expression pass (`scalars::Expressions` with `MachineScalarIndex`)
+// when arithmetic or helper calls sit between the load and the branch.
+//
+// For multi-block retry regions, we cut backedges to `header` and run Kahn's
+// topological sort over internal blocks using `BlockInDegreeTable` (a dense
+// array up to 4096 entries with an open-addressed overflow table), visiting
+// each straight-line block and short-circuit join once. If any non-header cycle
+// remains (`done != incoming.len()`), we fail closed with `None`.
+//
+// We summarize only read-only retry regions whose backedges carry the exact
+// original borrowed resources and scalar parameters back to `header`; any
+// write, cleanup action, non-header cycle, or mutating resource falls outside
+// this summary.
+//
+// `BlockInDegreeTable` is backported from the Omega compiler's
+// `retry_observation_region.omg` O(1) `indeg` array for Kahn's sort; its dense
+// and sparse overflow paths are tested in `block_indegree_tests` below.
 
 mod predicate;
 mod scalars;
@@ -48,14 +66,14 @@ struct Analysis<'a> {
     module: &'a terminal_psi::TerminalModule,
     machine: &'a TerminalMachine,
     header: BlockId,
-    retry_region: Option<&'a [BlockId]>,
+    retry_region: Option<&'a [BlockId]>, // None for whole-machine `derive`; cycle members for `leading_retry`.
     predicate: Predicate,
     resources: Subjects,
     words: Facts<ValueId, Word>,
-    scalar_types: Option<crate::MachineScalarIndex<'a>>,
-    reached: Facts<BlockId, Guard>,
-    returned: bool,
-    first_read: Option<OperationId>,
+    scalar_types: Option<crate::MachineScalarIndex<'a>>, // Present only on the general expression fallback pass.
+    reached: Facts<BlockId, Guard>, // Accumulated entry guard for each visited block.
+    returned: bool,                 // True once at least one exit leaves the retry region.
+    first_read: Option<OperationId>, // First atomic load encountered; used for diagnostics.
 }
 
 impl Analysis<'_> {
@@ -507,11 +525,11 @@ fn contains_block_id(blocks: &[BlockId], target: BlockId) -> bool {
 /// `BlockId` (backported from Omega `retry_observation_region.omg`'s O(1)
 /// `indeg` array for Kahn's topological sort over internal retry blocks).
 struct BlockInDegreeTable {
-    dense: Vec<u32>,
-    overflow_keys: Vec<u64>,
+    dense: Vec<u32>, // Direct-indexed by `BlockId::get()` for IDs < `MAX_DENSE_LEN`; `ABSENT` means unset.
+    overflow_keys: Vec<u64>, // Open-addressed table for IDs >= `MAX_DENSE_LEN`; 0 marks an empty slot (`BlockId` is non-zero).
     overflow_counts: Vec<u32>,
     overflow_occupied: usize,
-    entry_count: usize,
+    entry_count: usize, // Total distinct blocks tracked across dense and overflow tables.
 }
 
 impl BlockInDegreeTable {

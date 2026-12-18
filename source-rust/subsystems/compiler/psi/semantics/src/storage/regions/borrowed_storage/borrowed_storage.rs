@@ -1,3 +1,30 @@
+// Borrowed-storage projections, overlap regions, alias-DAG resolution, carried
+// writable referents, and call-site write-frame instantiation.
+//
+// Each `Projection` carries two synchronized views of a borrow:
+//   - A conservative overlap bound (`path`, `exact`, `indirect`, `window`,
+//     `captured_at`) that `Region::overlaps` uses to test aliasing.
+//   - A step-by-step captured `address` (`Vec<AddressStep>`) and
+//     `DescriptorPrefix` so composition (`Projection::then`), coordinate
+//     erasure (`without_runtime_coordinates_in_type`), and view/window queries
+//     retain exact field or element identity whenever it is provable, while
+//     falling back cleanly to the conservative bound when an address is
+//     forgotten or exceeds the 4096-step work limit.
+//
+// For calls, `carried_writable_referents_indexed` enumerates every writable
+// referent and `ElementView` reachable through an argument, and
+// `call_write_regions_indexed` / `precise_call_write_regions` instantiate a
+// callee's `published_writes` (or transitive sum-case write frame) onto the
+// caller's actuals.
+
+// Scope boundary: this file owns projection algebra, call-site write-region
+// instantiation, and local alias-DAG expansion (`resolve`). Whole-module
+// write-frame inference, SCC-parallel summary computation, portable conversion,
+// and validation live in `write_frames.rs`; native address provenance lives in
+// sibling `native_borrows/`.
+
+// Unit tests live in `tests.rs` and inline `#[test]` modules below.
+
 mod write_frames;
 pub use write_frames::{
     DirectWriteFrameDependency, DirectWriteFrameRequest, ForwardedWriteFrameSite, WriteFrameError,
@@ -1128,11 +1155,11 @@ pub struct Projection {
     /// `Extent` for loan soundness, while writes through the view mutate the
     /// resident payload memory rather than the `Extent` descriptor itself.
     resident_extent_view: bool,
-    pub path: Vec<StructuralPathSegment>,
-    pub exact: bool,
-    pub indirect: bool,
-    pub window: Option<(ValueId, ValueId)>,
-    pub captured_at: Option<Position>,
+    pub path: Vec<StructuralPathSegment>, // Conservative static prefix (plus at most one leading FixedRange/RuntimeIndex).
+    pub exact: bool, // True iff `path` names the exact selected storage with no trailing indirection/window.
+    pub indirect: bool, // True when the projection crosses an unaliased reference beyond `path`.
+    pub window: Option<(ValueId, ValueId)>, // Active `(start, end)` bounds of the outermost captured slice window.
+    pub captured_at: Option<Position>, // Producer `(block, op)` that captured the runtime index or window; `None` if repeated.
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -3215,7 +3242,7 @@ fn exact_storage_projection_keeps_the_view_between_its_prefix_and_suffix() {
 
 #[derive(Clone)]
 pub struct Region {
-    pub root: Option<PlaceId>,
+    pub root: Option<PlaceId>, // `None` represents an unlocated/unknown storage root that overlaps everything.
     pub projection: Projection,
 }
 

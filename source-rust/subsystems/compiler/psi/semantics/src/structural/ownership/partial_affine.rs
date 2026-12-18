@@ -1,3 +1,6 @@
+// Support module for `structural`: computes live affine residuals and tests
+// region vacancy after partial moves out of records, sums, and fixed arrays.
+
 use semantic_vocabulary::{StructuralCaseId, StructuralTypeId};
 use terminal_psi::{
     StructuralFieldType, StructuralPathSegment, StructuralTypeDeclaration, StructuralTypeShape,
@@ -178,6 +181,8 @@ fn partition_slices(
     if moved.is_empty() && regions.is_none() {
         return (max_residuals != 0).then(|| vec![(root_path.to_vec(), root_type)]);
     }
+    // Two-pass walk: count first to enforce `max_residuals` before allocating,
+    // so a large untouched array fails cleanly instead of materializing all paths.
     let mut residuals = Vec::new();
     // Case evidence refers to the full path, even for a nested receiving region.
     let mut prefix = root_path.to_vec();

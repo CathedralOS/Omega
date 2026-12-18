@@ -1,3 +1,5 @@
+// Tests that symbolic (parameter-width) integers grant no concrete storage or recast geometry, refuse concrete casts out, and keep exact mathematical width-binder bounds in shift/division/arithmetic goals.
+
 use crate::references::reference_storage_geometry::reference_field_representation_width;
 use crate::*;
 use semantic_vocabulary::{

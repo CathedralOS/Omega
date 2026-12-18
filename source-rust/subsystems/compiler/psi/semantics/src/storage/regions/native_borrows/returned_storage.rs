@@ -1,6 +1,6 @@
-//! Storage an address-returning invocation can expose across its return.
-//! Only a borrowed formal has a caller-visible home. Addresses inside an
-//! inline field may be projected onto the corresponding caller argument.
+// Classifies a storage address observed inside a callee as a caller-visible
+// borrowed formal projection, an invocation-local home, or opaque.
+
 use super::Position;
 use semantic_vocabulary::{PlaceId, StructuralTypeId};
 use terminal_psi::{StructuralAccess, StructuralArgument, StructuralPathSegment as Segment};

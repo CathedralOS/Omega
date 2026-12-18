@@ -1,6 +1,34 @@
-//! Derive the condition under which a checked activation must retry. A single
-//! cell can change as part of the observation. Read-only waits may combine
-//! several observations along different paths to the retry edge.
+// Anchor for `storage::synchronization::spin`: derives the `SpinWait` rule
+// under which a checked machine retries on atomic state, and classifies whether
+// a non-terminating machine's atomic-dependent cycles observe only shared
+// parameters or touch private/unresolved storage.
+//
+// How we derive a wait: `spin_observation` first gates on `may_spin` (a CFG
+// cycle plus a reachable non-store atomic or callback). It then tries
+// `single_cell_wait`, which symbolically traces the machine under `Exchanged`
+// and `Mismatched` (plus `Uncommitted` for single-attempt compare-exchange) to
+// extract one observed `Subject`, one `Comparison`, and one `AtomicWordUpdate`
+// (either an idempotent `CellUpdate` or a periodic `Orbit`). When a read-only
+// wait combines multiple observations along different paths, we fall back to
+// `observations::derive`. Separately, `atomic_dependent_cycle_status` builds a
+// flat `OpUseTable` and place-alias graph once per machine, runs a taint
+// fixpoint from every atomic observation and observing call, and checks whether
+// every cyclic branch tainted by an atomic originates purely from entry
+// `SharedBorrow` parameters (or is deferred to a `PendingProvider` boundary).
+
+// Scope boundary: we only summarize single-cell atomic waits, periodic RMW
+// orbits, and read-only multi-observation predicates. Loops with arbitrary side
+// effects, unresolved indirect callbacks, or cyclic branches that never
+// re-observe the cell return `None` from `spin_observation` (or
+// `AtomicCycleStatus::PrivateOrUnresolved`), keeping the synchronization
+// checker fail-closed.
+
+// Submodules: `condition.rs` (comparisons/operands), `orbit.rs` (closed-form
+// periodic RMW decisions, tested in `orbit/tests.rs`), `returned.rs`
+// (boundary classification, whole-module spin reachability, and scalar helper
+// tracing, with unit tests inline), `subject.rs` (borrowed-parameter cell
+// projections), `update.rs` (one-step cell transfers), `cases.rs` (structural
+// case tracking), and `observations/` (multi-observation read-only predicates).
 
 mod cases;
 mod condition;
@@ -66,16 +94,16 @@ impl SpinWait {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum WaitRule {
-    Cell(CellWait),
-    Periodic(CellWait<Orbit<Operand>>),
-    Observations(observations::Predicate),
+    Cell(CellWait), // Single cell with an idempotent transfer (load, swap, and, or, cmpxchg).
+    Periodic(CellWait<Orbit<Operand>>), // Single cell updated by a periodic RMW (add, sub, xor) decided via Orbit::trip.
+    Observations(observations::Predicate), // Read-only predicate combining one or more observations across paths.
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct CellWait<U = CellUpdate<Operand>> {
-    pub(super) subject: Subject,
-    pub(super) while_value: SpinCondition,
-    pub(super) update: U,
+    pub(super) subject: Subject, // Borrowed-parameter projection of the observed atomic cell.
+    pub(super) while_value: SpinCondition, // Condition on the observed word that causes the loop to retry.
+    pub(super) update: U,                  // Atomic update applied to the cell on each observation.
 }
 
 pub(super) fn constant(operation: &Operation) -> Option<Scalar> {
@@ -177,8 +205,8 @@ impl Word {
 
 pub(super) struct ForwardedWait {
     pub(super) callee: TargetMachineCallable,
-    borrowed: Vec<Subject>,
-    scalars: Vec<Option<Operand>>,
+    borrowed: Vec<Subject>, // Caller-coordinate subject passed for each formal structural parameter.
+    scalars: Vec<Option<Operand>>, // Caller-coordinate operand passed for each formal scalar parameter; None if non-substitutable.
 }
 
 impl SpinWait {
@@ -259,22 +287,22 @@ impl ForwardedWait {
 
 #[derive(Clone, PartialEq, Eq)]
 struct Read {
-    site: OperationId,
-    cell: Subject,
-    update: AtomicWordUpdate,
-    single_attempt: bool,
+    site: OperationId,        // Defining operation of the single observed atomic read.
+    cell: Subject,            // Observed cell in machine-entry parameter coordinates.
+    update: AtomicWordUpdate, // One-step transfer performed by the observation.
+    single_attempt: bool, // True for weak/single-attempt cmpxchg where Uncommitted is a distinct third outcome.
 }
 
 #[derive(Default)]
 struct Trace {
-    follow_scalar_observations: bool,
-    cases: Facts<PlaceId, CaseValue>,
-    vacant: Facts<PlaceId, ()>,
-    subjects: Subjects,
-    forwarded: Option<ForwardedWait>,
-    values: Facts<ValueId, Word>,
-    read: Option<Read>,
-    tested: Option<Comparison>,
+    follow_scalar_observations: bool, // True when tracing a retry loop; false when checking a transparent unit wrapper.
+    cases: Facts<PlaceId, CaseValue>, // Known sum/case values for owned local temporaries.
+    vacant: Facts<PlaceId, ()>,       // Uninitialized local places awaiting a single vacant move.
+    subjects: Subjects, // Active borrowed-parameter projections for places and live references.
+    forwarded: Option<ForwardedWait>, // Single unit call seen in a transparent wrapper.
+    values: Facts<ValueId, Word>, // Symbolic scalar values tracked along the current path.
+    read: Option<Read>, // The unique atomic observation encountered on this trace.
+    tested: Option<Comparison>, // The unique comparison tested against the observed word.
 }
 
 /// A new trip through a block must agree on the original resource and values
@@ -769,10 +797,10 @@ fn for_each_successor_target(terminator: &Terminator, mut f: impl FnMut(BlockId)
 /// Flat CSR index of scalar and structural uses per operation in a machine,
 /// built once per analysis so fixpoint passes avoid cloning `OperationKind`.
 struct OpUseTable {
-    scalar_uses: Vec<ValueId>,
-    structural_uses: Vec<PlaceId>,
-    scalar_ranges: Vec<std::ops::Range<usize>>,
-    structural_ranges: Vec<std::ops::Range<usize>>,
+    scalar_uses: Vec<ValueId>, // Concatenated scalar operand IDs across all operations.
+    structural_uses: Vec<PlaceId>, // Concatenated structural place uses across all operations.
+    scalar_ranges: Vec<std::ops::Range<usize>>, // Slice range into `scalar_uses` indexed by flat op ordinal.
+    structural_ranges: Vec<std::ops::Range<usize>>, // Slice range into `structural_uses` indexed by flat op ordinal.
 }
 
 impl OpUseTable {
@@ -1207,9 +1235,9 @@ pub(in crate::storage::synchronization) enum AtomicCycleStatus {
 
 #[derive(Clone, Default, PartialEq, Eq)]
 struct AtomicOrigin {
-    private: bool,
-    params: Vec<usize>,
-    roots: Vec<PlaceId>,
+    private: bool, // True if any contributing observation came from private, mutable, or unresolvable storage.
+    params: Vec<usize>, // Entry SharedBorrow structural parameter indices that supplied observations.
+    roots: Vec<PlaceId>, // Root places contributing to this taint; used to match PendingProvider arguments.
 }
 
 impl AtomicOrigin {

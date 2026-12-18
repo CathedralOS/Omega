@@ -1,4 +1,24 @@
-//! Obligations retained when a consuming pattern opens a content-bearing record.
+// Content partition and decomposition conservation checking.
+//
+// When a machine opens (destructures) an owned content-bearing record or rebuilds its storage,
+// identity forwarding alone can no longer prove conservation. Here we enforce two linked halves:
+// 1. `require_decomposition_laws` checks that every independent content-bearing qualification on
+//    an opened input (or call result) is covered by a normal-return conservation law on the
+//    machine.
+// 2. `checked_return` parses a law into its canonical `Exchange` (`Entry` inputs vs. `Current`
+//    outputs), verifies that every input owns its exact projection and that the outputs cover
+//    every declared or promised occurrence of each output domain on the result, and delegates the
+//    path-sensitive custody and geometry proof to `returns::check`.
+// `checked_casts` runs `checked_return` across a machine's conservation laws to collect the exact
+// `(EdgeId, PlaceId, StructuralDomainId)` arrivals where constructed children cross a
+// qualification-changing edge under a proved law.
+
+// Scope boundary: this module handles owned whole-record inputs and static structural output paths
+// whose domains carry a conserved content projection without operation-governing access rules
+// (issuance-only policies are allowed; byte predicates and reader/writer/observation rules are
+// refused). Unchanged identity forwarding lives in `forwarding.rs`, though a 1-to-1 law whose body
+// opens and rebuilds storage falls back here.
+
 mod intervals;
 #[path = "returns/returns.rs"]
 mod returns;
@@ -295,8 +315,8 @@ impl<'a> Exchange<'a> {
 /// A conservation proof can be well formed without establishing its equation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Failure {
-    Unproved(&'static str),
-    Invalid(&'static str),
+    Unproved(&'static str), // Well-formed law the body fails to establish; reported on the clause's obligation.
+    Invalid(&'static str),  // Law shape or body structure cannot be read as a partition proof.
 }
 
 impl Failure {
@@ -326,6 +346,8 @@ impl From<&'static str> for Failure {
     }
 }
 
+// Sorted, deduplicated set of `(edge, destination_place, domain)` arrivals licensed by proved
+// conservation laws, queried via binary search and combined with linear merge.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Casts(Vec<(EdgeId, PlaceId, StructuralDomainId)>);
 
@@ -406,8 +428,8 @@ impl Casts {
 }
 
 pub(super) struct Proof {
-    pub(super) inputs: Vec<ClaimId>,
-    arrivals: Casts,
+    pub(super) inputs: Vec<ClaimId>, // Consumed entry claims accounted for by this law.
+    arrivals: Casts,                 // Qualification-changing edge arrivals backed by this proof.
 }
 
 /// Recompute each transferred projection once for this body's cast sites.

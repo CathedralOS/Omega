@@ -1,4 +1,5 @@
-//! Infer which parameter fields a machine can write and check any frame it publishes.
+// Infers, validates, and converts per-machine published write frames and
+// generic write-frame dependencies across a module's call graph.
 
 use crate::descriptor_results::{
     DescriptorAnalysis, DescriptorGraphError, DescriptorInvocationTarget, DescriptorMachine,
@@ -795,8 +796,8 @@ pub fn portable_write_frame_dependency(
 /// Flat CSR argument target mapping per callee formal at a forwarded generic call site.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ForwardedWriteFrameArgTargets {
-    offsets: Vec<u32>,
-    targets: Vec<terminal_psi::WriteFrameTarget<semantic_vocabulary::StructuralFieldId>>,
+    offsets: Vec<u32>, // CSR offsets of length `slot_count + 1`; slot `i` spans `offsets[i]..offsets[i + 1]`.
+    targets: Vec<terminal_psi::WriteFrameTarget<semantic_vocabulary::StructuralFieldId>>, // Sorted unique targets per slot.
 }
 
 impl ForwardedWriteFrameArgTargets {

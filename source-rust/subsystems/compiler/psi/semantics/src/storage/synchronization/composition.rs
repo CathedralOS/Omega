@@ -1,10 +1,6 @@
-//! Compositional fixed-point progress checking across cooperating participants.
-//!
-//! Covers mutually dependent completion promises across packages, cyclic
-//! request/reply protocols with checked initial state, provider replacements
-//! that reverse wait/release order, finite worker/queue/buffer/lease capacity
-//! pools through initialization and teardown, and timeout/cancellation
-//! alternatives backed by runnable executors.
+// Define the closed multi-participant protocol model (`ProtocolStep`,
+// `CapacityPool`, `ProtocolComposition`) checked for progress and capacity
+// interleaving by the synchronization kernel.
 
 use super::progress::PrivateWaitFailure;
 #[cfg(test)]
@@ -22,8 +18,8 @@ pub struct PoolId(pub u32);
 /// One finite capacity pool available to a closed composition.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CapacityPool {
-    pub id: PoolId,
-    pub capacity: usize,
+    pub id: PoolId, // Unique pool identifier referenced by acquire/release/timeout steps.
+    pub capacity: usize, // Initial permit count; 0 means no participant can acquire until released.
 }
 
 /// One ordered protocol step performed by a cooperating participant.
@@ -70,9 +66,9 @@ pub struct ParticipantProtocol {
 /// Closed composition of cooperating participants, initial signals, and capacity pools.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ProtocolComposition {
-    pub initial_signals: Vec<SignalId>,
-    pub pools: Vec<CapacityPool>,
-    pub participants: Vec<ParticipantProtocol>,
+    pub initial_signals: Vec<SignalId>, // Signals already latched before any participant steps.
+    pub pools: Vec<CapacityPool>,       // Finite permit pools shared across all participants.
+    pub participants: Vec<ParticipantProtocol>, // Independently scheduled participant step sequences.
 }
 
 impl ProtocolComposition {

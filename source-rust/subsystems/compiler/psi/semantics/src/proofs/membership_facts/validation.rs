@@ -1,3 +1,5 @@
+// Validates canonical membership rosters, contract/boundary headers, and independent domain predicate retention, and seeds machine entry facts.
+
 use super::*;
 
 pub(super) fn boundary_binding(

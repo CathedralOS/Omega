@@ -1,4 +1,7 @@
-//! Form each public conservation law against its own structural parameters and normal result.
+// Support module for `content_transformations`: validates that
+// `ContentConservation` laws declared on machine contracts and boundary
+// machines observe only declared structural parameters or normal results
+// carrying the owner's exact domain qualification.
 
 use super::structural_path;
 use crate::canonical_static_projection;
@@ -16,16 +19,16 @@ use terminal_psi::{
 struct Subject<'a> {
     place: PlaceId,
     carrier: StructuralTypeId,
-    whole: &'a [StructuralDomainId],
-    projected: &'a [StructuralPathQualification],
-    additional: &'a [StructuralPathQualification],
+    whole: &'a [StructuralDomainId], // Whole-value domain qualifications on this parameter or result.
+    projected: &'a [StructuralPathQualification], // Sub-path domain qualifications declared on this parameter or result.
+    additional: &'a [StructuralPathQualification], // Extra input-only sub-path qualifications (empty for results).
 }
 
 struct Header<'a> {
-    candidate: Option<MachineId>,
+    candidate: Option<MachineId>, // Defining machine ID when checking a contract; None for a boundary declaration.
     inputs: &'a [StructuralParameterDeclaration],
     result: Option<Subject<'a>>,
-    normal_memberships: &'a [RuntimeDomainMembership],
+    normal_memberships: &'a [RuntimeDomainMembership], // `membership_ensures` facts promised on normal return.
 }
 
 fn boundary_has_result_domain(

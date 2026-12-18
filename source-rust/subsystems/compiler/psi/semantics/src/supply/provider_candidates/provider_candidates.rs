@@ -1,6 +1,17 @@
-//! Join a chosen logical provider to its exact accepted bodies.
-//! Source settlement and native admission use this same declaration query;
-//! no calling convention or native instruction participates in the choice.
+// Joins a chosen logical provider query to its exact indices in
+// `module.interfaces.provider_candidates` and verifies that every retained
+// closed instance obligation resolves to exactly one candidate.
+//
+// `selected_candidate_positions` matches each `CheckedProviderRow` by owner
+// declaration, provider identity, package identity, receiving application, and
+// owning service surface, rejecting duplicate canonical realizations for the
+// same requirement. When a query asks for multiple rows we build sorted
+// lookup indices over `provider_candidates` and `provider_instance_requirements`
+// once; single-row queries scan directly to avoid allocating and sorting.
+//
+// Scope boundary: source settlement and native admission share this
+// declaration-level query; no calling convention, ABI layout, or native
+// instruction participates in the match.
 
 pub mod conservation;
 
@@ -9,16 +20,16 @@ use service_surface::ServiceSurface;
 use terminal_psi::{TerminalIdentityIndex, TerminalModule};
 
 pub struct CheckedProviderRow<'a> {
-    pub requirement: &'a str,
-    pub declared_requirement: &'a str,
-    pub machine: &'a str,
+    pub requirement: &'a str, // Canonical source requirement identity to match.
+    pub declared_requirement: &'a str, // Requirement identity on the service surface for receiver matching.
+    pub machine: &'a str,              // Canonical source candidate callable identity.
     pub machine_package: Option<PackageKeyIdentity>,
 }
 
 pub struct CheckedProviderQuery<'a> {
-    pub name: &'a str,
-    pub declaration: &'a str,
-    pub provider: &'a str,
+    pub name: &'a str,        // Diagnostic plan name (e.g. from `satisfies_plan_name`).
+    pub declaration: &'a str, // Canonical selecting declaration identity; must be non-empty.
+    pub provider: &'a str,    // Canonical provider identity.
     pub surface: &'a ServiceSurface,
     pub rows: &'a [CheckedProviderRow<'a>],
 }

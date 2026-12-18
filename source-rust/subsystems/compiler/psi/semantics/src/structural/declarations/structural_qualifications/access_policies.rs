@@ -1,3 +1,6 @@
+// Validates structural and scalar domain access policies against their source schemas, access-view
+// placements, and caller routes, and compares policies across modules.
+
 use super::*;
 
 fn validate_normalized_access_plan(plan: &terminal_psi::StructuralDomainAccessPlan) -> Judged<()> {

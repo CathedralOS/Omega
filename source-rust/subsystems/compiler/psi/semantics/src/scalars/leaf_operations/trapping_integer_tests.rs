@@ -1,3 +1,5 @@
+// Verifies that every `TrappingInteger` operation derives the same completion predicate and normal result equation as its `Exact` counterpart across closed signed/unsigned integer widths.
+
 use crate::*;
 use arena::IdTable;
 use semantic_vocabulary::{

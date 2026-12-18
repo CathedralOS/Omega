@@ -1,3 +1,6 @@
+// Validates structural result claim catalogs against the typed owned frontier and checks that every
+// normal return covers required claim paths.
+
 use super::primitive_place::static_projection_tip;
 use semantic_vocabulary::{ScalarType, StructuralTypeId};
 use terminal_psi::{
@@ -64,10 +67,10 @@ pub fn structural_claim_paths_may_overlap<'types>(
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ResultClaimCatalogError {
-    NonStaticOwnedPath,
-    OverlappingPaths,
-    ReturnPathMismatch,
-    TypedFrontierMismatch,
+    NonStaticOwnedPath, // A catalog path is not a valid static projection, or type declarations repeat an ID.
+    OverlappingPaths,   // One catalog path is a prefix of another.
+    ReturnPathMismatch, // Some normal return omits a required path, duplicates a path, or breaks claim order.
+    TypedFrontierMismatch, // The catalog paths do not equal the type's expected owned-claim frontier.
 }
 
 pub fn validate_result_claim_catalog<'types, 'returns>(
@@ -170,8 +173,8 @@ fn matches_paths<'returns, Entry>(
 
 #[derive(Clone, Copy, Default)]
 struct ClaimCoverage {
-    required: u64,
-    seen: u64,
+    required: u64, // Bitmask of non-case catalogue paths every normal return must supply.
+    seen: u64, // Bitmask of catalogue paths observed in the current return; cleared after each return.
 }
 
 fn claims_increasing(bindings: &[StructuralResultClaimBinding]) -> bool {

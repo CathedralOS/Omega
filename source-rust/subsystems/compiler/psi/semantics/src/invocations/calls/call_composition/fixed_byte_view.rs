@@ -1,3 +1,5 @@
+// Fixed-extent byte and element array window loans and borrowed-referent presentation matching for `call_composition`.
+
 use crate::runtime_structural_path_tip;
 use semantic_vocabulary::{IntegerSign, ScalarType};
 use terminal_psi::{
@@ -8,16 +10,18 @@ use terminal_psi::{
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FixedCollectionWindow<'path> {
-    pub backing_path: &'path [StructuralPathSegment],
-    pub backing_length: u64,
-    pub offset: u64,
-    pub length: u64,
+    pub backing_path: &'path [StructuralPathSegment], // Path to the backing array/view, excluding any trailing `FixedRange`.
+    pub backing_length: u64, // Full element count of the backing array or bounded view.
+    pub offset: u64, // Start element offset within the backing; always `<= offset + length <= backing_length`.
+    pub length: u64, // Element count of the borrowed window (`end - start`).
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BorrowedReferentPresentation {
     Unchanged,
-    AddressOfBacking { byte_count: u64 },
+    AddressOfBacking {
+        byte_count: u64, // Exact length of the fixed `u8` array whose base address is passed as a `BoundedView`.
+    },
 }
 
 pub fn borrowed_referent_matches<'types>(
@@ -305,6 +309,9 @@ pub fn fixed_byte_array_loan<'types, 'domain, 'path>(
     }
     let original = crate::byte_qualification_predicates_in(domains.clone(), carrier, &whole)?;
     let required = crate::byte_parameter_predicates_in(domains, expected)?;
+    // A subslice drops whole-buffer predicates that do not hold on arbitrary
+    // sub-ranges; mutable loans still require equivalence with `original` so
+    // writes through the window cannot break the backing's predicates.
     let offered = if window.offset != 0 || window.length != window.backing_length {
         original.subslice()
     } else {

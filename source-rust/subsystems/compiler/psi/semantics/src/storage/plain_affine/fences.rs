@@ -1,25 +1,5 @@
-//! Which calls may run while an owned value is out of borrowed storage.
-//!
-//! ownership.md, "Boundary calls during restoration": a call may consume a
-//! value moved out of mutably borrowed storage when "the requirement's
-//! admitted contract and the arguments at this call site ... establish that
-//! the call cannot observe or expose the incomplete owner, and that every
-//! path that hands the storage back first restores it. Unknown access or
-//! outcomes require refusal. The decision must hold for every implementation
-//! allowed by the requirement." It rejects the call "if a carried reference,
-//! callback or provider authority could expose the incomplete connection",
-//! and "`blocks` alone permits waiting on the worker". dependent_values.md,
-//! "Invariant windows", applies the same test to ordinary calls and counts
-//! "argument evaluation, callbacks and authorized capability state".
-//!
-//! The ownership walk judges each part where it can see it. Its use check
-//! refuses an argument that moves or lends the vacant place or an ancestor
-//! of it, such as `@holder` while `holder.inner` is out. This table judges what the
-//! callee can do: an ordinary callee by everything its body can run, a
-//! boundary requirement by its declared contract alone, so the answer holds
-//! for every provider Build may select. A normal return continues in the
-//! caller, and the walk checks every later handback there; a crash route or
-//! process exit abandons the window under its own contract.
+// Computes and propagates call fences deciding which callees and boundary
+// requirements may run while an owned value is moved out of borrowed storage.
 
 use semantic_vocabulary::{BoundaryMachineId, MachineId, ScalarType};
 use std::sync::OnceLock;
@@ -29,6 +9,13 @@ use terminal_psi::{
     TerminalModule, Terminator,
 };
 
+// Per ownership.md ("Boundary calls during restoration") and
+// dependent_values.md ("Invariant windows"), the walk's use check already
+// refuses arguments that pass the vacant place or its ancestors; this enum
+// classifies what the callee itself can reach outside those arguments.
+// Ordinary callees are judged by everything their body can run, boundary
+// requirements by their declared contract alone so the answer holds for every
+// provider Build may select. `blocks` alone fences nothing.
 /// Why a call may not run while an owned value is moved out of borrowed
 /// storage: the part of the callee's contract that could let it observe or
 /// expose the incomplete owner.

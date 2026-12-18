@@ -1,15 +1,18 @@
+// Resolves flat scalar-leaf layouts for records whose fields are plain
+// byte-multiple scalars, used to validate byte-window record reads and writes.
+
 use semantic_vocabulary::{ScalarType, StructuralFieldId, StructuralTypeId};
 use terminal_psi::{StructuralFieldDeclaration, StructuralFieldType};
 
 pub struct ByteCarrierScalarLeaf {
-    pub field: StructuralFieldId,
-    pub offset: u64,
-    pub scalar_type: ScalarType,
+    pub field: StructuralFieldId, // Live record field id.
+    pub offset: u64,              // Byte offset from the start of the record.
+    pub scalar_type: ScalarType, // Plain byte-multiple scalar type (matches both logical and stored codec).
 }
 
 pub struct ByteCarrierLayout {
-    pub leaves: Vec<ByteCarrierScalarLeaf>,
-    pub size: u64,
+    pub leaves: Vec<ByteCarrierScalarLeaf>, // All fields of the record in declaration order; fails closed if any field is erased or non-scalar.
+    pub size: u64, // Complete record storage size in bytes, including trailing padding.
 }
 
 impl ByteCarrierLayout {

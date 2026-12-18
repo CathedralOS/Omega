@@ -1,3 +1,26 @@
+// Frontier region trie, join lattice (`State::meet`), qualification protection,
+// and store-target classification for plain affine storage.
+//
+// Each `Region` node represents an inline storage subtree with a default
+// availability (`base`) and a sorted sparse vector of exception `children`.
+// Updating a path walks down to the target node, updates `unavailable_children`
+// and `partition_count` on the way back up, and prunes any `Mode::Value` child
+// that collapses back to its parent's `base`. When a segment is a fixed or
+// runtime array index, queries consult an `IndexRelation` callback (`Equal`,
+// `NotEqual`, `Unknown`): an `Unknown` relation conservatively treats any
+// unavailable sibling element as blocking a read or making a store ambiguous
+// (`StoreTarget::AmbiguousIndex`).
+//
+// `State::meet` intersects two arriving block frontiers: a root stays live only
+// if both arrivals own it in the same allocation order and agree on its nominal
+// `Mode::Components` partition, and its region becomes the intersection of both
+// arrivals' available subtrees.
+
+// Scope boundary: this module manipulates region trees, canonical inline paths,
+// and store classification in isolation. CFG fixpoint iteration and edge
+// cleanup live in `walk/`; scalar index proofs live in `index_relations.rs`;
+// placed and resident extent accessors live in `placed.rs` and `resident.rs`.
+
 use super::*;
 
 impl Region {

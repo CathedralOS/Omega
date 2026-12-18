@@ -1,5 +1,6 @@
-//! Preparation retains the worker's arguments. A synchronous step visits its body
-//! with the caller's current storage, before the caller can execute another step.
+// Transfers control and storage state across owned-activation `Prepare` and
+// `Step*` boundary operations so synchronous worker steps see current caller storage.
+
 use super::activation::{Bindings, Destination, Frame};
 use super::storage::{Storage, Stored};
 use crate::calls::owned_activation::{prepare_shape, step_shape};
@@ -11,9 +12,9 @@ use terminal_psi::{
 };
 
 pub(super) enum Transfer<'m> {
-    Continue,
-    Split,
-    Enter(std::rc::Rc<Frame<'m>>),
+    Continue, // Operation completed inline; caller advances to next position.
+    Split,    // Split step must fork into executing (arm 0) and rejected (arm 1).
+    Enter(std::rc::Rc<Frame<'m>>), // Push the prepared worker frame onto the execution stack.
 }
 pub(super) fn is_step(boundary: &BoundaryMachineDeclaration) -> bool {
     matches!(

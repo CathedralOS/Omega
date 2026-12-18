@@ -1,13 +1,10 @@
-//! 1-byte packed IEEE-754 float domain fact bitmasks (`finite`, `non_nan`,
-//! `non_zero`, `non_negative`) for O(1) float-domain queries in Stage 06.
-//!
-//! Every bit is a sound under-approximation of statically proved IEEE-754
-//! properties of an SSA scalar value:
-//! - `FLOAT_FACT_FINITE`: not NaN and not ±Inf (implies `FLOAT_FACT_NON_NAN`).
-//! - `FLOAT_FACT_NON_NAN`: ordered (`x == x` holds; excludes all NaNs).
-//! - `FLOAT_FACT_NON_ZERO`: not equal to ±0.0 (does NOT by itself imply `non_nan`).
-//! - `FLOAT_FACT_NON_NEGATIVE`: IEEE-ordered `0.0 <= x` (not NaN and not `< 0.0`,
-//!   implies `FLOAT_FACT_NON_NAN`).
+// 1-byte packed IEEE-754 float domain fact bitmasks (`finite`, `non_nan`, `non_zero`, `non_negative`) and proposition extractors for O(1) float-domain queries in Stage 06.
+//
+// Every bit is a sound under-approximation of statically proved IEEE-754 properties of an SSA scalar value:
+// - `FLOAT_FACT_FINITE`: not NaN and not ±Inf (implies `FLOAT_FACT_NON_NAN`).
+// - `FLOAT_FACT_NON_NAN`: ordered (`x == x` holds; excludes all NaNs).
+// - `FLOAT_FACT_NON_ZERO`: not equal to ±0.0 (does not by itself imply `non_nan`, because `NaN != 0.0` is true).
+// - `FLOAT_FACT_NON_NEGATIVE`: IEEE-ordered `0.0 <= x` (not NaN and not `< 0.0`, implies `FLOAT_FACT_NON_NAN`).
 
 use semantic_vocabulary::{
     IeeeFloatComparisonKind, IeeeFloatValue, Proposition, ScalarTerm, ScalarType, ValueId,
@@ -33,7 +30,7 @@ const INTERNAL_FINITE_UPPER: u8 = 1 << 5;
 /// 1-byte packed bitmask of statically established IEEE-754 float domain facts.
 #[repr(transparent)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct FloatFactMask(u8);
+pub struct FloatFactMask(u8); // Lower 4 bits only (`ALL_PUBLIC_BITS`); `FINITE` and `NON_NEGATIVE` always imply `NON_NAN`.
 
 const _: () = assert!(std::mem::size_of::<FloatFactMask>() == 1);
 
@@ -126,7 +123,7 @@ impl FloatFactMask {
 /// upper bounds (`lo <= x` and `x <= hi`) to `FLOAT_FACT_FINITE`.
 #[repr(transparent)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct FloatFactAccumulator(u8);
+pub struct FloatFactAccumulator(u8); // Lower nibble holds public bits; upper nibble tracks `INTERNAL_FINITE_LOWER`/`UPPER` for two-sided promotion.
 
 const _: () = assert!(std::mem::size_of::<FloatFactAccumulator>() == 1);
 

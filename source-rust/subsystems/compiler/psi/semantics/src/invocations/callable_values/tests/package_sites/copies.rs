@@ -1,4 +1,6 @@
-//! The value's witness survives a copy independently of its storage address.
+// Tests that a package value's witness survives whole-value copies and
+// enclosing-record copies independently of its storage address.
+
 use super::*;
 
 fn insert_copy(machine: &mut TerminalMachine, offset: usize, operation: u64, destination: u64) {

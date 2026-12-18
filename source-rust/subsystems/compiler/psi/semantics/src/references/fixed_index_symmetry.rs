@@ -1,11 +1,4 @@
-//! Exact fixed-array index symmetry detection for `reference_ends`.
-//!
-//! Two fixed array indices `a` and `b` in `0..64` belong to the same
-//! equivalence class when transposing `FixedIndex(a) <-> FixedIndex(b)` leaves
-//! every step of `flow` and every position of `contents` invariant. For any
-//! slot with a single index in a multi-element class, computing the lifetime of
-//! one representative and transposing its locations yields the exact lifetimes
-//! of every peer in that class.
+// Detects exact fixed-array index equivalence classes in `0..64` so `reference_ends` computes one representative lifetime per symmetric group and transposes its locations.
 
 use crate::descriptor_lifetimes::{
     DescriptorContentsStep, DescriptorFlowBinding, DescriptorFlowSource, DescriptorFlowStep,
@@ -70,8 +63,8 @@ type PairMasks = MaskAccumulator<(DescriptorLocation, DescriptorLocation, u8)>;
 /// indices, caching 64-bit hashes so growth never re-hashes and hits avoid
 /// allocating owned keys.
 struct FlatGroupIndex<K> {
-    slots: Vec<Option<(u64, K, usize)>>,
-    len: usize,
+    slots: Vec<Option<(u64, K, usize)>>, // Power-of-two linear-probing table storing `(cached_hash, key, group_index)`.
+    len: usize, // Occupied count; grows at 70% load (`(len + 1) * 10 >= slots.len() * 7`).
 }
 
 impl<K> FlatGroupIndex<K> {

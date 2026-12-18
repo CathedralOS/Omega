@@ -1,5 +1,6 @@
-//! Evaluate each checked scalar equation once. Named values in an equation
-//! refer to its immediate inputs only; reusing a result never copies its tree.
+// Records and evaluates a flat sequence of scalar expression steps (`Expressions`)
+// over atomic loads and formal operands so reused subexpressions are evaluated once.
+
 mod helpers;
 
 use super::{Observation, Operand, Scalar, Subject};
@@ -17,19 +18,19 @@ pub(super) enum Input {
 enum Step {
     Load(Subject, ScalarType),
     UnresolvedCall {
-        reads_cell: bool,
+        reads_cell: bool, // True if any argument depended on an atomic load.
     },
     Apply {
         term: ScalarTerm,
-        can_trap: bool,
+        can_trap: bool, // Trapping integer op: an unknown result aborts evaluation as `Unproved`.
         inputs: Vec<(ValueId, Input)>,
-        reads_cell: bool,
+        reads_cell: bool, // True iff this step transitively reads at least one atomic cell.
     },
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct Expressions {
-    steps: Vec<Step>,
+    steps: Vec<Step>, // Topologically ordered; `Input::Previous(i)` always points to an earlier step.
 }
 
 type ResultWord = Result<Scalar, Observation>;

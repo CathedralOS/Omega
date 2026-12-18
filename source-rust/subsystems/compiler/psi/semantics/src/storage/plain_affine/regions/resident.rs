@@ -1,6 +1,6 @@
-//! An extent's geometry and its resident contents are distinct storage. A view
-//! formation captures the extent occurrence. Reborrowing or forming another
-//! view of it therefore observes the same field vacancies and installed claims.
+// Tracks field vacancies and locally installed claims on remote resident extents
+// separately from the extent descriptor's own geometry.
+
 use super::*;
 use crate::descriptor_results::DescriptorCallOrigin;
 use terminal_psi::{StructuralResultClaimBinding, TerminalAccessorKind as Kind};
@@ -8,15 +8,15 @@ use terminal_psi::{StructuralResultClaimBinding, TerminalAccessorKind as Kind};
 type Path = Vec<StructuralPathSegment>;
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 struct Owner {
-    place: PlaceId,
-    path: Path,
+    place: PlaceId, // Local root place holding or lending the resident extent.
+    path: Path,     // Path to the extent within `place`.
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 struct Slot {
-    owner: Owner,
-    carrier: StructuralTypeId,
-    path: Path,
+    owner: Owner,              // Extent occurrence owning this resident slot.
+    carrier: StructuralTypeId, // View carrier type interpreting the extent.
+    path: Path,                // Schema field (plus any array indices) inside the extent.
 }
 
 impl Slot {

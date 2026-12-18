@@ -1,35 +1,31 @@
-//! Analyses built once from one immutable module and shared by every check
-//! that asks about it.
-//!
-//! Each descriptor closure used to rebuild its inputs: it re-sorted the
-//! machine list, rebuilt the zeroed-case table and adapted every reached body
-//! again, even when the previous closure had adapted the same bodies.
-//! `ModuleAnalyses` builds the machine lookup and type index once, and adapts
-//! each machine's descriptor row at most once per slot kind. Later closures
-//! over the same module reuse those rows.
-//!
-//! The borrow `&'m TerminalModule` stands for the module revision. While a
-//! bundle exists nothing can edit the module, so a shared row always describes
-//! the current body. The bundle shares only data derived from the module,
-//! never a verdict, under two rules:
-//! - A body with a dynamic call resolves its selector against the closure's
-//!   complete initial rows, so its targets can differ from closure to closure.
-//!   `descriptor_closure` returns those rows as `DescriptorRows::Owned` and
-//!   never stores them.
-//! - A row that fails keeps its own error. A closure that reaches it is
-//!   refused, while closures that do not reach it still share the other rows.
-//!
-//! Rows shared through a family use the default inputs: no selected boundary
-//! calls and no generic-call types. Rows for other inputs are adapted for the
-//! one closure that asks, as before.
-//!
-//! The bundle also keeps the borrowed-storage dataflow summaries of its
-//! machines (`ModuleSummaries`). An analysis the bundle builds over rows its
-//! borrowed-storage family shares takes callee summaries other analyses of
-//! the bundle completed, under the adoption rules of `DescriptorDataflow::adopted_summary`.
-//! The affine walks from `ModuleAnalyses::affine` and the reference-end
-//! candidates from `reference_ends::candidates_in` build their analyses here,
-//! so every walk over one bundle shares that one table.
+// Lazily shared per-module analysis bundle (`ModuleAnalyses`) built once over
+// an immutable `&'m TerminalModule` and reused across every check that queries
+// that module.
+//
+// Each descriptor closure used to rebuild its own inputs: re-sorting the
+// machine list, rebuilding the zeroed-case table, and re-adapting every
+// reached body even when an earlier closure had already adapted it. We build
+// `MachineSlots`, the sorted machine roster, and `StructuralTypeIndex` once,
+// and adapt each machine's `DescriptorMachine` row at most once per
+// `DescriptorSlotKind` inside a `OnceLock`-backed `DescriptorRowFamily`.
+// Borrowed-storage analyses built over that family also share one
+// `ModuleSummaries` table under `DescriptorDataflow::adopted_summary`. When a
+// caller edits a few machine bodies in place, `into_reusable` / `from_reusable`
+// detaches the lifetime-free caches, invalidates only the edited slots, and
+// bumps the family identity so stale summaries are never adopted.
+//
+// Scope boundary: `ModuleAnalyses` shares only derived facts, never a checker
+// verdict, under three rules:
+// - A closure reaching a dynamic call resolves selectors against its own
+//   initial rows, so `descriptor_closure` returns `DescriptorRows::Owned` and
+//   never stores those rows in the shared family.
+// - A failing row retains its own error in its `OnceLock` cell; closures that
+//   reach it are refused while unrelated closures still share the other rows.
+// - Shared families hold only default-input rows (no selected boundary calls,
+//   no generic-call bindings); non-default queries adapt on demand.
+//
+// Provenance: unit tests and the pre-bundle oracle live in `tests.rs` and
+// `tests/affine.rs`.
 
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -94,6 +90,8 @@ fn kind_index(kind: DescriptorSlotKind) -> usize {
     }
 }
 
+// @Note: Retained hook for dynamic-call re-adaptation (`readapt_dynamic`);
+// currently no Terminal Psi operation triggers dynamic selector re-adaptation.
 fn body_calls_dynamically(_body: &TerminalMachine) -> bool {
     false
 }
@@ -155,6 +153,9 @@ impl MachineSlots {
         if let Some(pair) = by_id.windows(2).find(|pair| pair[0].0 == pair[1].0) {
             return Err(DescriptorGraphError::MissingOrAmbiguousMachine(pair[1].0));
         }
+        // Build a direct-indexed dense table when IDs are compact (max_id <=
+        // 4*N + 64) so `slot()` is a single array load; otherwise fall back to
+        // binary search over `by_id` to avoid oversized allocations on sparse IDs.
         let max_id = by_id.last().map_or(0, |(id, _)| id.get());
         let dense_limit = by_id.len().saturating_mul(4).saturating_add(64) as u64;
         let dense_handles =
@@ -366,11 +367,12 @@ struct SharedRow {
 }
 
 // Reverse calls are needed only during a reference-end invalidation walk.
-// Both chains use one-based handles so zeroed storage starts empty.
+// Both intrusive linked lists (`first_caller` and `next_pending`) use
+// one-based handles so zeroed storage starts empty without `Option`.
 #[derive(Clone, Copy, Default)]
 struct CallerSlot {
-    first_caller: u32,
-    next_pending: u32,
+    first_caller: u32, // 1-based head index into `links`, or 0 when empty.
+    next_pending: u32, // 1-based next slot in the worklist stack, or 0 at tail.
     affected: bool,
     reached: bool,
     has_callees: bool,
@@ -397,10 +399,10 @@ type SharedRowResult = Result<SharedRow, DescriptorGraphError>;
 /// The descriptor rows of one slot kind, one per machine, each adapted on
 /// first use with the default inputs.
 pub struct DescriptorRowFamily {
-    identity: RowFamilyIdentity,
-    slot_kind: DescriptorSlotKind,
-    types_len: usize,
-    by_slot: Box<[OnceLock<SharedRowResult>]>,
+    identity: RowFamilyIdentity, // Bumped on slot invalidation so stale summaries are rejected.
+    slot_kind: DescriptorSlotKind, // Slot kind shared by every row in `by_slot`.
+    types_len: usize,            // Guards `entry_state_cell` against mismatched type tables.
+    by_slot: Box<[OnceLock<SharedRowResult>]>, // Indexed by position in `module.machines`.
 }
 
 impl DescriptorRowFamily {
@@ -625,6 +627,8 @@ impl<'a> DescriptorRowView<'a> {
     }
 }
 
+// `members` is sorted ascending. Check endpoints and direct/offset probes
+// first so full-module or contiguous closures avoid binary search.
 #[inline]
 fn members_contains(members: &[usize], slot: usize) -> bool {
     let Some(&first) = members.first() else {

@@ -1,5 +1,7 @@
-//! Resolve private scalar accesses to the allocation and element they observe. A
-//! byte field, a typed slice, and a direct array projection can select the same home.
+// Resolve private scalar reads, writes, and view-length queries across
+// primitive places, record fields, byte sequences, and element views into
+// uniform `Access` operations.
+
 use super::{Bindings, Location, Storage, Stored, field_location};
 use semantic_vocabulary::ValueId;
 use terminal_psi::{Operation, OperationKind, StructuralPathSegment};

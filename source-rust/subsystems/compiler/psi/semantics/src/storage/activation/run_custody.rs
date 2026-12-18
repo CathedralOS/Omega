@@ -1,3 +1,5 @@
+// Validates authenticated core boundary contracts for linear `Run` custody operations (empty-run release, split, merge, shared/mutable slice, byte-run init/retire, and zeroed-run init).
+
 use crate::descriptor_lifetimes::StructuralTypeIndex;
 use arena::IdSet;
 use language_core::sealed_intrinsics::{
@@ -12,8 +14,8 @@ use terminal_psi::{
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RunDescriptorFields {
-    pub run_type: StructuralTypeId,
-    pub extent_type: StructuralTypeId,
+    pub run_type: StructuralTypeId, // Outer two-field `(storage: Extent, count: u64)` record.
+    pub extent_type: StructuralTypeId, // Inner two-field `(base: addr64, length: u64)` extent record.
     pub storage: TerminalIdentityIndex,
     pub storage_field: StructuralFieldId,
     pub count: StructuralFieldId,
@@ -393,6 +395,8 @@ fn validate_zero_initializable_type_indexed(
                 .filter(|field| !field.relevance.is_erased())
                 .try_for_each(|field| visit_field(type_index, &field.field_type, active, verified)),
             StructuralTypeShape::Sum { cases, .. } => {
+                // Zeroed initialization writes all-zero bytes, so the zero-tag (first) variant
+                // must exist and every non-erased field of its payload must itself be zero-initializable.
                 let first = cases
                     .first()
                     .ok_or("zeroed-run sum element has no initial zero-tag variant")?;

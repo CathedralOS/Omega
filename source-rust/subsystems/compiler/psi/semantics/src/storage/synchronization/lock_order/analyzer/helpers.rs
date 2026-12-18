@@ -1,3 +1,7 @@
+// Sorted-set insertion/intersection and callee-summary projection helpers for
+// guaranteed writes, write effects, returned case predicates, and async-backed
+// fields.
+
 use super::*;
 
 pub(super) fn is_zero_scalar(scalar: Scalar) -> bool {

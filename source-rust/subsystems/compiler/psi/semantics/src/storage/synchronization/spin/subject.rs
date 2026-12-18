@@ -1,5 +1,6 @@
-//! A waiting cell is a projection of one borrowed argument. Its indices must
-//! retain the same meanings across retries, calls, and independent artifacts.
+// Support module for `spin`: represents an observed atomic cell as a
+// borrowed-parameter projection whose runtime array indices live in signature
+// coordinates so waits remain valid across retries and call forwarding.
 use super::{Facts, Operand};
 use semantic_vocabulary::{PlaceId, ValueId};
 use std::borrow::Cow;
@@ -44,8 +45,8 @@ pub(in super::super) fn type_path(path: &[Segment]) -> Cow<'_, [Segment]> {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in super::super) struct Subject {
-    pub(in super::super) parameter: usize,
-    pub(in super::super) path: Vec<Segment>,
+    pub(in super::super) parameter: usize, // Index into the machine's `structural_parameters`.
+    pub(in super::super) path: Vec<Segment>, // Projection segments from that parameter; each FixedRange pairs 1:1 with `indices`.
     /// Each FixedRange denotes one chosen element. The corresponding operand
     /// is in signature coordinates and never contains a body-local ValueId.
     indices: Vec<Operand>,
@@ -118,8 +119,8 @@ impl Subject {
 
 #[derive(Default)]
 pub(super) struct Subjects {
-    pub(super) places: Facts<PlaceId, Subject>,
-    pub(super) borrows: Facts<PlaceId, Subject>,
+    pub(super) places: Facts<PlaceId, Subject>, // Direct borrowed parameters and block-parameter aliases.
+    pub(super) borrows: Facts<PlaceId, Subject>, // Live reference locals produced by `EstablishReference`; dereferenced via `Segment::Referent`.
 }
 
 impl Subjects {

@@ -1,3 +1,7 @@
+// Support module for `structural`: classifies whether a structural type or
+// field permits interior mutation through a shared borrow (`None`, `Inline`,
+// or `Unbounded`), with cycle-safe per-type caching on `StructuralTypeIndex`.
+
 use semantic_vocabulary::{CanonicalStructuralPathSegment, StructuralTypeId};
 use terminal_psi::{
     ByteSequenceCarrier, StructuralAccess, StructuralFieldType, StructuralTypeShape,
@@ -5,9 +9,9 @@ use terminal_psi::{
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum SharedMutation {
-    None,
-    Inline,
-    Unbounded,
+    None,      // No interior mutation reachable through a shared borrow.
+    Inline,    // Mutation is confined to inline atomic cells within the value's own storage.
+    Unbounded, // Mutation may escape through mutable references, opaque types, or mutable views.
 }
 
 pub fn shared_mutation<'types>(

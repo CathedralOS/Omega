@@ -1,13 +1,6 @@
-//! Resolve live loans, reborrow lineages, aggregate-carried references,
-//! completed call outputs, and backing storage across a suspension crossing.
-//!
-//! Every borrow live at a possibly suspending call — whether held in a local,
-//! an incoming parameter, an aggregate field, a joined block parameter, a
-//! returned call view, or a call argument of the suspending call itself —
-//! traces back to its exact formation or incoming origin so the published
-//! `TerminalSuspensionCallPlan` retains its backing storage, parent lineage,
-//! and access mode through resumption (`wiki/spec/resources/suspension.md`,
-//! `wiki/spec/terminal-psi/calls_and_outcomes.md#suspension`).
+// Traces live loans, reborrow lineages, aggregate-carried references, completed
+// call outputs, and backing storage roots across suspension crossings via
+// descriptor flow (`suspension_frontier` submodule).
 
 use std::sync::Arc;
 
@@ -988,10 +981,10 @@ struct LoanEmitter<'a, 'b> {
     graph: &'a LoanGraph,
     types: &'a StructuralTypeIndex<'a>,
     machine: &'a TerminalMachine,
-    rows: &'b mut [TerminalSuspensionLiveValue],
+    rows: &'b mut [TerminalSuspensionLiveValue], // Sorted by `(place, storage, value_type)`.
     loans: TerminalSuspensionLoans,
-    emitted_births: Vec<Option<Option<Handle<TerminalSuspensionLoan>>>>,
-    visiting: Vec<bool>,
+    emitted_births: Vec<Option<Option<Handle<TerminalSuspensionLoan>>>>, // Memoized per birth: `None` = unvisited, `Some(handle)` = emitted result.
+    visiting: Vec<bool>, // Active DFS cycle guard so cyclic descriptor transfers terminate cleanly.
 }
 
 impl LoanEmitter<'_, '_> {

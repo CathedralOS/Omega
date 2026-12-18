@@ -1,9 +1,6 @@
-//! Checks by-value storage dependencies without following borrowed referents.
-//!
-//! Artifact and native validators share this graph so records, case payloads and
-//! arrays have one containment rule. Sparse semantic identities are mapped onto
-//! sorted declaration rows. Iterative traversal keeps artifact depth off the
-//! Rust stack and sizes cycle detection to the number of declarations.
+// Support module for `storage`: builds a sorted by-value ownership graph over
+// `StructuralTypeDeclaration` rows to reject cycles and compute owned-storage
+// reachability iteratively without following borrowed references.
 
 use arena::{IdSet, NumericId};
 use semantic_vocabulary::StructuralTypeId;
@@ -18,8 +15,8 @@ pub enum StorageGraphError {
 
 /// Borrows the declarations used by both cycle and attachment-storage checks.
 pub struct StorageTypeGraph<'types> {
-    rows: Vec<&'types StructuralTypeDeclaration>,
-    dense: bool,
+    rows: Vec<&'types StructuralTypeDeclaration>, // Sorted ascending by `declaration.id` with no duplicates.
+    dense: bool, // True when `rows[i].id == i + 1`, enabling O(1) index lookup instead of binary search.
 }
 
 impl<'types> StorageTypeGraph<'types> {
@@ -205,9 +202,9 @@ impl NumericId for TypeRow {
 /// Visits each owned-storage declaration once across successive root sets.
 pub struct StorageReachability<'graph, 'types> {
     graph: &'graph StorageTypeGraph<'types>,
-    visited: IdSet<TypeRow>,
-    pending_roots: Vec<StructuralTypeId>,
-    path: Vec<(usize, OwnedChildCursor)>,
+    visited: IdSet<TypeRow>, // Dense 0-based row indices already visited across all `visit` calls.
+    pending_roots: Vec<StructuralTypeId>, // Reusable scratch buffer for reversing multi-root iterators.
+    path: Vec<(usize, OwnedChildCursor)>, // Explicit DFS stack storing only branch points that still have earlier fields.
 }
 
 impl StorageReachability<'_, '_> {
@@ -267,8 +264,8 @@ enum ChildOrder {
 /// direct fields precede case payloads. References own no referent storage.
 #[derive(Clone, Copy, Default)]
 struct OwnedChildCursor {
-    group: usize,
-    field: usize,
+    group: usize, // 0 = direct fields, 1..=cases.len() = case payloads (reversed when `ChildOrder::Reverse`).
+    field: usize, // Next field offset within the active group (or 0/1 for FixedArray).
 }
 
 impl OwnedChildCursor {

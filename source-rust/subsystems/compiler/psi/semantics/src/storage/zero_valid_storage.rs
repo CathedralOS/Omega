@@ -1,3 +1,6 @@
+// Support module for `storage`: checks whether a `PrimitiveScalar` structural
+// type declaration admits zero under its optional scalar restriction.
+
 use terminal_psi::{StructuralTypeDeclaration, StructuralTypeShape};
 
 pub(crate) fn scalar_declaration_accepts_zero(declaration: &StructuralTypeDeclaration) -> bool {

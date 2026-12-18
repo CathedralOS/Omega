@@ -1,3 +1,6 @@
+// Unit tests for byte-view reborrow access ceilings and scalar reference
+// view admission rules.
+
 use super::*;
 use semantic_vocabulary::{IntegerSign, IntegerType, StructuralTypeId};
 use terminal_psi::{StructuralFieldType, TerminalIdentityIndex};

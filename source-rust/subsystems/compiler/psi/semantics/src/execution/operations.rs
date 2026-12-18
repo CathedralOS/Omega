@@ -1,4 +1,18 @@
-//! Canonical semantic tags and judgments for Terminal Psi operations.
+// Canonical semantic catalog mapping every `OperationKind` variant to its
+// stable schema identity, custody class, and optional goal-free scalar leaf schema.
+//
+// `operation_semantic_rows!` generates `OperationSemanticTag` and
+// `OperationSemanticRow::ALL` in lockstep, and a compile-time `const` assertion
+// verifies that `OperationSemanticRow::ALL[tag as usize].tag == tag`. That
+// invariant lets `operation_semantic_row` index directly in O(1) without
+// scanning or hashing. We also export `operation_semantic_cohort!` so
+// downstream semantic tables (proof-bearing scalar rows, structural effect
+// rows) declare their exact subset of tags and reject missing, duplicate, or
+// out-of-cohort entries uniformly.
+
+// This file defines the static operation taxonomy and lookup helpers only.
+// Per-operation proof obligations and denotation builders live in the scalar
+// and structural submodules that consume these rows.
 
 use crate::scalars::scalar_leaf_schema::goal_free_scalar_leaf;
 use crate::{
@@ -15,10 +29,10 @@ pub(crate) enum OperationSemanticCustody {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct OperationSemanticRow {
-    pub(crate) tag: OperationSemanticTag,
-    pub(crate) identity: &'static str,
+    pub(crate) tag: OperationSemanticTag, // Must equal this row's index in `OperationSemanticRow::ALL`.
+    pub(crate) identity: &'static str, // Stable schema/algebra URI used in digests and diagnostics.
     pub(crate) custody: OperationSemanticCustody,
-    pub(crate) goal_free_scalar_leaf: Option<GoalFreeScalarLeafSchema>,
+    pub(crate) goal_free_scalar_leaf: Option<GoalFreeScalarLeafSchema>, // Present for pure scalar ops needing no proof goals.
 }
 
 impl OperationSemanticRow {
@@ -301,6 +315,8 @@ pub(crate) fn exact_operation_semantic_row_in(
     )
 }
 
+// Lock `OperationSemanticRow::ALL` to enum discriminant order so
+// `operation_semantic_row` can index directly without a search.
 const _: () = {
     let mut index = 0;
     while index < OperationSemanticRow::ALL.len() {

@@ -1,11 +1,13 @@
+// Enforces nominal quotient opacity across every operation and terminator in a module.
+
 use super::*;
 use crate::descriptor_lifetimes::StructuralTypeIndex;
 use arena::{IdSet, IdTable};
 use semantic_vocabulary::OperationId;
 
 enum MachineBindingTypes {
-    Dense(IdTable<PlaceId, Option<StructuralTypeId>>),
-    Sparse(Vec<(PlaceId, StructuralTypeId)>),
+    Dense(IdTable<PlaceId, Option<StructuralTypeId>>), // Used when `PlaceId`s fit within `2 * len.max(16)`.
+    Sparse(Vec<(PlaceId, StructuralTypeId)>), // Sorted fallback for gapped `PlaceId`s, queried by binary search.
 }
 
 impl MachineBindingTypes {
@@ -121,6 +123,8 @@ fn contains_quotient_storage(types: &StructuralTypeIndex<'_>, root: StructuralTy
         if !seen.insert(id) {
             continue;
         }
+        // Fail closed on missing declarations or unspecialized type parameters so a
+        // representation view cannot bypass opacity on unknown storage.
         let Some(declaration) = types.find(id) else {
             return true;
         };

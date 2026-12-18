@@ -1,4 +1,6 @@
-//! Put every cell observed by a selected export in the importing program's type coordinates.
+// Translate exported `LockOrderSummary`, `SpinWait`, and `NormalEffects` from
+// a producer module's type and identity coordinates into an importing
+// receiver's coordinates.
 
 use semantic_vocabulary::{MachineId, StructuralTypeId};
 use terminal_psi::{
@@ -271,6 +273,9 @@ fn translate_path(
         let right = find_structural_type(&receiver.types.structural_types, target)?;
         match segment {
             Segment::Field(identity) => {
+                // Producer and receiver have independent identity tables, so we
+                // match both the type and field by nominal declaration identity
+                // rather than raw table indices.
                 if !same_declaration(left.identity, right.identity)
                     || !same_declaration(left.declaration_identity, right.declaration_identity)
                 {

@@ -1,10 +1,29 @@
+// Semantic judgments for structural references, placed loan regions,
+// storage geometry, and representation views.
+//
+// We split reference semantics into four layers:
+// - `declared_results` and `boundary_results` extract and validate the public
+//   lifetime slots, debts, and reference-output contracts on machines and
+//   callables.
+// - `reference_origins` tracks where each returned reference or borrowed view
+//   came from, binds callee origins to caller arguments, and intersects
+//   shared-referent memberships across candidate origins.
+// - `reference_storage_geometry`, `representation_geometry`, `layout_properties`,
+//   and `reference_views` decide physical byte offsets, alignment guarantees,
+//   total-bit-pattern validity, and view/reborrow compatibility across target
+//   realizations.
+// - `reference_completion`, `reference_ends`, `fixed_index_symmetry`, and
+//   `resident_references` handle loan completion, end-of-loan checks, fixed
+//   array index symmetry, and resident access-view plans.
+
+// Scope boundary: this module judges reference legality and geometry over
+// Terminal Psi declarations and bodies. It does not allocate machine
+// registers, emit target code, or weaken checker obligations — callers in
+// `source-to-psi` and `psi-to-code` consume these judgments as read-only
+// facts.
+
 pub(crate) mod layout_properties;
 pub(crate) mod representation_geometry;
-
-/*
-Semantic judgments for structural reference origins, placed loan regions, reborrow custody, and
-reference access capabilities.
-*/
 
 mod boundary_results;
 #[path = "declared_results/declared_results.rs"]

@@ -1,8 +1,6 @@
-//! Exact value predicates and write-effect implication for synchronization waits.
-//!
-//! Wait exit conditions and atomic writes keep their exact predicate and bitmask
-//! semantics instead of collapsing to booleans. Everything unrecognized maps to
-//! `Unknown` and fails closed (`implies` returns `false`).
+// Support module for `sync_model`: defines exact 64-bit `ValuePredicate` and
+// `WriteEffect` domains with sound bitmask implication and must-lattice meet so
+// synchronization waits fail closed on unrecognized forms.
 
 use crate::storage::synchronization::Scalar;
 use semantic_vocabulary::IntegerValue;

@@ -1,4 +1,27 @@
-//! Trace exposed storage and scalar formals through the value that supplies a native address.
+// Traces scalar values that supply native memory addresses back to their
+// contributing storage observations, scalar formals, and callee returns, and
+// maps native-borrow operations to their required `UnsafeAtom` authority.
+//
+// `trace_local` walks SSA definitions backwards from a queried `ValueId`,
+// collecting storage observations, scalar parameters, and callee return
+// summaries (`returned_addresses.rs`). Joins (`Incoming`) become opaque if any
+// arm is missing or opaque; pointer arithmetic (`Adjust`) becomes opaque only
+// when *both* operands are opaque so a plain integer offset added to a known
+// storage address does not fabricate a second opaque address. After discovery,
+// we reuse the `visited` bitset as `unresolved` and propagate opacity forward
+// over `dependents` so each value is queued at most once even across cycles.
+//
+// `required_authority` and `required_services` map `BorrowAt` and
+// `UpgradeMutability` operations directly to the `UnsafeAtom`s and bundled
+// core services that Build admission must authorize.
+
+// Scope boundary: this module owns native-address provenance and authority
+// classification. General loan aliasing and affine availability belong to
+// `borrowed_storage` and `plain_affine`. Backward caller checks for expired
+// addresses live in `call_inputs.rs`; interprocedural return summaries live in
+// `returned_addresses.rs`; returned storage-home classification lives in
+// `returned_storage.rs`.
+
 mod call_inputs;
 mod returned_addresses;
 pub use call_inputs::receives_expired_address;

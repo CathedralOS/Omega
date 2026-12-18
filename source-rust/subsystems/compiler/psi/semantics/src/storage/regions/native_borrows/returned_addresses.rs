@@ -1,6 +1,6 @@
-//! Which inputs and invocation-owned homes can contribute to a normally returned address.
-//! Both the Psi and selected-operation readers supply their own definitions.
-//! Only the scalar slice feeding a return is needed for this question.
+// Summarizes which scalar formals, borrowed storage inputs, or expired locals
+// contribute to a callee's normally returned address via a call-graph fixpoint.
+
 use super::returned_storage::StorageInput;
 use super::{AddressCall, AddressDefinition, Position, ReturnedStorage, trace_local};
 use arena::IdSet;

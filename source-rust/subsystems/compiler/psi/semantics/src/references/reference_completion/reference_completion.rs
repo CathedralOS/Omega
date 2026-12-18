@@ -1,3 +1,24 @@
+// Reference-completion and loan-disposal judgments for Terminal Psi.
+//
+// This module owns three related checks over descriptor lifetimes and flow
+// graphs:
+// - `disposed_reference_on_return` walks every path from a loan's formation
+//   block to a return cut to verify that every surviving carrier name is
+//   explicitly disposed by edge cleanup (without being forwarded across the
+//   edge) or has ended past its last use.
+// - `validate_reference_result_completion` checks a flat table of
+//   `ReferenceCompletionOccurrence` rows for duplicate identities, missing
+//   parents, cyclic ancestry, undisposed intermediate parents on paths to
+//   returned/caller-storage occurrences, and surviving children of closing
+//   parents.
+// - `call_lifetimes` and `loan_sources` compute retained post-call input loans
+//   and resolve immediate `BorrowedLoanSources` for views, references, and
+//   provider outputs.
+
+// We only validate completion and disposal invariants over prepared descriptor
+// lifetimes and flow graphs; we never mutate IR, insert cleanup actions, or
+// allocate new loans.
+
 mod call_lifetimes;
 mod loan_sources;
 
@@ -25,10 +46,10 @@ use terminal_psi::{
 
 pub struct ReferenceCompletionOccurrence<'a, Identity> {
     pub identity: &'a Identity,
-    pub parents: Vec<&'a Identity>,
-    pub returned: bool,
-    pub in_caller_storage: bool,
-    pub disposed: bool,
+    pub parents: Vec<&'a Identity>, // Immediate parent loan identities this occurrence descends from.
+    pub returned: bool, // True when this loan escapes via the machine's normal return value.
+    pub in_caller_storage: bool, // True when this loan resides in caller-owned storage across return.
+    pub disposed: bool, // True when every path to return disposes this occurrence's carriers.
 }
 
 /// Determine whether every path from this loan's formation to this return

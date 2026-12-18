@@ -1,3 +1,6 @@
+// Validates public input-region paths and inventories known reference leaves
+// and unknown-contents carriers inside a structural result type.
+
 use semantic_vocabulary::StructuralTypeId;
 use terminal_psi::{
     ReferenceOriginProjection, StructuralAccess, StructuralPathSegment, StructuralTypeDeclaration,
@@ -102,14 +105,14 @@ pub(crate) fn reference_leaves<'types>(
 }
 
 pub(crate) struct ReferenceInventory {
-    pub references: Vec<ReferenceLeaf>,
-    pub unknown_contents: Vec<UnknownReferenceContents>,
+    pub references: Vec<ReferenceLeaf>, // Enumerated reference leaves in sorted path order.
+    pub unknown_contents: Vec<UnknownReferenceContents>, // Carriers whose contained references are opaque or symbolically sized, in sorted path order.
 }
 
 /// The exact value whose contained references cannot yet be enumerated.
 /// Its path stops at the carrier and grants no access to a referent.
 pub(crate) struct UnknownReferenceContents {
-    pub path: Vec<StructuralPathSegment>,
+    pub path: Vec<StructuralPathSegment>, // Path to the opaque/symbolic carrier itself.
     pub structural_type: StructuralTypeId,
 }
 
@@ -341,6 +344,6 @@ fn collect_reference_inventory_with<'types>(
 }
 
 pub(crate) struct ReferenceLeaf {
-    pub path: Vec<StructuralPathSegment>,
-    pub structural_type: StructuralTypeId,
+    pub path: Vec<StructuralPathSegment>, // Exact path from the root value to this stored reference.
+    pub structural_type: StructuralTypeId, // Declaration id of the `Reference` shape at `path`.
 }

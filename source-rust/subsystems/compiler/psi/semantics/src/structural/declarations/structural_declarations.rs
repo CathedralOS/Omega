@@ -1,3 +1,6 @@
+// Thin lookup wrappers fetching a structural type declaration or its shape from a
+// `StructuralDeclarations` table.
+
 use semantic_vocabulary::StructuralTypeId;
 use terminal_psi::{StructuralTypeDeclaration, StructuralTypeShape};
 

@@ -1,4 +1,6 @@
-//! Read condition subjects and their scalar application dependencies from a published Psi catalog.
+// Reads scalar condition subjects, provider proof edges, and scalar
+// application dependencies from a published Psi `ScalarConditions` catalog.
+
 use numerics::integer_bounds::IntegerBoundStep;
 use numerics::scalar_predicates::PredicateNode;
 use semantic_vocabulary::{BoundaryMachineId, MachineId, ScalarApplicationId};
@@ -45,9 +47,9 @@ pub fn invocation_declarations(
 
 #[derive(Clone, Copy)]
 pub enum ConditionPosition {
-    Range(usize),
-    Predicate(usize),
-    Completion(usize),
+    Range(usize),      // Index into `ScalarConditions::ranges()`.
+    Predicate(usize),  // Index into `ScalarConditions::predicates()`.
+    Completion(usize), // Index into `ScalarConditions::completions()`.
 }
 
 pub fn visit_condition_rows(

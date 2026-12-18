@@ -1,3 +1,6 @@
+// Computes per-operation default restoration requirements and unauthorized routed-domain
+// replacements across direct storage and captured borrowed backings.
+
 use super::*;
 
 impl<'a> DefaultRequirements<'a> {

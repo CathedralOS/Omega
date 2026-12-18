@@ -1,4 +1,6 @@
-//! A callback takes Views<S> by value. Its two slots each store a shared reference.
+// Tests for package records carrying fixed arrays of shared references to a
+// package witness (`Views<S>`).
+
 use super::*;
 
 #[test]

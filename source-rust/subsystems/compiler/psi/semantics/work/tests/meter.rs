@@ -1,3 +1,7 @@
+// Integration tests for `terminal-work`, covering schedule costs, atomic
+// budget exhaustion, payment refusal rollback, and dense/sparse attribution
+// round-trips.
+
 use semantic_vocabulary::{
     BoundaryMachineId, EdgeId, IntegerSign, IntegerType, IntegerValue, MachineId, ObligationId,
     OperationId, PlaceId, ScalarType, ServiceId, ValueId,

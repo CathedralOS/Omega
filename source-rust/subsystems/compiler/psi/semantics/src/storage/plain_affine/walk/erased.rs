@@ -1,4 +1,6 @@
-//! Availability of scalar observations supplied only to proofs.
+// Tracks availability of proof-only erased scalar field observations so
+// silently retired no-code homes can still supply proofs while moved homes cannot.
+
 use super::*;
 use semantic_vocabulary::{ContentPlaceVersion, ScalarTerm};
 

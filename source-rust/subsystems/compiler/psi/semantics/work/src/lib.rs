@@ -1,9 +1,23 @@
-#![forbid(unsafe_code)]
+// Target-neutral work schedule and atomic execution meter (`WorkMeter`) for
+// Terminal Psi.
+//
+// `WorkSchedule::CURRENT` assigns an explicit unit cost to every operation
+// kind and terminator. Before charging a site, `WorkMeter::charge` verifies
+// remaining local budget and checked-add overflow, then authorizes the
+// external `WorkPayment` before mutating or resizing `WorkAttributionMap` so a
+// refused charge leaves budget and counters untouched. Per-site attribution
+// uses direct 1-based dense `Vec`s up to `DENSE_SITE_LIMIT` (with ZII
+// `executions == 0` marking uncharged slots) and spills higher IDs into sorted
+// sparse `Vec`s while preserving canonical `WorkChargeSite` `Ord` iteration
+// and wire format.
+//
+// Scope boundary: deterministic work metering and optional batch branch
+// profiling only. This crate does not execute instructions, schedule tasks, or
+// own host billing policy (which plugs in via `WorkPayment`).
+//
+// Provenance: integration tests live in `tests/meter.rs`.
 
-//! The target-neutral work schedule charges each executed operation and each taken
-//! edge. After checking the available quantum and attribution counters, the meter
-//! charges its payment source and records the event. A refused charge leaves the
-//! local quantum and usage available for the next attempt.
+#![forbid(unsafe_code)]
 
 use record_storage::{Record, RecordError, RecordReader, RecordWriter};
 use semantic_vocabulary::{BlockId, EdgeId, MachineId, OperationId};
@@ -187,11 +201,11 @@ impl WorkAttribution {
 /// (`Operation(1..)` followed by `Edge(1..)`), matching `BTreeMap`'s wire format.
 #[derive(Debug, Clone, Default)]
 pub struct WorkAttributionMap {
-    operations: Vec<WorkAttribution>,
-    edges: Vec<WorkAttribution>,
-    sparse_ops: Vec<(OperationId, WorkAttribution)>,
-    sparse_edges: Vec<(EdgeId, WorkAttribution)>,
-    populated: usize,
+    operations: Vec<WorkAttribution>, // 0-based dense slots for `OperationId` 1..=DENSE_SITE_LIMIT; `executions == 0` means empty.
+    edges: Vec<WorkAttribution>, // 0-based dense slots for `EdgeId` 1..=DENSE_SITE_LIMIT; `executions == 0` means empty.
+    sparse_ops: Vec<(OperationId, WorkAttribution)>, // Sorted ascending by `OperationId` for IDs > DENSE_SITE_LIMIT.
+    sparse_edges: Vec<(EdgeId, WorkAttribution)>, // Sorted ascending by `EdgeId` for IDs > DENSE_SITE_LIMIT.
+    populated: usize, // Total charged sites across dense and sparse tables.
 }
 
 impl WorkAttributionMap {
@@ -411,6 +425,8 @@ impl Eq for WorkAttributionMap {}
 
 impl Record for WorkAttributionMap {
     fn write(&self, output: &mut RecordWriter) -> Result<(), RecordError> {
+        // Renumbering can permute IDs out of our current dense/sparse order,
+        // so fall back to `BTreeMap` to preserve canonical sorted wire order.
         if output.is_renumbering() {
             let map: std::collections::BTreeMap<WorkChargeSite, WorkAttribution> =
                 self.iter().collect();
@@ -504,9 +520,9 @@ struct BranchProfile {
 #[derive(Debug, Clone)]
 pub struct WorkMeter<Payment = ()> {
     schedule: WorkSchedule,
-    work_remaining: Option<u64>,
+    work_remaining: Option<u64>, // `None` means unbounded; `Some(n)` enforces an atomic budget ceiling.
     usage: WorkUsage,
-    branches: Option<Box<BranchProfile>>,
+    branches: Option<Box<BranchProfile>>, // Allocated only when batch branch profiling is enabled.
     payment: Payment,
 }
 
@@ -764,6 +780,8 @@ impl<Payment: WorkPayment> WorkMeter<Payment> {
         Ok(())
     }
 
+    // Check the tail element first since synthetic/ascending sparse IDs
+    // typically append or re-hit the highest seen site.
     #[cold]
     fn charge_sparse<Id: Copy + Ord>(
         entries: &mut Vec<(Id, WorkAttribution)>,

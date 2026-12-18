@@ -1,9 +1,6 @@
-//! A walk made by `ModuleAnalyses::affine` must give every answer the walk
-//! alone (`MachineAffine::new`) gives, while it reads its machine's
-//! borrowed-storage closure and callee summaries from the bundle. The
-//! root borrows a reference, so each walk needs that closure. In the static
-//! twin the closure is shared; in the dynamic twin machine 2 calls
-//! dynamically, so the closure owns rows adapted against itself.
+// Affine-walk equivalence tests for `module_analyses`, checking that
+// `ModuleAnalyses::affine` matches `MachineAffine::new` while sharing rows,
+// summaries, and type-permission checks across threads.
 
 use super::{ROOT, SELECTING, call, id, machine};
 use crate::module_analyses::{DescriptorRows, ModuleAnalyses, kind_index};

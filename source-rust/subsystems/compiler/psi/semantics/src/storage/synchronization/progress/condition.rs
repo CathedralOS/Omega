@@ -1,6 +1,6 @@
-//! A checked branch can constrain the value later observed in private storage.
-//! Provider declarations name formal positions. Receiver conditions name only
-//! actual scalars, including the original selected entry's typed inputs.
+// Represents typed scalar comparison predicates (`ScalarTest`) parameterized as
+// `Selector` (formal operands) or `Assumption` (actual `ScalarFact`s) for branch narrowing.
+
 use super::ScalarFact;
 use super::comparison::Evidence;
 use crate::synchronization::Scalar;
@@ -13,8 +13,8 @@ use terminal_psi::OperationKind;
 pub(in crate::storage::synchronization) struct ScalarTest<T> {
     left: T,
     right: T,
-    order: Ordering,
-    positive: bool,
+    order: Ordering, // Target relation (`Less`, `Equal`, or `Greater`) between `left` and `right`.
+    positive: bool,  // When false, negates the relation (e.g., `Greater` + `false` means `<=`).
 }
 
 pub(in crate::storage::synchronization) type Selector = ScalarTest<Operand>;

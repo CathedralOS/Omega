@@ -1,10 +1,22 @@
-//! Selected and rigid calls keep every backing source the public lifetime
-//! allows, even when an implementing body always returns one input. Both
-//! read the one declared account on the public machine contract
-//! (`MachineContract::result_lifetimes`): a selected call through its public
-//! header, a rigid call through the bodiless requirement itself. This only
-//! borrows that header; it publishes no other result and grants no backing
-//! permission.
+// Public reference-result lifetime contracts for selected calls, bodiless
+// requirements, and runtime callables.
+//
+// Selected and rigid calls must retain every backing source the public
+// lifetime allows, even when a concrete implementing body always returns one
+// input. Both read the single declared account on `MachineContract::result_lifetimes`
+// (selected calls via their public header and closed conformance schema in
+// `definition.rs`; rigid calls via the bodiless requirement itself; runtime
+// callables via `callable_reference_result`). `DeclaredReferenceResult`
+// validates that the declared lifetime groups partition the exact borrowed
+// result frontier, translates each group's input dependencies into
+// `TerminalDynamicReferenceRegion`s, and checks implementing bodies' actual
+// returned origins against those public bounds (`validate_actual_sources`,
+// `validate_actual_result`).
+
+// This module only borrows and validates public lifetime headers. It never
+// publishes new results, grants backing permissions, or lets a concrete
+// body's narrower `reference_sources` replace the public header's lifetime
+// groups.
 
 use std::borrow::Cow;
 
@@ -53,8 +65,8 @@ pub fn boundary_result_lifetimes_from_signature(
 pub struct DeclaredReferenceResult<'module> {
     type_index: crate::descriptors::descriptor_lifetimes::StructuralTypeIndex<'module>,
     contract: &'module MachineContract,
-    groups: &'module [DeclaredResultLifetime],
-    leaves: usize,
+    groups: &'module [DeclaredResultLifetime], // Canonical, strictly sorted lifetime groups from `contract.result_lifetimes`.
+    leaves: usize, // Total count of borrowed result leaves across `groups`; must match `borrowed_result_leaves`.
 }
 
 /// The public result of a call when one is declared rather than formed by a

@@ -1,5 +1,22 @@
-//! Known contents of activation-local storage. A by-value copy gets a new
-//! home. References inside the copy still select the original allocation.
+// We model activation-local storage as a persistent table of allocations
+// (`contents`, keyed by dense fresh IDs from `next_identity`) paired with
+// disjunctive path conditions (`conditions`) and a `selected` side-table for
+// strong writes through multi-candidate borrows (`Location`). A by-value copy
+// allocates a new home, while references (`Stored::Reference`) and slice views
+// (`Stored::View`) keep pointing at the original allocation so aliases observe
+// each other's writes.
+//
+// Reads (`get`) check `selected` first for exact suffixes of a tracked choice,
+// then join across every candidate allocation in `Location`, and finally filter
+// scalar alternatives by `conditions`. Writes (`set`) update `selected` strongly
+// when the target is a tracked unshared choice and apply weak, branch-guarded
+// updates to each underlying candidate allocation.
+//
+// We only prove facts about private allocations and exclusive/shared entry
+// inputs. Once an opaque service call with unknown reach returns,
+// `forget_storage` clears `contents`, `selected`, and `conditions` while keeping
+// `next_identity` (so newly allocated homes stay distinct across forks) and
+// `async_shared_allocations` (so concurrent mutators remain tracked).
 
 mod conditions;
 mod contents;
@@ -42,9 +59,9 @@ pub(super) struct Storage {
 
 #[derive(Clone)]
 struct CaseEffect {
-    identity: usize,
-    target: Location,
-    cases: Vec<(StructuralCaseId, Stored)>,
+    identity: usize,  // Matches `Stored::Observed { identity, .. }` on `target`.
+    target: Location, // Cell refined when the outcome tag is inspected.
+    cases: Vec<(StructuralCaseId, Stored)>, // Per-case refined value for `target`.
 }
 
 impl Storage {

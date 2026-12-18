@@ -1,3 +1,6 @@
+// Unit tests for reference-origin publication, unknown-contents custody
+// packets, unresolved view slots, and lazy graph demand in `memberships`.
+
 use super::*;
 use semantic_vocabulary::{BlockId, ScalarType, StructuralTypeId};
 use std::cell::Cell;

@@ -1,3 +1,7 @@
+// Support module for `ancestry`: traces a `block_entry_claims` arrival back
+// across every incoming CFG predecessor edge and requires all predecessors to
+// agree on the same origin root roster.
+
 use super::{OriginTraversal, local_roots};
 use semantic_vocabulary::{BlockId, ClaimId, ContentProjectionIdentity, PlaceId};
 use terminal_psi::{StructuralAccess, StructuralPathSegment, TerminalMachine, TerminalModule};

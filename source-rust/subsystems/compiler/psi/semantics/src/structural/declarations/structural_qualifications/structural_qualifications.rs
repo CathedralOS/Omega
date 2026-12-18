@@ -1,27 +1,30 @@
-//! A structural value's domains are part of its declared type, as a scalar's
-//! are (`scalar_qualifications`). Source lowering, the lowered-form checker and
-//! artifact ingress share this one judgment, so a domain named on a record
-//! parameter, result or field is a contract the lowered form must keep, not a
-//! label only the reader checked.
-//!
-//! Every root place declares its whole-value domains and the projected
-//! domains of the fields beneath it (`StructuralPathQualification`). A place
-//! that is not a root has the memberships its root declares beneath its path.
-//! Each typed transfer (a call argument, a call result, a successor argument,
-//! a normal return, a copy or move, a field initializer or store) delivers
-//! exactly the memberships its destination declares
-//! (`wiki/spec/language/domains.md`: "the supplied expression's static type
-//! must carry exactly the domains the destination declares"). Membership
-//! changes only at a `StructuralQualificationChange`: an explicit cast that
-//! strictly adds or strictly erases the domains a value displays (its
-//! whole-value domains, or a reference's domains on its referent), naming
-//! the issuer route of every added routed domain. A cast that adds a domain
-//! with predicates continues in a block whose invariant states them of its
-//! parameter, so the edge into it proves them. No other operation produces
-//! a qualified value, except provisioning that adds only free domains.
-//!
-//! Establishment routes govern adding a domain. The access policy governs
-//! later writes, and mutations must preserve the declared predicates and content.
+// Structural qualification checking shared by source lowering, the lowered-form
+// checker, and artifact ingress. A structural value's domains are part of its
+// declared type, just as a scalar's are (`scalar_qualifications`), so a domain
+// named on a record parameter, result, or field is a contract the lowered form
+// must keep rather than a label checked only at surface level.
+//
+// Every root place declares its whole-value domains and the projected domains
+// of fields beneath it (`StructuralPathQualification`). A non-root place carries
+// the memberships its root declares beneath its path. Each typed transfer (call
+// argument, call result, successor argument, normal return, copy/move, field
+// initializer or store) must deliver the exact memberships its destination
+// declares (`wiki/spec/language/domains.md`). Membership changes only at an
+// explicit `StructuralQualificationChange` cast (which names the issuer route
+// of every added routed domain, and routes predicate-bearing additions through
+// a block whose invariant proves them) or at provisioning that adds only free
+// domains.
+//
+// Validation runs in three layers: per-machine transfer/cast/conservation
+// checks (`validate_machine`), whole-value routed replacement checks
+// (`validate_routed_replacements`), and interprocedural operation-permission
+// checks (`operation_permissions::validate`).
+
+// Scope boundary: scalar-only domain qualifications live in
+// `scalar_qualifications`. `validate_shape` checks transfers, domain theories,
+// and issuer routes; primitive byte-predicate truth is judged separately at
+// cast edges via `byte_change_judgments` (and required to hold at ingress in
+// `validate`).
 
 use application_identity::type_identity::TypeIdentityPackageOwnerVisitor;
 use application_identity::type_identity::TypeIdentityVisitError;
@@ -89,8 +92,8 @@ fn malformed<T>(machine: Option<MachineId>, detail: &'static str) -> Judged<T> {
 /// the places beneath it, each list sorted and free of repeats.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Memberships {
-    pub whole: Vec<StructuralDomainId>,
-    pub projected: Vec<StructuralPathQualification>,
+    pub whole: Vec<StructuralDomainId>, // Sorted, deduplicated whole-value domains.
+    pub projected: Vec<StructuralPathQualification>, // Sorted, deduplicated subpath domains.
 }
 
 impl Memberships {
@@ -582,7 +585,7 @@ pub struct DefaultRequirements<'a> {
     domains: &'a [StructuralDomainDeclaration],
     machine: &'a TerminalMachine,
     declared: Declared<'a>,
-    type_defaults: std::borrow::Cow<'a, [bool]>,
+    type_defaults: std::borrow::Cow<'a, [bool]>, // Indexed by `types` ordinal; borrows `PreparedTypeDefaults` when shared across machines.
 }
 
 #[derive(Clone, Copy)]

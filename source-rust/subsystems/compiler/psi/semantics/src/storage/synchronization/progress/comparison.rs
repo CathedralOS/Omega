@@ -1,7 +1,6 @@
-//! Facts about the order of two actual scalar values. The three admissible
-//! orders suffice even for wide integers. Only comparisons of this exact
-//! typed pair decide a leaf; the ordinary proposition evaluator handles the
-//! conjunction, disjunction or implication around it.
+// Decides order comparisons (`<`, `=`, `>`) between two `ScalarFact`s by testing
+// the three admissible orderings against known values, bounds, guards, and contracts.
+
 use super::{ScalarFact, condition::Assumption};
 use semantic_vocabulary::{Proposition, ScalarTerm};
 use std::borrow::Cow;
@@ -12,9 +11,9 @@ use std::cmp::Ordering;
 /// attached to one possible value of a joined cell.
 #[derive(Default)]
 pub(in super::super) struct Evidence<'a> {
-    pub(super) obligations: Cow<'a, [Proposition]>,
-    common: &'a [Assumption],
-    witness: &'a [Assumption],
+    pub(super) obligations: Cow<'a, [Proposition]>, // Entry `requires` extended with guard propositions.
+    common: &'a [Assumption],                       // Path conditions holding on every arrival.
+    witness: &'a [Assumption], // Extra guards attached to one cell-value witness.
 }
 
 impl<'a> Evidence<'a> {

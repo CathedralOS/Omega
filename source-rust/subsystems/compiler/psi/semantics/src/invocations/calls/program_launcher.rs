@@ -1,11 +1,4 @@
-//! Recognize the portable `ProgramLauncher` boundary trait operations from
-//! `source/library/system/program_launch.omg` for Psi runtime hosting.
-//!
-//! Only interpreted Psi execution (`omega run`) hosts `ProgramLauncher`; native
-//! compilation continues to refuse it until a native provider is selected.
-//! Recognition checks exact `core/program_launch.omg::ProgramLaunch` service
-//! reach, declaration path, parameter order/access/carriers, and exact
-//! `RunResult` / `CapturedRunResult` structural shapes.
+// Recognizes portable `ProgramLauncher` boundary operations (`launch_program` / `launch_captured`) for interpreted Psi runtime hosting by exact `ProgramLaunch` service reach, declaration path, parameter contract, and `RunResult` / `CapturedRunResult` shapes.
 
 use semantic_vocabulary::{
     BoundaryCompletion, BoundaryRequirementKind, IntegerSign, IntegerType, ScalarType,

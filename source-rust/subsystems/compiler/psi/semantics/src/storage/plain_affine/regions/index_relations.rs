@@ -1,10 +1,6 @@
-//! Proved scalar equalities and disequalities between array index selectors.
-//!
-//! Runtime-indexed moves and stores need to know whether two selectors name the
-//! same element (`Equal`), two distinct elements (`NotEqual`), or cannot be
-//! related (`Unknown`). Every answer comes from exact integer definitions, the
-//! machine's entry `requires` clauses, and dominating branch guards; unproved
-//! pairs stay `Unknown` and never authorize a read or restoration.
+// Proves scalar equalities and disequalities (`Equal`, `NotEqual`, `Unknown`)
+// between array index selectors from exact integer arithmetic, entry `requires`,
+// callee `ensures`, and dominating branch guards.
 
 use crate::control_graph::{DominatorTree, checked_dominators};
 use semantic_vocabulary::{
@@ -80,10 +76,12 @@ fn hash_value_id(id: ValueId) -> u64 {
     arena::BuildIndexHasher.hash_one(id)
 }
 
+// Inline-first map (`<= 16` entries scanned linearly; promotes to open-addressed
+// linear-probing `slots` above `INDEX_OPEN_TABLE_INLINE_LIMIT` at 70% load).
 #[derive(Clone, Default)]
 struct AtomRepresentativeMap {
-    entries: Vec<(u64, Term, Term)>,
-    slots: Option<Box<[u32]>>,
+    entries: Vec<(u64, Term, Term)>, // `(term_hash, alias, representative)`.
+    slots: Option<Box<[u32]>>, // Power-of-two slot table holding entry indices, or `EMPTY_INDEX_OPEN_SLOT`.
 }
 
 impl AtomRepresentativeMap {

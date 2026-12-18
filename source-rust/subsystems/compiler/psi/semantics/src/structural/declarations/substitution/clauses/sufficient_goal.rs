@@ -1,4 +1,5 @@
-//! Sufficient-goal clause substitution and alternative goal observation helpers.
+// Support module for `clauses`: conservative sufficient-goal substitution when
+// a single uncertain storage observation has multiple reaching alternatives.
 
 use super::*;
 
@@ -154,6 +155,7 @@ enum GoalObservation {
 
 struct GoalAlternatives<'a, Error> {
     bindings: &'a mut dyn ClauseBindings<Error = Error>,
+    // At most one uncertain observation per atom so we never form a Cartesian product across two.
     observation: Option<(GoalObservation, Vec<ScalarTerm>)>,
     selected: usize,
 }

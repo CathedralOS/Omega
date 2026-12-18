@@ -1,3 +1,6 @@
+// Validate vacant structural local declarations so they declare storage shape
+// without introducing value custody.
+
 use terminal_psi::{
     StructuralOperationResult, StructuralPathSegment, StructuralTypeDeclaration,
     StructuralTypeShape,

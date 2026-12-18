@@ -1,5 +1,5 @@
-//! Construct local records and cases, then pass the selected payload on its
-//! control-flow edge. All field projections refer to the checked data type.
+// Construct local records and sum variants in abstract `Storage` and dispatch
+// `StructuralCase` terminators by known tag or by forking over admitted arms.
 
 use super::activation::{Bindings, Frame};
 use super::storage::{Location, Storage, Stored};

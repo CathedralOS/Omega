@@ -1,4 +1,7 @@
-//! Hermetic execution requirements shared by checked source calls and scalar applications.
+// Enforces the build-time hermeticity floor (no services, no suspension or
+// blocking, checked termination, and covered recursive cycles) across a
+// `CompilerInvocationScope`.
+
 use super::CompilerInvocationScope;
 use semantic_vocabulary::compiler_evaluation::{
     CompilerEvaluationDeclaration, CompilerEvaluationEffects,
@@ -14,8 +17,10 @@ impl CompilerInvocationScope {
     ) -> Result<(), String> {
         let mut effects = CompilerEvaluationEffects::default();
         let mut closure_violation = None;
-        // A requirement may occur only as a call, with its implementation
-        // in the machine roster. Both parts of a selected call bear effects.
+        // A requirement may occur only as a call, with its implementation in
+        // the machine roster. Both parts of a selected call bear effects, but
+        // a supplied requirement has no local body to terminate on its own —
+        // its concrete implementation carries the `local_terminates` proof.
         let mut reached_public: Vec<_> = self
             .closure
             .invocations

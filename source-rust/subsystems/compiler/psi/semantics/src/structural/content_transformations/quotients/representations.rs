@@ -1,3 +1,6 @@
+// Validates quotient representation declarations, nominal storage identities, and carrier storage
+// eligibility.
+
 use super::*;
 use terminal_psi::ByteSequenceCarrier;
 use terminal_psi::StructuralCaseDeclaration;

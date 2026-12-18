@@ -1,3 +1,6 @@
+// Unit tests for `owned_structure::validate_claim_transfers`: projected
+// argument transfers, overlapping-argument duplicate refusal, and case paths.
+
 use super::owned_structure::validate_claim_transfers;
 use semantic_vocabulary::{ClaimId, PlaceId, StructuralCaseId};
 use terminal_psi::{

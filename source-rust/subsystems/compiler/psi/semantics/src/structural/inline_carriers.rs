@@ -1,3 +1,8 @@
+// Support module for `structural`: resolves and validates inline carrier
+// declarations for non-structural fields (primitive scalars, atomic cells, and
+// byte sequences) so projections can address inline storage with exact type
+// and restriction contracts.
+
 use semantic_vocabulary::StructuralFieldId;
 use terminal_psi::{
     StructuralCaseDeclaration, StructuralFieldDeclaration, StructuralFieldType,

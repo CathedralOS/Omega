@@ -1,3 +1,5 @@
+// Validates closed-reach specialization commitments, operational/write-frame callback dependencies, and static callback call occurrences.
+
 use terminal_psi::{ClosedReachParameter, TerminalModule};
 
 fn validate_telescope(
@@ -220,11 +222,11 @@ fn validate_write_frame_body(
 }
 
 // Direct and forwarded calls both establish the same structural occurrence.
-// Keep the common word inline and reuse the remaining words across machines.
+// Keep the first 64 binders inline and reuse the overflow buffer across machines.
 #[derive(Default)]
 struct BinderOccurrences {
-    first_word: u64,
-    additional_words: Vec<u64>,
+    first_word: u64,            // Bitset for binder positions `0..64`.
+    additional_words: Vec<u64>, // Bitset words for positions `>= 64`, sized from the bounded dependency limit.
 }
 
 impl BinderOccurrences {
@@ -291,8 +293,8 @@ fn binder_occurrences_share_words_and_reset_between_applications() {
 // Published declarations are in identity order. Only unfinished modules
 // need a separate index, and that index borrows the original rows.
 struct DeclarationIndex<'module, Row, Key> {
-    rows: &'module [Row],
-    sorted: Box<[&'module Row]>,
+    rows: &'module [Row], // Original slice; queried directly by 1-based slot or binary search when strictly ordered.
+    sorted: Box<[&'module Row]>, // Non-empty only when `rows` is not strictly increasing by `identity`.
     identity: Key,
 }
 

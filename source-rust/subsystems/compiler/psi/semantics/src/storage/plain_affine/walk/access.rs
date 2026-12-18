@@ -1,3 +1,6 @@
+// Resolves reference backings, canonical and observed inline regions, nominal
+// ancestor partitions, and argument reads or vacations during the ownership walk.
+
 use super::*;
 
 #[derive(Clone, Copy, PartialEq, Eq)]

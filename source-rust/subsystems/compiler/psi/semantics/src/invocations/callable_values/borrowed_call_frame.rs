@@ -1,6 +1,7 @@
-//! Bound the writes of a direct call by the local package records and numeric
-//! storage actually lent to it. The two program representations each supply
-//! their checked record initializers to the same write calculation.
+// Bounds the writable storage footprint of direct calls that borrow local
+// package records and data-only numeric views, shared by both Terminal and
+// pre-Terminal callable-value projections (`callable_values` submodule).
+
 use super::*;
 use crate::descriptor_lifetimes::StructuralTypeIndex;
 use crate::descriptor_results::DescriptorContentsQuery;
@@ -57,8 +58,8 @@ pub(super) struct BorrowedCallFrame<'a> {
     pub types: &'a StructuralTypeIndex<'a>,
     pub catalog: &'a TerminalCallableCatalog,
     pub flow: &'a DescriptorMachine,
-    pub parameter_places: &'a arena::IdSet<PlaceId>,
-    pub at: DescriptorPosition,
+    pub parameter_places: &'a arena::IdSet<PlaceId>, // Parameters of `flow`; excluded as local-only view backings.
+    pub at: DescriptorPosition, // Call site where reference homes and storage origins are cut.
 }
 
 // Whole records only need a borrowed field step. Projected arguments
@@ -295,7 +296,7 @@ impl BorrowedCallFrame<'_> {
 
 /// A reference supplied by a concrete, type-checked package initializer.
 pub struct PackageReferenceInitializer<'a> {
-    pub at: DescriptorPosition,
+    pub at: DescriptorPosition, // Construction site where `input` was captured into `record.field`.
     pub record: StructuralTypeId,
     pub field: semantic_vocabulary::StructuralFieldId,
     pub reference: StructuralTypeId,

@@ -1,3 +1,5 @@
+// Unit tests for half-open interval conservation, overlap rejection, and empty-interval handling.
+
 use super::{Bounds, Interval, Term};
 use semantic_vocabulary::IntegerValue;
 

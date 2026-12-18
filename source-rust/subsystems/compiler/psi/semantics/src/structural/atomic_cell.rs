@@ -1,3 +1,7 @@
+// Support module for `structural`: resolves the supported `AtomicCellType` at
+// a structural path, checking either a field declaration or a tip `AtomicCell`
+// shape.
+
 use semantic_vocabulary::{AtomicCellType, StructuralTypeId};
 use terminal_psi::{StructuralPathSegment, StructuralTypeDeclaration, StructuralTypeShape};
 

@@ -1,6 +1,5 @@
-//! Suspension leases hand a typed reference into paused local storage to the
-//! consumer while keeping execution custody linear and blocking acknowledgment
-//! until every reborrow ends.
+// Authenticates suspension-lease boundaries (`park_shared`, `park_mutable`, `open_lease`, `lease_get`, `lease_get_mutable`, `resume_lease`) and extracts their typed shapes.
+
 use super::{
     core_owner, declared_operands, field_matches_carrier, named, only_declared_inputs,
     prepare_shape, reply_application_commitment, reply_result_matches, same_preparation,
@@ -65,25 +64,25 @@ impl LeaseMode {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LeaseParkShape {
     pub mode: LeaseMode,
-    pub anchor: StructuralFieldId,
+    pub anchor: StructuralFieldId, // `Publication::anchor` field borrowing the slot's anchor byte.
     pub anchor_identity: TerminalIdentityIndex,
-    pub payload: TerminalIdentityIndex,
-    pub payload_type: StructuralTypeId,
-    pub reply: TerminalIdentityIndex,
+    pub payload: TerminalIdentityIndex, // Closed exact payload type identity lent during suspension.
+    pub payload_type: StructuralTypeId, // Artifact-local structural carrier of the lent payload.
+    pub reply: TerminalIdentityIndex,   // Closed exact reply type identity required to resume.
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct OpenLeaseShape {
     pub selected: TerminalPreparedActivationEntry,
     pub mode: LeaseMode,
-    pub suspended_owner: StructuralTypeId,
-    pub lease_owner: StructuralTypeId,
-    pub result: StructuralTypeId,
+    pub suspended_owner: StructuralTypeId, // Consumed linear `SuspendedActivation` carrier.
+    pub lease_owner: StructuralTypeId, // Produced linear `SuspensionLease` carrier on the `Leased` case.
+    pub result: StructuralTypeId,      // `LeaseAttempt` sum type.
     pub leased: StructuralCaseId,
     pub leased_field: StructuralFieldId,
     pub mismatch: StructuralCaseId,
-    pub mismatch_owner: StructuralFieldId,
-    pub mismatch_permit: StructuralFieldId,
+    pub mismatch_owner: StructuralFieldId, // Returns the original `SuspendedActivation` unchanged on mismatch.
+    pub mismatch_permit: StructuralFieldId, // Returns the original `Publication` permit unchanged on mismatch.
     pub anchor: StructuralFieldId,
     pub anchor_identity: TerminalIdentityIndex,
     pub payload: TerminalIdentityIndex,
@@ -94,9 +93,9 @@ pub struct OpenLeaseShape {
 pub struct LeaseGetShape {
     pub selected: TerminalPreparedActivationEntry,
     pub mode: LeaseMode,
-    pub mutable_access: bool,
+    pub mutable_access: bool, // `true` for `lease_get_mutable` (exclusive borrow), `false` for `lease_get` (shared borrow).
     pub lease_owner: StructuralTypeId,
-    pub result_reference: StructuralTypeId,
+    pub result_reference: StructuralTypeId, // Reference carrier pointing into the parked worker's payload storage.
     pub payload: TerminalIdentityIndex,
     pub reply: TerminalIdentityIndex,
 }
@@ -105,8 +104,8 @@ pub struct LeaseGetShape {
 pub struct ResumeLeaseShape {
     pub selected: TerminalPreparedActivationEntry,
     pub mode: LeaseMode,
-    pub lease_owner: StructuralTypeId,
-    pub ready_owner: StructuralTypeId,
+    pub lease_owner: StructuralTypeId, // Consumed linear `SuspensionLease` carrier.
+    pub ready_owner: StructuralTypeId, // Returned linear `ReadyActivation` carrier.
     pub payload: TerminalIdentityIndex,
     pub reply: TerminalIdentityIndex,
 }

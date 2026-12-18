@@ -1,3 +1,5 @@
+// Defines the sorted `Facts` lattice, `DependencySet` tracking of value images vs. referents, transfer/invalidation rules, and `MembershipError`.
+
 use super::*;
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -98,7 +100,7 @@ fn rewrites_only_own_carrier(
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(super) struct DependencySet(Vec<Dependency>);
+pub(super) struct DependencySet(Vec<Dependency>); // Strictly ascending, deduplicated dependencies.
 
 impl DependencySet {
     pub(super) fn new() -> Self {
@@ -174,7 +176,7 @@ impl<'a> IntoIterator for &'a DependencySet {
 pub(super) type Dependencies = Option<DependencySet>;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(super) struct Facts(pub(super) Vec<(Fact, Dependencies)>);
+pub(super) struct Facts(pub(super) Vec<(Fact, Dependencies)>); // Sorted strictly ascending by `Fact` so range scans and meet intersections run linearly.
 
 pub(super) fn combine_dependencies(left: &mut Dependencies, right: &Dependencies) -> bool {
     match (left, right) {

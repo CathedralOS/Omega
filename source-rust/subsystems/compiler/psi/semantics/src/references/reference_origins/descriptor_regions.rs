@@ -1,3 +1,6 @@
+// Validates returned descriptor view regions and translates descriptor-flow
+// result contents into canonical `StructuralReferenceResultSource` mappings.
+
 use semantic_vocabulary::ReferenceOriginExtent;
 use terminal_psi::{
     ReferenceOriginProjection, ReferenceOriginSource, StructuralAccess,

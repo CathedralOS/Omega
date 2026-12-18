@@ -1,5 +1,6 @@
-//! Follow a returned guard through its selected owned cleanup on the same
-//! storage. Record what the constructor acquired and what the cleanup writes.
+// Follows a lock-guard constructor through its owned destructor on the same
+// symbolic storage so we can record what it acquires and what cleanup writes.
+
 use super::super::activation::{Bindings, Destination, Frame};
 use super::super::storage::{Location, Storage, Stored};
 use super::super::successor;
@@ -17,9 +18,9 @@ use terminal_psi::{
 /// substitution, and a later write can restore the blocking word.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in crate::storage::synchronization) struct OwnedGuardLocks {
-    pub(in crate::storage::synchronization) acquisitions: Vec<Acquisition>,
-    pub(in crate::storage::synchronization) cleanup: MachineId,
-    pub(in crate::storage::synchronization) cleanup_writes: Vec<AtomicWrite>,
+    pub(in crate::storage::synchronization) acquisitions: Vec<Acquisition>, // Ordered; all remain held on normal return.
+    pub(in crate::storage::synchronization) cleanup: MachineId, // Nominal destructor that consumes the guard.
+    pub(in crate::storage::synchronization) cleanup_writes: Vec<AtomicWrite>, // Ordered; later writes can re-block aliased params.
 }
 
 struct Analysis<'m, 'b> {
@@ -27,7 +28,7 @@ struct Analysis<'m, 'b> {
     boundary: BoundaryResolver<'b>,
     spins: Summaries,
     storage: Storage,
-    roots: Vec<Location>,
+    roots: Vec<Location>, // Symbolic homes for the constructor's structural parameters.
     acquired: Vec<Acquisition>,
     writes: Vec<AtomicWrite>,
 }
@@ -53,6 +54,8 @@ impl<'m> Analysis<'m, '_> {
             _ => return None,
         };
         let wait = wait.single_cell()?;
+        // Negating `while_value` gives the condition that allows the wait to
+        // proceed; for a CAS acquisition, its sole passing word must be `expected`.
         let mut enabled = wait.while_value;
         enabled.positive = !enabled.positive;
         let update = wait.update.try_map(|operand| operand.literal())?;

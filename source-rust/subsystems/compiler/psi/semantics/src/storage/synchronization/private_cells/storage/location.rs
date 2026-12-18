@@ -1,6 +1,5 @@
-//! A borrowed place can select one of several concrete homes. Copying that
-//! borrow preserves the selection. Another choice over the same homes can
-//! independently select a different one.
+// Represents concrete allocations and branch-selected borrow choices (`Location`),
+// preserving identity across copies while keeping independent choices distinct.
 
 use super::conditions::{BranchConditions, Witness};
 use semantic_vocabulary::PlaceId;
@@ -10,9 +9,9 @@ use terminal_psi::StructuralPathSegment as Segment;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(super) enum Allocation {
-    Private(usize),
-    ExclusiveInput(usize),
-    SharedInput(PlaceId),
+    Private(usize),        // Fresh allocation created inside this execution.
+    ExclusiveInput(usize), // Entry parameter with exclusive access; tracked locally once written.
+    SharedInput(PlaceId),  // Entry parameter with shared access; external writers may mutate it.
 }
 
 impl Allocation {
@@ -42,7 +41,7 @@ pub(super) struct TargetBranches<'a> {
 #[derive(Clone)]
 enum Root {
     Allocation(Allocation),
-    Choice(Rc<[Witness<Home>]>),
+    Choice(Rc<[Witness<Home>]>), // Sorted by `Home`; `Rc::ptr_eq` identifies the same choice event.
 }
 
 impl PartialEq for Root {
@@ -157,6 +156,8 @@ impl Location {
         });
     }
 
+    // Every `FixedRange` segment along the path must correspond to a tracked
+    // entry-parameter index so two copies of this `Location` name the same element.
     pub(in super::super) fn stable(&self) -> bool {
         let count_ranges = |path: &[Segment]| {
             path.iter()

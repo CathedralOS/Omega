@@ -1,7 +1,4 @@
-//! Canonical numeric declarations keep the same contract before lowering and
-//! after loading a Psi artifact. Arithmetic keeps its `FloatMeaning` equation,
-//! while IEEE comparisons use a distinct predicate (NaN != NaN, -0 == +0) tied
-//! to the Boolean result in both directions.
+// Canonical Core declaration paths, `requires`/`ensures`/crash-route contracts, and full boundary validation for numeric (IEEE-754 float and float-integer conversion) primitives.
 
 use numerics::intrinsics::NumericIntrinsic;
 use numerics::intrinsics::PrimitiveFloatBinaryOperation;
@@ -13,7 +10,7 @@ use std::borrow::Cow;
 struct Comparison {
     kind: IeeeFloatComparisonKind,
     format: semantic_vocabulary::IeeeFloatFormat,
-    reverse_operands: bool,
+    reverse_operands: bool, // True for `>` / `>=`, which normalize to `<` / `<=` with swapped operands.
 }
 
 impl Comparison {
@@ -894,6 +891,8 @@ pub fn populate_canonical_boundary(
     let parameter_id = identities.intern(&parameter);
     let result_id = identities.intern(&result);
 
+    // Derive a deterministic 32-byte non-zero contract commitment from the callable identity
+    // via FNV-1a (4 salted 64-bit chunks) so `validate_boundary` sees matching non-zero digests.
     let mut contract = [0u8; 32];
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     for byte in callable.as_bytes() {

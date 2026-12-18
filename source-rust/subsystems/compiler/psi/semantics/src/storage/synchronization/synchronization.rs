@@ -1,6 +1,26 @@
-//! A wait on unchanged activation-private storage has no external releaser.
-//! Follow definite execution from the selected entry. Stop where another
-//! operation might publish an alias, change the storage, or divert execution.
+// Anchor for `storage::synchronization`: verifies that activation-private
+// atomic waits, concurrent lock orders, interrupt preemption, and protocol
+// compositions make progress.
+//
+// Pipeline across submodules: `spin` derives `SpinWait` predicates from
+// retrying machines; `private_cells` follows definite execution from a selected
+// entry to catch waits on unchanged activation-private storage; `lock_order`
+// collects and checks lock-order and interrupt-preemption edges; `composition`
+// checks cooperating signal and finite-capacity pool protocols; `component` and
+// `selected` lift summaries across call boundaries; and `sync_model` supplies
+// the Layer 3 universal (`∀`) witness-checking kernel. This file also defines
+// `Scalar`, a compact copyable subset of `TerminalScalarValue` restricted to
+// machine-sized scalars because atomic cells and synchronization conditions
+// never operate on wide integers or host addresses.
+
+// Scope boundary: definite-execution tracing stops wherever an operation might
+// publish an alias, mutate storage outside our model, or divert control flow.
+// `Scalar::from_terminal` returns `None` for wide integers, host addresses, and
+// undetermined NaNs so callers stay conservative.
+
+// `sync_executable` (`PSISYNC\x01`) and `sync_executable_v2` (`PSISYNC\x02`)
+// serialize standalone worker evidence streams and rank certificates for the
+// synchronization checker.
 
 mod async_workers;
 mod component;

@@ -1,4 +1,6 @@
-//! Compare the closed-form orbit decision with actual fixed-width execution.
+// Exhaustive unit tests for `orbit`: checks closed-form `Orbit::trip` decisions
+// against step-by-step execution across all 3-bit signed and unsigned domains,
+// plus a 128-bit odd-step check that would be impossible to enumerate.
 use super::super::{Comparison, Operand};
 use super::*;
 use std::cmp::Ordering::{Equal, Less};

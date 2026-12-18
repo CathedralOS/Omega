@@ -1,5 +1,24 @@
-//! Instantiate derived wait predicates on fresh, unescaped storage. Borrow
-//! arguments identify the same allocation across checked calls and jumps.
+// We symbolically execute a selected entry machine (or a readiness continuation
+// resumed after a parked host call) over a worklist (`Frontier`) of `Execution`
+// states to prove that every reachable spin wait on fresh, unescaped storage
+// can make progress. Borrow arguments identify the same `Storage` allocation
+// across checked calls and jumps, while scalar facts and path conditions narrow
+// which words can reach a wait.
+//
+// Each step in `advance` either steps a single operation, pushes a local callee
+// frame (or applies its cached `SpinWait` summary), replays an imported effect
+// summary, or frames an opaque boundary return. Whenever a path hits a cutoff
+// (frontier overflow, opaque return, or unproved recursion), we cannot assume
+// the dropped suffix is safe: `inspect_suffix` checks every wait still owed in
+// the caller's stack via `continuation::unproved`, and `record_unmodeled_spin`
+// captures any spinning frame whose cycle is not backed by async-shared storage.
+//
+// This module proves progress only for private or explicitly tracked
+// async-shared storage (`async_shared_allocations`). Cross-worker lock ordering
+// is delegated to `super::lock_order::check_execution_order` once the worklist
+// drains; `serial` starts true only for closed executable entries without
+// interrupts or runtime task activations, and drops to false as soon as any
+// unmodeled boundary or cutoff could allow concurrent overlap.
 
 #[path = "activation/activation.rs"]
 mod activation;
@@ -284,6 +303,8 @@ fn check_private_wait(
         match outcome {
             Some(Advance::Continue) => enqueue(path),
             Some(Advance::Fork(arms)) => path.fork(&arms, enqueue),
+            // A definite deadlock on any reachable path settles the verdict immediately;
+            // weaker `Unproved` results are held so a later path can still report deadlock.
             Some(Advance::Blocked(failure)) if failure.cause == ProgressFailure::Deadlock => {
                 return Some(failure);
             }
@@ -399,6 +420,8 @@ pub(super) fn definite_async_callback_params(
     summaries: &mut Summaries,
     scope: ProgressScope,
 ) -> Vec<usize> {
+    // Cap symbolic steps so a complex registrar helper fails closed (empty set)
+    // instead of blowing up the caller's worklist.
     const MAX_STEPS: usize = 512;
     if scope != ProgressScope::Executable {
         return Vec::new();
@@ -494,12 +517,12 @@ pub(super) fn definite_async_callback_params(
 }
 
 enum Advance {
-    Continue,
-    Terminated,
-    PendingProviderCutoff,
-    OpaqueReturn,
-    Fork(std::borrow::Cow<'static, [usize]>),
-    Blocked(PrivateWaitFailure),
+    Continue,                                 // Path made a step; re-queue on the frontier.
+    Terminated, // Path ended in a crash, empty elimination, or non-returning boundary.
+    PendingProviderCutoff, // Hit recursion under a pending-provider condition; defer to provider selection.
+    OpaqueReturn,          // Cannot model the return precisely; fall back to suffix checking.
+    Fork(std::borrow::Cow<'static, [usize]>), // Split into the listed branch or dispatch arm indices.
+    Blocked(PrivateWaitFailure),              // A wait failed to prove progress on this path.
 }
 
 fn advance<'m>(
@@ -513,6 +536,8 @@ fn advance<'m>(
     scope: ProgressScope,
     from_readiness: bool,
 ) -> Option<Advance> {
+    // On a partial-coverage path (after an opaque or may-block call), a wait
+    // that looks deadlocked may be unreachable or altered, so downgrade it to Unproved.
     let certain = path.certain();
     let blocked = |machine, operation, cause| {
         let cause = if !certain && cause == ProgressFailure::Deadlock {
@@ -628,6 +653,8 @@ fn advance<'m>(
                         )?;
                         let return_to = Destination::of(op);
                         let child = Frame::enter(callee, args, return_to)?;
+                        // Only callees proved to terminate may recurse here; 256 caps
+                        // symbolic unrolling so deep recursion falls back to suffix checking.
                         let allow_bounded_recursion = callee.contract.termination
                             == semantic_vocabulary::Termination::Terminates
                             && stack.len() < 256;

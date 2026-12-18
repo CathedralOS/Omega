@@ -1,3 +1,23 @@
+// Nominal cleanup validation and decomposition authority for owned structural
+// carriers. We authenticate three properties:
+// 1. Selection integrity (`validate_selections` / `validate_owned_cleanup_target`):
+//    every `nominal_cleanup` hook belongs to a non-copyable, code-requiring
+//    carrier with a valid package identity and targets a unit-returning machine
+//    taking that exact carrier as its single owned parameter.
+// 2. Finite normal completion (`validate_normal_returns`): DFS over the
+//    reachable cleanup call graph verifies that no cleanup path blocks,
+//    suspends, crashes, calls a boundary callable, enters an unranked control
+//    cycle, or recurses without a finite termination proof.
+// 3. Decomposition authority (`decomposition_authorized` / `decomposition`):
+//    only the carrier's selected cleanup machine or a machine declared in the
+//    carrier's own package (following the template package for generic
+//    specializations) may take the wrapper apart.
+
+// Scope boundary: this module proves static selection, termination, and
+// package-ownership authority only. Callers must separately prove live
+// whole-value custody, absence of active loans, and independent claims before
+// committing a decomposition.
+
 use terminal_psi::{StructuralTypeDeclaration, TerminalMachine, TerminalMachineResult};
 
 enum MachineIndex<'a> {
@@ -53,6 +73,8 @@ fn find_machine_by_id<T>(
     if last_index <= 1 {
         return None;
     }
+    // Probe dense 1-based (`target - 1`) and dense-offset (`target - first`)
+    // positions in O(1) before falling back to binary search on sparse slices.
     if let Some(slot) = target
         .get()
         .checked_sub(1)

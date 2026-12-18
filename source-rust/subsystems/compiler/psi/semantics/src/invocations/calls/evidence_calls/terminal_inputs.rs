@@ -1,3 +1,5 @@
+// Builds `RuntimeEvidenceInputs` from a `TerminalModule` and `DescriptorRowSource` and runs runtime evidence validation.
+
 use super::*;
 use semantic_vocabulary::InvocationSite;
 use terminal_psi::OperationResult;

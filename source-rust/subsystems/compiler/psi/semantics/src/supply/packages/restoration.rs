@@ -1,6 +1,6 @@
-//! A handback checks availability of the exact lenders of an erased field.
-//! A complete local origin carries an address even when the public binder
-//! hides its type. Check each address against the original typed initializer.
+// Support file for `packages`: recovers concrete local lender homes for hidden
+// package references so handbacks, call write effects, and opened calls can
+// verify availability against the original typed initializers.
 use super::*;
 use crate::descriptor_lifetimes::{DescriptorLocation, DescriptorPosition};
 use crate::descriptor_results::{DescriptorAnalysis, DescriptorCallOrigin};
@@ -43,6 +43,9 @@ pub(crate) fn local_mutable_field_homes(
     )
 }
 
+// Match every local reference home of `(source, path)` against the concrete
+// `EstablishRecord` initializers of `member.record`, bailing out on runtime
+// indices because a dynamic offset cannot pin a fixed cell statically.
 fn field_homes(
     _module: &TerminalModule,
     machine: &TerminalMachine,

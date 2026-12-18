@@ -1,4 +1,28 @@
-//! Check whether a published program excludes every crash route of a compiler-evaluation entry.
+// Build-time crash-freedom admission for compiler-evaluation roots.
+//
+// Before the compiler evaluates a machine at build time, we verify that the
+// root has an eligible evaluation declaration, resolves to a single emitted
+// `TerminalMachine`, and has no crash route that can fire. We validate the
+// crash summary's canonical ordering and size limits, check every guard
+// proposition in the machine's entry `PropositionContext`, verify that all
+// closed scalar and integer-math operands are well-formed (no division by zero,
+// out-of-range exact shifts, negative math shifts, or overflowing closed
+// arithmetic), and then evaluate each guard with `closed_predicates::closed_guard`.
+// Only routes proved `Some(false)` pass; `Some(true)` and `None` both fail closed.
+//
+// We run operand-formation checks across the entire proposition tree before
+// evaluating truth values so a short-circuiting `Falsehood` conjunct or
+// implication premise can never conceal an undefined operand.
+
+// This module judges only the already-published `contract.crash_routes` summary
+// of the root machine against closed constant facts. It does not derive crash
+// routes from block bodies, nor does it check service reach or termination
+// (those live in `evaluation_scope`).
+
+// Unit tests covering malformed summaries, undefined operands hidden under
+// false conjuncts, float guards, and entry-context validation live in
+// `evaluation_crashes/tests.rs`.
+
 use crate::evaluation_scope::evaluation_declaration;
 use closed_predicates::{ClosedIntegerEvaluator, check_predicate_evaluation_size};
 use semantic_vocabulary::{

@@ -1,3 +1,6 @@
+// Unit tests for async callback reachability classification (`EntryMust`,
+// `WaitGated`, `Conditional`) and wait-field collection.
+
 use super::*;
 use language_core::atomic::MemoryOrdering;
 use semantic_vocabulary::{

@@ -1,11 +1,7 @@
-//! Layer 3: Small universal (`∀`) witness-checking kernel.
-//!
-//! Unifies the synchronization soundness checks behind one pure, auditable API:
-//! 1. Lock order and preemption acyclicity over `may_overlap` (`ConflictCheck`).
-//! 2. Monotone fixed-point wait discharge (`∀` waits discharged via exact
-//!    `lock_resource_must_equal` and `WriteEffect::implies`).
-//! 3. Universal masked-subgraph acyclicity (`masked_subgraph_is_acyclic`).
-//! 4. Compositional signal and finite-capacity pool fixed-point progress.
+// Support module for `sync_model`: implements the Layer 3 universal (`∀`)
+// witness-checking kernel for lock-order acyclicity over `ConflictCheck`,
+// monotone fixed-point wait discharge, async-worker enabling, and
+// compositional signal/capacity-pool progress.
 
 use super::predicates::{ValuePredicate, WriteEffect};
 use crate::storage::synchronization::composition::{
@@ -243,9 +239,9 @@ pub(in crate::storage::synchronization) struct WaitObligation {
 pub(in crate::storage::synchronization) struct WaitParticipant {
     pub waits: Vec<WaitObligation>,
     pub must_writes: Vec<(LockResource, WriteEffect)>,
-    pub may_diverge: bool,
-    pub may_crash: bool,
-    pub has_unknown_call: bool,
+    pub may_diverge: bool, // If true, participant can never enter `unblocked` or publish `must_writes`.
+    pub may_crash: bool, // If true, participant can never enter `unblocked` or publish `must_writes`.
+    pub has_unknown_call: bool, // If true, fail closed and withhold `must_writes`.
 }
 
 /// Check 2: Monotone fixed-point wait discharge (`∀` waits).
@@ -352,10 +348,10 @@ pub(in crate::storage::synchronization) fn resource_is_async_backed(
 /// packed `u64` words; higher sparse IDs use an open-addressed table.
 #[derive(Clone, Default)]
 struct EnabledSignals {
-    low_mask: u64,
-    extra_words: Vec<u64>,
-    sparse_slots: Vec<u32>,
-    sparse_count: usize,
+    low_mask: u64,          // Inline bitset for signal IDs 0..64.
+    extra_words: Vec<u64>, // Dense packed bitset for signal IDs 64..DENSE_LIMIT; word 0 covers 64..128.
+    sparse_slots: Vec<u32>, // Power-of-two linear-probing table for IDs >= DENSE_LIMIT; 0 marks empty (valid because DENSE_LIMIT > 0).
+    sparse_count: usize,    // Occupied entries in `sparse_slots`.
 }
 
 impl EnabledSignals {
@@ -421,6 +417,7 @@ impl EnabledSignals {
         if self.sparse_slots.is_empty() {
             self.sparse_slots.resize(16, Self::EMPTY_SPARSE_SLOT);
         } else if (self.sparse_count + 1) * 10 >= self.sparse_slots.len() * 7 {
+            // Keep load factor under 70% using integer multiplication to avoid division.
             let next_capacity = self.sparse_slots.len() * 2;
             let old_slots = std::mem::replace(
                 &mut self.sparse_slots,
@@ -739,8 +736,8 @@ fn check_capacity_interleaving_sorted(
 /// Page zero is empty. One-based pages cover even sparse signal identities.
 #[derive(Default)]
 struct PossiblePublications {
-    page: u32,
-    signals: u64,
+    page: u32,    // 1-based 64-signal page currently cached; 0 means uninitialized.
+    signals: u64, // Bitmask of signals published on `page` within the owner prefix + all peers.
 }
 
 impl PossiblePublications {

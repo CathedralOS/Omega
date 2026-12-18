@@ -1,5 +1,6 @@
-//! A closed package can return a reference borrowed from a concrete input.
-//! Recover its referent from the initialized field that reaches the return.
+// Support file for `packages`: recovers concrete referent types for hidden
+// references returned inside a closed package by resolving reaching
+// initializers across direct calls.
 use super::*;
 use crate::descriptor_lifetimes::{DescriptorLocation, DescriptorPathSegment, DescriptorPosition};
 use crate::descriptor_results::{
@@ -10,6 +11,11 @@ use crate::references::reference_origins::descriptor_regions::descriptor_input_o
 
 type Input = (usize, Vec<terminal_psi::ReferenceOriginProjection>);
 
+// :InlineHashTable
+// Small tables (<= 16 entries) scan a flat `Vec` linearly to avoid allocating
+// a hash index for the common 1-4 entry case, then promote to a power-of-two
+// open-addressed `slots` table (with `EMPTY_SLOT = u32::MAX`) once they cross
+// `RETURNED_REFERENCES_INLINE_LIMIT`.
 const RETURNED_REFERENCES_INLINE_LIMIT: usize = 16;
 const EMPTY_SLOT: u32 = u32::MAX;
 
@@ -26,10 +32,11 @@ fn hash_input_key(
     arena::BuildIndexHasher.hash_one((parameter, origin_steps))
 }
 
+// :InlineHashTable
 #[derive(Clone, Default)]
 struct InputReferentTable {
     entries: Vec<(Input, StructuralTypeId)>,
-    hashes: Vec<u64>,
+    hashes: Vec<u64>, // Parallel cached hashes so rehashes never recompute path hashes.
     slots: Option<Box<[u32]>>,
 }
 
@@ -137,6 +144,7 @@ impl InputReferentTable {
 
 /// A concrete referent belongs to the actual input that reached one field,
 /// even when separate returns of the same package close over different types.
+// :InlineHashTable
 #[derive(Clone, Default)]
 pub(crate) struct ReturnedReferences {
     entries: Vec<(u64, Vec<StructuralPathSegment>, InputReferentTable)>,
@@ -340,6 +348,7 @@ struct Lender {
     input: Input,
 }
 
+// :InlineHashTable
 #[derive(Default)]
 struct LenderInterner {
     entries: Vec<Lender>,
@@ -421,6 +430,7 @@ impl LenderInterner {
     }
 }
 
+// :InlineHashTable
 #[derive(Default)]
 struct SeenReachingStates {
     entries: Vec<(DescriptorPosition, DescriptorLocation)>,
@@ -547,6 +557,9 @@ impl Lender {
     }
 }
 
+// Solve the recursive lender-dependency graph via `graphs::reach::resolve` so
+// cycles through direct calls converge, then accept only when every reaching
+// path agrees on a single concrete referent type.
 fn lender_type(
     module: &TerminalModule,
     graph: DescriptorRowView<'_>,

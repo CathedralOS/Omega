@@ -1,7 +1,21 @@
-//! Checked clause substitution shared by elaboration and proof checking.
-//!
-//! Bindings resolve names at the consumer's exact program point. Missing names
-//! and unsupported observations return errors rather than retaining callee IDs.
+// Checked clause substitution shared by elaboration and proof checking.
+// We rewrite a `Proposition` or `ScalarTerm` written over an owner's names
+// (callee formals, callback relation slots, or data-type `requires` fields)
+// into the consumer's exact program point through a `ClauseBindings`
+// implementation.
+//
+// Missing names and unsupported proposition forms return errors rather than
+// silently retaining callee IDs. Case tests simplify via `CaseAnswer`: when
+// structure decides a case (`Holds(bool)`), enclosing conjunctions and
+// disjunctions short-circuit so inactive sum payloads are never projected;
+// when a sum is only known at a storage boundary (`Named(ValueId)`), the test
+// becomes a Boolean equality over that boundary name. Callers may also pass a
+// sorted `computation_names` table so whole compound terms cross a boundary
+// even when their sub-operands do not.
+
+// Scope boundary: `substitute_clause` performs exact substitution for both
+// assumptions and goals. Conservative multi-alternative goal approximation
+// lives in `sufficient_goal.rs` and must never be used to publish knowledge.
 
 use semantic_vocabulary::{
     CanonicalStructuralPathSegment, ContentPlaceVersion, IntegerMathTerm, PlaceId, Proposition,

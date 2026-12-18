@@ -1,6 +1,6 @@
-//! Join alternatives at their next common IR coordinate. Inside an acyclic
-//! machine reverse postorder visits every predecessor before its successor.
-//! A suspended caller resumes only after its selected callee returns.
+// Schedule and join forked abstract `Execution` states in reverse-postorder
+// coordinate order via `Frontier`, `PendingFrontier`, `VisitedCoordinateSet`,
+// and `Coverage`.
 
 use super::super::facts::Facts;
 use super::activation::Frame;
@@ -145,9 +145,9 @@ impl Coverage {
 
 #[derive(Clone)]
 pub(super) struct Execution<'m> {
-    pub stack: Vec<Rc<Frame<'m>>>,
-    pub memory: Storage,
-    pub coverage: Coverage,
+    pub stack: Vec<Rc<Frame<'m>>>, // Active call stack; caller frames stay shared via `Rc` across sibling forks.
+    pub memory: Storage,           // Abstract cell and reference heap for this path.
+    pub coverage: Coverage, // Tracks whether this path represents all arms or a subset of an open fork.
 }
 
 impl Execution<'_> {
@@ -377,9 +377,9 @@ impl VisitedCoordinateSet {
 /// minimum `Coordinate` in O(log N) with tombstone-free backward-shift removal,
 /// eliminating O(N^2) sorted-vector shifts of `Execution` states.
 struct PendingFrontier<V> {
-    heap: std::collections::BinaryHeap<std::cmp::Reverse<Rc<Coordinate>>>,
-    slots: Vec<Option<(u64, Rc<Coordinate>, V)>>,
-    occupied: usize,
+    heap: std::collections::BinaryHeap<std::cmp::Reverse<Rc<Coordinate>>>, // Min-heap ordering coordinates for RPO-first pops.
+    slots: Vec<Option<(u64, Rc<Coordinate>, V)>>, // Open-addressed table keyed by `Coordinate`; power-of-two length.
+    occupied: usize, // Live entry count in `slots` (equals `heap.len()`).
 }
 
 impl<V> Default for PendingFrontier<V> {
@@ -461,6 +461,8 @@ impl<V> PendingFrontier<V> {
                         self.slots[slot_index].take().expect("pending slot present");
                     drop(stored_rc);
                     self.occupied -= 1;
+                    // Backward-shift deletion closes the probe chain without tombstones
+                    // so repeated push/pop cycles never degrade lookup chains.
                     let mut hole_index = slot_index;
                     let mut probe_index = (hole_index + 1) & mask;
                     while let Some((moved_hash, _, _)) = &self.slots[probe_index] {
@@ -488,11 +490,11 @@ impl<V> PendingFrontier<V> {
 
 #[derive(Default)]
 pub(super) struct Frontier<'m> {
-    linear: Option<Execution<'m>>,
-    linear_steps: usize,
-    ranks: Facts<MachineId, Facts<BlockId, usize>>,
-    pending: PendingFrontier<Execution<'m>>,
-    visited: VisitedCoordinateSet,
+    linear: Option<Execution<'m>>, // Fast-path single active path when `pending` is empty and coverage is `All`.
+    linear_steps: usize,           // Block-entry counter capped at `MAX_LINEAR_BLOCK_VISITS`.
+    ranks: Facts<MachineId, Facts<BlockId, usize>>, // Lazily cached reverse-postorder block ranks per machine.
+    pending: PendingFrontier<Execution<'m>>, // Queued forked states joined by identical `Coordinate`.
+    visited: VisitedCoordinateSet, // Already-popped coordinates; re-queuing one signals a cycle.
 }
 
 impl<'m> Frontier<'m> {

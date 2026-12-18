@@ -1,3 +1,8 @@
+// Support module for `content_transformations`: extracts the storage paths
+// observed by structural domain predicates and content projections so stores
+// and mutable borrows can prove disjointness and preserve domain memberships or
+// content claims.
+
 use crate::exactly_one::exactly_one;
 use crate::projected_field_declaration;
 use crate::structural_paths_may_overlap;

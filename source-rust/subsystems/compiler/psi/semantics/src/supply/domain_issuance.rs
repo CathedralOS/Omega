@@ -1,4 +1,6 @@
-//! Which machines may establish a domain under its checked issuance plan.
+// Support module for `supply`: determines whether a machine's checked
+// declaration or closed conformance authorizes establishing a domain under its
+// declared issuer routes.
 
 use semantic_vocabulary::{DomainSemanticId, EdgeId, MachineId};
 use terminal_psi::{StructuralEstablishmentRoute, TerminalMachine, TerminalModule};

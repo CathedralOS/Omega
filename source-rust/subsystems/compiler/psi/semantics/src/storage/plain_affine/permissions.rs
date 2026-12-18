@@ -1,3 +1,6 @@
+// Derives declared and carried multiplicities, validates parent/child type
+// permission containment, and precomputes per-type disposition eligibility.
+
 use super::*;
 
 /// The multiplicity supplied by a structural type and its access mode.

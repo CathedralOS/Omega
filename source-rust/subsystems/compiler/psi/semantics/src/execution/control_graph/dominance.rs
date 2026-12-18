@@ -1,14 +1,15 @@
-//! Dominance over an explicitly prepared local graph, including virtual entries.
+// Cooper-Harvey-Kennedy immediate dominators and O(1) DFS traversal-interval
+// trees over local integer-indexed graphs, including multi-root virtual entries.
 
 const UNSET: u32 = u32::MAX;
 
 /// A node's interval in the immediate-dominator forest. The graph adapter owns
 /// the association between these local slots and its validated block identities.
 pub struct DominanceInterval {
-    parent: Option<std::num::NonZeroU32>,
-    traversal_start: u32,
-    traversal_end: u32,
-    depth: u32,
+    parent: Option<std::num::NonZeroU32>, // Stored as `local_slot + 1`; `None` means the virtual entry.
+    traversal_start: u32,                 // Inclusive DFS pre-order timestamp.
+    traversal_end: u32,                   // Exclusive DFS post-order timestamp.
+    depth: u32, // Tree depth below the virtual entry (roots have depth 1).
 }
 
 impl DominanceInterval {
@@ -109,6 +110,9 @@ fn ranked_immediate_dominators_with<'a>(
                     intersect(common, predecessor, &immediate)
                 };
             }
+            // In a valid reverse postorder, every dominating ancestor has a
+            // strictly smaller rank than `position`; seeing `common >= position`
+            // means the input numbering is not a valid RPO for the reachable graph.
             if common != UNSET && common >= position {
                 return None;
             }
@@ -266,6 +270,9 @@ pub(super) fn dominance_forest_rpo_u32_csr(
                     intersect(common, pred_rank, &immediate)
                 };
             }
+            // In a valid reverse postorder, every dominating ancestor has a
+            // strictly smaller rank than `position`; seeing `common >= position`
+            // means the input numbering is not a valid RPO for the reachable graph.
             if common != UNSET && common >= position {
                 return None;
             }

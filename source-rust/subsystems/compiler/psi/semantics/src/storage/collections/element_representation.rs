@@ -1,3 +1,6 @@
+// Flattens structural element layouts to scalar leaves and checks bit-pattern
+// compatibility for representation-view conversions.
+
 use semantic_vocabulary::{BoundedIntegerType, IntegerValue, ScalarType, StructuralTypeId};
 use terminal_psi::{
     StructuralAccess, StructuralFieldType, StructuralPathSegment, StructuralTypeShape,
@@ -5,16 +8,16 @@ use terminal_psi::{
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ElementRepresentationLeaf {
-    pub path: Vec<StructuralPathSegment>,
-    pub offset: u64,
+    pub path: Vec<StructuralPathSegment>, // Path from the element root to this scalar leaf.
+    pub offset: u64, // Byte offset from the element root, reconciled via reference_storage_projection.
     pub scalar_type: ScalarType,
-    pub bounds: Option<BoundedIntegerType>,
+    pub bounds: Option<BoundedIntegerType>, // Present only for bounded/atomic-bounded integer fields.
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ElementRepresentationLayout {
-    pub size: u64,
-    pub alignment: u64,
-    pub leaves: Vec<ElementRepresentationLeaf>,
+    pub size: u64, // Total byte size; nonzero when returned by element_representation_layout.
+    pub alignment: u64, // Byte alignment of the element root.
+    pub leaves: Vec<ElementRepresentationLeaf>, // Sorted by ascending byte offset.
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ElementRepresentationRelation {
@@ -170,10 +173,13 @@ pub(crate) fn element_representation_layout<'a>(
     visit(types, element, &mut Vec::new(), &mut 16384)
 }
 
+// Two's-complement signed ranges that straddle zero wrap around the unsigned
+// bit-pattern boundary (e.g. -1..=1 in 8 bits is [0, 1] U [255, 255]), so we
+// represent a leaf's valid bit patterns as at most two inclusive u64 intervals.
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct BitIntervals {
-    items: [(u64, u64); 2],
-    len: usize,
+    items: [(u64, u64); 2], // Inclusive unsigned bit-pattern intervals; only items[..len] are live.
+    len: usize,             // Always 1 or 2.
 }
 
 impl BitIntervals {
@@ -264,6 +270,9 @@ pub fn element_representation_relation<'a>(
         }
         let source = bit_intervals(source)?;
         let target = bit_intervals(target)?;
+        // Shared views only read, so every valid source bit pattern must be
+        // valid in the target. Mutable views can also write back through the
+        // target, so both sides must admit the exact same set of bit patterns.
         if !source.as_slice().iter().all(|(low, high)| {
             target
                 .as_slice()

@@ -1,5 +1,5 @@
-//! Values a private cell can hold at a control-flow join. Two branches can
-//! store different words that both enable the same wait.
+// Represents the abstract value (`Stored`) held in a private cell, aggregate
+// field, or slice element, including branch-guarded scalar alternatives and atomic transfers.
 
 mod indices;
 
@@ -85,21 +85,21 @@ impl ScalarWitness {
 
 #[derive(Clone)]
 pub(in super::super) struct Aggregate {
-    tags: Vec<StructuralCaseId>,
-    step_alternative: Option<usize>,
-    fill: FieldDefault,
+    tags: Vec<StructuralCaseId>, // Sorted, deduplicated active sum tags; empty means unknown.
+    step_alternative: Option<usize>, // Links a split-step result to `Storage::step_alternatives`.
+    fill: FieldDefault,          // Default value for any field or index not explicitly stored.
     /// Fresh allocation of the operation result whose tag describes a storage effect.
     observation: Option<Rc<CaseEffect>>,
-    fields: Vec<(Segment, Stored)>,
+    fields: Vec<(Segment, Stored)>, // Sparse overrides for explicit fields, cases, and array ranges.
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(in super::super) enum FieldDefault {
-    Zero,
-    Incoming,
-    PendingProvider,
-    PendingOrZero,
-    Unknown,
+    Zero,            // Untyped zero until a checked operation supplies its scalar type.
+    Incoming,        // Untouched exclusive-input bytes supplied by the caller.
+    PendingProvider, // Lent to a provider not yet selected for the target.
+    PendingOrZero,   // Join of `Zero` and `PendingProvider` across arms.
+    Unknown,         // No provable default.
 }
 
 impl FieldDefault {

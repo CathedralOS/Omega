@@ -1,5 +1,5 @@
-//! Repeated observations of the same private word see the same bits. Between
-//! successive comparison thresholds every word takes the same branches.
+// Evaluates repeated comparisons against the same private, unshared word by
+// partitioning its integer domain at comparison thresholds rather than taking a cross product.
 
 use super::{Observation, SpinCondition};
 use crate::synchronization::Scalar;
@@ -9,7 +9,7 @@ use semantic_vocabulary::{IntegerValue, ScalarType};
 type Test = (usize, SpinCondition, IntegerValue);
 
 pub(super) struct StableWords<K> {
-    keys: Vec<(K, ScalarType, Option<IntegerValue>)>,
+    keys: Vec<(K, ScalarType, Option<IntegerValue>)>, // Parallel to `tests`; groups comparisons by `(location, type, mask)`.
     // Keep evaluation in the order the observations occur in the body.
     tests: Vec<(ScalarType, Vec<Test>)>,
 }

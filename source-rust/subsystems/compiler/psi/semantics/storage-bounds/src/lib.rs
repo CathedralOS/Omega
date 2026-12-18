@@ -1,6 +1,19 @@
-//! Static composition laws for activation storage bounds.
-//! The same laws govern checker proofs and live ledger admission. This owner
-//! has no mutable ledger, source program, provider grant or host execution.
+// Static composition laws for activation storage bounds, shared by checker
+// proofs and live ledger admission.
+//
+// Each claim lives on an `ActivationClaimBranch` path from the trunk (`[]`).
+// Prefix paths cover their descendants, while incomparable paths are mutually
+// exclusive. `aligned_claim_bound` rounds each claim up to a nonzero
+// power-of-two alignment with checked arithmetic, and `compose_claim_bounds`
+// computes the exact worst-case root-to-leaf stack demand across all branches:
+// all-trunk and single-branch inputs stay allocation-free, while multi-branch
+// inputs sort lexicographically and sweep once with an ancestor stack in
+// O(N log N) time.
+//
+// Scope boundary: pure arithmetic and tree-composition laws only. This crate
+// holds no mutable ledger, source program, provider grant, or host execution
+// state.
+
 #![forbid(unsafe_code)]
 use access_vocabulary::extent_contracts::ExtentDiagnostic;
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -29,8 +42,8 @@ impl ActivationClaimBranch {
 
 #[derive(Debug, Clone, Copy)]
 pub struct ClaimBoundRow<'a> {
-    pub bound: Option<u64>,
-    pub alignment: u64,
+    pub bound: Option<u64>, // `None` marks an unbounded claim, which composition refuses.
+    pub alignment: u64,     // Must be a nonzero power of two; validated by `aligned_claim_bound`.
     pub branch: &'a ActivationClaimBranch,
 }
 
@@ -64,6 +77,8 @@ pub fn compose_claim_bounds<'a>(
         let aligned = aligned_claim_bound(bound, row.alignment)?;
         let branch = row.branch.0.as_slice();
         if branch.is_empty() {
+            // Defer reporting trunk overflow until after scanning all rows so
+            // any later unbounded claim still takes diagnostic precedence.
             match trunk_sum.checked_add(aligned) {
                 Some(sum) => trunk_sum = sum,
                 None => trunk_overflow = true,

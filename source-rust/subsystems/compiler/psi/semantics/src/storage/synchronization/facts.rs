@@ -1,5 +1,12 @@
-//! Storage for facts about visited IR coordinates. Even a sparse external
-//! identity costs one row; the usual increasing insertion order appends.
+// Flat sorted key-value storage (`Facts`) for visited IR coordinates, plus the
+// copy-on-write paged `BranchFacts` layer in `branches.rs` for control-flow forks.
+//
+// We store rows in a single sorted `Vec<(K, V)>` rather than indexing by raw ID
+// so sparse external identities still cost one row without allocating gaps.
+// Because IR walks usually insert keys in ascending order, `find` checks the
+// tail and head before binary-searching the interior, keeping monotonic inserts
+// O(1) while preserving O(log N) random lookup.
+
 mod branches;
 pub(super) use branches::BranchFacts;
 
@@ -22,6 +29,8 @@ impl<K: Ord, V> Facts<K, V> {
             return Err(0);
         };
         let last_index = self.0.len() - 1;
+        // Fast-path tail and head comparisons so monotonic IR-ID appends never
+        // touch the binary search loop.
         match last_key.cmp(key) {
             std::cmp::Ordering::Less => return Err(self.0.len()),
             std::cmp::Ordering::Equal => return Ok(last_index),

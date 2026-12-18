@@ -1,4 +1,6 @@
-//! Resolve a bounded runtime array selection against sparsely stored elements.
+// Resolves bounded runtime array reads and writes (`Segment::FixedRange`)
+// against sparsely stored aggregate elements and range defaults.
+
 use super::{Aggregate, BranchConditions, Scalar, ScalarFact, Segment, Stored};
 use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue};
 
@@ -58,6 +60,8 @@ impl Stored {
         keys.extend(elements.iter().copied().map(Segment::FixedIndex));
         let mut remaining = elements.as_slice();
         for window in boundaries.windows(2) {
+            // Emit the range default for this sub-window only if fewer explicit
+            // indices lie in it than its width, leaving at least one unwritten slot.
             let count = remaining.partition_point(|i| *i < window[1]);
             if (count as u128) < u128::from(window[1] - window[0]) {
                 keys.push(from_index(window[0]));

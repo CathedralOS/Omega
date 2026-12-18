@@ -1,3 +1,6 @@
+// Traces structural places and scalar values back through block parameters and whole-value copies
+// to their unique producing origin.
+
 use super::*;
 use semantic_vocabulary::{BlockId, ValueId};
 use terminal_psi::StructuralArgument;
@@ -17,6 +20,7 @@ pub(crate) fn whole_origin(machine: &TerminalMachine, place: PlaceId) -> Option<
     whole(machine, place, &mut Vec::new())
 }
 fn whole(machine: &TerminalMachine, place: PlaceId, active: &mut Vec<PlaceId>) -> Option<PlaceId> {
+    // Reject cycles through block parameters so loops cannot fabricate a unique origin.
     if active.contains(&place) {
         return None;
     }

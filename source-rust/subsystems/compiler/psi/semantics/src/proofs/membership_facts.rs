@@ -1,6 +1,21 @@
-//! Membership facts follow exact runtime values independently of their
-//! declared types. Storage transfers and invalidations come from the shared
-//! storage graph; descriptor origins alone do not establish membership.
+// Runtime domain membership dataflow over Terminal Psi.
+//
+// We track exact scalar and structural domain memberships on live values and
+// canonical storage paths independently of their declared types. Each machine
+// runs a forward meet-at-join pass (`analysis.rs`) over the shared
+// borrowed-storage descriptor graph: `contracts.rs` and `inputs.rs` rebase
+// call-site requirements and termination premises onto actual arguments,
+// `domains.rs` resolves domain implication closures and storage dependency
+// sets (value image plus contained referents), `state.rs` maintains the sorted
+// `Facts` lattice and write-invalidation rules, and `promises.rs` checks that
+// every normal return establishes its promised memberships unless satisfied by
+// a pure predicate, exact issuer, or content-conservation law. `service.rs`
+// projects boundary memberships into portable service-surface coordinates.
+
+// These are checking-time proof facts, not declared defaults or runtime
+// custody owners. Descriptor origins alone never establish membership, and
+// pure-predicate domains stay ordinary postconditions without inventing extra
+// issuer obligations.
 
 mod analysis;
 mod contracts;

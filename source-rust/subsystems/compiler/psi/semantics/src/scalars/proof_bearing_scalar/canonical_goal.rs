@@ -1,3 +1,5 @@
+// Defines `CanonicalScalarGoal` and lowers each proof-bearing integer operation's formation obligation into a validated kernel `Proposition` over fixed, unbounded, address, and parameter-width carriers.
+
 use semantic_vocabulary::{
     ClosedIntegerType, IntegerCarrier, IntegerMathTerm, IntegerSign, IntegerType, IntegerValue,
     Proposition, ScalarTerm, ScalarType,
@@ -996,6 +998,9 @@ fn exact_division_defined_proposition(
             left.clone(),
         ),
     ]);
+    // For `signed_min / -1` (and `% -1`), the quotient overflows two's-complement range;
+    // a 1-bit signed carrier (`{-1, 0}`) has no positive or `<= -2` divisors, so only
+    // the `-1` branch with `left >= min + 1` (i.e. `left == 0`) can succeed.
     if known_integer_type.bits() == 1 {
         return Ok(minus_one_case);
     }

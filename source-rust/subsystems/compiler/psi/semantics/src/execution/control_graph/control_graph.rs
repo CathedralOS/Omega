@@ -1,7 +1,28 @@
-/*
-Control-flow graph reachability, predecessor/successor indices, dominance, and edge-order queries
-over `TerminalMachine` blocks.
-*/
+// Control-flow graph validation, reachability, dominance, cycle membership,
+// and normal-completion queries over `TerminalMachine` blocks.
+//
+// Every graph query starts by indexing a machine's blocks into a flat,
+// `BlockId`-sorted CSR (`IndexedSuccessors`) so we catch duplicate blocks,
+// missing entries, and unknown targets once before walking edges. From that
+// CSR we run an iterative DFS (`finished_indices_with_cycle_flag`) that
+// produces reverse-postorder indices, detects unreachable blocks, and notes
+// whether any back-edge exists; acyclic machines skip Kosaraju's reverse-graph
+// pass altogether. Dominance queries transpose reached edges into RPO
+// coordinates and hand them to `dominance.rs` for Cooper-Harvey-Kennedy
+// interval construction. Normal-completion checks walk `(MachineId, BlockId)`
+// pairs across `InvokeNoNormal` edges using a stack-inline visited set that
+// promotes to an open-addressed table past 16 states.
+//
+// We keep cycle identities stable across runs by hashing `(machine_id, edge,
+// source, target)` under a domain-separated SHA-256 tag and forcing the low
+// bit to 1 so the resulting `CycleComponentId` is guaranteed nonzero.
+
+// This module operates strictly on the control-flow skeleton of `TerminalMachine`
+// blocks and terminators. It does not evaluate branch predicates, resolve
+// indirect call targets, or track dataflow facts; callers that need direct-call
+// return reachability or required-invocation checks use the `required_invocation`
+// submodule, and callers needing dominance over non-machine graphs call
+// `dominance` directly.
 
 mod dominance;
 mod required_invocation;
@@ -146,16 +167,21 @@ fn mix_visited_state(machine_raw: u64, block_raw: u64) -> usize {
     (mixed ^ (mixed >> 31)) as usize
 }
 
+// `(0, 0)` is safe as an empty slot sentinel because `MachineId` and `BlockId`
+// are both `NonZeroU64`.
 const EMPTY_VISITED_STATE_SLOT: (u64, u64) = (0, 0);
 const _: () = assert!(std::mem::size_of::<(u64, u64)>() == 16);
 
+// Starts inline on the stack to avoid heap allocation for small single-machine
+// traversals, and promotes to a power-of-two linear-probing table once more
+// than 16 `(machine, block)` states are visited.
 enum VisitedStateSet {
     Inline {
         entries: [(u64, u64); VISITED_STATE_INLINE_LIMIT],
         len: usize,
     },
     Table {
-        slots: Vec<(u64, u64)>,
+        slots: Vec<(u64, u64)>, // Power-of-two length; rehashed at 75% load.
         len: usize,
     },
 }
@@ -259,11 +285,11 @@ pub(crate) fn normal_completion_possible_in<Graph: NormalCompletionGraph>(
     Ok(false)
 }
 
-/// Flat 2-allocation per-machine sorted block index pool replacing
-/// `validated: Vec<bool>` + `block_indices: Vec<Option<Vec<(BlockId, usize)>>>`.
+// Flat 2-allocation per-machine sorted block index pool replacing
+// `validated: Vec<bool>` + `block_indices: Vec<Option<Vec<(BlockId, usize)>>>`.
 struct MachineBlockIndexPool {
-    ranges: Vec<(u32, u32)>,
-    entries: Vec<(BlockId, u32)>,
+    ranges: Vec<(u32, u32)>, // Per-machine `[start, end)` slice in `entries`; `UNSET` until validated.
+    entries: Vec<(BlockId, u32)>, // Sorted by `BlockId` within each machine's range; value is block slot.
 }
 
 impl MachineBlockIndexPool {
@@ -411,10 +437,10 @@ pub fn normal_completion_possible(
 }
 
 struct IndexedSuccessors {
-    block_ids: Vec<BlockId>,
-    entry_index: usize,
-    target_offsets: Vec<usize>,
-    target_slots: Vec<usize>,
+    block_ids: Vec<BlockId>, // Sorted strictly ascending by `BlockId`; index is dense block slot.
+    entry_index: usize,      // Slot in `block_ids` matching `machine.entry`.
+    target_offsets: Vec<usize>, // CSR offsets into `target_slots`, length `block_ids.len() + 1`.
+    target_slots: Vec<usize>, // Successor block slots for each block's terminator edges.
 }
 
 impl IndexedSuccessors {
@@ -633,8 +659,8 @@ pub fn reverse_postorder(machine: &TerminalMachine) -> Vec<BlockId> {
 }
 
 pub struct DominatorTree {
-    positions: Vec<(BlockId, usize)>,
-    nodes: Vec<DominanceInterval>,
+    positions: Vec<(BlockId, usize)>, // Sorted by `BlockId`; maps each reached block to its RPO slot in `nodes`.
+    nodes: Vec<DominanceInterval>,    // Indexed by RPO slot (`0..positions.len()`).
 }
 
 impl DominatorTree {

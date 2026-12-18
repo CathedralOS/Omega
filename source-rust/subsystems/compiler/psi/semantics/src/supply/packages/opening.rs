@@ -1,4 +1,6 @@
-//! Verify that the evaluated descriptor and its operands still describe the same subject.
+// Support file for `packages`: checks projections out of an opened package and
+// verifies that evaluated package invocations use a live descriptor and
+// matching operands from the same opening.
 use super::*;
 
 pub(super) fn projection(
@@ -245,6 +247,14 @@ pub(super) fn invocation(
         .zip(structural_arguments)
         .enumerate()
     {
+        // Three witness-dependent parameter shapes are checked here:
+        // 1. Owned witness-indexed carrier: must be the complete projected
+        //    owner from this same opening.
+        // 2. Borrowed witness-indexed carrier: either a borrow of a projected
+        //    owner from this opening, or a direct field borrow of the opened
+        //    package subject.
+        // 3. Direct witness referent (below): must borrow through a stored
+        //    reference of this opening (or a value-equivalent copy).
         if opened.witnesses.iter().any(|&witness| {
             fields::nominal_uses(module, type_index, formal.structural_type, witness)
         }) {

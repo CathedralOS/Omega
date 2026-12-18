@@ -1,3 +1,5 @@
+// Tests that `CanonicalScalarGoal::for_term` preserves nested operand policies, validates malformed operands before zero/neutral shortcuts, and emits exact formation propositions.
+
 use super::*;
 use semantic_vocabulary::{IntegerMathTerm, IntegerSign, IntegerValue};
 

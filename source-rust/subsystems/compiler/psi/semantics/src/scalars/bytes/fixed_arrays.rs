@@ -1,7 +1,5 @@
-//! Consequences of complete fixed-array defaults, without replacing those
-//! defaults. For example, bounds on every byte establish ASCII; a UTF-8
-//! disjunction supplies no such bound. The ordinary storage checker still
-//! enforces initialization, all other clauses and restoration windows.
+// Derives byte-sequence predicates (ASCII, UTF-8, no-NUL, non-empty) from
+// complete fixed-array default bounds without allocating from unchecked extents.
 
 use semantic_vocabulary::{
     ByteSequencePredicate, CanonicalStructuralPathSegment, ContentPlaceVersion, IntegerSign,

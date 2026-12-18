@@ -1,3 +1,6 @@
+// Binds a callee's declared reference-result origins (machine or public
+// callable) onto the caller's actual structural arguments.
+
 use super::reference_origin_type;
 use semantic_vocabulary::{ReferenceOriginExtent, StructuralTypeId};
 use terminal_psi::TerminalDynamicReferenceOrigin;
@@ -8,35 +11,35 @@ use terminal_psi::{
 
 pub enum ReferenceCallContract<'declaration> {
     Machine {
-        parameters: &'declaration [StructuralParameterDeclaration],
-        sources: &'declaration [StructuralReferenceResultSource],
+        parameters: &'declaration [StructuralParameterDeclaration], // Formal structural parameters of the target machine.
+        sources: &'declaration [StructuralReferenceResultSource], // Declared per-leaf origin mappings on the machine's result.
     },
-    Callable(super::super::DeclaredReferenceResult<'declaration>),
+    Callable(super::super::DeclaredReferenceResult<'declaration>), // Public callable or boundary slot with dynamic reference regions.
 }
 
 pub enum ReferenceCallOrigin {
     Parameter {
-        source: StructuralArgument,
-        transfers_existing: bool,
-        upgraded_mutability: bool,
+        source: StructuralArgument, // Caller argument extended with the bound storage prefix and origin access.
+        transfers_existing: bool, // True when the call forwards an existing stored loan rather than establishing a new borrow of caller storage.
+        upgraded_mutability: bool, // True when the origin came from an explicit shared-to-mutable upgrade.
     },
     Invocation {
-        carrier_type: StructuralTypeId,
-        path: Vec<ReferenceOriginProjection>,
+        carrier_type: StructuralTypeId, // Provider carrier supplying the reference independently of caller arguments.
+        path: Vec<ReferenceOriginProjection>, // Declared projection within `carrier_type`.
         access: terminal_psi::StructuralAccess,
     },
 }
 
 pub struct ReferenceCallSource {
     pub origin: ReferenceCallOrigin,
-    pub suffix: Vec<ReferenceOriginProjection>,
-    pub endpoint: StructuralTypeId,
-    pub extent: ReferenceOriginExtent,
+    pub suffix: Vec<ReferenceOriginProjection>, // Element-selection suffix kept relative to `origin`.
+    pub endpoint: StructuralTypeId, // Resolved structural type at the tip of the bound origin.
+    pub extent: ReferenceOriginExtent, // `Projected` for an exact sub-place or `WithinRegion` for an enclosing region.
 }
 
 pub struct ReferenceCallResult {
-    pub path: Vec<StructuralPathSegment>,
-    pub sources: Vec<ReferenceCallSource>,
+    pub path: Vec<StructuralPathSegment>, // Output leaf path in the call's structural result.
+    pub sources: Vec<ReferenceCallSource>, // Candidate origins that may back this output leaf.
 }
 
 impl ReferenceCallSource {

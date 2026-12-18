@@ -1,3 +1,6 @@
+// Walks one basic block through its operations, terminators, call fences,
+// reference restorations, and normal-edge disposals to produce outgoing arrivals.
+
 use super::*;
 
 /// A nonreturning call into a checked privilege transfer ends the caller's

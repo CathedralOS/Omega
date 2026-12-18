@@ -1,3 +1,6 @@
+// Validates resident reference formations and the linear owner record
+// geometry (`base` address + `u64` `length`) backing retained access-view plans.
+
 use semantic_vocabulary::StructuralTypeId;
 use terminal_psi::{
     ResidentReferenceSource, StructuralAccess, StructuralTypeShape, TerminalAccessViewPlan,
@@ -65,6 +68,8 @@ pub fn validate_resident_owner_fields(
         return Err("placement extent lost linear custody or distinct geometry fields");
     }
     const INVALID_ROLES: &str = "placement extent geometry roles have incorrect scalar types";
+    // Walk live fields once; if a matching field id carries the wrong scalar
+    // type we fail immediately rather than letting a duplicate id later mask it.
     let mut found_base = false;
     let mut found_length = false;
     for field in fields {

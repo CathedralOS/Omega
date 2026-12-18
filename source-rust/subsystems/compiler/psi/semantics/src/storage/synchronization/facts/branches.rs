@@ -1,6 +1,6 @@
-//! Sparse facts on a control-flow branch. Forks share pages until the first
-//! write. A join can skip an identical page because joining a fact with
-//! itself preserves it. External IDs can be sparse without allocating gaps.
+// Copy-on-write paged `BranchFacts` maps that share unmodified 32-row pages
+// across control-flow forks and skip pointer-equal pages on join.
+
 use super::Facts;
 use semantic_vocabulary::{BlockId, PlaceId, ValueId};
 use std::rc::Rc;
@@ -38,8 +38,8 @@ type Page<K, V> = Rc<Facts<K, V>>;
 
 #[derive(Clone)]
 pub(in super::super) struct BranchFacts<K, V> {
-    first: Option<Page<K, V>>,
-    later: Option<Page<u64, Page<K, V>>>,
+    first: Option<Page<K, V>>, // Page 0 (`id / 32 == 0`) stored inline to skip the outer map for small IDs.
+    later: Option<Page<u64, Page<K, V>>>, // Sparse pages >= 1 keyed by `key.page()`.
 }
 
 impl<K, V> Default for BranchFacts<K, V> {

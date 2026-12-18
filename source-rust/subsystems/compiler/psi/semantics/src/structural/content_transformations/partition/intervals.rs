@@ -1,12 +1,15 @@
-//! Prove equality of disjoint unions of half-open intervals.
+// Proves equality of disjoint unions of half-open integer intervals under branch-collected
+// ordering bounds.
+
 use super::Failure;
 use semantic_vocabulary::IntegerMathTerm as Term;
 use std::{cell::Cell, cmp::Ordering, rc::Rc};
 
 pub(super) type Interval = (Term, Term);
 
+// Small tables stay linear up to this count; beyond it we promote to an open-addressed slot array.
 const BOUNDS_INLINE_LIMIT: usize = 16;
-const EMPTY_SLOT: u32 = u32::MAX;
+const EMPTY_SLOT: u32 = u32::MAX; // Sentinel for an unoccupied slot in promoted hash tables.
 
 fn hash_term(term: &Term) -> u64 {
     use std::hash::BuildHasher as _;
@@ -20,8 +23,8 @@ fn hash_term_pair(left: &Term, right: &Term) -> u64 {
 
 #[derive(Clone, Default)]
 struct TermSet {
-    entries: Vec<(u64, Term)>,
-    slots: Option<Box<[u32]>>,
+    entries: Vec<(u64, Term)>, // (precomputed hash, term) in insertion order.
+    slots: Option<Box<[u32]>>, // Power-of-two open-addressed index into `entries`, promoted past `BOUNDS_INLINE_LIMIT`.
 }
 
 impl TermSet {
@@ -49,6 +52,7 @@ impl TermSet {
             }
             return true;
         }
+        // Keep load at or below 70% using integer multiplication to avoid division.
         if let Some(slots) = &self.slots
             && (self.entries.len() + 1) * 10 > slots.len() * 7
         {
@@ -141,6 +145,7 @@ impl TermPairSet {
             }
             return true;
         }
+        // Keep load at or below 70% using integer multiplication to avoid division.
         if let Some(slots) = &self.slots
             && (self.entries.len() + 1) * 10 > slots.len() * 7
         {
@@ -231,6 +236,7 @@ impl TermMap {
             }
             return;
         }
+        // Keep load at or below 70% using integer multiplication to avoid division.
         if let Some(slots) = &self.slots
             && (self.entries.len() + 1) * 10 > slots.len() * 7
         {
@@ -272,11 +278,11 @@ impl TermMap {
 
 #[derive(Clone, Default)]
 pub(super) struct Bounds {
-    comparisons: Rc<Cell<usize>>,
-    nonnegative: TermSet,
-    orders: TermPairSet,
-    mutual_orders: Vec<(Term, Term)>,
-    equal: TermMap,
+    comparisons: Rc<Cell<usize>>, // Shared across branch clones so the 65_536 comparison budget bounds the entire proof.
+    nonnegative: TermSet,         // Terms known to be >= 0 (e.g., unsigned fields and parameters).
+    orders: TermPairSet,          // Directed pairs (lower, upper) recording lower <= upper.
+    mutual_orders: Vec<(Term, Term)>, // Pairs where both directions were recorded, used to derive compound equalities.
+    equal: TermMap, // Union-find parent links (larger -> smaller) for mutually ordered atoms.
 }
 
 impl Bounds {

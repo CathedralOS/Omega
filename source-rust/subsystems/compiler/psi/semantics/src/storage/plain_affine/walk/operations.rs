@@ -1,3 +1,7 @@
+// Executes per-operation ownership transitions (moves, stores, decompositions,
+// releases) and builds reverse-order residual, component, and join-equalization
+// cleanup actions.
+
 use super::*;
 
 impl<'a> Analysis<'a> {

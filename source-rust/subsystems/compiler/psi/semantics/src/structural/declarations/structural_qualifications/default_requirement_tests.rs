@@ -1,3 +1,6 @@
+// Unit and scaling tests for default requirement inventories, byte qualification changes, window
+// writes, and routed-domain restoration.
+
 use super::*;
 use semantic_vocabulary::{
     ByteSequencePredicate, ContractId, DomainSemanticId, IntegerSign, OperationId,

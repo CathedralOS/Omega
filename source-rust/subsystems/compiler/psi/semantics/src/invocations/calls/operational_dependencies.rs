@@ -1,4 +1,5 @@
-//! Separate an applied machine's own effects from those of the workers it invokes.
+// Separates a specialized machine's own operational effects (suspension, blocking, crashes, divergence) from those of its static and forwarded callbacks.
+
 use crate::static_reach::{crash_flags, direct_machine_crashes};
 use semantic_vocabulary::{InvocationSite, MachineId, Termination};
 use terminal_psi::{
@@ -329,6 +330,9 @@ pub fn direct_with_forwarded(
         false,
     ];
     for axis in 0..5 {
+        // An authored crash contract that explicitly omits Trap (axis 2) or
+        // Abort (axis 3) caps that axis to `false`, even if a static callback
+        // binder's upper bound would otherwise permit it.
         if (axis == 2 || axis == 3) && declared_crashes.is_some_and(|declared| !declared[axis - 2])
         {
             terms[axis] = false.into();

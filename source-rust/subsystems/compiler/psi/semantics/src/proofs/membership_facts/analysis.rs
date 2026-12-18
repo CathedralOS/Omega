@@ -1,3 +1,5 @@
+// Runs per-machine forward membership dataflow over borrowed-storage descriptor graphs to check call preconditions, termination premises, normal-return promises, and `MembershipTest` queries.
+
 use std::borrow::Cow;
 use std::hash::BuildHasher;
 
@@ -12,9 +14,9 @@ enum PositionSlot<V> {
 }
 
 struct PositionMap<V> {
-    slots: Vec<PositionSlot<V>>,
-    len: usize,
-    filled: usize,
+    slots: Vec<PositionSlot<V>>, // Power-of-two open-addressed linear-probing table.
+    len: usize,                  // Count of `Occupied` entries.
+    filled: usize, // Count of `Occupied` + `Tombstone` slots; triggers rehash at 70% load.
 }
 
 impl<V> PositionMap<V> {
@@ -104,6 +106,7 @@ impl<V> PositionMap<V> {
     }
 
     fn insert(&mut self, key: DescriptorPosition, value: V) {
+        // Integer 70% load check avoids floating-point division on every insert.
         if self.slots.is_empty() || (self.filled + 1) * 10 >= self.slots.len() * 7 {
             self.grow();
         }
@@ -176,8 +179,8 @@ impl<V> PositionMap<V> {
 }
 
 struct PendingPositions {
-    heap: std::collections::BinaryHeap<std::cmp::Reverse<DescriptorPosition>>,
-    queued: PositionMap<()>,
+    heap: std::collections::BinaryHeap<std::cmp::Reverse<DescriptorPosition>>, // Min-heap by `(block, ordinal)` so earlier program points settle first.
+    queued: PositionMap<()>, // Deduplicates pending positions so each cut is queued at most once.
 }
 
 impl PendingPositions {
@@ -238,9 +241,9 @@ pub(super) struct MachineMembershipFacts {
     pub(super) machine: MachineId,
     #[cfg(test)]
     pub(super) peak_incoming_states: usize,
-    pub(super) before: Vec<(DescriptorPosition, Facts)>,
-    edges: Vec<(EdgeId, DescriptorPosition)>,
-    cast_sources: Vec<CastMembershipSource>,
+    pub(super) before: Vec<(DescriptorPosition, Facts)>, // Sorted by `DescriptorPosition`; retained only at observed edges and test points.
+    edges: Vec<(EdgeId, DescriptorPosition)>, // Sorted by `EdgeId`, mapping each terminator edge to its terminator cut.
+    cast_sources: Vec<CastMembershipSource>, // Sorted by `(edge, argument_ordinal, referent)` for `structural_on_edge`.
 }
 
 pub(super) struct CastMembershipSource {

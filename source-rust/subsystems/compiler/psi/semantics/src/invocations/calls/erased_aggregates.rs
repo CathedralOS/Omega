@@ -1,5 +1,5 @@
-//! Check proof-only constructors against the callee's declared type before
-//! any contract can use the supplied evidence.
+// Checks proof-only aggregate constructors (`ProofTerm`) against the callee's declared structural type before any contract uses the supplied evidence.
+
 use semantic_vocabulary::{MachineId, ProofTerm, ScalarTerm, ScalarType};
 use terminal_psi::{
     ArrayExtent, ErasedProofFormal, ProofFormalSource, StructuralFieldType, StructuralTypeShape,

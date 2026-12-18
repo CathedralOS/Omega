@@ -1,3 +1,6 @@
+// Re-exports descriptor-location path overlap checking and verifies
+// representation-view overlap rules against sibling fields.
+
 pub use terminal_psi::types::descriptor_locations::may_overlap;
 
 #[cfg(test)]

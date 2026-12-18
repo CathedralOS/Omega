@@ -1,6 +1,4 @@
-//! The original header keeps its complete declared types. Derive the public
-//! input union from their lifetime binders, independently of the editable
-//! application groups and of the implementation's actual return.
+// Walks original canonical type-identity strings to derive declared result lifetime groups from schema region binders and verify reference access consistency.
 
 use application_identity::type_identity::TypeIdentityPackageOwnerVisitor;
 use application_identity::type_identity::TypeIdentityVisitError;
@@ -259,13 +257,13 @@ fn family_path_tip<'a>(
 struct DeclaredTypeWalk<'index, 'module> {
     types: &'index crate::descriptors::descriptor_lifetimes::StructuralTypeIndex<'module>,
     root: StructuralTypeId,
-    lifetimes: u32,
-    borrowed_formal: bool,
-    depth: usize,
-    metadata_depth: usize,
-    callable_depth: usize,
-    remaining: usize,
-    stack: Vec<(TypeForm, usize)>,
+    lifetimes: u32, // Upper bound on valid schema region ordinals (`0..lifetimes`).
+    borrowed_formal: bool, // True when walking a borrowed formal whose outermost reference is the parameter's own referent.
+    depth: usize,          // Nesting guard, capped at 128 in `enter`.
+    metadata_depth: usize, // Non-zero inside type metadata; region occurrences there are ignored.
+    callable_depth: usize, // Non-zero inside callable types; inner regions belong to the callable, not this signature.
+    remaining: usize, // Byte budget (`identity.len() * 2`) against adversarial type-identity expansion.
+    stack: Vec<(TypeForm, usize)>, // Active type forms paired with `path.len()` on entry for truncation on leave.
     path: Vec<StructuralPathSegment>,
     occurrences: Vec<Occurrence>,
 }

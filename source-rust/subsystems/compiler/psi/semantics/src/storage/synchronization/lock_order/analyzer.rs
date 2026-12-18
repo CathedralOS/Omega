@@ -1,3 +1,22 @@
+// Per-machine forward dataflow analyzer (`Analyzer::compute_machine`) that
+// summarizes lock acquisitions, release stores, interrupt-mask state, async
+// worker spawns, and protocol events in polynomial time.
+//
+// We memoize `summarize_machine` by `(MachineId, MaskState)` so each machine is
+// analyzed at most once per entry interrupt-mask state. Inside `compute_machine`,
+// per-block lattices (`IncomingEdgeBuckets`, `BlockHeldBuckets`,
+// `BlockOptSliceTable`, `BlockBindingsPool`) pack all blocks' slices into flat
+// backing pools indexed by dense `BlockIndexTable` ordinals, keeping allocation
+// count O(1) per machine regardless of basic-block count. After the worklist
+// converges, we project formal-parameter facts into the published
+// `LockOrderSummary` while retaining local-allocation facts in `BodyAnalysis`
+// for root-body and concurrent-worker checks.
+//
+// Call stepping, async callback handling, affine cleanups, and returned-guard
+// extraction live in `calls_cleanup.rs`; sorted-set and summary-projection
+// helpers live in `helpers.rs`; targeted regression tests live in
+// `path_write_tests.rs` and `bucket_tests` below.
+
 use super::types::ReturnedCasePredicate;
 use super::*;
 use crate::storage::synchronization::sync_model::{
@@ -9,8 +28,8 @@ const BUCKET_EMPTY: u32 = u32::MAX;
 /// Flat intrusive `u32` bucket chain tracking visited incoming edges per block
 /// with two allocations regardless of block count.
 struct IncomingEdgeBuckets {
-    heads: Vec<u32>,
-    nodes: Vec<(IncomingEdge, u32)>,
+    heads: Vec<u32>, // Per-block head index into `nodes`, or `BUCKET_EMPTY`.
+    nodes: Vec<(IncomingEdge, u32)>, // `(edge, next_node_index)` singly linked list nodes.
 }
 
 impl IncomingEdgeBuckets {
@@ -51,8 +70,8 @@ impl IncomingEdgeBuckets {
 /// Flat intrusive `u32` bucket chain storing per-block held `(LockResource, SpinCondition)`
 /// sets without allocating one `Vec` per basic block.
 struct BlockHeldBuckets {
-    heads: Vec<u32>,
-    nodes: Vec<(LockResource, SpinCondition, u32)>,
+    heads: Vec<u32>, // Per-block head index into `nodes`, or `BUCKET_EMPTY`.
+    nodes: Vec<(LockResource, SpinCondition, u32)>, // `(resource, blocking_condition, next_node_index)`.
 }
 
 impl BlockHeldBuckets {
@@ -127,8 +146,8 @@ impl transfer::BlockHeldStore for BlockHeldBuckets {
 /// Initialized empty blocks carry `(0, 0)` with zero pool entries. Subsequent
 /// intersections compact `&mut pool[start..end]` in-place while preserving order.
 struct BlockOptSliceTable<T> {
-    ranges: Vec<(u32, u32)>,
-    pool: Vec<T>,
+    ranges: Vec<(u32, u32)>, // Per-block `(start, end)` into `pool`, or `UNSET` before first visit.
+    pool: Vec<T>, // Append-only backing buffer; intersections compact in place within `[start..end]`.
 }
 
 impl<T: Clone> BlockOptSliceTable<T> {
@@ -215,9 +234,9 @@ impl transfer::BlockStoresTable for BlockOptSliceTable<(LockResource, Scalar)> {
 /// (zero allocation) and `O(log B)` sorted binary-search fallback, replacing
 /// `Facts<BlockId, usize>` sorted-vector insertion.
 struct BlockIndexTable {
-    contiguous_base: Option<u64>,
-    block_count: usize,
-    index: Vec<(BlockId, u32)>,
+    contiguous_base: Option<u64>, // `Some(base)` when block IDs are `base..base+block_count`; `index` is empty then.
+    block_count: usize,           // Total block count for bounds-checking the contiguous fast path.
+    index: Vec<(BlockId, u32)>,   // Sorted `(BlockId, block_idx)` fallback for sparse block IDs.
 }
 
 impl BlockIndexTable {
@@ -271,9 +290,9 @@ impl BlockIndexTable {
 /// (`block_places`) with per-block `(start, end)` ranges over one contiguous
 /// pool plus an internal scratch `Facts` for zero-allocation joins.
 struct BlockBindingsPool {
-    ranges: Vec<(u32, u32)>,
-    pool: Vec<(PlaceId, LockBinding)>,
-    join_scratch: Facts<PlaceId, LockBinding>,
+    ranges: Vec<(u32, u32)>, // Per-block `(start, end)` slice in `pool`; `(0, 0)` when empty.
+    pool: Vec<(PlaceId, LockBinding)>, // Contiguous backing buffer reused in place when updated slice shrinks.
+    join_scratch: Facts<PlaceId, LockBinding>, // Reusable scratch buffer for `join_bindings_with`.
 }
 
 impl BlockBindingsPool {
@@ -608,10 +627,10 @@ pub(super) struct Analyzer<'m, 'b> {
     module: &'m TerminalModule,
     type_index: crate::descriptor_lifetimes::StructuralTypeIndex<'m>,
     boundary: BoundaryResolver<'b>,
-    spins: Summaries,
-    completed: Facts<(MachineId, MaskState), Option<BodyAnalysis>>,
-    visiting: Facts<(MachineId, MaskState), ()>,
-    prepared_by_boundary: Facts<BoundaryMachineId, MachineId>,
+    spins: Summaries, // Cached single-machine spin-wait summaries.
+    completed: Facts<(MachineId, MaskState), Option<BodyAnalysis>>, // Memoized per-(machine, entry_mask) results.
+    visiting: Facts<(MachineId, MaskState), ()>, // Active recursion stack for cycle detection.
+    prepared_by_boundary: Facts<BoundaryMachineId, MachineId>, // `OwnedActivation::Prepare` boundary -> worker entry.
 }
 
 impl<'m, 'b> Analyzer<'m, 'b> {

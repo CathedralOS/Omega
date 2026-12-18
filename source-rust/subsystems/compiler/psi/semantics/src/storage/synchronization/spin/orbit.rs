@@ -1,14 +1,14 @@
-//! Decide a private retry by the entire orbit of its atomic update. XOR
-//! alternates between two words. Addition and subtraction modulo 2^width
-//! visit precisely the words that agree on the step's trailing zero bits.
+// Support module for `spin`: decides in closed form whether a private atomic
+// RMW retry (`FetchAdd`, `FetchSub`, `FetchXor`) ever reaches an exiting word
+// across its full modular or two-element orbit.
 use super::{Scalar, SpinCondition};
 use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue};
 use terminal_psi::AtomicReadModifyWrite as Rmw;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in super::super) struct Orbit<V> {
-    pub(super) operation: Rmw,
-    pub(super) operand: V,
+    pub(super) operation: Rmw, // Must be FetchAdd, FetchSub, or FetchXor; other RMWs return None in trip().
+    pub(super) operand: V,     // Step or XOR mask applied on every retry iteration.
 }
 
 impl<V> Orbit<V> {
@@ -24,8 +24,8 @@ impl<V> Orbit<V> {
 }
 
 pub(in super::super) enum Trip {
-    Stuck,
-    Returns(Option<Scalar>),
+    Stuck,                   // Every word on the reachable orbit keeps the retry condition true.
+    Returns(Option<Scalar>), // Orbit reaches an exit; Some(post) when the post-RMW word at exit is uniquely determined.
 }
 
 fn bits(value: Scalar, ty: IntegerType) -> Option<u128> {
@@ -121,9 +121,9 @@ impl Orbit<Scalar> {
 /// comparison. Toggling the sign bit maps signed order into unsigned rank.
 struct View {
     condition: SpinCondition,
-    mask: u128,
-    pivot: u128,
-    sign: u128,
+    mask: u128, // Bitmask clamped to the integer width; unmasked bits are zeroed before comparing.
+    pivot: u128, // Comparison pivot clamped to the integer width.
+    sign: u128, // Sign-bit mask (1 << (width - 1)) for signed types, 0 for unsigned; XORing converts signed order to unsigned rank.
 }
 
 impl View {

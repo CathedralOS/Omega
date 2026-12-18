@@ -1,6 +1,6 @@
-//! A polling loop can obtain its observed word from a helper. Follow its
-//! checked operations and tail delegates, then translate the single observation
-//! and its update back to the polling machine's borrowed storage and operands.
+// Support module for `spin`: classifies which boundaries and callees can
+// observe atomics, runs whole-module O(V + E) spin reachability, and traces
+// scalar-returning helpers back to a single observed cell and comparison.
 use super::{
     Arguments, Attempt, Comparison, Facts, ForwardedWait, Operand, Read, SpinCondition, Subjects,
     TargetMachineCallable, TerminalModule, Terminator, Trace, Word,
@@ -333,10 +333,10 @@ pub(super) fn may_any_machine_spin(
 
 #[derive(Clone, Copy, Default)]
 struct SpinState {
-    has_backedge: bool,
-    terminates: bool,
-    can_observe: bool,
-    reached: bool,
+    has_backedge: bool, // True if this machine's CFG contains a directed cycle.
+    terminates: bool,   // True if the machine contract promises Termination::Terminates.
+    can_observe: bool, // True if this machine directly or transitively observes a non-store atomic.
+    reached: bool,     // Visited flag for the forward walk from observer machines into callees.
 }
 
 /// Direct observers with their own control cycles were handled in the initial scan.

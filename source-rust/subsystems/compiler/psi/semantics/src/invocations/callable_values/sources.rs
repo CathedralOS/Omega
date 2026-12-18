@@ -1,4 +1,5 @@
-//! Incoming, written-argument, stored, and call-result callable value source extraction.
+// Extracts one-step scalar, SSA-join, written-argument, stored-projection, and
+// call-result origins for a `CallableValueQuery` (`callable_values` submodule).
 
 use super::*;
 
@@ -253,6 +254,9 @@ impl<'p> CallableValueView<'p> {
                 }
             {
                 match declaration.shape {
+                    // Expand small fixed arrays element-by-element so per-slot
+                    // writes stay precise; larger arrays fall through to the
+                    // general wildcard path rather than exploding query count.
                     terminal_psi::StructuralTypeShape::FixedArray { length, .. } => {
                         if let Some(count) = length.literal().filter(|count| *count <= 4096) {
                             let mut expanded = Vec::with_capacity(count as usize);

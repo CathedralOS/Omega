@@ -1,6 +1,6 @@
-//! Derive conservative body reach independently of a named machine's authored
-//! ceiling. Known bodies compose through their actual invocation edges; an
-//! unresolved code value contributes its complete retained callable contract.
+// Support module for `supply`: derives conservative per-machine service reach
+// by propagating dense service bitsets backwards over call edges and
+// materializing the result in CSR layout (`BodyServiceReaches`).
 
 use crate::callable_values::{CallableInvocationTarget, CallableValueProgram, CallableValueView};
 use semantic_vocabulary::{MachineId, ServiceId};
@@ -11,9 +11,9 @@ type Result<T> = std::result::Result<T, &'static str>;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BodyServiceReaches {
-    machines: Vec<MachineId>,
-    row_offsets: Vec<usize>,
-    row_services: Vec<ServiceId>,
+    machines: Vec<MachineId>,     // Strictly ascending machine IDs.
+    row_offsets: Vec<usize>, // CSR offsets into `row_services` (`len == machines.len() + 1`, or empty when `row_services` is empty).
+    row_services: Vec<ServiceId>, // Concatenated sorted service lists per machine.
 }
 
 fn machine_position(machines: &[MachineId], machine: MachineId) -> Option<usize> {
@@ -497,10 +497,10 @@ struct CallerLink {
 #[derive(Default)]
 pub struct ServiceCallers {
     machine_count: usize,
-    slots: Box<[CallerSlot]>,
-    links: Vec<CallerLink>,
-    first_pending: usize,
-    last_pending: usize,
+    slots: Box<[CallerSlot]>, // Lazily allocated on first non-self edge; indexed by callee position.
+    links: Vec<CallerLink>,   // Pooled reverse-edge nodes addressed by 1-based handles in `slots`.
+    first_pending: usize,     // 1-based head of the intrusive FIFO worklist (0 = empty).
+    last_pending: usize,      // 1-based tail of the intrusive FIFO worklist (0 = empty).
 }
 
 impl ServiceCallers {

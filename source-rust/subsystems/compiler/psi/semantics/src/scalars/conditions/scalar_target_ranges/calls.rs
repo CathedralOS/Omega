@@ -1,5 +1,5 @@
-//! Reconstruct a pending call prerequisite at the block that actually invokes
-//! the callee. Saved artifacts and source publication use the same derivation.
+// Reconstructs pending layout-dependent call, return, and array-extent
+// predicate conditions at the exact block that invokes or constructs them.
 
 use super::*;
 use terminal_psi::ScalarPredicateCondition;
@@ -136,6 +136,9 @@ fn layout_call_conditions_from(
                 } else {
                     None
                 };
+                // Skip reflexive tautologies (already proved) and clauses
+                // observing symbolic layouts (cannot be evaluated until
+                // generic parameters are instantiated).
                 let candidate = match &substituted {
                     Some(prop) if !is_reflexive_tautology(prop) => prop,
                     Some(_) => continue,

@@ -1,9 +1,29 @@
-//! First-floor exclusive lock-order summaries and cycle checking.
-//!
-//! Each machine body is summarized once, callee-first, by a forward dataflow
-//! pass that joins possibly-held locks by union and definitely-written release
-//! stores by intersection. Work is polynomial in the size of the body and the
-//! locks it touches, with no path-count or lock-count cutoff.
+// First-floor exclusive lock-order summaries, concurrent worker protocol
+// composition, and static interrupt preemption checking.
+//
+// Each machine body is summarized once, callee-first, by a forward dataflow
+// pass in `analyzer.rs` that joins possibly-held locks by union and
+// definitely-written release stores by intersection. Work is polynomial in the
+// size of the body and the locks it touches, with no path-count or lock-count
+// cutoff. `check_execution_order` then runs three checks over those summaries:
+// 1. Single-body self-reacquisition (`A < A`) and multi-edge cycles (`A < B < A`),
+//    including constraints composed from spawned asynchronous callbacks.
+// 2. Concurrent `OwnedActivation::Prepare` worker composition: remaps each
+//    worker's constraints and ordered signal events into the caller's actual
+//    `LockResource` coordinates and verifies both lock-order acyclicity and
+//    fixed-point protocol progress (`checks::check_worker_protocols`).
+// 3. Static interrupt preemption safety: verifies that no lock held while
+//    maskable interrupts may be enabled can be acquired by an installed handler
+//    on the same CPU, and that cross-context acquisitions remain acyclic.
+//
+// Scope boundary: we model single-cell exclusive lock acquisitions and
+// read-only signal waits. Unmodeled loops, opaque calls while holding a lock,
+// or unresolved aliases fail closed via `unresolved_binding` /
+// `unknown_while_holding` rather than guessing progress.
+//
+// Tests live in `tests.rs` (including randomized differential verification
+// against an explicit-state BFS model checker), `analyzer/path_write_tests.rs`,
+// and `checks.rs`.
 
 mod analyzer;
 mod checks;

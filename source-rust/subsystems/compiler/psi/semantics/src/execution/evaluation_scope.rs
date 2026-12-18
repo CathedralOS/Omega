@@ -1,13 +1,26 @@
-//! Read the proof declarations an evaluation entry demands for a particular dispatch selection.
+// Proof-declaration closure and hermeticity checks for build-time evaluation roots.
+//
+// Given a `ProofApplicationScope`, a root `ProofDeclarationId`, and the caller's
+// boundary-to-machine provider selections, we resolve the provider edges, compute
+// the reachable invocation closure (`ProofApplicationReachability`), and gather
+// every machine, call, state symbol, and transitive declaration dependency
+// needed to evaluate that root. Hermeticity enforcement over that closure
+// (empty service reach, no suspension/blocking, checked termination, and
+// recursive-edge coverage) lives in `requirements.rs`.
+
+// This module operates on the proof-application scope rather than lowered
+// `TerminalMachine` blocks. Crash-route exclusion for the emitted root body
+// is checked separately in `evaluation_crashes`.
+
 use terminal_psi::{ProofApplicationScope, ProofDeclarationId};
 
 mod requirements;
 pub use requirements::{declaration, evaluation_declaration};
 
 pub struct CompilerInvocationScope {
-    pub selected: Vec<(ProofDeclarationId, ProofDeclarationId)>,
-    pub closure: proof_applications::ProofApplicationReachability<ProofDeclarationId>,
-    pub dependencies: Vec<ProofDeclarationId>,
+    pub selected: Vec<(ProofDeclarationId, ProofDeclarationId)>, // `(requirement, supplied_impl)` provider bindings.
+    pub closure: proof_applications::ProofApplicationReachability<ProofDeclarationId>, // Reachable machines and invocation edges from root.
+    pub dependencies: Vec<ProofDeclarationId>, // All declarations and state symbols retained for this evaluation.
 }
 
 pub fn compiler_invocation_scope<'target>(

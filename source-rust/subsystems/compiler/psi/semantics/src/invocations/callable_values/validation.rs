@@ -1,4 +1,4 @@
-//! Callable value body lookup, boundary binding checks, and occurrence/actual validation.
+// Body lookup, boundary binding checks, and occurrence/actual validation for `CallableValueView`.
 
 use super::*;
 
@@ -247,8 +247,11 @@ impl<'p> CallableValueView<'p> {
                         .or_else(|| direct(&prior).then(|| prior.clone()));
                     if match (&left, right) {
                         (Some(left), Some(right)) => left.overlaps(&right),
+                        // Fail closed when either projection cannot be resolved to a concrete location.
                         _ => true,
                     } {
+                        // An earlier `InvokeOwned` cleanup may have mutated the callable's storage
+                        // without retiring it, so we widen the provenance to the contract ceiling.
                         if matches!(
                             action,
                             terminal_psi::TerminalAffineCleanupAction::InvokeOwned(_)

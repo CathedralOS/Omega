@@ -1,6 +1,6 @@
-//! Summarize finite paths through the ordinary direct calls of a checked root.
-//! A caller only resumes past a call if its callee has a normal path back.
-//! When tracking a required invocation, paths stop when they enter that callee.
+// Least-fixed-point reachability over direct synchronous calls in a checked
+// `TerminalModule`, deciding whether normal return is possible or must pass
+// through a required callee.
 
 use super::{
     CompletionGraphError, NormalCompletionDisposition, completion_disposition,
@@ -21,8 +21,8 @@ pub enum InvocationOnReturn {
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 struct BeforeInvocation {
-    enters: bool,
-    returns: bool,
+    enters: bool,  // Some finite direct-call path reaches the required callee.
+    returns: bool, // Some finite direct-call path returns normally without entering the required callee.
 }
 
 /// Read an exact checked Psi module. Unknown dispatch can return without
@@ -213,24 +213,24 @@ fn summarize_direct_paths(
 
 #[derive(Clone, Copy)]
 struct DirectBodySpan {
-    entry: u32,
-    block_start: u32,
-    block_end: u32,
+    entry: u32,       // Block offset relative to `block_start`.
+    block_start: u32, // Inclusive start in `DirectBodiesArena::blocks`.
+    block_end: u32,   // Exclusive end in `DirectBodiesArena::blocks`.
 }
 
 #[derive(Clone, Copy)]
 struct DirectBlockSpan {
-    call_start: u32,
-    call_end: u32,
-    succ_start: u32,
-    succ_end: u32,
-    returns: bool,
+    call_start: u32, // Inclusive start in `DirectBodiesArena::calls`.
+    call_end: u32,   // Exclusive end in `DirectBodiesArena::calls`.
+    succ_start: u32, // Inclusive start in `DirectBodiesArena::successors`.
+    succ_end: u32,   // Exclusive end in `DirectBodiesArena::successors`.
+    returns: bool,   // Block terminator can return normally to its caller.
 }
 
 #[derive(Default)]
 struct DirectBodiesArena {
-    calls: Vec<u32>,
-    successors: Vec<u32>,
+    calls: Vec<u32>,      // Catalog-sorted machine indices of direct callees.
+    successors: Vec<u32>, // Local block indices relative to each body's `block_start`.
     blocks: Vec<DirectBlockSpan>,
 }
 

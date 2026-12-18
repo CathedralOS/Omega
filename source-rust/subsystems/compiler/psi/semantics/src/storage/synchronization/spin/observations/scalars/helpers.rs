@@ -1,6 +1,6 @@
-//! A scalar helper can compute a retry predicate from the words its caller
-//! observed. Follow straight-line checked bodies and scalar tail delegation.
-//! Each replacement of the current machine follows a single call edge.
+// Support module for `observations::scalars`: inlines straight-line scalar
+// helper bodies and scalar tail-call chains into `Expressions` so retry
+// predicates can see through helper functions that test observed words.
 use super::{Expressions, Input};
 use crate::synchronization::facts::Facts;
 use crate::synchronization::spin::{Operand, constant};
@@ -22,6 +22,8 @@ impl Expressions {
         {
             return result;
         }
+        // Roll back any steps we appended before discovering an unsupported
+        // branch, loop, or boundary call, then fall back to an opaque call.
         self.steps.truncate(start);
         self.unresolved_call(&args)
     }
@@ -59,6 +61,8 @@ impl Expressions {
                         tail_arguments = actuals(&bindings, call.arguments)?;
                         use_tail_arguments = true;
                         let next_callee = direct(call)?;
+                        // Reject direct or mutual recursion so tail delegation
+                        // always terminates in finitely many steps.
                         if next_callee == callee || entered.get(&next_callee).is_some() {
                             return None;
                         }

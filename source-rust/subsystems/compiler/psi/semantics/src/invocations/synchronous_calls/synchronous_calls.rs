@@ -1,6 +1,20 @@
-//! Follow synchronous calls in published Psi, including explicitly supplied boundary implementations.
-//! Consumers choose the entry and provider bodies. This reader follows those edges and reports
-//! the reached machines, retained boundaries and service requirements.
+// Synchronous call-graph closure over published Terminal Psi, including
+// explicitly supplied boundary implementations.
+//
+// Consumers supply the entry roots and any resolved `(BoundaryMachineId,
+// MachineId)` provider bodies. Starting from those roots, `SynchronousCallGraph`
+// walks direct module invocations and boundary calls, and lazily resolves
+// computed `CallMachine` sites through `callable_values` on first encounter.
+// Because computed calls inherit their code values from the caller's actual
+// arguments, we run callable-value reachability from the closure's original
+// roots rather than restarting at each helper. The callable-value table is
+// cached behind a `OnceLock` (or borrowed from `ModuleAnalyses`) and reset
+// whenever `with_boundary_calls` installs new boundary mappings.
+
+// This module only follows synchronous call edges, scalar evaluation roots,
+// and declared service/callback `invokes` ceilings. Asynchronous task
+// scheduling, suspension frontiers, and cross-module linking live outside this
+// graph.
 
 mod scalar_conditions;
 mod scalar_roots;
@@ -47,16 +61,16 @@ fn repeated_machine(error: crate::descriptor_results::DescriptorGraphError) -> S
 }
 
 pub struct SynchronousCallClosure<'module> {
-    pub machines: Vec<&'module terminal_psi::TerminalMachine>,
-    pub boundaries: Vec<BoundaryMachineId>,
+    pub machines: Vec<&'module terminal_psi::TerminalMachine>, // Reached machine bodies in DFS discovery order (deduplicated).
+    pub boundaries: Vec<BoundaryMachineId>, // Sorted, deduplicated boundary declarations reached by the closure.
 }
 
 pub struct SynchronousCallGraph<'module> {
     module: &'module TerminalModule,
-    machine_slots: Cow<'module, MachineSlots>,
-    entry_bridge: Option<(BoundaryMachineId, MachineId)>,
-    boundary_calls: Vec<(BoundaryMachineId, MachineId)>,
-    callable_values: CallableValueSource<'module>,
+    machine_slots: Cow<'module, MachineSlots>, // Dense ID-to-index lookup; borrowed when constructed via `shared`.
+    entry_bridge: Option<(BoundaryMachineId, MachineId)>, // Optional single boundary-to-entry override checked before `boundary_calls`.
+    boundary_calls: Vec<(BoundaryMachineId, MachineId)>, // Sorted by `BoundaryMachineId`, strictly unique keys.
+    callable_values: CallableValueSource<'module>, // Lazily built/bound callable-value table; invalidated by `with_boundary_calls`.
 }
 
 /// Reads shared callable values from a `ModuleAnalyses` bundle without naming

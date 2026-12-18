@@ -1,5 +1,5 @@
-//! The bundle must give every closure the rows the free closure functions
-//! give.
+// Unit tests for `module_analyses`, verifying that shared closures,
+// invalidation walks, and machine-slot lookups match the standalone oracle.
 
 use super::*;
 use crate::descriptors::descriptor_results::{terminal_graph_closure, terminal_graph_rows};

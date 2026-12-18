@@ -1,5 +1,4 @@
-//! Trace a loaded integer to the version the read actually observed. Whole
-//! aggregate transfers take their source at the transfer's own instruction.
+// Traces loaded scalar values back through borrowed-storage writes and whole-aggregate copies for `scalar_target_ranges`.
 
 use semantic_vocabulary::{MachineId, ScalarTerm, ScalarType, ValueId};
 use terminal_psi::{TerminalMachine, TerminalModule};
@@ -36,6 +35,8 @@ fn hash_write_position(at: DescriptorPosition) -> u64 {
 #[derive(Default)]
 struct StorageWriteTable {
     entries: Vec<(DescriptorPosition, Vec<(DescriptorLocation, Stored)>)>,
+    // Stays `None` up to `STORAGE_WRITE_INLINE_LIMIT` entries so small machines scan linearly
+    // without allocating a probe table; promotes to a power-of-two open-addressed index beyond that.
     slots: Option<Box<[u32]>>,
 }
 
@@ -90,6 +91,7 @@ impl StorageWriteTable {
             }
             return;
         }
+        // Rehash at 70% load (`(n + 1) * 10 > cap * 7` avoids floating-point division).
         if let Some(slots) = &self.slots
             && (self.entries.len() + 1) * 10 > slots.len() * 7
         {
@@ -138,8 +140,8 @@ fn hash_visited_read(at: DescriptorPosition, location: &DescriptorLocation) -> u
 
 #[derive(Default)]
 struct VisitedReadSet {
-    entries: Vec<(u64, DescriptorPosition, DescriptorLocation)>,
-    slots: Option<Box<[u32]>>,
+    entries: Vec<(u64, DescriptorPosition, DescriptorLocation)>, // Caches the 64-bit hash so rehashes and probes skip re-hashing the path.
+    slots: Option<Box<[u32]>>, // `None` while `entries.len() <= VISITED_READ_INLINE_LIMIT`; power-of-two open-addressed table above it.
 }
 
 impl VisitedReadSet {
@@ -165,6 +167,7 @@ impl VisitedReadSet {
             }
             return true;
         }
+        // Rehash at 70% load (`(n + 1) * 10 > cap * 7` avoids floating-point division).
         if let Some(slots) = &self.slots
             && (self.entries.len() + 1) * 10 > slots.len() * 7
         {
