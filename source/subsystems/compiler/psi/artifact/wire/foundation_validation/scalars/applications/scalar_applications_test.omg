@@ -297,3 +297,161 @@ public machine test_sealed_operation_proofs_for_target_ranges()
         @mutable tiny_seal_scratch[..]
     ) == |sa|::ERR_CAPACITY);
 }
+
+public machine test_pending_and_sealed_heapsorts_72()
+    satisfies ScalarApplicationsTests::run
+    crashes? Trap
+{
+    mutable pending72: [u64; 72];
+    mutable scratch_u64: [u64; 72];
+    mutable seals72: [|sa|::SealedOperationCoord; 72];
+    mutable scratch_seals: [|sa|::SealedOperationCoord; 72];
+    mutable range_hashes: [u64; 12];
+    mutable expected_ranges: [|sa|::ExpectedRangeSpec; 24];
+    let empty_u64: [u64; 0] = [];
+    let empty_preds: [|sa|::ExpectedPredicateSpec; 0] = [];
+
+    // 72 unsorted pending owners (48 unique 100..570 step 10 + 24 dups) and
+    // 72 unsorted sealed operation coords (48 unique across 6 machines x 8 obligations + 24 dups).
+    fill_pending_72(@mutable pending72[..], 0u64);
+    fill_seals_72(@mutable seals72[..], 0u64);
+    fill_expected_24(@mutable range_hashes[..], @mutable expected_ranges[..], 0u64);
+
+    // 12 ranges matched by pending owners + 12 ranges discharged by sealed coordinates -> ERR_OK.
+    require_true(|sa|::validate_pending_conditions_and_ranges_with_seals(
+        @pending72[..],
+        @mutable scratch_u64[..],
+        @empty_u64[..],
+        @range_hashes[..],
+        @empty_preds[..],
+        @empty_preds[..],
+        @expected_ranges[..],
+        @seals72[..],
+        @mutable scratch_seals[..]
+    ) == |sa|::ERR_OK);
+
+    // Fail-closed twin 1: changing a pending-backed range's owner to a non-pending ID fails closed.
+    let saved_owner: u64 = expected_ranges[5u64].owner_id;
+    expected_ranges[5u64].owner_id = 9999u64;
+    require_true(|sa|::validate_pending_conditions_and_ranges_with_seals(
+        @pending72[..],
+        @mutable scratch_u64[..],
+        @empty_u64[..],
+        @range_hashes[..],
+        @empty_preds[..],
+        @empty_preds[..],
+        @expected_ranges[..],
+        @seals72[..],
+        @mutable scratch_seals[..]
+    ) == |sa|::ERR_PENDING_TARGET_RANGE);
+    expected_ranges[5u64].owner_id = saved_owner;
+
+    // Fail-closed twin 2: changing a sealed-backed range's obligation to an unsealed ID fails closed.
+    let saved_ob: u64 = expected_ranges[18u64].obligation_id;
+    expected_ranges[18u64].obligation_id = 99u64;
+    require_true(|sa|::validate_pending_conditions_and_ranges_with_seals(
+        @pending72[..],
+        @mutable scratch_u64[..],
+        @empty_u64[..],
+        @range_hashes[..],
+        @empty_preds[..],
+        @empty_preds[..],
+        @expected_ranges[..],
+        @seals72[..],
+        @mutable scratch_seals[..]
+    ) == |sa|::ERR_PENDING_TARGET_RANGE);
+    expected_ranges[18u64].obligation_id = saved_ob;
+
+    // Restored valid inputs succeed again with reused dirty scratch.
+    require_true(|sa|::validate_pending_conditions_and_ranges_with_seals(
+        @pending72[..],
+        @mutable scratch_u64[..],
+        @empty_u64[..],
+        @range_hashes[..],
+        @empty_preds[..],
+        @empty_preds[..],
+        @expected_ranges[..],
+        @seals72[..],
+        @mutable scratch_seals[..]
+    ) == |sa|::ERR_OK);
+
+    machine fill_pending_72(
+        dst: @mutable [u64],
+        i: u64
+    )
+        requires dst.length == 72u64 && i <= 72u64
+        terminates by 72u64 - i
+    {
+        transition i < 72u64 {
+            false -> {},
+            true -> {
+                let k: u64 = match i < 48u64 {
+                    true -> (i * 29u64 + 7u64) % 48u64,
+                    false -> ((i - 48u64) * 19u64 + 5u64) % 48u64
+                };
+                dst[i] = 100u64 + k * 10u64;
+                fill_pending_72(dst, i + 1u64)
+            }
+        }
+    }
+
+    machine fill_seals_72(
+        dst: @mutable [|sa|::SealedOperationCoord],
+        i: u64
+    )
+        requires dst.length == 72u64 && i <= 72u64
+        terminates by 72u64 - i
+    {
+        transition i < 72u64 {
+            false -> {},
+            true -> {
+                let k: u64 = match i < 48u64 {
+                    true -> (i * 29u64 + 13u64) % 48u64,
+                    false -> ((i - 48u64) * 17u64 + 1u64) % 48u64
+                };
+                dst[i] = |sa|::SealedOperationCoord {
+                    machine_id: (k / 8u64) + 1u64,
+                    obligation_id: (k % 8u64) + 1u64
+                };
+                fill_seals_72(dst, i + 1u64)
+            }
+        }
+    }
+
+    machine fill_expected_24(
+        hashes: @mutable [u64],
+        ranges: @mutable [|sa|::ExpectedRangeSpec],
+        i: u64
+    )
+        requires hashes.length == 12u64 && ranges.length == 24u64 && i <= 24u64
+        terminates by 24u64 - i
+    {
+        transition i < 24u64 {
+            false -> {},
+            true -> {
+                match i < 12u64 {
+                    true -> {
+                        let h: u64 = 5000u64 + i;
+                        hashes[i] = h;
+                        ranges[i] = |sa|::ExpectedRangeSpec {
+                            machine_id: 99u64,
+                            obligation_id: 99u64,
+                            owner_id: 100u64 + (i * 4u64) * 10u64,
+                            range_hash: h
+                        };
+                    },
+                    false -> {
+                        let k: u64 = (i - 12u64) * 4u64;
+                        ranges[i] = |sa|::ExpectedRangeSpec {
+                            machine_id: (k / 8u64) + 1u64,
+                            obligation_id: (k % 8u64) + 1u64,
+                            owner_id: 8888u64,
+                            range_hash: 99999u64
+                        };
+                    }
+                };
+                fill_expected_24(hashes, ranges, i + 1u64)
+            }
+        }
+    }
+}

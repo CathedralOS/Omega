@@ -496,53 +496,109 @@ public machine validate_pending_conditions_and_ranges_with_seals(
     )
         requires len <= buf.length
     {
-        match len <= 1u64 {
-            true -> {},
-            false -> outer(buf, len, 1u64)
+        transition len > 1u64 && !is_u64s_nondecreasing(@buf[..], len, 1u64) {
+            false -> {},
+            true -> {
+                heapify_u64(buf, len, len / 2u64);
+                extract_u64(buf, len)
+            }
         }
 
-        machine outer(
-            buf: @mutable [u64],
-            len: u64,
-            i: u64
-        )
-            requires len <= buf.length
-            requires i <= len
-            terminates by len - i
+        machine is_u64s_nondecreasing(
+            arr: @[u64],
+            count: u64,
+            idx: u64
+        ) -> bool
+            requires count <= arr.length && idx >= 1u64 && idx <= count
+            terminates by count - idx
         {
-            match i >= len {
-                true -> {},
-                false -> {
-                    let key: u64 = buf[i];
-                    shift_down(buf, key, i);
-                    outer(buf, len, i + 1u64)
+            transition idx < count {
+                false -> true,
+                true ->
+                    match arr[idx] < arr[idx - 1u64] {
+                        true -> false,
+                        false -> is_u64s_nondecreasing(arr, count, idx + 1u64)
+                    }
+            }
+        }
+
+        machine sift_down_u64(
+            arr: @mutable [u64],
+            heap_len: u64,
+            root: u64,
+            fuel: u64
+        )
+            requires heap_len <= arr.length && root < heap_len
+            terminates by fuel
+        {
+            transition fuel > 0u64 {
+                false -> {},
+                true -> {
+                    let rem_m1: u64 = (heap_len - root) - 1u64;
+                    match root < rem_m1 {
+                        false -> {},
+                        true -> {
+                            let tail: u64 = rem_m1 - root;
+                            let left: u64 = heap_len - tail;
+                            let best: u64 = match tail > 1u64 {
+                                true -> {
+                                    let right: u64 = heap_len - (tail - 1u64);
+                                    match arr[left] < arr[right] {
+                                        true -> right,
+                                        false -> left
+                                    }
+                                },
+                                false -> left
+                            };
+                            match arr[root] < arr[best] {
+                                false -> {},
+                                true -> {
+                                    let tmp: u64 = arr[root];
+                                    arr[root] = arr[best];
+                                    arr[best] = tmp;
+                                    sift_down_u64(arr, heap_len, best, fuel - 1u64)
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
 
-        machine shift_down(
-            buf: @mutable [u64],
-            key: u64,
-            j: u64
+        machine heapify_u64(
+            arr: @mutable [u64],
+            count: u64,
+            remaining: u64
         )
-            requires j < buf.length
-            terminates by j
+            requires count <= arr.length && remaining <= count
+            terminates by remaining
         {
-            match j == 0u64 {
+            transition remaining > 0u64 {
+                false -> {},
                 true -> {
-                    buf[0u64] = key;
-                },
-                false -> {
-                    let prev: u64 = buf[j - 1u64];
-                    match prev > key {
-                        true -> {
-                            buf[j] = prev;
-                            shift_down(buf, key, j - 1u64)
-                        },
-                        false -> {
-                            buf[j] = key;
-                        }
-                    }
+                    let root: u64 = remaining - 1u64;
+                    sift_down_u64(arr, count, root, 64u64);
+                    heapify_u64(arr, count, root)
+                }
+            }
+        }
+
+        machine extract_u64(
+            arr: @mutable [u64],
+            heap_len: u64
+        )
+            requires heap_len <= arr.length
+            terminates by heap_len
+        {
+            transition heap_len > 1u64 {
+                false -> {},
+                true -> {
+                    let last: u64 = heap_len - 1u64;
+                    let tmp: u64 = arr[0u64];
+                    arr[0u64] = arr[last];
+                    arr[last] = tmp;
+                    sift_down_u64(arr, last, 0u64, 64u64);
+                    extract_u64(arr, last)
                 }
             }
         }
@@ -601,53 +657,109 @@ public machine validate_pending_conditions_and_ranges_with_seals(
     )
         requires len <= buf.length
     {
-        match len <= 1u64 {
-            true -> {},
-            false -> outer_sealed(buf, len, 1u64)
+        transition len > 1u64 && !is_sealed_nondecreasing(@buf[..], len, 1u64) {
+            false -> {},
+            true -> {
+                heapify_sealed(buf, len, len / 2u64);
+                extract_sealed(buf, len)
+            }
         }
 
-        machine outer_sealed(
-            buf: @mutable [SealedOperationCoord],
-            len: u64,
-            i: u64
-        )
-            requires len <= buf.length
-            requires i <= len
-            terminates by len - i
+        machine is_sealed_nondecreasing(
+            arr: @[SealedOperationCoord],
+            count: u64,
+            idx: u64
+        ) -> bool
+            requires count <= arr.length && idx >= 1u64 && idx <= count
+            terminates by count - idx
         {
-            match i >= len {
-                true -> {},
-                false -> {
-                    let key: SealedOperationCoord = buf[i];
-                    shift_down_sealed(buf, key, i);
-                    outer_sealed(buf, len, i + 1u64)
+            transition idx < count {
+                false -> true,
+                true ->
+                    match sealed_coord_lt(arr[idx], arr[idx - 1u64]) {
+                        true -> false,
+                        false -> is_sealed_nondecreasing(arr, count, idx + 1u64)
+                    }
+            }
+        }
+
+        machine sift_down_sealed(
+            arr: @mutable [SealedOperationCoord],
+            heap_len: u64,
+            root: u64,
+            fuel: u64
+        )
+            requires heap_len <= arr.length && root < heap_len
+            terminates by fuel
+        {
+            transition fuel > 0u64 {
+                false -> {},
+                true -> {
+                    let rem_m1: u64 = (heap_len - root) - 1u64;
+                    match root < rem_m1 {
+                        false -> {},
+                        true -> {
+                            let tail: u64 = rem_m1 - root;
+                            let left: u64 = heap_len - tail;
+                            let best: u64 = match tail > 1u64 {
+                                true -> {
+                                    let right: u64 = heap_len - (tail - 1u64);
+                                    match sealed_coord_lt(arr[left], arr[right]) {
+                                        true -> right,
+                                        false -> left
+                                    }
+                                },
+                                false -> left
+                            };
+                            match sealed_coord_lt(arr[root], arr[best]) {
+                                false -> {},
+                                true -> {
+                                    let tmp: SealedOperationCoord = arr[root];
+                                    arr[root] = arr[best];
+                                    arr[best] = tmp;
+                                    sift_down_sealed(arr, heap_len, best, fuel - 1u64)
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
 
-        machine shift_down_sealed(
-            buf: @mutable [SealedOperationCoord],
-            key: SealedOperationCoord,
-            j: u64
+        machine heapify_sealed(
+            arr: @mutable [SealedOperationCoord],
+            count: u64,
+            remaining: u64
         )
-            requires j < buf.length
-            terminates by j
+            requires count <= arr.length && remaining <= count
+            terminates by remaining
         {
-            match j == 0u64 {
+            transition remaining > 0u64 {
+                false -> {},
                 true -> {
-                    buf[0u64] = key;
-                },
-                false -> {
-                    let prev: SealedOperationCoord = buf[j - 1u64];
-                    match sealed_coord_lt(key, prev) {
-                        true -> {
-                            buf[j] = prev;
-                            shift_down_sealed(buf, key, j - 1u64)
-                        },
-                        false -> {
-                            buf[j] = key;
-                        }
-                    }
+                    let root: u64 = remaining - 1u64;
+                    sift_down_sealed(arr, count, root, 64u64);
+                    heapify_sealed(arr, count, root)
+                }
+            }
+        }
+
+        machine extract_sealed(
+            arr: @mutable [SealedOperationCoord],
+            heap_len: u64
+        )
+            requires heap_len <= arr.length
+            terminates by heap_len
+        {
+            transition heap_len > 1u64 {
+                false -> {},
+                true -> {
+                    let last: u64 = heap_len - 1u64;
+                    let tmp: SealedOperationCoord = arr[0u64];
+                    arr[0u64] = arr[last];
+                    arr[last] = tmp;
+                    sift_down_sealed(arr, last, 0u64, 64u64);
+                    extract_sealed(arr, last)
                 }
             }
         }
