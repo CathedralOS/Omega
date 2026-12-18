@@ -363,3 +363,162 @@ public machine test_semantic_bindings_and_permission_scoping(
     );
     require_true(bad_disp.err == |db|::ERR_INVALID_DISPOSITION);
 }
+
+machine fill_unbounded_subjects_and_decisions(
+    subjects: @mutable [|db|::PolicySubjectEntry],
+    decisions: @mutable [|db|::PolicyDecisionEntry],
+    idx: u64
+)
+    requires subjects.length == 32u64 && decisions.length == 24u64 && idx <= 32u64
+    terminates by 32u64 - idx
+{
+    transition idx < 32u64 {
+        true -> {
+            // Descending digests (1000 - idx) to exercise binary search + shift past MAX_SUBJECTS (16).
+            // First 24 (digests 1000..977) are required; last 8 (digests 976..969) are non-blocking.
+            let digest: u64 = 1000u64 - idx;
+            let req: bool = idx < 24u64;
+            subjects[idx] = |db|::PolicySubjectEntry { kind: |db|::SUBJ_ROW, digest_id: digest, required: req };
+            match idx < 24u64 {
+                true -> {
+                    decisions[idx] = |db|::PolicyDecisionEntry {
+                        kind: |db|::SUBJ_ROW,
+                        digest_id: digest,
+                        disposition: |db|::DISP_ACCEPT
+                    };
+                },
+                _ -> {}
+            };
+            fill_unbounded_subjects_and_decisions(subjects, decisions, idx + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine fill_unbounded_bindings36(
+    inputs: @mutable [|db|::SemanticBindingInput],
+    idx: u64
+)
+    requires inputs.length == 36u64 && idx <= 36u64
+    terminates by 36u64 - idx
+{
+    transition idx < 36u64 {
+        true -> {
+            // 12 consumers (100..111) x 3 distinct roles (0, 1, 2) => 36 bindings (> MAX_BINDINGS = 16), 12 groups of 3.
+            let consumer_id: u64 = 100u64 + (idx / 3u64);
+            let role: u8 = (idx % 3u64) as u8;
+            inputs[idx] = |db|::SemanticBindingInput {
+                consumer_id: consumer_id,
+                has_custody: true,
+                in_roster: true,
+                purpose: |db|::PURPOSE_PRODUCT,
+                target_id: 10u32,
+                has_build_exec_profile: true,
+                build_exec_profile: 20u32,
+                role: role
+            };
+            fill_unbounded_bindings36(inputs, idx + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+public machine test_unbounded_policy_decisions_and_consumer_bindings_slices(
+    _bufs: @mutable PolicyTestBufs
+)
+    satisfies PolicyDecisionsAndBindingsTests::run
+    crashes? Trap
+{
+    // 1. 32 subjects (24 required + 8 non-blocking) > MAX_SUBJECTS = 16.
+    mutable raw_subj32: [|db|::PolicySubjectEntry; 32];
+    mutable decs24: [|db|::PolicyDecisionEntry; 24];
+    fill_unbounded_subjects_and_decisions(@mutable raw_subj32[..], @mutable decs24[..], 0u64);
+
+    mutable sorted_subj32: [|db|::PolicySubjectEntry; 32];
+    mutable sorted_decs24: [|db|::PolicyDecisionEntry; 24];
+    let ok_dec: |db|::DecisionResolutionResult = |db|::resolve_package_policy_decisions_into(
+        42u64,
+        42u64,
+        @raw_subj32[..],
+        @decs24[..],
+        @mutable sorted_subj32[..],
+        @mutable sorted_decs24[..]
+    );
+    require_true(ok_dec.err == |db|::DEC_OK && ok_dec.decision_count == 24u64 && ok_dec.all_accepted);
+    require_true(sorted_decs24[0u64].digest_id == 977u64 && sorted_decs24[23u64].digest_id == 1000u64);
+
+    // Negative twin 1: undersized subject scratch (16 < 32) fails closed with ERR_CAPACITY.
+    mutable short_subj: [|db|::PolicySubjectEntry; 16];
+    let cap_subj: |db|::DecisionResolutionResult = |db|::resolve_package_policy_decisions_into(
+        42u64,
+        42u64,
+        @raw_subj32[..],
+        @decs24[..],
+        @mutable short_subj[..],
+        @mutable sorted_decs24[..]
+    );
+    require_true(cap_subj.err == |db|::ERR_CAPACITY);
+
+    // Negative twin 2: undersized decision output (16 < 24) fails closed with ERR_CAPACITY.
+    mutable short_dec: [|db|::PolicyDecisionEntry; 16];
+    let cap_dec: |db|::DecisionResolutionResult = |db|::resolve_package_policy_decisions_into(
+        42u64,
+        42u64,
+        @raw_subj32[..],
+        @decs24[..],
+        @mutable sorted_subj32[..],
+        @mutable short_dec[..]
+    );
+    require_true(cap_dec.err == |db|::ERR_CAPACITY);
+
+    // Negative twin 3: missing 24th decision fails closed with ERR_MISSING_DECISION.
+    let miss_dec: |db|::DecisionResolutionResult = |db|::resolve_package_policy_decisions_into(
+        42u64,
+        42u64,
+        @raw_subj32[..],
+        @decs24[0u64..23u64],
+        @mutable sorted_subj32[..],
+        @mutable sorted_decs24[..]
+    );
+    require_true(miss_dec.err == |db|::ERR_MISSING_DECISION);
+
+    // Negative twin 4: duplicate decision at index 23 fails closed with ERR_DUPLICATE_DECISION.
+    decs24[23u64].digest_id = decs24[0u64].digest_id;
+    let dup_dec: |db|::DecisionResolutionResult = |db|::resolve_package_policy_decisions_into(
+        42u64,
+        42u64,
+        @raw_subj32[..],
+        @decs24[..],
+        @mutable sorted_subj32[..],
+        @mutable sorted_decs24[..]
+    );
+    require_true(dup_dec.err == |db|::ERR_DUPLICATE_DECISION);
+
+    // 2. 36 consumer semantic bindings (> MAX_BINDINGS = 16) grouped into 12 consumer groups of 3.
+    mutable inputs36: [|db|::SemanticBindingInput; 36];
+    fill_unbounded_bindings36(@mutable inputs36[..], 0u64);
+    mutable seen36: [|db|::RoleKey; 36];
+    mutable groups12: [|db|::ConsumerGroup; 12];
+    let ok_bind: |db|::BindingsValidationResult = |db|::semantic_bindings_by_consumer_into(
+        @inputs36[..],
+        10u32,
+        true,
+        20u32,
+        @mutable seen36[..],
+        @mutable groups12[..]
+    );
+    require_true(ok_bind.err == |db|::BIND_OK && ok_bind.group_count == 12u64);
+    require_true(groups12[0u64].binding_count == 3u64 && groups12[11u64].binding_count == 3u64);
+
+    // Negative twin 1: undersized seen_roles scratch (16 < 36) fails closed with ERR_CAPACITY.
+    mutable short_seen: [|db|::RoleKey; 16];
+    require_true(|db|::semantic_bindings_by_consumer_into(@inputs36[..], 10u32, true, 20u32, @mutable short_seen[..], @mutable groups12[..]).err == |db|::ERR_CAPACITY);
+
+    // Negative twin 2: undersized groups_out (8 < 12) fails closed with ERR_CAPACITY.
+    mutable short_groups: [|db|::ConsumerGroup; 8];
+    require_true(|db|::semantic_bindings_by_consumer_into(@inputs36[..], 10u32, true, 20u32, @mutable seen36[..], @mutable short_groups[..]).err == |db|::ERR_CAPACITY);
+
+    // Negative twin 3: duplicate role at index 35 fails closed with ERR_DUPLICATE_CONSUMER_ROLE.
+    inputs36[35u64].role = inputs36[33u64].role;
+    require_true(|db|::semantic_bindings_by_consumer_into(@inputs36[..], 10u32, true, 20u32, @mutable seen36[..], @mutable groups12[..]).err == |db|::ERR_DUPLICATE_CONSUMER_ROLE);
+}
