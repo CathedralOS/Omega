@@ -43,6 +43,7 @@ use semantic-records/storage/value_ids.omg as vids;
 use worker-budget/worker_budget.omg as wbud;
 use declaration-identity/symbol.omg as sym;
 use declaration-scope/declaration_scope.omg as dscope;
+use source-provenance/source_provenance.omg as sprov;
 use graphs/reach.omg as greach;
 use language-core/build_ops.omg as bops;
 use language-core/core_vocabulary.omg as cvocab;
@@ -447,6 +448,99 @@ public machine fe_custody_kind(
     kind: u8
 ) -> |dscope|::DeclarationCustody {
     |dscope|::custody_kind(kind)
+}
+
+public machine fe_scope_words_per_row(
+    package_count: u64
+) -> u64 {
+    |dscope|::scope_words_per_row(package_count)
+}
+
+public machine fe_scope_from_direct_dependencies_slices(
+    header: @mutable |dscope|::PackageDeclarationScopeHeader,
+    package_storage: @mutable [|sprov|::PackageKeyIdentity],
+    allow_words: @mutable [u64],
+    packages: @[|sprov|::PackageKeyIdentity],
+    edge_requesters: @[|sprov|::PackageKeyIdentity],
+    edge_owners: @[|sprov|::PackageKeyIdentity]
+) -> bool
+    requires edge_requesters.length == edge_owners.length
+{
+    |dscope|::scope_from_direct_dependencies_slices(header, package_storage, allow_words, packages, edge_requesters, edge_owners)
+}
+
+public machine fe_scope_allows_declaration_selection_slices(
+    header: @|dscope|::PackageDeclarationScopeHeader,
+    packages: @[|sprov|::PackageKeyIdentity],
+    allow_words: @[u64],
+    requester: |sprov|::PackageKeyIdentity,
+    owner: |sprov|::PackageKeyIdentity
+) -> bool {
+    |dscope|::scope_allows_declaration_selection_slices(header, packages, allow_words, requester, owner)
+}
+
+public machine fe_scope_owner_count_slices(
+    header: @|dscope|::PackageDeclarationScopeHeader,
+    packages: @[|sprov|::PackageKeyIdentity],
+    allow_words: @[u64],
+    requester: |sprov|::PackageKeyIdentity
+) -> u64 {
+    |dscope|::scope_owner_count_slices(header, packages, allow_words, requester)
+}
+
+public machine fe_scope_require_current_slices(
+    has_previous: bool,
+    previous_header: @|dscope|::PackageDeclarationScopeHeader,
+    previous_packages: @[|sprov|::PackageKeyIdentity],
+    previous_allow_words: @[u64],
+    has_current: bool,
+    current_header: @|dscope|::PackageDeclarationScopeHeader,
+    current_packages: @[|sprov|::PackageKeyIdentity],
+    current_allow_words: @[u64],
+    requesters: @[|sprov|::PackageKeyIdentity]
+) -> u8 {
+    |dscope|::scope_require_current_slices(
+        has_previous,
+        previous_header,
+        previous_packages,
+        previous_allow_words,
+        has_current,
+        current_header,
+        current_packages,
+        current_allow_words,
+        requesters
+    )
+}
+
+public machine fe_require_declaration_selection_slices(
+    requester: |dscope|::DeclarationCustody,
+    owner: |dscope|::DeclarationCustody,
+    has_scope: bool,
+    header: @|dscope|::PackageDeclarationScopeHeader,
+    packages: @[|sprov|::PackageKeyIdentity],
+    allow_words: @[u64]
+) -> u8 {
+    |dscope|::require_declaration_selection_slices(requester, owner, has_scope, header, packages, allow_words)
+}
+
+public machine fe_name_table_insert_slice(
+    header: @mutable |dscope|::PackageNameTableHeader,
+    entries: @mutable [|dscope|::PackageNameEntry],
+    bytes: @mutable [u8],
+    key: |sprov|::PackageKeyIdentity,
+    name: @[u8]
+) -> bool {
+    |dscope|::name_table_insert_slice(header, entries, bytes, key, name)
+}
+
+public machine fe_format_package_label_from_table_slices(
+    header: @|dscope|::PackageNameTableHeader,
+    entries: @[|dscope|::PackageNameEntry],
+    bytes: @[u8],
+    identity: |sprov|::PackageKeyIdentity,
+    out: @mutable [u8]
+) -> |dscope|::PackageLabelResult {
+    |dscope|::format_package_label_from_table_slices(header, entries, bytes, identity, out)
 }
 
 // 40. graphs/reach.omg
