@@ -1,5 +1,4 @@
-//! Generated cleanup entries use ordinary invocation and requirement rows.
-//! Only the source producer pass mints them; discharge checks the exact rows.
+// Materializes owned `dropped by` cleanup invocations and requirement rows, computes their write ceilings, and classifies descriptor-graph refusal reasons.
 
 use arena::IdTable;
 use semantic_vocabulary::{EdgeId, InvocationSite, MachineId, StructuralTypeId};
@@ -12,8 +11,8 @@ use terminal_check_tables::{
 use terminal_psi::{OwnedCleanupInvocation, StructuralArgument, TerminalAffineCleanupAction};
 
 pub(crate) struct Catalog<'a> {
-    machines: IdTable<MachineId, &'a terminal_psi::TerminalMachine>,
-    types: IdTable<StructuralTypeId, &'a terminal_psi::StructuralTypeDeclaration>,
+    machines: IdTable<MachineId, &'a terminal_psi::TerminalMachine>, // Dense machine lookup for validating cleanup targets.
+    types: IdTable<StructuralTypeId, &'a terminal_psi::StructuralTypeDeclaration>, // Dense structural-type lookup for cleanup subjects.
 }
 impl<'a> Catalog<'a> {
     pub(crate) fn new(module: &'a terminal_psi::TerminalModule) -> Result<Self, &'static str> {
@@ -146,11 +145,11 @@ fn intern_actual(
 /// to avoid O(S^2) `Vec::insert` shifts.
 #[derive(Default)]
 struct MachineCleanupSiteIndex {
-    active_machine: Option<semantic_vocabulary::MachineId>,
-    raw_sites: Vec<InvocationSite>,
-    existing_counts: Vec<(InvocationSite, usize)>,
-    minted_slots: Vec<Option<(u64, u32)>>,
-    dirty_minted_slots: Vec<usize>,
+    active_machine: Option<semantic_vocabulary::MachineId>, // Machine whose `existing_counts` and `minted_slots` are currently loaded.
+    raw_sites: Vec<InvocationSite>, // Reusable scratch buffer for sorting existing cleanup sites.
+    existing_counts: Vec<(InvocationSite, usize)>, // Sorted run-length counts of pre-existing cleanup invocation rows.
+    minted_slots: Vec<Option<(u64, u32)>>, // Power-of-two open-addressed set of `(edge_raw, action_ordinal)` minted in this pass.
+    dirty_minted_slots: Vec<usize>, // Occupied indices in `minted_slots` so switching machines resets in O(minted) instead of O(capacity).
     minted_count: usize,
 }
 
@@ -482,11 +481,11 @@ pub(crate) fn materialize(elaboration: &mut Elaboration) -> Checked<()> {
 
 #[derive(Clone)]
 pub(crate) struct Write {
-    pub edge: semantic_vocabulary::EdgeId,
-    pub action_ordinal: u32,
-    pub captured: terminal_semantics::descriptor_lifetimes::DescriptorLocation,
-    pub backing: terminal_semantics::descriptor_lifetimes::DescriptorLocation,
-    pub content: terminal_check_tables::bindings::Content,
+    pub edge: semantic_vocabulary::EdgeId, // Outgoing edge whose cleanup roster performs this write.
+    pub action_ordinal: u32,               // 0-based index within the edge's cleanup roster.
+    pub captured: terminal_semantics::descriptor_lifetimes::DescriptorLocation, // Carrier-relative location through which the cleanup writes.
+    pub backing: terminal_semantics::descriptor_lifetimes::DescriptorLocation, // Resolved caller backing storage invalidated by this write.
+    pub content: terminal_check_tables::bindings::Content, // `Vacated` for the owned subject itself; `Overwritten` for carried mutable views/refs.
 }
 
 /// A by-value consumer can write through mutable references its value carries.
@@ -1251,6 +1250,9 @@ pub(crate) fn edge_entry_points(
     Ok(entries.map(|edge, point| point.unwrap_or(ProgramPoint::Edge(edge))))
 }
 
+// @Volatile: the literal detail strings below must stay in sync with
+// `terminal_semantics::descriptor_results` error messages so IR/correspondence
+// defects stay classified as `ForeignIdentity` rather than `Unsupported`.
 /// Separate broken IR/correspondence defects from genuine replay or analysis
 /// limits when `terminal_semantics` descriptor graph preparation or call
 /// lifetime reconstruction fails.
@@ -1319,6 +1321,8 @@ pub(in crate::storage) fn descriptor_graph_refusal_reason(
     }
 }
 
+// @Volatile: keep these detail strings in sync with `terminal_semantics`
+// captured-storage-family validation errors.
 /// Separate broken IR/stale coordinate defects from genuine analysis limits
 /// when captured storage family resolution or address validation fails.
 pub(in crate::storage) fn storage_family_refusal_reason(detail: &str) -> RefusalReason {

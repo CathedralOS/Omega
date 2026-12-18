@@ -1,3 +1,5 @@
+// Binds callee `requires` clauses (`AtCall`) and logical theorem applications (`TheoremSubjects`) to caller storage observations at a call site or edge.
+
 use super::super::*;
 use super::canonical_segment;
 
@@ -6,18 +8,18 @@ pub(crate) struct AtCall<'s, 'a> {
     pub(in crate::storage::places) storage: &'s Storage<'a>,
     pub(in crate::storage::places) references: &'s mut DescriptorAnalysis<'a>,
     pub(in crate::storage::places) tables: &'s MachineTables,
-    pub(in crate::storage::places) scalars: Vec<ValueId>,
+    pub(in crate::storage::places) scalars: Vec<ValueId>, // Scalar actuals in the callee's scalar lane order.
     /// The record actuals, in the callee's structural lane order.
     pub(in crate::storage::places) places: Vec<Lineage>,
     pub(in crate::storage::places) callee_formals:
-        &'s [terminal_psi::StructuralParameterDeclaration],
-    pub(in crate::storage::places) extent_owner: Option<MachineId>,
+        &'s [terminal_psi::StructuralParameterDeclaration], // Callee structural parameters indexed by `formal.position`.
+    pub(in crate::storage::places) extent_owner: Option<MachineId>, // Callee machine ID when resolving const-array/nominal call matches.
     /// The invocation whose checked nominal correspondence relates a
     /// const-generic record actual to the callee's own instance of that
     /// record type. Absent where no invocation supplies the inputs.
     pub(in crate::storage::places) site: Option<terminal_psi::CallSite>,
-    pub(in crate::storage::places) block: BlockId,
-    pub(in crate::storage::places) up_to: usize,
+    pub(in crate::storage::places) block: BlockId, // Block containing the call or edge observation point.
+    pub(in crate::storage::places) up_to: usize, // Operation prefix length before the call (or `block.operations.len()` on an edge).
     pub(in crate::storage::places) concerns: Construct,
 }
 

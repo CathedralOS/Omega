@@ -1,10 +1,5 @@
-//! A call owes its caller two separate promises: its possible waits fit the
-//! caller's contract, and the source acknowledges each one. Markers
-//! describe a call; they never turn a synchronous operation into a pause.
-//!
-//! The check reads canonical calls, not side-table claims. A source tail
-//! call keeps its interface on the jump that reuses its frame. Inferred
-//! contracts are the least fixed point of those same call envelopes.
+// Checks operational effect ceilings (may/must suspend and block, must crash),
+// call acknowledgements, and suspension crossing rosters against lowered calls.
 
 use semantic_vocabulary::{
     CallableContractId, ContractId, InvocationSite, MachineId, TargetMachineCallable,
@@ -23,7 +18,7 @@ struct Call {
     contract: Option<CallableContractId>,
     required_contract: Option<ContractId>,
     acknowledgement: CallAcknowledgement,
-    tail: bool,
+    tail: bool, // True only for frame-reusing tail-call jumps whose target lives on the formation row.
 }
 
 fn at(site: CallSite) -> Construct {
@@ -45,6 +40,8 @@ fn inferred_flag_hint(machine: &TerminalMachine, axis: usize) -> bool {
     published(machine)[axis]
 }
 
+// Three-tier lookup for `BlockId -> slice index`: small CFGs scan linearly to
+// avoid allocating, dense 1-based IDs index directly, and sparse IDs binary-search.
 enum BlockIndex {
     Linear,
     Dense,
@@ -159,6 +156,9 @@ fn compute_machine_must(
     calls: &[Call],
     call_must: impl Fn(&Call) -> [bool; 2],
 ) -> [bool; 2] {
+    // 2-bit mask per block: bit 0 = must-suspend, bit 1 = must-block;
+    // `UNREACHED` marks unvisited blocks so the first predecessor initializes
+    // the mask instead of intersecting with zero.
     const UNREACHED: u8 = u8::MAX;
     if calls.is_empty()
         || !calls.iter().any(|call| {
@@ -291,9 +291,9 @@ fn compute_machine_must(
 }
 
 struct CallEnvelopeRecord {
-    fixed_flags: [bool; 2],
-    callee_start: usize,
-    callee_end: usize,
+    fixed_flags: [bool; 2], // [may_suspend, may_block] from fixed contracts, boundaries, or selected ceilings.
+    callee_start: usize, // Start offset into `call_callee_positions` for machine callees solved by fixpoint.
+    callee_end: usize,   // Exclusive end offset into `call_callee_positions`.
 }
 
 fn build_reverse_caller_csr(
@@ -316,6 +316,9 @@ fn build_reverse_caller_csr(
     (offsets, callers)
 }
 
+// Least fixed point over reverse caller edges: axes pinned by an explicit
+// declared ceiling (`Some(_)`) stay fixed and block upward propagation; `None`
+// axes inherit `true` from any reachable callee.
 fn propagate_inferred_operational_worklist(
     declared_flags: &[[Option<bool>; 2]],
     base_flags: &[[bool; 2]],

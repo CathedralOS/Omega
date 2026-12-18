@@ -1,15 +1,18 @@
+// Support for `reuse`: carries generic proof evidence and selected conformance
+// refinement proofs onto a specialization without running proof search.
+
 use super::*;
 
 /// Proofs reused by a specialization from its generic body and selected conformance proofs.
 pub(crate) struct Carry<'a> {
-    pub(super) specialization: MachineId,
-    pub(super) instantiation: Instantiation,
-    requirements: crate::effects::ceilings::MachineIdLookup<'a>,
-    applications: crate::effects::ceilings::MachineIdLookup<'a>,
-    /// The generic body's tables and its verdicts.
+    pub(super) specialization: MachineId, // Specialized machine being certified.
+    pub(super) instantiation: Instantiation, // Inferred type/value/width bindings from generic -> specialization.
+    requirements: crate::effects::ceilings::MachineIdLookup<'a>, // Generic machine-parameter requirement IDs.
+    applications: crate::effects::ceilings::MachineIdLookup<'a>, // Applied generic machines (keep own contracts; no selection).
+    // Generic body's tables and proved verdicts.
     pub(super) template: &'a MachineTables,
     pub(super) found: &'a IdTable<ObligationId, Checked<Discharged>>,
-    /// The specialization's tables and lowered form.
+    // Specialization's tables, lowered body, and chosen implementations.
     pub(super) tables: &'a MachineTables,
     pub(super) lowered: &'a TerminalMachine,
     pub(super) selections: &'a [Selection<'a>],
@@ -19,7 +22,7 @@ pub(crate) struct Carry<'a> {
 pub(super) struct Witness<'a> {
     pub(super) tables: &'a MachineTables,
     pub(super) verdicts: &'a IdTable<ObligationId, Checked<Discharged>>,
-    pub(super) invocation: InvocationId,
+    pub(super) invocation: InvocationId, // The sole call to the chosen implementation inside machine 1.
     /// Number of scalar parameters forwarded in order.
     pub(super) formals: usize,
     /// Scalar value returned by the call, if any.
@@ -500,7 +503,8 @@ impl Carry<'_> {
             .get(row)
             .ok_or_else(unavailable)?
             .justification;
-        // ponytail: scans both knowledge tables per citation; index by justification if needed.
+        // @Speed: scans both knowledge tables linearly per citation; index by
+        // justification if specialized machines with large knowledge tables show up.
         let nth = self
             .template
             .knowledge

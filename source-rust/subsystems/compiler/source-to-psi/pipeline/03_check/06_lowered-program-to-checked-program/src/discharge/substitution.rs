@@ -1,4 +1,4 @@
-//! Call-site actuals, clause substitution and result/storage knowledge equations.
+// Substitutes callee and collection clauses over call actuals, erased terms, and storage bindings, and derives operation result equations.
 
 use super::{Discharged, refusal};
 use crate::calls::call_contracts;
@@ -625,7 +625,7 @@ pub(crate) fn erased_actuals(
 /// (`Signature::formal_values`), so it never collides with a runtime formal;
 /// every other name is the runtime bindings' to resolve.
 pub(crate) struct ErasedTerms<'a> {
-    pub(crate) terms: &'a [(ValueId, ScalarTerm)],
+    pub(crate) terms: &'a [(ValueId, ScalarTerm)], // (erased_formal_id, supplied_term) pairs; IDs follow result pseudo-value so they never collide with runtime formals.
     pub(crate) runtime: &'a mut dyn Bindings<Error = Unbound>,
 }
 

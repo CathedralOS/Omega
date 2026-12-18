@@ -1,3 +1,5 @@
+// Support module defining `SyntaxTextOwner` and `RetainedSource` with process-wide generation IDs and lazy open-addressed lookup.
+
 use arena::Handle;
 use std::borrow::Borrow;
 use std::sync::{
@@ -5,11 +7,17 @@ use std::sync::{
     atomic::{AtomicU32, Ordering},
 };
 
+// :RetainedTextGeneration
+// Every retained source buffer gets a unique process-wide monotonic generation
+// ID (`arena_index` is always 1). Because these IDs are independent of syntax
+// page generations, `PageRelocation` leaves `Handle<RetainedSource>` untouched,
+// and `Record::read` remaps serialized generations onto fresh process-wide IDs
+// so decoded forests cannot collide with live ones.
 static NEXT_SOURCE_GENERATION: AtomicU32 = AtomicU32::new(1);
 
 #[derive(Clone)]
 pub struct RetainedSource {
-    generation: u32,
+    generation: u32, // Nonzero process-wide generation from `NEXT_SOURCE_GENERATION`.
     text: Arc<str>,
 }
 
@@ -17,8 +25,12 @@ pub trait SyntaxTextContext {
     fn source_text(&self, source: Handle<RetainedSource>) -> &str;
 }
 
+// Below 8 retained files, a linear scan over `sources` touches at most two
+// cache lines and avoids allocating a hash table for single-file parses.
 const GENERATION_INDEX_THRESHOLD: usize = 8;
 
+// Fibonacci multiplicative mix (golden ratio 2^32 / phi) to spread sequential
+// generation IDs across power-of-two bucket indices before masking.
 #[inline]
 const fn hash_generation(generation: u32) -> usize {
     let mixed = generation.wrapping_mul(0x9e37_79b9);
@@ -33,7 +45,7 @@ fn missing_retained_source() -> ! {
 
 #[derive(Clone, Default)]
 pub struct SyntaxTextOwner {
-    sources: Vec<RetainedSource>,
+    sources: Vec<RetainedSource>, // Kept strictly sorted by ascending `generation` for binary/merge joins.
     /// Open-addressed power-of-2 index `(generation, one_based_source_index)` built
     /// once `sources.len() >= GENERATION_INDEX_THRESHOLD` (`0` = empty slot).
     generation_buckets: Vec<(u32, u32)>,
@@ -82,6 +94,8 @@ impl SyntaxTextOwner {
         if new_len < GENERATION_INDEX_THRESHOLD {
             return;
         }
+        // Maintain a <= 70% load factor (`new_len * 10 >= buckets * 7` avoids
+        // division and floating-point arithmetic) so linear probe chains stay short.
         if self.generation_buckets.is_empty()
             || new_len.saturating_mul(10) >= self.generation_buckets.len().saturating_mul(7)
         {
@@ -208,6 +222,8 @@ impl SyntaxTextContext for SyntaxTextOwner {
             "invalid retained syntax source handle"
         );
         let generation = source.generation();
+        // Fast path for parsing and single-file passes, which repeatedly resolve
+        // identifiers from the most recently retained source buffer.
         if let Some(last) = self.sources.last()
             && last.generation == generation
         {

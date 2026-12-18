@@ -6,6 +6,8 @@
 //! subset checks, and bit-scan iteration for dependency graphs and topological
 //! wave batching.
 
+// Support module for `source_files`: dense bitset over file indices and `SourceId`s.
+
 use source_text::SourceId;
 
 const INLINE_WORDS: usize = 4;
@@ -15,8 +17,8 @@ const INLINE_BITS: usize = INLINE_WORDS * 64;
 /// spill beyond 256).
 #[derive(Debug, Clone, Default)]
 pub struct FileSet {
-    inline_words: [u64; INLINE_WORDS],
-    spill_words: Vec<u64>,
+    inline_words: [u64; INLINE_WORDS], // Indices 0..256 stored inline with zero heap allocation.
+    spill_words: Vec<u64>, // Indices >= 256; may keep trailing zero words after removals (trimmed by `active_spill_len`).
 }
 
 impl FileSet {
@@ -317,6 +319,7 @@ impl Iterator for FileSetIter<'_> {
             self.current_word = word;
         }
         let bit = self.current_word.trailing_zeros() as usize;
+        // Clear the lowest set bit so the next call advances directly to the next set index.
         self.current_word &= self.current_word - 1;
         Some(self.current_word_base + bit)
     }

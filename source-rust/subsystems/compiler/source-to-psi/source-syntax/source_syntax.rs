@@ -1,4 +1,11 @@
-//! Parse one in-memory source and retain its tokens for source editing.
+// Lightweight in-memory parse helper for source-editing tools: `parse_text` lexes a `&str`
+// into a `TokenStream` and parses it into `SyntaxTrees`, returning both together in
+// `ParsedText` so callers can query `use` imports (`imports`) and top-level unconditional
+// entry-state call spans (`entry_call_spans`) while keeping the original tokens for edits.
+
+// Scope boundary: single-file, in-memory parsing only — performs no package resolution,
+// import loading, or semantic checking; multi-file compilation lives in `source-to-psi`.
+
 #![forbid(unsafe_code)]
 
 pub use source_text::Span;
@@ -9,17 +16,17 @@ use syntax_trees::SyntaxTrees;
 use tokens::{TokenScratch, TokenStream};
 
 pub struct ParsedText<'text> {
-    pub tokens: TokenStream<'text>,
-    pub syntax: SyntaxTrees,
+    pub tokens: TokenStream<'text>, // Contiguous lexical partition of the input `&str`.
+    pub syntax: SyntaxTrees,        // Parsed syntax forest backed by the same source text.
 }
 
 /// A file import from a parsed module, with its package qualifier kept
 /// separate from the path resolved relative to that package.
 pub struct FileImport<'source> {
     pub span: Span,
-    pub package: Option<&'source str>,
+    pub package: Option<&'source str>, // Leading package qualifier when written; `None` for local file imports.
     pub alias: &'source str,
-    pub path: String,
+    pub path: String, // Relative `.omg` path joined with `/` from the import components.
 }
 
 impl ParsedText<'_> {

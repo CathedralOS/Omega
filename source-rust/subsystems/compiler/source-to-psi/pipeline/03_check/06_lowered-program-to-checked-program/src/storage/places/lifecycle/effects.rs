@@ -1,3 +1,5 @@
+// Classifies operation and terminator storage reads/writes, judges initialization and active sum-case payload access, and validates dispatch rosters.
+
 use super::super::*;
 
 impl<'a> Storage<'a> {
@@ -480,6 +482,8 @@ impl<'a> Storage<'a> {
             .operation_uses(operation)?
             .into_iter()
             .filter(|place| {
+                // Strip each write-only argument at most once so a second readable
+                // occurrence of the same place still reports a read effect.
                 let Some(at) = unread.iter().position(|unread| unread == place) else {
                     return true;
                 };

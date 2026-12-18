@@ -1,3 +1,6 @@
+// Support for `reuse`: unit tests for rigid type binding, width substitution,
+// and IEEE/float-meaning/integer-float proof evidence transport.
+
 use super::*;
 
 #[cfg(test)]

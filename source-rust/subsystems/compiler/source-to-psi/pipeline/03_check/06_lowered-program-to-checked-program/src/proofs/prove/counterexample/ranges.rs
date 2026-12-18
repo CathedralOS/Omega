@@ -1,13 +1,12 @@
-//! Integer ranges propose concrete assignments for optional bound searches.
-//! Only an assignment satisfying the original premises can exclude a bound.
+// Interval projection, exclusion stepping, and CSR worklist relaxation for counterexample integer seeds.
 
 use super::*;
 
 #[derive(Clone)]
 pub(super) struct Interval {
     integer: IntegerType,
-    lower: BoundLiteral,
-    upper: BoundLiteral,
+    lower: BoundLiteral, // Inclusive lower endpoint; `nonempty()` checks `lower <= upper`.
+    upper: BoundLiteral, // Inclusive upper endpoint.
 }
 
 impl Interval {

@@ -1,22 +1,27 @@
-//! Disjunction-, bitfield-, and static-read-guided scalar model search.
-//!
-//! Runs only after the fast extremal and endpoint seed passes fail to find a
-//! counterexample. Every proposed assignment is validated strictly against all
-//! original assumptions, axioms, and the goal before returning `true`, so this
-//! search can only prune provably-false searches and never weakens verification.
-//!
-//! Layout:
-//! - [`hints`]: extracts bitfield, integer equality/order, negated-goal, and
-//!   unit-disjunction hints from the prover's facts.
-//! - [`constraints`]: represents `BitfieldConstraint`, `TightRange`, join
-//!   arithmetic hints, and `GuidedHints` relaxation/solving.
-//! - [`structural_reads`]: resolves static/indexed structural read paths and
-//!   provides `ReadAwareBindings` for clause evaluation.
-//! - [`eval`]: allocation-free fast scalar and proposition evaluation.
-//! - [`assignment`]: builds concrete scalar and structural-read models from
-//!   collected hints and disjunction arms.
-//! - [`search`]: top-level guided counterexample search, endpoint model
-//!   filling, and disjunction branch selection.
+// Disjunction-, bitfield-, and structural-read-guided scalar model search. Runs
+// only after the fast extremal and endpoint seed passes in `counterexample.rs`
+// fail to find a counterexample. We extract bitfield views, tight intervals,
+// variable orders, join arithmetic hints, and negated-goal hints (`hints`,
+// `constraints`), construct concrete scalar and structural-read models
+// (`assignment`, `structural_reads`) using allocation-free evaluation (`eval`),
+// and run a budgeted failure-directed disjunction arm-repair loop (`search`).
+//
+// Module layout:
+// - `hints`: extracts bitfield, integer equality/order, negated-goal, and
+//   unit-disjunction hints from the prover's facts.
+// - `constraints`: `BitfieldConstraint`, `TightRange`, join arithmetic
+//   inversion, and `GuidedHints` relaxation.
+// - `structural_reads`: resolves static/indexed structural read paths and
+//   supplies `ReadAwareBindings` for clause evaluation.
+// - `eval`: allocation-free scalar and proposition evaluation.
+// - `assignment`: builds concrete scalar and structural-read models from
+//   collected hints and disjunction arms.
+// - `search`: top-level guided counterexample search, endpoint model filling,
+//   and disjunction branch selection.
+
+// Scope boundary: every proposed assignment is validated strictly against all
+// original assumptions, axioms, and the goal before returning `true`, so guided
+// search can only prune provably-false searches and never weakens verification.
 
 use super::*;
 

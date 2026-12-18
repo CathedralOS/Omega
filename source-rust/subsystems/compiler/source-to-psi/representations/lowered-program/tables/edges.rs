@@ -1,8 +1,6 @@
-/*
-Edges and invocations. An edge row lists the fate of every conserved
-obligation that crosses it. An invocation row is the one entry operation
-shared by ordinary and terminal calls.
-*/
+// Support module for `tables`: defines CFG edge rows (`EdgeRow`) carrying
+// per-resource `Disposition`s and the shared `InvocationRow` used by both
+// ordinary and terminal calls.
 
 use semantic_vocabulary::{BlockId, InvocationSite, ObligationId, ValueId};
 
@@ -17,7 +15,7 @@ use crate::ExactPlaceId;
 pub struct EdgeRow {
     pub source: BlockId,
     pub destination: Destination,
-    pub dispositions: Vec<Disposition>,
+    pub dispositions: Vec<Disposition>, // Every live conserved obligation on `source` appears exactly once.
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

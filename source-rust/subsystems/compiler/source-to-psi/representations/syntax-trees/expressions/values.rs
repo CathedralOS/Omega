@@ -1,3 +1,5 @@
+// Support module defining `ExpressionTable`, `ExpressionNode`, and expression/pattern/call payload records.
+
 use crate::FloatSpelling;
 use crate::identifier::Identifier;
 use crate::paged_roster::paged_roster;
@@ -312,6 +314,8 @@ impl ExpressionTable {
 
     pub fn insert(&mut self, expression: ExpressionNode) -> ExpressionHandle {
         let handle = self.expressions.insert(expression);
+        // `source_spans` runs in lockstep with `expressions` so `source_span_handle`
+        // can reuse the exact `(arena_index, generation)` coordinates without a map.
         let source_span = self.source_spans.append(SourceSpan::default());
         debug_assert_eq!(source_span.arena_index(), handle.arena_index());
         debug_assert_eq!(source_span.generation(), handle.generation());
@@ -509,6 +513,8 @@ impl ExpressionTable {
         expression: ExpressionHandle,
         acknowledgement: language_core::CallOperationalAcknowledgement,
     ) -> bool {
+        // Read through the shared page first so non-call handles and unchanged
+        // acknowledgements do not trigger copy-on-write page detachment.
         let ExpressionNode::Call(call) = self.expressions.get(expression) else {
             return false;
         };
@@ -535,7 +541,9 @@ impl ExpressionTable {
     }
 }
 
-// Finish the whole row before descending into another expression. Nested
+// Copy-on-write span detachment: the first mutation clones `original` into a
+// fresh contiguous span; subsequent mutations to the same row update in place.
+// Finish the whole row before descending into another expression so nested
 // rewrites can append to the same page without splitting this span.
 fn rewrite_slot<T: Clone + Default>(
     arena: &mut arena::PagedArenaSet<T>,
@@ -791,15 +799,15 @@ pub struct TableMemberExpression {
     record_storage::Record,
 )]
 pub struct TableCallExpression {
-    pub callee: ExpressionHandle,
-    pub receiver: ExpressionHandle,
-    pub target: Identifier,
-    pub target_is_static: bool,
-    pub lifetime_arguments: Box<[Identifier]>,
-    pub machine_arguments: Box<[StaticMachineArgument]>,
-    pub arguments: HandleSpan<ExpressionHandle>,
-    pub evidence_arguments: HandleSpan<Identifier>,
-    pub operational_acknowledgement: language_core::CallOperationalAcknowledgement,
+    pub callee: ExpressionHandle, // Full authored callee expression, or invalid for synthetic static calls.
+    pub receiver: ExpressionHandle, // Method/static receiver expression, or invalid for bare calls.
+    pub target: Identifier,       // Final invoked member or function name.
+    pub target_is_static: bool, // `true` for `Owner::call(...)`; `false` for receiver-dot or bare calls.
+    pub lifetime_arguments: Box<[Identifier]>, // Explicit `'a` arguments on the call site.
+    pub machine_arguments: Box<[StaticMachineArgument]>, // Explicit type/const/evidence arguments on `::<...>`.
+    pub arguments: HandleSpan<ExpressionHandle>,         // Value arguments in authored order.
+    pub evidence_arguments: HandleSpan<Identifier>, // Proof-lane evidence arguments supplied to the call.
+    pub operational_acknowledgement: language_core::CallOperationalAcknowledgement, // Caller-acknowledged suspend/block modalities.
 }
 
 #[derive(
@@ -811,11 +819,11 @@ pub struct TableCallExpression {
     record_storage::Record,
 )]
 pub struct StaticMachineArgument {
-    pub type_reference: crate::types::TypeReferenceHandle,
-    pub path: Box<[Identifier]>,
-    pub application: Option<Box<StaticSymbolApplication>>,
-    pub const_literal: Option<numeric_literals::IntegerLiteral>,
-    pub evidence_projection: Option<EvidenceProjection>,
+    pub type_reference: crate::types::TypeReferenceHandle, // Valid when the argument is a structural type rather than a path/const/projection.
+    pub path: Box<[Identifier]>, // Scoped name segments before any `::<...>` application.
+    pub application: Option<Box<StaticSymbolApplication>>, // Present when `path` carries generic/lifetime arguments or a chained member.
+    pub const_literal: Option<numeric_literals::IntegerLiteral>, // Present when the argument is a bare integer constant.
+    pub evidence_projection: Option<EvidenceProjection>, // Present when projecting a member from an evidence term (`term.member`).
 }
 
 impl StaticMachineArgument {
@@ -882,9 +890,9 @@ impl StaticMachineArgument {
     record_storage::Record,
 )]
 pub struct StaticSymbolApplication {
-    pub member: Handle<StaticMachineArgument>,
-    pub lifetime_arguments: Box<[Identifier]>,
-    pub arguments: Box<[StaticMachineArgument]>,
+    pub member: Handle<StaticMachineArgument>, // Chained `::Member` after `::<...>`, or invalid when this application terminates the path.
+    pub lifetime_arguments: Box<[Identifier]>, // Explicit lifetime arguments in authored order.
+    pub arguments: Box<[StaticMachineArgument]>, // Explicit type/const/evidence arguments in authored order.
 }
 
 #[derive(
@@ -1017,8 +1025,8 @@ pub struct TableMatchExpression {
     record_storage::Record,
 )]
 pub struct TableBlockExpression {
-    pub statements: HandleSpan<crate::statement::StatementHandle>,
-    pub tail: ExpressionHandle,
+    pub statements: HandleSpan<crate::statement::StatementHandle>, // Stored in `StatementTable::block_statements`, not the enclosing body span.
+    pub tail: ExpressionHandle, // Invalid when the block has no tail expression and evaluates to Unit.
 }
 
 #[derive(
@@ -1086,8 +1094,8 @@ pub struct TableMatchArm {
     /// Component patterns follow subject order. A whole-row wildcard and a
     /// subjectless arm have no component patterns.
     pub patterns: HandleSpan<MatchPattern>,
-    pub guard: ExpressionHandle,
-    pub value: ExpressionHandle,
+    pub guard: ExpressionHandle, // Invalid when the arm has no `if` guard.
+    pub value: ExpressionHandle, // Result expression evaluated when the arm matches.
     pub source_span: SourceSpan,
 }
 

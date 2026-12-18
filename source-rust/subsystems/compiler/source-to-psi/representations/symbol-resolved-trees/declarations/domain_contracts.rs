@@ -1,5 +1,8 @@
 //! Domain roles and establishment routes selected by source resolution.
 
+// Support module for `source_declarations`: domain semantic roles and
+// establishment routes recorded during source resolution.
+
 use semantic_vocabulary::SemanticDomainId;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -70,6 +73,7 @@ impl DomainEstablishmentRoute {
         match self {
             Self::CheckedRequirement { requirement, .. }
             | Self::BoundaryRequirement { requirement, .. } => requirement,
+            // An exact machine establishes the domain directly rather than via a trait requirement.
             Self::ExactMachine { .. } => symbols::SymbolHandle::invalid(),
         }
     }

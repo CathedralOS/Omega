@@ -1,7 +1,14 @@
-#![forbid(unsafe_code)]
+// Stage 04 prepared-source representation: an additive zero-copy side-table
+// (`side_table::PreparedSideTable`) layered over frozen `SyntaxTrees` and
+// typing slots by `typed-trees-to-prepared-typed-trees`, paired with the
+// `issuer::PreparationIssuer` capability and `ConstantRead` summaries for
+// cross-frontier constant transport.
 
-//! Additive side-table preparation representation over frozen `SyntaxTrees`
-//! produced by Stage 04 (`typed-trees-to-prepared-typed-trees`).
+// Scope boundary: this crate holds only pure `u32` slot indices and evaluated
+// preparation tables. It does not depend on `syntax-trees` or
+// `symbol-resolved-trees` so `mbx xtask check-boundary` keeps the additive
+// side-table firewall intact and specializations never clone ASTs.
+#![forbid(unsafe_code)]
 
 #[path = "issuer/issuer.rs"]
 pub mod issuer;

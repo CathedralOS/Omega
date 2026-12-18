@@ -1,7 +1,4 @@
-//! Enforces persistent x86-64 `GS.base` machine-state regime tracking across
-//! `swapgs` transitions so ordinary checked code never executes with user
-//! `GS.base` active
-//! (`wiki/spec/language/assembly.md#privilege-and-trap-frame-instructions`).
+// Tracks the x86-64 GS.base regime across swapgs transitions so ordinary checked code never runs with user or indeterminate GS.base active.
 
 use crate::refusal;
 use semantic_vocabulary::BlockId;

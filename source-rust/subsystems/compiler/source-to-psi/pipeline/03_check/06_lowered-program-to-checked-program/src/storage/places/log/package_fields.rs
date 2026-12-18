@@ -1,6 +1,7 @@
-//! A packed nominal owner retains its fields across type applications. The
-//! storage log indexes fields by their application-local IDs. Record each
-//! corresponding move using the two IDs of the very same declared field.
+// Emits per-field `Stored::Moved` edges across packed nominal package
+// construction and projection sites where type applications assign different
+// field IDs to the same declared field.
+
 use super::*;
 use std::cell::OnceCell;
 use terminal_psi::TerminalPackageEvent;

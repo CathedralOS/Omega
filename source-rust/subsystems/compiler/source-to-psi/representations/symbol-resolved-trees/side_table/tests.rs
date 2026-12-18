@@ -1,3 +1,6 @@
+// Unit tests for `ResolvedSideTable` dense sentinel bindings, sparse index
+// rehashing/fallback, product path resolution, and refusal state transitions.
+
 use super::{
     CallRoute, CallRouteKind, FileAliasEntry, MachineOverloadEntry, ResolveRefusal,
     ResolveRefusalKind, ResolvedSideTable, ResolvedSyntaxProgram, SymbolId,

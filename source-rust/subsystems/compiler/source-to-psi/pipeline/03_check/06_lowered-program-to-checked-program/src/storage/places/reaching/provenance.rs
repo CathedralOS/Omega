@@ -1,3 +1,6 @@
+// Reaching-walk budget constructors, index-relation disjointness/suffix
+// checks, boundary case-name lookup, and runtime-index vacancy closure.
+
 use super::super::*;
 
 impl<'a> Storage<'a> {

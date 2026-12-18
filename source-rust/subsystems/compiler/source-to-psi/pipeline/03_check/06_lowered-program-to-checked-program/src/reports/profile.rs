@@ -1,4 +1,4 @@
-//! Developer-only work counters. Nested or concurrent scopes can overlap.
+// Developer-only Stage 06 work counters, RSS retention probes, and search-input overlap summaries under the `publication-profile` feature.
 use std::io::Write;
 use std::time::Instant;
 use terminal_semantics::publication_profile::{Counter, Sample};
@@ -79,15 +79,15 @@ pub(crate) fn measure<T>(work: impl FnOnce() -> T) -> T {
 // surrounding value environment and cannot authorize evidence reuse.
 #[derive(Default)]
 struct Inputs {
-    keys: Vec<u64>,
-    split: Option<usize>,
-    omitted: usize,
+    keys: Vec<u64>, // Diagnostic hashes of search inputs; capped at 1_048_576 entries.
+    split: Option<usize>, // Index into `keys` separating Pass 1 from Pass 2 (`original_released` boundary).
+    omitted: usize,       // Count of inputs dropped after hitting the `keys` cap.
 }
 
 #[derive(Default)]
 struct Ledger {
-    active: usize,
-    inputs: Option<Inputs>,
+    active: usize,          // Number of active overlapping `Window` scopes.
+    inputs: Option<Inputs>, // `None` whenever overlapping scopes invalidate the single pass boundary.
 }
 
 impl Ledger {
@@ -160,6 +160,7 @@ pub(crate) fn boundary(name: &str) {
             ledger.inputs = None;
         }
     }
+    // Best-effort Linux RSS/HWM probe; silently skipped on platforms without `/proc/self/status`.
     if let Ok(status) = std::fs::read_to_string("/proc/self/status") {
         let field = |name: &str| {
             status

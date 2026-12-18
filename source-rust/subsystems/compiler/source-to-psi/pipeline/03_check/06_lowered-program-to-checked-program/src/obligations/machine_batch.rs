@@ -1,6 +1,6 @@
-//! Inference has settled before this batch starts. Each job borrows the same
-//! immutable module and exclusively owns one machine's checking tables; proof
-//! contexts are constructed only by running jobs, on the invocation's workers.
+// Dispatches per-machine checking across the active worker budget using LPT
+// weight ordering while preserving deterministic lowest-ID refusal and
+// identity-order output.
 
 use arena::IdTable;
 use semantic_vocabulary::MachineId;
@@ -68,6 +68,9 @@ pub(crate) fn check_with_formed<T: Send, Output>(
         return Ok(result);
     }
 
+    // Monotonic lowest failing `MachineId` hint; `Relaxed` suffices because
+    // this only skips work with strictly higher IDs while final refusal
+    // selection scans `slots` in identity order after the parallel join.
     let first_failure = AtomicU64::new(u64::MAX);
     // Each machine keeps its own slot throughout. Sort only the work order,
     // never the formed inputs or the discharge records produced by workers.

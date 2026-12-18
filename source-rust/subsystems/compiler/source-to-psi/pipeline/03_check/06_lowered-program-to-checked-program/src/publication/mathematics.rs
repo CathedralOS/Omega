@@ -1,15 +1,4 @@
-//! Writes the judged mathematical signature into the Psi tables the encoding
-//! specifies for it (`source-rust/subsystems/compiler/psi/artifact/wire/encoding.md`, "A mathematical
-//! carrier row").
-//!
-//! Only the carrier table is written. Each data declaration gets one row that
-//! names its kernel type under the data's source type identity. The laws'
-//! proof evidence records are not published, by the owner's decision of 2026-11-23: a
-//! receiver trusts the producer and does not replay carried proof evidence records
-//! (`wiki/spec/terminal-psi/product.md`, "Publication and separate
-//! consumption"). Neither existing table fits one either: an indexed theorem
-//! root row names an evidence formal and an Id formation row names captured
-//! source subjects, and a law over plain data has neither.
+// Publishes judged mathematical carrier rows into the root `TerminalModule` for wire encoding.
 
 use terminal_psi::{TerminalIdentityIndex, TerminalMathematicalCarrier, TerminalModule};
 
@@ -18,7 +7,7 @@ use crate::laws::SignatureJudgment;
 const EMPTY_SLOT: u32 = u32::MAX;
 
 struct CarrierIdentityLookup {
-    slots: Vec<u32>,
+    slots: Vec<u32>, // Empty when `total <= 8` (falls back to linear scan); otherwise power-of-two open-addressed table of row indices.
 }
 
 impl CarrierIdentityLookup {
@@ -96,6 +85,12 @@ impl CarrierIdentityLookup {
     }
 }
 
+// We publish only the carrier table (`encoding.md`, "A mathematical carrier
+// row"): each data declaration gets one row naming its kernel type under its
+// source type identity. We intentionally omit law proof evidence records
+// (owner decision 2026-11-23: receivers trust the producer and do not replay
+// carried proof evidence, per `wiki/spec/terminal-psi/product.md`, and neither
+// existing proof table fits a law over plain data).
 /// Adds the carrier of each judged data declaration to `module`. A carrier
 /// row already present under the same identity must carry the same key.
 pub(super) fn publish(

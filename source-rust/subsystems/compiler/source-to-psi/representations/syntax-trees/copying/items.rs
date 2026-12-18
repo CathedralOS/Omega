@@ -1,3 +1,6 @@
+// `SyntaxCopy` session state, public `SyntaxTrees` copy/instantiation entry
+// points, and item-level declaration copying.
+
 use crate::SyntaxTrees;
 use crate::expression::{ExpressionHandle, StaticMachineArgument};
 use crate::identifier::Identifier;
@@ -40,19 +43,19 @@ pub(super) fn exact_substitution<'rows, T>(
 
 pub(crate) struct SyntaxCopy<'copy> {
     destination: &'copy mut SyntaxTrees,
-    pub(crate) expression_copies: Vec<(ExpressionHandle, ExpressionHandle)>,
-    pub(crate) type_substitutions: &'copy [(TypeReferenceHandle, TypeReferenceHandle)],
+    pub(crate) expression_copies: Vec<(ExpressionHandle, ExpressionHandle)>, // Dense map by source `arena_index()` so DAG-shared expressions copy once.
+    pub(crate) type_substitutions: &'copy [(TypeReferenceHandle, TypeReferenceHandle)], // Exact handle-level replacements for alias/generic instantiation.
     pub(crate) expression_substitutions: &'copy [(ExpressionHandle, ExpressionHandle)],
-    pub(crate) supplied_type_copies: Vec<TypeReferenceHandle>,
-    pub(crate) retain_alias_header_role: bool,
-    lifetime_substitutions: &'copy [(SourceSpan, String, Identifier)],
-    pub(crate) scoped_arguments: Vec<SuppliedSyntaxArgument>,
+    pub(crate) supplied_type_copies: Vec<TypeReferenceHandle>, // Every substituted type handle emitted during this copy session.
+    pub(crate) retain_alias_header_role: bool, // Cleared during alias instantiation so expanded bodies lose header status.
+    lifetime_substitutions: &'copy [(SourceSpan, String, Identifier)], // Site-pinned `(SourceSpan, spelling)` lifetime replacements.
+    pub(crate) scoped_arguments: Vec<SuppliedSyntaxArgument>, // Lexical binders filtered by `with_binders` on inner telescopes.
     pub(crate) scoped_lifetimes: Vec<(String, Identifier)>,
-    pub(crate) static_name_substitutions: &'copy [(SourceSpan, String, TypeReferenceHandle)],
+    pub(crate) static_name_substitutions: &'copy [(SourceSpan, String, TypeReferenceHandle)], // Site-pinned static-operand replacements.
     pub(crate) match_subject_copies: Vec<(
         Handle<crate::expression::MatchSubjectCapture>,
         Handle<crate::expression::MatchSubjectCapture>,
-    )>,
+    )>, // Dense map by source `arena_index()` keeping pattern captures and `SavedSubject` paired.
 }
 
 impl<'copy> SyntaxCopy<'copy> {

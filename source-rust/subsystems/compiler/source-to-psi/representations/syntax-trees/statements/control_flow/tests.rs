@@ -1,3 +1,5 @@
+// Unit tests for dispatch proof-selector exposure and `TransitionTargetNode` record round-tripping.
+
 use crate::expression::{ExpressionNode, ExpressionTable, TableCallExpression};
 use crate::identifier::Identifier;
 use crate::statement::{

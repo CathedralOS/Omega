@@ -1,74 +1,38 @@
-/*
-What a block parameter carries across a join.
+// Join-predicate inference, arrival checking, and fixed-point weakening for
+// block parameters (`fact_validity.md`, `control_flow.md`).
+//
+// A branch fact holds only on its edge and does not survive a join unless the
+// destination block carries a checked `BlockInvariant` predicate proved on
+// every incoming edge under simultaneous parameter-to-argument substitution.
+// The pipeline runs in three phases across this module:
+// - `JoinPlan::form` scans the machine once to collect candidate join headers
+//   in reverse postorder, demanded entry snapshots of structural formals (in a
+//   lazy intrusive u32 list), incoming edges, and `ArrivalInvariant` obligations.
+// - `inference::prepare` admits any authored `ScalarBlockInvariant` rows via
+//   `arrivals::admit`, then infers candidate predicates for each join by
+//   describing every arrival (`description::describe`): parameter-to-argument
+//   equalities expanded through `CheckedValueEquations`, prover-derived integer
+//   literal bounds (`argument_bounds`), path-only facts, preceding join
+//   predicates specialized to values fixed to literals on this edge, demanded
+//   storage snapshots, and top-of-block `EntryRead` bindings when arrivals
+//   leave differing storage contents. An arrival whose facts denote `Falsehood`
+//   contributes `Falsehood` so the join describes the remaining arrivals while
+//   the unreachable edge still proves the predicate from its contradiction.
+// - `checking::check` runs waves over `ArrivalInvariant` obligations (fanning
+//   out large non-identity waves while keeping identity goals sequential). Any
+//   failed arrival weakens only inferred clauses—first dropping nested case
+//   splits (`direct_arrival_fallback`), then retaining single-arrival parameter
+//   identities, then falling back to the mandatory declared predicate—and
+//   re-checks affected arrivals until no predicate weakens.
 
-A branch fact holds only on its edge, and fact_validity.md says "A fact from
-one arm does not survive the join." A use after the join therefore learns
-nothing about a join parameter from the arms' facts unless the join has a
-checked predicate: "Scalar block invariant arrival questions come from the
-semantic predicate roster and every actual incoming edge ... Every arrival
-must check before the destination predicate can justify downstream
-obligations" (fact_validity.md), and "Every arrival proves the predicate
-under simultaneous destination-parameter to actual-argument substitution"
-(control_flow.md, "Equality relations").
+// Scope boundary: nothing here inspects source names or text—values are
+// compared strictly by `ValueId` / `PlaceId`. Authored invariants keep their
+// exact scope from `arrivals::admit` and are never weakened on failure.
+// Dispatch-arm payload parameters are bound by `DispatchBinding` rows and
+// receive no `ArrivalInvariant` obligations here.
 
-Lowering mints one `ArrivalInvariant` obligation per edge into a block with
-parameters. The checker infers a predicate from the facts on each arrival.
-Besides the join's own parameters, inference can keep a formal whose binding
-dominates the join. Authored invariant scope follows control_flow.md.
-
-- for each parameter `p` and its argument `a` on that arrival, `p == a`,
-  with `a` replaced by the exact scalar definitions available on the
-  arrival edge, through the same bounded substitution that
-  `ValueEqualityTransport` checks;
-- for each integer parameter, the literal range the prover finds for its
-  argument on that arrival (`argument_bounds`), which the unfolded
-  definition alone may no longer give;
-- each fact available on the arrival edge but not at the join, transported
-  through those definitions into its denotation;
-- each preceding join's predicate that names a value this edge fixes to a
-  literal, read with that value fixed. `a && b && c` is two joins, and the
-  first's result is free again at the second; on the edge where it is true
-  the first's predicate is the one alternative that produced it, and that
-  is what the second join can still say.
-
-Demanded entry snapshots of structural formals also gain candidate equalities
-to the contents supplied by each incoming edge. The ordinary arrival check
-substitutes those snapshots again and proves every alternative before use.
-
-A read at the top of a join, before the block writes any storage, sees what
-its place held when control arrived. When the arrivals leave different
-contents there, the read has no equation of its own, and each arrival states
-the value the storage walk finds in the place on its edge (`EntryRead`). The
-read's result is in the predicate's scope like a parameter. After
-`let first = ready && bump(@mutable counter);` the arrival that skipped
-`bump` states `counter == 0` and the arrival from `bump` states nothing
-about it. Cleanup on an edge can write after the edge's point, so such an
-edge states nothing and cannot prove another arrival's statement.
-
-An arrival whose own facts denote `Falsehood` is impossible
-(state_contracts.md, "Unreachable branches"), so its disjunct is `Falsehood`
-and the predicate describes the other arrivals alone. That arrival's
-obligation still proves the predicate, from the same contradiction.
-
-An exact storage snapshot has the same scope as the formal that owns it.
-A block formal's snapshot is rebound at every entry. A read with no
-overlapping store sees that snapshot, so a guard over a field crosses the
-same join as a guard over the formal itself.
-
-A part that still names a value outside the scope is left out, which only
-weakens the disjunct. Each arrival's obligation is then that predicate under
-its parameter-to-argument substitution, proved by the one prover and decided
-by the kernel. If an arrival cannot be proved, retry the direct facts of
-every path without their nested case splits. A single arrival may still
-retain parameter identities. Each weakening is reported in
-`MachineDischarge::weakened_joins`. The declared predicate stays mandatory
-and every affected arrival is checked again. A join that dominates one of its arrivals needs an induction
-hypothesis. A ranked recursive head may take the input expression of a return
-equality as a candidate, checked on entry and on every backedge. A dispatch arm's payload parameters are
-bound by `DispatchBinding` rows, and lowering mints no arrival for them.
-
-Nothing here reads a name or text: values are compared by identity.
-*/
+// Provenance: unit tests for predicate factoring, budget fitting, weakening
+// retries, and end-to-end join checking live in `tests.rs`.
 
 mod checking;
 mod description;
@@ -102,15 +66,16 @@ use crate::{Discharged, refusal};
 /// Keep remapping scratch and arena-local substitution prefixes at the kernel
 /// call site. Only checked evidence can survive here across arrival checks.
 pub(crate) struct JoinPlan {
+    // Cached fixed-point join facts; cleared by discard_checked() when a callee contract changes.
     pub(super) checked: std::sync::Mutex<Option<CheckedJoinFacts>>,
-    /// Per-obligation kernel-verified arrival evidence that survives
-    /// `discard_checked()`. When a caller is re-checked after a callee
-    /// contract change, unchanged arrivals reuse their verified proof evidence.
+    // Per-obligation kernel-verified arrival evidence that survives discard_checked() so
+    // unchanged arrivals skip re-proving after a callee contract update.
     pub(super) verified_arrivals: std::sync::Mutex<Vec<Option<crate::VerifiedArrivalEvidence>>>,
-    pub(super) candidates: Vec<Candidate>,
-    pub(super) snapshots: Vec<(ValueId, ScalarType)>,
-    pub(super) incoming: Vec<(EdgeId, usize)>,
-    pub(super) obligations: Vec<(usize, ObligationId, EdgeId, ProgramPoint)>,
+    // Immutable topology fixed at JoinPlan::form time.
+    pub(super) candidates: Vec<Candidate>, // RPO-ordered candidate join headers with parameters.
+    pub(super) snapshots: Vec<(ValueId, ScalarType)>, // Flat storage for Candidate::snapshots ranges.
+    pub(super) incoming: Vec<(EdgeId, usize)>, // Flat (edge, source_block_pos) storage for Candidate::edges.
+    pub(super) obligations: Vec<(usize, ObligationId, EdgeId, ProgramPoint)>, // (verdict_index, obligation, edge, created_at).
 }
 
 // A copied loop head can depend on another machine's entry contract. The
@@ -177,13 +142,13 @@ impl CheckedJoinFacts {
 }
 
 pub(super) struct Candidate {
-    pub(super) position: usize,
-    pub(super) snapshots: std::ops::Range<usize>,
-    pub(super) edges: std::ops::Range<usize>,
-    pub(super) cyclic: bool,
-    pub(super) recurrence: bool,
-    pub(super) all_arrivals_bound: bool,
-    pub(super) skip: bool,
+    pub(super) position: usize, // Dense index into TerminalMachine::blocks.
+    pub(super) snapshots: std::ops::Range<usize>, // Slice into JoinPlan::snapshots for this block.
+    pub(super) edges: std::ops::Range<usize>, // Slice into JoinPlan::incoming (empty when skipped).
+    pub(super) cyclic: bool,    // True when the block sits in a control-flow cycle.
+    pub(super) recurrence: bool, // True when a backedge exists and all edges bind parameters.
+    pub(super) all_arrivals_bound: bool, // True when at least one incoming edge exists and all bind parameters.
+    pub(super) skip: bool, // True when a backedge or dispatch arm suppresses disjunct inference.
 }
 
 impl JoinPlan {

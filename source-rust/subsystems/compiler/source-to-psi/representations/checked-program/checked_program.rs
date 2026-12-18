@@ -1,5 +1,29 @@
-//! Checker-accepted lowered programs and proof seals.
-//! Stage 06 creates these records and Stage 07 publishes Psi from them.
+// Holds Stage 06's checker-accepted `Elaboration`, per-obligation proof seals,
+// optional Psi optimization record, and opt-in semantic fact accounting rows,
+// and prepares them for Stage 07 publication.
+//
+// Construction of `CheckedProgram` and `CheckedPublication` requires a
+// `CheckerIssuer` token from the sibling `issuer` module. When Stage 07 calls
+// `prepare_publication` (or `prepare_build_invocation` for Build dependency
+// waits), we:
+// 1. Validate that the closure is concrete and publishable — no installation
+//    reach refinement, no abstract/generic check-form leftovers, no static
+//    value parameters or rigid values, no undeclared machines, and valid
+//    activation storage.
+// 2. Withhold unpublishable `ensures` clauses that reference `ClauseOperand::Construction`
+//    (dropping a guarantee only publishes less; `requires` are never dropped),
+//    recording any withheld guarantees when opt-in accounting is active.
+// 3. Close the `TerminalModule`, run preparation/wait/inventory admission, and
+//    bind the `EvidenceSeals` to the closed module's canonical identity inside
+//    `CheckedPublicationModule`.
+
+// Scope boundary: `CheckedProgram` is read-only downstream of Stage 06;
+// `mbx xtask check-boundary` enforces that only Stage 06 can import
+// `CheckerIssuer`. Package-review inventories cannot be published as executable
+// programs or invocation code, and executed Psi optimizations cannot be
+// published through the invocation path because they require a portable
+// optimization record.
+
 #![forbid(unsafe_code)]
 
 pub mod checked_facts;
@@ -29,9 +53,9 @@ use terminal_codec::{CanonicalTerminalArtifact, EvidenceSealList, ObligationEvid
 #[derive(Debug)]
 pub struct CheckedProgram {
     elaboration: Elaboration,
-    seals: EvidenceSealList,
-    optimization: Option<terminal_codec::PsiOptimizationExecutionRecord>,
-    semantic_facts: Option<Arc<CheckedSemanticFacts>>,
+    seals: EvidenceSealList, // One proof seal per checked operation in `elaboration`.
+    optimization: Option<terminal_codec::PsiOptimizationExecutionRecord>, // Present only when Psi optimizations ran and were rechecked.
+    semantic_facts: Option<Arc<CheckedSemanticFacts>>, // `None` in default compilation; populated only under opt-in accounting.
 }
 
 impl CheckedProgram {
@@ -235,10 +259,10 @@ pub enum PublicationError {
 /// Closed Terminal Psi module, proof seals, and preserved Stage 06 semantic
 /// facts ready for publication, with no retained typed trees or checker tables.
 pub struct CheckedPublicationModule {
-    purpose: PublicationPurpose,
+    purpose: PublicationPurpose, // Guards `publish_invocation` against package-review inventories.
     module: terminal_codec::ClosedTerminalModule,
     optimization: Option<terminal_codec::PsiOptimizationExecutionRecord>,
-    seals: terminal_codec::EvidenceSeals,
+    seals: terminal_codec::EvidenceSeals, // Bound to `module.identity()` at `prepare` time.
     semantic_facts: Option<Arc<CheckedSemanticFacts>>,
     lowered_instructions: u64,
 }

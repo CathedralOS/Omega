@@ -1,3 +1,5 @@
+// Enumerates storage touches, verifies initialization and case-payload uses, coalesces nested windows, and computes domain-window consumption points.
+
 use super::super::*;
 
 impl<'a> Storage<'a> {
@@ -1154,8 +1156,8 @@ impl<'a> Storage<'a> {
 
 /// Flat 2-allocation CSR of sorted, deduplicated consumption locations per recast window.
 struct RecastUseBuckets {
-    offsets: Vec<u32>,
-    points: Vec<(BlockId, usize)>,
+    offsets: Vec<u32>, // Length `recast_count + 1` (or empty); slices into `points`.
+    points: Vec<(BlockId, usize)>, // Sorted, deduplicated `(block, op_index)` consumption sites per recast window.
 }
 
 impl RecastUseBuckets {

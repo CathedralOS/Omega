@@ -1,6 +1,4 @@
-//! Architectural proof goals for checked x86-64 privilege, trap-frame,
-//! control-register, and FPU/SSE instructions
-//! (`wiki/spec/language/assembly.md#privilege-and-trap-frame-instructions`).
+// Forms architectural proof goals for checked x86-64 CR3, MSR, FX state alignment, and privilege-exit instructions.
 
 use super::refusal;
 use crate::control_flow::graph::Graph;

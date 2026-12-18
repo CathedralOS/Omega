@@ -1,10 +1,30 @@
-//! Additive zero-copy Stage 02 symbol side-table over frozen [`SyntaxTrees`].
-//!
-//! Mirrors `source/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/symbol-table/resolved_syntax_side_table.omg`:
-//! dense per-node symbol bindings live in flat [`DenseSentinelTable`] arrays (`0 = NONE`)
-//! indexed through [`DenseSyntaxIndex`], while sparse resolution records (`call_routes`,
-//! `file_aliases`, `machine_overloads`, `resolve_refusals`) stay in flat sorted vectors
-//! with O(log K) binary search and zero `HashMap`/`BTreeMap`.
+// Stage 02 symbol side-table over frozen `SyntaxTrees`, pairing dense
+// per-node symbol bindings with sparse resolution tables and cold refusal
+// diagnostics without copying or mutating any syntax nodes.
+//
+// `ResolvedSyntaxProgram` moves a frozen `SyntaxTrees` alongside a
+// `DenseSyntaxIndex` and a `ResolvedSideTable`. Every expression, type
+// reference, item, and local-binding statement gets a flat `u32` slot in
+// `DenseSentinelTable` where `0` (`SymbolId::NONE`) means unbound and nonzero
+// values are 1-based `SymbolId`s. Sparse facts that only apply to a subset of
+// nodes (`call_routes`, `constraint_domains`, `static_descriptors`,
+// `conformance_members`, `file_aliases`, `machine_overloads`) live in flat
+// `Vec`s paired with `#[record(skip)]` open-addressed `SparseKeyIndex` bucket
+// tables (power-of-two capacity, 0.7 load factor, linear probing). If a caller
+// mutates a backing `Vec` directly, `SparseKeyIndex::find` detects the length
+// mismatch and falls back to a linear scan, and the next `upsert` rebuilds the
+// buckets. Sorted tables (`variant_owners`, `intrinsics`, `attached_owners`,
+// `domain_names`, `imported_symbol_bindings`, `imported_machine_summaries`)
+// use binary search directly with no auxiliary index.
+//
+// Scope boundary: this module owns Stage 02 resolution facts and fail-closed
+// refusal records only. It never mutates the frozen AST, never performs type
+// checking, and defers diagnostic string formatting to `#[cold]` helpers so
+// clean compilations pay zero allocation for error messages.
+//
+// Provenance: mirrors the Omega-written side-table layout in
+// `source/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/symbol-table/resolved_syntax_side_table.omg`.
+// Unit tests live in `side_table/tests.rs`.
 
 use language_core::build_operations::BuildOperation;
 use source_text::{SourceId, SourceSpan};
@@ -168,6 +188,7 @@ impl BuildCall {
     }
 }
 
+// @Volatile: discriminants mirror `CALL_*` in `resolved_syntax_side_table.omg`.
 /// Dispatch route kind for a call expression (mirrors `CALL_*` in `resolved_syntax_side_table.omg`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, record_storage::Record)]
 #[repr(u8)]
@@ -252,6 +273,7 @@ pub struct MachineOverloadEntry {
     pub first_parameter_slot: u32,
 }
 
+// @Volatile: discriminants mirror `REFUSAL_*` in `resolved_syntax_side_table.omg`.
 /// Fail-closed Stage 02 resolution refusal kinds (mirrors `REFUSAL_*` in Omega).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, record_storage::Record)]
 #[repr(u8)]
@@ -377,10 +399,12 @@ pub struct ResolveRefusal {
     pub type_lookup: Option<TypeLookup>,
 }
 
+// Open-addressed hash index over a parallel `Vec<T>`, storing 1-based slot
+// indices (`0` = empty bucket) so we get O(1) lookup without `HashMap`.
 #[derive(Debug, Clone, Default)]
 struct SparseKeyIndex {
-    buckets: Vec<u32>,
-    indexed_len: usize,
+    buckets: Vec<u32>,  // Power-of-two table; 0 = empty, nonzero = `slot_index + 1`.
+    indexed_len: usize, // Backing `Vec::len()` at last sync; mismatch triggers linear fallback.
 }
 
 #[inline]
@@ -473,6 +497,7 @@ impl SparseKeyIndex {
         hash_key: impl Fn(K) -> usize,
     ) {
         let key = key_of(&entry);
+        // Integer load-factor check (`>= 70%`) avoids floating-point division on every insert.
         if self.indexed_len != entries.len()
             || self.buckets.is_empty()
             || (entries.len() + 1) * 10 >= self.buckets.len() * 7
@@ -649,18 +674,21 @@ impl IntrinsicDeclaration {
 /// and insertion with zero `HashMap`/`BTreeMap` overhead.
 #[derive(Debug, Clone, Default, record_storage::Record)]
 pub struct ResolvedSideTable {
+    // --- Dense per-node bindings (1-based `SymbolId`, `0 = NONE`) ---
     pub expr_syms: DenseSentinelTable,
     pub type_syms: DenseSentinelTable,
     pub item_syms: DenseSentinelTable,
     pub local_syms: DenseSentinelTable,
+
+    // --- Sparse resolution tables and admission metadata (serialized) ---
     /// Case declarations in increasing symbol order, paired with their data declaration.
-    variant_owners: Vec<(SymbolId, SymbolId, u32)>,
+    variant_owners: Vec<(SymbolId, SymbolId, u32)>, // Sorted by variant `SymbolId` for binary search.
     pub call_routes: Vec<CallRouteEntry>,
     constraint_domains: Vec<ConstraintDomain>,
     static_descriptors: Vec<(SourceSpan, StaticDescriptor)>,
     /// Embedded machines have no item handle. Preserve their declaration symbols
     /// by the enclosing conformance and the ordinal in its frozen member list.
-    conformance_members: Vec<(u64, SymbolId)>,
+    conformance_members: Vec<(u64, SymbolId)>, // Key packs `(owner.raw() << 32) | ordinal`.
     pub file_aliases: Vec<FileAliasEntry>,
     pub product_aliases: Vec<(SourceId, String, SourceId)>,
     pub machine_overloads: Vec<MachineOverloadEntry>,
@@ -669,9 +697,9 @@ pub struct ResolvedSideTable {
     pub build_companions: Vec<(SourceId, language_core::bundled_files::BuildCompanionFile)>,
     /// Mathematical declarations live outside the ordinary item table.
     pub mathematical_definitions: Vec<(SymbolId, syntax_trees::item::MathematicalDefinitionHandle)>,
-    pub domain_names: Vec<(SymbolId, String)>,
-    pub intrinsics: Vec<(SymbolId, IntrinsicDeclaration)>,
-    pub attached_owners: Vec<(SymbolId, SymbolId)>,
+    pub domain_names: Vec<(SymbolId, String)>, // Sorted by `SymbolId` for binary search.
+    pub intrinsics: Vec<(SymbolId, IntrinsicDeclaration)>, // Sorted by `SymbolId` for binary search.
+    pub attached_owners: Vec<(SymbolId, SymbolId)>, // Sorted by machine `SymbolId` for binary search.
     pub proof_memberships: Vec<(SourceSpan, SymbolId)>,
     pub core_exit_sources: Vec<SourceId>,
     pub core_exit_primitive_sources: Vec<SourceId>,
@@ -709,6 +737,8 @@ pub struct ResolvedSideTable {
     /// Sorted by `symbol` for O(log K) lookup of imported 64-byte machine summaries.
     pub imported_machine_summaries: Vec<ResolvedImportedMachine>,
     pub resolve_refusals: Vec<ResolveRefusal>,
+
+    // --- Derived lookup indices (omitted from wire encoding and `PartialEq`) ---
     #[record(skip)]
     call_route_index: SparseKeyIndex,
     #[record(skip)]
@@ -723,6 +753,8 @@ pub struct ResolvedSideTable {
     machine_overload_index: SparseKeyIndex,
 }
 
+// Compare only serialized semantic fields; derived `SparseKeyIndex` tables may
+// differ in bucket capacity or sync state for logically identical tables.
 impl PartialEq for ResolvedSideTable {
     fn eq(&self, other: &Self) -> bool {
         self.expr_syms == other.expr_syms

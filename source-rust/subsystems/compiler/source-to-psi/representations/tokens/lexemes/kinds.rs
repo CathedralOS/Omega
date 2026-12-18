@@ -1,9 +1,5 @@
-/*
-We classify lexical tokens into identifiers, numeric literals, string literals,
-keywords (`KeywordKind`), punctuation (`PunctuationKind`), whitespace, and
-comments (`CommentKind`), ordering multi-character punctuation lexemes before
-their prefixes for deterministic longest-match lexing.
-*/
+// Decoded `TokenKind` taxonomy and numeric/comment sub-kinds used by parser views and
+// diagnostics; multi-character punctuation ordering lives in `punctuation.rs`.
 
 pub use super::keywords::KeywordKind;
 pub use super::punctuation::PunctuationKind;
@@ -77,14 +73,14 @@ pub enum NumericLiteralKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct IntegerLiteralKind {
     pub base: NumericBase,
-    pub empty_digits: bool,
+    pub empty_digits: bool, // True for malformed prefix-only literals like `0x` kept as one token for diagnostics.
     pub has_suffix: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct FloatLiteralKind {
     pub has_exponent: bool,
-    pub empty_exponent: bool,
+    pub empty_exponent: bool, // True for malformed trailing-exponent literals like `1.0e` kept as one token for diagnostics.
     pub has_suffix: bool,
 }
 

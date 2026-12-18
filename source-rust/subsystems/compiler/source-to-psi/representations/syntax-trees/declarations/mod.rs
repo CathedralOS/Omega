@@ -1,3 +1,18 @@
+// We define the top-level `Item` enum, `ItemTable`, and the paged arena storage
+// backing every declaration in `syntax-trees`. `ItemTable` splits storage across
+// root `items`, `mathematical_definitions`, `StateStorage`, and
+// `DeclarationStorage` via `paged_roster!` so each declaration kind appends
+// into its own dense arena and participates in checkpoint/relocation uniformly.
+// Two invariants keep arena spans compact: `proof_fact_source_spans` runs in
+// lockstep with `proof_facts` so a `Handle<ProofFact>` indexes its optional
+// `SourceSpan` directly, and `drain_statement_handles_since` rewinds the shared
+// `statement_handles` frontier after a nested block consumes its suffix so the
+// enclosing body's `HandleSpan` stays contiguous.
+
+// Scope boundary: this module owns parsed and prepared declaration syntax only.
+// Symbol resolution and typing attach facts in downstream side-tables rather
+// than expanding these node definitions.
+
 use crate::expression::ExpressionHandle;
 use crate::identifier::Identifier;
 use crate::paged_roster::paged_roster;
@@ -201,7 +216,7 @@ paged_roster! {
         arena trait_fields: DataField,
         arena measures: MeasureDefinition,
         arena proof_facts: ProofFact,
-        arena proof_fact_source_spans: Option<source_text::SourceSpan>,
+        arena proof_fact_source_spans: Option<source_text::SourceSpan>, // :ProofFactSpanLockstep
         arena mathematical_types: MathematicalTypeNode,
         arena mathematical_parameters: MathematicalParameterNode,
         arena mathematical_parameter_handles: MathematicalParameterHandle,
@@ -700,6 +715,10 @@ impl ItemTable {
         self.declaration_storage.trait_fields.append(field)
     }
 
+    // :ProofFactSpanLockstep
+    // Every `append_proof_fact` pushes a matching `None` slot into
+    // `proof_fact_source_spans` at the exact same `(arena_index, generation)` so
+    // span lookups can reinterpret `Handle<ProofFact>` without a side map.
     pub fn append_proof_fact(&mut self, fact: ProofFact) -> Handle<ProofFact> {
         let handle = self.declaration_storage.proof_facts.append(fact);
         let source_span = self
@@ -726,6 +745,7 @@ impl Default for ItemTable {
     }
 }
 
+// :ProofFactSpanLockstep
 fn proof_fact_source_span_handle(
     handle: Handle<ProofFact>,
 ) -> Handle<Option<source_text::SourceSpan>> {

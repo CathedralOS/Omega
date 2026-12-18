@@ -1,3 +1,5 @@
+// Support module defining `StatementTable`, `StatementNode`, dispatches, transitions, and proof selectors.
+
 use crate::assembly::AssemblyTable;
 pub use crate::assembly::{
     AssemblyBlock, AssemblyControlFlow, AssemblyExit, AssemblyInstruction, AssemblyOperands,
@@ -19,10 +21,10 @@ pub type StatementHandle = Handle<StatementNode>;
     record_storage::Record,
 )]
 pub struct RootBinding {
-    pub receiver: ExpressionHandle,
-    pub slot: Box<[Identifier]>,
-    pub implementation: Box<[Identifier]>,
-    pub implementation_operand: ExpressionHandle,
+    pub receiver: ExpressionHandle, // Explicit `Build` receiver argument passed to `Build::bind`.
+    pub slot: Box<[Identifier]>,    // Target root-slot path segments.
+    pub implementation: Box<[Identifier]>, // Non-empty when the implementation operand is a path; empty for non-name expressions.
+    pub implementation_operand: ExpressionHandle, // Valid for bare non-`self` identifiers or non-name expressions; invalid for qualified paths.
     pub source_span: SourceSpan,
 }
 pub type TransitionTargetHandle = Handle<TransitionTargetNode>;
@@ -435,8 +437,8 @@ impl TableCall {
 pub struct TableLocalData {
     pub role: language_core::LocalBindingRole,
     pub name: Identifier,
-    pub type_reference: crate::types::TypeReferenceHandle,
-    pub initial_value: ExpressionHandle,
+    pub type_reference: crate::types::TypeReferenceHandle, // Invalid when the type annotation was omitted.
+    pub initial_value: ExpressionHandle, // Invalid when no initializer expression was authored.
     pub is_mutable: bool,
     pub relevance: language_core::BindingRelevance,
     /// The fields a record pattern names, in authored order, each
@@ -476,8 +478,8 @@ pub struct TransitionPattern {
     record_storage::Record,
 )]
 pub struct TableDispatch {
-    pub subjects_span: Option<SourceSpan>,
-    pub subjects: HandleSpan<ExpressionHandle>,
+    pub subjects_span: Option<SourceSpan>, // Span of the subject tuple/header; `None` for subjectless guard dispatches.
+    pub subjects: HandleSpan<ExpressionHandle>, // Empty for subjectless guard dispatches.
     pub arms: Box<[DispatchArm]>,
     pub source_span: SourceSpan,
 }
@@ -516,6 +518,8 @@ impl crate::SyntaxTreeTables {
             .map(|pattern| pattern.capture)
             .find(|capture| capture.is_valid());
         self.statements.set_expression_handle(slot, subject);
+        // Keep the shared `MatchSubjectCapture` in lockstep with the dispatch slot
+        // so destructuring binders read the rewritten subject expression.
         if let Some(capture) = capture {
             self.expressions.set_transition_subject(capture, subject);
         }
@@ -603,13 +607,13 @@ impl DispatchArm {
 pub struct TableTransition {
     pub patterns: HandleSpan<TransitionPattern>,
     pub target: TransitionTargetHandle,
-    pub continuation: TransitionTargetHandle,
+    pub continuation: TransitionTargetHandle, // Secondary target when a transition carries a continuation; invalid otherwise.
     pub guard: TransitionGuardNode,
     pub proof_selectors: HandleSpan<TableOutcomeProofSelector>,
     pub exit: TransitionExit,
     /// Number of subjects in the authored dispatch, including wildcard components.
     pub subject_count: u32,
-    pub ends_dispatch: bool,
+    pub ends_dispatch: bool, // `true` on the final arm of a lowered dispatch sequence.
     pub source_span: SourceSpan,
 }
 

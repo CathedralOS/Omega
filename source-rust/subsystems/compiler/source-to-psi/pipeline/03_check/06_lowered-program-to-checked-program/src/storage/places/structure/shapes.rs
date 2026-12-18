@@ -1,3 +1,5 @@
+// Resolves `Lineage` paths segment-by-segment into `Shape`s, enforces read permissions, and validates operation-safety and collection-contract goals.
+
 use super::super::*;
 
 impl<'a> Storage<'a> {
@@ -490,6 +492,8 @@ impl<'a> Storage<'a> {
                     ));
                 }
             };
+            // Check `accepted` only after validating the segment against `at`,
+            // so a caller's filter can never mask a malformed projection.
             if !accepted {
                 return Ok(None);
             }

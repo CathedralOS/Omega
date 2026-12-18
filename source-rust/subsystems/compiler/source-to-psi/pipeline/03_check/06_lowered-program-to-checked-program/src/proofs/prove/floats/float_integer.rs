@@ -1,15 +1,17 @@
-//! Prepare semantic equalities once per fixed fact roster. A usable equality
-//! fixes one source to a finite nonzero literal; consistent equalities about
-//! that source all agree. Search never rescans every fact for each cast or
-//! treats IEEE equality with zero as stored-value identity.
+// Indexed float-to-integer exactness preconditions and nonzero finite equality substitution for `FloatIntegerConversion` proofs.
+//
+// We index usable equalities once per fixed fact roster: each fixes one float
+// source to a finite nonzero literal, so consistent equalities agree without
+// rescanning facts per cast or treating IEEE equality with zero (`+0.0 == -0.0`)
+// as stored-value identity.
 
 use super::super::{Fact, ProofNode, ProofRule, Proposition, Prover, ScalarTerm, node};
 use proof_admission::{float_integer_conversion_substitution, float_integer_equality_subject};
 use std::sync::Arc;
 
 pub(in crate::proofs::prove) struct Equalities {
-    subjects: Vec<(ScalarTerm, usize)>,
-    preconditions: Vec<(Proposition, usize)>,
+    subjects: Vec<(ScalarTerm, usize)>, // Sorted & deduped `(subject, earliest_fact_index)` for nonzero finite equalities.
+    preconditions: Vec<(Proposition, usize)>, // Sorted & deduped `(precondition, earliest_fact_index)` from `IeeeFloatIntegerExact`.
 }
 impl Equalities {
     pub(in crate::proofs::prove) fn new(facts: &[Fact]) -> Self {

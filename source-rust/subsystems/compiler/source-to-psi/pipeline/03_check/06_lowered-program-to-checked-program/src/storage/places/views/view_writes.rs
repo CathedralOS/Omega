@@ -1,6 +1,4 @@
-//! Writing through a collection view changes its backing elements. Invalidate
-//! facts about those elements while preserving the descriptor's address and length.
-//! Authenticate the source write log before adding these derived effects.
+// Derives and appends view-payload write entries to the storage log, propagating escaping aliases over the descriptor flow graph.
 
 use super::super::{Backing, Lineage, Logged, Shape, Storage, Stored};
 use super::view_payloads::PayloadBacking;
@@ -27,10 +25,10 @@ struct PendingPayloadWrite {
 }
 
 struct PayloadWrite {
-    at: DescriptorPosition,
+    at: DescriptorPosition, // Operation position immediately before this write takes effect.
     operation: semantic_vocabulary::OperationId,
-    may_upgrade: bool,
-    carried_view_referents: bool,
+    may_upgrade: bool, // True when the callee can upgrade a shared view to mutable.
+    carried_view_referents: bool, // True when an element view's elements themselves carry writable referents.
     inventory: PayloadInventory,
 }
 

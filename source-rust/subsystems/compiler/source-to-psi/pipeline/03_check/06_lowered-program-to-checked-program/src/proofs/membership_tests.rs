@@ -1,5 +1,4 @@
-//! An executable predicate may examine routed membership only when this
-//! completed operand retains its authorized provenance on every incoming path.
+// Verifies executable membership predicates by querying retained issuance across all incoming paths.
 
 use crate::{
     Checked, Construct, Discharged, Graph, MachineId, MachineTables, RefusalReason, refusal,

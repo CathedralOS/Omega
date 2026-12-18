@@ -1,3 +1,7 @@
+// Unit tests for `TypePool` builtin seeding and deduplication, `DenseU32Table` bounds
+// checks, sparse/dense index updates and rehashes, `record_storage` round-trips, and
+// index healing after external pushes.
+
 use super::{
     CoercionEntry, CoercionKind, DenseU32Table, FieldApplicationEntry, FixedArrayExtent,
     REFERENCE_ACCESS_MUTABLE, REFERENCE_ACCESS_SHARED, TypeId, TypeKind, TypePool, TypeRefusal,

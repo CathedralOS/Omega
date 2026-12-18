@@ -1,3 +1,6 @@
+// Support for `ordering`: proves mathematical-integer order goals via carrier
+// lifting, exact arithmetic unfolding, cast chains, and product/summand bounds.
+
 use super::super::*;
 
 impl<'a> Prover<'a> {
@@ -963,6 +966,8 @@ impl<'a> Prover<'a> {
         else {
             return None;
         };
+        // Cap alias-chasing at 4 hops so cyclic or long alias chains cannot
+        // spin while looking for a matching exact add/subtract definition.
         let unwrap_def = |prover: &Self, id: ValueId, ty: IntegerType| {
             let mut cur_id = id;
             let mut equalities = Vec::new();

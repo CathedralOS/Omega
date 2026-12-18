@@ -1,8 +1,5 @@
-/*
-    Source and package queries: span-to-text lookup, symbol provenance,
-    and package-identity checks, extracted from `table` so storage and
-    name navigation stay the headline.
-*/
+// Source-provenance, package-identity, custody, and bundled-core classification
+// queries on `SymbolTable`.
 
 use super::*;
 
@@ -81,21 +78,15 @@ impl SymbolTable {
         self.sources.clone()
     }
 
-    /*
-        Whether `symbol` was authored in the toolchain-owned build prelude
-        translation unit.
-    */
-    /*
-        The sealed intrinsic catalog row `symbol` is declared by, if any.
-        Generated symbols have no authored declaration span and so never
-        match: compiler custody follows the authored bundled declaration.
-    */
+    // The sealed intrinsic catalog row `symbol` is declared by, if any.
+    // Generated symbols have no authored declaration span and so never match:
+    // compiler custody follows the authored bundled declaration.
     pub fn sealed_intrinsic(
         &self,
         symbol: SymbolHandle,
     ) -> Option<language_core::sealed_intrinsics::SealedIntrinsic> {
-        // A handle this table did not mint, or no longer holds, declares
-        // nothing here; reading its span would refuse the handle itself.
+        // :ValidHandleGuard — a handle this table did not mint, or no longer
+        // holds, declares nothing here; reading its span would panic on the arena.
         if !self.symbols().nodes().is_valid(symbol) {
             return None;
         }
@@ -107,16 +98,13 @@ impl SymbolTable {
         )
     }
 
-    /*
-        The bundled core source `symbol` is declared in, if any. Callers
-        pair this with their own exact identity check.
-    */
+    // The bundled core source `symbol` is declared in, if any. Callers pair
+    // this with their own exact identity check.
     pub fn core_source(
         &self,
         symbol: SymbolHandle,
     ) -> Option<language_core::core_vocabulary::CoreSource> {
-        // A handle this table did not mint, or no longer holds, declares
-        // nothing here; reading its span would refuse the handle itself.
+        // :ValidHandleGuard
         if !self.symbols().nodes().is_valid(symbol) {
             return None;
         }
@@ -124,16 +112,13 @@ impl SymbolTable {
         language_core::core_vocabulary::CoreVocabularyCatalog::source_bundled(bundled)
     }
 
-    /*
-        The core vocabulary row `symbol` is declared by, if any. This is
-        recognition only; it never implies compiler custody.
-    */
+    // The core vocabulary row `symbol` is declared by, if any. Recognition
+    // only; never implies compiler custody.
     pub fn core_vocabulary(
         &self,
         symbol: SymbolHandle,
     ) -> Option<language_core::core_vocabulary::CoreVocabulary> {
-        // A handle this table did not mint, or no longer holds, declares
-        // nothing here; reading its span would refuse the handle itself.
+        // :ValidHandleGuard
         if !self.symbols().nodes().is_valid(symbol) {
             return None;
         }
@@ -145,19 +130,16 @@ impl SymbolTable {
         )
     }
 
-    /*
-        The catalog row for `symbol` under the authored declaration path
-        its owning tree records (a machine's declared name, for example,
-        which keeps target-selected realizations in their source spelling).
-        The symbol's own file, origin and bytes still decide custody.
-    */
+    // The catalog row for `symbol` under the authored declaration path its
+    // owning tree records (keeping target-selected realizations in their
+    // source spelling). The symbol's own file, origin, and bytes still decide
+    // custody.
     pub fn sealed_declaration(
         &self,
         symbol: SymbolHandle,
         declaration: &str,
     ) -> Option<language_core::sealed_intrinsics::SealedIntrinsic> {
-        // A handle this table did not mint, or no longer holds, declares
-        // nothing here; reading its span would refuse the handle itself.
+        // :ValidHandleGuard
         if !self.symbols().nodes().is_valid(symbol) {
             return None;
         }
@@ -472,6 +454,8 @@ impl SymbolTable {
         }
     }
 
+    // @Volatile: keep this list in sync with bundled `source/library/core/`
+    // files that require explicit `|alias|::` qualification rather than ambient lookup.
     fn file_is_explicit_import_core_file(file: &SourceFile) -> bool {
         let Ok(relative) = file.path.strip_prefix(&file.package_root) else {
             return false;

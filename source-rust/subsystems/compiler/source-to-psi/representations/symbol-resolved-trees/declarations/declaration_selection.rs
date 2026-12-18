@@ -1,7 +1,16 @@
-/*
-We represent declaration selections, target and policy predicates (`product_target`, `product_policy`), product
-operand bindings (`product_operands`, `product`).
-*/
+// We model how authored syntax sites resolve to concrete declarations,
+// compiler intrinsics, or deferred late-bound checks
+// (`AuthoredDeclarationSelectionTarget`, `AuthoredDeclarationSelectionKind`,
+// `AuthoredDeclarationSelectionIntrinsic`, `AuthoredDeclarationSelectionLateBinding`),
+// and expose the Build product selection records in `product.rs`,
+// `product_operands.rs`, and `build_selection_origin.rs`.
+//
+// `ResolvedAuthoredDeclarationSelection::new` rejects invalid sentinel
+// `SymbolHandle`s at construction so downstream stages can rely on every
+// `Resolved` selection carrying a valid handle.
+
+// Provenance: unit tests for declaration selection and operand graphs live in
+// `declaration_selection/tests.rs`.
 
 use semantic_vocabulary::source_selections::ProductTarget;
 use symbols::SymbolHandle;
@@ -73,7 +82,7 @@ pub enum AuthoredDeclarationSelectionLateBinding {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, record_storage::Record)]
 pub struct ResolvedAuthoredDeclarationSelection {
-    selected_symbol: SymbolHandle,
+    selected_symbol: SymbolHandle, // Guaranteed valid (`is_valid() == true`) by `new`.
 }
 
 impl ResolvedAuthoredDeclarationSelection {

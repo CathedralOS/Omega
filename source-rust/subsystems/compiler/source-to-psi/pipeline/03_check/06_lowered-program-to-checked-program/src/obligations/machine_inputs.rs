@@ -1,6 +1,5 @@
-//! Keep each final machine check's source rows and proof offer together after
-//! inference settles. Source rows already belong to machines: borrow them in
-//! place instead of flattening, rescanning and copying the complete branch list.
+// Associates each machine's borrowed source branches, requirement flag, and
+// first carried proof offer in linear time without copying branch payloads.
 
 use arena::IdTable;
 use semantic_vocabulary::MachineId;
@@ -11,9 +10,9 @@ use terminal_psi::TerminalModule;
 use crate::{Carried, refusal};
 
 pub(crate) struct MachineInputs<'sources> {
-    pub branches: &'sources [Branch],
-    pub carried: Option<usize>,
-    pub requirement: bool,
+    pub branches: &'sources [Branch], // Borrowed in place from `MachineSources` to avoid copying branch lists.
+    pub carried: Option<usize>, // Index of the first matching `Carried` proof offer in the caller's slice.
+    pub requirement: bool, // True when this machine is an abstract requirement rather than an executable body.
 }
 
 pub(crate) struct PreparedMachineInputs<'sources> {

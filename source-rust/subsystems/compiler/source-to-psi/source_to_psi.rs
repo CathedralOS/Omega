@@ -1,5 +1,16 @@
-//! Check or publish Omega source as Psi. Each request below names its stopping
-//! point or entry. The source driver owns the numbered transformations.
+// Public facade for checking and publishing Omega source as portable Terminal Psi
+// (`PublishedPsi`) or target-bound programs (`PublishedTargetProgram`). Each entry point
+// (`check`, `compile`, `publish_product_source`, `compile_for_target`, `review_package`,
+// `inspect`) names its stopping point and delegates numbered stage transformations to
+// `driver/` while enforcing deployment-target selection, retained-declaration continuity,
+// and portable dependency admission.
+
+// Scope boundary: this crate root owns the public request surface and admission gates
+// only; numbered frontend stages live in `driver/` and target code generation lives in
+// `psi-to-code`.
+
+// Provenance: public-boundary integration tests live in `tests/stage_source.rs` and
+// `tests/saved_sync_coverage.rs`.
 
 #![forbid(unsafe_code)]
 
@@ -75,6 +86,7 @@ use representations::{declaration_selection, source_inputs, source_state, source
 
 use compile_product::{ProductEntry, ProductSourceInputs};
 use diagnostics::{Diagnostic, DriverRefusalKind};
+// @Temporary: empty placeholder retained while callers still thread `RetainedProductTyping`.
 #[derive(Clone, Default)]
 pub(crate) struct SourceTypingCheckpoint;
 use std::sync::Arc;
@@ -110,6 +122,8 @@ fn try_portable_product(
     if !SideTablePipelineRequest::is_product_stage_source_eligible(source) {
         return None;
     }
+    // Stage timings and usage advisories into local accumulators so a declined portable
+    // attempt leaves caller-visible metrics and advisories untouched.
     let mut observed = declaration_usage
         .as_ref()
         .map(|_| DeclarationUsageAdvisories::default());
@@ -256,7 +270,7 @@ pub fn compile_for_target_with_advisories(
 /// One source judgment and its portable artifact. Each deployment settles its own
 /// provider demand against this judgment and retains its own target inputs.
 pub struct PublishedProductSource {
-    unavailable: Vec<(String, Vec<Diagnostic>)>,
+    unavailable: Vec<(String, Vec<Diagnostic>)>, // Calling targets whose deployment entry failed; deferred to `for_target` / `admit_portable`.
     artifact: PublishedPsi,
     checked: compile_product::CompletedProductSource,
     subject: Option<semantic_vocabulary::PackageKeyIdentity>,
@@ -514,6 +528,7 @@ pub fn inspect(source: StageSource<'_>, machine: &str) -> Result<PublishedPsi, V
     })
 }
 
+// @Note: no-op hook retained for CLI callers after core-store writes became synchronous.
 pub fn flush_pending_core_store_writes() {}
 
 pub use driver::compile_product::policy::declaration_lookup::opaque_representations::OpaqueRepresentationCopyDisposition;

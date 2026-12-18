@@ -1,6 +1,4 @@
-//! Report an impossible authored arm from one kernel-accepted refutation, using
-//! its actual premise citations rather than searching again to minimize them.
-//! These results are advisory and never discharge a program obligation.
+// Finds unreachable authored branches via kernel-accepted refutations for advisory warnings, without ever discharging program obligations.
 
 use proof_admission::{
     AcceptedFactRoute, EvidenceRoute, Obligation, ObligationClass, ProofEvidenceEnvelope,
@@ -27,8 +25,8 @@ use crate::{
 /// warning results and release the retained inputs.
 #[derive(Default)]
 pub(crate) struct Deferred {
-    pending: std::sync::Mutex<Option<std::sync::Arc<crate::discharge::BranchWarningInputs>>>,
-    impossible: std::sync::OnceLock<Vec<ImpossibleArm>>,
+    pending: std::sync::Mutex<Option<std::sync::Arc<crate::discharge::BranchWarningInputs>>>, // Released to `None` once `impossible` is materialized.
+    impossible: std::sync::OnceLock<Vec<ImpossibleArm>>, // Cached advisory results; populated on first `materialize` call.
 }
 
 impl std::fmt::Debug for Deferred {
@@ -80,12 +78,9 @@ impl Deferred {
 }
 
 struct PointRefutation {
-    point: ProgramPoint,
-    // Outer None means unqueried; inner None means no accepted refutation.
-    rows: Option<Option<Vec<KnowledgeId>>>,
-    // True once `rows` was computed from the full dominating hypothesis set
-    // (rather than narrowed to the new facts introduced at a block entry).
-    full_checked: bool,
+    point: ProgramPoint, // Sorted unique query coordinate (either a branch entry or decision point).
+    rows: Option<Option<Vec<KnowledgeId>>>, // Outer `None` = unqueried; inner `None` = no accepted refutation found.
+    full_checked: bool, // True once `rows` was computed from all dominating hypotheses rather than block-entry narrowed ones.
 }
 
 /// All queries share one immutable machine/context. Reuse is local to this

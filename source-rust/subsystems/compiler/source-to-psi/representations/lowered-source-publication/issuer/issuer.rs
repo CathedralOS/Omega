@@ -1,5 +1,10 @@
-//! Stage 05 holds this capability while it binds a lowered program to the source it lowered.
-//! Consumers depend on the lowered source publication, which never returns the capability.
+// Capability token held exclusively by Stage 05 when binding a lowered
+// `TerminalCompilation` to its `SourceFreePublicationSource` via
+// `LoweredSourceFreePublication::from_lowering`. The private unit field
+// prevents any other crate from forging a token, and `mbx xtask check-boundary`
+// restricts which crates may depend on this issuer module; downstream
+// consumers depend only on `lowered-source-publication`, which never hands the
+// token back out.
 #![forbid(unsafe_code)]
 
 pub struct LoweringIssuer(());

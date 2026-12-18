@@ -1,4 +1,4 @@
-//! Issue per-declaration outcomes while Psi owns the authenticated source selections.
+// Issues `PublishedEntryMetadata` with per-declaration entry and calling-policy custody outcomes for the `source` module.
 
 pub(crate) fn issue(
     artifact: &terminal_codec::CanonicalTerminalArtifact,
@@ -13,6 +13,9 @@ pub(crate) fn issue(
     let view = artifact.view().into();
     let contracts = &module.interfaces.program_entry_contracts;
     let mut entry_custody = Vec::with_capacity(contracts.len());
+    // Dedup schema declarations in-place via linear scan when there are <= 8
+    // contracts, switching to a sorted `seen_declarations` Vec with binary
+    // search above that to avoid quadratic scans on large modules.
     let mut seen_declarations = if contracts.len() > 8 {
         Vec::with_capacity(contracts.len())
     } else {

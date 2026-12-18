@@ -1,13 +1,20 @@
-//! Judges the compilation's mathematical signature.
-//!
-//! The kernel checks every declaration once. Each law is then proved against
-//! the declarations before its own statement, so a law is never among its own
-//! evidence. A law whose body dispatches on a formal is an induction: each
-//! case is an equality over an arbitrary value of that case, proved by
-//! rewriting with the laws the case cites and with the law itself at a field
-//! of the case, and the cases are assembled with the data's induction
-//! principle. The kernel checks that term once, as the proof evidence the
-//! judgment reports.
+// Judges the compilation's mathematical signature in two passes. First, we ask
+// the kernel to check every declaration once under a conversion budget scaled
+// to `declarations.len() + 1`, then encode a prefix-stable carrier key for each
+// data, record, and quotient declaration. Second, we prove every non-assumed
+// law against only the declarations preceding its own statement, so a law can
+// never appear among its own evidence. Induction laws split a formal into
+// per-case equalities proved by rewriting with cited laws and the law itself at
+// recursive fields, assemble the cases through the data's induction principle,
+// and hand the finished term to the kernel once as the published proof
+// evidence. Even when some laws fail, we still return every proved
+// `LawJudgment::theorem` alongside the `UnprovedLaw` list so unrelated
+// machines keep their independent guarantees.
+
+// Scope boundary: `LawProof::Assumed` admission claims are skipped here because
+// they have no proof to construct; their statements stay kernel assumptions in
+// the closure of any law that cites them. Generic check forms' `identities`
+// tables are checked with their own modules rather than in this pass.
 
 mod citations;
 mod family;

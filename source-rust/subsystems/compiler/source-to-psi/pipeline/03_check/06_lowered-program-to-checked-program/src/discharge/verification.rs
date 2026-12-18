@@ -1,4 +1,4 @@
-//! Hypothesis collection, proof index compaction, kernel verification and closed contract proofs.
+// Collects dominating hypotheses, compacts proof-node premise indices, verifies obligations with the kernel, and derives closed contract/theorem proofs.
 
 use super::goals::concrete;
 use super::knowledge_index::{formed_observation_axioms, unproved};
@@ -25,10 +25,10 @@ use terminal_check_tables::{
 /// takes it: assumptions and semantic axioms, with their rows.
 #[derive(Clone)]
 pub(crate) struct Hypotheses {
-    pub(crate) assumption_rows: Vec<KnowledgeId>,
-    pub(crate) axiom_rows: Vec<KnowledgeId>,
-    pub(crate) assumptions: Vec<Proposition>,
-    pub(crate) axioms: Vec<Proposition>,
+    pub(crate) assumption_rows: Vec<KnowledgeId>, // Aligned 1:1 with assumptions; source KnowledgeIds for evidence/sealing.
+    pub(crate) axiom_rows: Vec<KnowledgeId>, // Aligned 1:1 with axioms; source KnowledgeIds for evidence/sealing.
+    pub(crate) assumptions: Vec<Proposition>, // Ambient assumptions passed to prover/kernel.
+    pub(crate) axioms: Vec<Proposition>, // Graph semantic axioms (operation/defining-call equations); observation bounds append dynamically.
 }
 
 impl Hypotheses {
@@ -101,8 +101,8 @@ pub(crate) fn hypotheses(
 const EMPTY_SLOT: u32 = u32::MAX;
 
 struct PtrMap<V> {
-    entries: Vec<(usize, V)>,
-    slots: Vec<u32>,
+    entries: Vec<(usize, V)>, // Dense (node_ptr_addr, value) pairs indexed by slots.
+    slots: Vec<u32>, // Power-of-two open-addressed table (EMPTY_SLOT when vacant); resized at >=70% load.
 }
 
 impl<V> Default for PtrMap<V> {

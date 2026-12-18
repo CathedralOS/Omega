@@ -1,6 +1,4 @@
-//! Enforces canonical x87/MXCSR floating-point control restoration after
-//! `fxrstor64` before ordinary checked code resumes
-//! (`wiki/spec/language/assembly.md#privilege-and-trap-frame-instructions`).
+// Enforces canonical x87/MXCSR floating-point control restoration after fxrstor64 before ordinary checked code resumes.
 
 use crate::refusal;
 use crate::storage::places::InlineBitset;
@@ -325,13 +323,13 @@ const EMPTY_FX_SLOT: u32 = u32::MAX;
 /// Reusable slab pool for per-block FX control states across CFG joins and
 /// machines, avoiding per-pop and per-edge `Vec<CanonicalImageKey>` clones.
 struct FxStatePool {
-    slab: Vec<State>,
-    active_slots: usize,
-    block_slot: Vec<u32>,
-    working: State,
-    worklist: Vec<usize>,
-    in_worklist: InlineBitset,
-    touched: Vec<PlaceId>,
+    slab: Vec<State>, // Reusable backing states; never shrunk across machines in a module.
+    active_slots: usize, // High-water mark of slab slots allocated for the current machine.
+    block_slot: Vec<u32>, // Dense block_idx -> slab slot (or EMPTY_FX_SLOT when unvisited).
+    working: State,   // Scratch state for the block currently being transferred.
+    worklist: Vec<usize>, // Pending block indices for forward dataflow iteration.
+    in_worklist: InlineBitset, // Deduplicates worklist pushes in O(1).
+    touched: Vec<PlaceId>, // Reusable scratch buffer for roots invalidated by one operation.
 }
 
 impl FxStatePool {

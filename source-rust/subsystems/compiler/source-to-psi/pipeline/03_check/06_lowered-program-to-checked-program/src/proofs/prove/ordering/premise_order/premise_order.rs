@@ -1,6 +1,24 @@
-//! Transitivity between integer values whose carriers can differ. A premise
-//! bounds the difference between its two subjects. Search these bounds first,
-//! then construct a proof evidence record for the selected facts.
+// Difference-constraint order search across fixed integer values whose
+// carriers can differ. We parse each order or equality fact once into an edge
+// `left + weight <= right` (with `Subject::Zero` standing for mathematical 0 so
+// literal bounds become edges to/from zero) and store both outgoing and
+// incoming adjacency lists in flat CSR tables (`OrderGraph`), built lazily per
+// `Prover`. Point-to-point queries run meet-at-zero Bellman-Ford: forward from
+// `left` without ever expanding `Zero`, and (only if `left` reaches `Zero`)
+// backward from `right` to `Zero`. This prevents literal bounds from fanning
+// out from `Zero` into unrelated values. Only the winning path or positive
+// cycle is expanded into kernel proof evidence (`proof_evidence.rs`).
+//
+// Scope boundary: every edge must relate at most two unit-coefficient integer
+// subjects plus a constant offset (`offset.rs`). Multi-variable linear
+// combinations and non-unit products belong in `arithmetic::linear`; failed
+// order goals that need a concrete violating assignment are handled by
+// `counterexample.rs`.
+//
+// Provenance: `DirEdgeCsr` backports the flat `out_offsets`/`out_edges` and
+// `in_offsets`/`in_edges` layout from `proofs/ordering/premise_order.omg`,
+// eliminating per-value heap `Vec<DirEdge>` allocations. Unit and integration
+// tests live in `tests.rs` and the inline `csr_tests` module at the bottom.
 mod counterexample;
 mod offset;
 mod proof_evidence;
@@ -82,7 +100,8 @@ impl Subject {
     }
 }
 
-/// Inline 128-bit difference weight with `BigInt` fallback for wider integers.
+// Inline 128-bit difference weight with `BigInt` fallback for wider integers so
+// ordinary fixed-width offsets avoid heap allocation during relaxation.
 #[derive(Clone, PartialEq, Eq)]
 enum Weight {
     Small(i128),
@@ -145,31 +164,29 @@ impl Ord for Weight {
 
 #[derive(Clone, Copy)]
 struct Step {
-    premise: Premise,
-    reverse: bool,
-    from: Subject,
-    parent: Option<usize>,
+    premise: Premise, // Either a `Prover::facts` index or an implicit carrier bound.
+    reverse: bool,    // True when traversing an equality fact from right to left.
+    from: Subject,    // Source subject of this directed step.
+    parent: Option<usize>, // Previous step index in the search arena (`None` at the start).
 }
 
 #[derive(Clone)]
 struct DirEdge {
-    neighbor: Subject,
-    weight: Weight,
-    fact_index: usize,
-    reverse: bool,
-    ordinary: bool,
+    neighbor: Subject, // Opposite endpoint in the traversal direction (`outgoing` or `incoming`).
+    weight: Weight,    // Minimum `neighbor - subject` shift enforced by this edge.
+    fact_index: usize, // Index into `Prover::facts`.
+    reverse: bool,     // True for the backward half of an `Equal` fact.
+    ordinary: bool, // True when both endpoints have zero offset (eligible for unit-capped fast path).
 }
 
-/// Flat two-pass CSR adjacency list keyed by `ValueFamily` slot (with rare
-/// flat sorted overflow CSR fallback). Backports `proofs/ordering/premise_order.omg`'s
-/// `out_offsets`/`out_edges` and `in_offsets`/`in_edges` layout to Rust,
-/// eliminating per-value heap `Vec<DirEdge>` allocations in `OrderGraph`.
+// Flat two-pass CSR adjacency list keyed by `ValueFamily` slot, with a rare
+// sorted overflow CSR for values outside the dense family slots.
 struct DirEdgeCsr {
-    offsets: Vec<u32>,
-    edges: Vec<DirEdge>,
-    overflow_keys: Vec<ValueId>,
-    overflow_offsets: Vec<u32>,
-    overflow_edges: Vec<DirEdge>,
+    offsets: Vec<u32>, // Row offsets (`family.len() + 1`) into `edges`; empty when no member edges exist.
+    edges: Vec<DirEdge>, // Packed edges for dense `ValueFamily` members in insertion order.
+    overflow_keys: Vec<ValueId>, // Sorted unique `ValueId`s that fell outside dense family slots.
+    overflow_offsets: Vec<u32>, // Row offsets (`overflow_keys.len() + 1`) into `overflow_edges`.
+    overflow_edges: Vec<DirEdge>, // Packed edges for `overflow_keys`, preserving authored order per key.
 }
 
 impl DirEdgeCsr {
@@ -270,17 +287,16 @@ impl DirEdgeCsr {
     }
 }
 
-/// Pre-parsed difference-constraint adjacency lists built lazily once per
-/// `Prover`. Avoids re-parsing `Edge::of` and `ScalarTerm::operands` on every
-/// Bellman-Ford visit, and supports meet-at-zero queries without fanning out
-/// from `Subject::Zero` into unrelated values.
+// Pre-parsed difference-constraint adjacency lists built lazily once per
+// `Prover`, avoiding repeated `Edge::of` parsing on every Bellman-Ford visit
+// and enabling meet-at-zero queries without fanning out from `Subject::Zero`.
 pub(in crate::proofs::prove) struct OrderGraph {
-    family: ValueFamily,
-    outgoing: DirEdgeCsr,
-    incoming: DirEdgeCsr,
-    zero_outgoing: Vec<DirEdge>,
-    positive_starts: Vec<Subject>,
-    active_subjects: Vec<Subject>,
+    family: ValueFamily,  // Dense value-ID index shared with `Prover::definitions`.
+    outgoing: DirEdgeCsr, // Forward edges `u -> v` for `Subject::Value`.
+    incoming: DirEdgeCsr, // Reverse edges `v -> u` for backward meet-at-zero search.
+    zero_outgoing: Vec<DirEdge>, // Edges leaving `Subject::Zero` (used only by contradiction search).
+    positive_starts: Vec<Subject>, // Subjects with at least one positive-weight outgoing edge (cycle seeds).
+    active_subjects: Vec<Subject>, // Computational integer values present in `BoundFacts` (carrier-bound seeds).
 }
 
 impl OrderGraph {
@@ -319,12 +335,12 @@ fn subject_distance_hash(subject: Subject) -> usize {
 
 enum SmallDistances {
     Inline {
-        len: usize,
+        len: usize, // Active prefix in `entries[..len]`.
         entries: [(Subject, Weight); INLINE_DISTANCE_LIMIT],
     },
     Spilled {
-        slots: Vec<Option<(Subject, Weight)>>,
-        occupied_count: usize,
+        slots: Vec<Option<(Subject, Weight)>>, // Power-of-two open-addressed table.
+        occupied_count: usize,                 // Maintained under 70% load (`* 10 < len * 7`).
     },
 }
 
@@ -939,10 +955,12 @@ const EMPTY_STEP: Step = Step {
     parent: None,
 };
 
+// Stack-first step arena for point-to-point Bellman-Ford searches; most paths
+// finish within `INLINE_STEPS` relaxations without heap allocation.
 struct SmallSteps {
     inline: [Step; INLINE_STEPS],
-    inline_len: usize,
-    overflow: Vec<Step>,
+    inline_len: usize,   // Active prefix in `inline[..inline_len]`.
+    overflow: Vec<Step>, // Indices `>= inline_len` spill here.
 }
 
 impl SmallSteps {
@@ -1008,10 +1026,11 @@ impl SmallSteps {
 
 const INLINE_FRONTIER: usize = 4;
 
+// Stack-first Bellman-Ford frontier queue deduplicating subjects per wave.
 struct SmallFrontier {
     inline: [Option<(Subject, Label)>; INLINE_FRONTIER],
-    inline_len: usize,
-    overflow: Vec<(Subject, Label)>,
+    inline_len: usize,               // Active prefix in `inline[..inline_len]`.
+    overflow: Vec<(Subject, Label)>, // Entries past `INLINE_FRONTIER` spill here.
 }
 
 impl SmallFrontier {

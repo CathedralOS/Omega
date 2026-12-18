@@ -1,9 +1,14 @@
+// Support for `ordering`: proves fixed-carrier integer comparisons via direct
+// facts, value-to-value BFS chains, arithmetic/bitwise steps, and interval bounds.
+
 use super::super::*;
 
+// Lazy recipe for one hop in `Prover::relation`'s BFS so we only materialize
+// `Fact::proof` nodes along the single winning path to `to`.
 enum RelationStep {
-    DirectFact(usize),
-    EqualityFact { index: usize, flip: bool },
-    Materialized(ProofNode),
+    DirectFact(usize), // Fact index of `left <= right` or `left < right`.
+    EqualityFact { index: usize, flip: bool }, // Fact index of `a == b`; `flip` reverses before weakening to `<=`.
+    Materialized(ProofNode),                   // Already-built compound/arithmetic order step.
 }
 
 impl RelationStep {
@@ -30,10 +35,12 @@ impl RelationStep {
     }
 }
 
+// How `compound_order_step` turns a stored fact into the oriented `left R right`
+// proof before chaining the `at -> left` and `right -> next` subterm steps.
 pub(in crate::proofs::prove) enum CompoundOrderOrient {
-    Direct,
-    Weaken,
-    FlipWeaken,
+    Direct,     // Fact is already `left <= right` or `left < right`.
+    Weaken,     // Fact is `left == right`; weaken to `left <= right`.
+    FlipWeaken, // Fact is `right == left`; flip and weaken to `left <= right`.
 }
 
 impl<'a> Prover<'a> {

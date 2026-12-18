@@ -1,3 +1,5 @@
+// Zero-allocation inspection of receiver-member identifier chains on `SyntaxTrees`.
+
 use crate::SyntaxTrees;
 use crate::expression::{ExpressionHandle, ExpressionNode};
 use crate::identifier::Identifier;
@@ -23,6 +25,9 @@ impl SyntaxTrees {
             if !receiver.is_valid() {
                 break &[][..];
             }
+            // Bound the walk by `expression_count()` so a corrupted cyclic
+            // member chain returns `None` instead of looping forever, and
+            // validate every hop up front so the lazy iterator below cannot fail.
             if member_count >= self.expressions.expression_count()
                 || !self.expressions.contains_expression(receiver)
             {

@@ -1,21 +1,14 @@
-//! One row per value that a proof context's facts name, not one per value of
-//! the machine.
-//!
-//! A machine's value namespace can be very large. system's Windows removal walk
-//! lends a `[WindowsRemovalFrame; 4096]` through every join of its nested
-//! machines, and each join snapshots every element, so one checked machine
-//! has about 66,000 values. The facts of one proof context name a few
-//! hundred of them. The prover used to give every context, and every case
-//! branch it opened, dense rows over the whole namespace: 400 to 600 contexts
-//! per machine, each allocating and filling several 66,000-row tables. In a
-//! copy of that walk each machine took 1.2–2.3 GB and 7–9 seconds to check,
-//! and checking system for four targets at once reached 48.7 GB.
-//!
-//! `ValueRows` keeps a dense row for each value in the context's sorted
-//! family, found by binary search, and a sorted overflow for any other value
-//! a query writes. Every value of the namespace still reads as present: a
-//! value without a row reads as `default`, exactly as a freshly filled dense
-//! row would, and a value outside the namespace reads as absent.
+// Stores sparse per-context `ValueRows` indexed by `ValueFamily` (contiguous,
+// dense, or hashed) plus a small-table overflow so proof contexts allocate only
+// for values their facts name instead of the whole machine namespace.
+//
+// In `system`'s Windows removal walk, a `[WindowsRemovalFrame; 4096]` lent
+// through nested joins snapshots ~66,000 values per machine while each proof
+// context names a few hundred. Dense whole-namespace tables across 400-600
+// contexts took 1.2-2.3 GB and 7-9 s per machine (48.7 GB across four targets).
+// Keeping dense rows only for `ValueFamily` members (with unwritten namespace
+// values reading as `default` and out-of-namespace values as `None`) bounds
+// per-context tables to the active value family.
 
 use std::ops::Range;
 use std::sync::Arc;

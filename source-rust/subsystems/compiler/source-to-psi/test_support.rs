@@ -1,4 +1,5 @@
-//! Raw stage operations used to construct and inspect test fixtures.
+// Re-exports raw stage crates and fixture helpers so tests can build and inspect
+// intermediate representations directly.
 pub use lowered_program_to_checked_program as checking;
 pub use prepared_typed_trees_to_lowered_program as lowering;
 pub use source_lexer as lexing;

@@ -1,9 +1,7 @@
-/*
-    Eager lookup indices: root-name, module-child, binding-source, module-path,
-    and module-scope maps maintained directly by `SymbolTable` on construction,
-    decode, and root/module/binding mutations. Equality and wire encoding ignore
-    them because they are derived from the logical symbol and binding tables.
-*/
+// Eager derived lookup indices (`FlatIndexMap`, `RootNameRows`,
+// `ModuleChildRoster`, `BindingSourceIndex`, `ModulePathIndex`,
+// `ModuleScopeIndex`) maintained by `SymbolTable` and omitted from equality
+// and wire encoding.
 
 use super::{SourceScopedTopLevelBinding, SymbolHandle};
 use source_text::SourceId;
@@ -11,11 +9,14 @@ use std::borrow::Borrow;
 use std::hash::{BuildHasher, Hash};
 use std::sync::Arc;
 
+// High bit distinguishes module symbols (`MODULE_ORDER_BIT | module_position`)
+// from root children (`0..MODULE_ORDER_BIT`) so sorting gathered buckets
+// reproduces root-then-module walk order even across incremental appends.
 pub(super) const MODULE_ORDER_BIT: u32 = 1 << 31;
 
 #[derive(Clone)]
 pub(super) struct FlatIndexMap<K, V> {
-    slots: Vec<Option<(K, V)>>,
+    slots: Vec<Option<(K, V)>>, // Power-of-two open-addressed table, kept <= 70% load.
     len: usize,
 }
 
@@ -108,6 +109,7 @@ impl<K, V> FlatIndexMap<K, V> {
     where
         K: Hash + Eq,
     {
+        // Integer 70% load-factor check avoids floating-point division on insert.
         if (self.len + 1) * 10 > self.slots.len() * 7 {
             self.grow();
         }
@@ -140,6 +142,7 @@ impl<K, V> FlatIndexMap<K, V> {
         K: Hash + Eq,
         V: Default,
     {
+        // Integer 70% load-factor check avoids floating-point division on insert.
         if (self.len + 1) * 10 > self.slots.len() * 7 {
             self.grow();
         }
@@ -181,14 +184,12 @@ impl<K, V> FlatIndexMap<K, V> {
 
 #[derive(Clone, Default)]
 pub(super) struct RootNameRows {
-    pub(super) base: Option<Arc<RootNameRows>>,
-    pub(super) root_count: u32,
-    pub(super) by_name: FlatIndexMap<Arc<str>, Vec<(u32, SymbolHandle)>>,
-    pub(super) by_leaf: FlatIndexMap<Arc<str>, Vec<(u32, SymbolHandle)>>,
-    /* Root children of kind `Domain` added in this layer, in root roster order. */
-    pub(super) domains: Vec<SymbolHandle>,
-    /* Complete root children of kind `Domain` bucketed by leaf segment, in root roster order. */
-    pub(super) domains_by_leaf: Arc<FlatIndexMap<Arc<str>, Vec<SymbolHandle>>>,
+    pub(super) base: Option<Arc<RootNameRows>>, // Frozen base layer (overlay depth is at most 1).
+    pub(super) root_count: u32,                 // Total root children across `base` + this layer.
+    pub(super) by_name: FlatIndexMap<Arc<str>, Vec<(u32, SymbolHandle)>>, // Full name -> `(root_ordinal, handle)`.
+    pub(super) by_leaf: FlatIndexMap<Arc<str>, Vec<(u32, SymbolHandle)>>, // Requirement leaf -> `(root_ordinal, handle)`.
+    pub(super) domains: Vec<SymbolHandle>, // Root `Domain` children added in this layer, in root roster order.
+    pub(super) domains_by_leaf: Arc<FlatIndexMap<Arc<str>, Vec<SymbolHandle>>>, // Complete root `Domain` children bucketed by leaf.
 }
 
 impl RootNameRows {
@@ -345,16 +346,12 @@ impl RootNameRows {
     }
 }
 
-/*
-    Each module's members in `module_children` order: nested module
-    symbols in `module_symbols` order, then the root children whose
-    authored file declares that module, in root roster order. `modules`
-    is sorted by module handle and names each module's run in `children`.
-    A module without a run has no members.
-*/
+// Each module's members in `module_children` order: nested module symbols in
+// `module_symbols` order, then root children whose authored file declares that
+// module, in root roster order.
 #[derive(Clone, Default)]
 pub(super) struct ModuleChildRoster {
-    pub(super) modules: Vec<((u32, u32), usize, usize)>,
+    pub(super) modules: Vec<((u32, u32), usize, usize)>, // Sorted by `(arena_index, generation)`; names `start..end` in `children`.
     pub(super) children: Vec<SymbolHandle>,
 }
 

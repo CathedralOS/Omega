@@ -1,3 +1,20 @@
+// `TypeReferenceTable` owns all syntactic type references for a syntax forest: the
+// `TypeReferenceNode` arena, flat handle-span slices for generic arguments and domain
+// constraints, and declaration-preparation provenance in `preparation.rs`. We estimate
+// initial arena capacities from source byte length (~1 type node per 60 bytes, ~1 handle
+// element per 160 bytes) to avoid repeated page growth while parsing, and expose
+// `TypeReferenceFrontier` watermarks so generic substitution can scan only the nodes it
+// freshly inserted rather than walking the entire forest.
+
+// Scope boundary: this module stores syntactic type references only — names, paths,
+// lifetimes, and constant expressions stay unresolved here. `StaticSelection` and
+// `ConstructorCarrier` intentionally preserve authored path structure until namespace
+// resolution assigns kinds and strips trailing case names; canonical interned types live
+// in `typed-trees`.
+
+// Provenance: preparation-time origin tracking lives in `preparation.rs`; watermark
+// isolation tests live in `tests.rs`.
+
 use crate::expression::ExpressionHandle;
 use crate::identifier::Identifier;
 mod preparation;
@@ -169,7 +186,7 @@ impl TypeReferenceTable {
         self.type_references.get(handle)
     }
 
-    /* Every type reference node of the forest, in table order. */
+    // Every type reference node of the forest, in table order.
     pub fn iter_type_references(
         &self,
     ) -> impl Iterator<Item = (TypeReferenceHandle, &TypeReferenceNode)> {
@@ -234,7 +251,7 @@ pub enum TypeReferenceNode {
     Reference {
         referee: TypeReferenceHandle,
         access: language_core::ReferenceAccess,
-        lifetime: Option<Identifier>,
+        lifetime: Option<Identifier>, // `None` for elided or anonymous reference lifetimes.
     },
     Constrained {
         base_type: TypeReferenceHandle,
@@ -252,8 +269,8 @@ pub enum TypeReferenceNode {
         lifetime_arguments: Vec<Identifier>,
         arguments: HandleSpan<TypeReferenceHandle>,
     },
-    // The existing selection carrier preserves which path component
-    // owns an application, before namespace resolution assigns its kind.
+    // Preserves which path component owns a static application before namespace resolution
+    // classifies the target kind.
     StaticSelection(Box<crate::expression::StaticMachineArgument>),
     /// The nominal type constructed by an applied literal. Resolution selects the
     /// declaration and removes a final case from the written path when present.
@@ -328,6 +345,8 @@ pub enum FixedArrayLength {
     Literal(usize),
     ConstParameter(Identifier),
     ConstCall(Identifier),
+    // Stored as a `TypeReferenceHandle` (pointing to `TypeReferenceNode::ConstExpression`)
+    // so array lengths participate in type-reference relocation and preparation tracking.
     Expression(TypeReferenceHandle),
 }
 

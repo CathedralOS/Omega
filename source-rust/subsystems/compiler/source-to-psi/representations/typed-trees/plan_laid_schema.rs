@@ -1,13 +1,12 @@
-//! Source-free fixed-layout schema field descriptors shared between
-//! compile-time layout planning (`fixed_layouts/side_table.rs`) and layout
-//! reporting, decoupled from cloned-AST `expressions/` tables.
+// Source-free fixed-layout schema field descriptors and `FixedStoragePlan` shared between
+// compile-time layout planning (`fixed_layouts/side_table.rs`) and layout reporting.
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, record_storage::Record)]
 pub struct PlanLaidSchemaField {
     pub schema_field: symbols::SymbolHandle,
     pub key: u64,
     pub declaration_position: u32,
-    pub identity: Option<u64>,
+    pub identity: Option<u64>, // Stable member identity when present; `None` falls back to matching by field name.
     pub byte_size: u64,
     pub byte_alignment: u64,
     pub kind: PlanLaidSchemaFieldKind,
@@ -26,6 +25,8 @@ impl PlanLaidSchemaField {
         use semantic_vocabulary::{
             AuthoredBitFragment, AuthoredBitFragments, AuthoredFieldStorage,
         };
+        // Match by `member_identity` when assigned; only fall back to the field's spelling
+        // when `identity` is `None`.
         let mut placements = report
             .entries
             .iter()

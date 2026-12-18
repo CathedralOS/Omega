@@ -1,3 +1,5 @@
+// Checks primitive byte-domain establishments, resolves literal/shared/saved byte predicates, and emits subslice predicate premises.
+
 use super::super::*;
 
 /// What an earlier evaluation of a byte predicate says at a later point.

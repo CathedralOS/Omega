@@ -1,28 +1,32 @@
-/*
-The checker tables for the lowered form: the explicit,
-unsealed Terminal Psi module that structure-only elaboration produces
-(`wiki/drafts/designs/check_on_lowered_form.md`). They hold what the checker
-knows about one machine, as tables over dense identities: values with
-their knowledge rows, places, obligations, and
-edges with invocations.
+// Checker tables for the lowered form: the unsealed Terminal Psi module that
+// structure-only elaboration hands to the lowered-form checker
+// (`wiki/drafts/designs/check_on_lowered_form.md`). Each machine gets its own
+// `MachineTables` holding dense-ID tables for scalar values (`MachineValues`),
+// knowledge rows (`MachineKnowledge`), hash-consed propositions
+// (`MachinePropositions`), projected places (`bindings::PlaceRow`), conserved
+// and proof obligations (`obligations::ObligationRow`), CFG edges and
+// invocations (`edges`), and core collection contracts (`contracts`).
+//
+// Wherever the lowered form already mints an identity (values, blocks, edges,
+// operations, machines, obligations, root places), we reuse the exact ID from
+// `semantic_vocabulary` so the checker and emitted Terminal Psi refer to the
+// same rows by array index instead of scanning or hashing maps. This module
+// defines its own dense `NonZeroU64` IDs (`ExactPlaceId`, `KnowledgeId`,
+// `InvocationId`, `CollectionContractId`) only where Terminal Psi has no
+// corresponding row identity. Every lookup returns `Checked<T>` (a row or a
+// typed `Refusal`), never a silent `None`.
 
-Semantic rows never identify a fact by a name, printed expression, path string
-or formatted handle: a place is a dense identity
-whose row names its parent and one typed segment, and a fact is a row over
-value identities. The complete program packet also retains diagnostic names
-and source spans, separately from these semantic rows; no proof reads their
-spelling. A checking step
-returns a row or a `Refusal`; there is no "nothing" result.
+// Scope boundary: semantic rows here never identify a fact, place, or
+// obligation by authored spelling, printed expression, or source span. Source
+// coordinates and display names live separately in `program::MachineSources`
+// and `names::MachineNames` so no proof judgment can accidentally depend on
+// formatting or text.
 
-Identities are reused from `semantic-vocabulary` wherever the lowered form
-already names the same thing (values, blocks, edges, operations, machines,
-obligations, root places), so the checker and the emitted product refer to
-"the same stable values, places, operations, and edges"
-(`wiki/spec/terminal-psi/product.md`). The tables assign consecutive identities as elaboration appends rows,
-so the identities are dense by construction and a lookup is one index, never
-a scan or a map. The crate's own identities exist only where the lowered form
-has no identity for the concept.
-*/
+// Design note: `CrashSummaryTable` starts as a flat `Vec` scanned linearly up
+// to `CRASH_SUMMARY_INLINE_LIMIT` (16) entries and only allocates an
+// open-addressed hash table (`slots`) past that threshold. Most machines call
+// only a handful of local callees with narrowed crash summaries, so avoiding a
+// bucket allocation keeps the common case to a single cache-friendly scan.
 
 mod knowledge;
 pub use knowledge::MachineKnowledge;
@@ -430,7 +434,7 @@ pub struct CrashSummaryTable {
         semantic_vocabulary::MachineId,
         Vec<terminal_psi::CrashRouteBucket>,
     )>,
-    slots: Option<Box<[Option<usize>]>>,
+    slots: Option<Box<[Option<usize>]>>, // `None` while `entries.len() <= 16`; power-of-two open-addressed index into `entries` once promoted.
 }
 
 impl CrashSummaryTable {
@@ -486,6 +490,7 @@ impl CrashSummaryTable {
             return;
         }
         if let Some(slots) = &self.slots
+            // Keep open-addressed load factor <= 70% using integer math to avoid division.
             && (self.entries.len() + 1) * 10 > slots.len() * 7
         {
             self.rebuild_slots(slots.len() * 2);

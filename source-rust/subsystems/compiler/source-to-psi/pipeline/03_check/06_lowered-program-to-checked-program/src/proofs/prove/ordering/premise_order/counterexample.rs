@@ -1,11 +1,17 @@
-//! Difference-constraint counterexample search for unproved order goals.
-//!
-//! When an order goal (`<`, `<=`, `==`, or `!=`) is not proved from the facts
-//! in scope, Bellman-Ford over the order atoms and carrier bounds produces a
-//! candidate integer assignment violating the goal. The assignment is emitted
-//! only after re-checking every premise and semantic axiom in scope against it,
-//! so a goal that follows from non-order premises (such as `2 * i <= n` and
-//! `n <= 2 * j` implying `i <= j`) never receives a spurious counterexample.
+// Difference-constraint counterexample search for unproved order goals. When
+// an order goal (`<`, `<=`, `==`, or `!=`) is not proved from the facts in
+// scope, we build a difference-constraint graph over fixed non-address integer
+// order atoms and carrier bounds, add the negated goal, and run queue-based
+// shortest paths (CSR SPFA) to obtain a candidate integer assignment. Before
+// emitting the witness we evaluate every derived definition and re-check every
+// original assumption and semantic axiom in scope against that assignment,
+// then filter the reported subjects to the connected component of the goal.
+//
+// Scope boundary: we only emit a counterexample after full premise validation
+// succeeds, so a goal that follows from non-order premises (such as `2 * i <= n`
+// and `n <= 2 * j` implying `i <= j`) never receives a spurious witness.
+// Weighted goals with one scaled summand (`rest + count * k <= limit`) delegate
+// fixing the scaled subject to `weighted.rs` before solving the residual graph.
 
 mod weighted;
 
@@ -34,8 +40,8 @@ pub(crate) struct OrderCounterexample {
 
 #[derive(Clone)]
 struct OrderTerm {
-    subject: Option<(CounterexampleSubject, IntegerType)>,
-    offset: BigInt,
+    subject: Option<(CounterexampleSubject, IntegerType)>, // `None` for a pure constant offset.
+    offset: BigInt, // Constant added to `subject` (or the literal value).
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -47,15 +53,15 @@ enum AtomRelation {
 }
 
 struct OrderAtom {
-    left: OrderTerm,
-    right: OrderTerm,
-    relation: AtomRelation,
+    left: OrderTerm,        // Left operand of the difference constraint.
+    right: OrderTerm,       // Right operand of the difference constraint.
+    relation: AtomRelation, // Comparison operator; `NotEqual` is only accepted for goals.
 }
 
 struct Edge {
-    from: usize,
-    to: usize,
-    weight: BigInt,
+    from: usize,    // Source node (`0` is constant zero; `1..` index `Graph::subjects`).
+    to: usize,      // Target node; encodes `dist[to] <= dist[from] + weight`.
+    weight: BigInt, // Upper bound on `dist[to] - dist[from]`.
 }
 
 fn big_int_from_math_literal(literal: IntegerMathLiteral) -> BigInt {
@@ -272,10 +278,9 @@ pub(in crate::proofs::prove) fn floor_allows_closed_comparison(goal: &Propositio
 }
 
 struct Graph {
-    /// Node `0` is the constant zero. Nodes `1..` index into `subjects[node - 1]`.
-    subjects: Vec<(CounterexampleSubject, IntegerType)>,
-    value_nodes: ValueRows<Option<usize>>,
-    edges: Vec<Edge>,
+    subjects: Vec<(CounterexampleSubject, IntegerType)>, // Node `0` is constant zero; nodes `1..` index `subjects[node - 1]`.
+    value_nodes: ValueRows<Option<usize>>, // Maps `ValueId` -> node index in `1..=subjects.len()`.
+    edges: Vec<Edge>, // Difference constraints `dist[to] - dist[from] <= weight`.
 }
 
 impl Graph {

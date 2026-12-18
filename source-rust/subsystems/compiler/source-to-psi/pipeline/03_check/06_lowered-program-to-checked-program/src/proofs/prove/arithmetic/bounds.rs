@@ -1,3 +1,5 @@
+// Memoized per-value integer bound search, cycle-safe slot state, and deep-chain iterative prewarming.
+
 use super::super::*;
 
 impl<'a> Prover<'a> {
@@ -387,6 +389,8 @@ impl<'a> Prover<'a> {
             has_cycle: bool,
         }
 
+        // DFS visitation states: 1 = active on stack, 2 = settled acyclic,
+        // 3 = participates in a cycle (skipped so `Slot::InProgress` handles it).
         let mut state: CandidateMap<(ValueId, usize), u8> = CandidateMap::default();
         state.insert((root, root_direction.index()), 1);
         let mut stack = vec![Frame {

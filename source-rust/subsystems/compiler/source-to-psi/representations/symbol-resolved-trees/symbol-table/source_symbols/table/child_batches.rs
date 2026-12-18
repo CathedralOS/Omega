@@ -1,9 +1,6 @@
-/*
-    Append-only child batches beneath frozen hierarchy nodes.
-
-    A dense parent index links arena-owned spans. Appending another batch never
-    copies earlier children or relocates a declaration's original child range.
-*/
+// Append-only linked child batches (`SupplementalChildren`) attached beneath
+// frozen hierarchy nodes so later additions never copy or relocate original
+// child spans.
 
 use crate::source_symbols::storage::SymbolRows;
 use crate::source_symbols::{Symbol, SymbolHandle};
@@ -12,20 +9,20 @@ use std::sync::Arc;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, record_storage::Record)]
 struct ChildBatch {
-    children: HandleSpan<Symbol>,
-    next: Handle<ChildBatch>,
+    children: HandleSpan<Symbol>, // Contiguous slice of children appended in one batch.
+    next: Handle<ChildBatch>,     // Next batch in the parent's chain, or invalid at the tail.
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, record_storage::Record)]
 struct ChildChain {
-    first: Handle<ChildBatch>,
-    last: Handle<ChildBatch>,
+    first: Handle<ChildBatch>, // Head of the parent's batch list; invalid iff `last` is invalid.
+    last: Handle<ChildBatch>,  // Tail of the parent's batch list for O(1) append.
 }
 
 #[derive(Debug, Clone, Default, Eq)]
 pub(super) struct SupplementalChildren {
     batches: SymbolRows<ChildBatch>,
-    parents: Arc<Vec<ChildChain>>,
+    parents: Arc<Vec<ChildChain>>, // Indexed by `parent.arena_index()`.
 }
 
 impl PartialEq for SupplementalChildren {

@@ -1,5 +1,4 @@
-//! Authenticate logical storage snapshots at their owner's entry or an exact
-//! call's normal return. Names alone establish no value or type guarantee.
+// Authenticates logical entry and post-call storage snapshots and emits the data-clause and domain-predicate premises they establish.
 
 use terminal_check_tables::values::ValueOrigin;
 
@@ -742,7 +741,7 @@ impl<'a> Storage<'a> {
 struct EntryOwner<'s, 'a> {
     storage: &'s Storage<'a>,
     tables: &'s MachineTables,
-    place: &'s Lineage,
+    place: &'s Lineage, // Must be a readable formal or nested path beneath one; `beneath` rejects roots other than `self_place()`.
 }
 
 impl EntryOwner<'_, '_> {

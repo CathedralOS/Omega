@@ -1,5 +1,4 @@
-//! Positive and negative twins for byte/element view backing, indirect
-//! references, runtime-indexed view arrays, and view refusal classification.
+// Positive and negative twins for indirect reference backing, runtime-indexed view arrays, and byte-predicate refusal classification.
 
 use crate::RouteVerdict;
 

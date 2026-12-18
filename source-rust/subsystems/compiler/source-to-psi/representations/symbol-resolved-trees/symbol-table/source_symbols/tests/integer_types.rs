@@ -1,3 +1,6 @@
+// Unit tests for on-demand installation and identity of arbitrary-width
+// integer carriers (`u13`, `i13`) and unbounded integer family heads (`u`, `i`).
+
 use crate::source_symbols::{
     BuiltinTypeAtom, SymbolKind, SymbolNameRef, SymbolTableBuilder, builtin_type_symbols,
 };

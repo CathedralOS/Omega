@@ -1,5 +1,7 @@
-//! Stage 04 holds this capability while it freezes the trees its passes completed.
-//! Consumers depend on the prepared source, which never returns the capability.
+// Capability token held exclusively by Stage 04 while freezing the prepared
+// representation its passes completed. The private unit field prevents other
+// crates from minting `PreparationIssuer`, and consumers depend only on
+// `prepared-source`, which never returns the capability.
 #![forbid(unsafe_code)]
 
 pub struct PreparationIssuer(());

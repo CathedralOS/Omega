@@ -1,5 +1,5 @@
-//! Existential package opening handle shared between side-table lowering and
-//! field-opening records.
+// Existential package-opening marker and handle shared between side-table lowering and
+// field-opening records.
 
 use arena::Handle;
 

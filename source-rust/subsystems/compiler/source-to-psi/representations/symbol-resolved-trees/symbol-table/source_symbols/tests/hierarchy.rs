@@ -1,3 +1,6 @@
+// Unit tests for lexical inheritance paths, supplemental child batches, root
+// domain rosters, authored extensions, and declaration ownership.
+
 use crate::source_inputs::SourceMap;
 use crate::source_symbols::{
     SourceScopedTopLevelBinding, SymbolKind, SymbolNameRef, SymbolTable, SymbolTableBuilder,

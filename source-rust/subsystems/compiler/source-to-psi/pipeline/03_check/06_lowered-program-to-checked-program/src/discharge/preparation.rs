@@ -1,4 +1,4 @@
-//! Shared module analyses, machine structure and checked-machine preparation.
+// Builds reusable per-machine structures, shared module descriptor analyses, and prepared checking contexts.
 
 use super::machine::{fill_contract_facts, form_body_facts};
 use super::{Discharged, refusal, terminal_machine};
@@ -85,24 +85,24 @@ pub(crate) struct BranchWarningInputs {
 /// Inference publishes contracts and proof rows. The control-flow edges,
 /// value declarations and structural places are fixed when lowering finishes.
 pub(crate) struct MachineStructure {
-    rankings: Checked<rankings::Plan>,
-    pub(crate) join_plan: joins::JoinPlan,
-    pub(crate) types: IdTable<ValueId, ScalarType>,
-    pub(crate) branch_inputs: std::sync::Arc<BranchWarningInputs>,
+    rankings: Checked<rankings::Plan>, // Fixed at lowering; admitted per check against live callee write effects.
+    pub(crate) join_plan: joins::JoinPlan, // Fixed join candidates/edges plus caches cleared on contract changes.
+    pub(crate) types: IdTable<ValueId, ScalarType>, // Dense mirror of tables.values scalar types.
+    pub(crate) branch_inputs: std::sync::Arc<BranchWarningInputs>, // Shared with deferred branch-warning reporting.
     storage_boundaries: Checked<std::sync::Arc<places::StorageBoundaries>>,
 }
 
 /// Storage and scalar facts can depend on the current contracts of other
 /// machines. Reuse them only while the module has the same contracts.
 pub(crate) struct MachineProofInputs {
-    storage: std::sync::Arc<places::StoragePlan>,
-    facts: terminal_check_tables::MachineKnowledge,
-    propositions: terminal_check_tables::MachinePropositions,
+    storage: std::sync::Arc<places::StoragePlan>, // Reusable storage plan built once per contract epoch.
+    facts: terminal_check_tables::MachineKnowledge, // Body-only knowledge rows (share_body marked).
+    propositions: terminal_check_tables::MachinePropositions, // Body-only interned propositions matching facts.
 }
 
 pub(crate) struct FormedMachine {
-    pub(crate) structure: std::sync::Arc<MachineStructure>,
-    pub(crate) inputs: std::sync::OnceLock<MachineProofInputs>,
+    pub(crate) structure: std::sync::Arc<MachineStructure>, // Immutable across contract inference waves.
+    pub(crate) inputs: std::sync::OnceLock<MachineProofInputs>, // Populated on first real check; never populated for bodyless requirements.
 }
 
 pub(crate) type MachineStructures = IdTable<MachineId, Checked<FormedMachine>>;

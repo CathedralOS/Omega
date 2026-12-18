@@ -1,14 +1,12 @@
-//! The declarations and edge arguments of one machine's structural block inputs.
-//! A source lineage identifies an edge operand. Its contents and any captured
-//! backing are established at the actual edge whenever a storage query follows it.
+// Validates and caches incoming structural block-parameter bindings and traces view element types across block arrivals.
 
 use super::super::*;
 use std::cell::OnceCell;
 
 #[derive(Default)]
 pub(in crate::storage::places) struct Arrival {
-    borrowed: OnceCell<bool>,
-    sources: OnceCell<Vec<(BlockId, Lineage)>>,
+    borrowed: OnceCell<bool>, // True only for non-owned, non-descriptor block formals.
+    sources: OnceCell<Vec<(BlockId, Lineage)>>, // Populated only after every incoming edge's arity, access, and carrier match.
 }
 
 impl Storage<'_> {
@@ -154,6 +152,8 @@ impl Storage<'_> {
                 _ => return Ok(false),
             }
         }
+        // `entered` stays false if we only traverse cycles without reaching a
+        // matching element view, so cyclic arrivals fail closed.
         Ok(entered)
     }
 
@@ -281,8 +281,8 @@ const EMPTY_LINEAGE_SLOT: u32 = u32::MAX;
 /// index table for O(1) amortized membership checks.
 #[derive(Default)]
 struct SeenLineageSet {
-    entries: Vec<(u64, Lineage)>,
-    slots: Vec<u32>,
+    entries: Vec<(u64, Lineage)>, // `(key_hash, lineage)` pairs; `slots` indexes into this vec so lookups never clone.
+    slots: Vec<u32>, // Empty for inline linear scans (`<= 16` entries); power-of-two open-addressed table once spilled, with `EMPTY_LINEAGE_SLOT` as sentinel.
 }
 
 impl SeenLineageSet {
@@ -327,6 +327,7 @@ impl SeenLineageSet {
         }
         let entry_index = self.entries.len();
         self.entries.push((key_hash, lineage));
+        // Keep load factor <= 70% using integer multiplication to avoid division on the hot path.
         if self.entries.len() * 10 >= self.slots.len() * 7 {
             self.rehash(self.slots.len() * 2);
         } else {

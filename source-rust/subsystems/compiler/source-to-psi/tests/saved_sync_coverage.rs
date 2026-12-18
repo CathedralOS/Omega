@@ -1,5 +1,6 @@
-//! Track which effects a verified translator would have to account for.
-//! This inventory neither grants execution authority nor certifies any artifact.
+// Integration tests inventorying the operation families of saved `.psi` fixtures, verifying
+// producer-trust refusal on decoded bytes, and confirming ordinary loaders reject
+// synchronization images and certificates; this inventory grants no execution authority.
 #[path = "../../../../../tests/support/fixture_repository.rs"]
 mod fixture_repository;
 #[path = "../../../../../tests/support/provider_choice_programs.rs"]

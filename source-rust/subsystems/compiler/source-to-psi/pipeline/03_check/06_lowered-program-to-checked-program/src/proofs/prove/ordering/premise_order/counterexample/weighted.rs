@@ -1,6 +1,6 @@
-//! For a failed bound such as `rest + count * 100 <= 999`, try a concrete
-//! counter value and let the order graph find the remainder. The caller
-//! validates the assignment against the original weighted bound and premises.
+// Support for `counterexample`: splits a single scaled summand (`rest + count * k`)
+// out of a failed weighted order goal and pins `count` to its least feasible value
+// so the residual difference-constraint graph can solve for `rest`.
 
 use super::{
     AtomRelation, BigInt, CounterexampleSubject, Edge, Graph, IntegerMathTerm, IntegerType,
@@ -8,10 +8,10 @@ use super::{
 };
 
 pub(super) struct WeightedTerm {
-    pub(super) subject: (CounterexampleSubject, IntegerType),
-    offset: BigInt,
-    coefficient: BigInt,
-    on_left: bool,
+    pub(super) subject: (CounterexampleSubject, IntegerType), // Scaled factor pinned before solving the residual graph.
+    offset: BigInt, // Additive constant inside `(subject + offset) * coefficient`.
+    coefficient: BigInt, // Constant multiplier folded into the goal's offset once `subject` is pinned.
+    on_left: bool,       // True when the weighted sum came from the goal's left side.
 }
 
 impl WeightedTerm {

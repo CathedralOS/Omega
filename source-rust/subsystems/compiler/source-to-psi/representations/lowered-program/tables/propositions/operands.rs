@@ -1,5 +1,6 @@
-//! Erased integer arithmetic and declaration identity both contain scalar
-//! expressions. Their operands use the same machine-local scalar table.
+// Support module for `propositions`: interns erased `IntegerMathTerm` trees
+// (`Mathematics`) and `ClauseIdentity` graphs (`Identities`) over the shared
+// machine-local `Terms` scalar table.
 use super::arena::{INLINE_RECURSION_DEPTH, Rows, Slices, Span, postorder};
 use super::scalar::{TermId, Terms};
 use numerics::float_projection::FloatProjectionContractIdentity;
@@ -209,9 +210,9 @@ enum Operand {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) struct Identity {
-    values: Span,
-    left: u32,
-    right: u32,
+    values: Span, // Slice in `Identities::values` holding the identity's `ClauseValue` DAG.
+    left: u32,    // Index into `values` for the left-hand side of the identity.
+    right: u32,   // Index into `values` for the right-hand side of the identity.
 }
 
 #[derive(Debug, Clone, Default)]

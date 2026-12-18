@@ -1,3 +1,6 @@
+// Unit test verifying that `TypeReferenceFrontier` watermarks exclude pre-existing nodes
+// when scanning freshly inserted type-reference copies.
+
 use crate::identifier::Identifier;
 use crate::types::TypeReferenceTable;
 

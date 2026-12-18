@@ -1,7 +1,8 @@
-//! A machine issues scalar producers first, then names the storage it observes.
-//! Two entries to the same local loop can issue different producers and still
-//! have exactly the same sequence of storage observations. The split preserves
-//! their original dense ValueIds while sharing either sequence independently.
+// Support module for `tables`: splits a machine's `ValueRow` table into
+// independently `Arc`-shareable `produced` and `observation_tail` halves while
+// preserving one contiguous dense 1-based `ValueId` space. Two entries to the
+// same local loop can differ in produced scalars and still share the same
+// storage observation tail.
 
 use arena::IdTable;
 use semantic_vocabulary::ValueId;
@@ -18,8 +19,8 @@ fn empty_value_rows() -> Arc<Vec<ValueRow>> {
 
 #[derive(Debug, Clone)]
 pub struct MachineValues {
-    produced: Arc<Vec<ValueRow>>,
-    observation_tail: Arc<Vec<ValueRow>>,
+    produced: Arc<Vec<ValueRow>>, // Scalar producers minted before the first storage observation (`ValueId` 1..=produced.len()).
+    observation_tail: Arc<Vec<ValueRow>>, // Storage observations and any late derived values appended afterward.
 }
 
 impl Default for MachineValues {

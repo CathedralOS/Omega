@@ -1,4 +1,4 @@
-//! Per-machine checking: body facts, contract facts, and proof-check dispatch.
+// Checks one prepared machine end to end: populates body and contract facts, discharges obligations, and tracks storage uses and invariant windows.
 
 use super::goals::{
     decide_case_goal, decide_identity, decide_indexed, goal, unproved_conservation,
@@ -2038,9 +2038,9 @@ fn construction_parts(
 }
 
 struct StorageUseIndex {
-    slots: Vec<u32>,
-    unique_count: usize,
-    has_duplicate_at: bool,
+    slots: Vec<u32>, // Open-addressed table mapping Construct -> first index in uses; empty below INLINE_LIMIT.
+    unique_count: usize, // Number of distinct Construct keys currently stored in slots.
+    has_duplicate_at: bool, // When true, find_first_ok_at falls back to linear scan to find a later Ok entry.
 }
 
 impl StorageUseIndex {

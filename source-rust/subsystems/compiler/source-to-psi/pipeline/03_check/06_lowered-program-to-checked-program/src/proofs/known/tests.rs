@@ -1,3 +1,6 @@
+// Unit tests for `known` equality transport, conjunction postorder flattening,
+// acyclic definitions, shared proof cells, and branch-isolated normalization.
+
 use super::*;
 use terminal_check_tables::values::ValueOrigin;
 

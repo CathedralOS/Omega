@@ -1,4 +1,4 @@
-//! Authenticate the generated caller and its emitted site before issuing a receipt input.
+// Authenticates generated compile-time caller sites against the published `TerminalModule` before issuing receipt inputs for the `production` module.
 use crate::ProducedTerminalProgram;
 use published_source_invocation::issuer::PUBLICATION;
 use published_source_invocation::{
@@ -93,7 +93,7 @@ impl InvocationSiteSourceContext for StaticInvocationSiteContext {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SideTableInvocationSiteContext {
     pub expected_caller: SymbolHandle,
-    pub caller_is_single_state: bool,
+    pub caller_is_single_state: bool, // Generated invocation wrappers must have one unique entry state.
     pub return_call_matches_site: bool,
     pub call_is_resolved: bool,
     pub summary: InvocationSiteSourceSummary,
@@ -162,6 +162,9 @@ pub fn check_invocation_with_context(
     caller_symbol: SymbolHandle,
     call_site: Option<(MachineId, InvocationSite)>,
 ) -> Result<(), String> {
+    // Both an invocation-scoped module and published evidence are required:
+    // portable modules have no invocation custody, and unevidenced code cannot
+    // back a compile-time evaluation receipt.
     if module.identities.invocation_scope().is_none() || !has_evidence {
         return Err("source invocation lost its accepted source/code custody".into());
     }
@@ -177,6 +180,9 @@ pub fn check_invocation_with_summary(
     has_evidence: bool,
     call_site: Option<(MachineId, InvocationSite)>,
 ) -> Result<(), String> {
+    // Both an invocation-scoped module and published evidence are required:
+    // portable modules have no invocation custody, and unevidenced code cannot
+    // back a compile-time evaluation receipt.
     if module.identities.invocation_scope().is_none() || !has_evidence {
         return Err("source invocation lost its accepted source/code custody".into());
     }

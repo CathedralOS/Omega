@@ -1,6 +1,7 @@
-//! Entering a lowered loop through different machines can produce identical
-//! tables of places and scalar values. Keep one copy of each distinct table.
-//! Row identities are still local to the machine that reads them.
+// Support module for `tables`: deduplicates identical immutable `ValueRow` and
+// `PlaceRow` tables across machines entering the same lowered loop via `Arc`
+// copy-on-write wrappers (`CheckingRows`) and a flat open-addressed interner
+// (`SharedRowSet`), while keeping row identities machine-local.
 
 use std::hash::{BuildHasher, Hash};
 use std::ops::{Deref, DerefMut};
@@ -51,6 +52,7 @@ impl<T: Eq + Hash> SharedRowSet<T> {
     }
 
     fn ensure_capacity(&mut self, next_len: usize) {
+        // Maintain <= 70% load factor without division.
         if self.buckets.len() * 7 >= next_len * 10 {
             return;
         }

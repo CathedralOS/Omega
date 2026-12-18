@@ -1,5 +1,4 @@
-//! A logical application supplies its premises before exposing conclusions.
-//! Neither the parameter nor its application selects executable code.
+// Validates logical theorem applications, derives missing citation proofs, and populates theorem conclusions into machine knowledge.
 
 use crate::{Checked, Construct, MachineTables, ProgramPoint, RefusalReason, refusal};
 use semantic_vocabulary::{EdgeId, MachineId, Proposition};
@@ -91,6 +90,9 @@ pub(crate) fn validate(
             // operation of this machine establishes before the application.
             // The subject is the value its contents hold where the edge
             // leaves (`Storage::theorem_clause`).
+            // @Copypasta: this `formal || established()` dominance check mirrors the
+            // sum-subject check directly above; both verify a place is a parameter or
+            // dominated by its producing operation before `application.edge`.
             if let semantic_vocabulary::ScalarTerm::IntegerField { root, .. }
             | semantic_vocabulary::ScalarTerm::BooleanField { root, .. }
             | semantic_vocabulary::ScalarTerm::IeeeFloatField { root, .. } = argument
@@ -377,8 +379,9 @@ pub(crate) fn finalize_citations(
         .map_err(invalid)?;
         prepared.push((index, citation, actual));
     }
-    // Do not alter an existing argument or install partial results after any
-    // failed source proof. Each invocation receives its complete ordered tuple.
+    // We run validation and mutation in two separate passes over `prepared` so
+    // any failed tuple check or mismatched retained argument aborts before we
+    // touch any operation's `erased_proof_arguments` or `theorem_citations`.
     let mut start = 0;
     while start < prepared.len() {
         let (_, first, _) = &prepared[start];

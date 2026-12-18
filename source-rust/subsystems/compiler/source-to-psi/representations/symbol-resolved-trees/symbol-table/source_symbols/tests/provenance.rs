@@ -1,3 +1,6 @@
+// Unit tests for symbol derivation provenance, product vs. build package
+// identity, module scope separation, and build-subject toolchain lookup in `source_symbols`.
+
 use super::sourced_symbol_table;
 use crate::source_inputs::SourceMap;
 use crate::source_symbols::{SymbolKind, SymbolNameRef, SymbolTableBuilder};
@@ -280,15 +283,11 @@ fn generated_toolchain_symbols_retain_toolchain_origin_without_package_identity(
     assert_eq!(symbols.symbol_package_identity(generated), None);
 }
 
-/*
-    A BUILD operand may name a public toolchain declaration; ordinary product
-    declaration selection may not.
-
-    The toolchain injects its core into every product with no package identity
-    and no manifest, so neither a same-package test nor an alias can ever reach
-    it. Widening the ordinary lookup instead would change which declaration an
-    ordinary call selects.
-*/
+// A BUILD operand may name a public toolchain declaration; ordinary product
+// declaration selection may not. The toolchain injects its core into every
+// product with no package identity and no manifest, so neither a same-package
+// test nor an alias can reach it; widening ordinary lookup instead would change
+// which declaration an ordinary call selects.
 #[test]
 fn only_a_build_subject_reaches_a_public_toolchain_declaration() {
     let (symbols, declarations) = sourced_symbol_table([

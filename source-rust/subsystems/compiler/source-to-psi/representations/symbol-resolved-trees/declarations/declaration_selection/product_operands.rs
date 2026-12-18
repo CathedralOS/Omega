@@ -1,3 +1,6 @@
+// Support module for `declaration_selection`: arena-backed static operand
+// graphs, expressions, patterns, and environments for Build product requests.
+
 use arena::{Arena, Handle, HandleSpan};
 use source_text::SourceSpan;
 
@@ -372,6 +375,8 @@ impl ProductStaticOperandGraph {
 
     pub fn authored_operand_span(&self, leading: SourceSpan) -> SourceSpan {
         let mut end = leading.span.end;
+        // Only extend across spans in the same source file at or after the
+        // leading offset so imported declarations never distort the authored range.
         let mut include = |span: SourceSpan| {
             if span.source_id == leading.source_id && span.span.start >= leading.span.start {
                 end = end.max(span.span.end);

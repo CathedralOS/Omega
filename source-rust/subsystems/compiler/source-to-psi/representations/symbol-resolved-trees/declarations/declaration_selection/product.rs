@@ -1,3 +1,7 @@
+// Support module for `declaration_selection`: Build selection requests,
+// executed selection records, test group configurations, and native binding
+// formation types for Product targets.
+
 use super::{BuildOperation, ProductOperandRole};
 use semantic_vocabulary::source_selections::{
     CompositionMode, NativeBindingProducer, ProductTarget,
@@ -218,6 +222,8 @@ impl ProductDeclarationRequest {
         if self.source_span.span.start >= self.source_span.span.end {
             return Err("Build product request has no authored occurrence".into());
         }
+        // Bitmask over `WireCompatibilityFact as u8` to reject duplicate fact
+        // operands in one linear pass without allocating a set.
         let mut seen_facts = 0u8;
         for (position, operand) in self.operands.iter().enumerate() {
             if operand.path.is_empty()
@@ -416,6 +422,9 @@ impl NativeBindingFormation {
         &self,
         package: semantic_vocabulary::PackageKeyIdentity,
     ) -> Result<NativeBindingSource, String> {
+        // Fail closed unless the formation was authored in the root Build
+        // scope of the sealing package, so one package cannot emit native
+        // bindings under another package's scope.
         if self.author_package.is_some_and(|owner| owner != package) || !self.root_scope {
             return Err(
                 "native output cannot substitute another checked Build package's scope".into(),

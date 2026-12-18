@@ -1,3 +1,6 @@
+// Unit tests for file-alias imports, module namespaces, attached-path
+// precedence, carrier-qualified domain reachability, and overload rosters.
+
 use std::path::PathBuf;
 use std::sync::Arc;
 

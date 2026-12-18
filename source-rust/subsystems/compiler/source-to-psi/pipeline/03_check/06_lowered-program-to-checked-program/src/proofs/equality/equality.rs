@@ -1,5 +1,31 @@
-//! Rewrite a goal with the equality terms available at that program point.
-//! Each visited expression carries a proof from the original left endpoint.
+// Mathematical equality prover for `ClauseIdentity` goals: we translate the
+// goal and its dominating equality hypotheses (entry requirements, callee and
+// realization guarantees, call congruences, scalar copy axioms, and same-type
+// integer identity bridges) into a kernel `TermArena` signature, search for a
+// chain of `IdElim` rewrites from the left endpoint to the right, and verify
+// the resulting `MathematicalProofEvidence` through the proof kernel before
+// encoding it.
+//
+// Each submodule owns one step of that pipeline:
+// - `declarations`: lowers carriers, field-product records, finite sums, law
+//   citations, and quotient soundness into `TermArena` declarations and drives
+//   recursive field-by-field `prove_identity`.
+// - `normalization`: classifies signature entries (`Definitions`), derives
+//   constructor disjointness and injectivity, and normalizes terms while
+//   leaving functions-by-cases folded until applied to a concrete constructor.
+// - `rearrangement`: canonicalizes terms under licensed associativity,
+//   commutativity, and distributivity laws within the `index_expansion_terms`
+//   summand budget.
+// - `search`: runs bounded rewrite search (with ground Knuth-Bendix completion
+//   fallback when BFS exhausts its step budget) to produce a candidate kernel
+//   proof term.
+// - `finite_sum`: synthesizes kernel case-test functions and payload-free sum
+//   reconstruction proofs.
+
+// Scope boundary: this module decides kernel `Id` equalities (plus quotient
+// soundness reductions to representative identities). Arithmetic inequalities,
+// linear bounds, and `FloatMeaning` identities belong to `proofs::prove` and
+// are skipped here.
 
 use proof_admission::PlainData;
 use proof_admission::{
@@ -74,10 +100,10 @@ impl From<CoreError> for SearchError {
 
 #[derive(Clone, Copy)]
 struct Equality {
-    carrier: TermHandle,
-    from: TermHandle,
-    to: TermHandle,
-    proof: TermHandle,
+    carrier: TermHandle, // Kernel type `T` of both endpoints.
+    from: TermHandle,    // Left endpoint of the directed rewrite rule.
+    to: TermHandle,      // Right endpoint of the directed rewrite rule.
+    proof: TermHandle,   // Kernel term of type `Id carrier from to`.
 }
 
 impl Equality {
@@ -146,6 +172,8 @@ fn plug(
 ) -> TermHandle {
     for frame in path.iter().rev() {
         let node = arena.get(frame.parent);
+        // Almost all kernel nodes have <= 8 children; keep them on the stack
+        // and spill to a Vec only for unusually wide nodes.
         let mut inline = [value; 8];
         let mut len = 0usize;
         let mut overflow: Option<Vec<TermHandle>> = None;

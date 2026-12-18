@@ -1,3 +1,6 @@
+// Unit tests verifying that `ToolchainContract` files keep declarations and
+// domains file-local unless explicitly imported by alias.
+
 use crate::source_inputs::SourceMap;
 use crate::source_symbols::{
     SourceScopedTopLevelBinding, SymbolHandle, SymbolKind, SymbolNameRef, SymbolTable,

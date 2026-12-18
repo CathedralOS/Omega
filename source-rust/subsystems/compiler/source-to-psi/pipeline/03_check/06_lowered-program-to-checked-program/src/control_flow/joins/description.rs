@@ -1,4 +1,4 @@
-//! Arrival fact collection and dominator-tree knowledge row indexing for join inference.
+// Collects per-arrival facts in a join's scope and maintains a dominator-tree index of knowledge rows for inference.
 
 use std::cell::LazyCell;
 
@@ -20,8 +20,8 @@ use crate::refusal;
 
 #[derive(Clone, Copy)]
 struct RowBlockLocation {
-    block_raw: u32,
-    position: u32,
+    block_raw: u32, // 1-based BlockId; 0 is the EMPTY sentinel for edge/cleanup rows.
+    position: u32,  // 0 for BlockEntry rows, operation_index + 1 for AfterOperation rows.
 }
 
 impl RowBlockLocation {
@@ -74,28 +74,20 @@ fn push_block_entry_node(
 /// Built once per `joins::infer` call and updated in O(1) when a new
 /// `BlockInvariant` row is appended at a block entry.
 pub(super) struct DominanceRowIndex {
-    row_ids: Vec<KnowledgeId>,
-    row_points: Vec<ProgramPoint>,
-    row_block: Vec<RowBlockLocation>,
-    edge_target: Vec<u32>,
-    /// Per-block head index into `block_entry_nodes` (`EMPTY_ENTRY_NODE` when empty);
-    /// lazily allocated to `block_count` on first block-entry row push.
-    block_entry_head: Vec<u32>,
-    /// Per-block tail index into `block_entry_nodes` for O(1) FIFO append.
-    block_entry_tail: Vec<u32>,
-    /// Flat intrusive `(row_idx, next_node)` storage for block-entry (`pos == 0`) rows.
-    block_entry_nodes: Vec<(u32, u32)>,
-    /// Flat CSR offsets for operation-level (`pos > 0`) knowledge rows per block.
-    block_row_offsets: Vec<u32>,
-    /// Operation-level (`pos > 0`) knowledge rows per block, sorted by `(pos, row_idx)` per bucket.
-    block_row_entries: Vec<(u32, u32)>,
-    /// Flat CSR offsets for edge-dominator knowledge rows per target block.
-    edge_target_row_offsets: Vec<u32>,
-    /// Edge-dominator knowledge row indices aligned with `edge_target_row_offsets`.
-    edge_target_row_entries: Vec<u32>,
-    exact_edge_rows: Vec<(EdgeId, u32)>,
-    cleanup_rows: Vec<u32>,
-    kept: Vec<u32>,
+    row_ids: Vec<KnowledgeId>,     // Dense table of indexed KnowledgeId values.
+    row_points: Vec<ProgramPoint>, // Aligned 1:1 with row_ids; available_from point of each row.
+    row_block: Vec<RowBlockLocation>, // Aligned 1:1 with row_ids; EMPTY for non-block/non-op rows.
+    edge_target: Vec<u32>, // Aligned 1:1 with row_ids; 1-based target BlockId if edge dominates target, else 0.
+    block_entry_head: Vec<u32>, // Per-block head into block_entry_nodes (EMPTY_ENTRY_NODE if empty); lazily sized.
+    block_entry_tail: Vec<u32>, // Per-block tail into block_entry_nodes for O(1) FIFO append.
+    block_entry_nodes: Vec<(u32, u32)>, // Intrusive (row_idx, next_node) arena for pos == 0 rows.
+    block_row_offsets: Vec<u32>, // CSR offsets into block_row_entries (length block_count + 1).
+    block_row_entries: Vec<(u32, u32)>, // Operation-level (pos > 0) rows as (pos, row_idx), sorted per block.
+    edge_target_row_offsets: Vec<u32>, // CSR offsets into edge_target_row_entries per target block.
+    edge_target_row_entries: Vec<u32>, // Row indices whose edge is the sole dominator of that target block.
+    exact_edge_rows: Vec<(EdgeId, u32)>, // Sorted by EdgeId for binary search on exact edge queries.
+    cleanup_rows: Vec<u32>, // Row indices attached to BeforeCleanup/AfterCleanup points (linearly scanned).
+    kept: Vec<u32>,         // Scratch buffer reused across dominating_rows calls.
 }
 
 impl DominanceRowIndex {

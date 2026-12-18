@@ -1,5 +1,6 @@
-//! The scalar value yielded by a read can name its storage cell until an
-//! overlapping write or a change in its captured selector.
+// Records per-block scalar reads into `StoragePlan::observations` and verifies
+// whether a dominating read's backing payloads remain unwritten at a later use.
+
 use super::super::{
     Backing, BlockId, Construct, DescriptorAnalysis, Lineage, MachineTables, ObservedRead,
     ProgramPoint, Storage, index,

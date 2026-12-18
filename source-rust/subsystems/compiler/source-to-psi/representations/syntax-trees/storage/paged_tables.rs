@@ -1,3 +1,8 @@
+// Support macro generating multi-arena table structs whose paged arenas stay synchronized across checkpoints, pages, and relocation.
+
+// Every `arena` and nested `roster` declared in a `paged_roster!` advances
+// generations, checkpoints, rewinds, shares pages, adopts, and relocates in
+// lockstep so cross-arena handles within a table never drift out of sync.
 macro_rules! paged_roster {
     (
         $(#[$table_meta:meta])*

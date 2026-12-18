@@ -1,3 +1,6 @@
+// Matches toolchain declaration sites and files against `CoreVocabularyCatalog`
+// by comparing their loaded bytes against the exact bundled library files.
+
 use crate::sealed_intrinsics::SealedDeclarationSite;
 use language_core::core_vocabulary::{
     CoreSource, CoreVocabulary, CoreVocabularyCatalog as Catalog,

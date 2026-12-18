@@ -1,5 +1,4 @@
-//! A collection window names either inline storage or the elements behind an incoming view.
-//! The descriptor origin bounds what a write can change even when its offset is unknown.
+// Expands view descriptor origins into `Inline` or `IncomingView` payload backings so element writes invalidate payload facts without clobbering descriptor extents.
 use super::super::{Construct, DescriptorAnalysis, Lineage, Shape, Storage};
 use terminal_check_tables::Checked;
 use terminal_psi::{ByteSequenceCarrier, StructuralTypeShape};
@@ -8,8 +7,8 @@ use terminal_semantics::descriptor_results::{DescriptorCallOrigin, DescriptorSou
 
 #[derive(PartialEq, Eq)]
 pub(in crate::storage::places) enum PayloadBacking {
-    Inline(Lineage),
-    IncomingView(Lineage),
+    Inline(Lineage), // Local inline storage; payload writes log `Stored::Established`.
+    IncomingView(Lineage), // Borrowed/external payload; writes log `Stored::ViewPayload` and preserve the descriptor's own extent.
 }
 
 impl PayloadBacking {

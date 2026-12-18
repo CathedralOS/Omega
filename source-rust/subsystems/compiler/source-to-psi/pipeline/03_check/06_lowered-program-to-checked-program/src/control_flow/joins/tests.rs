@@ -1,3 +1,5 @@
+// Verifies join predicate inference, budget fitting, weakening retries, and end-to-end arrival checking.
+
 use super::scope::{joined_predicate, rename};
 use super::*;
 use semantic_vocabulary::{ScalarTerm, ScalarType};

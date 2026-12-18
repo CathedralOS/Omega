@@ -1,6 +1,19 @@
 //! The source call and executable authenticated together by the Psi publisher.
 #![forbid(unsafe_code)]
 
+// We pair an authenticated source invocation site with the exact
+// `TerminalExecutionView` that Stage 07 published for it, gated behind the
+// zero-sized `PublicationIssuer` capability in `issuer.rs`. Because external
+// crates cannot construct `PublicationIssuer`, receiving a
+// `PublishedSourceFreeInvocation` proves the call metadata and executable view
+// were issued together. When an evaluator later reconciles an evaluation
+// receipt, `require_site` and `require_source_free_site` compare every
+// coordinate of the site and fail closed on any mismatch.
+
+// Scope boundary: `SourceFreeInvocationSite` and `CheckedSourceCall` carry
+// only symbol handles and machine/operation IDs so additive side-table callers
+// do not retain `FrozenTypedTrees` or `ExpressionHandle` across evaluation.
+
 #[path = "issuer/issuer.rs"]
 pub mod issuer;
 
@@ -85,8 +98,8 @@ pub struct SourceFreeInvocationSite {
     pub machine: SymbolHandle,
     pub requester: SymbolHandle,
     pub caller: SymbolHandle,
-    pub emitted: Option<(MachineId, InvocationSite)>,
-    pub template: Option<SymbolHandle>,
+    pub emitted: Option<(MachineId, InvocationSite)>, // Present when the invocation maps to a specific emitted machine and call site.
+    pub template: Option<SymbolHandle>, // Originating generic machine template when `machine` is a specialization.
 }
 
 /// Published source-free invocation pairing authenticated call metadata with

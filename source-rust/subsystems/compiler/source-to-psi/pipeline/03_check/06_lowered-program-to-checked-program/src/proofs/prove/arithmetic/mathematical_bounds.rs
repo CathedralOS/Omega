@@ -1,4 +1,4 @@
-//! Bounds on mathematical sums retain each operand's own integer type.
+// Mathematical-integer bound projection, sum/difference interval composition, and cached fact-relation indexing.
 
 use super::super::*;
 use proof_admission::ClosedIntegerEvaluator;

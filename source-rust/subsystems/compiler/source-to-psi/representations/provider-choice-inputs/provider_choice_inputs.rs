@@ -2,6 +2,24 @@
 //! Native planning receives the closed canonical selections instead.
 #![forbid(unsafe_code)]
 
+// We keep source-side provider choices and completed Build native bindings in
+// this crate so stages before native planning can validate requirements and
+// carry authored provenance without retaining `TypedTrees`.
+//
+// `ProviderSelection` and `TargetProviderDefaults` capture what Build chose
+// for a boundary trait, requirement, or operator family. `NativeBindingSelection`
+// and `NativeBuildSupply` capture a concrete native binding produced by Build
+// along with its evaluation receipt. Because callers may need to validate
+// bindings or resolve applied generic requirements after `TypedTrees` are
+// dropped, `NativeBindingRequirementLookup` exposes the minimal source-free
+// query surface that `require_canonical_requirement_with`,
+// `requirement_owner_with`, and `requirement_identity_for_with` run against.
+
+// Scope boundary: this representation holds authored paths, spans, and
+// source-private `ProviderApplicationId` arena coordinates. Native planning
+// does not join into that arena; it receives closed canonical selections and
+// materialized binding records instead.
+
 use semantic_vocabulary::PackageKeyIdentity;
 use semantic_vocabulary::source_selections::{
     CompositionMode, NativeBindingProducer, ProductTarget,
@@ -12,7 +30,7 @@ use symbols::SymbolHandle;
 /// to its private arena; native consumers use the full canonical identity.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ProviderApplicationId {
-    index: u32,
+    index: u32, // 0 is the invalid/unassigned sentinel; valid arena slots start at 1.
     generation: u32,
 }
 
@@ -39,7 +57,7 @@ impl Default for ProviderApplicationId {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NativeBindingSelection {
-    pub application: Option<ProviderApplicationId>,
+    pub application: Option<ProviderApplicationId>, // None for an unapplied template binding; Some when pinned to one closed application.
     pub subject: SymbolHandle,
     pub requirement: SymbolHandle,
     pub requirement_identity: String,
@@ -148,6 +166,9 @@ impl NativeBindingSelection {
         requirement: SymbolHandle,
     ) -> Result<Option<String>, String> {
         if requirement != self.requirement {
+            // A binding pinned to a specific closed application cannot stand in
+            // for a different requirement symbol; only an unapplied template
+            // binding can match closed applications of that same template.
             if self.application.is_some() {
                 return Ok(None);
             }
@@ -203,7 +224,7 @@ pub struct ProviderOperatorFamilySelection {
     pub package: Option<semantic_vocabulary::PackageKeyIdentity>,
     pub canonical_path: String,
     pub authored_path: String,
-    coordinates: Vec<ProviderOperatorFamilyCoordinate>,
+    coordinates: Vec<ProviderOperatorFamilyCoordinate>, // Non-empty, sorted by requirement_identity, with no duplicate identities.
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProviderSelectionSubject {
@@ -318,6 +339,8 @@ pub fn require_canonical_requirement_with(
             return Err("native binding application selects another closed requirement".into());
         }
     } else if lookup.closed_requirement_application(requirement).is_some() {
+        // Fail closed: a closed requirement application must carry its
+        // ProviderApplicationId rather than posing as an unapplied template.
         return Err("native binding lost its complete requirement application".into());
     }
     Ok(())

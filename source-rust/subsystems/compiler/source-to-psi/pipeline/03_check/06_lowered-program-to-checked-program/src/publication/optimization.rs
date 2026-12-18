@@ -1,6 +1,27 @@
-//! Runs selected Psi optimization passes on the executable closure after the
-//! first check. The checker then re-verifies the optimized module, proof tables,
-//! generic forms, and conformance proofs.
+// Runs selected target-neutral Psi optimization passes over each machine of the
+// already-checked root closure before Pass 2 re-verifies the rewritten IR from
+// scratch. Passes execute in the caller's selection order (`ControlFlowCleanup`,
+// `SparseConditionalConstantPropagation`, `CopyPropagation`, `GlobalValueNumbering`,
+// `DeadPureScalarElimination`, `ProofCheckElision`, `LoopInvariantScalarMotion`,
+// `StateSpecialization`, and `RepresentationSpecialization`). Every pass keeps
+// dense `BlockId` / `OperationId` / `ValueId` tables intact and skips values
+// pinned by `protected_values` (proof tables, contracts, coercions, rankings) or
+// `hoist_protections`, so existing proof rows and source spans remain valid when
+// Pass 2 re-checks the closure.
+//
+// Scope boundary: we only rewrite pure, check-free scalar operations and safe
+// control-flow simplifications inside the executable root closure. We do not
+// delete blocks, compact IDs, reorder structural storage writes, or touch
+// generic forms, witnesses, or mathematical laws (which Pass 2 reuses verbatim
+// from Pass 1).
+//
+// Why replace dead or folded scalar operations with constant `OperationKind`s in
+// place instead of removing them from `block.operations`? Deleting operations
+// would shift `OperationId` and `ValueId` indices and invalidate `tables.obligations`,
+// `tables.knowledge`, and source-span maps that Pass 2 still needs; rewriting
+// `operation.kind` in place preserves every ID and lets native lowering drop
+// unused constants trivially.
+
 mod specialization;
 use ::optimization::{PsiOptimization, PsiOptimizationSelections};
 use arena::{IdSet, IdTable};
@@ -99,14 +120,14 @@ impl Fact {
 /// readers whenever a new reachable predecessor weakens the fact.
 #[derive(Default)]
 struct ValueState {
-    fact: Fact,
-    readers: IdSet<BlockId>,
+    fact: Fact, // Current lattice state (`Unseen` -> constant -> `Varying`); monotone under `join`.
+    readers: IdSet<BlockId>, // Blocks that read this value; re-queued whenever `fact` weakens.
 }
 
 #[derive(Default)]
 struct Worklist {
-    queue: VecDeque<BlockId>,
-    queued: IdSet<BlockId>,
+    queue: VecDeque<BlockId>, // FIFO propagation order.
+    queued: IdSet<BlockId>,   // Membership mirror of `queue` so each block is queued at most once.
 }
 
 impl Worklist {
@@ -1476,10 +1497,10 @@ fn number_global_values(
 
     #[derive(Default)]
     struct CseMap {
-        slots: Vec<CseSlot>,
-        dirty_slots: Vec<usize>,
-        len: usize,
-        used: usize,
+        slots: Vec<CseSlot>, // Power-of-two open-addressed table (empty until first insert).
+        dirty_slots: Vec<usize>, // Indices of non-`Empty` slots so `clear()` touches only written slots.
+        len: usize,              // Live `Occupied` entries.
+        used: usize,             // `Occupied` + `Tombstone` entries; triggers `grow()` at 70% load.
     }
 
     impl CseMap {
@@ -1489,6 +1510,8 @@ fn number_global_values(
         }
 
         fn grow(&mut self) {
+            // Double only when live entries fill >= 50% of slots; otherwise rehash
+            // at the same capacity to purge accumulated tombstones without growing.
             let target = if self.slots.is_empty() {
                 8
             } else if (self.len + 1) * 10 >= self.slots.len() * 5 {
@@ -1974,10 +1997,10 @@ enum ScalarDefSite {
 }
 
 struct NaturalLoop {
-    header: BlockId,
-    preheader: BlockId,
-    header_depth: usize,
-    blocks: IdSet<BlockId>,
+    header: BlockId,        // Unique loop entry dominating every block in `blocks`.
+    preheader: BlockId,     // Unique outside predecessor of `header` that dominates `header`.
+    header_depth: usize, // Dominator-tree depth; sorted descending so inner loops hoist before outer loops.
+    blocks: IdSet<BlockId>, // All blocks belonging to this reducible natural loop.
 }
 
 fn hoistable_pure_scalar_operands(kind: &OperationKind) -> Option<(bool, [Option<ValueId>; 2])> {
@@ -2199,10 +2222,11 @@ impl ParamSource {
     }
 }
 
+// Flat CSR table of scalar arguments arriving at each block across all predecessor edges.
 struct FlatIncomingArgs {
-    block_arrival_offsets: Vec<usize>,
-    arrival_arg_spans: Vec<(usize, usize)>,
-    arg_values: Vec<ValueId>,
+    block_arrival_offsets: Vec<usize>, // Length `block_count + 1`; slices into `arrival_arg_spans`.
+    arrival_arg_spans: Vec<(usize, usize)>, // Half-open `(start, end)` ranges into `arg_values`.
+    arg_values: Vec<ValueId>, // Concatenated scalar argument lists for every incoming edge.
 }
 
 impl FlatIncomingArgs {

@@ -1,10 +1,5 @@
-/*
-    Cross-package duplicate law: declarations in distinct packages share a
-    resolution scope only where an authored import edge exposes the name.
-    A toolchain or dependency closure therefore coexists with a package's
-    own same-named declarations, while an authored `use` keeps the rule that
-    imports do not shadow authored declarations.
-*/
+// Unit tests verifying that cross-package declarations stay in separate
+// resolution scopes and that file aliases do not expose unqualified leaves.
 
 use std::path::PathBuf;
 use std::sync::Arc;

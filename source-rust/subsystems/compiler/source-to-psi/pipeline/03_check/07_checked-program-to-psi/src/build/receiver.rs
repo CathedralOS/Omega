@@ -1,4 +1,4 @@
-//! The checked source entry identifies the one published parameter that may borrow the host’s BuildPlan.
+// Verifies that a Build entry machine's sole parameter is an executable mutable borrow of the toolchain `BuildPlan` type for the `build` module.
 
 use semantic_vocabulary::{MachineId, StructuralTypeId};
 use terminal_psi::{
@@ -86,8 +86,8 @@ pub struct BuildReceiverParameterFact<'a> {
 /// or `SyntaxTrees`.
 pub struct SideTableBuildReceiverContext<'a> {
     pub sources: &'a source_symbol_table::source_inputs::SourceMap,
-    pub selected: symbols::SymbolHandle,
-    pub is_free_root_machine: bool,
+    pub selected: symbols::SymbolHandle, // Entry machine symbol chosen for this Build activation.
+    pub is_free_root_machine: bool,      // Must be a free machine, not a trait/type member.
     pub has_entry_state: bool,
     pub entry_parameters: &'a [BuildReceiverParameterFact<'a>],
 }
@@ -121,6 +121,9 @@ impl BuildReceiverSourceContext for SideTableBuildReceiverContext<'_> {
         if !parameter.referee_is_data || parameter.referee_name != "BuildPlan" {
             return Err("Build entry receiver must name the exact toolchain BuildPlan type".into());
         }
+        // Name matching alone is not enough — user code can declare its own
+        // `data BuildPlan`. Require toolchain origin and the Build prelude path
+        // so only the real host carrier is accepted.
         let is_toolchain_build_prelude = parameter
             .referee_source_id
             .and_then(|source_id| self.sources.get(source_id))
@@ -138,11 +141,11 @@ impl BuildReceiverSourceContext for SideTableBuildReceiverContext<'_> {
 /// Identifies the parameter the host may lend its Build to after source checking.
 #[derive(Debug)]
 pub struct CheckedBuildReceiver {
-    invocation: InvocationCodeScope,
-    machine: MachineId,
+    invocation: InvocationCodeScope, // Must match the target module's invocation scope at lend time.
+    machine: MachineId,              // Published entry machine holding the receiver parameter.
     receiver: StructuralParameterDeclaration,
-    storage_identity: String,
-    declaration_identity: String,
+    storage_identity: String, // Canonical storage identity of `BuildPlan` in this module.
+    declaration_identity: String, // Canonical semantic declaration identity of the entry machine.
 }
 
 impl CheckedBuildReceiver {

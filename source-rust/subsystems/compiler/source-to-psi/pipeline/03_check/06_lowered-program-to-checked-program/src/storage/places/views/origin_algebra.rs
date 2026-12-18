@@ -1,22 +1,4 @@
-//! Unified compositional origin algebra for Stage 06 view, reference, and loan
-//! provenance.
-//!
-//! Every view, reference, or loan region in Stage 06 is represented as a
-//! normalized (sorted, deduplicated) [`OriginSet`] of [`OriginAtom`]s:
-//!
-//! `(RootStorageVersion, Vec<OriginStep>, OriginPermission)`
-//!
-//! The algebra is closed under three compositional operators:
-//! - [`OriginSet::project`]: appends field, static index, runtime index, or
-//!   subslice window steps to every atom in the set.
-//! - [`OriginSet::join`]: normalized set union across branch arms, array
-//!   element expansions, or mixed storage/literal/provider joins.
-//! - [`OriginSet::call_transfer`]: transfers callee formal projections, image
-//!   literals, and provider permissions onto caller actual [`OriginSet`]s.
-//!
-//! Reborrow containment (`OriginSet::covered_by`) is judged by induction over
-//! atoms rather than by shape-keyed branches for direct lenders, returned
-//! fields, branch-joined views, indexed elements, subslices, or provider calls.
+// Implements the normalized `OriginSet` provenance algebra (`project`, `join`, `call_transfer`) and inductive reborrow containment checks for views, references, and loans.
 
 use super::super::{Lineage, Segment};
 use super::backing::{Backing, CapturedRegion};
@@ -480,7 +462,7 @@ pub(in crate::storage::places) enum CalleeReturnOrigin {
 /// `project`, `join`, and `call_transfer`.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub(in crate::storage::places) struct OriginSet {
-    atoms: Vec<OriginAtom>,
+    atoms: Vec<OriginAtom>, // Always sorted and deduplicated via `OriginSet::normalize`.
 }
 
 #[allow(dead_code)]

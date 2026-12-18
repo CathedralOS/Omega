@@ -1,5 +1,4 @@
-//! Resolve a checked view selection to its inline array cell. The ordinary
-//! storage query then reads the value reaching that cell at the use point.
+// Resolves constant-index view reads and writes to their underlying inline array cell or canonical incoming view cell.
 use super::super::reads::read_selectors::{fixed_index, selector_literal};
 use super::super::{
     BlockId, Checked, Construct, DescriptorAnalysis, Lineage, MachineTables, Operation,
@@ -12,8 +11,8 @@ use terminal_semantics::descriptor_results::{DescriptorCallOrigin, DescriptorSou
 pub(in crate::storage::places) struct ViewAccess {
     pub(in crate::storage::places) descriptor: Lineage,
     pub(in crate::storage::places) selected: Lineage,
-    pub(in crate::storage::places) stored_value: Option<ValueId>,
-    pub(in crate::storage::places) wide_byte_access: bool,
+    pub(in crate::storage::places) stored_value: Option<ValueId>, // `Some` for writes, `None` for reads.
+    pub(in crate::storage::places) wide_byte_access: bool, // True for multi-byte (`u32`/`u64`) byte-sequence reads that cannot collapse to one `u8` cell.
 }
 
 impl<'a> Storage<'a> {

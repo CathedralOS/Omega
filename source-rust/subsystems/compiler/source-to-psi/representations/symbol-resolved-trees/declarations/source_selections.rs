@@ -1,6 +1,10 @@
 //! Mutable declaration selections belong to source resolution and typing.
 //! Their occurrence coordinates and copy partitions never cross into a product.
 
+// Support module for `source_declarations`: fork-friendly selection ledger
+// (`AuthoredDeclarationSelections`), copy-on-write span index, and Build root,
+// audit, test-group, and wire-compatibility selection records.
+
 use crate::declaration_selection::AuthoredDeclarationSelectionExposure;
 use crate::declaration_selection::AuthoredDeclarationSelectionIntrinsic;
 use crate::declaration_selection::AuthoredDeclarationSelectionKind;
@@ -229,8 +233,8 @@ impl AuthoredDeclarationSelection {
 
 #[derive(Clone, Default)]
 pub struct AuthoredDeclarationSelections {
-    rows: SelectionRows,
-    by_span: SpanIndex,
+    rows: SelectionRows, // Dense by occurrence ordinal: row[i].occurrence_id.0 == i.
+    by_span: SpanIndex, // Copy-on-write batches covering every row's `source_span` in insertion order.
 }
 
 // The rows determine the complete span index, and decoding verifies its
@@ -468,7 +472,7 @@ const SPAN_BUCKET_EMPTY: u32 = u32::MAX;
 #[derive(Clone, Default)]
 struct SpanPositions {
     entries: Vec<(SourceSpan, SpanSlot)>,
-    buckets: Vec<u32>,
+    buckets: Vec<u32>, // Empty while entries.len() <= SPAN_POSITIONS_INLINE_LIMIT; otherwise power-of-two open-addressed table.
 }
 
 impl<'a> IntoIterator for &'a SpanPositions {
@@ -575,6 +579,7 @@ impl SpanPositions {
                     "selection span index sentinel overflow"
                 );
                 self.entries.push((source_span, SpanSlot::Single(position)));
+                // Rehash past 70% load factor via integer multiply to avoid division.
                 if next_len.saturating_mul(10) > self.buckets.len().saturating_mul(7) {
                     let bucket_count = self.buckets.len().saturating_mul(2);
                     self.rebuild_buckets(bucket_count);
@@ -747,6 +752,9 @@ impl SpanIndex {
     }
 }
 
+// Compare u64 values in LEB128 varint wire-byte order so `SpanPositions` and
+// `SpanIndex` emit the exact sorted key order of legacy `record_storage` maps
+// without allocating temporary encoded buffers.
 #[inline]
 fn cmp_var_u64(mut a: u64, mut b: u64) -> std::cmp::Ordering {
     if a == b {
@@ -883,6 +891,8 @@ impl AuthoredDeclarationSelections {
                         AuthoredDeclarationSelectionSuffixRebaseError::PrefixIdentityMismatch,
                     );
                 }
+                // Typing may finalize a LateBound prefix row into Resolved or
+                // Intrinsic, but an already-resolved row cannot be retargeted.
                 let target_is_compatible = source.target == destination.target
                     || matches!(
                         (source.target, destination.target),

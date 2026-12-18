@@ -1,3 +1,7 @@
+// Support for `reuse`: pairs a specialization with its generic check form
+// (`Carried`, `CarriedForm`, `Selection`) and infers concrete type, width,
+// extent, and value-parameter bindings (`Instantiation`) from lowered contracts.
+
 use super::*;
 
 /// The implementation chosen for one machine parameter of a generic body,
@@ -283,11 +287,11 @@ pub fn reverify_specialization(
 /// lists the `authored` scalar formals first, then value parameters; later
 /// values shift down by the number of value parameters.
 pub(super) struct Instantiation {
-    pub(super) owner: MachineId,
+    pub(super) owner: MachineId, // Generic template machine ID that owns parameterized integer widths.
     /// Concrete type bound to each rigid type parameter, inferred from paired
     /// values across both machines and required to agree everywhere.
     pub(super) types: Vec<(RigidType, TypeArgument)>,
-    pub(super) authored: usize,
+    pub(super) authored: usize, // Count of specialization's runtime scalar formals (precede value params in generic).
     /// Literal bound to each value parameter in declaration order, or `None`
     /// if neither contract mentions it.
     pub(super) bound: Vec<Option<ScalarTerm>>,

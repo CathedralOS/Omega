@@ -1,4 +1,4 @@
-//! Join-parameter scope, value/place availability, and proposition projection/renaming.
+// Tracks per-block invariant rows and defines join-parameter scope, place/value availability, and proposition projection/renaming.
 
 use semantic_vocabulary::{
     BlockId, EdgeId, PlaceId, Proposition, ScalarTerm, ScalarType, StructuralPlaceKind, ValueId,
@@ -34,15 +34,15 @@ pub(super) fn arrival(terminator: &Terminator, edge: EdgeId) -> Option<(BlockId,
 /// The first invariant row and the mandatory predicate for each block in this check.
 /// Row IDs stay stable as inference strengthens a predicate or a wave weakens it.
 pub(crate) struct BlockPredicates<'a> {
-    blocks: Vec<BlockPredicate<'a>>,
-    pub(super) truth: FactId,
+    blocks: Vec<BlockPredicate<'a>>, // Indexed by dense block slot (BlockId - 1).
+    pub(super) truth: FactId,        // Interned Proposition::Truth in the current MachineTables.
 }
 
 #[derive(Clone, Default)]
 struct BlockPredicate<'a> {
-    row: Option<KnowledgeId>,
-    required: Option<FactId>,
-    authored: Option<&'a ScalarBlockInvariant>,
+    row: Option<KnowledgeId>, // First BlockInvariant knowledge row for this block; stable across weakening.
+    required: Option<FactId>, // Mandatory declared predicate floor; defaults to truth if absent.
+    authored: Option<&'a ScalarBlockInvariant>, // First authored invariant row for this block, if any.
 }
 
 fn block_position(block: BlockId) -> usize {

@@ -1,5 +1,4 @@
-//! Hint extraction from hypotheses, bitfield views, integer relations,
-//! negated goals, and unit disjunctions.
+// Extracts bitfield views, integer order/equality constraints, negated-goal hints, and unit-disjunction implications from prover facts.
 
 use super::*;
 

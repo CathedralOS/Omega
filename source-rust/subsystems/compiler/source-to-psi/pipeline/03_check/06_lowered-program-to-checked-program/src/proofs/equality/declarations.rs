@@ -1,3 +1,7 @@
+// Translates Terminal Psi carriers, records, finite sums, scalar terms, laws,
+// and quotient soundness into kernel `TermArena` declarations and drives
+// structural `prove_identity`.
+
 use std::hash::{Hash, Hasher};
 
 use super::*;
@@ -38,8 +42,8 @@ fn hash_named_key(key: &Named) -> u64 {
 /// repeated `Named` lookups from O(N) linear scans into O(1) probes.
 #[derive(Clone, Default)]
 pub(super) struct NamedEntryIndex {
-    buckets: Vec<u32>,
-    hashes: Vec<u64>,
+    buckets: Vec<u32>, // Power-of-two open-addressed slots into `Declarations::entries`; grown at 70% load.
+    hashes: Vec<u64>, // Cached FNV-1a hashes parallel to `entries` so probe mismatches skip key equality.
 }
 
 impl NamedEntryIndex {
@@ -120,6 +124,9 @@ impl NamedEntryIndex {
 const RECORD_DECLARATION_INLINE_THRESHOLD: usize = 16;
 const EMPTY_DECL_SLOT: u32 = u32::MAX;
 
+// Small-table map from `StructuralTypeId`: scans `entries` linearly up to
+// `RECORD_DECLARATION_INLINE_THRESHOLD` (16), then spills to power-of-two
+// open-addressed `slots` grown at 75% load.
 #[derive(Clone)]
 pub(super) struct RecordDeclarationTable<T> {
     entries: Vec<(StructuralTypeId, T)>,

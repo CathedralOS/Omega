@@ -1,4 +1,4 @@
-//! Verdict rejection payloads, source-location rosters, and diagnostic formatting.
+// Defines verdict rejection payloads, maps machine-local constructs to source spans via `Roster`, converts refusals into `RouteVerdict`s, and formats user-facing rejection diagnostics.
 
 use diagnostics::{CheckingRefusalKind, Diagnostic};
 use semantic_vocabulary::{MachineId, ObligationId};
@@ -805,9 +805,9 @@ pub(super) fn site_of(
 /// elaboration.
 #[derive(Clone, Copy)]
 pub(crate) struct Roster<'a> {
-    pub(super) names: &'a arena::IdTable<MachineId, terminal_check_tables::names::MachineNames>,
+    pub(super) names: &'a arena::IdTable<MachineId, terminal_check_tables::names::MachineNames>, // Unit-local; valid only for the elaboration that owns these `MachineId`s.
     pub(super) sources:
-        &'a arena::IdTable<MachineId, terminal_check_tables::program::MachineSources>,
+        &'a arena::IdTable<MachineId, terminal_check_tables::program::MachineSources>, // Unit-local; valid only for the same elaboration.
 }
 
 impl<'a> Roster<'a> {

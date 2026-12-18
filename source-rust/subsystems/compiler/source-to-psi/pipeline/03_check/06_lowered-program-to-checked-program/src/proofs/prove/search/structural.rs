@@ -1,3 +1,7 @@
+// Support for `search`: fixed-size leaf dispatch (`direct_leaf_proof`),
+// direct-proof orchestration (`prove_direct`), and structural decomposition
+// across every `Proposition` variant (`prove_structural`, `by_implication`).
+
 use super::super::*;
 
 impl<'a> Prover<'a> {

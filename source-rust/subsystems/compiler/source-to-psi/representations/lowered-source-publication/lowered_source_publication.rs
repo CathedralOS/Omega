@@ -1,6 +1,16 @@
-//! What stage 05 was asked to lower, and what it kept about the source beside
-//! the lowered program. The driver hands the request to lowering. Publication
-//! reads the correspondence after the checker has judged the lowered program.
+// Stage 05 lowered-source publication envelope: binds a lowered
+// `TerminalCompilation` to the source-free publication metadata
+// (`SourceFreePublicationSource`) that Stage 07 needs after the lowered-form
+// checker accepts the program. The driver hands a
+// `SourceFreeCompilationRequest` into Stage 05; Stage 05 constructs
+// `LoweredSourceFreePublication` using its private `LoweringIssuer` capability
+// so downstream stages receive a paired program and correspondence without
+// retaining `PreparedTypedTrees` or `FrozenTypedTrees`.
+
+// Scope boundary: nothing in `SourceCorrespondence` or `selection_questions`
+// grants proof or execution authority. The lowered-form checker judges the
+// `TerminalCompilation` alone, and Stage 07 reads this correspondence only to
+// emit publication tables, review metadata, and diagnostics.
 #![forbid(unsafe_code)]
 
 #[path = "issuer/issuer.rs"]
@@ -31,8 +41,8 @@ pub struct SourceFreePublicationSource {
 /// A source-free lowered program bound to its publication metadata by Stage 05's
 /// [`LoweringIssuer`] capability without `PreparedTypedTrees` or `FrozenTypedTrees`.
 pub struct LoweredSourceFreePublication {
-    program: TerminalCompilation,
-    source: SourceFreePublicationSource,
+    program: TerminalCompilation, // Lowered program judged by Stage 06.
+    source: SourceFreePublicationSource, // Source-free metadata consumed by Stage 07 publication.
 }
 
 impl CompilationForPublication for LoweredSourceFreePublication {

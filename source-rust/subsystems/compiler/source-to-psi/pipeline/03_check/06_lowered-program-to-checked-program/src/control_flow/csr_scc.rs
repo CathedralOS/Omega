@@ -1,6 +1,4 @@
-//! Flat 1D CSR directed graph and iterative 2-state Tarjan SCC decomposition
-//! ($O(V + E)$, zero recursion, zero hard caps) for Stage 06 call-graph and
-//! control-flow cycle analysis.
+// Flat 1D CSR directed graph and iterative 2-state Tarjan SCC decomposition for call-graph and control-flow cycle analysis.
 
 use crate::storage::places::InlineBitset;
 
@@ -9,8 +7,8 @@ use crate::storage::places::InlineBitset;
 /// contiguous in L1/L2 cache.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct CsrGraph {
-    offsets: Vec<u32>,
-    targets: Vec<u32>,
+    offsets: Vec<u32>, // Length node_count + 1; row(n) is offsets[n]..offsets[n + 1].
+    targets: Vec<u32>, // Contiguous neighbor indices packed in source-node order; may contain duplicates unless deduplicated.
 }
 
 impl CsrGraph {
@@ -257,12 +255,12 @@ impl CsrGraph {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct TarjanScc {
     #[cfg(test)]
-    component_of: Vec<u32>,
+    component_of: Vec<u32>, // Maps dense node index -> reverse-topological SCC id (callees before callers).
     #[cfg(test)]
-    component_offsets: Vec<u32>,
+    component_offsets: Vec<u32>, // CSR offsets into component_nodes (length component_count + 1).
     #[cfg(test)]
-    component_nodes: Vec<u32>,
-    cyclic_nodes: InlineBitset,
+    component_nodes: Vec<u32>, // Flat member list grouped by component id.
+    cyclic_nodes: InlineBitset, // Set for every node in a multi-node SCC or with a self-loop.
 }
 
 impl TarjanScc {

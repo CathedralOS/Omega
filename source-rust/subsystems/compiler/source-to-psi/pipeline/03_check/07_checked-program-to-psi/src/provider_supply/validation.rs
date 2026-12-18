@@ -1,4 +1,4 @@
-//! Explicit Build requirement roots, unplanned boundary checks and numeric machine matching.
+// Computes explicit Build requirement roots, detects unplanned module/boundary demands, validates target float support, and implements `SideTableTargetSupplyContext` for the `provider_supply` module.
 
 use diagnostics::Diagnostic;
 use provider_choice_inputs::{ProviderSelection, ProviderSelectionSubject};
@@ -75,6 +75,8 @@ pub(super) fn names_requirement(
     })
 }
 
+// Compare symbols by `(arena_index, generation)` plus optional application
+// identity so reused arena slots or distinct generic applications never collide.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum SelectionDeclarationKey<'a> {
     Slot(u32, u32, Option<&'a str>),
@@ -328,6 +330,9 @@ impl super::TargetSupplySourceContext for SideTableTargetSupplyContext<'_> {
         &self,
         expected: language_core::float_operations::CheckedFloatMachine,
     ) -> Result<symbols::SymbolHandle, &'static str> {
+        // Require toolchain origin, exact bundled core content digest, a real
+        // body, and uniqueness `(Some, None)` so user code cannot spoof or
+        // shadow a canonical float realization.
         let expected_digest = expected
             .file
             .core_revision_digest()

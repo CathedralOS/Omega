@@ -1,5 +1,30 @@
-//! Reaching-definition equations, supply lattice, and query descriptors for
-//! storage place observation walks.
+// Reaching-definition solver and query state for storage place observations:
+// we model every backward walk as a system of monotone equations (`ReachingEquation`)
+// over the `Reached` supply lattice and solve copy/block-argument cycles with a
+// worklist fixpoint (`Reaching::solve`).
+//
+// Each equation starts with a direct `seed` (from stores, entry snapshots, or
+// case edges) and a `BoundaryDepth` tracking how many enclosing path segments
+// arrived established from another machine. Transfers between equations live in
+// one flat intrusive linked list (`transfer_nodes`, threaded by `first_transfer`
+// / `NO_TRANSFER`) so resetting a `Reaching` state between queries via
+// `ReachingPool` is O(dirty) without per-equation `Vec` allocations.
+//
+// Two open-addressed power-of-two hash tables support the walk:
+// - `ReachingKeyTable` deduplicates equations within one query by borrowed
+//   `(point, place, query, window)` without cloning `Lineage` on hits;
+// - `SolvedInitialization` caches context-independent initialization results
+//   across `Storage::uses` touches along with a conservative depth bound so
+//   shared `BlockParameter` chains resolve in O(1) without changing budget or
+//   cycle outcomes.
+// `BlockObservations` stores per-block entry snapshots and a flat `ReadCell`
+// CSR of recorded reads so dominating-read lookups stay contiguous.
+
+// Scope boundary: `reaching` answers value, case, initialization, and
+// invariant-window queries over an immutable `StoragePlan` without mutating it.
+// Queries that depend on dynamic context (referent crossings, runtime indices,
+// cleanup points, or non-empty observations) mark `context_dependent` and stay
+// out of `SolvedInitialization` so cached answers never leak across contexts.
 
 use super::bitset::{CrossedEntries, InlineBitset};
 use super::{Backing, Lineage, Logged, Storage, Stored, reads};
@@ -492,9 +517,9 @@ fn encode_reaching_slot(entry_index: usize) -> u32 {
 /// amortized time without O(K^2) `Vec::insert` shifts.
 #[derive(Default)]
 pub(super) struct ReachingKeyTable {
-    entries: Vec<(u64, ReachingKey, usize)>,
-    slots: Vec<u32>,
-    dirty_slots: Vec<usize>,
+    entries: Vec<(u64, ReachingKey, usize)>, // `(precomputed_hash, key, equation_address)`.
+    slots: Vec<u32>, // Power-of-two linear-probing table storing indices into `entries`, or `EMPTY_REACHING_SLOT`.
+    dirty_slots: Vec<usize>, // Occupied slot indices for O(dirty) clearing in `clear_dirty`.
 }
 
 impl ReachingKeyTable {
@@ -730,7 +755,7 @@ impl SolvedInitialization {
 pub(crate) struct Reaching {
     pub(super) keys: ReachingKeyTable,
     pub(super) equations: Vec<ReachingEquation>,
-    pub(super) fallbacks: Vec<EntryFallback>,
+    pub(super) fallbacks: Vec<EntryFallback>, // Deferred block-entry snapshots applied after upstream equations solve.
     pub(super) boundary: BoundaryDepth,
     pub(super) initialization: Initialization,
     pub(super) observations: Observations,
@@ -740,26 +765,26 @@ pub(crate) struct Reaching {
     /// A join may forget which case was selected while still observing the
     /// same storage boundary on every arrival.
     pub(super) use_case_edges: bool,
-    pub(super) remaining: usize,
-    pub(super) min_remaining: usize,
-    pub(super) context_dependent: bool,
-    pub(super) partial_write_depth: u8,
+    pub(super) remaining: usize, // Remaining copy-chain recursion budget; decremented per nested walk.
+    pub(super) min_remaining: usize, // Lowest `remaining` observed; used to bound cached `SolvedInitialization` depth.
+    pub(super) context_dependent: bool, // Set when referent crossings, runtime indices, or cleanup disqualify caching.
+    pub(super) partial_write_depth: u8, // Caps recursive whole-array partial-write checks at 8 levels.
     pub(super) crossed_entries: CrossedEntries,
     // Entries whose current selector evaluations justify a reaching store.
     // A later-discovered backedge retires this correspondence too.
     pub(super) selector_entries: Vec<BlockId>,
     pub(super) used: Option<ProgramPoint>,
     pub(super) origin_point: Option<(BlockId, usize)>,
-    pub(super) checking_vacancy_closure: bool,
+    pub(super) checking_vacancy_closure: bool, // Guards against recursive vacancy-closure sub-walks.
     /// Only goal-bound observation walks (`Held::observation` with
     /// `recast_bounds`) may retain cross-carrier scalar values written through
     /// a `RepresentationView`, because they emit the canonical range guard.
     pub(super) preserve_cross_carrier_scalar_view: bool,
     pub(super) solve_pending: Vec<usize>,
     pub(super) solve_queued: InlineBitset,
-    pub(super) transfer_nodes: Vec<TransferNode>,
-    pub(super) free_walked: Vec<InlineBitset>,
-    pub(super) pending_stack: Vec<(BlockId, usize, usize)>,
+    pub(super) transfer_nodes: Vec<TransferNode>, // Flat pool of intrusive linked-list edges owned by `equations`.
+    pub(super) free_walked: Vec<InlineBitset>, // Recycled per-walk visited-block bitsets (capped at 32).
+    pub(super) pending_stack: Vec<(BlockId, usize, usize)>, // Segmented work stack shared across nested walks via `pending_mark`.
     #[cfg(test)]
     pub(super) scanned_rows: usize,
 }

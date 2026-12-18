@@ -1,3 +1,7 @@
+// Evaluates what one reaching store row, dispatch/membership edge, call
+// extent-preservation check, or block-formal window handoff supplies to a
+// reaching equation.
+
 use super::super::*;
 
 impl<'a> Storage<'a> {

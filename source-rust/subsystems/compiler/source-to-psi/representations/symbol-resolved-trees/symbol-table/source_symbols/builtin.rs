@@ -1,3 +1,6 @@
+// Builtin type, function, and fixed-core declaration symbol inventories
+// installed into the root slots of every `SymbolTable`.
+
 use symbols::{
     BUILTIN_TYPE_COUNT, BuiltinFunction, BuiltinTypeAtom, BuiltinTypeMember, FixedCoreDeclaration,
     SymbolKind, SymbolNameRef,
@@ -5,6 +8,8 @@ use symbols::{
 pub fn is_builtin_type_spelling(name: &str) -> bool {
     BuiltinTypeAtom::is_builtin_type_spelling(name)
 }
+// @Volatile: slot order must match `symbols::{BuiltinTypeAtom, BuiltinFunction, FixedCoreDeclaration}`
+// because `SymbolTable` indexes root children directly by ordinal.
 pub fn builtin_type_symbols() -> [(SymbolKind, SymbolNameRef<'static>); BUILTIN_TYPE_COUNT] {
     BuiltinTypeAtom::SPELLINGS
         .map(|(_, _, symbol_name)| (SymbolKind::BuiltinType, SymbolNameRef::Static(symbol_name)))

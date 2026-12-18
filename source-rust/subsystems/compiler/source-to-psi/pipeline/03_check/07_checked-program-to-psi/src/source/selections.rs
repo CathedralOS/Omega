@@ -1,5 +1,4 @@
-//! Keep accepted source selections attached to the code they describe.
-//! Decoding a program never recreates this source-issued companion.
+// Holds custody-gated `TerminalSourceSelections` and enforces invocation-local source consent for captured Build executions in the `source` module.
 
 use psi_authorization::selection_questions::{
     InvocationSelectionConsent, SelectionAuthorities, admit_selection_questions_with_consent,
@@ -13,9 +12,9 @@ use terminal_codec::{TerminalExecutionIdentity, TerminalExecutionView};
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct TerminalSourceSelections {
-    identity: TerminalExecutionIdentity,
+    identity: TerminalExecutionIdentity, // Must match `artifact.custody_identity()` before exposing `questions` or consent.
     questions: Arc<SelectionQuestions>,
-    invocation_consent: Vec<SelectionQuestionId>,
+    invocation_consent: Vec<SelectionQuestionId>, // Sorted in ascending order for `binary_search` lookups.
     captured_entry: Option<TargetMachineCallable>,
 }
 
@@ -66,6 +65,8 @@ impl TerminalSourceSelections {
         if calls.is_empty() {
             return Ok(());
         }
+        // Single-call fast path avoids allocating and sorting `admitted` when
+        // checking one captured Build call.
         let single_target = (calls.len() == 1).then_some(calls[0]);
         let mut found_single = false;
         let mut admitted = Vec::new();
@@ -174,6 +175,9 @@ impl InvocationSelectionConsent for TerminalSourceSelections {
         packet: &SelectionQuestions,
         question: SelectionQuestionId,
     ) -> bool {
+        // `std::ptr::eq` pins `packet` to the exact `Arc<SelectionQuestions>`
+        // owned by this struct so a caller cannot pass a different packet whose
+        // `SelectionQuestionId` indices happen to match `invocation_consent`.
         // An owned target enters this list only after the source producer checked
         // the actual requester and selected declaration against a supplied library.
         std::ptr::eq(self.questions.as_ref(), packet)

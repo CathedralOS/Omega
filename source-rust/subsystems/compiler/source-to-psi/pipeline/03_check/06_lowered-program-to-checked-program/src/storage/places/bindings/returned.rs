@@ -1,3 +1,5 @@
+// Binds postcondition (`ensures`) clauses at call completion and machine return over returned storage and borrowed inputs while keeping owned/entry inputs at their pre-state.
+
 use super::super::*;
 
 /// Input substitution and returned storage share the existing clause binding
@@ -5,14 +7,14 @@ use super::super::*;
 /// use their captured storage at completion. Owned inputs and explicit entry
 /// reads keep the input observation. All use the same checked storage walk.
 pub(crate) struct Returned<'s, 'a, Inputs> {
-    pub(in crate::storage::places) inputs: Inputs,
+    pub(in crate::storage::places) inputs: Inputs, // Pre-state binding (`AtCall` or `AtEntry`) for owned inputs and explicit `Entry` versions.
     pub(in crate::storage::places) input_formals:
-        &'s [terminal_psi::StructuralParameterDeclaration],
+        &'s [terminal_psi::StructuralParameterDeclaration], // Structural formals of the completing machine or callee.
     pub(in crate::storage::places) storage: &'s Storage<'a>,
     pub(in crate::storage::places) tables: &'s MachineTables,
-    pub(in crate::storage::places) structural: Option<(PlaceId, StructuralTypeId, Lineage)>,
-    pub(in crate::storage::places) scalar: Option<(ValueId, ValueId)>,
-    pub(in crate::storage::places) point: ProgramPoint,
+    pub(in crate::storage::places) structural: Option<(PlaceId, StructuralTypeId, Lineage)>, // `(declared_result_place, formal_type, actual_returned_place)` for structural results.
+    pub(in crate::storage::places) scalar: Option<(ValueId, ValueId)>, // `(formal_result_id, actual_value_id)` for scalar results.
+    pub(in crate::storage::places) point: ProgramPoint, // Completion point (`AfterOperation` for calls, `Edge` for returns).
     pub(in crate::storage::places) concerns: Construct,
 }
 

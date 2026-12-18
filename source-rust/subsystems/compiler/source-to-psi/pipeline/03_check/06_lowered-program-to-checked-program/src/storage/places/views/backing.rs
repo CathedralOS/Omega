@@ -1,6 +1,4 @@
-//! Keep the value a block names separate from the storage it may borrow.
-//! A complete list of possible addresses supports overlap checks, but does
-//! not prove that two independently selected references choose the same one.
+// Tracks the possible physical `CapturedRegion`s behind a `Lineage` so overlap, containment, and reborrow checks stay sound across joins, dynamic indices, windows, and native addresses.
 
 use super::super::*;
 use terminal_semantics::borrowed_storage::Projection;
@@ -86,11 +84,11 @@ pub(crate) struct Backing {
     // One address can keep the existing canonical value lookup. Otherwise
     // the block's logical subject stays intact for predecessor substitution.
     pub(in crate::storage::places) place: Lineage,
-    regions: Vec<CapturedRegion>,
+    regions: Vec<CapturedRegion>, // Non-empty; sorted by `(root, native_storage, segments)` when built via `captured`.
     /// Two raw loans starting at the same SSA address have a known overlap,
     /// even if their result descriptors have different roots and types.
     pub(in crate::storage::places) native_operand: Option<ValueId>,
-    subject: Option<(BlockId, Lineage)>,
+    subject: Option<(BlockId, Lineage)>, // Set only for single-entry borrowed block inputs or unreplaced leading referents so `current_subject_contains` can short-circuit before entry crossing.
 }
 
 #[derive(Clone, Copy)]

@@ -1,12 +1,18 @@
+// Support for `search`: translates proved integer orders across arithmetic
+// offsets, maps operand intervals through `IntegerAffineBound`, and connects
+// fixed-integer equalities through shared mathematical terms.
+
 use super::super::*;
 
+// Cached denotation and `end - start` normal form for one `<=` fact so
+// `translated_fact_order` does not re-denote every order fact on every subgoal.
 pub(in crate::proofs::prove) struct TranslatedOrderFact {
-    index: usize,
-    exposed: Proposition,
-    inputs: Vec<usize>,
-    lifted: Option<Proposition>,
-    distance: IntegerMathTerm,
-    distance_form: Option<proof_admission::IntegerMathNormalForm>,
+    index: usize,                // Index into `Prover::facts`.
+    exposed: Proposition,        // Fact after unfolding `inputs` via `ValueEqualityTransport`.
+    inputs: Vec<usize>, // `Prover::facts` indices of the equations used to unfold `exposed`.
+    lifted: Option<Proposition>, // Fixed-carrier order lifted to `IntegerMathLessOrEqual`, if applicable.
+    distance: IntegerMathTerm,   // `end - start` over mathematical integers.
+    distance_form: Option<proof_admission::IntegerMathNormalForm>, // Fast pre-filter before `compare_integer_math_terms`.
 }
 
 impl<'a> Prover<'a> {

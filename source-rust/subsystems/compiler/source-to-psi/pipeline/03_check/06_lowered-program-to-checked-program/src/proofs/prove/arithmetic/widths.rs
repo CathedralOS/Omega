@@ -1,36 +1,19 @@
-/*
-Range goals at a parameter width. A width-generic body is judged once, with
-its width `N` a rigid `u64` input (`wiki/spec/language/numeric_values.md`,
-"Width-indexed integers": the generic body must hold at every admitted
-width). Its carrier's endpoints are terms over `N`, `2^N - 1` unsigned and
-`-2^(N-1)`, `2^(N-1) - 1` signed (`IntegerMathTerm::carrier_maximum`), so
-the literal bounds the rest of this prover carries say nothing about them.
-
-A goal `sum <= endpoint` (or `endpoint <= sum` for a lower endpoint) is
-proved by bounding each operand of the sum by a term, adding the bounds, and
-comparing the total with the endpoint. An operand's bound is one of:
-
-- its carrier's endpoint (`IntegerCarrierBound`);
-- the literal its result equation fixes it to, weakened from the equation;
-- the bound of the operand an exact conversion into the width carried it
-  from (`IntegerCastBound`, mathematical form): how a literal lands there;
-- a hypothesis ordering it against another value of the carrier, chained to
-  that value's carrier endpoint; a strict order gains one by discreteness.
-
-Bounds are added by translating each order by the other side's term
-(`IntegerMathOrderTranslation`), joined where two terms differ by a constant
-(`ClosedIntegerRelation`, which the kernel decides by ring normalization
-with each power of two an opaque atom). The total meets the endpoint the
-same way, or, when they differ by a power of two, through the width's own
-lower bound: from `m <= N`, `2^m <= 2^N` (`IntegerPowerOfTwoOrder`), the
-only fact about a power of two these goals need. From the declaration's
-`N >= 1` that gives `2 <= 2^N`, so `1` inhabits `u<N>`; it gives only
-`1 <= 2^(N-1)`, so `1` need not inhabit `i<N>`.
-
-Wrapping, saturating and trapping arithmetic at a parameter width are
-refused before they reach here (`prepared_typed_trees_to_lowered_program`): they need
-reduction modulo `2^N`, which no term states.
-*/
+// Range goals at parameter widths (`u<N>`, `i<N>`) and wide fixed widths (`N > 128`) using symbolic power-of-two carrier endpoints.
+//
+// A width-generic body is judged once with its width `N` as a rigid `u64` input
+// (`wiki/spec/language/numeric_values.md`, "Width-indexed integers"). Its
+// carrier endpoints are terms over `N` (`2^N - 1` unsigned; `-2^(N-1)` and
+// `2^(N-1) - 1` signed via `IntegerMathTerm::carrier_maximum`), so the literal
+// bounds carried by the rest of `Prover` say nothing about them.
+//
+// We prove `sum <= endpoint` (or `endpoint <= sum`) by bounding each operand
+// from its carrier endpoint (`IntegerCarrierBound`), literal equality, exact
+// cast (`IntegerCastBound`), or hypothesis order (with `IntegerOrderDiscreteness`
+// for strict orders), translating the bounds together via
+// `IntegerMathOrderTranslation`, and meeting the endpoint with ring
+// normalization (`ClosedIntegerRelation`) or `IntegerPowerOfTwoOrder`
+// (`m <= N => 2^m <= 2^N`). Wrapping, saturating, and trapping arithmetic at a
+// parameter width are refused earlier in `prepared_typed_trees_to_lowered_program`.
 
 use std::sync::Arc;
 

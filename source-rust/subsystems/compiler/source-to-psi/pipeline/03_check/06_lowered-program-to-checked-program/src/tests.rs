@@ -1,10 +1,4 @@
-//! Side-table specification tests for Stage 06 (`lowered-program-to-checked-program`).
-//!
-//! Every test lowers real Omega source through frozen `SyntaxTrees` and the
-//! additive side-table pipeline (`Stages 02 -> 03 -> 04 -> 05`), drops all
-//! frontend tables at the Stage 05 translation cliff, and verifies Stage 06
-//! checking, kernel proof re-verification, tampered evidence rejection, and
-//! publication sealing with positive and negative twins.
+// End-to-end Stage 06 specification tests exercising arithmetic, contracts, affine ownership, borrows, views, termination, service ceilings, invariants, kernel proof re-verification, and publication sealing with positive and negative twins.
 
 use crate::test_pipeline::{judge_compilation_source, lower_entry_with_core};
 use crate::{Discharged, RouteVerdict, discharge, judge, judge_publication};

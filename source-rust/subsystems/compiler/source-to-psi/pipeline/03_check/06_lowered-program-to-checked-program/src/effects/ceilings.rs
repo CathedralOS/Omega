@@ -1,7 +1,4 @@
-//! Calls must fit the permissions their callers publish. Service reach and
-//! synchronous entries share one owner, while retaining parameter identities.
-//! A callable's type bounds what it may do; invoking its holder also enters
-//! that exact formal, even when the type itself enters nothing further.
+// Verifies that every call, tail jump, and privileged operation stays within its caller's published service reach, synchronous entry, suspension, blocking, and termination ceilings.
 
 use semantic_vocabulary::{
     CallableContractId, InvocationPathSegment, InvocationSite, MachineId, ServiceId,
@@ -190,9 +187,9 @@ pub(crate) struct Excess {
     pub machine: MachineId,
     pub at: Construct,
     pub contributor: Contributor,
-    pub ceiling: Vec<Permission>,
-    pub contributes: Vec<Permission>,
-    pub outside: Vec<Permission>,
+    pub ceiling: Vec<Permission>, // Sorted permissions permitted by the caller on this axis.
+    pub contributes: Vec<Permission>, // Sorted permissions contributed by the call or operation.
+    pub outside: Vec<Permission>, // Non-empty subset of contributes absent from ceiling.
 }
 
 fn fault(
@@ -377,8 +374,8 @@ fn union<T: Ord>(into: &mut Vec<T>, values: impl IntoIterator<Item = T>) {
 
 #[derive(Default)]
 struct Contributions {
-    reach: Vec<ServiceId>,
-    entries: Vec<Entry>,
+    reach: Vec<ServiceId>, // Sorted, deduplicated services reached by the call or operation.
+    entries: Vec<Entry>, // Sorted, deduplicated synchronous entries (services and parameter invokes).
     suspends: bool,
     blocks: bool,
     may_diverge: bool,

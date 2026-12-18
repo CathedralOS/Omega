@@ -1,3 +1,5 @@
+// Unit tests for `SyntaxTableCounts`, `DenseSyntaxIndex` bijection across generation gaps, `DenseSideTable`, and `DenseSentinelTable`.
+
 use crate::expression::{ExpressionHandle, ExpressionNode};
 use crate::identifier::Identifier;
 use crate::item::{Item, ItemHandle, UseItem};

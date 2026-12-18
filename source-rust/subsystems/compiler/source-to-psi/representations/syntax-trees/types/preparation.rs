@@ -1,6 +1,6 @@
-//! Occurrences expanded or evaluated during declaration preparation. The keys
-//! name the original type occurrences, so roots, page adoption and copying can
-//! preserve the author’s argument and the compiler’s selected meaning together.
+// Declaration-preparation provenance keyed by original `TypeReferenceHandle`, keeping
+// authored arguments paired with compiler-selected meanings across page adoption, copying,
+// and relocation, backed by a lazily allocated copy-on-write lookup index.
 
 use super::{TypeReferenceHandle, TypeReferenceNode, TypeReferenceTable};
 use crate::expression::ExpressionHandle;
@@ -18,8 +18,8 @@ const INITIAL_BUCKET_CAPACITY: usize = 8;
 /// indices and backward-shift deletion.
 #[derive(Debug, Clone)]
 struct FlatHandleMap<K, V> {
-    entries: Vec<(K, V)>,
-    buckets: Vec<u32>,
+    entries: Vec<(K, V)>, // Dense key-value storage; indices into this vec live in `buckets`.
+    buckets: Vec<u32>,    // Power-of-two open-addressed table (`EMPTY_BUCKET` = empty slot).
 }
 
 impl<K, V> Default for FlatHandleMap<K, V> {
@@ -106,6 +106,8 @@ impl<K: Eq + Hash, V> FlatHandleMap<K, V> {
         let slot_index = self.find_slot(key)?;
         let entry_index = self.buckets[slot_index] as usize;
         self.backward_shift_delete(slot_index);
+        // We swap-remove from `entries` to keep storage dense, then patch the moved
+        // entry's bucket slot so its index stays valid.
         let (_, removed_value) = self.entries.swap_remove(entry_index);
         let moved_from_index = self.entries.len();
         if entry_index < moved_from_index {
@@ -150,6 +152,8 @@ impl<K: Eq + Hash, V> FlatHandleMap<K, V> {
         }
     }
 
+    // Backward-shift deletion closes the hole immediately instead of leaving tombstones,
+    // so repeated `replace_type_occurrence` rewrites do not degrade probe lengths.
     fn backward_shift_delete(&mut self, removed_slot_index: usize) {
         let bucket_mask = self.buckets.len() - 1;
         let mut hole_slot_index = removed_slot_index;
@@ -173,6 +177,8 @@ impl<K: Eq + Hash, V> FlatHandleMap<K, V> {
     }
 
     fn ensure_capacity_for_insert(&mut self) {
+        // :LoadFactor70 Integer 70% load-factor check (`(len + 1) / cap >= 7 / 10`) avoids
+        // floating-point math and integer division on every insert.
         if self.buckets.is_empty() || (self.entries.len() + 1) * 10 >= self.buckets.len() * 7 {
             let next_capacity = (self.buckets.len() * 2).max(INITIAL_BUCKET_CAPACITY);
             self.rehash(next_capacity);
@@ -197,8 +203,8 @@ impl<K: Eq + Hash, V> FlatHandleMap<K, V> {
 /// Compact zero-allocation-when-empty open-addressed handle set.
 #[derive(Debug, Clone)]
 struct FlatHandleSet<K> {
-    entries: Vec<K>,
-    buckets: Vec<u32>,
+    entries: Vec<K>,   // Dense key storage; indices into this vec live in `buckets`.
+    buckets: Vec<u32>, // Power-of-two open-addressed table (`EMPTY_BUCKET` = empty slot).
 }
 
 impl<K> Default for FlatHandleSet<K> {
@@ -243,6 +249,7 @@ impl<K: Eq + Hash> FlatHandleSet<K> {
     }
 
     fn insert(&mut self, key: K) -> bool {
+        // :LoadFactor70
         if self.buckets.is_empty() || (self.entries.len() + 1) * 10 >= self.buckets.len() * 7 {
             let next_capacity = (self.buckets.len() * 2).max(INITIAL_BUCKET_CAPACITY);
             self.rehash(next_capacity);
@@ -384,25 +391,27 @@ paged_roster! {
     }
 }
 
-/*
-    Derived lookup indices over `TypePreparationArenas`, shared via `Arc` so
-    forest clones stay O(1) while preparation queries and `replace_type_occurrence`
-    avoid scanning entire arenas. Equality and wire encoding ignore this index
-    because it is completely determined by the arenas.
-*/
+// Derived lookup indices over `TypePreparationArenas`, shared via `Arc` so forest clones
+// stay O(1) while preparation queries and `replace_type_occurrence` avoid full arena scans.
+// Equality and wire encoding ignore this index because it is completely determined by the
+// arenas and rebuilt on `read`, `rewind_appended`, and `relocate_page`.
 #[derive(Debug, Clone, Default)]
 struct TypePreparationIndex {
     alias_header_references: FlatHandleSet<TypeReferenceHandle>,
     type_alias_applications:
         FlatHandleMap<TypeReferenceHandle, InlineHandleBucket<TypeAliasApplicationOrigin>>,
+    // Refcount of active `TypeAliasApplicationOrigin` rows targeting each application handle,
+    // so `generic_nodes()` can skip already-originated applications in O(1).
     type_alias_application_targets: FlatHandleMap<TypeReferenceHandle, u32>,
     supplied_operand_owners: FlatHandleMap<TypeReferenceHandle, Handle<SuppliedOperandOwner>>,
     pending_const_arguments:
         FlatHandleMap<TypeReferenceHandle, InlineHandleBucket<PendingConstArgument>>,
     const_argument_normalizations:
         FlatHandleMap<TypeReferenceHandle, Handle<RetainedConstArgumentNormalization>>,
+    // Fixed 2-slot array indexed by `ApplicationOriginKind::slot()` (`ClosedInstance`, `NestedData`).
     generic_application_origins:
         FlatHandleMap<TypeReferenceHandle, [Handle<GenericApplicationOrigin>; 2]>,
+    // Refcount of active `GenericApplicationOrigin` rows targeting each application handle.
     generic_application_targets: FlatHandleMap<TypeReferenceHandle, u32>,
 }
 
@@ -526,7 +535,7 @@ fn decrement_target(
 #[derive(Debug, Clone)]
 pub(super) struct TypePreparation {
     arenas: TypePreparationArenas,
-    index: Option<Arc<TypePreparationIndex>>,
+    index: Option<Arc<TypePreparationIndex>>, // Lazily allocated; `None` when no preparation rows exist.
 }
 
 pub(super) struct TypePreparationAppendCheckpoint(TypePreparationArenasAppendCheckpoint);

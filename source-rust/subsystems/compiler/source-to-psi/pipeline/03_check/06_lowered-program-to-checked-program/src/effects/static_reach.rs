@@ -1,6 +1,5 @@
-//! Check callback substitutions against their full refinement questions, then
-//! reconstruct reach from the actual lowered calls. A template declaration
-//! records that function of its callbacks; it never supplies executable code.
+// Validates generic callback substitutions and static-reach summaries against
+// lowered calls, and resolves per-call reach contributions for ceiling checks.
 
 use semantic_vocabulary::{InvocationSite, MachineId, ServiceId};
 use terminal_check_tables::contracts::{Ceiling, StaticImplementation};
@@ -117,6 +116,8 @@ pub(crate) fn validate(elaboration: &Elaboration) -> Checked<()> {
                     )
                 })?;
             let mut required = question.required.clone();
+            // Proof IDs are allocated per site, so we align them before comparing
+            // the rest of the required header structurally.
             required.proof.id = instance.header.proof.id;
             if required != instance.header
                 || question.envelope != source.envelope
@@ -196,6 +197,8 @@ pub(crate) fn validate(elaboration: &Elaboration) -> Checked<()> {
     let machines = &elaboration.module.machines;
     for declaration in &elaboration.generic_callable_declarations {
         let id = declaration.machine;
+        // Machine IDs are usually dense and 1-based; probe the direct slot first
+        // and fall back to binary search when holes exist.
         let machine = usize::try_from(id.get() - 1)
             .ok()
             .and_then(|slot| machines.get(slot))
@@ -456,8 +459,8 @@ pub(crate) fn validate(elaboration: &Elaboration) -> Checked<()> {
 }
 
 pub(crate) struct ReachContribution {
-    pub services: Vec<ServiceId>,
-    pub open: bool,
+    pub services: Vec<ServiceId>, // Sorted, deduplicated concrete service IDs reached by this call.
+    pub open: bool, // True when an unsubstituted callback parameter has an inferred (unbounded) ceiling.
 }
 
 /// Apply the selected published contracts before comparing a call with its

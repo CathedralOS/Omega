@@ -1,3 +1,5 @@
+// Support module formatting `ExpressionNode` values and static symbol paths for diagnostics and tests.
+
 use crate::identifier::Identifier;
 use std::fmt::Write as _;
 
@@ -378,6 +380,8 @@ impl crate::expression::StaticSymbolApplication {
         path: &[Identifier],
         authored: Identifier,
     ) -> Identifier {
+        // Stream pieces against `authored` and only allocate `normalized` on the
+        // first byte mismatch, so already-normalized spellings return `authored` zero-copy.
         let source = authored.as_str(table);
         let mut matched = 0;
         let mut normalized = String::new();

@@ -1,3 +1,7 @@
+// Canonicalizes terms and matches sub-chains under licensed associativity,
+// commutativity, and distributivity laws while recording every rewrite as
+// kernel `IdElim` evidence.
+
 use super::*;
 
 /// Binary operation with proved associativity/commutativity laws used for automatic

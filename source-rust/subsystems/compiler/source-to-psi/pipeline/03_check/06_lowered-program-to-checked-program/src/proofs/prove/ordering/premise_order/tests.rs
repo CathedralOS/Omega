@@ -1,3 +1,6 @@
+// Support for `premise_order`: unit tests covering difference-constraint paths,
+// positive-cycle contradictions, carrier-bound refutations, and validated counterexamples.
+
 use super::{IntegerMathTerm as Term, ProofNode, Proposition, Prover};
 use crate::ProofSearchActivity;
 use arena::IdTable;

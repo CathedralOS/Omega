@@ -1,3 +1,7 @@
+// Extracts quotient projections, collects prior operand licenses (`licenses`),
+// and iteratively discharges cited law premises (`Cited::evidence`) within a
+// case proof.
+
 use super::*;
 
 /// Read both projections at the carrier, relation and levels of the checked

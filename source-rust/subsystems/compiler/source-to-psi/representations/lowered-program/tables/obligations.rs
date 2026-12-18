@@ -1,17 +1,8 @@
-/*
-The closed list of obligations. An obligation is an identity, not a fact.
-Two families share one table and one identity space:
-
-- Conserved obligations (claims, loans, windows, debts) live across edges.
-  Every edge accounts for each incoming one exactly once
-  (`edges::Disposition`), and none is ever dropped silently.
-- Proof questions are reconstructed at one site and discharged there, once,
-  by evidence; they do not travel along edges.
-
-This enum is the one extension point for obligations. A construct-family
-lane adds a variant here, with the specification sentence that creates it,
-and a row in the crate README. It never adds a table or a key form.
-*/
+// Support module for `tables`: defines the closed `ObligationKind` enum for
+// both conserved resources (claims, loans, restoration windows, domain and
+// establishment debts — each accounted for once per CFG edge) and single-site
+// proof questions, plus the dependent const-input inventory walk for integer
+// widths and array extents.
 
 use language_core::{Multiplicity, ReferenceAccess};
 use semantic_vocabulary::{
@@ -26,7 +17,7 @@ use crate::{CollectionContractId, ExactPlaceId, InvocationId, ProgramPoint};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ObligationRow {
     pub kind: ObligationKind,
-    pub created_at: ProgramPoint,
+    pub created_at: ProgramPoint, // Occurrence point where this resource or proof question is minted.
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

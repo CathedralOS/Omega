@@ -1,3 +1,6 @@
+// Unit tests for descendant path lookup (`find_descendant_by_path`) and
+// parent-chain display path formatting (`display_path`).
+
 use super::{main_console_symbols, main_entry_symbols};
 use crate::source_symbols::SymbolHandle;
 

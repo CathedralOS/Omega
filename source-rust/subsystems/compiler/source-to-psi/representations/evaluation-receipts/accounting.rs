@@ -1,4 +1,22 @@
-//! Keep source completion costs joined to the published invocation and its typed caller.
+// Tracks compile-time evaluation receipts and per-constant symbol reaches for
+// source preparation, joining each execution charge to its published invocation
+// and checked caller site.
+//
+// `SourceCompletionAccounting` stores two copy-on-write `Arc` buffers:
+// - `receipts`: every actual canonical-artifact execution (either a
+//   `CanonicalScalarEvaluationReceipt` or a `PureTerminalEvaluationReceipt`).
+//   Merging two accounts deduplicates by transient `Arc` pointer identity while
+//   preserving the incoming account's order for newly added receipts.
+// - `constant_reaches`: an `OpenAccountingMap` mapping `(arena_index, generation)`
+//   to the symbols reached while materializing a named constant. It stays an
+//   inline linear Vec up to 16 entries and promotes to an open-addressed power-
+//   of-two slot table above that.
+
+// Scope boundary: only actual canonical-artifact execution contributes an
+// evaluation receipt. `constant_reaches` is kept only while source preparation
+// is running and dropped via `release_constant_inputs` once preparation returns,
+// so only validated work charges travel downstream.
+
 #![forbid(unsafe_code)]
 
 use std::sync::Arc;
@@ -303,6 +321,8 @@ trait AccountingKeyHash: Copy + Eq {
     fn key_hash(self) -> u64;
 }
 
+// SplitMix64 finalizer: spreads sequential arena indices and `(index, gen)`
+// pairs across all 64 bits so low-bit power-of-two masking doesn't cluster.
 fn mix_u64(mut value: u64) -> u64 {
     value ^= value >> 30;
     value = value.wrapping_mul(0xbf58_476d_1ce4_e5b9);
@@ -323,12 +343,12 @@ impl AccountingKeyHash for (u32, u32) {
     }
 }
 
-const EMPTY_ACCOUNTING_SLOT: u32 = u32::MAX;
+const EMPTY_ACCOUNTING_SLOT: u32 = u32::MAX; // Sentinel for unoccupied slots; caps `entries.len()` below `u32::MAX`.
 
 #[derive(Debug, Clone)]
 struct OpenAccountingMap<K, V> {
     entries: Vec<(K, V)>,
-    slots: Option<Box<[u32]>>,
+    slots: Option<Box<[u32]>>, // `None` while `entries.len() <= ACCOUNTING_MAP_INLINE_LIMIT`; power-of-two length once promoted.
 }
 
 impl<K, V> Default for OpenAccountingMap<K, V> {
@@ -391,6 +411,8 @@ impl<K: AccountingKeyHash, V> OpenAccountingMap<K, V> {
             }
             return;
         }
+        // Keep load factor <= 0.7 using integer arithmetic (`(len + 1) * 10 > cap * 7`)
+        // to avoid division and floating-point math on every insert.
         if let Some(slots) = &self.slots
             && (self.entries.len() + 1) * 10 > slots.len() * 7
         {

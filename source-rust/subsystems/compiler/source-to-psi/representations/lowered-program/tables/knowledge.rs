@@ -1,5 +1,7 @@
-//! Static knowledge rows occupy the same IDs in each inference phase. Append
-//! the current contracts and join predicates after that immutable body prefix.
+// Support module for `tables`: stores per-machine `KnowledgeRow`s in a
+// two-tier split — an immutable `Arc`-shared body prefix plus a per-phase
+// mutable tail — so repeated inference phases keep stable dense `KnowledgeId`s
+// without cloning static body facts.
 use super::{KnowledgeId, NumericId, values::KnowledgeRow};
 use std::sync::{Arc, OnceLock};
 
@@ -10,8 +12,8 @@ fn empty_knowledge_body() -> Arc<Vec<KnowledgeRow>> {
 
 #[derive(Debug, Clone, Default)]
 pub struct MachineKnowledge {
-    body: Option<Arc<Vec<KnowledgeRow>>>,
-    phase: Vec<KnowledgeRow>,
+    body: Option<Arc<Vec<KnowledgeRow>>>, // Frozen body facts once `share_body` runs; empty bodies share `empty_knowledge_body()`.
+    phase: Vec<KnowledgeRow>, // Mutable facts before `share_body`, or contract/join facts appended afterward.
 }
 
 impl MachineKnowledge {

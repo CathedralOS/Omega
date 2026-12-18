@@ -1,5 +1,6 @@
-//! Form owner projections over the same logical field observations used by data clauses.
-//! The resulting inequalities are proof obligations, independent of resource custody.
+// Forms structural-domain content-projection expressions (`CountedQuantity`
+// and `IntervalSet`) and proves their natural-number and ordering obligations.
+
 use super::{
     BindingError, Checked, ClauseBindings, Construct, MachineId, PlaceId, Proposition,
     RefusalReason, Scope, TerminalModule, Version,
@@ -144,6 +145,8 @@ fn scalar(
     depth: usize,
 ) -> Result<IntegerMathTerm, BindingError> {
     use ContentProjectionScalar as Scalar;
+    // Cap recursion depth so deeply nested or malformed projection trees fail
+    // closed instead of overflowing the stack.
     if depth > 256 {
         return Err(BindingError::Unsupported(
             "content projection exceeds the supported expression depth",

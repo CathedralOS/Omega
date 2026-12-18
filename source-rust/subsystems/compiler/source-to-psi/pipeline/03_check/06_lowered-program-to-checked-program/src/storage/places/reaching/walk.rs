@@ -1,3 +1,7 @@
+// Backward CFG reaching-walk driver: builds the equation graph over stores,
+// observations, block-parameter transfers, and cleanup arrivals, then solves
+// the fixpoint and applies entry fallbacks.
+
 use super::super::*;
 
 impl<'a> Storage<'a> {

@@ -1,3 +1,5 @@
+// Support module defining `PageRelocation` and `SyntaxRelocate` for rebasing standalone unit pages onto admitted coordinates.
+
 use arena::{Handle, HandleSpan};
 use source_text::{SourceId, SourceSpan};
 use std::sync::Arc;
@@ -6,10 +8,10 @@ use std::sync::Arc;
 /// coordinates it moves to.
 #[derive(Debug, Clone, Copy)]
 pub struct PageRelocation {
-    pub(crate) from_generation: u32,
-    pub(crate) generation: u32,
-    pub(crate) from_source: SourceId,
-    pub(crate) source: SourceId,
+    pub(crate) from_generation: u32, // Private generation originally assigned to the standalone page.
+    pub(crate) generation: u32,      // Admitted nonzero generation in the receiving forest.
+    pub(crate) from_source: SourceId, // Private `SourceId` used during standalone parsing.
+    pub(crate) source: SourceId,     // Admitted `SourceId` in the receiving forest.
 }
 
 pub trait SyntaxRelocate {
@@ -19,6 +21,8 @@ pub trait SyntaxRelocate {
 impl<T> SyntaxRelocate for Handle<T> {
     #[inline(always)]
     fn relocate(&mut self, relocation: &PageRelocation) {
+        // Leave `Handle::invalid()` (generation 0) and handles pointing into
+        // other generations untouched.
         if self.generation() == relocation.from_generation {
             *self = Handle::from_parts(self.arena_index(), relocation.generation);
         }
@@ -27,6 +31,8 @@ impl<T> SyntaxRelocate for Handle<T> {
 impl<T> SyntaxRelocate for HandleSpan<T> {
     #[inline(always)]
     fn relocate(&mut self, relocation: &PageRelocation) {
+        // Canonicalize zero-length spans so stale private generation bits are
+        // not left behind on empty spans.
         if self.is_empty() {
             *self = Self::empty();
             return;

@@ -1,4 +1,5 @@
-//! Form each source call before its unfolded value can supply an assumption.
+// Verifies preconditions of source machine calls unfolded inside contract
+// clauses before their return values can supply assumptions.
 
 use super::{Facts, Scope};
 use crate::ProofSearchActivity;

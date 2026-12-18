@@ -1,3 +1,6 @@
+// Unit tests for `ProductDeclarationRequest` shape validation,
+// `CollectionMeasure` spellings, and `BuildOperation` call-target round-trips.
+
 use super::AuthoredDeclarationSelectionIntrinsic;
 use super::{BuildOperation, CollectionMeasure};
 use source_text::SourceSpan;

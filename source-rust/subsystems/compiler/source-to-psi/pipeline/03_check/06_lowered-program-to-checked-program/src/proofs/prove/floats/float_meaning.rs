@@ -1,7 +1,5 @@
-//! Select connected meaning equations, then ask the independent checker to
-//! normalize them. Only selected facts expand into actual premise proofs.
-//! IEEE comparisons and raw stored-value equalities are not meaning equations;
-//! ordinary value-equality transport handles genuine scalar copies separately.
+// Support for `floats`: selects connected float-meaning equations from a flat
+// CSR incidence index and asks the kernel to normalize only the selected component.
 
 use std::collections::VecDeque;
 
@@ -10,24 +8,18 @@ use semantic_vocabulary::ClauseIdentity;
 
 use super::super::{ProofNode, ProofRule, Proposition, Prover, ScalarTerm, Unproven, node};
 
-/// Flat CSR incidence index over live float-meaning equations:
-/// - `subjects` holds strictly sorted unique non-literal `ScalarTerm`s
-/// - `subject_equation_offsets`/`subject_equations` maps `subject_index -> &[meaning_equation_index]`
-/// - `equation_subject_offsets`/`equation_subjects` maps `meaning_equation_index -> &[subject_index]`
-/// - `equation_fact_indices` maps dense `meaning_equation_index -> fact_index` in ascending order
-///
-/// Mirrors the flat CSR layout of `proofs/floats/float_meaning.omg` so index
-/// construction is O(E log E) (avoiding O(S^2) `Vec::insert` shifts and
-/// per-subject heap vectors) and connected-component BFS traverses dense CSR
-/// edges in O(V + E) with zero binary searches inside the traversal loop.
+// Flat CSR incidence index over live float-meaning equations. Mirrors the
+// layout in `proofs/floats/float_meaning.omg` so building the index takes
+// O(E log E) without per-subject heap vectors, and connected-component BFS
+// walks dense CSR edges with zero binary searches inside the traversal loop.
 #[derive(Debug, Default)]
 pub(in crate::proofs::prove) struct FloatMeaningIndex {
-    subjects: Vec<ScalarTerm>,
-    subject_equation_offsets: Vec<usize>,
-    subject_equations: Vec<usize>,
-    equation_fact_indices: Vec<usize>,
-    equation_subject_offsets: Vec<usize>,
-    equation_subjects: Vec<usize>,
+    subjects: Vec<ScalarTerm>, // Strictly sorted, unique non-literal terms; literals never bridge components.
+    subject_equation_offsets: Vec<usize>, // CSR row offsets (`subjects.len() + 1`) into `subject_equations`.
+    subject_equations: Vec<usize>, // Dense `meaning_equation_index` values incident to each subject.
+    equation_fact_indices: Vec<usize>, // Dense `meaning_equation_index` -> ascending `Prover::facts` index.
+    equation_subject_offsets: Vec<usize>, // CSR row offsets (`equation_fact_indices.len() + 1`) into `equation_subjects`.
+    equation_subjects: Vec<usize>, // Dense `subject_index` values mentioned by each meaning equation.
 }
 
 impl FloatMeaningIndex {

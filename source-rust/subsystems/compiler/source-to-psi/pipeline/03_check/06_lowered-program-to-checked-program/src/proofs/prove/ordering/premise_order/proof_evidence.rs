@@ -1,6 +1,5 @@
-//! Replay only the selected comparisons. A shifted path carries the checked
-//! weak order `left + distance <= right`. Translation aligns adjoining
-//! endpoints, and the kernel checks both endpoint equalities.
+// Support for `premise_order`: turns a selected path or positive cycle from
+// Bellman-Ford into balanced mathematical-order proof evidence checked by the kernel.
 use super::super::super::{ProofRule, chain_math, node};
 use super::offset::{Edge, Relation, Subject, constant};
 use super::{IntegerMathTerm as Term, Premise, ProofNode, Proposition, Prover, Step, math_order};
@@ -36,11 +35,13 @@ fn lifted(p: &Proposition) -> Proposition {
     proof_admission::lift_fixed_integer_relation(p).unwrap_or_else(|| p.clone())
 }
 
+// Normalized weak-order segment proving `left + distance <= right` over
+// mathematical integers; adjacent segments join in a balanced binary tree.
 struct Segment {
-    proof: ProofNode,
-    left: Subject,
-    right: Subject,
-    distance: BigInt,
+    proof: ProofNode, // Proves `left.shifted(&distance) <= right.shifted(&0)`.
+    left: Subject,    // Starting subject of this segment.
+    right: Subject,   // Ending subject of this segment.
+    distance: BigInt, // Accumulated shift `right - left >= distance`.
 }
 
 impl Prover<'_> {

@@ -1,37 +1,27 @@
-/*
-    An authored declaration retained across independently allocated source contexts.
-
-    This transfers an already selected declaration, never visibility, checking
-    evidence or execution authority. Invocation owners must separately admit the
-    destination source context. No numeric handle or display name crosses it.
-*/
+// Cross-context declaration retention and rejoining by exact authored source
+// coordinates (`SourceSpanCandidates`, `retain_declaration`, `rejoin_declaration`).
 
 use super::{SymbolHandle, SymbolTable};
 use source_admission::RetainedDeclaration;
 use source_text::Span;
 
-/*
-    The symbols of one table that carry an authored source span, looked up by
-    that span. Rejoining retained provider selections asks, for each
-    selection, which symbols sit at an anchor's exact span; scanning the whole
-    table per question made that quadratic in selections times symbols.
-
-    GUARDED: a symbol's span is decided by the symbol arena and the name arena,
-    so every lookup compares the table's address and both arenas' revisions and
-    lengths with the ones the rows were built from, and rebuilds when any
-    differ. Rows keep arena order within one span, the order of a table scan.
-*/
+// Span-sorted index of every symbol in one table that carries an authored
+// source span. Rejoining retained provider selections asks which symbols sit
+// at an anchor's exact span; scanning the whole table per selection made that
+// quadratic in selections times symbols.
+//
+// A symbol's span is decided by both the symbol arena and the name arena, so
+// every lookup checks the table pointer plus both arenas' revisions and lengths
+// and rebuilds if any differ. Within one span, rows keep arena order.
 #[derive(Debug, Default)]
 pub struct SourceSpanCandidates {
-    built_for: Option<(usize, u64, usize, u64, usize)>,
-    rows: Vec<(usize, usize, SymbolHandle)>,
+    built_for: Option<(usize, u64, usize, u64, usize)>, // `(table_ptr, nodes_rev, nodes_len, names_rev, names_len)`.
+    rows: Vec<(usize, usize, SymbolHandle)>, // Sorted by `(span.start, span.end)`; arena order within ties.
 }
 
 impl SourceSpanCandidates {
-    /*
-        Every symbol of `symbols` whose authored source span is exactly `span`
-        (in any source), in arena order.
-    */
+    // Every symbol of `symbols` whose authored source span is exactly `span`
+    // (in any source), in arena order.
     pub fn at_span(&mut self, symbols: &SymbolTable, span: Span) -> Vec<SymbolHandle> {
         let nodes = symbols.symbols().nodes();
         let names = symbols.names();
@@ -84,12 +74,10 @@ pub fn retain_declaration(
     ))
 }
 
-/*
-    Rejoin the exact authored occurrence among the destination's declarations.
-    Source IDs and arena handles may change; source bytes, location, stratum,
-    origin and checked dependency scope may not. An anonymous source may gain
-    its final package owner, but an existing owner cannot be replaced.
-*/
+// Rejoin the exact authored occurrence among the destination's declarations.
+// Source IDs and arena handles may change; source bytes, location, stratum,
+// origin, and checked dependency scope may not. An anonymous source may gain
+// its final package owner, but an existing owner cannot be replaced.
 pub fn rejoin_declaration(
     declaration: &RetainedDeclaration,
     symbols: &SymbolTable,

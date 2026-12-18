@@ -1,5 +1,5 @@
-//! Machine-contract and whole-module clause formation checking, including
-//! projected default domains and data-domain qualification guards.
+// Runs whole-module declaration formation (predicates, machines, boundaries,
+// and domains) and seeds projected inline-carrier default invariants.
 
 use std::cell::OnceCell;
 
@@ -464,8 +464,8 @@ fn clause_storage(term: &ScalarTerm) -> Option<(Version, PlaceId, &[Segment])> {
 
 #[derive(Default)]
 struct ObservedInlineSpans {
-    segments: Vec<Segment>,
-    spans: Vec<(u32, u32)>,
+    segments: Vec<Segment>, // Flat backing buffer for all observed path slices.
+    spans: Vec<(u32, u32)>, // `(start, len)` slices into `segments`.
 }
 
 impl ObservedInlineSpans {
@@ -622,6 +622,8 @@ where
             defaults.push(subject);
         }
     }
+    // Form deepest inline carriers first so outer carriers can rely on their
+    // already-established nested invariants, breaking ties lexicographically.
     if defaults.len() > 1 {
         defaults.sort_unstable_by(|left, right| {
             right
@@ -733,9 +735,9 @@ const EMPTY_VISITED_PREFIX_SLOT: u32 = u32::MAX;
 
 #[derive(Default)]
 struct VisitedCarrierPrefixes {
-    segments: Vec<Segment>,
-    entries: Vec<(u64, u32, u32)>,
-    slots: Option<Box<[u32]>>,
+    segments: Vec<Segment>, // Flat storage for interned carrier path prefixes.
+    entries: Vec<(u64, u32, u32)>, // `(hash, start, len)` records into `segments`.
+    slots: Option<Box<[u32]>>, // Power-of-two open-addressed index table built past `VISITED_PREFIX_INLINE_THRESHOLD` (75% load factor).
 }
 
 impl VisitedCarrierPrefixes {

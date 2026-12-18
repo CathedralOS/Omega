@@ -1,9 +1,11 @@
-//! Construction, extension, source activation, renaming, and generated child
-//! insertion on `SymbolTable`.
+// Construction, append-only extension, source activation, renaming, and
+// compiler-generated child insertion on `SymbolTable`.
 
 use super::*;
 use std::hash::BuildHasher;
 
+// Above 16 total bindings, switch from linear `contains` to a temporary
+// open-addressed `u32` slot table so large loader rosters avoid O(N^2) dedup.
 const INLINE_SOURCE_BINDING_DEDUP_LIMIT: usize = 16;
 
 impl SymbolTable {

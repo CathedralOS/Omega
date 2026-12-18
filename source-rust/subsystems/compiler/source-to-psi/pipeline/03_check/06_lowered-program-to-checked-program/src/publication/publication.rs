@@ -1,4 +1,26 @@
-//! Only a completely accepted compilation can issue its source for publication.
+// Stage 06's public publication gate (`judge_publication*`). We take a lowered
+// `CompilationForPublication`, run Pass 1 judgment over the root closure, generic
+// forms, conformance witnesses, callable arrivals, and mathematical laws, and
+// issue a `CheckedPublication` plus lazy `AcceptedAdvisories` only when every
+// part is accepted. When `PsiOptimizationSelections` is non-empty, we clone the
+// unsealed root closure before Pass 1, materialize Pass 1's source warnings,
+// drop Pass 1's checked root closure so two root `Elaboration`s are never live
+// together, run `optimization::apply_closure`, and re-verify the optimized
+// closure from scratch in Pass 2 while reusing Pass 1's invariant forms,
+// witnesses, and mathematical signature.
+//
+// Scope boundary: this module owns verdict aggregation, diagnostic deduplication,
+// witness-only retry classification (`PublicationRejection::failing_witnesses`),
+// and Pass 1 -> optimize -> Pass 2 orchestration. Proof search and per-machine
+// discharge live in `verdict`; IR rewrites live in `optimization`.
+//
+// Why materialize Pass 1 advisories before optimizing instead of warning on
+// Pass 2's optimized IR? Optimization can fold branches or expose new constants,
+// so warning on the rewritten IR would misreport unreachable arms that were not
+// unreachable as written. Likewise, because Pass 1 already accepted the original
+// program, any non-incomplete error during Pass 2 re-checking is upgraded to
+// `CheckingRefusalKind::CheckerDefect` rather than blamed on the user.
+
 mod accepted_closure;
 mod advisories;
 mod mathematics;
@@ -24,8 +46,8 @@ use terminal_check_tables::compilation::CompilationForPublication;
 /// and secondary refusals) passed.
 #[derive(Debug)]
 pub struct PublicationRejection {
-    pub diagnostics: Vec<Diagnostic>,
-    pub failing_witnesses: Option<Vec<usize>>,
+    pub diagnostics: Vec<Diagnostic>, // Deduplicated checking-stage diagnostics in traversal order.
+    pub failing_witnesses: Option<Vec<usize>>, // `Some` only when every non-witness part passed so the driver may retry those witnesses.
 }
 
 impl PublicationRejection {
@@ -308,8 +330,8 @@ fn judge_publication_inner<Input: CompilationForPublication>(
 /// The root, generic forms and witnesses of a completely accepted compilation.
 #[derive(Debug)]
 struct AcceptedCompilation {
-    closure: Box<AcceptedClosure>,
-    additional: Vec<Box<AcceptedClosure>>,
+    closure: Box<AcceptedClosure>, // Root executable closure (verdict position 0).
+    additional: Vec<Box<AcceptedClosure>>, // Accepted generic forms and conformance witnesses in judgment order.
 }
 
 #[cfg(test)]
@@ -1257,10 +1279,13 @@ struct ReportedDiagnosticKey<'a> {
     message: &'a str,
 }
 
+// Deduplicates spanned diagnostics while preserving first-seen order; stays
+// linear-scan up to `REPORTED_DIAG_INLINE_THRESHOLD` before allocating a
+// power-of-two open-addressed index.
 #[derive(Default)]
 struct ReportedDiagnosticsSet<'a> {
-    entries: Vec<ReportedDiagnosticKey<'a>>,
-    slots: Option<Box<[u32]>>,
+    entries: Vec<ReportedDiagnosticKey<'a>>, // Distinct `(span_key, message)` keys in insertion order.
+    slots: Option<Box<[u32]>>, // `None` below threshold; otherwise power-of-two index into `entries`.
 }
 
 impl<'a> ReportedDiagnosticsSet<'a> {

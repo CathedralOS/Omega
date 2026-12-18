@@ -1,22 +1,4 @@
-//! Opt-in Stage 06 semantic fact extraction for `SourceCheck06 -> PsiPublish07`
-//! boundary accounting (`FactAccountingMode::AccountPublicationBoundary`).
-//!
-//! Default compilation never calls this module. When accounting is requested,
-//! `extract_machine_facts` runs once per accepted machine right before proof
-//! trees are released and records every discharged obligation with real subject
-//! coordinates and honest evidence kinds:
-//!
-//! - `SupportingEvidenceKind::SealedObligation` is used ONLY when a real
-//!   `PSIOEVD\0` seal was emitted for the obligation.
-//! - `SupportingEvidenceKind::KernelProofDigest` is used for accepted, unsealed
-//!   kernel proofs; if canonical digest encoding fails, the fact is recorded as
-//!   `UnresolvedCheckedFact { reason: ProofDigestUnavailable }` instead of
-//!   substituting another evidence kind.
-//! - `SupportingEvidenceKind::CheckedObligationVerdict` is used for structural
-//!   checker verdicts without a kernel proof tree.
-//! - Real `(block_id, operation_id)` pairs are looked up from `lowered.blocks`;
-//!   if an operation or program point has no coordinate in the shared
-//!   vocabulary, it is recorded as `UnresolvedFactReason::NoSubjectCoordinate`.
+// Extracts opt-in Stage 06 -> Stage 07 boundary semantic facts for accepted machines before proof trees are released.
 
 use crate::discharge::{Discharged, MachineDischarge};
 use checked_program::{
@@ -125,6 +107,10 @@ fn lookup_operation_block(
         .map(|position| operation_blocks[position].1)
 }
 
+// Only real `PSIOEVD\0` seals report `SealedObligation`; unsealed kernel proofs
+// report `KernelProofDigest` (returning `None` -> `ProofDigestUnavailable` if
+// digest encoding fails, never falling back to a weaker kind); structural
+// verdicts without a proof tree report `CheckedObligationVerdict`.
 fn resolve_evidence_kind(
     machine: MachineId,
     obligation: ObligationId,

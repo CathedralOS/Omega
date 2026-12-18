@@ -1,19 +1,17 @@
-//! Case tests compute on nominal constructors, including their payloads.
-//! For a payload-free sum the tests determine the entire value. Rebuilding
-//! from those tests is the identity by induction on the original sum value.
-//! Each branch reduces to reflexivity at one declared constructor.
+// Synthesizes kernel case-test functions and finite-sum reconstruction and
+// membership proofs so payload-free sum identities follow from matching case tests.
 
 use super::{PlainData, Term, TermArena, TermHandle};
 
 #[derive(Clone)]
 pub(super) struct Sum {
-    pub(super) tests: Vec<TermHandle>,
-    reconstruction: Option<TermHandle>,
+    pub(super) tests: Vec<TermHandle>, // One `S -> Two` discriminator lambda per constructor (`TwoZero` = match).
+    reconstruction: Option<TermHandle>, // `Π x : S. Id S x (rebuild (tests x))`; `Some` only when every case has arity 0.
     constructors: Vec<TermHandle>,
     carrier: TermHandle,
     two: TermHandle,
     value_motive: TermHandle,
-    first: u32,
+    first: u32, // Signature declaration index of the inductive sum type.
     data: PlainData,
 }
 

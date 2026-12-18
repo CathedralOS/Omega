@@ -1,34 +1,39 @@
 #![forbid(unsafe_code)]
 
-/*
-Stage 06: discharge every proof, ownership, reach and termination obligation
-minted by lowering (`05_prepared-typed-trees-to-lowered-program`) and issue a
-`CheckedPublication` only when the whole compilation passes.
+// Stage 06 is the compiler's single checking verdict: we discharge every proof,
+// ownership, reach, and termination obligation minted by lowering
+// (`05_prepared-typed-trees-to-lowered-program`) and issue a `CheckedPublication`
+// only when the whole compilation passes.
+//
+// Read the stage top-down:
+// - `publication`: single production entry (`judge_publication`), optional
+//   post-check Psi optimization replay, and advisory packaging.
+// - `verdict`: whole-compilation checking (affine ownership, closure, generic
+//   forms, conformance witnesses, and publication seals).
+// - `discharge`: per-module obligation discharge (`preparation`, `machine`,
+//   `substitution`, `goals`, `knowledge_index`, `verification`).
+// - Domain subsystems: `calls`, `control_flow`, `effects`, `obligations`,
+//   `proofs`, `storage`, and `reports`.
+//
+// Per machine, discharge does five things (`wiki/drafts/designs/check_on_lowered_form.md`,
+// "Route one"; `wiki/drafts/designs/stage_trust.md`, rule 2):
+// - Verifies that the lowered form minted every obligation it owes at the point
+//   that owes it (`obligations::minted`).
+// - Populates dominating `knowledge` from the lowered form alone (entry clauses,
+//   operation result equations, field reads, established data clauses, and callee
+//   guarantees).
+// - Judges initialization and invariant windows (`storage::places`), refusing
+//   unestablished reads and unclosed windows structurally.
+// - States each obligation's goal over Terminal values (`discharge::substitution`,
+//   `discharge::goals`).
+// - Passes dominating hypotheses to the prover (`proofs::prove`) and asks the
+//   proof kernel (`discharge::verification`) to decide the proof evidence.
 
-Read the stage top-down:
-- `publication`: single production entry (`judge_publication`), optional
-  post-check Psi optimization replay, and advisory packaging.
-- `verdict`: whole-compilation checking (affine ownership, closure, generic
-  forms, conformance witnesses, and publication seals).
-- `discharge`: per-module obligation discharge (`preparation`, `machine`,
-  `substitution`, `goals`, `knowledge_index`, `verification`).
-- Domain subsystems: `calls`, `control_flow`, `effects`, `obligations`,
-  `proofs`, `storage`, and `reports`.
-
-Per machine, discharge does five things (`wiki/drafts/designs/check_on_lowered_form.md`,
-"Route one"; `wiki/drafts/designs/stage_trust.md`, rule 2):
-- Verifies that the lowered form minted every obligation it owes at the point
-  that owes it (`obligations::minted`).
-- Populates dominating `knowledge` from the lowered form alone (entry clauses,
-  operation result equations, field reads, established data clauses, and callee
-  guarantees).
-- Judges initialization and invariant windows (`storage::places`), refusing
-  unestablished reads and unclosed windows structurally.
-- States each obligation's goal over Terminal values (`discharge::substitution`,
-  `discharge::goals`).
-- Passes dominating hypotheses to the prover (`proofs::prove`) and asks the
-  proof kernel (`discharge::verification`) to decide the proof_evidence.
-*/
+// Scope boundary: this crate judges only the lowered Terminal Psi form handed
+// across the Stage 05 translation cliff. Production code never reads frontend
+// syntax or typed tables (the `#[cfg(test)]` helpers below run Stages 02-05
+// only to construct unit-test fixtures), and target lowering or code emission
+// lives downstream in `psi-to-code`.
 
 // Crate-wide aliases for sibling stages and the shared test fixtures.
 #[cfg(test)]
@@ -285,8 +290,8 @@ pub enum AutomaticDischargeMode {
 /// (`wiki/spec/build/configuration.md#proof-work-policy`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ProofWorkPolicy {
-    pub index_expansion_terms: usize,
-    pub automatic_discharge: AutomaticDischargeMode,
+    pub index_expansion_terms: usize, // Always >= 1; clamped in `with_index_expansion_terms`.
+    pub automatic_discharge: AutomaticDischargeMode, // Controls whether beyond-floor automation may run.
 }
 
 impl ProofWorkPolicy {
@@ -419,6 +424,9 @@ pub(crate) fn boundary_envelope_or_generated(
     module: &terminal_psi::TerminalModule,
     boundary: semantic_vocabulary::BoundaryMachineId,
 ) -> Option<&terminal_psi::TerminalCallableEnvelope> {
+    // Compiler-generated access-view operations have no user-authored callable
+    // row in `execution.callables`, so we synthesize a shared pure, terminating
+    // envelope when `boundary` belongs to an access-view plan.
     static GENERATED_ACCESSOR_ENVELOPE: terminal_psi::TerminalCallableEnvelope =
         terminal_psi::TerminalCallableEnvelope {
             service_reach: Vec::new(),

@@ -1,4 +1,4 @@
-//! Accepted-closure publication helpers, advisory diagnostics, and proof-callable acceptance.
+// Formats advisory diagnostics for accepted closures, bridges `AcceptedClosure` to publication, and marks discharged proof-callable bodies as accepted.
 
 #[cfg(any(test, feature = "test-support"))]
 use checked_program::{CheckedPublicationModule, PublicationError, RoutePublication};

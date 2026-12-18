@@ -1,6 +1,23 @@
-//! A machine's knowledge rows refer to immutable proposition nodes. Each
-//! operator stores child numbers. Source contracts and evidence use the owned
-//! vocabulary at the boundary, while repeated subexpressions share one row.
+// Hash-consed proposition arena for one machine's knowledge rows. Every
+// `semantic_vocabulary::Proposition` interned here is flattened into compact
+// `Node` rows referencing child `FactId`s, `TermId`s (`scalar`), erased math
+// and identity operands (`operands`), and deduplicated slices (`arena`).
+// Calling `share_body` freezes all body-phase arenas behind `Arc` so later
+// contract/join phases append after the same prefix with stable `FactId`s and
+// zero body cloning.
+//
+// Each interned node also records its sorted, deduplicated `ValueId`
+// dependencies in the parallel `inputs` column (`SharedColumn<(Span, bool)>`)
+// bottom-up on first insertion. Compound propositions reuse or merge their
+// children's slices instead of re-walking deep trees on every query. Both
+// `intern_ref` and `get` recurse inline up to `INLINE_RECURSION_DEPTH` (32)
+// and switch to a cold heap-backed `postorder` loop on deeper trees so
+// pathological formulas cannot overflow the Rust call stack.
+
+// Scope boundary: this arena only stores machine-local knowledge propositions.
+// Source contracts and proof evidence still cross module boundaries as owned
+// `semantic_vocabulary::Proposition` values, reconstructed on demand by `get`
+// or `conjuncts`.
 mod arena;
 mod operands;
 mod scalar;
@@ -62,9 +79,11 @@ pub struct MachinePropositions {
     rows: Rows<Node>,
     // Dense per-node value dependencies computed bottom-up once when a node is
     // first interned, so compound propositions reuse their children's slices.
-    inputs: SharedColumn<(Span, bool)>,
-    input_values: Slices<ValueId>,
-    members: Slices<FactId>,
+    // The bool tracks whether `visit_value_ids` saw every operand (false for
+    // opaque forms like `Atom` or `StructuralCaseMembership`).
+    inputs: SharedColumn<(Span, bool)>, // Parallel to `rows`; pushed whenever `rows.intern` allocates a new ID.
+    input_values: Slices<ValueId>, // Sorted, deduplicated `ValueId` slices addressed by `inputs`.
+    members: Slices<FactId>,       // Child lists for `Node::Conjunction` and `Node::Disjunction`.
     terms: Terms,
     math: Mathematics,
     identities: Identities,
@@ -170,6 +189,8 @@ impl MachinePropositions {
                 | P::StructuralCaseMembership { .. }
                 | P::ContentConservation(_) => (Span::EMPTY, false),
                 _ => {
+                    // Most atomic propositions reference at most 4 values; collect
+                    // them on the stack and only spill to `scratch` for wider terms.
                     let mut inline_value_ids = [ValueId::new(1).unwrap(); 4];
                     let mut inline_value_count = 0usize;
                     let mut using_spill_buffer = false;

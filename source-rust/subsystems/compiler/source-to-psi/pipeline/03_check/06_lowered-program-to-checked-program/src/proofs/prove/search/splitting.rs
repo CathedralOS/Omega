@@ -1,3 +1,7 @@
+// Support for `search`: contradiction search (`unreachable`, `refute`,
+// `refute_guard`), unit-propagated disjunction case splits, and in-place
+// branch/implication premise refutation.
+
 use super::super::*;
 
 impl<'a> Prover<'a> {
@@ -761,6 +765,8 @@ impl<'a> Prover<'a> {
         &mut self,
         index: usize,
     ) -> Option<Vec<Option<ProofNode>>> {
+        // `unit_disjunction_state` encoding: `0` = untested, `1` = unit-propagatable,
+        // `2` = confirmed non-unit (skip re-testing on later goals/splits).
         if self.unit_disjunction_state.get(index) == Some(&2) {
             return None;
         }

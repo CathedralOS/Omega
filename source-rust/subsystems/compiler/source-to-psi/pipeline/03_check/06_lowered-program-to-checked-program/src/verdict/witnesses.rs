@@ -1,4 +1,4 @@
-//! Generic form checks, concrete proof scheduling, and proof reuse.
+// Schedules generic form and conformance witness examinations across workers and maps checked proofs for reuse (`Carried`) in specialized closures.
 
 use semantic_vocabulary::MachineId;
 use terminal_check_tables::program::Elaboration;
@@ -609,7 +609,7 @@ enum FormIdentityLookupMode {
 
 struct FormIdentityTableLookup<'a> {
     identities: &'a [terminal_check_tables::mathematics::IdentityTable],
-    mode: FormIdentityLookupMode,
+    mode: FormIdentityLookupMode, // Linear for `<= 4` tables, direct binary search if strictly sorted, otherwise an auxiliary sorted `(form, index)` vector.
 }
 
 impl<'a> FormIdentityTableLookup<'a> {

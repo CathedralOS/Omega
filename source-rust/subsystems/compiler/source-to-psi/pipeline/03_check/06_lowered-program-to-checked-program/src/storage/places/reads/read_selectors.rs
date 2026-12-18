@@ -1,5 +1,7 @@
-//! Bind a read's subscripts to coordinates in this machine. The physical
-//! projection retains its bounds and the scalar value captured at execution.
+// Expands single-activation scalar selector expressions into `ReadCell` lookup
+// keys and binds contract projections to captured runtime or fixed array
+// indices.
+
 use super::super::{
     Construct, Lineage, MachineTables, OperationKind, PlaceId, ProgramPoint, ScalarTerm, Segment,
     Shape, Storage, StructuralTypeShape, ValueId, ValueOrigin, extended,
@@ -14,7 +16,7 @@ use terminal_semantics::descriptor_results::TerminalScalarExpressions;
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
 pub(in crate::storage::places) struct ReadCell {
     root: PlaceId,
-    coordinates: Vec<ReadCoordinate>,
+    coordinates: Vec<ReadCoordinate>, // Expanded single-activation terms for lookup only; physical write invalidation uses original segments.
 }
 
 #[derive(PartialEq, Eq, PartialOrd, Ord)]

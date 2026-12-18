@@ -1,6 +1,26 @@
 //! Captured source records and inert declaration anchors supplied to settlement.
 //! These values grant neither lookup nor semantic acceptance.
 #![forbid(unsafe_code)]
+
+// We represent admitted source files (`SourceFile`), their resolution stratum
+// (`SourceResolutionStratum`), and inert declaration anchors
+// (`RetainedDeclaration`), together with `source_identity` for canonicalizing
+// user, generated, virtual, and toolchain files into `ConsumedSourceUnit`
+// records and 32-byte identity digests.
+//
+// Generated sources live under `.omega/generated` on disk so they never collide
+// with authored files, and both `directory_namespace` and `logical_filename`
+// strip that store prefix for non-`Base` strata so generated declarations land
+// in the owning package's logical namespace.
+
+// Scope boundary: records in this crate establish well-formed source
+// coordinates and custody framing only. They grant neither symbol lookup nor
+// semantic acceptance; the receiving compiler must still admit the source and
+// rejoin its checked declarations.
+
+// Provenance: published identity-digest framing is pinned in
+// `tests/identity_framing.rs`.
+
 use source_provenance::PackageKeyIdentity;
 use source_text::{SourceId, SourceSpan, Span};
 use std::path::{Component, Path, PathBuf};
@@ -197,6 +217,8 @@ impl RetainedDeclaration {
         if span.start >= span.end || source.source.get(span.start..span.end).is_none() {
             return Err("retained declaration has an invalid authored source coordinate");
         }
+        // Scrub the per-compilation SourceId so a retained anchor never
+        // aliases an unrelated file table in a later compilation.
         source.source_id = source_text::SourceId(0);
         Ok(Self { source, span, kind })
     }

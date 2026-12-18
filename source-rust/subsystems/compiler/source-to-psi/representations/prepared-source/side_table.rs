@@ -1,23 +1,35 @@
-//! Additive zero-copy Stage 04 prepared side-table over frozen syntax and typing slots.
-//!
-//! Mirrors `source/subsystems/compiler/source-to-psi/representations/prepared-source/prepared_syntax_side_table.omg`
-//! and `wiki/drafts/designs/compiler_pipeline_architecture.md`:
-//!
-//! - Uses pure `u32` slot indices (`0 = NONE`) with no `syntax-trees` or
-//!   `symbol-resolved-trees` dependency so `check-boundary` stays green.
-//! - Stores evaluated compile-time constants in a flat value pool (`const_values`,
-//!   `evaluated_constants`) indexed by 1-based [`ConstValueId`] and sparse sorted
-//!   tables (`symbol_consts`, `expression_consts`) with O(log K) binary search.
-//! - Stores `(DeclId, TypeArgs)` specializations in a flat [`SpecializationEntry`]
-//!   table indexed by 1-based [`SpecId`], with a sorted lookup index for O(log S)
-//!   deduplication and zero `HashMap`/`BTreeMap`.
-//! - Stores per-specialization `(SpecId, local_expression_index)` dense slices in
-//!   four flat contiguous backing `Vec<u32>` buffers (`spec_expr_types`,
-//!   `spec_expr_symbols`, `spec_expr_coercions`, `spec_expr_consts`) addressed by
-//!   [`DenseSliceRange`] headers — zero `Vec<Vec<_>>` heap fragmentation and zero
-//!   `SyntaxTrees` cloning per specialization.
-//! - Stores closed call targets, `provider_bindings`, metrics, and fail-closed
-//!   [`PrepareRefusal`] records in flat vectors.
+// Additive zero-copy Stage 04 prepared side-table over frozen syntax and typing
+// slots. Every table uses flat contiguous `Vec`s addressed by 1-based `u32` IDs
+// (`0 = NONE_SENTINEL`) and `DenseSliceRange` headers, so generic
+// specializations share the frozen template body without cloning `SyntaxTrees`
+// or fragmenting the heap with `Vec<Vec<_>>`.
+//
+// How the data flows:
+// - Compile-time constants live in `const_values` (inline `Copy` scalars) plus
+//   the deduplicated `evaluated_constants` pool for rich payloads, indexed by
+//   1-based `ConstValueId`. Sparse per-symbol and per-expression mappings use
+//   flat open-addressed `SparseEntryIndex` tables (`0 = empty`, `1..=N = slot`)
+//   for O(1) lookup/update without `HashMap`/`BTreeMap` or `Vec::insert` shifts.
+// - Generic and monomorphic specializations live in `specs`, keyed by
+//   `(declaration_symbol_id, type_args, type_arg_refs)` via `SpecLookupIndex`
+//   with a 64-bit FNV-1a key hash. Each new specialization appends zeroed
+//   slices of length `body_expression_count` into four flat backing vectors
+//   (`spec_expr_types`, `spec_expr_symbols`, `spec_expr_coercions`,
+//   `spec_expr_consts`).
+// - Closed call targets, provider bindings, settled `FixedLayout` evaluations,
+//   metrics, and fail-closed `PrepareRefusal` records live alongside in flat
+//   vectors. Open-addressed indices track `indexed_len` / `indexed_specs` and
+//   fall back cleanly to a scan (then rebuild on the next write) if a caller
+//   mutates the backing `Vec` directly.
+
+// Scope boundary: this module holds pure `u32` slot indices and carries no
+// dependency on `syntax-trees` or `symbol-resolved-trees` so `check-boundary`
+// stays green. It stores prepared facts only and never performs AST rewriting.
+
+// Provenance: mirrors the Omega-written side-table at
+// `source/subsystems/compiler/source-to-psi/representations/prepared-source/prepared_syntax_side_table.omg`
+// and `wiki/drafts/designs/compiler_pipeline_architecture.md`. Unit tests live
+// in `side_table/tests.rs` and the inline `spec_lookup_index_tests` module.
 
 use core::ops::Range;
 
@@ -157,6 +169,16 @@ impl DenseSliceRange {
     }
 }
 
+// :SpecArgTagSpace
+// Specialization `spec_type_args` entries pack four disjoint namespaces into
+// the top two bits of a `u32` so heterogeneous static arguments stay in one
+// flat `Vec<u32>`:
+//   0x0000_0000..0x3fff_ffff  TypeId / small-literal entries
+//   0x4000_0001..0x5fff_ffff  Static declaration symbol IDs (`encode_spec_symbol`)
+//   0x6000_0000..0x7fff_ffff  Unevaluated `StaticSyntaxArgument` indices (`syntax_argument`)
+//   0x8000_0000..0xbfff_ffff  1-based `ConstValueId` (`encode_spec_const_value`)
+//   0xc000_0000..0xffff_ffff  Applied callable `SpecId` (`encode_spec_callable`)
+
 /// Tag bit identifying a [`ConstValueId`] carried inside a specialization's `spec_type_args`
 /// slice (disjoint from `0x0000_0000..0x3fff_ffff` `TypeId`/small-literal entries and
 /// `0x4000_0000..0x7fff_ffff` FNV-1a symbol/slot hash tags).
@@ -176,6 +198,7 @@ pub fn decode_spec_const_value(raw_arg: u32) -> Option<ConstValueId> {
         .flatten()
 }
 
+// :SpecArgTagSpace
 /// Static declarations and unevaluated syntax occupy disjoint parts of the
 /// non-type argument range. Never mask a declaration into another symbol.
 pub fn encode_spec_symbol(symbol: u32) -> Option<u32> {
@@ -196,6 +219,7 @@ pub enum StaticSyntaxArgument {
     Projection { call_slot: u32, ordinal: u32 },
 }
 
+// :SpecArgTagSpace
 /// Applied callable arguments occupy the remaining two-bit namespace.
 const SPEC_CALLABLE: u32 = 0xc000_0000;
 
@@ -784,6 +808,7 @@ impl PartialEq for PreparedSideTable {
 impl Eq for PreparedSideTable {}
 
 impl PreparedSideTable {
+    // :SpecArgTagSpace
     pub fn syntax_argument(&mut self, key: StaticSyntaxArgument) -> Option<u32> {
         let index = self
             .syntax_arguments
@@ -1300,6 +1325,7 @@ impl PreparedSideTable {
 
         if self.spec_lookup_index.indexed_specs != self.specs.len()
             || self.spec_lookup_index.buckets.is_empty()
+            // Keep open-addressed load factor < 70% using integer math to avoid division.
             || (self.specs.len() + 1) * 10 >= self.spec_lookup_index.buckets.len() * 7
         {
             let target_cap = self

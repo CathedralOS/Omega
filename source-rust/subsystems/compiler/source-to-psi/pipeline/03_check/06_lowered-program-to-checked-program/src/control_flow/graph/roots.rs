@@ -1,4 +1,4 @@
-//! Source components give disconnected control flow conservative virtual entries.
+// Computes conservative virtual entry roots for entry-unreachable source SCCs so disconnected cycles cannot invent dominance.
 use super::{BlockId, index};
 use crate::storage::places::InlineBitset;
 

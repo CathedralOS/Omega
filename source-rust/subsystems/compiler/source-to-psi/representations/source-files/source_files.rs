@@ -2,6 +2,20 @@
 //! assigned identifiers and selected the origin and scope of each occurrence.
 #![forbid(unsafe_code)]
 
+// We define the lexer's input records (`LoadedSource`, `LoadedSources`,
+// `SourceOrigin`) and re-export the dense `FileSet` bitset (`file_set.rs`) and
+// sliding-window `ProjectPool` (`project_pool.rs`).
+//
+// `LoadedSource::default` shares one process-wide `OnceLock<Arc<str>>` for
+// empty source text so sentinel or placeholder entries allocate nothing on the
+// heap. `SourceOrigin` distinguishes user files from the three toolchain
+// custody tiers (`Toolchain`, `ToolchainContract`, `ToolchainLibrary`), which
+// `is_toolchain` groups without coupling custody to lexical visibility.
+
+// Scope boundary: this crate holds already-captured source bytes and
+// caller-assigned `SourceId`s. Reading from disk, reconciling package graphs,
+// and computing canonical source identity digests belong to admission/custody.
+
 use arena::{Arena, HandleSpan};
 use source_text::SourceId;
 use std::path::PathBuf;

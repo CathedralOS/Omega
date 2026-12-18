@@ -1,5 +1,21 @@
 //! Exact library bytes used to recognize declarations after source admission
 //! establishes toolchain ownership.
+
+// We embed the exact bytes of every bundled `source/library/` file at compile
+// time via `language_core::bundled_library_files!` alongside the five Build
+// companion files in `build_companion_bytes`. `recognize_core_file` checks
+// both package-relative path and byte-for-byte equality; `core_vocabulary` and
+// `sealed_intrinsics` layer declaration-level classification on top.
+
+// Scope boundary: matching bytes here does not establish toolchain custody on
+// its own. Callers must first verify toolchain origin and confirm the file is
+// outside any admitted user package graph before granting core or intrinsic
+// meaning to a match.
+
+// Provenance: canonical identity digests for the embedded core files are
+// pinned against `language_core::bundled_files::core_revision` in
+// `tests/revisions.rs`.
+
 use language_core::bundled_files::{BuildCompanionFile, BundledFile};
 
 pub mod core_vocabulary;

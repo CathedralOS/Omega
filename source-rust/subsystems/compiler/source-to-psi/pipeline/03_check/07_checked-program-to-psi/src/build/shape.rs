@@ -1,5 +1,4 @@
-//! Recover the checked carrier of a Build host value from the published module.
-//! Each structural type is visited once, with recursive owned values refused.
+// Recovers owned `TerminalBuildValueShape` carriers from a published `TerminalModule` for the `build` module, visiting each structural type once and refusing cycles.
 use crate::{TerminalBuildValueCase, TerminalBuildValueField, TerminalBuildValueShape};
 use diagnostics::Diagnostic;
 use semantic_vocabulary::StructuralTypeId;
@@ -12,12 +11,12 @@ fn refused(detail: &str) -> Diagnostic {
 }
 enum LocatorShapeState {
     Unread,
-    Active,
+    Active, // Currently on the recursion stack; hitting it again means a cyclic owned shape.
     Ready(Arc<TerminalBuildValueShape>),
 }
 
 pub(crate) struct NativeLocatorShapes {
-    rows: Vec<(StructuralTypeId, LocatorShapeState)>,
+    rows: Vec<(StructuralTypeId, LocatorShapeState)>, // Sorted by `StructuralTypeId`, strictly unique.
 }
 impl NativeLocatorShapes {
     pub(crate) fn new(module: &TerminalModule) -> Result<Self, Diagnostic> {
@@ -39,6 +38,8 @@ impl NativeLocatorShapes {
     }
 
     fn position_of(&self, id: StructuralTypeId) -> Option<usize> {
+        // Structural type IDs are usually 1-based and dense, so probe `id - 1`
+        // directly in O(1) before falling back to binary search for sparse tables.
         if let Some(slot) = usize::try_from(id.get())
             .ok()
             .and_then(|value| value.checked_sub(1))
@@ -75,6 +76,8 @@ pub(crate) fn collect_shape(
     let row = module
         .structural_type(id)
         .ok_or_else(|| invalid_locator("native locator child has no declaration"))?;
+    // Native locators cross the Build host boundary as plain owned data;
+    // linear claims and quotient carriers cannot be materialized by the host.
     if row.owns_linear_claim || row.quotient_carrier.is_some() {
         return Err(invalid_locator(
             "native locator cannot retain linear claims or quotient storage",

@@ -1,53 +1,35 @@
-/*
-Range propagation through operations that use the kernel's endpoint chains:
-policy add and subtract, divide, remainder, shifts, bitwise and, bitwise or.
-
-`wiki/spec/proofs/contracts.md`, "Required automatic discharge": "Each integer
-value defined by add, subtract, multiply, divide, remainder, shift or cast
-receives bounds from its operands' bounds, once, in definition order, by the
-arithmetic of `IntegerAffineBound`." The kernel replays one such operation as
-a one-step endpoint chain: the witness roots at the operand that is a value,
-cites the operation's result equation as the only definition, and lands the
-other operand on the earlier equation that fixes it to a literal
-(`wiki/spec/terminal-psi/integer_proof_evidence.md`, "IntegerAffineBound"). The
-prover supplies the root's own bound and reads the image the kernel computes
-(`map_integer_affine_bound`); it does no endpoint arithmetic itself.
-
-When a shift count has no earlier literal definition, the kernel applies
-`shift_image` to the expression's value and count bounds. The result
-equation carries that proof to the output. A left shift also uses the
-mathematical image to discharge representability.
-
-An unsigned remainder by a divisor that is not a literal has the kernel's
-relational form instead: `result < divisor` from `0 < divisor`
-(`remainder_below_divisor`). That is an order step between two values, and a
-bound on the result through the divisor's bound.
-
-An exact remainder by a divisor that is not a literal also takes a bound from
-its dividend, for either sign: it lies between zero and the dividend, so
-`dividend <= U` gives `result <= max(U, 0)` and `L <= dividend` gives
-`min(L, 0) <= result`, once the divisor is proved positive or below minus one
-(`remainder_within_dividend`). The kernel trusts that statement as a
-provisional rule; its mathematical core does not derive it.
-
-An exact quotient by a divisor that is a value is at most its dividend when
-the dividend is nonnegative and the divisor positive
-(`quotient_at_most_dividend`): an order step between two values, also a
-provisional rule. A divisor fixed by a literal is a value with a literal
-definition here, so `value / 2 <= value` is this step.
-
-An exact remainder by a nonzero literal divisor (excluding signed `-1`) is
-zero when its dividend expands over exact add, subtract, multiply, widen and
-exact cast into a polynomial whose every coefficient is divisible by the
-divisor (`multiple_remainder_bound`), another provisional rule
-(`AcceptedProofRule::IntegerMultipleRemainder`).
-
-A bitwise and or or with a nonnegative literal also takes a bound from both
-of its operand's bounds at once (`bitwise_within_prefix`): values between two
-nonnegative literals share their high bits, and the operation keeps them, so
-`112 <= raw <= 127` gives `48 <= raw & 63 <= 63`. This is the provisional
-rule `AcceptedProofRule::IntegerBitwiseLiteralWithinPrefix`.
-*/
+// Range propagation through one-step `IntegerAffineBound` and `IntegerCastBound` endpoint chains, remainders, quotients, shifts, bitwise masks, and guarded saturating cancellations.
+//
+// `wiki/spec/proofs/contracts.md`, "Required automatic discharge": "Each integer
+// value defined by add, subtract, multiply, divide, remainder, shift or cast
+// receives bounds from its operands' bounds, once, in definition order, by the
+// arithmetic of `IntegerAffineBound`." The kernel replays one such operation as
+// a one-step endpoint chain: the witness roots at the operand that is a value,
+// cites the operation's result equation as the only definition, and lands the
+// other operand on the earlier equation that fixes it to a literal
+// (`wiki/spec/terminal-psi/integer_proof_evidence.md`, "IntegerAffineBound"). We
+// supply the root's own bound and read the image the kernel computes
+// (`map_integer_affine_bound`); we do no endpoint arithmetic ourselves.
+//
+// When a shift count has no earlier literal definition, the kernel applies
+// `shift_image` to the expression's value and count bounds, and the result
+// equation carries that proof to the output. A left shift also uses the
+// mathematical image to discharge representability.
+//
+// Relational and provisional rules handled here:
+// - `remainder_below_divisor`: `result < divisor` from `0 < divisor` (and
+//   `0 <= dividend` for signed exact remainders).
+// - `remainder_within_dividend`: exact remainder lies between zero and its
+//   dividend once the divisor is proved `> 0` or `< -1` (provisional rule).
+// - `quotient_order`: exact quotient is at most its dividend when the dividend
+//   is nonnegative and the divisor is positive (provisional rule).
+// - `multiple_remainder_bound`: exact remainder by a nonzero literal divisor
+//   (excluding signed `-1`) is zero when the dividend expands into a polynomial
+//   whose coefficients are all divisible by the divisor
+//   (`AcceptedProofRule::IntegerMultipleRemainder`).
+// - `bitwise_within_prefix`: bitwise `&` or `|` with a nonnegative literal
+//   preserves high bits shared by the operand's lower and upper bounds
+//   (`AcceptedProofRule::IntegerBitwiseLiteralWithinPrefix`).
 
 use std::cmp::Ordering;
 use std::sync::Arc;
@@ -116,10 +98,10 @@ pub(in crate::proofs::prove) fn lift_endpoint_order(relation: ProofNode) -> Opti
 /// Gap `end - origin` matching an addition's origin.
 #[derive(PartialEq)]
 struct OffsetRoom {
-    origin: ScalarTerm,
-    offset: ScalarTerm,
-    gap: ScalarTerm,
-    end: ScalarTerm,
+    origin: ScalarTerm, // Base addend of the exact sum (`origin + offset`).
+    offset: ScalarTerm, // Sibling addend compared against `gap`.
+    gap: ScalarTerm,    // `ExactIntegerSubtract(end, origin)` found in a retained fact.
+    end: ScalarTerm,    // Upper bound endpoint of the interval.
 }
 
 impl Prover<'_> {

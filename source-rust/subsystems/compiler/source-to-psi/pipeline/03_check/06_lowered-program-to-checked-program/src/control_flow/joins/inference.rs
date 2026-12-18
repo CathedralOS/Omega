@@ -1,4 +1,4 @@
-//! Join predicate preparation, candidate inference, argument bounds, and arrival goals.
+// Prepares declared and inferred join predicates, computes view-root and monotone input bounds, and forms arrival goals.
 
 use semantic_vocabulary::{
     BlockId, EdgeId, MachineId, ObligationId, Proposition, PropositionContext, ScalarTerm,
@@ -618,7 +618,7 @@ fn solve_forwarded_view_roots_worklist(
 /// `len(parameter) == len(formal)` (or `<=` after subslicing), which every
 /// incoming edge still proves before the block may assume it.
 struct ForwardedViewRoots {
-    roots: Vec<Option<ViewRoot>>,
+    roots: Vec<Option<ViewRoot>>, // Indexed by dense structural place slot (PlaceId - 1); None for non-view places.
 }
 
 impl ForwardedViewRoots {
@@ -1658,8 +1658,8 @@ type LiteralBoundPair = (
 );
 
 struct ArgumentBoundsLookup {
-    entries: Vec<(ValueId, LiteralBoundPair)>,
-    slots: Vec<u32>,
+    entries: Vec<(ValueId, LiteralBoundPair)>, // Insertion-ordered (value, (lower, upper)); linearly scanned up to INLINE_LIMIT.
+    slots: Vec<u32>, // Open-addressed power-of-two table into entries (EMPTY_SLOT when vacant); allocated once entries > INLINE_LIMIT.
 }
 
 impl ArgumentBoundsLookup {
@@ -2046,8 +2046,8 @@ fn finalize_unreached_view_roots(
 /// Compact `u32`-indexed store of non-empty precomputed edge bounds, avoiding
 /// one empty `Vec` header per incoming edge.
 struct PrecomputedEdgeBounds {
-    edge_slots: Vec<u32>,
-    non_empty: Vec<Vec<Proposition>>,
+    edge_slots: Vec<u32>, // Indexed by incoming edge_idx; index into non_empty or EMPTY sentinel.
+    non_empty: Vec<Vec<Proposition>>, // Dense storage for edges that produced at least one bound.
 }
 
 impl PrecomputedEdgeBounds {

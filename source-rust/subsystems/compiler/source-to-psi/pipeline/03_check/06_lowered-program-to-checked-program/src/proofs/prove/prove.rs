@@ -1,44 +1,41 @@
-/*
-The one prover. It builds a proof evidence for a goal from the hypotheses it is
-given, in the kernel's own rules, and decides nothing itself: every node it
-emits is re-checked by `verify_obligation`, and a proof evidence the kernel
-refuses is `Unproved`.
-
-The reasoning is interval bounds carried as proof. Each integer value gets a
-best upper and lower literal bound, each with a node concluding
-`v <= U` or `L <= v`:
-
-- the carrier bound of its type (`IntegerCarrierBound`);
-- a hypothesis that bounds it directly, or relates it to another value whose
-  bound is then chained (`<=` transitivity, weakening, discreteness,
-  symmetry, conjunction elimination);
-- its own result equation when it is an exact add or subtract, mapped from
-  its operands' bounds (`IntegerExactAddDefinitionBound` and the subtract
-  twin);
-- its own result equation when it is an exact multiply: the bound on the
-  mathematical product (`IntegerAffineBound`) carried through the equation
-  (`ValueEqualityTransport`) and restated in the carrier
-  (`IntegerOrderSubstitution`). For a wrapping product, the kernel gives a
-  carrier bound directly when every corner product fits;
-- its own result equation when it is a divide, remainder, shift, bitwise and
-  or bitwise or with one literal operand: a one-step endpoint chain the
-  kernel replays (`ranges`);
-- its own result equation when it is an exact left shift by a value that no
-  earlier equation fixes: the bound on the mathematical shift from the
-  value's bound and what any hypothesis says of the count, carried onto the
-  output like a product's.
-
-Goals decompose structurally (conjunction, disjunction, antisymmetry for
-equality). A comparison closes when the left side's bound and the right
-side's bound are ordered by a closed literal relation. An arithmetic safety
-goal (`a + b <= MAX`) closes through `IntegerAffineBound`, whose image of the
-operands' bounds the kernel computes (`map_integer_affine_bound`); this
-module only asks for that image so it can state the node's conclusion.
-
-Hypotheses arrive as two lists, exactly as the kernel receives them:
-assumptions (entry `requires`, callee `ensures`) and semantic axioms
-(operation result equations). Nothing here reads a name or text.
-*/
+// The one prover. We build a proof evidence tree for a goal from the hypotheses
+// we are given, in the kernel's own rules, and decide nothing ourselves: every
+// node we emit is re-checked by `verify_obligation`, and any proof evidence the
+// kernel refuses is `Unproved`.
+//
+// The core mechanism is interval bounds carried as proof. Each integer value
+// gets a best upper and lower literal bound (`Prover::bounds`), each paired
+// with a proof node concluding `v <= U` or `L <= v`:
+// - the carrier bound of its type (`IntegerCarrierBound`);
+// - a hypothesis that bounds it directly, or relates it to another value whose
+//   bound is chained (`<=` transitivity, weakening, discreteness, symmetry,
+//   conjunction elimination);
+// - its own result equation for an exact add or subtract, mapped from its
+//   operands' bounds (`IntegerExactAddDefinitionBound` and subtract twin);
+// - its own result equation for an exact multiply (`IntegerAffineBound` carried
+//   through `ValueEqualityTransport` and restated via `IntegerOrderSubstitution`),
+//   or a wrapping/saturating product/add/subtract/divide/remainder via the
+//   kernel's corner bounds when every corner fits;
+// - its own result equation for a divide, remainder, shift, bitwise and, or
+//   bitwise or with one literal operand (`ranges`), or an exact left shift by
+//   an open count carried onto the output like a product.
+//
+// Goals decompose structurally (`search/structural.rs`), transport through value
+// equalities (`search/transport.rs`), translate across arithmetic offsets
+// (`search/translation.rs`), and fall back to bounded disjunction case splits
+// (`CASE_COMBINATION_BUDGET = 64`) and contradiction search (`search/splitting.rs`).
+// To avoid stack overflows on deep contracts or 2 MiB test threads, recursive
+// frames switch to a fresh 8 MiB scoped thread (`with_search_stack`) at
+// `STACK_LIMIT_CALLER` / `STACK_LIMIT_WORKER` / `STACK_LIMIT_CONTINUATION`.
+//
+// Scope boundary: hypotheses arrive as two lists, exactly as the kernel receives
+// them — assumptions (entry `requires`, callee `ensures`) and semantic axioms
+// (operation result equations). Nothing here reads a source name or text.
+// Unbounded operations (`search/reach.rs`) are reported as `Incomplete` rather
+// than falsely claiming the unproved goal is false.
+//
+// Provenance: unit and regression tests live in `tests.rs` and the inline
+// `search_budget_tests` and `candidate_map_dirty_reset_tests` modules below.
 
 use std::cmp::Ordering;
 use std::hash::BuildHasher;
@@ -56,13 +53,14 @@ enum CandidateSlot<K, V> {
     Occupied(K, V),
 }
 
-/// Flat open-addressed hash table keyed by `CandidateHash` for prover caches
-/// and temporary traversal tables.
+// Flat open-addressed hash table keyed by `CandidateHash` for prover caches
+// and temporary traversal tables. `dirty_slots` lets `clear` reset only
+// touched slots in O(filled) while keeping the warm backing allocation.
 pub(in crate::proofs::prove) struct CandidateMap<K, V> {
-    slots: Vec<CandidateSlot<K, V>>,
-    dirty_slots: Vec<usize>,
-    len: usize,
-    filled: usize,
+    slots: Vec<CandidateSlot<K, V>>, // Power-of-two capacity (`0` or `>= 16`); grown at 70% `filled`.
+    dirty_slots: Vec<usize>,         // Indices transitioned from `Empty`, drained on `clear()`.
+    len: usize,                      // Live `Occupied` entries.
+    filled: usize,                   // `Occupied` + `Tombstone` slots; drives rehash threshold.
 }
 
 impl<K, V> Default for CandidateMap<K, V> {
@@ -744,12 +742,13 @@ impl CompoundOrder {
 
 #[derive(Debug, Clone)]
 enum Slot {
-    Unknown,
-    InProgress(Option<Arc<Bound>>),
-    Done(Option<Arc<Bound>>),
+    Unknown,                        // Not yet queried in this prover/scope.
+    InProgress(Option<Arc<Bound>>), // Currently settling; holds best completed bound so far for re-entrant reads.
+    Done(Option<Arc<Bound>>), // Settled; `None` means no bound tighter than carrier was found.
 }
 
 pub(crate) struct Prover<'a> {
+    // Caller-supplied context, policy, and fixed premises for this branch.
     mode: crate::AutomaticDischargeMode,
     activity: &'a mut ProofSearchActivity,
     context: &'a PropositionContext,
@@ -759,6 +758,7 @@ pub(crate) struct Prover<'a> {
     values: &'a dyn ProofValues,
     facts: Vec<Fact<'a>>,
     exact_facts: ExactFacts,
+    // Lazy indexes over `facts`, built on first query of each kind.
     /// Actual implication facts, built lazily on first goal-directed elimination.
     implications: std::cell::OnceCell<ImplicationConclusions>,
     /// Earliest axiom index equating a scalar term to an integer literal,
@@ -776,6 +776,7 @@ pub(crate) struct Prover<'a> {
     arrival_equations: Vec<usize>,
     arrival_definitions: ValueRows<Option<usize>>,
     transport: crate::known::TransportInputs,
+    // Memoized bounds and domain solver caches for this branch's fixed premises.
     /// `[upper, lower]` in the exact declared value namespace, allocated on
     /// first bound write so goals proved from exact facts or closed arithmetic
     /// do not allocate dense value tables.

@@ -1,33 +1,19 @@
-/*
-What a diagnostic may call the constructs of one machine: its name, its
-state's name, the authored text of its contract clauses, the binder each
-evaluated value lands in, the text of each call's arguments, and the statement
-position of each exit.
-
-The lowered form carries identities and spans but no binder names, so a
-rejection on the lowered route could say "requires clause 1 of the called
-machine" but not "requires contract for call halve from run: count > 1". The
-reader has the typed trees, where every name is an `Identifier` and every
-expression renders through `ExpressionTable::display_name`, the same
-rendering the deleted checker's messages use. So the reader records the
-names here as it reads, and the checker renders its messages from this table
-and the lowered form together. Nothing here is read back from source text
-(`tools/ratchets/source_text_reads.txt`), and nothing here decides anything: no
-identity, verdict or obligation depends on it.
-
-Bindings and calls are keyed by the source span the lowered form already
-gives each construct (`MachineSources`), because that is the one
-correspondence an obligation carries back to the source: an operation's site
-is its operator, which lies inside exactly one binding's expression tree.
-*/
+// Support module for `lowered-program`: holds diagnostic-only display names
+// and authored clause templates for each lowered machine, keyed by the source
+// spans the lowered form already records (`MachineSources`).
+//
+// We capture these names while reading typed trees so checker rejections can
+// quote authored binder and clause spellings without ever re-reading source
+// text (`tools/ratchets/source_text_reads.txt`). Nothing here participates in
+// identity, verdict, or proof obligations.
 
 use source_text::SourceSpan;
 
 /// Byte slice inside `MachineNames::text`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct NameSpan {
-    start: u32,
-    len: u32,
+    start: u32, // Byte offset into `MachineNames::text`.
+    len: u32,   // Byte length; `0` always yields `""` without indexing into `text`.
 }
 
 /// Compact handle stored per binding span inside `MachineNames::bindings`.
@@ -248,6 +234,8 @@ impl MachineNames {
     }
 
     pub fn compact(&mut self) {
+        // Only shrink when spare capacity exceeds 12.5% and is large enough to
+        // matter, avoiding repeated reallocations on tiny tables.
         fn shrink<T>(vec: &mut Vec<T>) {
             let len = vec.len();
             let cap = vec.capacity();

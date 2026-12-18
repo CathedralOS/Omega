@@ -1,6 +1,36 @@
 //! Unresolved syntax trees retain authored structure, source text and arena identities.
 //! `SyntaxTrees` owns roots and tables; follow their row types into the grammar domains.
 
+// `SyntaxTrees` is a paged arena forest holding one or more parsed Omega source
+// files. Each of the four grammar domains (`items`, `expressions`, `statements`,
+// `type_references`) stores its rows in `PagedArenaSet` tables keyed by
+// `(arena_index, generation)` handles, while `text` retains each file's raw
+// source `Arc<str>` once so `Identifier` values borrow slices instead of
+// copying strings.
+//
+// Files can be combined in two ways:
+// - `adopt_page` transfers a standalone single-page forest into this forest in
+//   O(pages) without rewriting its handles, provided its generation is distinct
+//   (standalone `ParsedUnit` caches first call `relocate_unit` to rebase onto
+//   the admitted `SourceId` and a fresh generation).
+// - `extend_from` deep-copies items, expressions, statements, and type
+//   references into the active page, remapping handles and operand owners.
+//
+// Speculative parses snapshot table frontiers with `append_checkpoint` and
+// discard failed suffixes with `rewind_appended`. Once parsing freezes, callers
+// obtain dense 0..N handle mappings through `table_counts()` and `dense_index()`
+// without walking the trees.
+
+// Scope boundary: this crate represents unresolved syntax only. It does not
+// perform name resolution, type checking, or cloned-AST rewrites; downstream
+// compiler passes keep `SyntaxTrees` frozen and attach disjoint additive
+// side-tables indexed through `DenseSyntaxIndex` and `DenseSideTable`.
+
+// Provenance: cross-domain forest tests live in `forest_tests.rs` and
+// `tests/{identifier_paths,page_roots}.rs`; table-local unit tests live beside
+// their modules (`expressions/values/tests.rs`, `statements/control_flow/tests.rs`,
+// `storage/side_table/tests.rs`, `text/owner/storage_tests.rs`).
+
 #![forbid(unsafe_code)]
 
 mod copying;
@@ -46,27 +76,29 @@ use std::ops::{Deref, DerefMut};
 
 #[derive(Debug, Clone, record_storage::Record)]
 pub struct SyntaxTrees {
-    pub source_id: SourceId,
-    pub roots: SyntaxTreeRoots,
-    pub tables: SyntaxTreeTables,
+    pub source_id: SourceId, // Primary file identity; rewritten by `relocate_unit` on admission.
+    pub roots: SyntaxTreeRoots, // Top-level entry handles into `tables`, in authored order.
+    pub tables: SyntaxTreeTables, // Exposed directly via `Deref` / `DerefMut`.
 }
 
 #[derive(Debug, Clone, record_storage::Record)]
 pub struct SyntaxTreeTables {
-    pub text: crate::SyntaxTextOwner,
-    pub items: ItemTable,
-    pub expressions: ExpressionTable,
-    pub statements: StatementTable,
-    pub type_references: TypeReferenceTable,
+    pub text: crate::SyntaxTextOwner, // Process-wide generation-keyed source buffers shared across pages.
+    pub items: ItemTable,             // Declarations, states, contracts, and signatures.
+    pub expressions: ExpressionTable, // Expression nodes and parallel source spans.
+    pub statements: StatementTable,   // Executable statements, dispatches, and inline assembly.
+    pub type_references: TypeReferenceTable, // Authored type syntax and const-argument normalizations.
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, record_storage::Record)]
 pub struct SyntaxTreeRoots {
-    pub items: Vec<ItemHandle>,
-    pub constant_extent_probes: Vec<(ExpressionHandle, bool)>,
-    pub mathematical_definitions: Vec<MathematicalDefinitionHandle>,
+    pub items: Vec<ItemHandle>, // Top-level declarations across all adopted pages.
+    pub constant_extent_probes: Vec<(ExpressionHandle, bool)>, // `(expression, is_public)` probes retained for constant-extent checks.
+    pub mathematical_definitions: Vec<MathematicalDefinitionHandle>, // Top-level mathematical definitions in authored order.
 }
 
+// Captures the exact frontier of every paged arena and root list so a failed
+// speculative parse can roll back all arenas in lockstep.
 pub struct SyntaxAppendCheckpoint {
     items: item::ItemTableAppendCheckpoint,
     expressions: expression::ExpressionTableAppendCheckpoint,

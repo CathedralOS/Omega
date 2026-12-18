@@ -1,3 +1,5 @@
+// Unit tests for `SyntaxTextOwner` serialization generation remapping and conflicting-text rejection.
+
 use crate::text_owner::*;
 use record_storage::{RecordLimits, decode, encode};
 

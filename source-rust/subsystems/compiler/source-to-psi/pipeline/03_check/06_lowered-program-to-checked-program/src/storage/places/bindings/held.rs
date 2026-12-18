@@ -1,3 +1,5 @@
+// Binds data-type `requires` clauses against live storage (`Held`), records the places a clause reads (`Named`), and binds scalar read premises (`Observed`).
+
 use super::super::*;
 
 pub(in crate::storage::places) fn position_of(
@@ -14,15 +16,15 @@ pub(in crate::storage::places) fn position_of(
 /// place `place` of that type holds at one point: each field the one value
 /// the walk finds there, each case test whether the walk finds that case.
 pub(in crate::storage::places) struct Held<'s, 'a> {
-    pub(in crate::storage::places) point: Option<ProgramPoint>,
+    pub(in crate::storage::places) point: Option<ProgramPoint>, // Explicit query point for cleanup/consumption epochs; `None` derives from `(block, up_to)`.
     pub(in crate::storage::places) storage: &'s Storage<'a>,
     pub(in crate::storage::places) references: &'s mut DescriptorAnalysis<'a>,
     pub(in crate::storage::places) tables: &'s MachineTables,
-    pub(in crate::storage::places) place: &'s Lineage,
+    pub(in crate::storage::places) place: &'s Lineage, // Storage place standing for `self_place()` in the data clause.
     pub(in crate::storage::places) block: BlockId,
-    pub(in crate::storage::places) up_to: usize,
+    pub(in crate::storage::places) up_to: usize, // Operation prefix length inside `block` where we observe `place`.
     pub(in crate::storage::places) concerns: Construct,
-    pub(in crate::storage::places) recast_bounds: Option<Vec<Proposition>>,
+    pub(in crate::storage::places) recast_bounds: Option<Vec<Proposition>>, // When `Some`, collects range-guard obligations for cross-carrier integer views.
 }
 
 /// Extend a clause's exact path. The storage walk independently checks each
@@ -723,8 +725,8 @@ pub(in crate::storage::places) struct Observed<'s, 'a> {
     /// The place of the clause's type on the observed path, when the type
     /// lies at or beneath the observed storage's root.
     pub(in crate::storage::places) selected: Option<&'s Lineage>,
-    pub(in crate::storage::places) leaf: &'s Lineage,
-    pub(in crate::storage::places) result: ScalarTerm,
+    pub(in crate::storage::places) leaf: &'s Lineage, // Exact scalar leaf read by the operation; only matching fields bind to `result`.
+    pub(in crate::storage::places) result: ScalarTerm, // Fresh SSA term produced by the scalar read.
     pub(in crate::storage::places) scalar_type: ScalarType,
 }
 

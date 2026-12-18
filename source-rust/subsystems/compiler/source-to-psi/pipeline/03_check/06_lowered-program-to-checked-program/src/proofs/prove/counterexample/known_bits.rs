@@ -1,10 +1,8 @@
-//! Forward and backward known-bit propagation for refuting impossible bitwise
-//! equalities (such as `(snapshot & 2261) == 85` alongside
-//! `((snapshot ^ 1) & 2261) == 85`).
-//!
-//! Only fixed-width integers up to 128 bits are tracked. If premises themselves
-//! imply conflicting known bits on any value, the path is contradictory and
-//! refutation declines so unreachable branches are never misclassified.
+// Forward and backward known-bit propagation for refuting impossible fixed-width bitwise equalities.
+//
+// Only fixed-width integers up to 128 bits are tracked. If premises themselves
+// imply conflicting known bits on any value, the path is contradictory and
+// refutation declines so unreachable branches are never misclassified.
 
 use super::*;
 use crate::known;
@@ -22,8 +20,8 @@ struct KnownBits {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct BitConflict {
-    index: u32,
-    required: Option<bool>,
+    index: u32,             // Lowest differing bit position (0-indexed from LSB).
+    required: Option<bool>, // Bit value required by a literal side, or `None` when two non-literals differ.
 }
 
 impl std::fmt::Display for BitConflict {

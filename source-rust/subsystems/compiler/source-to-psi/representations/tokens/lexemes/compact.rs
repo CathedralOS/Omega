@@ -1,4 +1,5 @@
-//! Lossless 1-byte compact token kind codec (`0..120`) shared by the lexer and parser.
+// Lossless 1-byte compact token kind codec (`0..120`) and compile-time 256-entry decode
+// table shared by the lexer and parser.
 
 use crate::{
     CommentKind, FloatLiteralKind, IntegerLiteralKind, KeywordKind, NumericBase,
@@ -164,12 +165,14 @@ impl CompactTokenKind {
     }
 
     /// Returns `true` for identifiers and non-`self` keywords accepted as parser names.
+    // `self` is excluded because it always names the receiver value rather than a contextual identifier.
     #[inline(always)]
     pub const fn is_identifier_for_parser(self) -> bool {
         self.0 == Self::IDENTIFIER || (self.is_keyword() && self.0 != Self::KEYWORD_SELF_VALUE)
     }
 }
 
+// @Volatile: keep offsets in sync with `KeywordKind` in `keywords.rs` and `KEYWORDS` below.
 const fn encode_keyword_offset(keyword: KeywordKind) -> u8 {
     match keyword {
         KeywordKind::As => 0,
@@ -203,6 +206,7 @@ const fn encode_keyword_offset(keyword: KeywordKind) -> u8 {
     }
 }
 
+// @Volatile: keep offsets in sync with `PunctuationKind` in `punctuation.rs` and `PUNCTS` below.
 const fn encode_punctuation_offset(punctuation: PunctuationKind) -> u8 {
     match punctuation {
         PunctuationKind::PlusWrapping => 0,
@@ -375,6 +379,8 @@ const BASES: [NumericBase; 4] = [
     NumericBase::Hexadecimal,
 ];
 
+// Full 256-entry table padded with `TokenKind::Whitespace` for unused codes `120..=255`
+// so `to_token_kind` indexes directly by `u8` with no runtime bounds check.
 const DECODE_TOKEN_KIND: [TokenKind; 256] = {
     let mut token_kinds_by_tag = [TokenKind::Whitespace; 256];
     token_kinds_by_tag[CompactTokenKind::IDENTIFIER as usize] = TokenKind::Identifier;

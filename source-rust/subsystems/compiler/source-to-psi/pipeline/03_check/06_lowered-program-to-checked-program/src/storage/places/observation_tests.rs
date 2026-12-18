@@ -1,3 +1,6 @@
+// Unit tests for storage place observations, reaching walks, block-entry
+// snapshots, indexed store correspondence, and owned cleanup invalidation.
+
 use super::*;
 
 fn storage_fixture(source: &str) -> terminal_check_tables::program::Elaboration {

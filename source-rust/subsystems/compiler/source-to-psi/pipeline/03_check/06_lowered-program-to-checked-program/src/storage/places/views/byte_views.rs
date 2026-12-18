@@ -1,5 +1,4 @@
-//! Checks byte and element views: verifies backing storage without creating ownership
-//! or new access, and checks slice bounds against the length measured directly before use.
+// Checks byte and element view formation, subslices, fixed-array conversions, extent equations, and rank-preservation against immediately preceding length measurements.
 
 use super::super::{Shape, Storage};
 use arena::IdTable;
@@ -15,9 +14,9 @@ use terminal_psi::{
 
 /// Source length, scaling factor, and extent measured by a `WholeRepresentation` view.
 pub(in crate::storage::places) struct RepresentationCount {
-    pub(in crate::storage::places) source_length: ValueId,
-    pub(in crate::storage::places) factor: u64,
-    pub(in crate::storage::places) source_extent: terminal_semantics::CollectionExtent,
+    pub(in crate::storage::places) source_length: ValueId, // Measured directly before the `WholeRepresentation` op.
+    pub(in crate::storage::places) factor: u64, // Exact `source_layout.size / target_layout.size`, always nonzero.
+    pub(in crate::storage::places) source_extent: terminal_semantics::CollectionExtent, // Unscaled source extent; `extent_contents` multiplies by `factor`.
 }
 
 pub(in crate::storage::places) fn count_type() -> ScalarType {
