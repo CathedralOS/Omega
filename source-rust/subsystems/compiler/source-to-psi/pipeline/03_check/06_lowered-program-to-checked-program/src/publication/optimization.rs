@@ -1477,6 +1477,7 @@ fn number_global_values(
     #[derive(Default)]
     struct CseMap {
         slots: Vec<CseSlot>,
+        dirty_slots: Vec<usize>,
         len: usize,
         used: usize,
     }
@@ -1497,6 +1498,7 @@ fn number_global_values(
             };
             let mut next = Vec::with_capacity(target);
             next.resize_with(target, || CseSlot::Empty);
+            self.dirty_slots.clear();
             let mask = target - 1;
             let mut count = 0;
             for entry in self.slots.drain(..) {
@@ -1506,6 +1508,7 @@ fn number_global_values(
                         slot = (slot + 1) & mask;
                     }
                     next[slot] = CseSlot::Occupied(key, value);
+                    self.dirty_slots.push(slot);
                     count += 1;
                 }
             }
@@ -1516,8 +1519,8 @@ fn number_global_values(
 
         fn clear(&mut self) {
             if self.used > 0 {
-                for slot in &mut self.slots {
-                    *slot = CseSlot::Empty;
+                for slot in self.dirty_slots.drain(..) {
+                    self.slots[slot] = CseSlot::Empty;
                 }
                 self.len = 0;
                 self.used = 0;
@@ -1563,6 +1566,7 @@ fn number_global_values(
                         let target = first_tombstone.unwrap_or(slot);
                         if first_tombstone.is_none() {
                             self.used += 1;
+                            self.dirty_slots.push(target);
                         }
                         self.slots[target] = CseSlot::Occupied(key, value);
                         self.len += 1;

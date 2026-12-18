@@ -131,7 +131,9 @@ pub(crate) fn resolve_all_bodies(
     for &item_handle in root_items {
         let source_id = item_source_id(ast, ast.root_item(item_handle));
         let module_scope = symbols.ensure_source_module(source_id);
+        symbols.begin_body_scope();
         resolve_item_body(ast, sink, symbols, module_scope, item_handle);
+        symbols.reset_body_scope();
     }
 
     for &math_handle in ast.root_mathematical_definition_handles() {
@@ -148,6 +150,7 @@ pub(crate) fn resolve_all_bodies(
         }
         let scope = definition_symbol.unwrap_or(module_scope);
 
+        symbols.begin_body_scope();
         resolve_type_parameter_types(
             ast,
             sink,
@@ -207,6 +210,7 @@ pub(crate) fn resolve_all_bodies(
             }
             MathematicalDefinitionBody::Assumption => {}
         }
+        symbols.reset_body_scope();
     }
 }
 
