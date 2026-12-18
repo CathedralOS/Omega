@@ -1,0 +1,120 @@
+// Canonical package entrypoints wiring all six root sibling modules of
+// `source/subsystems/compiler/psi/artifact/wire`.
+
+use interface_summary.omg as sec6;
+use loading_and_sections.omg as loading;
+use modular_interface.omg as modular;
+use observation_profile.omg as obs;
+use verification.omg as ver;
+use wire_subpackages.omg as sub;
+use {wire}/hashes/digest_encoder.omg as de;
+
+// 1. interface_summary.omg
+public machine machine_summary_valid(
+    record: |sec6|::MachineSummary
+) -> bool {
+    |sec6|::machine_summary_valid(record)
+}
+
+public machine decl_summary_valid(
+    record: |sec6|::PublicDeclSummary
+) -> bool {
+    |sec6|::decl_summary_valid(record)
+}
+
+public machine type_summary_valid(
+    record: |sec6|::PublicTypeSummary
+) -> bool {
+    |sec6|::type_summary_valid(record)
+}
+
+public machine encoded_interface_summary_len(
+    machine_count: u64,
+    decl_count: u64,
+    type_count: u64
+) -> u64 {
+    |sec6|::encoded_interface_summary_len(machine_count, decl_count, type_count)
+}
+
+// 2. loading_and_sections.omg
+public machine psi_load_limits_default(
+) -> |loading|::PsiLoadLimits {
+    |loading|::psi_load_limits_default()
+}
+
+public machine load_account_open(
+    limits: |loading|::PsiLoadLimits,
+    input_bytes: u64
+) -> |loading|::LoadAccountOpenResult {
+    |loading|::load_account_open(limits, input_bytes)
+}
+
+public machine load_account_charge(
+    account: |loading|::LoadAccount,
+    units: u64
+) -> |loading|::LoadChargeResult {
+    |loading|::load_account_charge(account, units)
+}
+
+// 3. modular_interface.omg
+public machine modular_interface_empty(
+) -> |modular|::Emission {
+    |modular|::empty()
+}
+
+public machine modular_interface_encode(
+    codec: @mutable |modular|::Codec,
+    source: @[u8],
+    package_id: u64,
+    machines: @[|sec6|::MachineSummary],
+    decls: @[|sec6|::PublicDeclSummary],
+    types: @[|sec6|::PublicTypeSummary],
+    body: @[u8],
+    section: @mutable [u8],
+    container: @mutable [u8]
+) -> |modular|::Emission {
+    |modular|::encode(codec, source, package_id, machines, decls, types, body, section, container)
+}
+
+// 4. observation_profile.omg
+public machine obs_validate_scalar_schema(
+    scalar_kind: u8,
+    bits: u16
+) -> u8 {
+    |obs|::obs_validate_scalar_schema(scalar_kind, bits)
+}
+
+public machine obs_is_port_write_arguments(
+    args: @[|obs|::ObservationInputArg]
+) -> bool {
+    |obs|::obs_is_port_write_arguments(args)
+}
+
+// 5. verification.omg
+public machine evidence_seal_intact(
+    enc: @mutable |de|::DomainDigestEncoder,
+    parts: @[u8],
+    stored: [u8; 32]
+) -> bool {
+    |ver|::evidence_seal_intact(enc, parts, stored)
+}
+
+public machine validate_citation_order(
+    keys: @[|ver|::TheoremCitationKey]
+) -> u8 {
+    |ver|::validate_citation_order(keys)
+}
+
+// 6. wire_subpackages.omg
+public machine wire_validate_exit_tag(
+    tag: u8
+) -> u32 {
+    |sub|::wire_validate_exit_tag(tag)
+}
+
+public machine wire_obligation_seal_intact(
+    expected: u64,
+    actual: u64
+) -> bool {
+    |sub|::wire_obligation_seal_intact(expected, actual)
+}
