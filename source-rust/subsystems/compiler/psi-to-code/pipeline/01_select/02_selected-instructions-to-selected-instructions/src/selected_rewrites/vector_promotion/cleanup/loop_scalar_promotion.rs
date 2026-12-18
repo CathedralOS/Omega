@@ -1,0 +1,1282 @@
+//! Loop-carried scalar field promotion (loop SROA) for mutable structs and
+//! non-escaping local storage slots.
+//!
+//! Within a natural loop (call-free, or with at most 2 direct internal calls),
+//! when a loop-invariant pointer addresses a non-escaping local slot or an
+//! exclusively borrowed `@mutable` / owned structural parameter, and a
+//! fixed-offset scalar field `(offset, width)` is both read and written inside
+//! the loop with no aliasing or overlapping accesses, this pass:
+//! 1. Allocates a scalar virtual register `field_reg` and loads the field once
+//!    in the loop preheader.
+//! 2. Replaces in-loop loads with `CopyI64(dst, field_reg)` and in-loop stores
+//!    with `CopyI64` / `ZeroExtendU{8,16,32}` into `field_reg` (preserving exact
+//!    sub-word zero-extension semantics across all CFG paths, including inlined
+//!    `SelectedBlockOrigin::Operation` blocks).
+//! 3. Flushes `field_reg` to memory before any in-loop direct call and reloads
+//!    it immediately after.
+//! 4. Writes `field_reg` back to memory on every loop exit edge (and before
+//!    `Return` / `TailCall` terminators inside the loop).
+//!
+//! Downstream `dce_and_copy_prop`, `fold_known_widths`, and register coalescing
+//! fold the inserted copies and redundant extensions away.
+
+use super::super::*;
+use super::{
+    FlatBlockGraph, LicmPtrRoot, LoopWriteScratch, PtrOriginInfo, SmallSet, VregStampMap,
+    analyze_loop_writes_with_scratch, build_pointer_origins, collect_borrowed_view_places,
+    compute_dominators_if_cyclic, compute_loop_peak_class_live, dominates, is_obligation_read_role,
+    lookup_block_pos,
+};
+use selected_instructions::scratch::{StampMap, StampSet};
+use selected_instructions::{
+    SelectedMemoryAccess, SelectedMemoryAccessOrigin, SelectedMemoryAccessRole, SelectedSuccessor,
+    SelectedValueTransport, terminator_successors_mut,
+};
+use semantic_vocabulary::PlaceId;
+use terminal_psi::StructuralAccess;
+
+const MAX_PROMOTED_SCALAR_FIELDS_PER_LOOP: usize = 6;
+const PROMOTION_GPR_PRESSURE_RESERVE: usize = 6;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+struct FieldKey {
+    root: LicmPtrRoot,
+    total_offset: u32,
+    width: u8,
+}
+
+#[derive(Clone, Copy)]
+struct FieldAccessRef {
+    block_index: usize,
+    instruction_index: usize,
+    is_store: bool,
+}
+
+struct FieldCandidate {
+    key: FieldKey,
+    effective_base_ptr: VirtualRegisterId,
+    load_count: usize,
+    store_count: usize,
+    load_constraint: Option<RegisterConstraintKey>,
+    store_constraint: Option<RegisterConstraintKey>,
+    access_place: Option<PlaceId>,
+    access_role_is_local: Option<LocalStorageSlotId>,
+    accesses: Vec<FieldAccessRef>,
+}
+
+fn scalar_load_width_and_offset(kind: &SelectedInstructionKind) -> Option<(u32, u8)> {
+    #[allow(clippy::wildcard_enum_match_arm)]
+    match kind {
+        SelectedInstructionKind::Load64 { byte_offset } => Some((*byte_offset, 8)),
+        SelectedInstructionKind::Load32 { byte_offset } => Some((*byte_offset, 4)),
+        SelectedInstructionKind::Load16 { byte_offset } => Some((*byte_offset, 2)),
+        SelectedInstructionKind::Load8 { byte_offset } => Some((*byte_offset, 1)),
+        _ => None,
+    }
+}
+
+fn scalar_store_width_and_offset(kind: &SelectedInstructionKind) -> Option<(u32, u8)> {
+    #[allow(clippy::wildcard_enum_match_arm)]
+    match kind {
+        SelectedInstructionKind::Store {
+            byte_offset,
+            byte_size,
+        } if matches!(*byte_size, 1 | 2 | 4 | 8) => Some((*byte_offset, *byte_size)),
+        _ => None,
+    }
+}
+
+fn offset_fits_scalar_encoding(arch: target::Architecture, byte_offset: u32, width: u8) -> bool {
+    let width_u32 = u32::from(width);
+    match arch {
+        target::Architecture::Aarch64 => {
+            byte_offset.is_multiple_of(width_u32) && byte_offset / width_u32 <= 4095
+        }
+        target::Architecture::X86_64 => byte_offset <= i32::MAX as u32,
+        target::Architecture::Riscv64 | target::Architecture::Wasm32 => byte_offset <= 2047,
+        target::Architecture::Wasm64 | target::Architecture::Alpha => false,
+    }
+}
+
+fn u64_scalar_type() -> ScalarType {
+    ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).expect("u64 scalar type"))
+}
+
+fn ranges_overlap(offset_a: u32, width_a: u8, offset_b: u32, width_b: u8) -> bool {
+    let end_a = u64::from(offset_a) + u64::from(width_a);
+    let end_b = u64::from(offset_b) + u64::from(width_b);
+    u64::from(offset_a) < end_b && u64::from(offset_b) < end_a
+}
+
+fn memory_access_is_disqualifying_other_op(kind: &SelectedInstructionKind) -> bool {
+    #[allow(clippy::wildcard_enum_match_arm)]
+    match kind {
+        SelectedInstructionKind::Load64 { .. }
+        | SelectedInstructionKind::Load32 { .. }
+        | SelectedInstructionKind::Load16 { .. }
+        | SelectedInstructionKind::Load8 { .. }
+        | SelectedInstructionKind::Store { .. } => false,
+        _ => kind.memory_effect() != selected_instructions::MemoryEffect::None,
+    }
+}
+
+fn is_direct_internal_call(kind: &SelectedInstructionKind) -> bool {
+    kind.call_target().is_some()
+        && !matches!(kind, SelectedInstructionKind::NormalizedForeignCall { .. })
+}
+
+fn make_scalar_load_instruction(
+    inst_id: SelectedInstructionId,
+    width: u8,
+    byte_offset: u32,
+    base_ptr: VirtualRegisterId,
+    dst_vreg: VirtualRegisterId,
+    constraint: RegisterConstraintKey,
+    environment: &ValidatedTargetRegisterEnvironment,
+) -> Option<SelectedInstruction> {
+    let row = environment.constraint(constraint)?;
+    if row.operands.len() != 2 {
+        return None;
+    }
+    let kind = match width {
+        1 => SelectedInstructionKind::Load8 { byte_offset },
+        2 => SelectedInstructionKind::Load16 { byte_offset },
+        4 => SelectedInstructionKind::Load32 { byte_offset },
+        8 => SelectedInstructionKind::Load64 { byte_offset },
+        _ => return None,
+    };
+    Some(SelectedInstruction {
+        id: inst_id,
+        kind,
+        constraint,
+        operands: make_operands(row, &[base_ptr, dst_vreg]),
+        implicit_uses: row.implicit_uses.clone(),
+        implicit_defs: row.implicit_defs.clone(),
+        clobbers: row.clobbers.clone(),
+        provenance: SelectedInstructionProvenance::default(),
+    })
+}
+
+fn make_scalar_store_instruction(
+    inst_id: SelectedInstructionId,
+    width: u8,
+    byte_offset: u32,
+    base_ptr: VirtualRegisterId,
+    val_vreg: VirtualRegisterId,
+    constraint: RegisterConstraintKey,
+    environment: &ValidatedTargetRegisterEnvironment,
+) -> Option<SelectedInstruction> {
+    let row = environment.constraint(constraint)?;
+    if row.operands.len() != 2 {
+        return None;
+    }
+    let kind = match width {
+        1 | 2 | 4 | 8 => SelectedInstructionKind::Store {
+            byte_offset,
+            byte_size: width,
+        },
+        _ => return None,
+    };
+    Some(SelectedInstruction {
+        id: inst_id,
+        kind,
+        constraint,
+        operands: make_operands(row, &[base_ptr, val_vreg]),
+        implicit_uses: row.implicit_uses.clone(),
+        implicit_defs: row.implicit_defs.clone(),
+        clobbers: row.clobbers.clone(),
+        provenance: SelectedInstructionProvenance::default(),
+    })
+}
+
+fn make_copy_or_zext_instruction(
+    inst_id: SelectedInstructionId,
+    width: u8,
+    src_vreg: VirtualRegisterId,
+    dst_vreg: VirtualRegisterId,
+    provenance: SelectedInstructionProvenance,
+    copy_key: RegisterConstraintKey,
+    copy_row: &RegisterInstructionConstraint,
+) -> SelectedInstruction {
+    let kind = match width {
+        1 => SelectedInstructionKind::ZeroExtendU8,
+        2 => SelectedInstructionKind::ZeroExtendU16,
+        4 => SelectedInstructionKind::ZeroExtendU32,
+        _ => SelectedInstructionKind::CopyI64,
+    };
+    SelectedInstruction {
+        id: inst_id,
+        kind,
+        constraint: copy_key,
+        operands: make_operands(copy_row, &[src_vreg, dst_vreg]),
+        implicit_uses: copy_row.implicit_uses.clone(),
+        implicit_defs: copy_row.implicit_defs.clone(),
+        clobbers: copy_row.clobbers.clone(),
+        provenance,
+    }
+}
+
+fn build_cfg_graphs(
+    function: &SelectedFunction,
+    blocks_sorted: bool,
+    block_index_by_id: &StampMap<usize>,
+) -> (FlatBlockGraph, FlatBlockGraph) {
+    let num_blocks = function.blocks.len();
+    let mut succ_offsets = Vec::with_capacity(num_blocks + 1);
+    let mut succ_targets = Vec::with_capacity(num_blocks * 2);
+    let mut pred_counts = vec![0usize; num_blocks];
+    for block in &function.blocks {
+        succ_offsets.push(succ_targets.len());
+        for succ in terminator_successors(&block.terminator) {
+            if let Some(target_idx) = lookup_block_pos(
+                &function.blocks,
+                blocks_sorted,
+                block_index_by_id,
+                succ.block,
+            ) {
+                succ_targets.push(target_idx);
+                pred_counts[target_idx] += 1;
+            }
+        }
+    }
+    succ_offsets.push(succ_targets.len());
+    let mut pred_offsets = Vec::with_capacity(num_blocks + 1);
+    let mut total_preds = 0usize;
+    for &count in &pred_counts {
+        pred_offsets.push(total_preds);
+        total_preds += count;
+    }
+    pred_offsets.push(total_preds);
+    let mut pred_sources = vec![0usize; total_preds];
+    pred_counts.copy_from_slice(&pred_offsets[..num_blocks]);
+    for source_idx in 0..num_blocks {
+        for &target_idx in &succ_targets[succ_offsets[source_idx]..succ_offsets[source_idx + 1]] {
+            let slot = pred_counts[target_idx];
+            pred_sources[slot] = source_idx;
+            pred_counts[target_idx] = slot + 1;
+        }
+    }
+    (
+        FlatBlockGraph {
+            offsets: succ_offsets,
+            targets: succ_targets,
+        },
+        FlatBlockGraph {
+            offsets: pred_offsets,
+            targets: pred_sources,
+        },
+    )
+}
+
+/// Promotes loop-carried scalar fields of non-escaping local slots and
+/// exclusively borrowed `@mutable` / owned structural parameters into scalar
+/// virtual registers across natural loops.
+pub(super) fn promote_loop_scalar_fields(
+    function: &mut SelectedFunction,
+    environment: &ValidatedTargetRegisterEnvironment,
+    slot_size_of: &impl Fn(LocalStorageSlotId) -> usize,
+    is_multi_def: &impl Fn(VirtualRegisterId) -> bool,
+) -> bool {
+    let num_blocks = function.blocks.len();
+    if num_blocks < 2 {
+        return false;
+    }
+    let keys = environment.selected_keys();
+    let Some(copy_row) = environment.constraint(keys.copy_i64) else {
+        return false;
+    };
+    if copy_row.operands.len() != 2 {
+        return false;
+    }
+    let gpr64_class = copy_row.operands[0].class;
+    let Some(jump_row) = environment.constraint(keys.jump) else {
+        return false;
+    };
+    let allocatable_gprs = environment
+        .physical()
+        .model()
+        .class(gpr64_class)
+        .map_or(0, |info| info.views.len());
+    if allocatable_gprs <= PROMOTION_GPR_PRESSURE_RESERVE {
+        return false;
+    }
+    let arch = environment.target().architecture;
+
+    let mut total_changed = false;
+    let mut promoted_headers: Vec<SelectedBlockId> = Vec::new();
+
+    for _pass in 0..8 {
+        let cur_num_blocks = function.blocks.len();
+        let blocks_sorted = function.blocks.iter().is_sorted_by_key(|block| block.id);
+        let mut block_index_by_id: StampMap<usize> = if blocks_sorted {
+            StampMap::new()
+        } else {
+            StampMap::with_capacity(cur_num_blocks)
+        };
+        if !blocks_sorted {
+            for (block_idx, block) in function.blocks.iter().enumerate() {
+                block_index_by_id.insert(block.id.0, block_idx);
+            }
+        }
+        let Some(entry_idx) = lookup_block_pos(
+            &function.blocks,
+            blocks_sorted,
+            &block_index_by_id,
+            function.entry_block,
+        ) else {
+            break;
+        };
+        let (succs, preds) = build_cfg_graphs(function, blocks_sorted, &block_index_by_id);
+        let Some(doms) = compute_dominators_if_cyclic(cur_num_blocks, entry_idx, &preds, &succs)
+        else {
+            break;
+        };
+
+        let mut loops_by_header: Vec<(usize, Vec<bool>, Vec<usize>)> = Vec::new();
+        let mut worklist: Vec<usize> = Vec::new();
+        for header_idx in 0..cur_num_blocks {
+            if !doms.is_reachable(header_idx)
+                || promoted_headers.contains(&function.blocks[header_idx].id)
+            {
+                continue;
+            }
+            worklist.clear();
+            for &pred_idx in preds.neighbors(header_idx) {
+                if dominates(&doms, header_idx, pred_idx) {
+                    worklist.push(pred_idx);
+                }
+            }
+            if worklist.is_empty() {
+                continue;
+            }
+            let mut in_loop = vec![false; cur_num_blocks];
+            in_loop[header_idx] = true;
+            let mut ordered = vec![header_idx];
+            while let Some(node) = worklist.pop() {
+                if !in_loop[node] {
+                    in_loop[node] = true;
+                    ordered.push(node);
+                    for &pred_idx in preds.neighbors(node) {
+                        if !in_loop[pred_idx] {
+                            worklist.push(pred_idx);
+                        }
+                    }
+                }
+            }
+            ordered.sort_unstable();
+            loops_by_header.push((header_idx, in_loop, ordered));
+        }
+        if loops_by_header.is_empty() {
+            break;
+        }
+        loops_by_header.sort_by_key(|(header_idx, _, ordered)| (ordered.len(), *header_idx));
+
+        let (has_settlements, settled_blocks) = cleanup::collect_settled_blocks(function);
+        let view_places = collect_borrowed_view_places(function);
+        let ptr_info: PtrOriginInfo = build_pointer_origins(function, is_multi_def);
+        let mut obligation_read_insts = StampSet::new();
+        let mut access_by_inst: StampMap<(PlaceId, SelectedMemoryAccessRole)> = StampMap::new();
+        for access in &function.memory_accesses {
+            if is_obligation_read_role(&access.role) {
+                obligation_read_insts.insert(access.instruction.0);
+            }
+            access_by_inst.insert(access.instruction.0, (access.place, access.role));
+        }
+
+        let mut gpr_vregs: StampMap<usize> = StampMap::new();
+        let mut num_gpr_vregs = 0usize;
+        let mut param_block_list: Vec<(VirtualRegisterId, usize)> = Vec::new();
+        for vreg in &function.virtual_registers {
+            if vreg.class == gpr64_class && !gpr_vregs.contains_key(vreg.id.0) {
+                gpr_vregs.insert(vreg.id.0, num_gpr_vregs);
+                num_gpr_vregs += 1;
+            }
+            if let VirtualRegisterOrigin::BlockParameter { block, .. } = vreg.origin
+                && let Some(block_idx) =
+                    lookup_block_pos(&function.blocks, blocks_sorted, &block_index_by_id, block)
+            {
+                param_block_list.push((vreg.id, block_idx));
+            }
+        }
+
+        let mut write_scratch = LoopWriteScratch::new();
+        let mut promoted_one_this_pass = false;
+
+        for (header, in_loop, ordered_loop_blocks) in loops_by_header {
+            if has_settlements
+                && ordered_loop_blocks
+                    .iter()
+                    .any(|&block_idx| settled_blocks.contains(block_idx as u32))
+            {
+                continue;
+            }
+
+            // Require a unique non-loop preheader that jumps unconditionally to header.
+            let mut outside_preds: Vec<usize> = Vec::new();
+            for &pred_idx in preds.neighbors(header) {
+                if !in_loop[pred_idx] && !outside_preds.contains(&pred_idx) {
+                    outside_preds.push(pred_idx);
+                }
+            }
+            if outside_preds.len() != 1 {
+                continue;
+            }
+            let preheader = outside_preds[0];
+            if !dominates(&doms, preheader, header) {
+                continue;
+            }
+            let preheader_jump_ok = matches!(
+                &function.blocks[preheader].terminator,
+                SelectedTerminator::Jump { successor, .. }
+                    if successor.block == function.blocks[header].id
+                        && successor.structural_case.is_none()
+            );
+            if !preheader_jump_ok {
+                continue;
+            }
+
+            // Allow call-free loops or loops with at most 2 direct internal calls
+            // (flush promoted fields before each call, reload after). Reject foreign calls
+            // or other call/barrier instructions.
+            let mut body_direct_call_count = 0usize;
+            let mut has_unsupported_call = false;
+            let mut call_blocks: Vec<usize> = Vec::new();
+            for &block_idx in &ordered_loop_blocks {
+                for inst in &function.blocks[block_idx].instructions {
+                    if block_promotion::is_call_like_inst(&inst.kind)
+                        || inst.kind.memory_effect()
+                            == selected_instructions::MemoryEffect::CallOrBarrier
+                    {
+                        if is_direct_internal_call(&inst.kind) {
+                            body_direct_call_count += 1;
+                            if !call_blocks.contains(&block_idx) {
+                                call_blocks.push(block_idx);
+                            }
+                        } else {
+                            has_unsupported_call = true;
+                            break;
+                        }
+                    }
+                }
+                if has_unsupported_call || body_direct_call_count > 2 {
+                    break;
+                }
+            }
+            if has_unsupported_call || body_direct_call_count > 2 {
+                continue;
+            }
+
+            // Collect loop-defined virtual registers and invariant header parameters.
+            let mut loop_defs = StampSet::new();
+            for &(vreg_id, block_idx) in &param_block_list {
+                if in_loop[block_idx] {
+                    loop_defs.insert(vreg_id.0);
+                }
+            }
+            for &block_idx in &ordered_loop_blocks {
+                for inst in &function.blocks[block_idx].instructions {
+                    for op in &inst.operands {
+                        if matches!(
+                            op.access,
+                            RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
+                        ) {
+                            loop_defs.insert(op.virtual_register.0);
+                        }
+                    }
+                }
+                for op in &terminator_instruction(&function.blocks[block_idx].terminator).operands {
+                    if matches!(
+                        op.access,
+                        RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
+                    ) {
+                        loop_defs.insert(op.virtual_register.0);
+                    }
+                }
+            }
+
+            let mut invariant_header_params: StampMap<VirtualRegisterId> = StampMap::new();
+            if let SelectedTerminator::Jump { successor, .. } =
+                &function.blocks[preheader].terminator
+            {
+                for binding in &successor.bindings {
+                    if let SelectedValueTransport::Registers {
+                        argument,
+                        parameter,
+                    } = binding.transport
+                    {
+                        let mut all_backedges_preserve = true;
+                        for &pred_idx in preds.neighbors(header) {
+                            if !in_loop[pred_idx] {
+                                continue;
+                            }
+                            for edge in terminator_successors(&function.blocks[pred_idx].terminator)
+                            {
+                                if edge.block != function.blocks[header].id {
+                                    continue;
+                                }
+                                let preserved = edge.bindings.iter().any(|edge_binding| {
+                                    matches!(
+                                        edge_binding.transport,
+                                        SelectedValueTransport::Registers {
+                                            argument: back_arg,
+                                            parameter: back_param,
+                                        } if back_param == parameter
+                                            && (back_arg == parameter || back_arg == argument)
+                                    )
+                                });
+                                if !preserved {
+                                    all_backedges_preserve = false;
+                                    break;
+                                }
+                            }
+                            if !all_backedges_preserve {
+                                break;
+                            }
+                        }
+                        if all_backedges_preserve && !loop_defs.contains(argument.0) {
+                            invariant_header_params.insert(parameter.0, argument);
+                        }
+                    }
+                }
+            }
+
+            // Propagate invariant header parameters into pointer origins for this loop.
+            let mut loop_ptr_origins: VregStampMap<(LicmPtrRoot, u32)> = ptr_info.origins.clone();
+            for &block_idx in &ordered_loop_blocks {
+                for inst in &function.blocks[block_idx].instructions {
+                    if matches!(inst.kind, SelectedInstructionKind::CopyI64)
+                        && inst.operands.len() == 2
+                        && inst.operands[0].access == RegisterOperandAccess::Use
+                        && inst.operands[1].access == RegisterOperandAccess::Def
+                    {
+                        let src = inst.operands[0].virtual_register;
+                        let dst = inst.operands[1].virtual_register;
+                        if let Some(&origin) = loop_ptr_origins.get(&src)
+                            && !is_multi_def(dst)
+                        {
+                            loop_ptr_origins.insert(dst, origin);
+                        }
+                    } else if let SelectedInstructionKind::AddressOffset { byte_offset } = inst.kind
+                        && inst.operands.len() == 2
+                        && inst.operands[0].access == RegisterOperandAccess::Use
+                        && inst.operands[1].access == RegisterOperandAccess::Def
+                    {
+                        let src = inst.operands[0].virtual_register;
+                        let dst = inst.operands[1].virtual_register;
+                        if let Some(&(root, base_off)) = loop_ptr_origins.get(&src)
+                            && let Some(total_off) = base_off.checked_add(byte_offset)
+                            && !is_multi_def(dst)
+                        {
+                            loop_ptr_origins.insert(dst, (root, total_off));
+                        }
+                    }
+                }
+            }
+
+            let write_summary = analyze_loop_writes_with_scratch(
+                function,
+                &ordered_loop_blocks,
+                &loop_ptr_origins,
+                &mut write_scratch,
+            );
+            if write_summary.has_unknown_ptr_write
+                || (write_summary.has_unknown_write && body_direct_call_count == 0)
+            {
+                continue;
+            }
+
+            // Ensure all exit edges are cleanly writable.
+            let mut exit_edges_ok = true;
+            for &block_idx in &ordered_loop_blocks {
+                let is_jump = matches!(
+                    function.blocks[block_idx].terminator,
+                    SelectedTerminator::Jump { .. }
+                );
+                for edge in terminator_successors(&function.blocks[block_idx].terminator) {
+                    let Some(target_idx) = lookup_block_pos(
+                        &function.blocks,
+                        blocks_sorted,
+                        &block_index_by_id,
+                        edge.block,
+                    ) else {
+                        exit_edges_ok = false;
+                        break;
+                    };
+                    if !in_loop[target_idx] {
+                        if edge.structural_case.is_some() {
+                            exit_edges_ok = false;
+                            break;
+                        }
+                        if !is_jump {
+                            let can_prepend = preds.neighbors(target_idx).len() == 1
+                                && target_idx != entry_idx
+                                && matches!(
+                                    function.blocks[target_idx].origin,
+                                    SelectedBlockOrigin::Source(_)
+                                );
+                            let can_split = edge.role == SelectedSuccessorRole::Semantic
+                                && edge.psi_edge.is_some();
+                            if !can_prepend && !can_split {
+                                exit_edges_ok = false;
+                                break;
+                            }
+                        }
+                    }
+                }
+                if !exit_edges_ok {
+                    break;
+                }
+            }
+            if !exit_edges_ok {
+                continue;
+            }
+
+            let resolve_root_base_ptr = |root: LicmPtrRoot,
+                                         ptr_vreg: VirtualRegisterId,
+                                         base_off: u32|
+             -> Option<VirtualRegisterId> {
+                if base_off == 0 {
+                    if !loop_defs.contains(ptr_vreg.0) {
+                        return Some(ptr_vreg);
+                    }
+                    if let Some(&outside) = invariant_header_params.get(ptr_vreg.0) {
+                        return Some(outside);
+                    }
+                }
+                if let LicmPtrRoot::StructuralParam { place, .. } = root {
+                    for &(param_place, root_vreg, def_block) in &ptr_info.param_root_vreg {
+                        if param_place == place
+                            && !loop_defs.contains(root_vreg.0)
+                            && def_block.is_none_or(|db| dominates(&doms, db, preheader))
+                        {
+                            return Some(root_vreg);
+                        }
+                    }
+                }
+                None
+            };
+
+            let mut disqualified_roots: SmallSet<LicmPtrRoot> = SmallSet::new();
+            let mut candidates: Vec<FieldCandidate> = Vec::new();
+
+            for &block_idx in &ordered_loop_blocks {
+                for (inst_idx, inst) in function.blocks[block_idx].instructions.iter().enumerate() {
+                    if is_direct_internal_call(&inst.kind) {
+                        continue;
+                    }
+                    if memory_access_is_disqualifying_other_op(&inst.kind) {
+                        for op in &inst.operands {
+                            if let Some(&(root, _)) = loop_ptr_origins.get(&op.virtual_register) {
+                                disqualified_roots.insert(root);
+                            }
+                        }
+                        continue;
+                    }
+
+                    let load_info = scalar_load_width_and_offset(&inst.kind);
+                    let store_info = scalar_store_width_and_offset(&inst.kind);
+                    if let Some((byte_offset, width)) = load_info.or(store_info) {
+                        let is_store = store_info.is_some();
+                        if inst.operands.len() != 2 {
+                            continue;
+                        }
+                        let ptr_vreg = inst.operands[0].virtual_register;
+                        let Some(&(root, base_off)) = loop_ptr_origins.get(&ptr_vreg) else {
+                            continue;
+                        };
+                        let Some(total_offset) = base_off.checked_add(byte_offset) else {
+                            disqualified_roots.insert(root);
+                            continue;
+                        };
+                        if !is_store && obligation_read_insts.contains(inst.id.0) {
+                            disqualified_roots.insert(root);
+                            continue;
+                        }
+                        let root_eligible = match root {
+                            LicmPtrRoot::Local(slot) => {
+                                !ptr_info.escaped_locals.contains(&slot)
+                                    && (total_offset as usize)
+                                        .checked_add(usize::from(width))
+                                        .is_some_and(|end| end <= slot_size_of(slot))
+                            }
+                            LicmPtrRoot::StructuralParam { place, access } => {
+                                view_places.binary_search(&place).is_err()
+                                    && matches!(
+                                        access,
+                                        StructuralAccess::MutableBorrow | StructuralAccess::Owned
+                                    )
+                                    && !(access == StructuralAccess::Owned
+                                        && ptr_info.escaped_owned_params.contains(&place))
+                            }
+                            LicmPtrRoot::ReadOnlyStatic { .. }
+                            | LicmPtrRoot::Incoming { .. }
+                            | LicmPtrRoot::External(_) => false,
+                        };
+                        if !root_eligible {
+                            continue;
+                        }
+                        if !offset_fits_scalar_encoding(arch, total_offset, width) {
+                            disqualified_roots.insert(root);
+                            continue;
+                        }
+                        let Some(effective_base_ptr) =
+                            resolve_root_base_ptr(root, ptr_vreg, base_off)
+                        else {
+                            disqualified_roots.insert(root);
+                            continue;
+                        };
+
+                        let key = FieldKey {
+                            root,
+                            total_offset,
+                            width,
+                        };
+                        if let Some(existing) = candidates.iter_mut().find(|cand| cand.key == key) {
+                            if is_store {
+                                existing.store_count += 1;
+                                existing.store_constraint.get_or_insert(inst.constraint);
+                            } else {
+                                existing.load_count += 1;
+                                existing.load_constraint.get_or_insert(inst.constraint);
+                            }
+                            existing.accesses.push(FieldAccessRef {
+                                block_index: block_idx,
+                                instruction_index: inst_idx,
+                                is_store,
+                            });
+                        } else {
+                            let (access_place, access_role_is_local) = match access_by_inst
+                                .get(inst.id.0)
+                            {
+                                Some(&(place, SelectedMemoryAccessRole::ReadLocal { slot }))
+                                | Some(&(place, SelectedMemoryAccessRole::WriteLocal { slot })) => {
+                                    (Some(place), Some(slot))
+                                }
+                                Some(&(place, _)) => (Some(place), None),
+                                None => (None, None),
+                            };
+                            candidates.push(FieldCandidate {
+                                key,
+                                effective_base_ptr,
+                                load_count: usize::from(!is_store),
+                                store_count: usize::from(is_store),
+                                load_constraint: (!is_store).then_some(inst.constraint),
+                                store_constraint: is_store.then_some(inst.constraint),
+                                access_place,
+                                access_role_is_local,
+                                accesses: vec![FieldAccessRef {
+                                    block_index: block_idx,
+                                    instruction_index: inst_idx,
+                                    is_store,
+                                }],
+                            });
+                        }
+                    }
+                }
+            }
+
+            // Disqualify overlapping fields on the same root.
+            let mut overlapping = vec![false; candidates.len()];
+            for idx_a in 0..candidates.len() {
+                for idx_b in (idx_a + 1)..candidates.len() {
+                    if candidates[idx_a].key.root == candidates[idx_b].key.root
+                        && ranges_overlap(
+                            candidates[idx_a].key.total_offset,
+                            candidates[idx_a].key.width,
+                            candidates[idx_b].key.total_offset,
+                            candidates[idx_b].key.width,
+                        )
+                    {
+                        overlapping[idx_a] = true;
+                        overlapping[idx_b] = true;
+                    }
+                }
+            }
+
+            // Filter eligible, profitable candidates.
+            let mut viable: Vec<FieldCandidate> = Vec::new();
+            for (cand_idx, mut cand) in candidates.into_iter().enumerate() {
+                if overlapping[cand_idx] || disqualified_roots.contains(&cand.key.root) {
+                    continue;
+                }
+                if cand.store_count == 0
+                    || (cand.load_count + cand.store_count) < 2 * (body_direct_call_count + 1)
+                {
+                    continue;
+                }
+                if cand.load_constraint.is_none() {
+                    cand.load_constraint = match cand.key.width {
+                        1 => keys.load8,
+                        2 => keys.load16,
+                        4 => keys.load32,
+                        8 => keys.load64,
+                        _ => None,
+                    };
+                }
+                if cand.store_constraint.is_none() {
+                    cand.store_constraint = keys.store;
+                }
+                if cand.load_constraint.is_none() || cand.store_constraint.is_none() {
+                    continue;
+                }
+                viable.push(cand);
+            }
+
+            if viable.is_empty() {
+                continue;
+            }
+
+            viable.sort_by(|lhs, rhs| {
+                (rhs.load_count + rhs.store_count)
+                    .cmp(&(lhs.load_count + lhs.store_count))
+                    .then_with(|| lhs.key.total_offset.cmp(&rhs.key.total_offset))
+                    .then_with(|| lhs.key.width.cmp(&rhs.key.width))
+            });
+
+            let peak_gpr = compute_loop_peak_class_live(
+                function,
+                header,
+                &in_loop,
+                &ordered_loop_blocks,
+                &doms,
+                &succs,
+                blocks_sorted,
+                &block_index_by_id,
+                &gpr_vregs,
+                num_gpr_vregs,
+            );
+            let gpr_headroom = allocatable_gprs
+                .saturating_sub(peak_gpr.saturating_add(PROMOTION_GPR_PRESSURE_RESERVE))
+                .min(MAX_PROMOTED_SCALAR_FIELDS_PER_LOOP);
+            if gpr_headroom == 0 {
+                continue;
+            }
+            viable.truncate(gpr_headroom);
+            let selected = viable;
+            let num_fields = selected.len();
+
+            let mut next_inst_id = function
+                .blocks
+                .iter()
+                .flat_map(|block| {
+                    block
+                        .instructions
+                        .iter()
+                        .map(|inst| inst.id.0)
+                        .chain(std::iter::once(
+                            terminator_instruction(&block.terminator).id.0,
+                        ))
+                })
+                .max()
+                .unwrap_or(0)
+                .saturating_add(1);
+            let first_vreg_id = function
+                .virtual_registers
+                .iter()
+                .map(|vreg| vreg.id.0)
+                .max()
+                .unwrap_or(0)
+                .saturating_add(1);
+            let mut next_block_id = function
+                .blocks
+                .iter()
+                .map(|block| block.id.0)
+                .max()
+                .unwrap_or(0)
+                .saturating_add(1);
+
+            // 1. Emit preheader entry loads into one multi-def scalar register per field.
+            let mut field_regs: Vec<VirtualRegisterId> = Vec::with_capacity(num_fields);
+            let mut new_vregs: Vec<VirtualRegister> = Vec::with_capacity(num_fields);
+            let mut new_mem_accesses: Vec<SelectedMemoryAccess> = Vec::new();
+            let mut deleted_mem_insts = StampSet::new();
+
+            for (field_offset, cand) in selected.iter().enumerate() {
+                let load_inst_id = SelectedInstructionId(next_inst_id);
+                next_inst_id += 1;
+                let field_reg = VirtualRegisterId(first_vreg_id + field_offset as u32);
+                new_vregs.push(VirtualRegister {
+                    id: field_reg,
+                    scalar_type: u64_scalar_type(),
+                    class: gpr64_class,
+                    origin: VirtualRegisterOrigin::InstructionScratch {
+                        instruction: load_inst_id,
+                        operand: 1,
+                    },
+                    definition_site: None,
+                    entry_fixed_view: None,
+                });
+                let Some(load_inst) = make_scalar_load_instruction(
+                    load_inst_id,
+                    cand.key.width,
+                    cand.key.total_offset,
+                    cand.effective_base_ptr,
+                    field_reg,
+                    cand.load_constraint.expect("checked above"),
+                    environment,
+                ) else {
+                    field_regs.clear();
+                    break;
+                };
+                function.blocks[preheader].instructions.push(load_inst);
+                if let Some(place) = cand.access_place {
+                    let role = match cand.access_role_is_local {
+                        Some(slot) => SelectedMemoryAccessRole::ReadLocal { slot },
+                        None => SelectedMemoryAccessRole::ReadPlace,
+                    };
+                    new_mem_accesses.push(SelectedMemoryAccess {
+                        instruction: load_inst_id,
+                        origin: SelectedMemoryAccessOrigin::Block(
+                            function.blocks[preheader].source_block(),
+                        ),
+                        place,
+                        byte_offset: cand.key.total_offset,
+                        byte_count: u32::from(cand.key.width),
+                        role,
+                    });
+                }
+                field_regs.push(field_reg);
+            }
+            if field_regs.len() != num_fields {
+                continue;
+            }
+
+            // Build quick lookup from `(block_idx, inst_idx)` to `(field_idx, is_store)`.
+            let mut rewrite_map: Vec<Vec<(usize, usize, bool)>> = vec![Vec::new(); cur_num_blocks];
+            for (field_idx, cand) in selected.iter().enumerate() {
+                for access_ref in &cand.accesses {
+                    rewrite_map[access_ref.block_index].push((
+                        access_ref.instruction_index,
+                        field_idx,
+                        access_ref.is_store,
+                    ));
+                }
+            }
+            for entries in &mut rewrite_map {
+                entries.sort_unstable_by_key(|&(inst_idx, _, _)| inst_idx);
+            }
+
+            // 2. Rewrite in-loop loads/stores and flush/reload around direct calls.
+            for &block_idx in &ordered_loop_blocks {
+                let block_has_call = call_blocks.contains(&block_idx);
+                if rewrite_map[block_idx].is_empty() && !block_has_call {
+                    continue;
+                }
+                let old_insts = std::mem::take(&mut function.blocks[block_idx].instructions);
+                let mut new_insts = Vec::with_capacity(old_insts.len());
+                let mut cursor = 0usize;
+                let entries = &rewrite_map[block_idx];
+                let origin_blk = function.blocks[block_idx].source_block();
+                for (inst_idx, inst) in old_insts.into_iter().enumerate() {
+                    if cursor < entries.len() && entries[cursor].0 == inst_idx {
+                        let (_, field_idx, is_store) = entries[cursor];
+                        cursor += 1;
+                        deleted_mem_insts.insert(inst.id.0);
+                        let field_reg = field_regs[field_idx];
+                        let width = selected[field_idx].key.width;
+                        if is_store {
+                            let stored_val = inst.operands[1].virtual_register;
+                            new_insts.push(make_copy_or_zext_instruction(
+                                inst.id,
+                                width,
+                                stored_val,
+                                field_reg,
+                                inst.provenance,
+                                keys.copy_i64,
+                                copy_row,
+                            ));
+                        } else {
+                            let dst_vreg = inst.operands[1].virtual_register;
+                            new_insts.push(make_copy_or_zext_instruction(
+                                inst.id,
+                                8,
+                                field_reg,
+                                dst_vreg,
+                                inst.provenance,
+                                keys.copy_i64,
+                                copy_row,
+                            ));
+                        }
+                    } else if is_direct_internal_call(&inst.kind) {
+                        for (field_idx, cand) in selected.iter().enumerate() {
+                            let store_id = SelectedInstructionId(next_inst_id);
+                            next_inst_id += 1;
+                            if let Some(store_inst) = make_scalar_store_instruction(
+                                store_id,
+                                cand.key.width,
+                                cand.key.total_offset,
+                                cand.effective_base_ptr,
+                                field_regs[field_idx],
+                                cand.store_constraint.expect("checked above"),
+                                environment,
+                            ) {
+                                new_insts.push(store_inst);
+                                if let Some(place) = cand.access_place {
+                                    let role = match cand.access_role_is_local {
+                                        Some(slot) => SelectedMemoryAccessRole::WriteLocal { slot },
+                                        None => SelectedMemoryAccessRole::WritePlace,
+                                    };
+                                    new_mem_accesses.push(SelectedMemoryAccess {
+                                        instruction: store_id,
+                                        origin: SelectedMemoryAccessOrigin::Block(origin_blk),
+                                        place,
+                                        byte_offset: cand.key.total_offset,
+                                        byte_count: u32::from(cand.key.width),
+                                        role,
+                                    });
+                                }
+                            }
+                        }
+                        new_insts.push(inst);
+                        for (field_idx, cand) in selected.iter().enumerate() {
+                            let load_id = SelectedInstructionId(next_inst_id);
+                            next_inst_id += 1;
+                            if let Some(load_inst) = make_scalar_load_instruction(
+                                load_id,
+                                cand.key.width,
+                                cand.key.total_offset,
+                                cand.effective_base_ptr,
+                                field_regs[field_idx],
+                                cand.load_constraint.expect("checked above"),
+                                environment,
+                            ) {
+                                new_insts.push(load_inst);
+                                if let Some(place) = cand.access_place {
+                                    let role = match cand.access_role_is_local {
+                                        Some(slot) => SelectedMemoryAccessRole::ReadLocal { slot },
+                                        None => SelectedMemoryAccessRole::ReadPlace,
+                                    };
+                                    new_mem_accesses.push(SelectedMemoryAccess {
+                                        instruction: load_id,
+                                        origin: SelectedMemoryAccessOrigin::Block(origin_blk),
+                                        place,
+                                        byte_offset: cand.key.total_offset,
+                                        byte_count: u32::from(cand.key.width),
+                                        role,
+                                    });
+                                }
+                            }
+                        }
+                    } else {
+                        new_insts.push(inst);
+                    }
+                }
+                function.blocks[block_idx].instructions = new_insts;
+            }
+
+            // 3. Emit exit writebacks for every loop exit.
+            let mut new_exit_blocks: Vec<SelectedBlock> = Vec::new();
+            let build_writeback_stores = |origin_block: semantic_vocabulary::BlockId,
+                                          next_inst_id_ref: &mut u32,
+                                          mem_accesses_out: &mut Vec<SelectedMemoryAccess>|
+             -> Vec<SelectedInstruction> {
+                let mut stores = Vec::with_capacity(num_fields);
+                for (field_idx, cand) in selected.iter().enumerate() {
+                    let store_id = SelectedInstructionId(*next_inst_id_ref);
+                    *next_inst_id_ref += 1;
+                    if let Some(store_inst) = make_scalar_store_instruction(
+                        store_id,
+                        cand.key.width,
+                        cand.key.total_offset,
+                        cand.effective_base_ptr,
+                        field_regs[field_idx],
+                        cand.store_constraint.expect("checked above"),
+                        environment,
+                    ) {
+                        stores.push(store_inst);
+                        if let Some(place) = cand.access_place {
+                            let role = match cand.access_role_is_local {
+                                Some(slot) => SelectedMemoryAccessRole::WriteLocal { slot },
+                                None => SelectedMemoryAccessRole::WritePlace,
+                            };
+                            mem_accesses_out.push(SelectedMemoryAccess {
+                                instruction: store_id,
+                                origin: SelectedMemoryAccessOrigin::Block(origin_block),
+                                place,
+                                byte_offset: cand.key.total_offset,
+                                byte_count: u32::from(cand.key.width),
+                                role,
+                            });
+                        }
+                    }
+                }
+                stores
+            };
+
+            for &block_idx in &ordered_loop_blocks {
+                match &function.blocks[block_idx].terminator {
+                    SelectedTerminator::Return { .. } | SelectedTerminator::TailCall { .. } => {
+                        let origin_blk = function.blocks[block_idx].source_block();
+                        let stores = build_writeback_stores(
+                            origin_blk,
+                            &mut next_inst_id,
+                            &mut new_mem_accesses,
+                        );
+                        function.blocks[block_idx].instructions.extend(stores);
+                    }
+                    SelectedTerminator::Jump { successor, .. } => {
+                        let target_idx = lookup_block_pos(
+                            &function.blocks,
+                            blocks_sorted,
+                            &block_index_by_id,
+                            successor.block,
+                        );
+                        if let Some(t_idx) = target_idx
+                            && !in_loop[t_idx]
+                        {
+                            let origin_blk = function.blocks[block_idx].source_block();
+                            let stores = build_writeback_stores(
+                                origin_blk,
+                                &mut next_inst_id,
+                                &mut new_mem_accesses,
+                            );
+                            function.blocks[block_idx].instructions.extend(stores);
+                        }
+                    }
+                    SelectedTerminator::EliminateEmpty { .. }
+                    | SelectedTerminator::InvokeNoNormal { .. }
+                    | SelectedTerminator::OperationInvokeNoNormal { .. }
+                    | SelectedTerminator::OperationTrap { .. }
+                    | SelectedTerminator::Crash { .. }
+                    | SelectedTerminator::PrivilegeExit { .. }
+                    | SelectedTerminator::HostedExitProcess { .. } => {}
+                    SelectedTerminator::ConditionalBranch { .. }
+                    | SelectedTerminator::ConditionalBranchZero { .. }
+                    | SelectedTerminator::ConditionalBranchU64LessThan { .. }
+                    | SelectedTerminator::ConditionalBranchI64LessThan { .. }
+                    | SelectedTerminator::ConditionalBranchU64GreaterOrEqual { .. }
+                    | SelectedTerminator::ConditionalBranchI64GreaterOrEqual { .. }
+                    | SelectedTerminator::ConditionalBranchU64LessOrEqual { .. }
+                    | SelectedTerminator::ConditionalBranchU64GreaterThan { .. } => {
+                        let succ_ids: Vec<SelectedBlockId> =
+                            terminator_successors(&function.blocks[block_idx].terminator)
+                                .iter()
+                                .map(|edge| edge.block)
+                                .collect();
+                        let succ_indices: Vec<Option<usize>> = succ_ids
+                            .iter()
+                            .map(|&target_id| {
+                                lookup_block_pos(
+                                    &function.blocks,
+                                    blocks_sorted,
+                                    &block_index_by_id,
+                                    target_id,
+                                )
+                            })
+                            .collect();
+                        let mut prepend_targets: Vec<usize> = Vec::new();
+                        let mut split_edges: Vec<(usize, usize)> = Vec::new();
+                        for (edge_ord, target_opt) in succ_indices.iter().enumerate() {
+                            if let Some(target_idx) = *target_opt
+                                && !in_loop[target_idx]
+                            {
+                                if preds.neighbors(target_idx).len() == 1
+                                    && target_idx != entry_idx
+                                    && matches!(
+                                        function.blocks[target_idx].origin,
+                                        SelectedBlockOrigin::Source(_)
+                                    )
+                                {
+                                    prepend_targets.push(target_idx);
+                                } else {
+                                    split_edges.push((edge_ord, target_idx));
+                                }
+                            }
+                        }
+                        for target_idx in prepend_targets {
+                            let origin_blk = function.blocks[target_idx].source_block();
+                            let mut stores = build_writeback_stores(
+                                origin_blk,
+                                &mut next_inst_id,
+                                &mut new_mem_accesses,
+                            );
+                            let existing =
+                                std::mem::take(&mut function.blocks[target_idx].instructions);
+                            stores.extend(existing);
+                            function.blocks[target_idx].instructions = stores;
+                        }
+                        for (edge_ord, target_idx) in split_edges {
+                            let target_source_block = function.blocks[target_idx].source_block();
+                            let wb_block_id = SelectedBlockId(next_block_id);
+                            next_block_id += 1;
+                            let jump_inst_id = SelectedInstructionId(next_inst_id);
+                            next_inst_id += 1;
+                            let stores = build_writeback_stores(
+                                target_source_block,
+                                &mut next_inst_id,
+                                &mut new_mem_accesses,
+                            );
+                            let mut succs_mut = terminator_successors_mut(
+                                &mut function.blocks[block_idx].terminator,
+                            );
+                            let edge = &mut succs_mut[edge_ord];
+                            let orig_target = edge.block;
+                            let orig_source_target = edge.source_target;
+                            let orig_psi_edge = edge
+                                .psi_edge
+                                .expect("critical exit edge verified to have psi_edge");
+                            let orig_bindings = std::mem::take(&mut edge.bindings);
+                            let orig_structural_bindings =
+                                std::mem::take(&mut edge.structural_bindings);
+                            edge.block = wb_block_id;
+
+                            let wb_origin = SelectedBlockOrigin::EdgeTransfer {
+                                edge: orig_psi_edge,
+                                target: orig_source_target,
+                            };
+                            let wb_jump = SelectedTerminator::Jump {
+                                instruction: SelectedInstruction {
+                                    id: jump_inst_id,
+                                    kind: SelectedInstructionKind::Jump,
+                                    constraint: keys.jump,
+                                    operands: Vec::new(),
+                                    implicit_uses: jump_row.implicit_uses.clone(),
+                                    implicit_defs: jump_row.implicit_defs.clone(),
+                                    clobbers: jump_row.clobbers.clone(),
+                                    provenance: SelectedInstructionProvenance::default(),
+                                },
+                                successor: SelectedSuccessor {
+                                    block: orig_target,
+                                    role: SelectedSuccessorRole::EdgeTransferContinuation,
+                                    source_target: orig_source_target,
+                                    psi_edge: Some(orig_psi_edge),
+                                    structural_case: None,
+                                    bindings: orig_bindings,
+                                    structural_bindings: orig_structural_bindings,
+                                    work: Vec::new(),
+                                },
+                            };
+                            new_exit_blocks.push(SelectedBlock {
+                                id: wb_block_id,
+                                origin: wb_origin,
+                                instructions: stores,
+                                terminator: wb_jump,
+                            });
+                        }
+                    }
+                }
+            }
+
+            // 4. Commit new blocks, vregs, and memory_accesses.
+            function.blocks.extend(new_exit_blocks);
+            function.virtual_registers.extend(new_vregs);
+            if !function.memory_accesses.is_empty() || !new_mem_accesses.is_empty() {
+                function
+                    .memory_accesses
+                    .retain(|access| !deleted_mem_insts.contains(access.instruction.0));
+                function.memory_accesses.extend(new_mem_accesses);
+            }
+
+            promoted_headers.push(function.blocks[header].id);
+            total_changed = true;
+            promoted_one_this_pass = true;
+            break;
+        }
+
+        if !promoted_one_this_pass {
+            break;
+        }
+    }
+
+    total_changed
+}

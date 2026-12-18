@@ -1,3 +1,6 @@
+#[path = "loop_scalar_promotion.rs"]
+mod loop_scalar_promotion;
+
 use super::*;
 use crate::selected_rewrites::rewrites::window_hazards::{UnrosteredReach, unrostered_reach};
 use calling_conventions::ValueLocation;
@@ -1432,14 +1435,21 @@ pub(super) fn hoist_loop_invariants(
     slot_size_of: impl Fn(LocalStorageSlotId) -> usize,
     is_multi_def: impl Fn(VirtualRegisterId) -> bool,
 ) -> bool {
-    hoist_invariants(
+    let hoisted = hoist_invariants(
         function,
         environment,
         vec128_class,
-        slot_size_of,
-        is_multi_def,
+        &slot_size_of,
+        &is_multi_def,
         Motion::Full,
-    )
+    );
+    let promoted = loop_scalar_promotion::promote_loop_scalar_fields(
+        function,
+        environment,
+        &slot_size_of,
+        &is_multi_def,
+    );
+    hoisted || promoted
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

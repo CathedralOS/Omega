@@ -409,6 +409,43 @@ const MULTI_CALLSITE_BYTE_LITERAL_SIMD_MAX_GROWTH: usize = 2048;
 const MULTI_CALLSITE_BYTE_LITERAL_SCALAR_INSTRUCTIONS: usize = 48;
 const MULTI_CALLSITE_BYTE_LITERAL_SCALAR_BLOCKS: usize = 4;
 const MULTI_CALLSITE_BYTE_LITERAL_SCALAR_MAX_GROWTH: usize = 1024;
+const LOOP_CALLSITE_BYTE_LITERAL_LEAF_INSTRUCTIONS: usize = 256;
+const LOOP_CALLSITE_BYTE_LITERAL_LEAF_BLOCKS: usize = 36;
+const LOOP_CALLSITE_BYTE_LITERAL_MAX_CALLER_INSTRUCTIONS: usize = 4096;
+
+fn block_is_in_caller_loop(caller: &SelectedFunction, start_block_idx: usize) -> bool {
+    let num_blocks = caller.blocks.len();
+    if start_block_idx >= num_blocks {
+        return false;
+    }
+    let mut visited = vec![false; num_blocks];
+    let mut stack: Vec<usize> = Vec::new();
+    for succ in terminator_successors(&caller.blocks[start_block_idx].terminator) {
+        if let Some(target_idx) = caller.block_index(succ.block) {
+            if target_idx == start_block_idx {
+                return true;
+            }
+            if !visited[target_idx] {
+                visited[target_idx] = true;
+                stack.push(target_idx);
+            }
+        }
+    }
+    while let Some(current) = stack.pop() {
+        for succ in terminator_successors(&caller.blocks[current].terminator) {
+            if let Some(target_idx) = caller.block_index(succ.block) {
+                if target_idx == start_block_idx {
+                    return true;
+                }
+                if !visited[target_idx] {
+                    visited[target_idx] = true;
+                    stack.push(target_idx);
+                }
+            }
+        }
+    }
+    false
+}
 
 pub(super) struct InlineEnv<'a> {
     pub(super) environment: &'a ValidatedTargetRegisterEnvironment,
@@ -1072,9 +1109,15 @@ fn check_inline_eligibility(
             && if crate::selected_rewrites::vector_promotion::function_has_packed_op(callee) {
                 packed_literal_fits(callee, callee_inst_count, callee_call_count)
             } else {
-                callee_inst_count <= MULTI_CALLSITE_BYTE_LITERAL_SCALAR_INSTRUCTIONS
+                (callee_inst_count <= MULTI_CALLSITE_BYTE_LITERAL_SCALAR_INSTRUCTIONS
                     && callee.blocks.len() <= MULTI_CALLSITE_BYTE_LITERAL_SCALAR_BLOCKS
-                    && total_growth <= MULTI_CALLSITE_BYTE_LITERAL_SCALAR_MAX_GROWTH
+                    && total_growth <= MULTI_CALLSITE_BYTE_LITERAL_SCALAR_MAX_GROWTH)
+                    || (callee.local_storage_slots.is_empty()
+                        && callee_inst_count <= LOOP_CALLSITE_BYTE_LITERAL_LEAF_INSTRUCTIONS
+                        && callee.blocks.len() <= LOOP_CALLSITE_BYTE_LITERAL_LEAF_BLOCKS
+                        && total_instructions(caller) + callee_inst_count
+                            <= LOOP_CALLSITE_BYTE_LITERAL_MAX_CALLER_INSTRUCTIONS
+                        && block_is_in_caller_loop(caller, caller_block_idx))
             };
         if !allowed {
             return None;
