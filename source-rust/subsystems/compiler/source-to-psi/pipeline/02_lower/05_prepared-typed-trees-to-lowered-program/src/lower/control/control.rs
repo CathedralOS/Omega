@@ -1953,6 +1953,17 @@ impl Lowering<'_> {
                 id,
             )?);
         }
+        for added_predicate in self.qualifications.added_scalar_domain_predicates(
+            id,
+            scalar_type,
+            original,
+            qualification,
+            result,
+        )? {
+            if !predicate.contains(&added_predicate) {
+                predicate.push(added_predicate);
+            }
+        }
         if !predicate.is_empty() || !preserves_value_scope {
             self.invariants.push(terminal_psi::ScalarBlockInvariant {
                 machine: id,

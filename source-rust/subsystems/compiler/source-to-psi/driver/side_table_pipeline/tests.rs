@@ -7004,6 +7004,43 @@ public machine main() -> u64 {
 }
 
 #[test]
+fn scalar_type_qualified_cast_retains_predicate_arrival_obligation_twins() {
+    let positive = r#"
+domain u64::NonZero requires self > 0u64;
+
+machine to_nonzero(value: u64) -> u64 in NonZero
+requires value > 0u64
+{
+    value as u64 +NonZero
+}
+
+public machine main() -> u64 {
+    to_nonzero(5u64) as -NonZero
+}
+"#;
+    check_additive_pipeline(positive).unwrap_or_else(|errors| {
+        panic!("type-qualified scalar domain cast with proved predicate must pass: {errors:?}")
+    });
+
+    // Negative twin: without `requires value > 0u64`, Stage 06 must refuse the unproved predicate
+    // obligation cleanly rather than accepting or ICEing with MalformedStructuralFoundation.
+    let negative = positive.replace("requires value > 0u64\n", "");
+    let errors = check_additive_pipeline(&negative)
+        .err()
+        .expect("unproved type-qualified scalar domain cast must be rejected");
+    let rendered = errors
+        .iter()
+        .map(|diag| diag.message.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        !rendered.contains("MalformedStructuralFoundation")
+            && !rendered.contains("internal compiler error"),
+        "negative twin must fail as an unproved obligation, not an ICE:\n{rendered}"
+    );
+}
+
+#[test]
 fn callable_contract_publishes_service_reach_and_conformance_infers_empty_reach() {
     let valid_source = r#"
 public boundary trait Journal {
