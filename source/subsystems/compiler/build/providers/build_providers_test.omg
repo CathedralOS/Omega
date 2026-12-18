@@ -2619,3 +2619,289 @@ public machine test_resolve_root_service_reach_large_reverse_heapsort(
     );
     require_true(cap_res.status == |sel|::ROOT_REACH_ERR_CAPACITY);
 }
+
+machine poison_u64_bp(
+    buf: @mutable [u64],
+    val: u64,
+    idx: u64
+)
+    requires idx <= buf.length
+    terminates by buf.length - idx
+{
+    transition idx < buf.length {
+        true -> {
+            buf[idx] = val;
+            poison_u64_bp(buf, val, idx + 1u64)
+        },
+        false -> {}
+    }
+}
+
+machine fill_methods_96(
+    methods: @mutable [u32],
+    idx: u64
+)
+    requires idx <= 96u64 && methods.length >= 96u64
+    terminates by 96u64 - idx
+{
+    transition idx == 96u64 {
+        true -> {},
+        false -> {
+            methods[idx] = (500u64 + (95u64 - idx)) as u32;
+            fill_methods_96(methods, idx + 1u64)
+        }
+    }
+}
+
+machine fill_calling_apps_96(
+    apps: @mutable [|ss|::ServiceCallingApplication],
+    idx: u64,
+    reverse_order: bool,
+    single_req: bool,
+    req_override: u32
+)
+    requires idx <= 96u64 && apps.length >= 96u64
+    terminates by 96u64 - idx
+{
+    transition idx == 96u64 {
+        true -> {},
+        false -> {
+            let k: u64 = match reverse_order {
+                true -> 95u64 - idx,
+                false -> idx
+            };
+            let req: u32 = match single_req {
+                true -> req_override,
+                false -> (500u64 + k) as u32
+            };
+            mutable commit: [u8; 32];
+            mutable prom: [u8; 32];
+            commit[0u64] = ((k % 250u64) + 1u64) as u8;
+            prom[0u64] = ((k % 250u64) + 2u64) as u8;
+            apps[idx] = |ss|::ServiceCallingApplication {
+                requirement: req,
+                abi_requirement: req,
+                abi_key_hash: 100000u64 + k * 131u64,
+                plan: |ss|::ServiceCallingPlan {
+                    report_fingerprint: 1u64 + k,
+                    commitment: commit,
+                    promise: prom
+                }
+            };
+            fill_calling_apps_96(apps, idx + 1u64, reverse_order, single_req, req_override)
+        }
+    }
+}
+
+machine fill_long_text_96(
+    buf: @mutable [u8],
+    idx: u64
+)
+    requires idx <= 96u64 && buf.length >= 96u64
+    terminates by 96u64 - idx
+{
+    transition idx == 96u64 {
+        true -> {},
+        false -> {
+            buf[idx] = (65u64 + (idx % 26u64)) as u8;
+            fill_long_text_96(buf, idx + 1u64)
+        }
+    }
+}
+
+public machine test_service_schemas_indexed_and_unbounded_binding_summary(
+    bufs: @mutable BuildProvidersTestBufs
+)
+    satisfies BuildProvidersTests::run
+    crashes? Trap
+{
+    // 1. Validate 96 methods & 96 calling applications (> legacy MAX_METHODS=32 / MAX_CALLING_APPS=32)
+    //    on poisoned prime (127) and exact 100%-load (96) open-addressed tables.
+    mutable methods_96: [u32; 96];
+    mutable apps_96: [|ss|::ServiceCallingApplication; 96];
+    fill_methods_96(@mutable methods_96[..], 0u64);
+    fill_calling_apps_96(@mutable apps_96[..], 0u64, false, false, 0u32);
+
+    mutable m_slots_prime: [u64; 127];
+    mutable a_slots_prime: [u64; 127];
+    poison_u64_bp(@mutable m_slots_prime[..], 555u64, 0u64);
+    poison_u64_bp(@mutable a_slots_prime[..], 555u64, 0u64);
+    require_true(|pe|::prov_schema_validate_calling_applications_indexed(@methods_96[..], @apps_96[..], @mutable m_slots_prime[..], @mutable a_slots_prime[..]) == |ss|::SCHEMA_OK);
+
+    mutable m_slots_exact: [u64; 96];
+    mutable a_slots_exact: [u64; 96];
+    poison_u64_bp(@mutable m_slots_exact[..], 999u64, 0u64);
+    poison_u64_bp(@mutable a_slots_exact[..], 999u64, 0u64);
+    require_true(|pe|::prov_schema_validate_calling_applications_indexed(@methods_96[..], @apps_96[..], @mutable m_slots_exact[..], @mutable a_slots_exact[..]) == |ss|::SCHEMA_OK);
+
+    // 1b. Fail-closed negative twins for schema_validate_calling_applications_indexed.
+    // Undersized method_slots / abi_slots -> SCHEMA_ERR_CAPACITY.
+    require_true(|pe|::prov_schema_validate_calling_applications_indexed(
+        @methods_96[..],
+        @apps_96[..],
+        @mutable m_slots_exact[0u64..40u64],
+        @mutable a_slots_exact[..]
+    ) == |ss|::SCHEMA_ERR_CAPACITY);
+    require_true(|pe|::prov_schema_validate_calling_applications_indexed(
+        @methods_96[..],
+        @apps_96[..],
+        @mutable m_slots_exact[..],
+        @mutable a_slots_exact[0u64..40u64]
+    ) == |ss|::SCHEMA_ERR_CAPACITY);
+
+    // Foreign requirement -> SCHEMA_ERR_FOREIGN_OR_DUPLICATE_REQ.
+    let saved_app: |ss|::ServiceCallingApplication = apps_96[95u64];
+    apps_96[95u64].requirement = 9999u32;
+    apps_96[95u64].abi_requirement = 9999u32;
+    require_true(|pe|::prov_schema_validate_calling_applications_indexed(@methods_96[..], @apps_96[..], @mutable m_slots_prime[..], @mutable a_slots_prime[..]) == |ss|::SCHEMA_ERR_FOREIGN_OR_DUPLICATE_REQ);
+    apps_96[95u64] = saved_app;
+
+    // Duplicate abi_key_hash -> SCHEMA_ERR_FOREIGN_OR_DUPLICATE_REQ.
+    apps_96[95u64].abi_key_hash = apps_96[0u64].abi_key_hash;
+    require_true(|pe|::prov_schema_validate_calling_applications_indexed(@methods_96[..], @apps_96[..], @mutable m_slots_prime[..], @mutable a_slots_prime[..]) == |ss|::SCHEMA_ERR_FOREIGN_OR_DUPLICATE_REQ);
+    apps_96[95u64] = saved_app;
+
+    // ABI requirement mismatch -> SCHEMA_ERR_ABI_IDENTITY_MISMATCH.
+    apps_96[95u64].abi_requirement = 500u32;
+    require_true(|pe|::prov_schema_validate_calling_applications_indexed(@methods_96[..], @apps_96[..], @mutable m_slots_prime[..], @mutable a_slots_prime[..]) == |ss|::SCHEMA_ERR_ABI_IDENTITY_MISMATCH);
+    apps_96[95u64] = saved_app;
+
+    // Empty plan evidence -> SCHEMA_ERR_EMPTY_PLAN_EVIDENCE.
+    apps_96[95u64].plan.report_fingerprint = 0u64;
+    require_true(|pe|::prov_schema_validate_calling_applications_indexed(@methods_96[..], @apps_96[..], @mutable m_slots_prime[..], @mutable a_slots_prime[..]) == |ss|::SCHEMA_ERR_EMPTY_PLAN_EVIDENCE);
+    apps_96[95u64] = saved_app;
+
+    // 2. Indexed O(L + R) schema_calling_matches_indexed on 96 left vs 96 reversed right apps
+    //    on poisoned prime (127) and exact 100%-load (96) tables, plus duplicate abi_key_hash multi-map parity.
+    mutable left_96: [|ss|::ServiceCallingApplication; 96];
+    mutable right_96: [|ss|::ServiceCallingApplication; 96];
+    fill_calling_apps_96(@mutable left_96[..], 0u64, false, true, 700u32);
+    fill_calling_apps_96(@mutable right_96[..], 0u64, true, true, 800u32);
+    poison_u64_bp(@mutable a_slots_prime[..], 123u64, 0u64);
+    require_true(|pe|::prov_schema_calling_matches_indexed(
+        @left_96[..],
+        700u32,
+        @right_96[..],
+        800u32,
+        |ss|::AGREE_EXACT_APPLICATION,
+        @mutable a_slots_prime[..]
+    ));
+    poison_u64_bp(@mutable a_slots_exact[..], 321u64, 0u64);
+    require_true(|pe|::prov_schema_calling_matches_indexed(
+        @left_96[..],
+        700u32,
+        @right_96[..],
+        800u32,
+        |ss|::AGREE_EXACT_APPLICATION,
+        @mutable a_slots_exact[..]
+    ));
+
+    // Duplicate abi_key_hash with distinct plans: second entry in right agrees (multi-map probe parity).
+    let saved_l1: |ss|::ServiceCallingApplication = left_96[1u64];
+    let saved_r94: |ss|::ServiceCallingApplication = right_96[94u64];
+    left_96[1u64].abi_key_hash = left_96[0u64].abi_key_hash;
+    right_96[94u64].abi_key_hash = right_96[95u64].abi_key_hash;
+    require_true(|pe|::prov_schema_calling_matches_indexed(
+        @left_96[..],
+        700u32,
+        @right_96[..],
+        800u32,
+        |ss|::AGREE_EXACT_APPLICATION,
+        @mutable a_slots_prime[..]
+    ));
+    left_96[1u64] = saved_l1;
+    right_96[94u64] = saved_r94;
+
+    // Agreement mode differentiation (AGREE_PLAN_PROMISE vs AGREE_EXACT_APPLICATION).
+    right_96[0u64].plan.report_fingerprint = right_96[0u64].plan.report_fingerprint ^ 1u64;
+    require_true(!|pe|::prov_schema_calling_matches_indexed(
+        @left_96[..],
+        700u32,
+        @right_96[..],
+        800u32,
+        |ss|::AGREE_EXACT_APPLICATION,
+        @mutable a_slots_prime[..]
+    ));
+    require_true(|pe|::prov_schema_calling_matches_indexed(@left_96[..], 700u32, @right_96[..], 800u32, |ss|::AGREE_PLAN_PROMISE, @mutable a_slots_prime[..]));
+
+    // Undersized right_slots fails closed with false.
+    require_true(!|pe|::prov_schema_calling_matches_indexed(
+        @left_96[..],
+        700u32,
+        @right_96[..],
+        800u32,
+        |ss|::AGREE_PLAN_PROMISE,
+        @mutable a_slots_exact[0u64..40u64]
+    ));
+
+    // 3. encode_provider_binding_summary_slices lifts the 64-byte MAX_TEXT_LEN cap and matches legacy digest.
+    mutable long_text: [u8; 96];
+    fill_long_text_96(@mutable long_text[..], 0u64);
+    mutable pkg_d: [u8; 32];
+    mutable rec_d: [u8; 32];
+    mutable sel_d: [u8; 32];
+    pkg_d[0u64] = 11u8;
+    rec_d[0u64] = 22u8;
+    sel_d[0u64] = 33u8;
+
+    mutable enc_long: |dde|::DomainDigestEncoder;
+    |ss|::provider_plan_encoder_init(@mutable enc_long);
+    require_true(|pe|::prov_encode_provider_binding_summary_slices(
+        @mutable enc_long,
+        |ss|::BIND_CHECKED_ADAPTER,
+        0i64,
+        @long_text[..],
+        true,
+        @pkg_d[..],
+        @rec_d[..],
+        @sel_d[..]
+    ));
+    let long_digest: [u8; 32] = |dde|::dde_finish(@enc_long);
+    require_true(!|acc|::digest32_is_zero(@long_digest[..]));
+
+    // Exact digest parity with legacy encode_provider_binding_summary for 32-byte text_a.
+    mutable leg_b: |ss|::ProviderBindingSummary;
+    leg_b.kind = |ss|::BIND_FUNCTION_FIELD;
+    leg_b.text_a_len = 8u64;
+    leg_b.text_a[0u64] = 65u8;
+    leg_b.text_a[1u64] = 66u8;
+    leg_b.text_a[2u64] = 67u8;
+    leg_b.text_a[3u64] = 68u8;
+    leg_b.text_a[4u64] = 69u8;
+    leg_b.text_a[5u64] = 70u8;
+    leg_b.text_a[6u64] = 71u8;
+    leg_b.text_a[7u64] = 72u8;
+    leg_b.receipt_digest = rec_d;
+    leg_b.selector_digest = sel_d;
+    mutable enc_a: |dde|::DomainDigestEncoder;
+    mutable enc_b: |dde|::DomainDigestEncoder;
+    |ss|::provider_plan_encoder_init(@mutable enc_a);
+    |ss|::provider_plan_encoder_init(@mutable enc_b);
+    require_true(|ss|::encode_provider_binding_summary(@mutable enc_a, @leg_b));
+    require_true(|pe|::prov_encode_provider_binding_summary_slices(
+        @mutable enc_b,
+        |ss|::BIND_FUNCTION_FIELD,
+        0i64,
+        @long_text[0u64..8u64],
+        false,
+        @pkg_d[..],
+        @rec_d[..],
+        @sel_d[..]
+    ));
+    let da: [u8; 32] = |dde|::dde_finish(@enc_a);
+    let db: [u8; 32] = |dde|::dde_finish(@enc_b);
+    require_true(|acc|::digest32_eq(@da[..], @db[..]));
+
+    // Fail-closed negative twins: invalid kind and short digest slice return false.
+    require_true(!|pe|::prov_encode_provider_binding_summary_slices(@mutable enc_b, 99u8, 0i64, @long_text[..], false, @pkg_d[..], @rec_d[..], @sel_d[..]));
+    require_true(!|pe|::prov_encode_provider_binding_summary_slices(
+        @mutable enc_b,
+        |ss|::BIND_IMPORT,
+        0i64,
+        @long_text[..],
+        false,
+        @pkg_d[0u64..16u64],
+        @rec_d[..],
+        @sel_d[..]
+    ));
+}

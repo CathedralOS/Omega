@@ -281,3 +281,36 @@ public machine prov_schema_calling_matches_slice(
 ) -> bool {
     |ss|::schema_calling_matches_slice(left_apps, left_req, right_apps, right_req, agreement)
 }
+
+public machine prov_schema_validate_calling_applications_indexed(
+    method_requirements: @[u32],
+    calling_applications: @[|ss|::ServiceCallingApplication],
+    method_slots: @mutable [u64],
+    abi_slots: @mutable [u64]
+) -> u8 {
+    |ss|::schema_validate_calling_applications_indexed(method_requirements, calling_applications, method_slots, abi_slots)
+}
+
+public machine prov_schema_calling_matches_indexed(
+    left_apps: @[|ss|::ServiceCallingApplication],
+    left_req: u32,
+    right_apps: @[|ss|::ServiceCallingApplication],
+    right_req: u32,
+    agreement: u8,
+    right_slots: @mutable [u64]
+) -> bool {
+    |ss|::schema_calling_matches_indexed(left_apps, left_req, right_apps, right_req, agreement, right_slots)
+}
+
+public machine prov_encode_provider_binding_summary_slices(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    kind: u8,
+    number_or_slot: i64,
+    text_a: @[u8],
+    has_package: bool,
+    package_digest: @[u8],
+    receipt_digest: @[u8],
+    selector_digest: @[u8]
+) -> bool {
+    |ss|::encode_provider_binding_summary_slices(enc, kind, number_or_slot, text_a, has_package, package_digest, receipt_digest, selector_digest)
+}
