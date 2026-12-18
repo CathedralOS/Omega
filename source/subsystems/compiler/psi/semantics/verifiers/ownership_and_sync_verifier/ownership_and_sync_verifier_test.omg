@@ -2093,3 +2093,417 @@ public machine test_unbounded_sync_and_borrows_verifier_slices_and_fail_closed_b
     test_stage6_7_suspension_slices();
     test_stage8_10_borrows_shared_mut_slices(bundle);
 }
+
+machine init_lock_protocol_chain(
+    events: @mutable [|lock_order_checks|::ProtocolEventRow],
+    initial_stores: @mutable [|lock_order_checks|::InitialStoreRow],
+    edge_count: u64,
+    idx: u64
+)
+    requires edge_count <= 32u64
+    requires edge_count <= initial_stores.length
+    requires edge_count + edge_count <= events.length
+    requires idx <= edge_count
+    terminates by edge_count - idx
+{
+    transition idx == edge_count {
+        true -> {},
+        false -> {
+            let wait_while_zero: |lock_order_checks|::SpinCond = |lock_order_checks|::SpinCond { positive: true, target: 0u64 };
+            let res_id: u64 = idx + 1u64;
+            initial_stores[idx] = |lock_order_checks|::InitialStoreRow { resource: res_id, value: 0u64 };
+            // Place each worker's wait before its write so worker k+1 waits on signal k+1 before writing signal k+2.
+            events[idx] = |lock_order_checks|::ProtocolEventRow {
+                worker: idx + 1u64,
+                kind: |lock_order_checks|::EV_WAIT_SIGNAL,
+                resource: res_id,
+                is_local: false,
+                cond: wait_while_zero,
+                value: 0u64,
+                guaranteed: false
+            };
+            events[edge_count + idx] = |lock_order_checks|::ProtocolEventRow {
+                worker: idx,
+                kind: |lock_order_checks|::EV_WRITE_SIGNAL,
+                resource: res_id,
+                is_local: false,
+                cond: wait_while_zero,
+                value: 1u64,
+                guaranteed: true
+            };
+            init_lock_protocol_chain(events, initial_stores, edge_count, idx + 1u64)
+        }
+    }
+}
+
+machine init_owned_type_chain(
+    types: @mutable [|lock_order_transfer|::OwnedType],
+    fields: @mutable [|lock_order_transfer|::OwnedField],
+    count: u64,
+    idx: u64
+)
+    requires count >= 2u64
+    requires count <= 64u64
+    requires count <= types.length
+    requires count - 1u64 <= fields.length
+    requires idx <= count
+    terminates by count - idx
+{
+    transition idx == count {
+        true -> {},
+        false -> {
+            match idx + 1u64 < count {
+                true -> {
+                    types[idx] = |lock_order_transfer|::OwnedType {
+                        id: idx + 1u64,
+                        shape: |lock_order_transfer|::SHAPE_RECORD,
+                        has_erased_lifetimes: false,
+                        element_type: 0u64,
+                        fields_start: idx,
+                        fields_len: 1u64
+                    };
+                    fields[idx] = |lock_order_transfer|::OwnedField {
+                        kind: |lock_order_transfer|::FIELD_STRUCTURAL,
+                        target_type: idx + 2u64,
+                        is_erased: false
+                    };
+                },
+                false -> {
+                    types[idx] = |lock_order_transfer|::OwnedType {
+                        id: idx + 1u64,
+                        shape: |lock_order_transfer|::SHAPE_OWNED_LEAF,
+                        has_erased_lifetimes: false,
+                        element_type: 0u64,
+                        fields_start: 0u64,
+                        fields_len: 0u64
+                    };
+                }
+            };
+            init_owned_type_chain(types, fields, count, idx + 1u64)
+        }
+    }
+}
+
+machine init_order_edge_chain(
+    edges: @mutable [|lock_orchestration|::OrderEdge],
+    count: u64,
+    idx: u64
+)
+    requires count <= 64u64
+    requires count <= edges.length
+    requires idx <= count
+    terminates by count - idx
+{
+    transition idx == count {
+        true -> {},
+        false -> {
+            edges[idx] = |lock_orchestration|::OrderEdge {
+                before: |lock_orchestration|::LockKey {
+                    kind: |lock_orchestration|::SUBJECT_FORMAL,
+                    root_id: 0u64,
+                    field_id: idx + 1u64
+                },
+                after: |lock_orchestration|::LockKey {
+                    kind: |lock_orchestration|::SUBJECT_FORMAL,
+                    root_id: 0u64,
+                    field_id: idx + 2u64
+                },
+                machine_id: 1u64,
+                operation_id: idx + 1u64
+            };
+            init_order_edge_chain(edges, count, idx + 1u64)
+        }
+    }
+}
+
+machine test_lock_stage1_resources_slices()
+    crashes? Trap
+{
+    // 6 base segments + 6 suffix segments = 12 extended segments (> 8 legacy cap).
+    let base_path: [|lock_order_types|::PathSeg; 6] = [
+        |lock_order_types|::PathSeg { kind: |lock_order_types|::SEG_FIELD, value: 1u64 },
+        |lock_order_types|::PathSeg { kind: |lock_order_types|::SEG_FIELD, value: 2u64 },
+        |lock_order_types|::PathSeg { kind: |lock_order_types|::SEG_FIELD, value: 3u64 },
+        |lock_order_types|::PathSeg { kind: |lock_order_types|::SEG_FIELD, value: 4u64 },
+        |lock_order_types|::PathSeg { kind: |lock_order_types|::SEG_FIELD, value: 5u64 },
+        |lock_order_types|::PathSeg { kind: |lock_order_types|::SEG_FIELD, value: 6u64 }
+    ];
+    let suffix_path: [|lock_order_types|::PathSeg; 6] = [
+        |lock_order_types|::PathSeg { kind: |lock_order_types|::SEG_FIELD, value: 7u64 },
+        |lock_order_types|::PathSeg { kind: |lock_order_types|::SEG_FIELD, value: 8u64 },
+        |lock_order_types|::PathSeg { kind: |lock_order_types|::SEG_FIELD, value: 9u64 },
+        |lock_order_types|::PathSeg { kind: |lock_order_types|::SEG_FIELD, value: 10u64 },
+        |lock_order_types|::PathSeg { kind: |lock_order_types|::SEG_FIELD, value: 11u64 },
+        |lock_order_types|::PathSeg { kind: |lock_order_types|::SEG_FIELD, value: 12u64 }
+    ];
+    mutable extended_buf: [|lock_order_types|::PathSeg; 12];
+    let regions: [|lock_order_types|::LockResourceSpec; 0] = [];
+    let segs: [|lock_order_types|::PathSeg; 2] = [
+        |lock_order_types|::PathSeg { kind: |lock_order_types|::SEG_FIELD, value: 10u64 },
+        |lock_order_types|::PathSeg { kind: |lock_order_types|::SEG_FIELD, value: 20u64 }
+    ];
+    let cfg: |lock_order_verifier|::LockResourceScalarConfig = |lock_order_verifier|::LockResourceScalarConfig {
+        first_resource: |lock_order_types|::LockResourceSpec {
+            kind: |lock_order_types|::RES_FORMAL,
+            owner_id: 0u64,
+            path_start: 0u64,
+            path_len: 1u64,
+            regions_start: 0u64,
+            regions_len: 0u64
+        },
+        second_resource: |lock_order_types|::LockResourceSpec {
+            kind: |lock_order_types|::RES_FORMAL,
+            owner_id: 0u64,
+            path_start: 1u64,
+            path_len: 1u64,
+            regions_start: 0u64,
+            regions_len: 0u64
+        },
+        require_resources_disjoint: true
+    };
+
+    let ok_res: |refusals|::PillarVerifyOutcome = |lock_order_verifier|::verify_lock_resources_slices(
+        @cfg,
+        @base_path[..],
+        @suffix_path[..],
+        @mutable extended_buf[..],
+        @regions[..],
+        @segs[..]
+    );
+    require_true(|refusals|::pillar_refusal_code(ok_res) == 0u8);
+
+    // Negative twin: undersized extended_buf (8 < 12) fails closed.
+    let small_buf: |refusals|::PillarVerifyOutcome = |lock_order_verifier|::verify_lock_resources_slices(
+        @cfg,
+        @base_path[..],
+        @suffix_path[..],
+        @mutable extended_buf[0u64..8u64],
+        @regions[..],
+        @segs[..]
+    );
+    require_true(|refusals|::pillar_refusal_code(small_buf) == |refusals|::REFUSAL_LOCK_RESOURCE_CONFLICT);
+}
+
+machine test_lock_stage2_3_acquisition_transfer_slices()
+    crashes? Trap
+{
+    // 10 workers (> 8 legacy cap) & 18 protocol events (> 8 legacy cap),
+    // 36 owned types (> 32 legacy bitmask cap), and 12 merged held locks (> 8 legacy cap).
+    mutable events: [|lock_order_checks|::ProtocolEventRow; 18];
+    mutable init_stores: [|lock_order_checks|::InitialStoreRow; 9];
+    init_lock_protocol_chain(@mutable events[..], @mutable init_stores[..], 9u64, 0u64);
+    mutable signals: [|lock_order_checks|::ResourceEntry; 16];
+    mutable locks: [|lock_order_checks|::ResourceEntry; 4];
+    mutable signal_flags: [u8; 16];
+    mutable lock_owner: [u64; 4];
+    mutable held_locks: [bool; 4];
+    mutable cursors: [u64; 10];
+
+    mutable owned_types: [|lock_order_transfer|::OwnedType; 36];
+    mutable owned_fields: [|lock_order_transfer|::OwnedField; 35];
+    init_owned_type_chain(@mutable owned_types[..], @mutable owned_fields[..], 36u64, 0u64);
+    mutable owned_seen: [bool; 36];
+    mutable owned_stack: [u64; 36];
+
+    let existing_held: [|lock_order_transfer|::HeldLock; 6] = [
+        |lock_order_transfer|::HeldLock { resource_id: 1u64, condition: 0u64 },
+        |lock_order_transfer|::HeldLock { resource_id: 3u64, condition: 0u64 },
+        |lock_order_transfer|::HeldLock { resource_id: 5u64, condition: 0u64 },
+        |lock_order_transfer|::HeldLock { resource_id: 7u64, condition: 0u64 },
+        |lock_order_transfer|::HeldLock { resource_id: 9u64, condition: 0u64 },
+        |lock_order_transfer|::HeldLock { resource_id: 11u64, condition: 0u64 }
+    ];
+    let incoming_held: [|lock_order_transfer|::HeldLock; 6] = [
+        |lock_order_transfer|::HeldLock { resource_id: 2u64, condition: 0u64 },
+        |lock_order_transfer|::HeldLock { resource_id: 4u64, condition: 0u64 },
+        |lock_order_transfer|::HeldLock { resource_id: 6u64, condition: 0u64 },
+        |lock_order_transfer|::HeldLock { resource_id: 8u64, condition: 0u64 },
+        |lock_order_transfer|::HeldLock { resource_id: 10u64, condition: 0u64 },
+        |lock_order_transfer|::HeldLock { resource_id: 12u64, condition: 0u64 }
+    ];
+    mutable merged_held: [|lock_order_transfer|::HeldLock; 12];
+
+    let cfg: |lock_order_verifier|::LockAcquisitionAndTransferScalarConfig = |lock_order_verifier|::LockAcquisitionAndTransferScalarConfig {
+        acquisition_update_kind: |lock_order_checks|::UPDATE_COMPARE_EXCHANGE,
+        acquisition_expected: 0u64,
+        acquisition_replacement: 1u64,
+        acquisition_while_cond: |lock_order_checks|::SpinCond { positive: false, target: 0u64 },
+        protocol_worker_count: 10u64,
+        owned_root_type: 1u64
+    };
+
+    let ok_res: |refusals|::PillarVerifyOutcome = |lock_order_verifier|::verify_lock_acquisition_and_transfer_slices(
+        @cfg,
+        @events[..],
+        @init_stores[..],
+        @mutable signals[..],
+        @mutable locks[..],
+        @mutable signal_flags[..],
+        @mutable lock_owner[..],
+        @mutable held_locks[..],
+        @mutable cursors[..],
+        @owned_types[..],
+        @owned_fields[..],
+        @mutable owned_seen[..],
+        @mutable owned_stack[..],
+        @existing_held[..],
+        @incoming_held[..],
+        @mutable merged_held[..]
+    );
+    require_true(|refusals|::pillar_refusal_code(ok_res) == 0u8);
+
+    // Negative twin: undersized worker cursors (8 < 10) fails closed.
+    let small_cursors: |refusals|::PillarVerifyOutcome = |lock_order_verifier|::verify_lock_acquisition_and_transfer_slices(
+        @cfg,
+        @events[..],
+        @init_stores[..],
+        @mutable signals[..],
+        @mutable locks[..],
+        @mutable signal_flags[..],
+        @mutable lock_owner[..],
+        @mutable held_locks[..],
+        @mutable cursors[0u64..8u64],
+        @owned_types[..],
+        @owned_fields[..],
+        @mutable owned_seen[..],
+        @mutable owned_stack[..],
+        @existing_held[..],
+        @incoming_held[..],
+        @mutable merged_held[..]
+    );
+    require_true(|refusals|::pillar_refusal_code(small_cursors) == |refusals|::REFUSAL_LOCK_ACQUISITION_PROTOCOL);
+
+    // Negative twin: undersized owned_seen scratch (16 < 36) fails closed.
+    let small_seen: |refusals|::PillarVerifyOutcome = |lock_order_verifier|::verify_lock_acquisition_and_transfer_slices(
+        @cfg,
+        @events[..],
+        @init_stores[..],
+        @mutable signals[..],
+        @mutable locks[..],
+        @mutable signal_flags[..],
+        @mutable lock_owner[..],
+        @mutable held_locks[..],
+        @mutable cursors[..],
+        @owned_types[..],
+        @owned_fields[..],
+        @mutable owned_seen[0u64..16u64],
+        @mutable owned_stack[..],
+        @existing_held[..],
+        @incoming_held[..],
+        @mutable merged_held[..]
+    );
+    require_true(|refusals|::pillar_refusal_code(small_seen) == |refusals|::REFUSAL_LOCK_TRANSFER_OWNERSHIP);
+
+    // Negative twin: undersized merged_held_locks output (8 < 12) fails closed.
+    let small_merge: |refusals|::PillarVerifyOutcome = |lock_order_verifier|::verify_lock_acquisition_and_transfer_slices(
+        @cfg,
+        @events[..],
+        @init_stores[..],
+        @mutable signals[..],
+        @mutable locks[..],
+        @mutable signal_flags[..],
+        @mutable lock_owner[..],
+        @mutable held_locks[..],
+        @mutable cursors[..],
+        @owned_types[..],
+        @owned_fields[..],
+        @mutable owned_seen[..],
+        @mutable owned_stack[..],
+        @existing_held[..],
+        @incoming_held[..],
+        @mutable merged_held[0u64..8u64]
+    );
+    require_true(|refusals|::pillar_refusal_code(small_merge) == |refusals|::REFUSAL_LOCK_TRANSFER_OWNERSHIP);
+
+    // Negative twin: non-owned leaf at depth 35 (beyond 32-type bitmask cap) is caught.
+    owned_types[35u64].shape = |lock_order_transfer|::SHAPE_BORROW_OR_OPAQUE;
+    let bad_leaf: |refusals|::PillarVerifyOutcome = |lock_order_verifier|::verify_lock_acquisition_and_transfer_slices(
+        @cfg,
+        @events[..],
+        @init_stores[..],
+        @mutable signals[..],
+        @mutable locks[..],
+        @mutable signal_flags[..],
+        @mutable lock_owner[..],
+        @mutable held_locks[..],
+        @mutable cursors[..],
+        @owned_types[..],
+        @owned_fields[..],
+        @mutable owned_seen[..],
+        @mutable owned_stack[..],
+        @existing_held[..],
+        @incoming_held[..],
+        @mutable merged_held[..]
+    );
+    require_true(|refusals|::pillar_refusal_code(bad_leaf) == |refusals|::REFUSAL_LOCK_TRANSFER_OWNERSHIP);
+}
+
+machine test_lock_stage8_orchestration_slices(
+    bundle: @mutable |verifier|::OwnershipAndSyncBundle
+)
+    crashes? Trap
+{
+    init_valid_bundle(bundle);
+    // 16 acyclic order edges (> 8 legacy cap): 1 -> 2 -> ... -> 17.
+    mutable edges: [|lock_orchestration|::OrderEdge; 17];
+    init_order_edge_chain(@mutable edges[..], 16u64, 0u64);
+    mutable reached: [bool; 17];
+    let empty_events: [|lock_orchestration|::ProtoEvent; 0] = [];
+    let cfg: |lock_order_verifier|::LockOrchestrationScalarConfig = |lock_order_verifier|::LockOrchestrationScalarConfig {
+        worker_gate_state: bundle.lock_order.worker_gate_state
+    };
+
+    let ok_res: |refusals|::PillarVerifyOutcome = |lock_order_verifier|::verify_global_lock_order_slices(
+        @cfg,
+        @edges[0u64..16u64],
+        @mutable reached[..],
+        @empty_events[..],
+        @empty_events[..]
+    );
+    require_true(|refusals|::pillar_refusal_code(ok_res) == 0u8);
+
+    // Negative twin: undersized reached scratch (8 < 16) fails closed.
+    let small_reached: |refusals|::PillarVerifyOutcome = |lock_order_verifier|::verify_global_lock_order_slices(
+        @cfg,
+        @edges[0u64..16u64],
+        @mutable reached[0u64..8u64],
+        @empty_events[..],
+        @empty_events[..]
+    );
+    require_true(|refusals|::pillar_refusal_code(small_reached) == |refusals|::REFUSAL_LOCK_ORDER_CYCLE);
+
+    // Negative twin: back-edge 17 -> 1 at index 16 creates a 17-edge cycle.
+    edges[16u64] = |lock_orchestration|::OrderEdge {
+        before: |lock_orchestration|::LockKey {
+            kind: |lock_orchestration|::SUBJECT_FORMAL,
+            root_id: 0u64,
+            field_id: 17u64
+        },
+        after: |lock_orchestration|::LockKey {
+            kind: |lock_orchestration|::SUBJECT_FORMAL,
+            root_id: 0u64,
+            field_id: 1u64
+        },
+        machine_id: 2u64,
+        operation_id: 99u64
+    };
+    let cyc_res: |refusals|::PillarVerifyOutcome = |lock_order_verifier|::verify_global_lock_order_slices(
+        @cfg,
+        @edges[..],
+        @mutable reached[..],
+        @empty_events[..],
+        @empty_events[..]
+    );
+    require_true(|refusals|::pillar_refusal_code(cyc_res) == |refusals|::REFUSAL_LOCK_ORDER_CYCLE);
+}
+
+public machine test_unbounded_lock_order_verifier_slices_and_fail_closed_bounds(
+    bundle: @mutable |verifier|::OwnershipAndSyncBundle
+)
+    satisfies OwnershipAndSyncVerifierTests::run
+    crashes? Trap
+{
+    test_lock_stage1_resources_slices();
+    test_lock_stage2_3_acquisition_transfer_slices();
+    test_lock_stage8_orchestration_slices(bundle);
+}
