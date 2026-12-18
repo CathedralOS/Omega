@@ -7,7 +7,7 @@ use argument_binding.omg as ab;
 use complete_values.omg as cv;
 use custody.omg as cu;
 use field_stores.omg as fs;
-use memory_custody_entrypoints.omg as mce;
+use memory_custody.omg as mce;
 
 public trait InterpreterMemoryCustodyTests {
     machine run()

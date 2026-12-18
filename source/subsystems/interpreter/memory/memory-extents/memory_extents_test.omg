@@ -4,7 +4,7 @@
 use extent.omg as ext;
 use loans_and_claims.omg as lc;
 use mapping.omg as map;
-use memory_extents_entrypoints.omg as entry;
+use memory_extents.omg as entry;
 
 public trait InterpreterMemoryExtentsTests {
     machine run()
