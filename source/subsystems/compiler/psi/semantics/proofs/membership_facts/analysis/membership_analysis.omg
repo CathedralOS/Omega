@@ -6,6 +6,7 @@
 //   join-point intersection, invalidation/transfer/introduction, unmet call/premise/result checks
 
 public const MAX_NODES: u64 = 16u64;
+public const MAX_UNBOUNDED_NODES: u64 = 16384u64;
 
 public const DEP_VALUE_IMAGE: u8 = 0u8;
 public const DEP_REFERENT: u8 = 1u8;
@@ -58,6 +59,72 @@ public data DataflowResult [copy] {
     straight_line_steps: u64;
 }
 
+public data JoinCountResult [copy] {
+    ok: bool;
+    count: u64;
+}
+
+machine fill_bool_prefix(
+    buf: @mutable [bool],
+    count: u64,
+    value: bool,
+    idx: u64
+)
+    requires count <= buf.length && idx <= count
+    terminates by count - idx
+{
+    transition idx < count {
+        true -> {
+            buf[idx] = value;
+            fill_bool_prefix(buf, count, value, idx + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine zero_u64_prefix(
+    buf: @mutable [u64],
+    count: u64,
+    idx: u64
+)
+    requires count <= buf.length && idx <= count
+    terminates by count - idx
+{
+    transition idx < count {
+        true -> {
+            buf[idx] = 0u64;
+            zero_u64_prefix(buf, count, idx + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+/// Caller-owned slice variant of `identify_join_blocks` supporting unbounded
+/// block counts. Fails closed (`ok == false`) if `counts.length < is_join.length`.
+public machine identify_join_blocks_into(
+    entry_block: u64,
+    edge_targets: @[u64],
+    is_join: @mutable [bool],
+    counts: @mutable [u64]
+) -> JoinCountResult {
+    let n: u64 = is_join.length;
+    match counts.length < n {
+        true -> JoinCountResult { ok: false, count: 0u64 },
+        _ -> {
+            zero_u64_prefix(counts, n, 0u64);
+            match entry_block < n {
+                true -> {
+                    counts[entry_block] = 1u64;
+                },
+                _ -> {}
+            };
+            _ = count_targets_bounded(edge_targets, counts, n, 0u64);
+            let jc: u64 = mark_joins_bounded(@counts[..], is_join, n, 0u64, 0u64);
+            JoinCountResult { ok: true, count: jc }
+        }
+    }
+}
+
 /// 1:1 port of join-block detection (`entries.sort_unstable()` + `chunk_by`):
 /// marks every block ID in `0..num_blocks` that receives more than one arrival
 /// (including the initial arrival at `entry_block`).
@@ -66,32 +133,15 @@ public machine identify_join_blocks(
     edge_targets: @[u64],
     is_join: @mutable [bool]
 ) -> u64 {
-    mutable counts: [u64; 16] = [
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
-    ];
+    mutable counts: [u64; 16] = zero_value::<[u64; 16]>();
     match entry_block < 16u64 {
         true -> {
             counts[entry_block] = 1u64;
         },
         _ -> {}
     };
-    _ = count_targets(edge_targets, @mutable counts[..], 0u64);
-    mark_joins(@counts[..], is_join, 0u64, 0u64)
+    _ = count_targets_bounded(edge_targets, @mutable counts[..], 16u64, 0u64);
+    mark_joins_bounded(@counts[..], is_join, is_join.length, 0u64, 0u64)
 }
 
 /// 1:1 port of `declared_roots`: retains only facts with Case projections
@@ -167,6 +217,87 @@ machine validate_flow_graph_loop(
     }
 }
 
+/// Caller-owned slice variant of `run_membership_dataflow` supporting unbounded
+/// CFGs up to `MAX_UNBOUNDED_NODES` (16384). Zeroes all caller scratch slices on
+/// entry so buffers can be reused; fails closed with `STATUS_CAPACITY_OR_INVALID`
+/// if any slice is shorter than `nodes.length` or the graph is invalid.
+public machine run_membership_dataflow_into(
+    nodes: @[FlowNode],
+    edges: @[FlowEdge],
+    entry_node: u64,
+    entry_facts: u64,
+    return_promise_mask: u64,
+    terminates: bool,
+    final_before: @mutable [u64],
+    visited: @mutable [bool],
+    in_worklist: @mutable [bool],
+    is_join: @mutable [bool],
+    arrivals: @mutable [u64],
+    call_failed: @mutable [bool],
+    call_fail: @mutable [u64],
+    ret_visited: @mutable [bool],
+    ret_ok: @mutable [bool]
+) -> DataflowResult {
+    let invalid_result: DataflowResult = DataflowResult {
+        status: STATUS_CAPACITY_OR_INVALID,
+        blamed_site: 0u64,
+        iterations: 0u64,
+        straight_line_steps: 0u64
+    };
+    let n: u64 = nodes.length;
+    match n == 0u64 || n > MAX_UNBOUNDED_NODES || entry_node >= n || final_before.length < n || visited.length < n || in_worklist.length < n || is_join.length < n
+            || arrivals.length < n || call_failed.length < n || call_fail.length < n || ret_visited.length < n || ret_ok.length < n || !validate_flow_graph_loop(
+            nodes,
+            edges,
+            0u64
+        ) {
+        true -> invalid_result,
+        _ -> {
+            fill_bool_prefix(visited, n, false, 0u64);
+            fill_bool_prefix(in_worklist, n, false, 0u64);
+            fill_bool_prefix(is_join, n, false, 0u64);
+            zero_u64_prefix(arrivals, n, 0u64);
+            fill_bool_prefix(call_failed, n, false, 0u64);
+            zero_u64_prefix(call_fail, n, 0u64);
+            fill_bool_prefix(ret_visited, n, false, 0u64);
+            fill_bool_prefix(ret_ok, n, true, 0u64);
+
+            arrivals[entry_node] = 1u64;
+            _ = count_edge_arrivals_bounded(edges, arrivals, n, 0u64);
+            _ = mark_joins_bounded(@arrivals[..], is_join, n, 0u64, 0u64);
+
+            visited[entry_node] = true;
+            in_worklist[entry_node] = true;
+            final_before[entry_node] = entry_facts;
+
+            let init_pot: u64 = dataflow_potential(n, @visited[..], @in_worklist[..], @final_before[..], false, 0u64);
+            fixpoint_loop(
+                nodes,
+                edges,
+                return_promise_mask,
+                terminates,
+                @is_join[..],
+                visited,
+                in_worklist,
+                final_before,
+                call_failed,
+                call_fail,
+                ret_visited,
+                ret_ok,
+                false,
+                0u64,
+                0u64,
+                false,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                init_pot
+            )
+        }
+    }
+}
+
 public machine run_membership_dataflow(
     nodes: @[FlowNode],
     edges: @[FlowEdge],
@@ -182,189 +313,33 @@ public machine run_membership_dataflow(
         iterations: 0u64,
         straight_line_steps: 0u64
     };
-    match nodes.length == 0u64 || nodes.length > MAX_NODES || entry_node >= nodes.length || final_before.length < nodes.length || !validate_flow_graph_loop(
-            nodes,
-            edges,
-            0u64
-        ) {
+    match nodes.length == 0u64 || nodes.length > MAX_NODES {
         true -> invalid_result,
         _ -> {
-            mutable visited: [bool; 16] = [
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false
-            ];
-            mutable in_worklist: [bool; 16] = [
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false
-            ];
-            mutable is_join: [bool; 16] = [
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false
-            ];
-            mutable arrivals: [u64; 16] = [
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64
-            ];
-            arrivals[entry_node] = 1u64;
-            _ = count_edge_arrivals(edges, @mutable arrivals[..], 0u64);
-            _ = mark_joins(@arrivals[..], @mutable is_join[..], 0u64, 0u64);
-
-            mutable call_failed: [bool; 16] = [
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false
-            ];
-            mutable call_fail: [u64; 16] = [
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64
-            ];
-            mutable ret_visited: [bool; 16] = [
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false
-            ];
-            mutable ret_ok: [bool; 16] = [
-                true,
-                true,
-                true,
-                true,
-                true,
-                true,
-                true,
-                true,
-                true,
-                true,
-                true,
-                true,
-                true,
-                true,
-                true,
-                true
-            ];
-
-            visited[entry_node] = true;
-            in_worklist[entry_node] = true;
-            final_before[entry_node] = entry_facts;
-
-            let init_pot: u64 = dataflow_potential(nodes.length, @visited[..], @in_worklist[..], @final_before[..], false, 0u64);
-            fixpoint_loop(
+            mutable visited: [bool; 16] = zero_value::<[bool; 16]>();
+            mutable in_worklist: [bool; 16] = zero_value::<[bool; 16]>();
+            mutable is_join: [bool; 16] = zero_value::<[bool; 16]>();
+            mutable arrivals: [u64; 16] = zero_value::<[u64; 16]>();
+            mutable call_failed: [bool; 16] = zero_value::<[bool; 16]>();
+            mutable call_fail: [u64; 16] = zero_value::<[u64; 16]>();
+            mutable ret_visited: [bool; 16] = zero_value::<[bool; 16]>();
+            mutable ret_ok: [bool; 16] = zero_value::<[bool; 16]>();
+            run_membership_dataflow_into(
                 nodes,
                 edges,
+                entry_node,
+                entry_facts,
                 return_promise_mask,
                 terminates,
-                @is_join[..],
+                final_before,
                 @mutable visited[..],
                 @mutable in_worklist[..],
-                final_before,
+                @mutable is_join[..],
+                @mutable arrivals[..],
                 @mutable call_failed[..],
                 @mutable call_fail[..],
                 @mutable ret_visited[..],
-                @mutable ret_ok[..],
-                false,
-                0u64,
-                0u64,
-                false,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                init_pot
+                @mutable ret_ok[..]
             )
         }
     }
@@ -377,36 +352,45 @@ public data StepCarry [copy] {
     straight_inc: u64;
 }
 
-machine popcount64_loop(
-    mask: u64,
-    bit: u64,
-    acc: u64
+machine popcount16(
+    x: u64
 ) -> u64
-    requires bit <= 64u64 && acc <= bit
-    ensures result <= 64u64
-    terminates by 64u64 - bit
+    ensures result <= 16u64
 {
-    match bit < 64u64 {
-        false -> acc,
-        true -> {
-            let inc: u64 = match (mask & (1u64 << bit)) != 0u64 {
-                true -> 1u64,
-                false -> 0u64
-            };
-            popcount64_loop(mask, bit + 1u64, acc + inc)
-        }
+    let v: u64 = x & 0xFFFFu64;
+    let a: u64 = (v & 0x5555u64) + ((v >> 1u64) & 0x5555u64);
+    let b: u64 = (a & 0x3333u64) + ((a >> 2u64) & 0x3333u64);
+    let c: u64 = (b & 0x0F0Fu64) + ((b >> 4u64) & 0x0F0Fu64);
+    let d: u64 = (c & 0x00FFu64) + ((c >> 8u64) & 0x00FFu64);
+    match d <= 16u64 {
+        true -> d,
+        _ -> 16u64
     }
+}
+
+machine popcount64(
+    x: u64
+) -> u64
+    ensures result <= 64u64
+{
+    popcount16(x) + popcount16(x >> 16u64) + popcount16(x >> 32u64) + popcount16(x >> 48u64)
 }
 
 machine lattice_rank_loop(
     num_nodes: u64,
+    max_rank: u64,
     visited: @[bool],
     before: @[u64],
     idx: u64,
     acc: u64
 ) -> u64
-    requires num_nodes <= MAX_NODES && visited.length == MAX_NODES && before.length >= num_nodes && idx <= num_nodes && acc <= 1040u64
-    ensures result <= 1040u64
+    requires num_nodes <= MAX_UNBOUNDED_NODES
+        && max_rank == num_nodes * 65u64
+        && visited.length >= num_nodes
+        && before.length >= num_nodes
+        && idx <= num_nodes
+        && acc <= max_rank
+    ensures result <= max_rank
     terminates by num_nodes - idx
 {
     match idx < num_nodes {
@@ -414,14 +398,14 @@ machine lattice_rank_loop(
         true -> {
             let delta: u64 = match visited[idx] {
                 false -> 0u64,
-                true -> 1u64 + (64u64 - popcount64_loop(before[idx], 0u64, 0u64))
+                true -> 1u64 + (64u64 - popcount64(before[idx]))
             };
             let next_acc: u64 = acc + delta;
-            let clamped: u64 = match next_acc <= 1040u64 {
+            let clamped: u64 = match next_acc <= max_rank {
                 true -> next_acc,
-                false -> 1040u64
+                false -> max_rank
             };
-            lattice_rank_loop(num_nodes, visited, before, idx + 1u64, clamped)
+            lattice_rank_loop(num_nodes, max_rank, visited, before, idx + 1u64, clamped)
         }
     }
 }
@@ -432,8 +416,8 @@ machine count_pending_loop(
     idx: u64,
     acc: u64
 ) -> u64
-    requires num_nodes <= MAX_NODES && in_worklist.length == MAX_NODES && idx <= num_nodes && acc <= idx
-    ensures result <= MAX_NODES
+    requires num_nodes <= MAX_UNBOUNDED_NODES && in_worklist.length >= num_nodes && idx <= num_nodes && acc <= idx
+    ensures result <= num_nodes
     terminates by num_nodes - idx
 {
     match idx < num_nodes {
@@ -456,17 +440,19 @@ machine dataflow_potential(
     has_carry: bool,
     chain_len: u64
 ) -> u64
-    requires num_nodes <= MAX_NODES && visited.length == MAX_NODES && in_worklist.length == MAX_NODES && before.length >= num_nodes
-    ensures result <= 300848u64
+    requires num_nodes <= MAX_UNBOUNDED_NODES && visited.length >= num_nodes && in_worklist.length >= num_nodes && before.length >= num_nodes
 {
-    let rank: u64 = lattice_rank_loop(num_nodes, visited, before, 0u64, 0u64);
-    let rem_lattice: u64 = 1040u64 - rank;
+    let max_rank: u64 = num_nodes * 65u64;
+    let rank: u64 = lattice_rank_loop(num_nodes, max_rank, visited, before, 0u64, 0u64);
+    let rem_lattice: u64 = max_rank - rank;
     let pending: u64 = count_pending_loop(num_nodes, in_worklist, 0u64, 0u64);
-    let chain_budget: u64 = match has_carry && chain_len < 16u64 {
-        true -> 16u64 - chain_len,
+    let chain_budget: u64 = match has_carry && chain_len < num_nodes {
+        true -> num_nodes - chain_len,
         false -> 0u64
     };
-    289u64 * rem_lattice + 17u64 * pending + chain_budget
+    let stride_p: u64 = num_nodes + 1u64;
+    let stride_l: u64 = stride_p * stride_p;
+    stride_l * rem_lattice + stride_p * pending + chain_budget
 }
 
 machine fixpoint_loop(
@@ -492,16 +478,15 @@ machine fixpoint_loop(
     chain_len: u64,
     pot: u64
 ) -> DataflowResult
-    requires nodes.length <= MAX_NODES
+    requires nodes.length <= MAX_UNBOUNDED_NODES
         && before.length >= nodes.length
-        && is_join.length == MAX_NODES
-        && visited.length == MAX_NODES
-        && in_worklist.length == MAX_NODES
-        && call_failed.length == MAX_NODES
-        && call_fail.length == MAX_NODES
-        && ret_visited.length == MAX_NODES
-        && ret_ok.length == MAX_NODES
-        && pot <= 300848u64
+        && is_join.length >= nodes.length
+        && visited.length >= nodes.length
+        && in_worklist.length >= nodes.length
+        && call_failed.length >= nodes.length
+        && call_fail.length >= nodes.length
+        && ret_visited.length >= nodes.length
+        && ret_ok.length >= nodes.length
     terminates by pot
 {
     let next_pos: u64 = match has_carry {
@@ -579,9 +564,9 @@ machine fixpoint_loop(
                 true ->
                     match has_carry {
                         true ->
-                            match chain_len < 16u64 {
+                            match chain_len < nodes.length {
                                 true -> chain_len + 1u64,
-                                false -> 16u64
+                                false -> nodes.length
                             },
                         false -> 1u64
                     },
@@ -638,6 +623,10 @@ machine propagate_edges(
     off: u64
 ) -> StepCarry
     requires off <= succ_len
+        && before.length >= nodes.length
+        && is_join.length >= nodes.length
+        && visited.length >= nodes.length
+        && in_worklist.length >= nodes.length
     terminates by succ_len - off
 {
     let no_carry: StepCarry = StepCarry {
@@ -646,8 +635,7 @@ machine propagate_edges(
         next_facts: 0u64,
         straight_inc: 0u64
     };
-    match off >= succ_len || nodes.length > MAX_NODES || before.length < nodes.length || is_join.length < MAX_NODES || visited.length < MAX_NODES
-            || in_worklist.length < MAX_NODES {
+    match off >= succ_len {
         true -> no_carry,
         _ ->
             match succ_start <= edges.length && off < edges.length - succ_start {
@@ -708,11 +696,7 @@ machine finalize_result(
     iters: u64,
     straight_steps: u64
 ) -> DataflowResult
-    requires num_nodes <= MAX_NODES
-        && call_failed.length == MAX_NODES
-        && call_fail.length == MAX_NODES
-        && ret_visited.length == MAX_NODES
-        && ret_ok.length == MAX_NODES
+    requires call_failed.length >= num_nodes && call_fail.length >= num_nodes && ret_visited.length >= num_nodes && ret_ok.length >= num_nodes
 {
     let first_failed_index: u64 = find_first_failed_call(call_failed, num_nodes, 0u64);
     match first_failed_index < num_nodes {
@@ -806,19 +790,20 @@ machine any_return_failed(
     }
 }
 
-machine count_targets(
+machine count_targets_bounded(
     targets: @[u64],
     counts: @mutable [u64],
+    limit: u64,
     idx: u64
 ) -> u64
-    requires idx <= targets.length
+    requires limit <= counts.length && idx <= targets.length
     terminates by targets.length - idx
 {
     match idx >= targets.length {
         true -> 0u64,
         _ -> {
             let t: u64 = targets[idx];
-            match t < counts.length {
+            match t < limit {
                 true -> {
                     let prev: u64 = counts[t];
                     match prev < 1000000u64 {
@@ -830,24 +815,25 @@ machine count_targets(
                 },
                 _ -> {}
             };
-            count_targets(targets, counts, idx + 1u64)
+            count_targets_bounded(targets, counts, limit, idx + 1u64)
         }
     }
 }
 
-machine count_edge_arrivals(
+machine count_edge_arrivals_bounded(
     edges: @[FlowEdge],
     counts: @mutable [u64],
+    limit: u64,
     idx: u64
 ) -> u64
-    requires idx <= edges.length
+    requires limit <= counts.length && idx <= edges.length
     terminates by edges.length - idx
 {
     match idx >= edges.length {
         true -> 0u64,
         _ -> {
             let t: u64 = edges[idx].target;
-            match t < counts.length {
+            match t < limit {
                 true -> {
                     let prev: u64 = counts[t];
                     match prev < 1000000u64 {
@@ -859,21 +845,22 @@ machine count_edge_arrivals(
                 },
                 _ -> {}
             };
-            count_edge_arrivals(edges, counts, idx + 1u64)
+            count_edge_arrivals_bounded(edges, counts, limit, idx + 1u64)
         }
     }
 }
 
-machine mark_joins(
+machine mark_joins_bounded(
     counts: @[u64],
     is_join: @mutable [bool],
+    limit: u64,
     idx: u64,
     join_count: u64
 ) -> u64
-    requires idx <= is_join.length && join_count <= is_join.length
-    terminates by is_join.length - idx
+    requires limit <= is_join.length && idx <= limit && join_count <= limit
+    terminates by limit - idx
 {
-    match idx >= is_join.length {
+    match idx >= limit {
         true -> join_count,
         _ -> {
             let j: bool = match idx < counts.length {
@@ -881,11 +868,11 @@ machine mark_joins(
                 _ -> false
             };
             is_join[idx] = j;
-            let next_count: u64 = match j && join_count < is_join.length {
+            let next_count: u64 = match j && join_count < limit {
                 true -> join_count + 1u64,
                 _ -> join_count
             };
-            mark_joins(counts, is_join, idx + 1u64, next_count)
+            mark_joins_bounded(counts, is_join, limit, idx + 1u64, next_count)
         }
     }
 }
@@ -998,6 +985,18 @@ public data PendingPopResult [copy] {
     position: PositionKey;
 }
 
+public data PendingSliceInsertResult [copy] {
+    ok: bool;
+    inserted: bool;
+    new_len: u64;
+}
+
+public data PendingSlicePopResult [copy] {
+    found: bool;
+    position: PositionKey;
+    new_len: u64;
+}
+
 public data PendingPositionQueue [copy] {
     len: u64;
     heap: [PositionKey; 32];
@@ -1036,68 +1035,68 @@ public machine position_key_cmp(
     }
 }
 
-// 1:1 port of `PendingPositions::insert`: deduplicates queued positions and maintains
-// a binary min-heap over `(block_id, op_index)`.
-public machine pending_queue_insert(
-    q: @mutable PendingPositionQueue,
+/// Caller-owned unbounded min-heap insert mirroring `PendingPositions::insert`.
+/// Deduplicates queued positions and fails closed (`ok == false`) if `len > heap.length`
+/// or `heap` is full when inserting a new position.
+public machine pending_slice_insert(
+    heap: @mutable [PositionKey],
+    len: u64,
     pos: PositionKey
-) -> bool {
-    let n: u64 = q.len;
-    match n > PENDING_HEAP_CAP {
-        true -> false,
+) -> PendingSliceInsertResult {
+    match len > heap.length {
+        true -> PendingSliceInsertResult { ok: false, inserted: false, new_len: len },
         _ ->
-            match contains_pos(q, pos, n, 0u64) {
-                true -> false,
+            match contains_pos_slice(@heap[..], pos, len, 0u64) {
+                true -> PendingSliceInsertResult { ok: true, inserted: false, new_len: len },
                 _ ->
-                    match n < PENDING_HEAP_CAP {
+                    match len < heap.length {
                         true -> {
-                            q.heap[n] = pos;
-                            q.len = n + 1u64;
-                            sift_up(q, n);
-                            true
+                            heap[len] = pos;
+                            sift_up_slice(heap, len);
+                            PendingSliceInsertResult { ok: true, inserted: true, new_len: len + 1u64 }
                         },
-                        _ -> false
+                        _ -> PendingSliceInsertResult { ok: false, inserted: false, new_len: len }
                     }
             }
     }
 
-    machine contains_pos(
-        q: @PendingPositionQueue,
+    machine contains_pos_slice(
+        heap: @[PositionKey],
         needle: PositionKey,
         n: u64,
         idx: u64
     ) -> bool
-        requires idx <= n && n <= PENDING_HEAP_CAP
+        requires idx <= n && n <= heap.length
         terminates by n - idx
     {
         transition idx < n {
             false -> false,
             _ ->
-                match position_key_cmp(q.heap[idx], needle) == 0i8 {
+                match position_key_cmp(heap[idx], needle) == 0i8 {
                     true -> true,
-                    _ -> contains_pos(q, needle, n, idx + 1u64)
+                    _ -> contains_pos_slice(heap, needle, n, idx + 1u64)
                 }
         }
     }
 
-    machine sift_up(
-        q: @mutable PendingPositionQueue,
+    machine sift_up_slice(
+        heap: @mutable [PositionKey],
         idx: u64
     )
-        requires idx < PENDING_HEAP_CAP
+        requires idx < heap.length
         terminates by idx
     {
         transition idx > 0u64 {
             false -> {},
             _ -> {
                 let parent: u64 = (idx - 1u64) / 2u64;
-                match position_key_cmp(q.heap[idx], q.heap[parent]) < 0i8 {
+                match position_key_cmp(heap[idx], heap[parent]) < 0i8 {
                     true -> {
-                        let tmp: PositionKey = q.heap[parent];
-                        q.heap[parent] = q.heap[idx];
-                        q.heap[idx] = tmp;
+                        let tmp: PositionKey = heap[parent];
+                        heap[parent] = heap[idx];
+                        heap[idx] = tmp;
                         match parent < idx {
-                            true -> sift_up(q, parent),
+                            true -> sift_up_slice(heap, parent),
                             _ -> {}
                         }
                     },
@@ -1108,66 +1107,107 @@ public machine pending_queue_insert(
     }
 }
 
+/// Caller-owned unbounded min-heap pop mirroring `PendingPositions::pop_first`.
+public machine pending_slice_pop_first(
+    heap: @mutable [PositionKey],
+    len: u64
+) -> PendingSlicePopResult {
+    let empty: PositionKey = PositionKey { block_id: 0u32, op_index: 0u32 };
+    match len == 0u64 || len > heap.length {
+        true -> PendingSlicePopResult { found: false, position: empty, new_len: len },
+        _ -> {
+            let min_pos: PositionKey = heap[0u64];
+            let next_len: u64 = len - 1u64;
+            match next_len > 0u64 {
+                true -> {
+                    heap[0u64] = heap[next_len];
+                    sift_down_slice(heap, 0u64, next_len);
+                },
+                _ -> {}
+            };
+            PendingSlicePopResult { found: true, position: min_pos, new_len: next_len }
+        }
+    }
+
+    machine pick_smallest_child(
+        heap: @[PositionKey],
+        left: u64,
+        n: u64
+    ) -> u64
+        requires n <= heap.length && left < n
+        ensures result >= left && result < n
+    {
+        let right: u64 = left + 1u64;
+        match right < n {
+            true ->
+                match position_key_cmp(heap[right], heap[left]) < 0i8 {
+                    true -> right,
+                    _ -> left
+                },
+            _ -> left
+        }
+    }
+
+    machine sift_down_slice(
+        heap: @mutable [PositionKey],
+        idx: u64,
+        n: u64
+    )
+        requires idx < n && n <= heap.length
+        terminates by n - idx
+    {
+        match idx < 9223372036854775807u64 {
+            false -> {},
+            true -> {
+                let left: u64 = idx + idx + 1u64;
+                transition left < n {
+                    false -> {},
+                    _ -> {
+                        let smallest: u64 = pick_smallest_child(@heap[..], left, n);
+                        match n - smallest < n - idx && position_key_cmp(heap[smallest], heap[idx]) < 0i8 {
+                            true -> {
+                                let tmp: PositionKey = heap[idx];
+                                heap[idx] = heap[smallest];
+                                heap[smallest] = tmp;
+                                sift_down_slice(heap, smallest, n)
+                            },
+                            _ -> {}
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `PendingPositions::insert`: deduplicates queued positions and maintains
+// a binary min-heap over `(block_id, op_index)`.
+public machine pending_queue_insert(
+    q: @mutable PendingPositionQueue,
+    pos: PositionKey
+) -> bool {
+    let res: PendingSliceInsertResult = pending_slice_insert(@mutable q.heap[..], q.len, pos);
+    match res.ok && res.inserted {
+        true -> {
+            q.len = res.new_len;
+            true
+        },
+        _ -> false
+    }
+}
+
 // 1:1 port of `PendingPositions::pop_first`: removes and returns the lexicographically
 // smallest queued `(block_id, op_index)` position.
 public machine pending_queue_pop_first(
     q: @mutable PendingPositionQueue
 ) -> PendingPopResult {
-    let empty: PositionKey = PositionKey { block_id: 0u32, op_index: 0u32 };
-    let n: u64 = q.len;
-    match n == 0u64 || n > PENDING_HEAP_CAP {
-        true -> PendingPopResult { found: false, position: empty },
-        _ -> {
-            let min_pos: PositionKey = q.heap[0u64];
-            let next_len: u64 = n - 1u64;
-            q.len = next_len;
-            match next_len > 0u64 {
-                true -> {
-                    q.heap[0u64] = q.heap[next_len];
-                    sift_down(q, 0u64, next_len);
-                },
-                _ -> {}
-            };
-            PendingPopResult { found: true, position: min_pos }
-        }
-    }
-
-    machine sift_down(
-        q: @mutable PendingPositionQueue,
-        idx: u64,
-        n: u64
-    )
-        requires idx < n && n <= 32u64
-        terminates by n - idx
-    {
-        let left: u64 = idx * 2u64 + 1u64;
-        transition left < n && left < 32u64 {
-            false -> {},
-            _ -> {
-                let right: u64 = left + 1u64;
-                let smallest: u64 = match right < n && right < 32u64 {
-                    true ->
-                        match position_key_cmp(q.heap[right], q.heap[left]) < 0i8 {
-                            true -> right,
-                            _ -> left
-                        },
-                    _ -> left
-                };
-                match smallest < n && smallest < 32u64 && smallest > idx && n - smallest < n - idx {
-                    true ->
-                        match position_key_cmp(q.heap[smallest], q.heap[idx]) < 0i8 {
-                            true -> {
-                                let tmp: PositionKey = q.heap[idx];
-                                q.heap[idx] = q.heap[smallest];
-                                q.heap[smallest] = tmp;
-                                sift_down(q, smallest, n)
-                            },
-                            _ -> {}
-                        },
-                    _ -> {}
-                }
-            }
-        }
+    let res: PendingSlicePopResult = pending_slice_pop_first(@mutable q.heap[..], q.len);
+    match res.found {
+        true -> {
+            q.len = res.new_len;
+            PendingPopResult { found: true, position: res.position }
+        },
+        _ -> PendingPopResult { found: false, position: res.position }
     }
 }
 
