@@ -264,3 +264,228 @@ public machine test_seen_target_set_rehash_and_dedup()
     require_true(|choices_mod|::seen_target_set_insert(@mutable seen, 999u64));
     require_true(!|choices_mod|::seen_target_set_insert(@mutable seen, 999u64));
 }
+
+public machine test_select_unique_candidate_for_target_csr_above_four_receivers()
+    satisfies CompilerDriverProviderChoicesTests::run
+    crashes? Trap
+{
+    let available: [|choices_mod|::SlotKey; 4] = [
+        make_slot(1u64, true, 100u64),
+        make_slot(1u64, true, 200u64),
+        make_slot(2u64, true, 300u64),
+        make_slot(3u64, true, 400u64)
+    ];
+    // Candidate 0: 6 receivers [700..705]
+    // Candidate 1: 6 receivers [710..714, 705] (shares 6th receiver 705 beyond legacy MAX_RECEIVERS = 4)
+    // Candidate 2: 6 disjoint receivers [800..805]
+    let receivers: [u64; 18] = [
+        700u64,
+        701u64,
+        702u64,
+        703u64,
+        704u64,
+        705u64,
+        710u64,
+        711u64,
+        712u64,
+        713u64,
+        714u64,
+        705u64,
+        800u64,
+        801u64,
+        802u64,
+        803u64,
+        804u64,
+        805u64
+    ];
+    let candidates: [|choices_mod|::SourceCandidateHeader; 4] = [
+        |choices_mod|::SourceCandidateHeader {
+            slot: available[0u64],
+            provider_key: make_provider(50u64, false, 0u64),
+            target_id: 0u64,
+            is_complete: true,
+            has_calling_policy: false,
+            receiver_start: 0u64,
+            receiver_count: 6u64
+        },
+        |choices_mod|::SourceCandidateHeader {
+            slot: available[1u64],
+            provider_key: make_provider(51u64, false, 0u64),
+            target_id: 0u64,
+            is_complete: true,
+            has_calling_policy: false,
+            receiver_start: 6u64,
+            receiver_count: 6u64
+        },
+        |choices_mod|::SourceCandidateHeader {
+            slot: available[2u64],
+            provider_key: make_provider(52u64, false, 0u64),
+            target_id: 0u64,
+            is_complete: true,
+            has_calling_policy: false,
+            receiver_start: 12u64,
+            receiver_count: 6u64
+        },
+        |choices_mod|::SourceCandidateHeader {
+            slot: available[3u64],
+            provider_key: make_provider(53u64, false, 0u64),
+            target_id: 0u64,
+            is_complete: true,
+            has_calling_policy: false,
+            receiver_start: 16u64,
+            receiver_count: 6u64
+        }
+    ];
+    let selected: [u64; 1] = [0u64];
+
+    let first: |choices_mod|::CandidateSelectionResult = |choices_mod|::select_unique_candidate_for_target_csr(
+        available[..],
+        candidates[..],
+        receivers[..],
+        selected[0u64..0u64],
+        available[0u64],
+        make_provider(50u64, false, 0u64),
+        1u64
+    );
+    require_true(first.status == |choices_mod|::CHOICE_OK && first.candidate_index == 0u64);
+
+    // Candidate 1 conflicts on its 6th receiver (705) -> refused.
+    let conflict: |choices_mod|::CandidateSelectionResult = |choices_mod|::select_unique_candidate_for_target_csr(
+        available[..],
+        candidates[..],
+        receivers[..],
+        selected[0u64..1u64],
+        available[1u64],
+        make_provider(51u64, false, 0u64),
+        1u64
+    );
+    require_true(conflict.status == |choices_mod|::CHOICE_CONFLICTING_RECEIVER);
+
+    // Candidate 2 has 6 disjoint receivers -> allowed.
+    let disjoint: |choices_mod|::CandidateSelectionResult = |choices_mod|::select_unique_candidate_for_target_csr(
+        available[..],
+        candidates[..],
+        receivers[..],
+        selected[0u64..1u64],
+        available[2u64],
+        make_provider(52u64, false, 0u64),
+        1u64
+    );
+    require_true(disjoint.status == |choices_mod|::CHOICE_OK && disjoint.candidate_index == 2u64);
+
+    // Candidate 3 has an out-of-bounds CSR span -> fails closed.
+    let bad_span: |choices_mod|::CandidateSelectionResult = |choices_mod|::select_unique_candidate_for_target_csr(
+        available[..],
+        candidates[..],
+        receivers[..],
+        selected[0u64..1u64],
+        available[3u64],
+        make_provider(53u64, false, 0u64),
+        1u64
+    );
+    require_true(bad_span.status == |choices_mod|::CHOICE_INVALID_RECEIVER_SPAN);
+}
+
+machine insert_scratch_targets_loop(
+    entries: @mutable [u64],
+    slots: @mutable [u32],
+    entry_count: u64,
+    use_slots: bool,
+    step: u64,
+    limit: u64
+) -> |choices_mod|::SeenTargetInsertOutcome
+    requires entry_count <= entries.length
+    requires step <= limit && limit <= 1000u64
+    ensures result.entry_count <= entries.length
+    crashes? Trap
+    terminates by limit - step
+{
+    match step == limit {
+        true -> |choices_mod|::SeenTargetInsertOutcome {
+                status: |choices_mod|::SEEN_TARGET_INSERTED,
+                entry_count: entry_count,
+                use_slots: use_slots
+            },
+        false -> {
+            let target_id: u64 = 1000u64 + (step * 7u64);
+            let inserted: |choices_mod|::SeenTargetInsertOutcome = |choices_mod|::seen_target_set_insert_with_scratch(
+                entries,
+                entry_count,
+                use_slots,
+                slots,
+                target_id
+            );
+            require_true(inserted.status == |choices_mod|::SEEN_TARGET_INSERTED);
+            let dup: |choices_mod|::SeenTargetInsertOutcome = |choices_mod|::seen_target_set_insert_with_scratch(
+                entries,
+                inserted.entry_count,
+                inserted.use_slots,
+                slots,
+                target_id
+            );
+            require_true(dup.status == |choices_mod|::SEEN_TARGET_ALREADY_PRESENT && dup.entry_count == inserted.entry_count);
+            insert_scratch_targets_loop(entries, slots, inserted.entry_count, inserted.use_slots, step + 1u64, limit)
+        }
+    }
+}
+
+machine recheck_scratch_targets_loop(
+    entries: @mutable [u64],
+    slots: @mutable [u32],
+    entry_count: u64,
+    use_slots: bool,
+    step: u64,
+    limit: u64
+)
+    requires entry_count <= entries.length
+    requires step <= limit && limit <= 1000u64
+    crashes? Trap
+    terminates by limit - step
+{
+    transition step == limit {
+        true -> {},
+        false -> {
+            let target_id: u64 = 1000u64 + (step * 7u64);
+            let dup: |choices_mod|::SeenTargetInsertOutcome = |choices_mod|::seen_target_set_insert_with_scratch(
+                entries,
+                entry_count,
+                use_slots,
+                slots,
+                target_id
+            );
+            require_true(dup.status == |choices_mod|::SEEN_TARGET_ALREADY_PRESENT && dup.entry_count == entry_count);
+            recheck_scratch_targets_loop(entries, slots, entry_count, use_slots, step + 1u64, limit)
+        }
+    }
+}
+
+public machine test_seen_target_set_insert_with_scratch_above_64_and_fail_closed()
+    satisfies CompilerDriverProviderChoicesTests::run
+    crashes? Trap
+{
+    mutable entries: [u64; 100];
+    mutable slots: [u32; 256];
+    let after_80: |choices_mod|::SeenTargetInsertOutcome = insert_scratch_targets_loop(@mutable entries[..], @mutable slots[..], 0u64, false, 0u64, 80u64);
+    require_true(after_80.use_slots && after_80.entry_count == 80u64);
+    recheck_scratch_targets_loop(@mutable entries[..], @mutable slots[..], 80u64, true, 0u64, 80u64);
+
+    // Fail closed when entries slice is full.
+    let overflow: |choices_mod|::SeenTargetInsertOutcome = |choices_mod|::seen_target_set_insert_with_scratch(
+        @mutable entries[0u64..80u64],
+        80u64,
+        true,
+        @mutable slots[..],
+        99999u64
+    );
+    require_true(overflow.status == |choices_mod|::SEEN_TARGET_CAPACITY_EXCEEDED && overflow.entry_count == 80u64);
+
+    // Fail closed when slots slice is not a power of two.
+    let bad_table: |choices_mod|::SeenTargetInsertOutcome = |choices_mod|::seen_target_set_insert_with_scratch(
+        @mutable entries[..],
+        80u64,
+        true,
+        @mutable slots[0u64..200u64],
+        99999u64
+    );
+    require_true(bad_table.status == |choices_mod|::SEEN_TARGET_INVALID_TABLE && bad_table.entry_count == 80u64);
+}
