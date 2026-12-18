@@ -1,14 +1,14 @@
 machine OmegaScalarCompiler::emit_constant_image(@mutable self) -> i32 {
     transition self.tape.begin_literal_span(self.constant_image.length) {
         1 -> image()
-        _ -> return 0
+        _ -> 0
     }
     machine image() {
         self.constant_image.address = self.tape.length;
         transition true { true -> copy(0, self.tape.length + self.constant_image.length) }
     }
     machine copy(index: i32, end: i32) {
-        transition self.tape.length < end { true -> write(index, end) _ -> return 1 }
+        transition self.tape.length < end { true -> write(index, end) _ -> 1 }
     }
     machine write(index: i32, end: i32) {
         self.tape.bytes[self.tape.length] = self.constant_image.bytes[index];
@@ -26,14 +26,14 @@ machine OmegaScalarCompiler::emit_constant_address(@mutable self, image: i32) ->
 machine OmegaScalarCompiler::emit_constant_element(@mutable self, expression: i32) -> i32 {
     let plan: OmegaIndexPlan = self.index_plans[expression];
     transition plan.bound_kind {
-        OmegaIndexBoundKind::Unproved -> return self.tape.fail_internal(expression)
-        OmegaIndexBoundKind::SliceLength -> return self.tape.fail_internal(expression)
+        OmegaIndexBoundKind::Unproved -> self.tape.fail_internal(expression)
+        OmegaIndexBoundKind::SliceLength -> self.tape.fail_internal(expression)
         _ -> layout(plan)
     }
     machine layout(plan: OmegaIndexPlan) {
         transition (plan.stride > 0) && (plan.bound_limit >= 0) && (plan.bound_limit < plan.extent) {
             true -> element(plan)
-            _ -> return self.tape.fail_internal(expression)
+            _ -> self.tape.fail_internal(expression)
         }
     }
     machine element(plan: OmegaIndexPlan) {

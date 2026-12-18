@@ -22,7 +22,7 @@ data OmegaCallEffects {
 machine OmegaCallEffects::record(@mutable self, state: i32, before: i32, root: i32, offset: i32, size: i32, callee_param: i32, arg_offset: i32) -> i32 {
     transition self.count < 16384 {
         true -> append(self.count)
-        _ -> return 0
+        _ -> 0
     }
     machine append(index: i32) {
         let event: OmegaCallEffect = self.events[index];
@@ -45,12 +45,12 @@ machine OmegaCallEffects::record(@mutable self, state: i32, before: i32, root: i
 machine OmegaCallEffects::preserves_range_since(@mutable self, state: i32, since: i32, before: i32, root: i32, offset: i32, extent: i32) -> i32 {
     transition true { true -> next(self.latest[state]) }
     machine next(link: i32) {
-        transition link > 0 { true -> event(self.events[link - 1]) _ -> return 1 }
+        transition link > 0 { true -> event(self.events[link - 1]) _ -> 1 }
     }
     machine event(effect: OmegaCallEffect) {
         transition (effect.rewound == 0) && (effect.before >= since) && (effect.before <= before) && (effect.root == root) &&
             (effect.size > 0) && (effect.offset < offset + extent) && (offset < effect.offset + effect.size) {
-            true -> return 0
+            true -> 0
             _ -> next(effect.previous)
         }
     }
@@ -71,7 +71,7 @@ machine OmegaCallEffects::preserves(@mutable self, state: i32, before: i32, root
 machine OmegaCallEffects::rewind_arm(@mutable self, mark: i32) {
     transition true { true -> next(mark) }
     machine next(index: i32) {
-        transition index < self.count { true -> mark_one(index) _ -> return }
+        transition index < self.count { true -> mark_one(index) _ -> {} }
     }
     machine mark_one(index: i32) {
         self.events[index].rewound = 1;
@@ -84,7 +84,7 @@ machine OmegaCallEffects::rewind_arm(@mutable self, mark: i32) {
 machine OmegaCallEffects::unrewind_arm(@mutable self, mark: i32, limit: i32) {
     transition true { true -> next(mark) }
     machine next(index: i32) {
-        transition (index < limit) && (index < self.count) { true -> restore_one(index) _ -> return }
+        transition (index < limit) && (index < self.count) { true -> restore_one(index) _ -> {} }
     }
     machine restore_one(index: i32) {
         self.events[index].rewound = 0;
@@ -113,7 +113,7 @@ machine OmegaCallEffects::rewind(@mutable self, mark: i32) {
 machine OmegaScalarCompiler::union_param_write(@mutable self, param: i32, off: i32, extent: i32) {
     transition (param >= 0) && (param < 65536) && (self.param_write_start[param] >= 0) {
         true -> apply()
-        _ -> return
+        _ -> {}
     }
     machine apply() {
         transition (off < 0) || (extent < 0) || (off > 2147483647 - extent) {
@@ -124,7 +124,7 @@ machine OmegaScalarCompiler::union_param_write(@mutable self, param: i32, off: i
     machine non_empty() {
         transition extent > 0 {
             true -> merge(off, off + extent)
-            _ -> return
+            _ -> {}
         }
     }
     machine merge(start: i32, end: i32) {
@@ -140,7 +140,7 @@ machine OmegaScalarCompiler::union_param_write(@mutable self, param: i32, off: i
     machine check_end(end: i32) {
         transition end > self.param_write_end[param] {
             true -> set_end(end)
-            _ -> return
+            _ -> {}
         }
     }
     machine set_end(end: i32) {
@@ -156,7 +156,7 @@ machine OmegaScalarCompiler::summarize_machine_writes(@mutable self, machine_ind
     let item: OmegaMachineSyntax = self.parser.machine_items[machine_index];
     transition self.byte_observations[machine_index] {
         OmegaByteObservation::Absent -> init_state(item.first_state, item.first_state, item.first_state + item.state_count)
-        _ -> return
+        _ -> {}
     }
     machine init_state(first_state: i32, state: i32, end_state: i32) {
         transition state < end_state {
@@ -243,7 +243,7 @@ machine OmegaScalarCompiler::summarize_machine_writes(@mutable self, machine_ind
     machine propagate(round: i32, rounds: i32, first_state: i32, end_state: i32) {
         transition round < rounds {
             true -> prop_effects_state(round, rounds, first_state, end_state, first_state)
-            _ -> return
+            _ -> {}
         }
     }
     machine prop_effects_state(round: i32, rounds: i32, first_state: i32, end_state: i32, state: i32) {
@@ -353,7 +353,7 @@ machine OmegaScalarCompiler::propagate_param_write(@mutable self, caller_param: 
     machine apply(start: i32, end: i32) {
         transition start < end {
             true -> checked(start, end)
-            _ -> return
+            _ -> {}
         }
     }
     machine checked(start: i32, end: i32) {
@@ -377,7 +377,7 @@ machine OmegaScalarCompiler::mark_all_mutable_params_full(@mutable self, state: 
     machine next(param: i32, limit: i32) {
         transition param < limit {
             true -> check(param, limit)
-            _ -> return
+            _ -> {}
         }
     }
     machine check(param: i32, limit: i32) {
@@ -394,16 +394,16 @@ machine OmegaScalarCompiler::mark_all_mutable_params_full(@mutable self, state: 
 }
 
 machine OmegaScalarCompiler::param_in_machine(@mutable self, param: i32, first_state: i32, end_state: i32) -> i32 {
-    transition param >= 0 { true -> next(first_state) _ -> return 0 }
+    transition param >= 0 { true -> next(first_state) _ -> 0 }
     machine next(state: i32) {
         transition state < end_state {
             true -> check(state, self.state_first_parameter(state))
-            _ -> return 0
+            _ -> 0
         }
     }
     machine check(state: i32, first_p: i32) {
         transition (param >= first_p) && (param < first_p + self.state_parameter_count(state)) {
-            true -> return 1
+            true -> 1
             _ -> next(state + 1)
         }
     }
@@ -418,13 +418,13 @@ machine OmegaScalarCompiler::pre_summarize_machine_writes(@mutable self, source:
     let item: OmegaMachineSyntax = self.parser.machine_items[machine_index];
     transition self.byte_observations[machine_index] {
         OmegaByteObservation::Absent -> next_state(item.first_state, item.first_state + item.state_count)
-        _ -> return
+        _ -> {}
     }
     machine next_state(state: i32, end_state: i32) {
         transition state < end_state {
             true -> init_params(state, end_state, self.state_first_parameter(state),
                 self.state_first_parameter(state) + self.state_parameter_count(state), 0)
-            _ -> return
+            _ -> {}
         }
     }
     machine init_params(state: i32, end_state: i32, param: i32, end_param: i32, found: i32) {
@@ -579,12 +579,12 @@ machine OmegaScalarCompiler::pre_find_param(@mutable self, source: @[u8], state:
     machine next(param: i32, limit: i32) {
         transition param < limit {
             true -> compare(param, limit, self.parser.machine_parameters[self.parameter_syntax_row(param)].name)
-            _ -> return -1
+            _ -> -1
         }
     }
     machine compare(param: i32, limit: i32, p_name: OmegaRelativeSpan) {
         transition self.span_equals(source, p_name.start, p_name.end, source[name.start..name.end]) {
-            1 -> return param
+            1 -> param
             _ -> next(param + 1, limit)
         }
     }
@@ -595,13 +595,13 @@ machine OmegaScalarCompiler::pre_self_args(@mutable self, source: @[u8], state: 
     machine next(idx: i32, first_p: i32) {
         transition idx < count {
             true -> check(idx, first_p, first_p + idx, self.parser.call_arguments[first_arg + idx])
-            _ -> return 1
+            _ -> 1
         }
     }
     machine check(idx: i32, first_p: i32, param: i32, arg: i32) {
         transition self.pure_value(arg) {
             1 -> maybe_mut(idx, first_p, param, arg)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine maybe_mut(idx: i32, first_p: i32, param: i32, arg: i32) {
@@ -613,20 +613,20 @@ machine OmegaScalarCompiler::pre_self_args(@mutable self, source: @[u8], state: 
     machine same_param(idx: i32, first_p: i32, param: i32, row: OmegaExpressionSyntax) {
         transition row.kind {
             OmegaExpressionKind::Path -> path_kind(idx, first_p, param, row)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine path_kind(idx: i32, first_p: i32, param: i32, row: OmegaExpressionSyntax) {
         transition row.path_kind {
             OmegaPathExpressionKind::Name -> check_name(idx, first_p, param, row)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine check_name(idx: i32, first_p: i32, param: i32, row: OmegaExpressionSyntax) {
         transition (row.payload1 == 1) && (row.payload2 == 0) && (row.payload3 <= 1) &&
             (self.pre_find_param(source, state, self.parser.members[row.payload0]) == param) {
             true -> next(idx + 1, first_p)
-            _ -> return 0
+            _ -> 0
         }
     }
 }
@@ -636,30 +636,30 @@ machine OmegaScalarCompiler::pre_scan_assign_target(@mutable self, source: @[u8]
     transition row.kind {
         OmegaExpressionKind::Indexed -> indexed(self.parser.indexed_expressions[row.payload0])
         OmegaExpressionKind::Path -> path_kind(row)
-        _ -> return 0
+        _ -> 0
     }
     machine indexed(idx: OmegaIndexedExpressionSyntax) {
         transition self.pure_value(idx.index) {
-            1 -> return self.pre_scan_assign_target(source, state, idx.base)
-            _ -> return 0
+            1 -> self.pre_scan_assign_target(source, state, idx.base)
+            _ -> 0
         }
     }
     machine path_kind(path: OmegaExpressionSyntax) {
         transition path.path_kind {
             OmegaPathExpressionKind::Name -> root(path)
             OmegaPathExpressionKind::Member -> root(path)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine root(path: OmegaExpressionSyntax) {
         transition (path.payload1 >= 1) && (path.payload2 == 0) && (path.payload3 <= 1) {
             true -> lookup(path, self.pre_find_param(source, state, self.parser.members[path.payload0]))
-            _ -> return 0
+            _ -> 0
         }
     }
     machine lookup(path: OmegaExpressionSyntax, param: i32) {
         transition param < 0 {
-            true -> return 1
+            true -> 1
             _ -> param_kind(path, param, self.parameter_types[param])
         }
     }
@@ -670,7 +670,7 @@ machine OmegaScalarCompiler::pre_scan_assign_target(@mutable self, source: @[u8]
         }
     }
     machine non_mut_record(kind: i32) {
-        transition kind < 500000 { true -> return 1 _ -> return 0 }
+        transition kind < 500000 { true -> 1 _ -> 0 }
     }
     machine walk(path: OmegaExpressionSyntax, param: i32, offset: i32, kind: i32, acc: i32) {
         transition offset < path.payload1 {
@@ -681,20 +681,20 @@ machine OmegaScalarCompiler::pre_scan_assign_target(@mutable self, source: @[u8]
     machine step(path: OmegaExpressionSyntax, param: i32, offset: i32, kind: i32, acc: i32) {
         transition (kind >= 100000) && (kind < 104096) && (self.has_known_layout(kind - 100000) == 1) {
             true -> resolve(path, param, offset, kind - 100000, acc, self.parser.members[path.payload0 + offset])
-            _ -> return 0
+            _ -> 0
         }
     }
     machine resolve(path: OmegaExpressionSyntax, param: i32, offset: i32, decl: i32, acc: i32, name: OmegaRelativeSpan) {
         let field: i32 = self.resolve_field(source, decl, name.start, name.end);
         transition field >= 0 {
             true -> walk(path, param, offset + 1, self.field_types[field], acc + self.field_offsets[field])
-            _ -> return 0
+            _ -> 0
         }
     }
     machine record_write(param: i32, acc: i32, extent: i32) {
         transition extent > 0 {
             true -> done(param, acc, extent)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine done(param: i32, acc: i32, extent: i32) {

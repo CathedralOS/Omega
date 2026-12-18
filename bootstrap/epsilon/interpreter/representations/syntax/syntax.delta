@@ -148,4 +148,4 @@
 
 (data EpsilonContinuation
   (EpsilonExpressionContinuation Int Int EpsilonExpression)
-  (EpsilonReturnContinuation Int Int EpsilonOptionalExpression))
+  (EpsilonEmptyContinuation Int Int))

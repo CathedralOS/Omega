@@ -75,7 +75,7 @@ def main():
     hook = b'1 -> final_stage(row, prepared, self.run_scoped_build(source, row, application))'
     if entry.count(hook) != 1:
         raise ValueError('missing final Build stage in the ordinary sequence')
-    entry = entry.replace(hook, b'1 -> return self.observe_root_group_join(source, prepared, row)')
+    entry = entry.replace(hook, b'1 -> self.observe_root_group_join(source, prepared, row)')
     for name in ['hosted_build_stage.epsilon', 'hosted_requests.epsilon', 'test_group_join.epsilon']:
         entry += (Path(__file__).parent / name).read_bytes()
     frame = epsilon_request(closure, entry, scoped)

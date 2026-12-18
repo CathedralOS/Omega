@@ -20,10 +20,10 @@ Epsilon language limit, or restores an Epsilon Alpha backend.
 | Artifact | Bytes | SHA-256 |
 | --- | ---: | --- |
 | Gamma evaluator tape `gamma_evaluator_bytecode.tape` | 8,447 | `b2d35f99f8886985306dba1c5bc5309fb2c389b1c80b1fe79b79ed69f7042a0a` |
-| packed Epsilon evaluator closure | 623,705 | `cc3cb7ad48a67d84befe2bb6b4cd3fc24135439498bd9584ef4d04ab4975113e` |
+| packed Epsilon evaluator closure | 619,996 | `e0caf5bb6425ed65dfd5ada275769fe44b48693b08dce321afd76f5d5c55ebf0` |
 | execution driver `execution_driver.delta` | 2,150 | `ab79416b4278d3b132a4fd432485f1b90e868c0549af96e604e2e8da570d1baa` |
 | Delta support section | 4,301 | `439fef90e10007baec81920e84b89f50ad815a27af80499e4240e1dcd55f9243` |
-| reconstructed evaluator receipt | 702,709 | `a2bd1fd6e14b3ae99277f70fb4438c2856c9e836c86c3067906356befda38925` |
+| reconstructed evaluator receipt | 700,468 | `a1001c6266f202b9c52549179f04ddee4271031d99e63bd5b89fba3d860af427` |
 
 Compiling the packed evaluator, execution driver, and support section with the
 Delta compiler (`DCREQ`, profile 1) reproduces this exact receipt. The

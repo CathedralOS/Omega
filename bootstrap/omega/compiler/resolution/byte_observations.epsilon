@@ -19,12 +19,12 @@ machine OmegaScalarCompiler::byte_observation(@mutable self, source: @[u8], item
     let unit: i32 = self.parser.sources.unit_at(name.start);
     transition unit >= 0 {
         true -> supplier(name, self.parser.sources.units[unit])
-        _ -> return OmegaByteObservation::Absent
+        _ -> OmegaByteObservation::Absent
     }
     machine supplier(name: OmegaRelativeSpan, unit: OmegaSourceUnit) {
         transition self.parser.sources.packages[unit.package].role == 1 {
             true -> core_unit(name, unit)
-            _ -> return OmegaByteObservation::Absent
+            _ -> OmegaByteObservation::Absent
         }
     }
     machine core_unit(name: OmegaRelativeSpan, unit: OmegaSourceUnit) {
@@ -36,7 +36,7 @@ machine OmegaScalarCompiler::byte_observation(@mutable self, source: @[u8], item
     machine integer_unit(name: OmegaRelativeSpan, unit: OmegaSourceUnit) {
         transition (self.integer_primitive_path(source, unit) == 1) && (item.state_count == 1) {
             true -> integer_op(name)
-            _ -> return OmegaByteObservation::Absent
+            _ -> OmegaByteObservation::Absent
         }
     }
     machine integer_op(name: OmegaRelativeSpan) {
@@ -72,7 +72,7 @@ machine OmegaScalarCompiler::byte_observation(@mutable self, source: @[u8], item
     machine bswap32(name: OmegaRelativeSpan) {
         transition self.span_equals(source, name.start, name.end, "swap_bytes_u32") {
             1 -> integer_sig(32, OmegaByteObservation::SwapBytesU32)
-            _ -> return OmegaByteObservation::Absent
+            _ -> OmegaByteObservation::Absent
         }
     }
     machine integer_sig(width: i32, kind: OmegaByteObservation) {
@@ -80,32 +80,32 @@ machine OmegaScalarCompiler::byte_observation(@mutable self, source: @[u8], item
         transition (state.parameter_count == 1) && (state.has_return_type == 1) &&
             (self.primitive_type(source, self.parser.machine_parameters[self.parameter_syntax_row(state.first_parameter)].type_reference) == width) &&
             (self.primitive_type(source, state.return_type) == width) {
-            true -> return kind
-            _ -> return OmegaByteObservation::Absent
+            true -> kind
+            _ -> OmegaByteObservation::Absent
         }
     }
     machine operation(name: OmegaRelativeSpan) {
         transition self.span_equals(source, name.start, name.end, "valid_utf8") {
-            1 -> return OmegaByteObservation::ValidUtf8
+            1 -> OmegaByteObservation::ValidUtf8
             _ -> no_nul(name)
         }
     }
     machine no_nul(name: OmegaRelativeSpan) {
         transition self.span_equals(source, name.start, name.end, "no_nul") {
-            1 -> return OmegaByteObservation::NoNul
+            1 -> OmegaByteObservation::NoNul
             _ -> ascii_only(name)
         }
     }
     machine ascii_only(name: OmegaRelativeSpan) {
         transition self.span_equals(source, name.start, name.end, "ascii_only") {
-            1 -> return OmegaByteObservation::AsciiOnly
+            1 -> OmegaByteObservation::AsciiOnly
             _ -> non_empty(name)
         }
     }
     machine non_empty(name: OmegaRelativeSpan) {
         transition self.span_equals(source, name.start, name.end, "non_empty") {
-            1 -> return OmegaByteObservation::NonEmpty
-            _ -> return OmegaByteObservation::Absent
+            1 -> OmegaByteObservation::NonEmpty
+            _ -> OmegaByteObservation::Absent
         }
     }
 }
@@ -119,7 +119,7 @@ machine OmegaScalarCompiler::no_nul_domain(@mutable self, source: @[u8], index: 
     transition (row.application < 0) && (row.access_policy < 0) && (row.static_parameter_count == 0) &&
         (row.requirement_count == 1) && (self.plain_byte_slice(source, row.carrier) == 1) {
         true -> prior(row, index - 1, self.parser.sources.unit_at(row.keyword_start))
-        _ -> return 0
+        _ -> 0
     }
     // Declarations are contiguous by file. Reject duplicate definitions
     // even when no use would trigger an ambiguous lookup.
@@ -132,26 +132,26 @@ machine OmegaScalarCompiler::no_nul_domain(@mutable self, source: @[u8], index: 
     machine distinct(item: OmegaDomainSyntax, previous: i32, owner: i32, other: OmegaDomainSyntax) {
         transition (self.parser.sources.equal_name(source, item.name, other.name) == 1) &&
             (self.plain_byte_slice(source, other.carrier) == 1) {
-            true -> return 0
+            true -> 0
             _ -> prior(item, previous - 1, owner)
         }
     }
     machine requirement(item: OmegaRequirementSyntax) {
         transition (item.expression >= 0) && (item.expression < self.parser.expression_count) {
             true -> direction(item)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine direction(item: OmegaRequirementSyntax) {
         transition item.direction {
             OmegaPredicateDirection::Entry -> predicate(self.parser.expressions[item.expression])
-            _ -> return 0
+            _ -> 0
         }
     }
     machine predicate(value: OmegaExpressionSyntax) {
         transition value.kind {
             OmegaExpressionKind::Call -> call(self.parser.call_expressions[value.payload0])
-            _ -> return 0
+            _ -> 0
         }
     }
     machine call(item: OmegaCallExpressionSyntax) {
@@ -159,7 +159,7 @@ machine OmegaScalarCompiler::no_nul_domain(@mutable self, source: @[u8], index: 
             (item.argument_count == 1) && (item.machine_argument_count == 0) &&
             (self.whole_self_view(self.parser.call_arguments[item.first_argument]) == 1) {
             true -> selected(item.target, self.parser.sources.unit_at(item.target.start))
-            _ -> return 0
+            _ -> 0
         }
     }
     machine selected(target: OmegaRelativeSpan, owner: i32) {
@@ -167,19 +167,19 @@ machine OmegaScalarCompiler::no_nul_domain(@mutable self, source: @[u8], index: 
             (self.parser.file_selected_name(source[0..target.end], target.start) == 1) &&
             (self.parser.scan.token_end == target.end) {
             true -> imported(owner, self.parser.selector_member, self.file_import_named(source, owner, self.parser.selector_alias))
-            _ -> return 0
+            _ -> 0
         }
     }
     machine imported(owner: i32, name: OmegaRelativeSpan, binding: i32) {
         transition (binding >= 0) && (self.span_equals(source, name.start, name.end, "no_nul") == 1) {
             true -> supplier(self.import_target(source, owner, binding))
-            _ -> return 0
+            _ -> 0
         }
     }
     machine supplier(unit: i32) {
         transition unit >= 0 {
-            true -> return self.sealed_byte_catalog(source, self.parser.sources.units[unit])
-            _ -> return 0
+            true -> self.sealed_byte_catalog(source, self.parser.sources.units[unit])
+            _ -> 0
         }
     }
 }
@@ -192,12 +192,12 @@ machine OmegaScalarCompiler::sealed_byte_catalog(@mutable self, source: @[u8], u
 machine OmegaScalarCompiler::plain_byte_slice(@mutable self, source: @[u8], index: i32) -> i32 {
     transition self.parser.type_references[index].kind {
         OmegaTypeReferenceKind::Slice -> element(self.parser.type_references[self.parser.type_references[index].payload0])
-        _ -> return 0
+        _ -> 0
     }
     machine element(row: OmegaTypeReferenceSyntax) {
         transition row.kind {
-            OmegaTypeReferenceKind::Named -> return self.span_equals(source, row.payload0, row.payload1, "u8")
-            _ -> return 0
+            OmegaTypeReferenceKind::Named -> self.span_equals(source, row.payload0, row.payload1, "u8")
+            _ -> 0
         }
     }
 }
@@ -206,40 +206,40 @@ machine OmegaScalarCompiler::whole_self_view(@mutable self, expression: i32) -> 
     let value: OmegaExpressionSyntax = self.parser.expressions[expression];
     transition value.kind {
         OmegaExpressionKind::Borrow -> borrow(value)
-        _ -> return 0
+        _ -> 0
     }
     machine borrow(row: OmegaExpressionSyntax) {
-        transition row.payload1 == 0 { true -> indexed(self.parser.expressions[row.payload0]) _ -> return 0 }
+        transition row.payload1 == 0 { true -> indexed(self.parser.expressions[row.payload0]) _ -> 0 }
     }
     machine indexed(row: OmegaExpressionSyntax) {
         transition row.kind {
             OmegaExpressionKind::Indexed -> selector(self.parser.indexed_expressions[row.payload0])
-            _ -> return 0
+            _ -> 0
         }
     }
     machine selector(row: OmegaIndexedExpressionSyntax) {
         transition self.parser.expressions[row.index].kind {
             OmegaExpressionKind::Range -> bounds(self.parser.expressions[row.base],
                 self.parser.range_expressions[self.parser.expressions[row.index].payload0])
-            _ -> return 0
+            _ -> 0
         }
     }
     machine bounds(base: OmegaExpressionSyntax, range: OmegaRangeExpressionSyntax) {
         transition (range.has_start == 0) && (range.has_end == 0) && (range.end_inclusive == 0) {
             true -> path(base)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine path(base: OmegaExpressionSyntax) {
         transition base.kind {
             OmegaExpressionKind::Path -> subject(base)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine subject(base: OmegaExpressionSyntax) {
         transition base.path_kind {
-            OmegaPathExpressionKind::SelfValue -> return (base.payload1 == 1) && (base.payload2 == 1)
-            _ -> return 0
+            OmegaPathExpressionKind::SelfValue -> (base.payload1 == 1) && (base.payload2 == 1)
+            _ -> 0
         }
     }
 }

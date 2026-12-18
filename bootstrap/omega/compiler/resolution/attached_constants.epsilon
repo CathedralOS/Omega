@@ -2,21 +2,21 @@
 // directory keeps the carrier span alongside the terminal constant name.
 machine OmegaScalarCompiler::const_owner(@mutable self, index: i32) -> OmegaRelativeSpan {
     transition self.construction.active {
-        1 -> return self.construction.consts[index].owner
-        _ -> return self.parser.consts[index].owner
+        1 -> self.construction.consts[index].owner
+        _ -> self.parser.consts[index].owner
     }
 }
 
 machine OmegaScalarCompiler::resolve_attached_const(@mutable self, source: @[u8], row: OmegaExpressionSyntax) -> i32 {
     transition (self.has_attached_constants == 1) && (row.payload1 == 2) && (row.payload2 == 0) && (row.payload3 == 2) {
         true -> owner(self.parser.members[row.payload0], self.parser.members[row.payload0 + 1])
-        _ -> return -1
+        _ -> -1
     }
     machine owner(scope: OmegaRelativeSpan, member: OmegaRelativeSpan) {
         let carrier: i32 = self.resolve_data(source, scope.start, scope.end);
         transition carrier >= 0 {
             true -> find(scope, member, carrier, self.declaration_name(OmegaDeclarationKind::Data, carrier))
-            _ -> return -1
+            _ -> -1
         }
     }
     machine find(scope: OmegaRelativeSpan, member: OmegaRelativeSpan, carrier: i32, definition: OmegaRelativeSpan) {
@@ -29,16 +29,16 @@ machine OmegaScalarCompiler::package_level_name(@mutable self, kind: OmegaDeclar
     transition kind {
         OmegaDeclarationKind::Const -> owner(self.const_owner(index))
         OmegaDeclarationKind::Machine -> machine_scope()
-        _ -> return 1
+        _ -> 1
     }
     machine owner(span: OmegaRelativeSpan) { return span.start == span.end; }
     machine machine_scope() {
-        transition self.inline_member(index) { 1 -> return 0 _ -> machine_level() }
+        transition self.inline_member(index) { 1 -> 0 _ -> machine_level() }
     }
     machine machine_level() {
         transition self.construction.active {
-            1 -> return self.construction.machines[index].name.end > self.construction.machines[index].name.start
-            _ -> return (self.parser.machine_items[index].bound_operator.end == 0) &&
+            1 -> self.construction.machines[index].name.end > self.construction.machines[index].name.start
+            _ -> (self.parser.machine_items[index].bound_operator.end == 0) &&
                 (self.parser.machine_items[index].file_qualifier.end == 0) &&
                 (self.parser.machine_items[index].path_member_count == 1) &&
                 (self.parser.machine_items[index].has_target == 0)

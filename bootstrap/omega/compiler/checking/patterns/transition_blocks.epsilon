@@ -4,8 +4,8 @@ machine OmegaScalarCompiler::next_transition_offset(@mutable self, state: i32, o
     let base: i32 = self.parser.machine_states[self.local_state_row(state)].first_statement;
     let row: i32 = self.parser.statements[base + offset].item_index;
     transition self.parser.transition_statements[row].target_kind {
-        OmegaTransitionTargetKind::Block{first, end} -> return end - base
-        _ -> return offset + 1
+        OmegaTransitionTargetKind::Block{first, end} -> end - base
+        _ -> offset + 1
     }
 }
 
@@ -15,16 +15,16 @@ machine OmegaScalarCompiler::next_transition_offset(@mutable self, state: i32, o
 machine OmegaScalarCompiler::arm_returns_result(@mutable self, statement: i32) -> i32 {
     transition true { true -> parent(self.enclosing_match_edges[statement]) }
     machine parent(edge: i32) {
-        transition edge { 0 -> return 1 _ -> match_edge(edge) }
+        transition edge { 0 -> 1 _ -> match_edge(edge) }
     }
     machine match_edge(edge: i32) {
         transition edge > 0 { true -> ending(edge - 1) _ -> ending(-1 - edge) }
     }
     machine ending(test: i32) {
         transition self.parser.statements[self.parser.match_ends[test]].kind {
-            OmegaStatementKind::JoinedResult -> return 1
+            OmegaStatementKind::JoinedResult -> 1
             OmegaStatementKind::ArmJoin -> parent(self.enclosing_match_edges[test])
-            _ -> return 0
+            _ -> 0
         }
     }
 }
@@ -32,7 +32,7 @@ machine OmegaScalarCompiler::arm_returns_result(@mutable self, statement: i32) -
 machine OmegaScalarCompiler::arm_value_expected(@mutable self, source: @[u8], state: i32, statement: i32) -> i32 {
     transition true { true -> parent(self.enclosing_match_edges[statement]) }
     machine parent(edge: i32) {
-        transition edge { 0 -> return 2 _ -> match_edge(edge) }
+        transition edge { 0 -> 2 _ -> match_edge(edge) }
     }
     machine match_edge(edge: i32) {
         transition edge > 0 { true -> ending(edge - 1) _ -> ending(-1 - edge) }
@@ -42,44 +42,44 @@ machine OmegaScalarCompiler::arm_value_expected(@mutable self, source: @[u8], st
         transition self.parser.statements[end].kind {
             OmegaStatementKind::MatchEnd -> after_end(test, end + 1)
             OmegaStatementKind::ArmJoin -> parent(self.enclosing_match_edges[test])
-            _ -> return 2
+            _ -> 2
         }
     }
     machine after_end(test: i32, next_stmt: i32) {
         let body: OmegaMachineStateSyntax = self.parser.machine_states[self.local_state_row(state)];
         transition next_stmt < body.first_statement + body.statement_count {
             true -> check_next(test, self.parser.statements[next_stmt])
-            _ -> return 2
+            _ -> 2
         }
     }
     machine check_next(test: i32, row: OmegaStatementSyntax) {
         transition row.kind {
             OmegaStatementKind::LocalData -> check_local(test, self.parser.local_data_statements[row.item_index])
-            _ -> return 2
+            _ -> 2
         }
     }
     machine check_local(test: i32, local: OmegaLocalDataStatementSyntax) {
         transition local.has_initial_value {
             1 -> check_init(test, local, self.parser.expressions[local.initial_value])
-            _ -> return 2
+            _ -> 2
         }
     }
     machine check_init(test: i32, local: OmegaLocalDataStatementSyntax, init: OmegaExpressionSyntax) {
         transition init.kind {
             OmegaExpressionKind::JoinedMatchValue -> check_owner(test, local, init)
-            _ -> return 2
+            _ -> 2
         }
     }
     machine check_owner(test: i32, local: OmegaLocalDataStatementSyntax, init: OmegaExpressionSyntax) {
         transition init.payload0 == test {
             true -> local_type(self.scalar_type(source, local.type_reference))
-            _ -> return 2
+            _ -> 2
         }
     }
     machine local_type(kind: i32) {
         transition (kind > 0) && (kind != 2) && (self.type_copy(source, kind) == 1) && (self.type_size(source, kind) > 0) {
-            true -> return kind
-            _ -> return -1
+            true -> kind
+            _ -> -1
         }
     }
 }
@@ -89,7 +89,7 @@ machine OmegaScalarCompiler::clear_tail_call_ordinary(
 ) {
     transition expression >= 0 {
         true -> kind()
-        _ -> return
+        _ -> {}
     }
     machine kind() {
         transition self.value_kinds[expression] {
@@ -98,20 +98,20 @@ machine OmegaScalarCompiler::clear_tail_call_ordinary(
             OmegaCheckedValueKind::MatchExpr -> match_node(self.parser.expressions[expression])
             OmegaCheckedValueKind::CaseMatch -> match_node(self.parser.expressions[expression])
             OmegaCheckedValueKind::CaseArmBody -> case_arm_node(self.parser.expressions[expression])
-            _ -> return
+            _ -> {}
         }
     }
     machine call_node(call: OmegaCallExpressionSyntax) {
         transition (self.state_invocation_count > before_invocations) &&
             (self.call_borrows_local(call.first_argument, call.argument_count) == 0) {
             true -> find_edge(self.state_invocation_count - 1, call.start)
-            _ -> return
+            _ -> {}
         }
     }
     machine find_edge(edge: i32, site: i32) {
         transition edge >= before_invocations {
             true -> check_edge(edge, site, self.state_invocations[edge])
-            _ -> return
+            _ -> {}
         }
     }
     machine check_edge(edge: i32, site: i32, row: OmegaStateInvocation) {
@@ -132,7 +132,7 @@ machine OmegaScalarCompiler::clear_tail_call_ordinary(
     machine match_arms(arm_index: i32) {
         transition arm_index >= 0 {
             true -> match_arm(self.parser.match_arms[arm_index])
-            _ -> return
+            _ -> {}
         }
     }
     machine match_arm(choice: OmegaValueMatchArm) {
@@ -152,19 +152,19 @@ machine OmegaScalarCompiler::clear_tail_call_ordinary(
     machine case_arm_join(row: OmegaExpressionSyntax) {
         transition row.payload1 - 2 > row.payload0 {
             true -> case_arm_join_kind(row, self.parser.statements[row.payload1 - 2])
-            _ -> return
+            _ -> {}
         }
     }
     machine case_arm_join_kind(row: OmegaExpressionSyntax, join_stmt: OmegaStatementSyntax) {
         transition join_stmt.kind {
             OmegaStatementKind::ArmJoin -> case_arm_walk(row.payload0 + 1, row.payload1 - 2, join_stmt.item_index)
-            _ -> return
+            _ -> {}
         }
     }
     machine case_arm_walk(cursor: i32, limit: i32, test: i32) {
         transition cursor < limit {
             true -> case_arm_inspect(cursor, limit, test, self.parser.statements[cursor])
-            _ -> return
+            _ -> {}
         }
     }
     machine case_arm_inspect(cursor: i32, limit: i32, test: i32, stmt: OmegaStatementSyntax) {
@@ -203,13 +203,13 @@ machine OmegaScalarCompiler::check_arm_value(@mutable self, source: @[u8], owner
         let before_invocations: i32 = self.state_invocation_count;
         transition self.check_result_value(source, owner, state, before, expression, expected, terminal) {
             1 -> tail_check(before_invocations)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine tail_check(before_invocations: i32) {
         transition terminal {
             1 -> clear_and_contract(before_invocations)
-            _ -> return 1
+            _ -> 1
         }
     }
     machine clear_and_contract(before_invocations: i32) {
@@ -218,7 +218,7 @@ machine OmegaScalarCompiler::check_arm_value(@mutable self, source: @[u8], owner
     }
     machine unit(expected: i32) {
         transition expected == 2 {
-            true -> return (terminal == 0) || (self.check_result_contract(source, state, -1, before) == 1)
+            true -> (terminal == 0) || (self.check_result_contract(source, state, -1, before) == 1)
             _ -> reject()
         }
     }
@@ -246,7 +246,7 @@ machine OmegaScalarCompiler::check_transition_statements(@mutable self, source: 
     state: i32, base: i32, first: i32, end: i32, initial_stable: i32) -> i32 {
     transition true { true -> statement(first, initial_stable) }
     machine statement(index: i32, stable: i32) {
-        transition index < end { true -> item(index, stable, self.parser.statements[index]) _ -> return 1 }
+        transition index < end { true -> item(index, stable, self.parser.statements[index]) _ -> 1 }
     }
     machine item(index: i32, stable: i32, row: OmegaStatementSyntax) {
         transition row.kind {
@@ -329,7 +329,7 @@ machine OmegaScalarCompiler::check_transition_statements(@mutable self, source: 
         transition covered {
             1 -> statement(after_index, stable)
             0 -> nested_incomplete(anchor)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine nested_subjectful(after_index: i32, stable: i32, first_off: i32, run_end: i32,
@@ -341,7 +341,7 @@ machine OmegaScalarCompiler::check_transition_statements(@mutable self, source: 
         self.restore_branch_scope(outer, outer_first, outer_count);
         transition ok {
             1 -> statement(after_index, stable)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine nested_incomplete(anchor: i32) {
@@ -371,7 +371,7 @@ machine OmegaScalarCompiler::check_transition_statements(@mutable self, source: 
     machine after_statement_value(index: i32, ok: i32) {
         transition ok {
             1 -> advance(index, self.expire_volatile_facts_at(state, index - base + 1), 1)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine call(index: i32, stable: i32) {
@@ -394,7 +394,7 @@ machine OmegaScalarCompiler::check_transition_statements(@mutable self, source: 
     machine invoke(index: i32, stable: i32) {
         transition self.check_statement_call(source, owner, state, index, 0) {
             OmegaStatementCallFlow::Returns -> after_call(index, stable)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine after_call(index: i32, stable: i32) {
@@ -404,14 +404,14 @@ machine OmegaScalarCompiler::check_transition_statements(@mutable self, source: 
         }
     }
     machine advance(index: i32, stable: i32, ok: i32) {
-        transition ok { 1 -> statement(index + 1, stable) _ -> return 0 }
+        transition ok { 1 -> statement(index + 1, stable) _ -> 0 }
     }
     machine test(index: i32, stable: i32, subject: i32) {
         let next_stable: i32 = self.retain_statement_fact_at(source, state, index - base, stable, subject);
         let ok: i32 = self.check_value(source, owner, state, index - base, subject, 1);
         transition ok {
             1 -> test_post(index, next_stable)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine test_post(index: i32, next_stable: i32) {
@@ -461,7 +461,7 @@ machine OmegaScalarCompiler::check_transition_statements(@mutable self, source: 
         self.restore_branch_scope(saved_guard, saved_first, saved_count);
         transition ok_true {
             1 -> test_else(oth, mend, post_stable, saved_guard, saved_first, saved_count, saved_effects, true_end_effects)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine test_else(oth: i32, mend: i32, post_stable: i32,
@@ -473,7 +473,7 @@ machine OmegaScalarCompiler::check_transition_statements(@mutable self, source: 
         self.restore_branch_scope(saved_guard, saved_first, saved_count);
         transition ok_false {
             1 -> test_rejoin(mend, post_stable)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine test_rejoin(mend: i32, post_stable: i32) {
@@ -518,7 +518,7 @@ machine OmegaScalarCompiler::check_transition_statements(@mutable self, source: 
     machine wrote(index: i32, ok: i32) {
         transition ok {
             1 -> advance(index, self.expire_volatile_facts_at(state, index - base + 1), 1)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine unsupported() {
@@ -532,12 +532,12 @@ machine OmegaScalarCompiler::retain_statement_fact_at(
 ) -> i32 {
     transition (self.value_guard.condition >= 0) && (stable == 0) && (expression >= 0) {
         true -> operand()
-        _ -> return stable
+        _ -> stable
     }
     machine operand() {
         transition (self.pure_value(expression) == 1) ||
             (self.syntax_top_expr_no_mut(source, state, before, expression) == 1) {
-            true -> return 0
+            true -> 0
             _ -> expires()
         }
     }
@@ -550,10 +550,10 @@ machine OmegaScalarCompiler::retain_statement_fact_at(
 machine OmegaScalarCompiler::retain_statement_fact(@mutable self, state: i32, stable: i32, expression: i32) -> i32 {
     transition (self.value_guard.condition >= 0) && (stable == 0) && (expression >= 0) {
         true -> operand()
-        _ -> return stable
+        _ -> stable
     }
     machine operand() {
-        transition self.pure_value(expression) { 1 -> return 0 _ -> expires() }
+        transition self.pure_value(expression) { 1 -> 0 _ -> expires() }
     }
     machine expires() {
         self.expire_volatile_facts(state);
@@ -565,12 +565,12 @@ machine OmegaScalarCompiler::retain_statement_fact(@mutable self, state: i32, st
 // Direct boolean transfers use the first pattern's truth for dispatch and
 // require the remaining outcome to select the other target.
 machine OmegaScalarCompiler::exhaustive_boolean_guards(@mutable self, left: OmegaPatternSyntax, right: OmegaPatternSyntax) -> i32 {
-    transition left.kind { OmegaTransitionGuardKind::Boolean -> remaining() _ -> return 0 }
+    transition left.kind { OmegaTransitionGuardKind::Boolean -> remaining() _ -> 0 }
     machine remaining() {
         transition right.kind {
-            OmegaTransitionGuardKind::Boolean -> return left.boolean != right.boolean
-            OmegaTransitionGuardKind::Always -> return 1
-            _ -> return 0
+            OmegaTransitionGuardKind::Boolean -> left.boolean != right.boolean
+            OmegaTransitionGuardKind::Always -> 1
+            _ -> 0
         }
     }
 }
@@ -596,7 +596,7 @@ machine OmegaScalarCompiler::check_nested_subject_transition(
     machine scalar_subject(kind: i32) {
         transition self.check_value(source, owner, state, first, subject, kind) {
             1 -> scalar_arms()
-            _ -> return 0
+            _ -> 0
         }
     }
     machine scalar_arms() {
@@ -640,7 +640,7 @@ machine OmegaScalarCompiler::check_nested_subject_transition(
     machine arm_integer(arm: i32, covered: i32, row_index: i32, row: OmegaTransitionStatementSyntax) {
         transition self.check_integer_guard(source, row_index, row, self.cell_types[98304 + row.subject]) {
             1 -> check_arm(arm, row_index, covered, -1)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine check_arm(arm: i32, row_index: i32, next_covered: i32, default_truth: i32) {
@@ -649,12 +649,12 @@ machine OmegaScalarCompiler::check_nested_subject_transition(
         self.call_effects.rewind_arm(effects);
         transition checked {
             1 -> arm_loop(self.next_transition_offset(state, arm), next_covered)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine finish(covered: i32) {
         transition covered == 3 {
-            true -> return 1
+            true -> 1
             _ -> reject(anchor)
         }
     }

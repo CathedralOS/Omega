@@ -9,11 +9,11 @@ data OmegaBoundCaseField {
 machine OmegaScalarCompiler::pattern_binding(@mutable self, source: @[u8], name: OmegaRelativeSpan) -> i32 {
     transition true { true -> next(self.pattern_scope) }
     machine next(head: i32) {
-        transition head > 0 { true -> field(head - 1) _ -> return -1 }
+        transition head > 0 { true -> field(head - 1) _ -> -1 }
     }
     machine field(index: i32) {
         transition self.parser.sources.equal_name(source, name, self.parser.transition_pattern_fields[index].binding) {
-            1 -> return index
+            1 -> index
             _ -> next(self.pattern_fields[index].previous)
         }
     }
@@ -37,15 +37,15 @@ machine OmegaScalarCompiler::check_named_case(@mutable self, source: @[u8], stat
     }
     machine shape(slot: i32) {
         transition pattern.kind {
-            OmegaTransitionGuardKind::Path -> return slot
+            OmegaTransitionGuardKind::Path -> slot
             OmegaTransitionGuardKind::Destructure -> fields(slot)
             _ -> unsupported()
         }
     }
     machine fields(slot: i32) {
         transition self.check_case_fields(source, state, before, subject, pattern, slot) {
-            1 -> return slot
-            _ -> return -1
+            1 -> slot
+            _ -> -1
         }
     }
     machine reject(coordinate: i32) { self.record_reject(-1, 4, coordinate); return -1; }
@@ -130,7 +130,7 @@ machine OmegaScalarCompiler::check_case_fields(
     machine complete() {
         transition (pattern.has_rest == 1) ||
             (pattern.pattern_field_count == self.parser.data_cases[case_slot].payload_field_count) {
-            true -> return 1
+            true -> 1
             _ -> rejected(pattern.start)
         }
     }

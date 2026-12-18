@@ -6,28 +6,28 @@ data Main {
 
 machine token_tag(kind: OmegaTokenKind) -> i32 {
     transition kind {
-        OmegaTokenKind::Identifier -> return 1
-        OmegaTokenKind::Integer -> return 2
-        OmegaTokenKind::Float -> return 3
-        OmegaTokenKind::StringLiteral -> return 4
-        OmegaTokenKind::Keyword -> return 5
-        OmegaTokenKind::Punctuation -> return 6
-        OmegaTokenKind::Whitespace -> return 7
-        OmegaTokenKind::LineComment -> return 8
-        OmegaTokenKind::BlockComment -> return 9
+        OmegaTokenKind::Identifier -> 1
+        OmegaTokenKind::Integer -> 2
+        OmegaTokenKind::Float -> 3
+        OmegaTokenKind::StringLiteral -> 4
+        OmegaTokenKind::Keyword -> 5
+        OmegaTokenKind::Punctuation -> 6
+        OmegaTokenKind::Whitespace -> 7
+        OmegaTokenKind::LineComment -> 8
+        OmegaTokenKind::BlockComment -> 9
     }
 }
 
 machine diagnostic_tag(code: OmegaLexDiagnosticCode) -> i32 {
     transition code {
-        OmegaLexDiagnosticCode::InvalidUtf8 -> return 1
-        OmegaLexDiagnosticCode::OutsideLexicalProfile -> return 2
-        OmegaLexDiagnosticCode::UnterminatedBlockComment -> return 3
-        OmegaLexDiagnosticCode::UnterminatedStringLiteral -> return 4
-        OmegaLexDiagnosticCode::UnterminatedStringEscape -> return 5
-        OmegaLexDiagnosticCode::UnsupportedEscape -> return 6
-        OmegaLexDiagnosticCode::UnterminatedHexEscape -> return 7
-        OmegaLexDiagnosticCode::InvalidHexEscapeDigit -> return 8
+        OmegaLexDiagnosticCode::InvalidUtf8 -> 1
+        OmegaLexDiagnosticCode::OutsideLexicalProfile -> 2
+        OmegaLexDiagnosticCode::UnterminatedBlockComment -> 3
+        OmegaLexDiagnosticCode::UnterminatedStringLiteral -> 4
+        OmegaLexDiagnosticCode::UnterminatedStringEscape -> 5
+        OmegaLexDiagnosticCode::UnsupportedEscape -> 6
+        OmegaLexDiagnosticCode::UnterminatedHexEscape -> 7
+        OmegaLexDiagnosticCode::InvalidHexEscapeDigit -> 8
     }
 }
 

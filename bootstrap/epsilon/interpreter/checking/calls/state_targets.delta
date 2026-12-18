@@ -111,17 +111,9 @@
       (match (epsilon_find_expression_result expressionValue types)
         ((OneEpsilonExpressionResult resultValue)
           (match resultValue
-            ((EpsilonValueExpressionResult typeValue placeType)
-              (epsilon_local_scan_add_candidate InvalidControlTarget
-                continuationStart scan))
-            (EpsilonResultlessExpressionResult
-              (epsilon_local_scan_add_candidate InvalidControlTarget
-                continuationStart scan))
-            (EpsilonNeverExpressionResult
-              (epsilon_local_scan_add_candidate InvalidTerminal
-                (epsilon_expression_start
-                  (epsilon_call_head_core expressionValue))
-                scan))))
+            ((EpsilonValueExpressionResult typeValue placeType) scan)
+            (EpsilonResultlessExpressionResult scan)
+            (EpsilonNeverExpressionResult scan)))
         (NoEpsilonExpressionResult
           (match (epsilon_call_head_core expressionValue)
             ((EpsilonCallExpression start end base arguments)
@@ -175,8 +167,7 @@
             ((OneEpsilonResolvedCallableReference callable)
               (match callable
                 ((EpsilonResolvedConstructorCallable ownerDeclaration caseValue)
-                  (epsilon_local_scan_add_candidate InvalidControlTarget
-                    continuationStart scan))
+                  scan)
                 ((EpsilonResolvedDataMachineCallable ownerDeclaration
                   machineDeclaration)
                   (if (epsilon_expression_has_authored_application expressionValue)

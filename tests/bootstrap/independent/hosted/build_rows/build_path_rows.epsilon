@@ -82,7 +82,7 @@ machine Main::begin(@mutable self, count: i32) {
 
 machine Main::complete(@mutable self) {
     transition self.parser.status {
-        OmegaParserStatus::Complete -> return
+        OmegaParserStatus::Complete -> {}
         _ -> self.console.exit_process(10)
     }
 }

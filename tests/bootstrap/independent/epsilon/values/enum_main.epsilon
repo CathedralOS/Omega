@@ -1,7 +1,7 @@
 machine Main::main(@mutable self) {
     transition true {
         true -> step(self.console.read_byte())
-        _ -> return
+        _ -> {}
     }
     machine step(byte: i32) {
         transition byte == -1 {
@@ -24,7 +24,7 @@ machine Main::main(@mutable self) {
         self.console.write_byte(enum_forward(OmegaNumericBase::Hexadecimal, byte));
         transition true {
             true -> step(self.console.read_byte())
-            _ -> return
+            _ -> {}
         }
     }
 }

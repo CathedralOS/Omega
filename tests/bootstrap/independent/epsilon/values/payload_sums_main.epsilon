@@ -27,29 +27,29 @@ machine Main::emit_and_return(@mutable self, byte: i32, value: i32) -> i32 {
 machine score_entry(entry: Entry) -> i32 {
     let fallback: i32 = 99;
     transition entry {
-        Entry::Empty -> return fallback
-        Entry::Single{x} -> return x
-        Entry::Pair{x, tag} -> return x * 10 + tag
+        Entry::Empty -> fallback
+        Entry::Single{x} -> x
+        Entry::Pair{x, tag} -> x * 10 + tag
     }
 }
 
 machine entry_wildcard(entry: Entry) -> i32 {
     transition entry {
-        Entry::Empty -> return 1
-        _ -> return 2
+        Entry::Empty -> 1
+        _ -> 2
     }
 }
 
 machine unwrap_inner(inner: Inner) -> i32 {
     transition inner {
-        Inner::Zero -> return -1
-        Inner::Leaf{v} -> return v
+        Inner::Zero -> -1
+        Inner::Leaf{v} -> v
     }
 }
 
 machine inspect_outer(outer: Outer) -> i32 {
     transition outer {
-        Outer::None -> return -5
+        Outer::None -> -5
         Outer::Wrap{inner, buf} -> check_slice(unwrap_inner(inner), buf.as_slice)
     }
     machine check_slice(head: i32, view: @[u8]) {
@@ -59,8 +59,8 @@ machine inspect_outer(outer: Outer) -> i32 {
 
 machine bump_boxed(boxed: Boxed) -> i32 {
     transition boxed {
-        Boxed::Empty -> return 0
-        Boxed::Held{c} -> return c.bump()
+        Boxed::Empty -> 0
+        Boxed::Held{c} -> c.bump()
     }
 }
 
@@ -123,8 +123,8 @@ machine Main::main(@mutable self) {
             self.emit_and_return(66, 300),
             self.emit_and_return(67, 2));
         transition bad {
-            Tri::Bytes{a, b, c} -> return
-            Tri::Empty -> return
+            Tri::Bytes{a, b, c} -> {}
+            Tri::Empty -> {}
         }
     }
 }

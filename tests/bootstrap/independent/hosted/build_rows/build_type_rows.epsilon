@@ -147,7 +147,7 @@ machine Main::domain_requirement(@mutable self) {
 
 machine Main::complete(@mutable self) {
     transition self.compiler.parser.status {
-        OmegaParserStatus::Complete -> return
+        OmegaParserStatus::Complete -> {}
         _ -> self.console.exit_process(10)
     }
 }

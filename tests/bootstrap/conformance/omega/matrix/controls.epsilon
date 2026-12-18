@@ -59,7 +59,7 @@ machine Main::main(@mutable self) {
     machine publish(index: i32) {
         transition index < self.compiler.tape.payload_length() {
             true -> byte(index)
-            _ -> return
+            _ -> {}
         }
     }
 

@@ -106,27 +106,27 @@ machine OmegaLexScan::span_equals(
 ) -> i32 {
     transition (start >= 0) && (end >= start) && (end <= source.len) {
         true -> check_length()
-        _ -> return 0
+        _ -> 0
     }
 
     machine check_length() {
         transition end - start == candidate.len {
             true -> compare(0)
-            _ -> return 0
+            _ -> 0
         }
     }
 
     machine compare(index: i32) {
         transition index < candidate.len {
             true -> compare_byte(index)
-            _ -> return 1
+            _ -> 1
         }
     }
 
     machine compare_byte(index: i32) {
         transition source[start + index] == candidate[index] {
             true -> compare(index + 1)
-            _ -> return 0
+            _ -> 0
         }
     }
 }
@@ -799,28 +799,28 @@ machine OmegaLexScan::dot_starts_float(
     machine check_next() {
         transition source.len - cursor >= 2 {
             true -> classify(source[cursor + 1])
-            _ -> return 1
+            _ -> 1
         }
     }
 
     machine classify(next: i32) {
         transition (next >= '0') && (next <= '9') {
-            true -> return 1
+            true -> 1
             _ -> dot(next)
         }
     }
 
     machine dot(next: i32) {
         transition next {
-            '.' -> return 0
+            '.' -> 0
             _ -> identifier(next)
         }
     }
 
     machine identifier(next: i32) {
         transition omega_is_identifier_start(next) {
-            1 -> return 0
-            _ -> return 1
+            1 -> 0
+            _ -> 1
         }
     }
 
@@ -1303,21 +1303,21 @@ machine OmegaLexScan::scan_punctuation(
 
 machine omega_utf8_lead_width(byte: i32) -> i32 {
     transition byte < 128 {
-        true -> return 1
+        true -> 1
         _ -> two()
     }
 
     machine two() {
         transition byte <= 223 {
-            true -> return 2
+            true -> 2
             _ -> three()
         }
     }
 
     machine three() {
         transition byte <= 239 {
-            true -> return 3
-            _ -> return 4
+            true -> 3
+            _ -> 4
         }
     }
 }
@@ -1349,15 +1349,15 @@ machine OmegaLexScan::raw_candidate_end(
     machine scan(index: i32) {
         transition index < source.len {
             true -> classify(index)
-            _ -> return -1
+            _ -> -1
         }
     }
 
     machine classify(index: i32) {
         transition source[index] {
             '#' -> scan(index + 1)
-            '\"' -> return index + 1
-            _ -> return -1
+            '\"' -> index + 1
+            _ -> -1
         }
     }
 
@@ -1381,7 +1381,7 @@ machine OmegaLexScan::scan_preflighted_stage(
     // those positions and the presence flag only to overwrite them.
     self.scan_candidate(source, cursor);
     transition self.accepted {
-        1 -> return
+        1 -> {}
         _ -> rejected()
     }
     machine rejected() {
@@ -1404,7 +1404,7 @@ machine OmegaLexScan::scan_candidate(
         self.reset(cursor);
         transition cursor > source.len {
             true -> internal()
-            _ -> return
+            _ -> {}
         }
     }
 
@@ -1668,7 +1668,7 @@ machine OmegaLexScan::validated_import_extent(
         self.scan_preflighted_stage(source, cursor);
         transition self.accepted {
             1 -> check_progress(cursor, extent)
-            _ -> return 0
+            _ -> 0
         }
     }
 
@@ -1700,9 +1700,9 @@ machine OmegaLexScan::validated_import_extent(
 }
 
 machine omega_identifier_end(source: @[u8], first: i32) -> i32 {
-    transition (first >= 0) && (first <= source.len) { true -> scan(first) _ -> return -1 }
+    transition (first >= 0) && (first <= source.len) { true -> scan(first) _ -> -1 }
     machine scan(index: i32) {
-        transition index < source.len { true -> classify(index) _ -> return index }
+        transition index < source.len { true -> classify(index) _ -> index }
     }
     machine classify(index: i32) {
         let byte: i32 = source[index];
@@ -1712,14 +1712,14 @@ machine omega_identifier_end(source: @[u8], first: i32) -> i32 {
         }
     }
     machine other(index: i32, byte: i32) {
-        transition omega_is_identifier_continue(byte) { 1 -> scan(index + 1) _ -> return index }
+        transition omega_is_identifier_continue(byte) { 1 -> scan(index + 1) _ -> index }
     }
 }
 
 machine omega_whitespace_end(source: @[u8], first: i32) -> i32 {
-    transition (first >= 0) && (first <= source.len) { true -> scan(first) _ -> return -1 }
+    transition (first >= 0) && (first <= source.len) { true -> scan(first) _ -> -1 }
     machine scan(index: i32) {
-        transition index < source.len { true -> classify(index) _ -> return index }
+        transition index < source.len { true -> classify(index) _ -> index }
     }
     machine classify(index: i32) {
         let byte: i32 = source[index];
@@ -1729,6 +1729,6 @@ machine omega_whitespace_end(source: @[u8], first: i32) -> i32 {
         }
     }
     machine other(index: i32, byte: i32) {
-        transition omega_is_whitespace(byte) { 1 -> scan(index + 1) _ -> return index }
+        transition omega_is_whitespace(byte) { 1 -> scan(index + 1) _ -> index }
     }
 }

@@ -7,7 +7,7 @@ machine OmegaParser::might_be_equality_application(@mutable self, source: @[u8])
     machine scan(look: OmegaLexScan, cursor: i32, angles: i32, parens: i32) {
         transition look.scan_significant(source, cursor) {
             OmegaParserScanResult::Token -> token(look, angles, parens)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine token(look: OmegaLexScan, angles: i32, parens: i32) {
@@ -23,8 +23,8 @@ machine OmegaParser::might_be_equality_application(@mutable self, source: @[u8])
             OmegaPunctuationKind::RightParen -> close_paren(look, angles, parens)
             OmegaPunctuationKind::RightBracket -> close_paren(look, angles, parens)
             OmegaPunctuationKind::Semicolon -> top_level_stop(look, angles, parens)
-            OmegaPunctuationKind::LeftBrace -> return 0
-            OmegaPunctuationKind::RightBrace -> return 0
+            OmegaPunctuationKind::LeftBrace -> 0
+            OmegaPunctuationKind::RightBrace -> 0
             OmegaPunctuationKind::AndAnd -> top_level_stop(look, angles, parens)
             OmegaPunctuationKind::PipePipe -> top_level_stop(look, angles, parens)
             OmegaPunctuationKind::Less -> open_angle(look, angles, parens)
@@ -37,12 +37,12 @@ machine OmegaParser::might_be_equality_application(@mutable self, source: @[u8])
     machine close_paren(look: OmegaLexScan, angles: i32, parens: i32) {
         transition parens > 0 {
             true -> scan(look, look.next_cursor, angles, parens - 1)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine top_level_stop(look: OmegaLexScan, angles: i32, parens: i32) {
         transition parens == 0 {
-            true -> return 0
+            true -> 0
             _ -> scan(look, look.next_cursor, angles, parens)
         }
     }
@@ -72,21 +72,21 @@ machine OmegaParser::might_be_equality_application(@mutable self, source: @[u8])
     }
     machine pop_two(look: OmegaLexScan, angles: i32) {
         transition angles {
-            1 -> return 0
+            1 -> 0
             2 -> after_close(look)
             _ -> scan(look, look.next_cursor, angles - 2, 0)
         }
     }
     machine conservative_angle(look: OmegaLexScan, angles: i32, parens: i32) {
         transition parens == 0 {
-            true -> return 1
+            true -> 1
             _ -> scan(look, look.next_cursor, angles, parens)
         }
     }
     machine after_close(look: OmegaLexScan) {
         transition look.scan_significant(source, look.next_cursor) {
-            OmegaParserScanResult::Token -> return self.ends_equality_token(source, look)
-            _ -> return 0
+            OmegaParserScanResult::Token -> self.ends_equality_token(source, look)
+            _ -> 0
         }
     }
 }
@@ -95,7 +95,7 @@ machine OmegaParser::might_be_equality_application(@mutable self, source: @[u8])
 machine OmegaParser::try_equality_application(@mutable self, source: @[u8]) -> i32 {
     transition self.might_be_equality_application(source) {
         1 -> snapshot()
-        _ -> return 0
+        _ -> 0
     }
     machine snapshot() {
         let trial: OmegaParser = self;
@@ -105,13 +105,13 @@ machine OmegaParser::try_equality_application(@mutable self, source: @[u8]) -> i
         trial.read_unit_grammar(source, OmegaGrammarGoal::AppliedOperand);
         transition trial.status {
             OmegaParserStatus::Parsing -> parsed_type_equality(trial)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine parsed_type_equality(trial: OmegaParser) {
         transition (trial.applied_type >= 0) && (trial.ends_equality_operand(source) == 1) {
             true -> commit_operand(trial)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine commit_operand(trial: OmegaParser) {
@@ -135,12 +135,12 @@ machine OmegaParser::ends_equality_token(@mutable self, source: @[u8], initial: 
     transition initial.token_kind {
         OmegaTokenKind::Punctuation -> delimiter(initial)
         OmegaTokenKind::Identifier -> frame(initial, self.expression_group_count)
-        _ -> return 0
+        _ -> 0
     }
     machine delimiter(look: OmegaLexScan) {
         transition look.punctuation {
-            OmegaPunctuationKind::EqualEqual -> return 1
-            OmegaPunctuationKind::ExclamationEqual -> return 1
+            OmegaPunctuationKind::EqualEqual -> 1
+            OmegaPunctuationKind::ExclamationEqual -> 1
             OmegaPunctuationKind::Arrow -> frame(look, self.expression_group_count)
             OmegaPunctuationKind::AndAnd -> frame(look, self.expression_group_count)
             OmegaPunctuationKind::PipePipe -> frame(look, self.expression_group_count)
@@ -149,7 +149,7 @@ machine OmegaParser::ends_equality_token(@mutable self, source: @[u8], initial: 
             OmegaPunctuationKind::LeftBrace -> frame(look, self.expression_group_count)
             OmegaPunctuationKind::RightBrace -> frame(look, self.expression_group_count)
             OmegaPunctuationKind::RightParen -> frame(look, self.expression_group_count)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine frame(look: OmegaLexScan, groups: i32) {
@@ -166,24 +166,24 @@ machine OmegaParser::ends_equality_token(@mutable self, source: @[u8], initial: 
     }
     machine pending() {
         transition self.expression_frame_operators[self.expression_frame_operator_count - 1] {
-            OmegaBinaryOperatorKind::Equal -> return 1
-            OmegaBinaryOperatorKind::NotEqual -> return 1
-            _ -> return 0
+            OmegaBinaryOperatorKind::Equal -> 1
+            OmegaBinaryOperatorKind::NotEqual -> 1
+            _ -> 0
         }
     }
     machine close(look: OmegaLexScan, groups: i32) {
-        transition groups > 0 { true -> punctuation(look, groups) _ -> return 0 }
+        transition groups > 0 { true -> punctuation(look, groups) _ -> 0 }
     }
     machine punctuation(look: OmegaLexScan, groups: i32) {
-        transition look.token_kind { OmegaTokenKind::Punctuation -> paren(look, groups) _ -> return 0 }
+        transition look.token_kind { OmegaTokenKind::Punctuation -> paren(look, groups) _ -> 0 }
     }
     machine paren(look: OmegaLexScan, groups: i32) {
-        transition look.punctuation { OmegaPunctuationKind::RightParen -> next(look, groups - 1) _ -> return 0 }
+        transition look.punctuation { OmegaPunctuationKind::RightParen -> next(look, groups - 1) _ -> 0 }
     }
     machine next(look: OmegaLexScan, groups: i32) {
         transition look.scan_significant(source, look.next_cursor) {
             OmegaParserScanResult::Token -> grouped(look, groups)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine grouped(look: OmegaLexScan, groups: i32) {
@@ -191,8 +191,8 @@ machine OmegaParser::ends_equality_token(@mutable self, source: @[u8], initial: 
     }
     machine grouped_punctuation(look: OmegaLexScan, groups: i32) {
         transition look.punctuation {
-            OmegaPunctuationKind::EqualEqual -> return 1
-            OmegaPunctuationKind::ExclamationEqual -> return 1
+            OmegaPunctuationKind::EqualEqual -> 1
+            OmegaPunctuationKind::ExclamationEqual -> 1
             _ -> frame(look, groups)
         }
     }
@@ -221,7 +221,7 @@ machine OmegaParser::commit_type_operand_syntax(@mutable self, trial: OmegaParse
         (trial.struct_literal_count != self.struct_literal_count) ||
         (trial.match_arm_count != self.match_arm_count) {
         true -> compound_values()
-        _ -> return
+        _ -> {}
     }
     machine compound_values() {
         self.call_expressions = trial.call_expressions;
@@ -262,7 +262,7 @@ machine OmegaParser::applied_call_owner(@mutable self) -> i32 {
     machine operand(owner: i32, index: i32) {
         transition (owner >= 0) && (index < self.call_machine_argument_count) {
             true -> argument(owner, index, self.static_machine_arguments[self.call_first_machine_argument + index])
-            _ -> return owner
+            _ -> owner
         }
     }
     machine argument(owner: i32, index: i32, argument: OmegaStaticMachineArgumentSyntax) {
@@ -276,7 +276,7 @@ machine OmegaParser::applied_call_owner(@mutable self) -> i32 {
     machine apply(owner: i32, index: i32, child: i32, kind: OmegaTypeReferenceKind) {
         transition child >= 0 {
             true -> operand(self.append_call_owner_node(kind, owner, child), index + 1)
-            _ -> return -1
+            _ -> -1
         }
     }
 }
@@ -284,7 +284,7 @@ machine OmegaParser::applied_call_owner(@mutable self) -> i32 {
 machine OmegaParser::append_call_owner_node(@mutable self, kind: OmegaTypeReferenceKind, left: i32, right: i32) -> i32 {
     transition self.type_rows_fit(1) {
         true -> append(self.type_reference_count)
-        _ -> return -1
+        _ -> -1
     }
     machine append(slot: i32) {
         let node: OmegaTypeReferenceSyntax = self.type_references[slot];
@@ -317,22 +317,22 @@ machine OmegaParser::begin_static_value(@mutable self, start: i32) {
     self.pending_struct_field_count = 0;
 }
 machine OmegaParser::static_value_delimiter(@mutable self) -> i32 {
-    transition self.expression_consumer { OmegaExpressionConsumer::Requirement -> root() _ -> return 0 }
+    transition self.expression_consumer { OmegaExpressionConsumer::Requirement -> root() _ -> 0 }
     machine root() {
         transition (self.expression_group_count == 0) && (self.call_parse_frame_count == 0) {
             true -> token()
-            _ -> return 0
+            _ -> 0
         }
     }
     machine token() {
-        transition self.scan.token_kind { OmegaTokenKind::Punctuation -> separator() _ -> return 0 }
+        transition self.scan.token_kind { OmegaTokenKind::Punctuation -> separator() _ -> 0 }
     }
     machine separator() {
         transition self.scan.punctuation {
-            OmegaPunctuationKind::Comma -> return 1
-            OmegaPunctuationKind::Greater -> return 1
-            OmegaPunctuationKind::GreaterGreater -> return 1
-            _ -> return 0
+            OmegaPunctuationKind::Comma -> 1
+            OmegaPunctuationKind::Greater -> 1
+            OmegaPunctuationKind::GreaterGreater -> 1
+            _ -> 0
         }
     }
 }
@@ -343,7 +343,7 @@ machine OmegaParser::static_value_delimiter(@mutable self) -> i32 {
 machine OmegaLexScan::starts_static_value(@mutable self, source: @[u8], start: i32) -> i32 {
     transition true { true -> head(start, 0) }
     machine head(cursor: i32, in_array: i32) {
-        transition self.scan_significant(source, cursor) { OmegaParserScanResult::Token -> token(in_array) _ -> return 0 }
+        transition self.scan_significant(source, cursor) { OmegaParserScanResult::Token -> token(in_array) _ -> 0 }
     }
     machine token(in_array: i32) {
         transition self.token_kind {
@@ -352,54 +352,54 @@ machine OmegaLexScan::starts_static_value(@mutable self, source: @[u8], start: i
             OmegaTokenKind::Float -> literal(in_array)
             OmegaTokenKind::Keyword -> keyword(in_array)
             OmegaTokenKind::Punctuation -> punctuation(in_array)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine keyword(in_array: i32) {
-        transition self.keyword { OmegaKeywordKind::True -> literal(in_array) OmegaKeywordKind::False -> literal(in_array) _ -> return 0 }
+        transition self.keyword { OmegaKeywordKind::True -> literal(in_array) OmegaKeywordKind::False -> literal(in_array) _ -> 0 }
     }
     machine literal(in_array: i32) {
-        transition in_array { 1 -> return 1 _ -> suffix(self.next_cursor, 0) }
+        transition in_array { 1 -> 1 _ -> suffix(self.next_cursor, 0) }
     }
     machine punctuation(in_array: i32) {
         transition self.punctuation {
             OmegaPunctuationKind::Pipe -> head(self.next_cursor, in_array)
             OmegaPunctuationKind::LeftBracket -> head(self.next_cursor, 1)
             OmegaPunctuationKind::LeftParen -> parenthesized(self.next_cursor)
-            OmegaPunctuationKind::RightBracket -> return in_array
-            OmegaPunctuationKind::Minus -> return 1
-            OmegaPunctuationKind::Tilde -> return 1
-            OmegaPunctuationKind::Exclamation -> return 1
-            _ -> return 0
+            OmegaPunctuationKind::RightBracket -> in_array
+            OmegaPunctuationKind::Minus -> 1
+            OmegaPunctuationKind::Tilde -> 1
+            OmegaPunctuationKind::Exclamation -> 1
+            _ -> 0
         }
     }
     machine parenthesized(cursor: i32) {
-        transition self.scan_significant(source, cursor) { OmegaParserScanResult::Token -> nonunit() _ -> return 0 }
+        transition self.scan_significant(source, cursor) { OmegaParserScanResult::Token -> nonunit() _ -> 0 }
     }
     machine nonunit() {
-        transition self.token_kind { OmegaTokenKind::Punctuation -> nonunit_punctuation() _ -> return 1 }
+        transition self.token_kind { OmegaTokenKind::Punctuation -> nonunit_punctuation() _ -> 1 }
     }
     machine nonunit_punctuation() {
-        transition self.punctuation { OmegaPunctuationKind::RightParen -> return 0 _ -> return 1 }
+        transition self.punctuation { OmegaPunctuationKind::RightParen -> 0 _ -> 1 }
     }
     machine suffix(cursor: i32, in_array: i32) {
-        transition self.scan_significant(source, cursor) { OmegaParserScanResult::Token -> operator_token(in_array) _ -> return 0 }
+        transition self.scan_significant(source, cursor) { OmegaParserScanResult::Token -> operator_token(in_array) _ -> 0 }
     }
     machine operator_token(in_array: i32) {
-        transition self.token_kind { OmegaTokenKind::Punctuation -> operator(in_array) _ -> return 0 }
+        transition self.token_kind { OmegaTokenKind::Punctuation -> operator(in_array) _ -> 0 }
     }
     machine operator(in_array: i32) {
         transition self.punctuation {
             OmegaPunctuationKind::ColonColon -> head(self.next_cursor, in_array)
             OmegaPunctuationKind::Pipe -> suffix(self.next_cursor, in_array)
-            OmegaPunctuationKind::Comma -> return in_array
-            OmegaPunctuationKind::LeftParen -> return 1
-            OmegaPunctuationKind::Plus -> return 1
-            OmegaPunctuationKind::Minus -> return 1
-            OmegaPunctuationKind::Asterisk -> return 1
-            OmegaPunctuationKind::Slash -> return 1
-            OmegaPunctuationKind::Percent -> return 1
-            _ -> return 0
+            OmegaPunctuationKind::Comma -> in_array
+            OmegaPunctuationKind::LeftParen -> 1
+            OmegaPunctuationKind::Plus -> 1
+            OmegaPunctuationKind::Minus -> 1
+            OmegaPunctuationKind::Asterisk -> 1
+            OmegaPunctuationKind::Slash -> 1
+            OmegaPunctuationKind::Percent -> 1
+            _ -> 0
         }
     }
 }

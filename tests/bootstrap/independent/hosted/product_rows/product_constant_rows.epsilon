@@ -66,14 +66,14 @@ machine Main::main(@mutable self) {
 
 machine Main::complete(@mutable self) {
     transition self.compiler.parser.status {
-        OmegaParserStatus::Complete -> return
+        OmegaParserStatus::Complete -> {}
         _ -> self.console.exit_process(10)
     }
 }
 
 machine Main::exhausted(@mutable self) {
     transition self.compiler.status {
-        OmegaScalarCompilationStatus::Incomplete -> return
+        OmegaScalarCompilationStatus::Incomplete -> {}
         _ -> self.console.exit_process(11)
     }
 }

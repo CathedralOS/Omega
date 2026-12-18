@@ -14,7 +14,7 @@ machine OmegaScalarCompiler::check_ordinary_call(
         transition self.check_value_arguments(source, self.state_owners[caller], caller, before,
             first, count, target, 1) {
             1 -> contract()
-            _ -> return 0
+            _ -> 0
         }
     }
     machine contract() {
@@ -35,19 +35,19 @@ machine OmegaScalarCompiler::check_ordinary_call(
         self.restore_branch_scope(outer, prev_first, prev_count);
         transition ok {
             1 -> edge(cond, truth)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine obligation(condition: i32, truth: i32) {
         transition self.check_call_bounds(source, caller, before, first, count, target, condition, truth, coordinate) {
             1 -> edge(condition, truth)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine edge(condition: i32, truth: i32) {
         transition self.retain_state_invocation(caller, target, coordinate, acknowledgements, selected) {
             1 -> recorded(condition, truth)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine recorded(condition: i32, truth: i32) {
@@ -72,7 +72,7 @@ machine OmegaScalarCompiler::check_ordinary_call(
 machine OmegaScalarCompiler::call_borrows_local(@mutable self, first: i32, count: i32) -> i32 {
     transition true { true -> next(0) }
     machine next(index: i32) {
-        transition index < count { true -> check(index, self.parser.call_arguments[first + index]) _ -> return 0 }
+        transition index < count { true -> check(index, self.parser.call_arguments[first + index]) _ -> 0 }
     }
     machine check(index: i32, expr: i32) {
         transition self.value_kinds[expr] {
@@ -103,7 +103,7 @@ machine OmegaScalarCompiler::call_borrows_local(@mutable self, first: i32, count
     }
     machine root(index: i32, slot: i32) {
         transition (slot >= 65536) && (slot < 81920) {
-            true -> return 1
+            true -> 1
             _ -> next(index + 1)
         }
     }

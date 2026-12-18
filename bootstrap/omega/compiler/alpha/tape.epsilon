@@ -17,13 +17,13 @@ machine AlphaTapeBuffer::payload_length(@mutable self) -> i32 {
 machine AlphaTapeBuffer::is_open(@mutable self) -> i32 {
     transition self.status {
         0 -> check_finalized()
-        _ -> return 0
+        _ -> 0
     }
 
     machine check_finalized() {
         transition self.finalized {
-            0 -> return 1
-            _ -> return 0
+            0 -> 1
+            _ -> 0
         }
     }
 }
@@ -31,7 +31,7 @@ machine AlphaTapeBuffer::is_open(@mutable self) -> i32 {
 machine AlphaTapeBuffer::fail_internal(@mutable self, detail: i32) -> i32 {
     transition self.is_open() {
         1 -> record_failure()
-        _ -> return 0
+        _ -> 0
     }
 
     machine record_failure() {
@@ -45,7 +45,7 @@ machine AlphaTapeBuffer::fail_internal(@mutable self, detail: i32) -> i32 {
 machine AlphaTapeBuffer::fail_capacity(@mutable self, detail: i32) -> i32 {
     transition self.is_open() {
         1 -> record_failure()
-        _ -> return 0
+        _ -> 0
     }
 
     machine record_failure() {
@@ -63,7 +63,7 @@ machine AlphaTapeBuffer::fail_structure(
 ) -> i32 {
     transition self.is_open() {
         1 -> record_failure()
-        _ -> return 0
+        _ -> 0
     }
 
     machine record_failure() {
@@ -78,28 +78,28 @@ machine AlphaTapeBuffer::fail_structure(
 // instruction has no direct target. Zero is not an Alpha instruction.
 machine alpha_instruction_shape(opcode: i32) -> i32 {
     transition opcode {
-        0 -> return 2
-        1 -> return 10
-        2 -> return 3
-        3 -> return 3
-        4 -> return 3
-        5 -> return 3
-        6 -> return 3
-        7 -> return 3
-        8 -> return 3
-        9 -> return 3
-        10 -> return 3
-        11 -> return 3
-        12 -> return 25
-        13 -> return 42
-        14 -> return 42
-        15 -> return 59
-        16 -> return 59
-        17 -> return 2
-        18 -> return 2
-        19 -> return 25
-        20 -> return 1
-        _ -> return 0
+        0 -> 2
+        1 -> 10
+        2 -> 3
+        3 -> 3
+        4 -> 3
+        5 -> 3
+        6 -> 3
+        7 -> 3
+        8 -> 3
+        9 -> 3
+        10 -> 3
+        11 -> 3
+        12 -> 25
+        13 -> 42
+        14 -> 42
+        15 -> 59
+        16 -> 59
+        17 -> 2
+        18 -> 2
+        19 -> 25
+        20 -> 1
+        _ -> 0
     }
 }
 
@@ -108,7 +108,7 @@ machine alpha_instruction_shape(opcode: i32) -> i32 {
 machine AlphaTapeBuffer::new_label(@mutable self) -> i32 {
     transition self.is_open() {
         1 -> check_capacity()
-        _ -> return -1
+        _ -> -1
     }
 
     machine check_capacity() {
@@ -147,7 +147,7 @@ machine AlphaTapeBuffer::new_label(@mutable self) -> i32 {
 machine AlphaTapeBuffer::define_label(@mutable self, label: i32) -> i32 {
     transition self.is_open() {
         1 -> check_profile()
-        _ -> return 0
+        _ -> 0
     }
 
     machine check_profile() {
@@ -201,7 +201,7 @@ machine AlphaTapeBuffer::define_label(@mutable self, label: i32) -> i32 {
 machine AlphaTapeBuffer::reserve(@mutable self, count: i32) -> i32 {
     transition self.is_open() {
         1 -> check_length()
-        _ -> return 0
+        _ -> 0
     }
 
     machine check_length() {
@@ -220,7 +220,7 @@ machine AlphaTapeBuffer::reserve(@mutable self, count: i32) -> i32 {
 
     machine check_capacity() {
         transition count <= 16777212 - self.length {
-            true -> return 1
+            true -> 1
             _ -> capacity()
         }
     }
@@ -254,7 +254,7 @@ machine AlphaTapeBuffer::reserve(@mutable self, count: i32) -> i32 {
 machine AlphaTapeBuffer::write_reserved_byte(@mutable self, value: i32) {
     transition self.is_open() {
         1 -> check_value()
-        _ -> return
+        _ -> {}
     }
 
     machine check_value() {
@@ -267,7 +267,7 @@ machine AlphaTapeBuffer::write_reserved_byte(@mutable self, value: i32) {
     machine check_capacity() {
         transition self.reserve(1) {
             true -> write_byte()
-            _ -> return
+            _ -> {}
         }
     }
 
@@ -287,7 +287,7 @@ machine AlphaTapeBuffer::write_reserved_byte(@mutable self, value: i32) {
 machine AlphaTapeBuffer::write_reserved_word(@mutable self, value: i32) {
     transition self.reserve(4) {
         1 -> write_word()
-        _ -> return
+        _ -> {}
     }
 
     machine write_word() {
@@ -304,7 +304,7 @@ machine AlphaTapeBuffer::write_reserved_word(@mutable self, value: i32) {
 machine AlphaTapeBuffer::write_reserved_address(@mutable self, target: i32) {
     transition self.is_open() {
         1 -> check_target()
-        _ -> return
+        _ -> {}
     }
 
     machine check_target() {
@@ -317,7 +317,7 @@ machine AlphaTapeBuffer::write_reserved_address(@mutable self, target: i32) {
     machine check_capacity() {
         transition self.reserve(8) {
             1 -> write_address()
-            _ -> return
+            _ -> {}
         }
     }
 
@@ -338,11 +338,11 @@ machine AlphaTapeBuffer::write_reserved_address(@mutable self, target: i32) {
 // an immediate and a direct target of the same instruction width.
 machine AlphaTapeBuffer::append_instruction(@mutable self, opcode: i32, shape: i32,
     left: i32, right: i32, low: i32, high: i32) -> i32 {
-    transition self.is_open() { 1 -> classify() _ -> return 0 }
+    transition self.is_open() { 1 -> classify() _ -> 0 }
     machine classify() {
         transition (shape > 0) && (alpha_instruction_shape(opcode) == shape) {
             true -> registers(shape % 16, shape / 16)
-            _ -> return self.fail_internal(opcode)
+            _ -> self.fail_internal(opcode)
         }
     }
     machine registers(width: i32, address: i32) {
@@ -361,25 +361,25 @@ machine AlphaTapeBuffer::append_instruction(@mutable self, opcode: i32, shape: i
     machine first(width: i32, prefix: i32, target: i32) {
         transition (prefix < 2) || ((left >= 0) && (left <= 255)) {
             true -> second(width, prefix, target)
-            _ -> return self.fail_internal(left)
+            _ -> self.fail_internal(left)
         }
     }
     machine second(width: i32, prefix: i32, target: i32) {
         transition (prefix < 3) || ((right >= 0) && (right <= 255)) {
             true -> destination(width, prefix, target)
-            _ -> return self.fail_internal(right)
+            _ -> self.fail_internal(right)
         }
     }
     machine destination(width: i32, prefix: i32, target: i32) {
         transition (target == 0) || ((low >= 0) && (low <= 16777211) && (high == 0)) {
             true -> reserve_all(width, prefix)
-            _ -> return self.fail_internal(low)
+            _ -> self.fail_internal(low)
         }
     }
     machine reserve_all(width: i32, prefix: i32) {
         transition self.reserve(width) {
             1 -> opcode_byte(self.length, width, prefix)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine opcode_byte(start: i32, width: i32, prefix: i32) {
@@ -463,7 +463,7 @@ machine AlphaTapeBuffer::record_fixup(
 ) -> i32 {
     transition self.is_open() {
         1 -> check_profile()
-        _ -> return 0
+        _ -> 0
     }
 
     machine check_profile() {
@@ -589,7 +589,7 @@ machine AlphaTapeBuffer::emit_jump_label(
     let instruction_start: i32 = self.length;
     transition self.emit_jump(opcode, 0) {
         1 -> own_fixup(instruction_start)
-        _ -> return 0
+        _ -> 0
     }
 
     machine own_fixup(instruction_start: i32) {
@@ -610,7 +610,7 @@ machine AlphaTapeBuffer::emit_rx_label(
     let instruction_start: i32 = self.length;
     transition self.emit_rx(opcode, register, 0) {
         1 -> own_fixup(instruction_start)
-        _ -> return 0
+        _ -> 0
     }
 
     machine own_fixup(instruction_start: i32) {
@@ -632,7 +632,7 @@ machine AlphaTapeBuffer::emit_rrx_label(
     let instruction_start: i32 = self.length;
     transition self.emit_rrx(opcode, left, right, 0) {
         1 -> own_fixup(instruction_start)
-        _ -> return 0
+        _ -> 0
     }
 
     machine own_fixup(instruction_start: i32) {
@@ -649,13 +649,13 @@ machine AlphaTapeBuffer::emit_rrx_label(
 machine AlphaTapeBuffer::resolve_fixups(@mutable self) -> i32 {
     transition self.is_open() {
         1 -> rebuild_partition()
-        _ -> return 0
+        _ -> 0
     }
 
     machine rebuild_partition() {
         transition self.rebuild_instruction_partition() {
             1 -> check_count()
-            _ -> return 0
+            _ -> 0
         }
     }
 
@@ -676,7 +676,7 @@ machine AlphaTapeBuffer::resolve_fixups(@mutable self) -> i32 {
     machine resolve(fixup: i32) {
         transition fixup < self.fixup_count {
             true -> check_resolved(fixup)
-            _ -> return 1
+            _ -> 1
         }
     }
 
@@ -801,20 +801,20 @@ machine AlphaTapeBuffer::resolve_fixups(@mutable self) -> i32 {
 machine AlphaTapeBuffer::decode_address(@mutable self, payload_offset: i32) -> i32 {
     transition (self.length >= 0) && (self.length <= 16777212) {
         true -> check_offset()
-        _ -> return -1
+        _ -> -1
     }
 
     machine check_offset() {
         transition payload_offset >= 0 {
             true -> check_extent()
-            _ -> return -1
+            _ -> -1
         }
     }
 
     machine check_extent() {
         transition payload_offset <= self.length - 8 {
             true -> decode()
-            _ -> return -1
+            _ -> -1
         }
     }
 
@@ -825,18 +825,18 @@ machine AlphaTapeBuffer::decode_address(@mutable self, payload_offset: i32) -> i
             (self.bytes[index + 5] == 0) &&
             (self.bytes[index + 6] == 0) &&
             (self.bytes[index + 7] == 0) {
-            true -> return self.bytes[index] +
+            true -> self.bytes[index] +
                 (self.bytes[index + 1] * 256) +
                 (self.bytes[index + 2] * 65536)
-            _ -> return -1
+            _ -> -1
         }
     }
 }
 
 machine AlphaTapeBuffer::is_instruction_start(@mutable self, offset: i32) -> i32 {
     transition (offset >= 0) && (offset < self.length) && (offset < 16777212) {
-        true -> return (self.instruction_start_words[offset >> 5] >> (offset & 31)) & 1
-        _ -> return 0
+        true -> (self.instruction_start_words[offset >> 5] >> (offset & 31)) & 1
+        _ -> 0
     }
 }
 
@@ -846,7 +846,7 @@ machine AlphaTapeBuffer::is_instruction_start(@mutable self, offset: i32) -> i32
 machine AlphaTapeBuffer::rebuild_instruction_partition(@mutable self) -> i32 {
     transition self.is_open() {
         1 -> check_length()
-        _ -> return 0
+        _ -> 0
     }
 
     machine check_length() {
@@ -904,7 +904,7 @@ machine AlphaTapeBuffer::rebuild_instruction_partition(@mutable self) -> i32 {
     }
     machine finish(pc: i32, span: i32) {
         transition (pc == self.length) && (span == self.literal_span_count) {
-            true -> return 1
+            true -> 1
             _ -> invalid_instruction(pc, span)
         }
     }
@@ -948,8 +948,8 @@ machine AlphaTapeBuffer::rebuild_instruction_partition(@mutable self) -> i32 {
 // have bytes outside that partition.
 machine AlphaTapeBuffer::validate_structure(@mutable self) -> i32 {
     transition self.rebuild_instruction_partition() {
-        1 -> return self.validate_partition_targets()
-        _ -> return 0
+        1 -> self.validate_partition_targets()
+        _ -> 0
     }
 
 }
@@ -980,7 +980,7 @@ machine AlphaTapeBuffer::validate_partition_targets(@mutable self) -> i32 {
     machine second_scan(pc: i32) {
         transition pc < self.length {
             true -> second_start(pc)
-            _ -> return 1
+            _ -> 1
         }
     }
     machine second_start(pc: i32) {
@@ -1043,7 +1043,7 @@ machine AlphaTapeBuffer::validate_partition_targets(@mutable self) -> i32 {
 machine AlphaTapeBuffer::finalize(@mutable self) -> i32 {
     transition self.is_open() {
         1 -> check_payload()
-        _ -> return 0
+        _ -> 0
     }
 
     machine check_payload() {
@@ -1056,14 +1056,14 @@ machine AlphaTapeBuffer::finalize(@mutable self) -> i32 {
     machine resolve_payload() {
         transition self.resolve_fixups() {
             1 -> replay_payload()
-            _ -> return 0
+            _ -> 0
         }
     }
 
     machine replay_payload() {
         transition self.validate_partition_targets() {
             1 -> seal()
-            _ -> return 0
+            _ -> 0
         }
     }
 
@@ -1082,13 +1082,13 @@ machine AlphaTapeBuffer::finalize(@mutable self) -> i32 {
 machine AlphaTapeBuffer::begin_literal_span(@mutable self, size: i32) -> i32 {
     transition self.literal_span_count < 512 {
         true -> reserve_span()
-        _ -> return self.fail_internal(self.literal_span_count)
+        _ -> self.fail_internal(self.literal_span_count)
     }
     machine reserve_span() {
         let end: i32 = self.length + 9 + size;
         transition (self.reserve(9 + size) == 1) && (self.emit_jump(12, end) == 1) {
             true -> record(end)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine record(end: i32) {

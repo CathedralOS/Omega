@@ -3,37 +3,37 @@
 machine omega_integer_suffix(spelling: @[u8], maximum_width: @[u8]) -> i32 {
     transition (spelling.len >= 1) && (spelling.len <= maximum_width.len + 1) {
         true -> sign()
-        _ -> return 0
+        _ -> 0
     }
     machine sign() {
         transition (spelling[0] == 'u') || (spelling[0] == 'i') {
             true -> width()
-            _ -> return 0
+            _ -> 0
         }
     }
     machine width() {
         transition spelling.len == 1 {
-            true -> return 1
+            true -> 1
             _ -> first_digit()
         }
     }
     machine first_digit() {
         transition spelling[1] != '0' {
             true -> digit(1, spelling.len == maximum_width.len + 1)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine digit(index: i32, at_limit: i32) {
         transition index < spelling.len {
             true -> check(index, at_limit, spelling[index])
-            _ -> return 1
+            _ -> 1
         }
     }
     machine check(index: i32, at_limit: i32, byte: i32) {
         transition (byte >= '0') && (byte <= '9') &&
             ((at_limit == 0) || (byte <= maximum_width[index - 1])) {
             true -> digit(index + 1, at_limit && (byte == maximum_width[index - 1]))
-            _ -> return 0
+            _ -> 0
         }
     }
 }
@@ -93,7 +93,7 @@ machine omega_natural_magnitude(source: @[u8], start: i32, end: i32) -> OmegaNat
 // Keep the bit pattern of the entire word even when its i32 representation is negative.
 machine omega_literal_word(high: i32, low: i32) -> i32 {
     transition high < 32768 {
-        true -> return high * 65536 + low
-        _ -> return (high - 65536) * 65536 + low
+        true -> high * 65536 + low
+        _ -> (high - 65536) * 65536 + low
     }
 }

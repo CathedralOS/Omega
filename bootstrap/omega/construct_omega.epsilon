@@ -83,7 +83,7 @@ machine Main::word(@mutable self) -> i32 {
     }
     machine retain(index: i32, scale: i32, value: i32) {
         transition index {
-            3 -> return value
+            3 -> value
             _ -> byte(index + 1, scale * 256, value)
         }
     }
@@ -95,12 +95,12 @@ machine Main::namespace_fits(@mutable self, source: @[u8], path: OmegaRelativeSp
     machine suffix(index: i32) {
         transition index - path.start > 256 {
             true -> byte(index)
-            _ -> return 1
+            _ -> 1
         }
     }
     machine byte(index: i32) {
         transition source[index] == '/' {
-            true -> return 0
+            true -> 0
             _ -> suffix(index - 1)
         }
     }
@@ -168,7 +168,7 @@ machine Main::matches_space_runs(@mutable self, packed: @[u8], request: @[u8]) -
     machine next(src: i32, dst: i32) {
         transition src < packed.len {
             true -> item(src + 1, dst, packed[src])
-            _ -> return dst == request.len
+            _ -> dst == request.len
         }
     }
     machine item(src: i32, dst: i32, byte: i32) {
@@ -180,13 +180,13 @@ machine Main::matches_space_runs(@mutable self, packed: @[u8], request: @[u8]) -
     machine literal(src: i32, dst: i32, byte: i32) {
         transition (dst < request.len) && (request[dst] == byte) {
             true -> next(src, dst + 1)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine escape(src: i32, dst: i32) {
         transition src < packed.len {
             true -> code(src + 1, dst, packed[src])
-            _ -> return 0
+            _ -> 0
         }
     }
     machine code(src: i32, dst: i32, byte: i32) {
@@ -199,19 +199,19 @@ machine Main::matches_space_runs(@mutable self, packed: @[u8], request: @[u8]) -
     machine reference(src: i32, dst: i32) {
         transition packed.len - src >= 3 {
             true -> digits(src + 3, dst, packed[src], packed[src + 1], packed[src + 2])
-            _ -> return 0
+            _ -> 0
         }
     }
     machine digits(src: i32, dst: i32, high: i32, low: i32, size: i32) {
         transition (high >= 35) && (high <= 125) && (low >= 35) && (low <= 125) && (size >= 35) && (size <= 125) {
             true -> bounds(src, dst, (high - 35) * 91 + low - 34, size - 29)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine bounds(src: i32, dst: i32, distance: i32, count: i32) {
         transition (distance <= dst) && (count <= request.len - dst) {
             true -> repeat(src, dst, dst - distance, dst + count)
-            _ -> return 0
+            _ -> 0
         }
     }
     // Even for overlapping runs, prior is strictly before the byte
@@ -225,13 +225,13 @@ machine Main::matches_space_runs(@mutable self, packed: @[u8], request: @[u8]) -
     machine same(src: i32, dst: i32, prior: i32, end: i32) {
         transition request[dst] == request[prior] {
             true -> repeat(src, dst + 1, prior + 1, end)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine run(src: i32, dst: i32, count: i32) {
         transition (count >= 4) && (count <= 94) && (count <= request.len - dst) {
             true -> spaces(src, dst, dst + count)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine spaces(src: i32, dst: i32, end: i32) {
@@ -243,7 +243,7 @@ machine Main::matches_space_runs(@mutable self, packed: @[u8], request: @[u8]) -
     machine space(src: i32, dst: i32, end: i32) {
         transition request[dst] == ' ' {
             true -> spaces(src, dst + 1, end)
-            _ -> return 0
+            _ -> 0
         }
     }
 }
@@ -495,7 +495,7 @@ machine Main::run_deployment(@mutable self, deployment: @[u8], roots: @[u8], pur
         transition purpose {
             ConstructionPurpose::Alpha -> service_files(source)
             ConstructionPurpose::Probe{target} -> service_files(source)
-            ConstructionPurpose::Plan{target} -> return
+            ConstructionPurpose::Plan{target} -> {}
         }
     }
     machine service_files(source: @[u8]) {
@@ -606,7 +606,7 @@ machine Main::run_deployment(@mutable self, deployment: @[u8], roots: @[u8], pur
     machine publish(bytes: @[u8], index: i32) {
         transition index < bytes.len {
             true -> byte(bytes, index)
-            _ -> return
+            _ -> {}
         }
     }
     machine byte(bytes: @[u8], index: i32) {
@@ -628,8 +628,8 @@ machine Main::valid_build_path(@mutable self, path: @[u8]) -> i32 {
     }
     machine byte(start: i32, cursor: i32, value: i32) {
         transition value {
-            0 -> return 0
-            '\\' -> return 0
+            0 -> 0
+            '\\' -> 0
             '/' -> component(start, cursor, 1)
             _ -> scan(start, cursor + 1)
         }
@@ -638,11 +638,11 @@ machine Main::valid_build_path(@mutable self, path: @[u8]) -> i32 {
         transition (start < end) && (self.compiler.span_equals(path, start, end, ".") == 0) &&
             (self.compiler.span_equals(path, start, end, "..") == 0) {
             true -> next(end, more)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine next(end: i32, more: i32) {
-        transition more { 1 -> scan(end + 1, end + 1) _ -> return 1 }
+        transition more { 1 -> scan(end + 1, end + 1) _ -> 1 }
     }
 }
 
@@ -650,18 +650,18 @@ machine Main::find_build_file(@mutable self, source: @[u8], limit: i32, supplier
     // During validation the count covers the prefix before limit.
     // Later lookups use the whole validated table.
     transition self.build_rows_per_package[supplier] {
-        0 -> return -1
+        0 -> -1
         _ -> scan(0)
     }
     machine scan(index: i32) {
         transition index < limit {
             true -> file(index, self.build_units[index])
-            _ -> return -1
+            _ -> -1
         }
     }
     machine file(index: i32, row: ConstructionBuildSource) {
         transition (row.supplier == supplier) && (self.compiler.span_equals(source, row.path.start, row.path.end, path) == 1) {
-            true -> return index
+            true -> index
             _ -> scan(index + 1)
         }
     }
@@ -686,7 +686,7 @@ machine Main::valid_builds(@mutable self, source: @[u8]) -> i32 {
         let path: @[u8] = source[row.path.start..row.path.end];
         transition (self.valid_build_path(path) == 1) && (self.find_build_file(source, index, row.supplier, path) < 0) {
             true -> count(index, row.supplier)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine count(index: i32, supplier: i32) {
@@ -697,7 +697,7 @@ machine Main::valid_builds(@mutable self, source: @[u8]) -> i32 {
     machine entry(requester: i32) {
         transition requester < self.compiler.parser.sources.package_count {
             true -> selected(requester, self.build_units[self.build_entries[requester]])
-            _ -> return 1
+            _ -> 1
         }
     }
     machine selected(requester: i32, row: ConstructionBuildSource) {
@@ -712,7 +712,7 @@ machine Main::valid_builds(@mutable self, source: @[u8]) -> i32 {
             (self.compiler.span_equals(source, row.path.start, row.path.end, "defaults/build.omg") == 1) &&
             (self.find_build_file(source, self.build_count, requester, "build.omg") < 0) {
             true -> entry(requester + 1)
-            _ -> return 0
+            _ -> 0
         }
     }
 }
@@ -724,7 +724,7 @@ machine Main::checked_application_build(@mutable self, source: @[u8], owner: i32
         (self.compiler.parser.sources.packages[owner].role == 0) &&
         (self.compiler.parser.sources.unit_count < 16384) {
         true -> source_file(0)
-        _ -> return 0
+        _ -> 0
     }
     machine source_file(index: i32) {
         transition index < self.build_count {
@@ -745,20 +745,20 @@ machine Main::checked_application_build(@mutable self, source: @[u8], owner: i32
             (self.compiler.span_equals(source, row.path.start, row.path.end, "defaults/build.omg") == 1) &&
             (index == self.build_entries[row.supplier]) && (self.compiler.empty_build(source, row.start, row.end) == 1) {
             true -> source_file(index + 1)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine activation(package: i32) {
         transition package < self.compiler.parser.sources.package_count {
             true -> activated(package, self.build_units[self.build_entries[package]])
-            _ -> return (self.run_build_sequence(source, "", owner, 1, self.build_rows_per_package[owner]) == 1) && (self.compiler.build.registration_count == 0)
+            _ -> (self.run_build_sequence(source, "", owner, 1, self.build_rows_per_package[owner]) == 1) && (self.compiler.build.registration_count == 0)
         }
     }
     machine activated(package: i32, row: ConstructionBuildSource) {
         transition ((package == owner) && (row.supplier == owner)) ||
             ((self.compiler.parser.sources.packages[package].role == 1) && (row.supplier == package)) {
             true -> activation(package + 1)
-            _ -> return 0
+            _ -> 0
         }
     }
 }
@@ -771,7 +771,7 @@ machine Main::run_build_sequence(@mutable self, source: @[u8], roots: @[u8], own
     machine stage(index: i32, remaining: i32, prepared: i32) {
         transition (index >= 0) && (remaining > 0) && (self.build_visited[index] == 0) {
             true -> enter(index, remaining, prepared, self.build_units[index])
-            _ -> return 0
+            _ -> 0
         }
     }
     machine enter(index: i32, remaining: i32, prepared: i32, row: ConstructionBuildSource) {
@@ -783,19 +783,19 @@ machine Main::run_build_sequence(@mutable self, source: @[u8], roots: @[u8], own
         }
     }
     machine final_stage(row: ConstructionBuildSource, prepared: i32, result: i32) {
-        transition (result == 1) && (prepared == 1) { true -> return self.check_stage_files(source, row) _ -> return result }
+        transition (result == 1) && (prepared == 1) { true -> self.check_stage_files(source, row) _ -> result }
     }
     machine selected(remaining: i32, expression: i32) {
         transition (expression >= 0) && (self.collect_stage_inputs(source, roots, owner) == 1) {
             true -> literal(remaining, self.compiler.parser.expressions[expression])
-            _ -> return 0
+            _ -> 0
         }
     }
     machine literal(remaining: i32, row: OmegaExpressionSyntax) {
         let path: @[u8] = source[row.payload0 + 1..row.payload1 - 1];
         transition self.valid_build_path(path) {
             1 -> stage(self.find_build_file(source, self.build_count, owner, path), remaining - 1, 1)
-            _ -> return 0
+            _ -> 0
         }
     }
 }
@@ -813,12 +813,12 @@ machine Main::collect_stage_inputs(@mutable self, source: @[u8], roots: @[u8], o
         transition true { true -> clear(index + 1) }
     }
     machine registration(index: i32) {
-        transition index < self.compiler.build.registration_count { true -> ceiling(index) _ -> return 1 }
+        transition index < self.compiler.build.registration_count { true -> ceiling(index) _ -> 1 }
     }
     machine ceiling(index: i32) {
         transition (roots.len > 0) && (self.compiler.build.ceilings[index].count == 0) {
             true -> edges(index, 0, -1)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine edges(index: i32, edge: i32, found: i32) {
@@ -835,10 +835,10 @@ machine Main::collect_stage_inputs(@mutable self, source: @[u8], roots: @[u8], o
         }
     }
     machine match(index: i32, edge: i32, found: i32, supplier: i32) {
-        transition found < 0 { true -> edges(index, edge + 1, supplier) _ -> return 0 }
+        transition found < 0 { true -> edges(index, edge + 1, supplier) _ -> 0 }
     }
     machine resolved(index: i32, found: i32) {
-        transition (found >= 0) && (self.compiler.build.stage_inputs[found] == 0) { true -> retain(index, found) _ -> return 0 }
+        transition (found >= 0) && (self.compiler.build.stage_inputs[found] == 0) { true -> retain(index, found) _ -> 0 }
     }
     machine retain(index: i32, supplier: i32) {
         self.compiler.build.stage_inputs[supplier] = 1;
@@ -853,7 +853,7 @@ machine Main::check_stage_files(@mutable self, source: @[u8], row: ConstructionB
     machine imports(index: i32) {
         transition index < self.compiler.parser.use_count {
             true -> scope(index, self.compiler.parser.uses[index])
-            _ -> return 1
+            _ -> 1
         }
     }
     machine scope(index: i32, item: OmegaUseSyntax) {
@@ -875,14 +875,14 @@ machine Main::check_stage_files(@mutable self, source: @[u8], row: ConstructionB
             _ -> supplier(index, item, package + 1)
         }
     }
-    machine resolved(index: i32, unit: i32) { transition unit >= 0 { true -> imports(index + 1) _ -> return 0 } }
+    machine resolved(index: i32, unit: i32) { transition unit >= 0 { true -> imports(index + 1) _ -> 0 } }
 }
 
 machine Main::source_matches_supplier(@mutable self, source: @[u8], supplier: i32, selection: GroundSource) -> i32 {
     transition selection {
-        GroundSource::Path{location} -> return self.compiler.span_equals(source, location.start, location.end,
+        GroundSource::Path{location} -> self.compiler.span_equals(source, location.start, location.end,
             self.relative_path.as_slice[0..self.relative_length])
-        GroundSource::Bundled{name} -> return (self.compiler.parser.sources.packages[supplier].role == 2) &&
+        GroundSource::Bundled{name} -> (self.compiler.parser.sources.packages[supplier].role == 2) &&
             (self.compiler.parser.sources.equal_name(source, name, self.compiler.parser.sources.packages[supplier].name) == 1)
     }
 }
@@ -894,7 +894,7 @@ machine Main::activate_package(@mutable self, source: @[u8], roots: @[u8], packa
     transition (self.run_build_sequence(source, roots, package, application, self.build_rows_per_package[package]) == 1) &&
         (self.compiler.build.registration_count == self.outgoing_count[package]) {
         true -> match_edges(self.compiler.parser.sources.first_dependency[package])
-        _ -> return 0
+        _ -> 0
     }
     machine match_edges(edge: i32) {
         transition edge < self.compiler.parser.sources.dependency_count {
@@ -905,13 +905,13 @@ machine Main::activate_package(@mutable self, source: @[u8], roots: @[u8], packa
     machine locate(edge: i32, supplier: i32) {
         transition self.relative_location(roots, self.package_roots[package], self.package_roots[supplier]) {
             1 -> find(edge, supplier, 0)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine find(edge: i32, supplier: i32, index: i32) {
         transition index < self.compiler.build.registration_count {
             true -> matched(edge, supplier, index, self.source_matches_supplier(source, supplier, self.compiler.build.registrations[index]))
-            _ -> return 0
+            _ -> 0
         }
     }
     machine matched(edge: i32, supplier: i32, index: i32, result: i32) {
@@ -923,7 +923,7 @@ machine Main::activate_package(@mutable self, source: @[u8], roots: @[u8], packa
     machine reserve_ceiling(edge: i32, range: GroundServiceRange, dst: i32) {
         transition range.count <= 16384 - dst {
             true -> copy_ceiling(edge, range.first, range.count, dst, 0)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine copy_ceiling(edge: i32, src: i32, count: i32, dst: i32, offset: i32) {
@@ -945,7 +945,7 @@ machine Main::activate_package(@mutable self, source: @[u8], roots: @[u8], packa
     machine save_entry() {
         transition application {
             1 -> keep_entry()
-            _ -> return self.collect_choices()
+            _ -> self.collect_choices()
         }
     }
     machine keep_entry() {
@@ -960,7 +960,7 @@ machine Main::activate_package(@mutable self, source: @[u8], roots: @[u8], packa
 // cycles and unreachable non-core packages refuse before product compilation.
 machine Main::replay_deployment(@mutable self, source: @[u8], owner: i32, roots: @[u8]) -> i32 {
     transition self.compiler.parser.sources.dependency_count {
-        0 -> return self.checked_application_build(source, owner)
+        0 -> self.checked_application_build(source, owner)
         _ -> shared_view()
     }
     machine shared_view() {
@@ -975,7 +975,7 @@ machine Main::replay_deployment(@mutable self, source: @[u8], owner: i32, roots:
 
 machine Main::replay_graph(@mutable self, source: @[u8], owner: i32, roots: @[u8]) -> i32 {
     transition (self.compiler.parser.sources.unit_count < 16384) && (self.compiler.parser.sources.packages[owner].role == 0) &&
-        (self.read_package_roots(roots) == 1) { true -> clear_count(0) _ -> return 0 }
+        (self.read_package_roots(roots) == 1) { true -> clear_count(0) _ -> 0 }
     machine clear_count(package: i32) {
         transition package < self.compiler.parser.sources.package_count { true -> zero_count(package) _ -> edges(0) }
     }
@@ -995,7 +995,7 @@ machine Main::replay_graph(@mutable self, source: @[u8], owner: i32, roots: @[u8
             (self.compiler.parser.sources.packages[row.target].role != 1) &&
             (self.compiler.parser.sources.equal_name(source, row.alias, self.compiler.parser.sources.packages[row.target].name) == 1) {
             true -> count_edge(index, row.requester)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine count_edge(index: i32, requester: i32) {
@@ -1010,7 +1010,7 @@ machine Main::replay_graph(@mutable self, source: @[u8], owner: i32, roots: @[u8
     }
     machine file(index: i32, row: ConstructionBuildSource) {
         self.package_state[index] = 0;
-        transition row.supplier == index { true -> role(index, row) _ -> return 0 }
+        transition row.supplier == index { true -> role(index, row) _ -> 0 }
     }
     machine role(index: i32, row: ConstructionBuildSource) {
         transition self.compiler.parser.sources.packages[index].role {
@@ -1020,12 +1020,12 @@ machine Main::replay_graph(@mutable self, source: @[u8], owner: i32, roots: @[u8
     }
     machine core(index: i32, row: ConstructionBuildSource) {
         transition (self.build_rows_per_package[index] == 1) && (self.compiler.span_equals(source, row.path.start, row.path.end, "defaults/build.omg") == 1) &&
-            (self.compiler.empty_build(source, row.start, row.end) == 1) { true -> files(index + 1) _ -> return 0 }
+            (self.compiler.empty_build(source, row.start, row.end) == 1) { true -> files(index + 1) _ -> 0 }
     }
     machine owned(index: i32, row: ConstructionBuildSource) {
         transition self.compiler.span_equals(source, row.path.start, row.path.end, "build.omg") {
             1 -> files(index + 1)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine start_replay() {
@@ -1043,7 +1043,7 @@ machine Main::replay_graph(@mutable self, source: @[u8], owner: i32, roots: @[u8
         self.package_state[owner] = 1;
         transition self.activate_package(source, roots, owner, 1) {
             1 -> push_root()
-            _ -> return 0
+            _ -> 0
         }
     }
     machine push_root() {
@@ -1071,20 +1071,20 @@ machine Main::replay_graph(@mutable self, source: @[u8], owner: i32, roots: @[u8
         transition self.package_state[supplier] {
             0 -> enter_supplier(depth, supplier)
             2 -> walk(depth)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine enter_supplier(depth: i32, supplier: i32) {
         transition depth < self.compiler.parser.sources.package_count {
             true -> activate_supplier(depth, supplier)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine activate_supplier(depth: i32, supplier: i32) {
         self.package_state[supplier] = 1;
         transition self.activate_package(source, roots, supplier, 0) {
             1 -> push_supplier(depth, supplier)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine push_supplier(depth: i32, supplier: i32) {
@@ -1105,7 +1105,7 @@ machine Main::replay_graph(@mutable self, source: @[u8], owner: i32, roots: @[u8
     machine reached(package: i32) {
         transition (self.compiler.parser.sources.packages[package].role == 1) || (self.package_state[package] == 2) {
             true -> verify_reached(package + 1)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine publish() {
@@ -1130,7 +1130,7 @@ machine Main::collect_choices(@mutable self) -> i32 {
         let console_bit: i32 = self.compiler.build.selected_console_targets[target] * bit;
         transition ((self.deployment_exit_targets & exit_bit) == 0) && ((self.deployment_console_targets & console_bit) == 0) {
             true -> keep(target, bit, exit_bit, console_bit)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine keep(target: i32, bit: i32, exit_bit: i32, console_bit: i32) {
@@ -1139,7 +1139,7 @@ machine Main::collect_choices(@mutable self) -> i32 {
         transition true { true -> next(target + 1, bit * 2) }
     }
     machine alpha() {
-        transition self.compiler.build.slot_definition.end > 0 { true -> save() _ -> return 1 }
+        transition self.compiler.build.slot_definition.end > 0 { true -> save() _ -> 1 }
     }
     machine save() {
         self.deployment_slot = self.compiler.build.slot_definition;
@@ -1194,12 +1194,12 @@ machine Main::read_package_roots(@mutable self, roots: @[u8]) -> i32 {
     }
     machine root(index: i32, start: i32) {
         transition index == self.compiler.parser.sources.package_count {
-            true -> return start == roots.len
+            true -> start == roots.len
             _ -> component(index, start, start, start, 0)
         }
     }
     machine component(index: i32, start: i32, first: i32, cursor: i32, key: i32) {
-        transition cursor < roots.len { true -> byte(index, start, first, cursor, roots[cursor], key) _ -> return 0 }
+        transition cursor < roots.len { true -> byte(index, start, first, cursor, roots[cursor], key) _ -> 0 }
     }
     machine byte(index: i32, start: i32, first: i32, cursor: i32, value: i32, key: i32) {
         transition (value == 0) || (value == '/') { true -> end(index, start, first, cursor, value, key) _ -> letter(index, start, first, cursor, value, key) }
@@ -1208,14 +1208,14 @@ machine Main::read_package_roots(@mutable self, roots: @[u8]) -> i32 {
         transition ((value >= 'a') && (value <= 'z')) || ((value >= 'A') && (value <= 'Z')) ||
             ((value >= '0') && (value <= '9')) || (value == '-') || (value == '_') || (value == '.') {
             true -> component(index, start, first, cursor + 1, (key * 67 + value) & 65535)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine end(index: i32, start: i32, first: i32, cursor: i32, value: i32, key: i32) {
         transition (cursor > first) && (self.compiler.span_equals(roots, first, cursor, ".") == 0) &&
             (self.compiler.span_equals(roots, first, cursor, "..") == 0) {
             true -> separator(index, start, cursor, value, key)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine separator(index: i32, start: i32, cursor: i32, value: i32, key: i32) {
@@ -1235,7 +1235,7 @@ machine Main::read_package_roots(@mutable self, roots: @[u8]) -> i32 {
     }
     machine earlier(index: i32, start: i32, end: i32, id: i32, previous: i32, row: OmegaRelativeSpan) {
         transition self.compiler.span_equals(roots, start, end, roots[row.start..row.end]) {
-            1 -> return 0
+            1 -> 0
             _ -> unique(index, start, end, id, self.root_links[previous])
         }
     }
@@ -1252,7 +1252,7 @@ machine Main::root_component_end(@mutable self, roots: @[u8], start: i32, end: i
     machine next(cursor: i32) {
         transition (cursor < end) && (roots[cursor] != '/') {
             true -> next(cursor + 1)
-            _ -> return cursor
+            _ -> cursor
         }
     }
 }
@@ -1279,21 +1279,21 @@ machine Main::relative_location(@mutable self, roots: @[u8], from: OmegaRelative
         transition a < from.end { true -> parent(a, b) _ -> suffix(b) }
     }
     machine parent(a: i32, b: i32) {
-        transition self.location_component("..") { 1 -> ascend(self.root_component_end(roots, a, from.end) + 1, b) _ -> return 0 }
+        transition self.location_component("..") { 1 -> ascend(self.root_component_end(roots, a, from.end) + 1, b) _ -> 0 }
     }
     machine suffix(b: i32) {
-        transition b < to.end { true -> return self.location_component(roots[b..to.end]) _ -> return self.relative_length > 0 }
+        transition b < to.end { true -> self.location_component(roots[b..to.end]) _ -> self.relative_length > 0 }
     }
 }
 
 machine Main::location_component(@mutable self, bytes: @[u8]) -> i32 {
     let count: i32 = self.relative_length;
-    transition (bytes.len > 0) && (bytes.len <= 4096 - count) { true -> separator(count) _ -> return 0 }
+    transition (bytes.len > 0) && (bytes.len <= 4096 - count) { true -> separator(count) _ -> 0 }
     machine separator(count: i32) {
         transition count > 0 { true -> slash(count) _ -> copy(0, 0) }
     }
     machine slash(count: i32) {
-        transition bytes.len < 4096 - count { true -> append_slash(count) _ -> return 0 }
+        transition bytes.len < 4096 - count { true -> append_slash(count) _ -> 0 }
     }
     machine append_slash(count: i32) { self.relative_path[count] = '/'; transition true { true -> copy(count + 1, 0) } }
     machine copy(start: i32, cursor: i32) {

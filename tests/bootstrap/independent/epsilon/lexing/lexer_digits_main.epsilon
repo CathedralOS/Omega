@@ -3,9 +3,9 @@ data OtherBase { case Binary; case Octal; case Decimal; case Hexadecimal; }
 data Main { console: Console; scanner: OmegaLexScan; bases: [OmegaNumericBase; 2]; flag: Flag; other: OtherBase; }
 
 machine pair_flags(left: Flag, right: Flag) -> i32 {
-    transition left { Flag::Clear -> read_right() Flag::Set -> return 9 }
+    transition left { Flag::Clear -> read_right() Flag::Set -> 9 }
     machine read_right() {
-        transition right { Flag::Clear -> return 0 Flag::Set -> return 1 }
+        transition right { Flag::Clear -> 0 Flag::Set -> 1 }
     }
 }
 machine local_digit(bases: [OmegaNumericBase; 2], digits: @[u8]) -> i32 {
@@ -51,7 +51,7 @@ machine Main::main(@mutable self) {
 }
 machine Main::probe(@mutable self, supplied: OmegaNumericBase) -> i32 {
     transition supplied {
-        OmegaNumericBase::Decimal -> return 1
-        _ -> return omega_digit_in_base(50, supplied)
+        OmegaNumericBase::Decimal -> 1
+        _ -> omega_digit_in_base(50, supplied)
     }
 }

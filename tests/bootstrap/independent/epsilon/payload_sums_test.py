@@ -129,7 +129,7 @@ def run_suite(host_dir, work_dir):
     print(f'PASS negative-wrong-arg-type: {comp_refusal.decode()}', flush=True)
 
     # Negative twin 2: wrong binder count in payload pattern.
-    bad_pat_src = source.replace(b'Entry::Pair{x, tag} -> return x * 10 + tag', b'Entry::Pair{x} -> return x', 1)
+    bad_pat_src = source.replace(b'Entry::Pair{x, tag} -> x * 10 + tag', b'Entry::Pair{x} -> x', 1)
     comp_pat = observe(epsilon_compiler, bad_pat_src)
     eval_pat = eval_ref(bad_pat_src)
     assert comp_pat.startswith(b'rejected '), comp_pat

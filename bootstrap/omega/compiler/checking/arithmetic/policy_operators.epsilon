@@ -59,7 +59,7 @@ machine OmegaScalarCompiler::check_policy_operator(@mutable self, source: @[u8],
         transition (self.check_value(source, owner, state_index, before, row.left, expected) == 1) &&
             (self.check_value(source, owner, state_index, before, row.right, count) == 1) {
             true -> retain()
-            _ -> return 0
+            _ -> 0
         }
     }
     machine types() {
@@ -100,7 +100,7 @@ machine OmegaScalarCompiler::check_policy_operator(@mutable self, source: @[u8],
         transition (self.check_value(source, owner, state_index, before, row.left, expected) == 1) &&
             (self.check_value(source, owner, state_index, before, row.right, expected) == 1) {
             true -> retain()
-            _ -> return 0
+            _ -> 0
         }
     }
     machine retain() {

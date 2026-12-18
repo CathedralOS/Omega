@@ -54,7 +54,7 @@ machine Main::copy_source(@mutable self, offset: i32, text: @[u8]) -> i32 {
     machine copy(index: i32) {
         transition index < text.len {
             true -> put(index)
-            _ -> return offset + index
+            _ -> offset + index
         }
     }
     machine put(index: i32) {
@@ -67,7 +67,7 @@ machine Main::constants(@mutable self, offset: i32, first: i32) -> i32 {
     machine next(cursor: i32, number: i32) {
         transition number < first + 250 {
             true -> append(cursor, number)
-            _ -> return cursor
+            _ -> cursor
         }
     }
     machine append(cursor: i32, number: i32) {
@@ -117,7 +117,7 @@ machine Main::run_positive(@mutable self) {
     machine publish(index: i32) {
         transition index < self.compiler.tape.payload_length() {
             true -> emit_byte(index)
-            _ -> return
+            _ -> {}
         }
     }
     machine emit_byte(index: i32) {

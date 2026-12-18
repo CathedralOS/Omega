@@ -7,7 +7,7 @@ boundary trait Console {
 data Main { console: Console; }
 machine Main::main(@mutable self) {
 transition self.console.read_byte() {
-        0 -> return
+        0 -> {}
         '/' -> self.console.exit_process(42)
         '\xFF' -> self.console.exit_process(17)
         _ -> self.console.exit_process(9)

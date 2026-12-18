@@ -16,7 +16,7 @@ machine Main::observe_hosted_builds(@mutable self, source: @[u8], prepared: i32,
     machine issued(index: i32) { self.observe_word(self.compiler.build.stage_inputs[index]); transition true { true -> suppliers(index + 1) } }
     machine root() {
         self.parse_observed_designators(source);
-        transition true { true -> return self.observe_package_bodies(source, row, self.compiler.parser) }
+        transition true { true -> self.observe_package_bodies(source, row, self.compiler.parser) }
     }
 }
 
@@ -45,7 +45,7 @@ machine Main::parse_observed_designators(@mutable self, source: @[u8]) {
     self.compiler.parser.sources.demand_active = 0;
     self.compiler.parser.parse_build_designators(source);
     transition self.compiler.parser.status {
-        OmegaParserStatus::Complete -> return
+        OmegaParserStatus::Complete -> {}
         _ -> self.console.exit_process(12)
     }
 }

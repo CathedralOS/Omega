@@ -90,7 +90,7 @@ machine OmegaScalarCompiler::select_packed_instruction(@mutable self, source: @[
 machine OmegaScalarCompiler::check_packed_result(@mutable self, source: @[u8], owner: i32, state: i32,
     before: i32, expression: i32, expected: i32, operation: OmegaCheckedValueKind) -> i32 {
     transition operation {
-        OmegaCheckedValueKind::PackedByteMovemask -> return self.check_packed_bytes(source, owner, state, before,
+        OmegaCheckedValueKind::PackedByteMovemask -> self.check_packed_bytes(source, owner, state, before,
             expression, expected, 32, 1, operation)
         OmegaCheckedValueKind::PackedByteAdd -> bytes()
         OmegaCheckedValueKind::PackedByteSub -> bytes()
@@ -100,7 +100,7 @@ machine OmegaScalarCompiler::check_packed_result(@mutable self, source: @[u8], o
         OmegaCheckedValueKind::PackedByteAnd -> bytes()
         OmegaCheckedValueKind::PackedByteXor -> bytes()
         OmegaCheckedValueKind::PackedByteEquality -> bytes()
-        _ -> return 0
+        _ -> 0
     }
     machine bytes() { return self.check_packed_bytes(source, owner, state, before, expression, expected, 8, 16, operation); }
 }
@@ -127,7 +127,7 @@ machine OmegaScalarCompiler::check_packed_bytes(@mutable self, source: @[u8], ow
     machine read(cursor: i32, end: i32, kind: i32) {
         transition self.check_value(source, owner, state_index, before, cursor, kind) {
             1 -> input(cursor + 1, end)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine finish() { self.value_kinds[expression] = operation; return 1; }
@@ -137,7 +137,7 @@ machine OmegaScalarCompiler::check_packed_bytes(@mutable self, source: @[u8], ow
 machine OmegaScalarCompiler::packed_array_matches(@mutable self, source: @[u8], kind: i32, element: i32, lanes: i32) -> i32 {
     let array: i32 = self.fixed_array_row(kind);
     transition (array >= 0) && (kind == omega_fixed_array_type(array, 0)) {
-        true -> return (self.array_element_kind(source, array) == element) && (self.array_count(source, array) == lanes)
-        _ -> return 0
+        true -> (self.array_element_kind(source, array) == element) && (self.array_count(source, array) == lanes)
+        _ -> 0
     }
 }

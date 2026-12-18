@@ -51,8 +51,8 @@
         (epsilon_local_scan_add_candidate TypeMismatch
           statementStart identityScan))
       ((EpsilonTransitionContinuationExpressionUse machineValue continuationStart)
-        (epsilon_local_scan_add_candidate InvalidControlTarget
-          continuationStart identityScan)))))
+        (epsilon_local_scan_constructor_value_application source expressionValue
+          ownerName arguments caseValue identityScan)))))
 
 (def epsilon_local_scan_wrong_qualified_callable_kind
   ((expressionValue EpsilonExpression) (useValue EpsilonExpressionUse)
@@ -68,8 +68,8 @@
       (epsilon_local_scan_add_candidate TypeMismatch
         statementStart scan))
     ((EpsilonTransitionContinuationExpressionUse machineValue continuationStart)
-      (epsilon_local_scan_add_candidate InvalidControlTarget continuationStart
-        scan))))
+      (epsilon_local_scan_add_candidate TypeMismatch
+        (epsilon_expression_start expressionValue) scan))))
 
 (def epsilon_local_scan_qualified_callable_fact ((source EpsilonSourceView)
   (expressionValue EpsilonExpression) (ownerName EpsilonName) (memberName EpsilonName)

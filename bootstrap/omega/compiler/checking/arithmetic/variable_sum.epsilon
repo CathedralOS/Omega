@@ -8,20 +8,20 @@ data OmegaSumRelation {
 
 machine omega_sum_relation(order: i32) -> OmegaSumRelation {
     transition order {
-        1 -> return OmegaSumRelation::Strict
-        2 -> return OmegaSumRelation::Equal
-        _ -> return OmegaSumRelation::AtMost
+        1 -> OmegaSumRelation::Strict
+        2 -> OmegaSumRelation::Equal
+        _ -> OmegaSumRelation::AtMost
     }
 }
 
 machine omega_sum_entails(fact: OmegaSumRelation, request: OmegaSumRelation) -> i32 {
     transition request {
-        OmegaSumRelation::AtMost -> return 1
+        OmegaSumRelation::AtMost -> 1
         OmegaSumRelation::Equal -> equal()
         OmegaSumRelation::Strict -> strict()
     }
-    machine equal() { transition fact { OmegaSumRelation::Equal -> return 1 _ -> return 0 } }
-    machine strict() { transition fact { OmegaSumRelation::Strict -> return 1 _ -> return 0 } }
+    machine equal() { transition fact { OmegaSumRelation::Equal -> 1 _ -> 0 } }
+    machine strict() { transition fact { OmegaSumRelation::Strict -> 1 _ -> 0 } }
 }
 
 // Re-reading a mutable location cannot establish that an earlier arithmetic
@@ -29,14 +29,14 @@ machine omega_sum_entails(fact: OmegaSumRelation, request: OmegaSumRelation) -> 
 machine OmegaScalarCompiler::sum_operand(@mutable self, state: i32, value: i32) -> i32 {
     transition self.value_kinds[value] {
         OmegaCheckedValueKind::Place -> place(self.place_roots[value], self.place_types[value])
-        _ -> return -1
+        _ -> -1
     }
     machine place(root: i32, kind: i32) {
         transition (omega_unsigned_width(kind) > 0) && (self.place_fields[value] < 0) &&
             (self.place_offsets[value] == 0) && (self.place_indirect[value] == 0) &&
             (self.immutable_integer_cell(state, root, kind) == 1) {
-            true -> return root
-            _ -> return -1
+            true -> root
+            _ -> -1
         }
     }
 }
@@ -44,8 +44,8 @@ machine OmegaScalarCompiler::sum_operand(@mutable self, state: i32, value: i32) 
 machine OmegaScalarCompiler::same_sum_operand(@mutable self, state: i32, a: i32, b: i32) -> i32 {
     let slot: i32 = self.sum_operand(state, a);
     transition slot >= 0 {
-        true -> return slot == self.sum_operand(state, b)
-        _ -> return (self.stable_predicate(state, a) == 1) &&
+        true -> slot == self.sum_operand(state, b)
+        _ -> (self.stable_predicate(state, a) == 1) &&
             (self.stable_predicate(state, b) == 1) &&
             ((self.same_unsigned_value(a, b) == 1) || (self.same_scalar_place(a, b) == 1))
     }
@@ -68,9 +68,9 @@ machine OmegaScalarCompiler::guard_variable_sum(@mutable self, state: i32, a: i3
     machine addition(sum: i32, high: i32) {
         let row: OmegaBinaryExpressionSyntax = self.parser.binary_expressions[self.parser.expressions[sum].payload0];
         transition row.operator {
-            OmegaBinaryOperatorKind::Add -> return (self.same_sum_operand(state, high, limit) == 1) &&
+            OmegaBinaryOperatorKind::Add -> (self.same_sum_operand(state, high, limit) == 1) &&
                 (self.same_variable_addends(state, a, b, row.left, row.right) == 1)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine capacity(low: i32, high: i32) {
@@ -78,13 +78,13 @@ machine OmegaScalarCompiler::guard_variable_sum(@mutable self, state: i32, a: i3
             OmegaCheckedValueKind::ExactSubtraction -> difference(low, self.parser.binary_expressions[self.value_payloads[high]])
             OmegaCheckedValueKind::ExactWordArithmetic -> word_difference(low, self.parser.binary_expressions[self.parser.expressions[high].payload0])
             OmegaCheckedValueKind::WidthBoundArithmetic -> word_difference(low, self.parser.binary_expressions[self.parser.expressions[high].payload0])
-            _ -> return 0
+            _ -> 0
         }
     }
     machine word_difference(low: i32, row: OmegaBinaryExpressionSyntax) {
         transition row.operator {
             OmegaBinaryOperatorKind::Subtract -> difference(low, row)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine difference(low: i32, row: OmegaBinaryExpressionSyntax) {
@@ -101,8 +101,8 @@ machine OmegaScalarCompiler::same_variable_addends(@mutable self, state: i32, a:
 machine OmegaScalarCompiler::prove_variable_sum(@mutable self, state: i32, before: i32, a: i32, b: i32,
     limit: i32, relation: OmegaSumRelation, guard: i32, truth: i32) -> i32 {
     transition self.prove_variable_sum_direct(state, before, a, b, limit, relation, guard, truth) {
-        1 -> return 1
-        _ -> return self.prove_variable_sum_cancel(state, before, a, b, limit, relation, guard, truth)
+        1 -> 1
+        _ -> self.prove_variable_sum_cancel(state, before, a, b, limit, relation, guard, truth)
     }
 }
 
@@ -136,7 +136,7 @@ machine OmegaScalarCompiler::prove_variable_sum_direct(@mutable self, state: i32
     }
     machine zero_eq(other: i32) {
         transition self.same_sum_operand(state, other, limit) {
-            1 -> return 1
+            1 -> 1
             _ -> definition()
         }
     }
@@ -150,15 +150,15 @@ machine OmegaScalarCompiler::prove_variable_sum_direct(@mutable self, state: i32
              (self.entry_order_path(state, oslot, 0, lslot, 0, -1, strict) == 1)) ||
             ((guard >= 0) && (self.guard_implies(OmegaGuardGoal::ValueOrder(state, other, limit, strict), guard, truth) == 1)) ||
             (self.statement_arm_stable_goal(state, before, OmegaGuardGoal::ValueOrder(state, other, limit, strict)) == 1) {
-            true -> return 1
+            true -> 1
             _ -> definition()
         }
     }
     machine literal(x: i32, rest: i32) {
         transition relation {
-            OmegaSumRelation::AtMost -> return x <= rest
-            OmegaSumRelation::Strict -> return x < rest
-            OmegaSumRelation::Equal -> return x == rest
+            OmegaSumRelation::AtMost -> x <= rest
+            OmegaSumRelation::Strict -> x < rest
+            OmegaSumRelation::Equal -> x == rest
         }
     }
     machine definition() {
@@ -171,26 +171,26 @@ machine OmegaScalarCompiler::prove_variable_sum_direct(@mutable self, state: i32
         transition (self.sum_cancelled(state, a, b, limit) == 1) ||
             (self.sum_cancelled(state, b, a, limit) == 1) ||
             (self.sum_defined(state, a, b, limit) == 1) {
-            true -> return 1
+            true -> 1
             _ -> prior()
         }
     }
     machine prior() {
         transition self.variable_sum_fact(state, OmegaSumQuery::Bound(self.sum_operand(state, a), self.sum_operand(state, b),
             self.sum_operand(state, limit), relation)) {
-            1 -> return 1
+            1 -> 1
             _ -> branch()
         }
     }
     machine branch() {
         transition relation {
-            OmegaSumRelation::AtMost -> return ((guard >= 0) &&
+            OmegaSumRelation::AtMost -> ((guard >= 0) &&
                     (self.guard_implies(OmegaGuardGoal::VariableSum(state, a, b, limit, 0, 0), guard, truth) == 1)) ||
                 (self.statement_arm_stable_goal(state, before, OmegaGuardGoal::VariableSum(state, a, b, limit, 0, 0)) == 1)
-            OmegaSumRelation::Strict -> return ((guard >= 0) &&
+            OmegaSumRelation::Strict -> ((guard >= 0) &&
                     (self.guard_implies(OmegaGuardGoal::VariableSum(state, a, b, limit, 0, 1), guard, truth) == 1)) ||
                 (self.statement_arm_stable_goal(state, before, OmegaGuardGoal::VariableSum(state, a, b, limit, 0, 1)) == 1)
-            OmegaSumRelation::Equal -> return (((guard >= 0) &&
+            OmegaSumRelation::Equal -> (((guard >= 0) &&
                     (self.guard_implies(OmegaGuardGoal::VariableSum(state, a, b, limit, 0, 0), guard, truth) == 1)) ||
                     (self.statement_arm_stable_goal(state, before, OmegaGuardGoal::VariableSum(state, a, b, limit, 0, 0)) == 1)) &&
                 (((guard >= 0) &&
@@ -204,8 +204,8 @@ machine OmegaScalarCompiler::same_cancel_term(@mutable self, state: i32, a: i32,
     let la: i32 = self.interval_literal(a);
     let lb: i32 = self.interval_literal(b);
     transition (la >= 0) && (la == lb) {
-        true -> return 1
-        _ -> return self.same_sum_operand(state, a, b)
+        true -> 1
+        _ -> self.same_sum_operand(state, a, b)
     }
 }
 
@@ -217,7 +217,7 @@ machine OmegaScalarCompiler::exact_sum_binary_row(@mutable self, state: i32, exp
     transition (v >= 0) && (omega_unsigned_width(self.cell_types[98304 + v]) > 0) &&
         ((v == expr) || (self.stable_predicate(state, v) == 1)) {
         true -> kind(v)
-        _ -> return -1
+        _ -> -1
     }
     machine kind(v: i32) {
         transition want_sub {
@@ -227,42 +227,42 @@ machine OmegaScalarCompiler::exact_sum_binary_row(@mutable self, state: i32, exp
     }
     machine add_kind(v: i32) {
         transition self.value_kinds[v] {
-            OmegaCheckedValueKind::ExactAddition -> return self.value_payloads[v]
+            OmegaCheckedValueKind::ExactAddition -> self.value_payloads[v]
             OmegaCheckedValueKind::ExactWordArithmetic -> check_add(self.parser.expressions[v].payload0)
             OmegaCheckedValueKind::WidthBoundArithmetic -> check_add(self.parser.expressions[v].payload0)
-            _ -> return -1
+            _ -> -1
         }
     }
     machine sub_kind(v: i32) {
         transition self.value_kinds[v] {
-            OmegaCheckedValueKind::ExactSubtraction -> return self.value_payloads[v]
+            OmegaCheckedValueKind::ExactSubtraction -> self.value_payloads[v]
             OmegaCheckedValueKind::ExactWordArithmetic -> check_sub(self.parser.expressions[v].payload0)
             OmegaCheckedValueKind::WidthBoundArithmetic -> check_sub(self.parser.expressions[v].payload0)
-            _ -> return -1
+            _ -> -1
         }
     }
     machine check_add(row_idx: i32) {
         transition row_idx >= 0 {
             true -> match_add(row_idx, self.parser.binary_expressions[row_idx].operator)
-            _ -> return -1
+            _ -> -1
         }
     }
     machine match_add(row_idx: i32, op: OmegaBinaryOperatorKind) {
         transition op {
-            OmegaBinaryOperatorKind::Add -> return row_idx
-            _ -> return -1
+            OmegaBinaryOperatorKind::Add -> row_idx
+            _ -> -1
         }
     }
     machine check_sub(row_idx: i32) {
         transition row_idx >= 0 {
             true -> match_sub_op(row_idx, self.parser.binary_expressions[row_idx].operator)
-            _ -> return -1
+            _ -> -1
         }
     }
     machine match_sub_op(row_idx: i32, op: OmegaBinaryOperatorKind) {
         transition op {
-            OmegaBinaryOperatorKind::Subtract -> return row_idx
-            _ -> return -1
+            OmegaBinaryOperatorKind::Subtract -> row_idx
+            _ -> -1
         }
     }
 }
@@ -280,13 +280,13 @@ machine OmegaScalarCompiler::prove_variable_sum_cancel_pair(@mutable self, state
     let s_idx: i32 = self.exact_sum_binary_row(state, sub_expr, 1);
     transition s_idx >= 0 {
         true -> with_sub(self.parser.binary_expressions[s_idx])
-        _ -> return 0
+        _ -> 0
     }
     machine with_sub(srow: OmegaBinaryExpressionSyntax) {
         let a_idx: i32 = self.exact_sum_binary_row(state, add_expr, 0);
         transition a_idx >= 0 {
             true -> with_add(self.parser.binary_expressions[a_idx], srow)
-            _ -> return self.reduce_sum_cancel_extra(state, before, add_expr, srow.left, srow.right, limit, relation, guard, truth)
+            _ -> self.reduce_sum_cancel_extra(state, before, add_expr, srow.left, srow.right, limit, relation, guard, truth)
         }
     }
     machine with_add(arow: OmegaBinaryExpressionSyntax, srow: OmegaBinaryExpressionSyntax) {
@@ -295,8 +295,8 @@ machine OmegaScalarCompiler::prove_variable_sum_cancel_pair(@mutable self, state
             (self.peel_sum_cancel_add(state, before, arow.left, arow.right, srow, limit, relation, guard, truth) == 1) ||
             (self.peel_sum_cancel_add(state, before, arow.right, arow.left, srow, limit, relation, guard, truth) == 1) ||
             (self.reduce_sum_cancel_extra(state, before, add_expr, srow.left, srow.right, limit, relation, guard, truth) == 1) {
-            true -> return 1
-            _ -> return 0
+            true -> 1
+            _ -> 0
         }
     }
 }
@@ -307,7 +307,7 @@ machine OmegaScalarCompiler::peel_sum_cancel_add(@mutable self, state: i32, befo
     let inner_idx: i32 = self.exact_sum_binary_row(state, inner, 0);
     transition inner_idx >= 0 {
         true -> check_row(self.parser.binary_expressions[inner_idx])
-        _ -> return 0
+        _ -> 0
     }
     machine check_row(irow: OmegaBinaryExpressionSyntax) {
         return (self.match_sum_cancel_sub(state, before, irow.left, irow.right, outer_add, srow, limit, relation, guard, truth) == 1) ||
@@ -320,7 +320,7 @@ machine OmegaScalarCompiler::match_sum_cancel_sub(@mutable self, state: i32, bef
     limit: i32, relation: OmegaSumRelation, guard: i32, truth: i32) -> i32 {
     transition (add2 < 0) && (self.same_cancel_term(state, add1, srow.right) == 1) &&
         (self.prove_variable_sum_direct(state, before, base, srow.left, limit, relation, guard, truth) == 1) {
-        true -> return 1
+        true -> 1
         _ -> check_left()
     }
     machine check_left() {
@@ -332,7 +332,7 @@ machine OmegaScalarCompiler::match_sum_cancel_sub(@mutable self, state: i32, bef
     }
     machine try_left(s2: OmegaBinaryExpressionSyntax) {
         transition self.match_sum_cancel_two_subs(state, before, base, add1, add2, s2.left, s2.right, srow.right, limit, relation, guard, truth) {
-            1 -> return 1
+            1 -> 1
             _ -> check_right()
         }
     }
@@ -340,7 +340,7 @@ machine OmegaScalarCompiler::match_sum_cancel_sub(@mutable self, state: i32, bef
         let sa_idx: i32 = self.exact_sum_binary_row(state, srow.right, 0);
         transition sa_idx >= 0 {
             true -> try_right(self.parser.binary_expressions[sa_idx])
-            _ -> return 0
+            _ -> 0
         }
     }
     machine try_right(sa: OmegaBinaryExpressionSyntax) {
@@ -352,10 +352,10 @@ machine OmegaScalarCompiler::match_sum_cancel_two_subs(@mutable self, state: i32
     base: i32, add1: i32, add2: i32, minuend: i32, sub1: i32, sub2: i32,
     limit: i32, relation: OmegaSumRelation, guard: i32, truth: i32) -> i32 {
     transition add2 >= 0 {
-        true -> return (((self.same_cancel_term(state, add1, sub1) == 1) && (self.same_cancel_term(state, add2, sub2) == 1)) ||
+        true -> (((self.same_cancel_term(state, add1, sub1) == 1) && (self.same_cancel_term(state, add2, sub2) == 1)) ||
             ((self.same_cancel_term(state, add1, sub2) == 1) && (self.same_cancel_term(state, add2, sub1) == 1))) &&
             (self.prove_variable_sum_direct(state, before, base, minuend, limit, relation, guard, truth) == 1)
-        _ -> return ((self.same_cancel_term(state, add1, sub1) == 1) &&
+        _ -> ((self.same_cancel_term(state, add1, sub1) == 1) &&
                 (self.reduce_sum_cancel_extra(state, before, base, minuend, sub2, limit, relation, guard, truth) == 1)) ||
             ((self.same_cancel_term(state, add1, sub2) == 1) &&
                 (self.reduce_sum_cancel_extra(state, before, base, minuend, sub1, limit, relation, guard, truth) == 1))
@@ -366,14 +366,14 @@ machine OmegaScalarCompiler::reduce_sum_cancel_extra(@mutable self, state: i32, 
     base: i32, minuend: i32, extra: i32,
     limit: i32, relation: OmegaSumRelation, guard: i32, truth: i32) -> i32 {
     transition relation {
-        OmegaSumRelation::AtMost -> return self.prove_variable_sum_direct(state, before, base, minuend, limit, OmegaSumRelation::AtMost, guard, truth)
+        OmegaSumRelation::AtMost -> self.prove_variable_sum_direct(state, before, base, minuend, limit, OmegaSumRelation::AtMost, guard, truth)
         OmegaSumRelation::Strict -> check_strict()
-        OmegaSumRelation::Equal -> return 0
+        OmegaSumRelation::Equal -> 0
     }
     machine check_strict() {
         transition self.interval_literal(extra) >= 1 {
-            true -> return self.prove_variable_sum_direct(state, before, base, minuend, limit, OmegaSumRelation::AtMost, guard, truth)
-            _ -> return self.prove_variable_sum_direct(state, before, base, minuend, limit, OmegaSumRelation::Strict, guard, truth)
+            true -> self.prove_variable_sum_direct(state, before, base, minuend, limit, OmegaSumRelation::AtMost, guard, truth)
+            _ -> self.prove_variable_sum_direct(state, before, base, minuend, limit, OmegaSumRelation::Strict, guard, truth)
         }
     }
 }
@@ -384,12 +384,12 @@ machine OmegaScalarCompiler::sum_defined(@mutable self, state: i32, a: i32, b: i
         OmegaCheckedValueKind::ExactAddition -> add(self.parser.binary_expressions[self.value_payloads[lval]])
         OmegaCheckedValueKind::ExactWordArithmetic -> word(self.parser.binary_expressions[self.parser.expressions[lval].payload0])
         OmegaCheckedValueKind::WidthBoundArithmetic -> word(self.parser.binary_expressions[self.parser.expressions[lval].payload0])
-        _ -> return 0
+        _ -> 0
     }
     machine word(row: OmegaBinaryExpressionSyntax) {
         transition row.operator {
             OmegaBinaryOperatorKind::Add -> add(row)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine add(row: OmegaBinaryExpressionSyntax) {
@@ -403,12 +403,12 @@ machine OmegaScalarCompiler::sum_cancelled(@mutable self, state: i32, part: i32,
         OmegaCheckedValueKind::ExactSubtraction -> difference(self.parser.binary_expressions[self.value_payloads[value]])
         OmegaCheckedValueKind::ExactWordArithmetic -> word(self.parser.binary_expressions[self.parser.expressions[value].payload0])
         OmegaCheckedValueKind::WidthBoundArithmetic -> word(self.parser.binary_expressions[self.parser.expressions[value].payload0])
-        _ -> return 0
+        _ -> 0
     }
     machine word(row: OmegaBinaryExpressionSyntax) {
         transition row.operator {
             OmegaBinaryOperatorKind::Subtract -> difference(row)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine difference(row: OmegaBinaryExpressionSyntax) {
@@ -430,20 +430,20 @@ machine OmegaScalarCompiler::expr_below_entry_slot(
           (self.entry_order_path(state, ecell, 0, target_slot, 0, -1, strict) == 1)) ||
          ((guard >= 0) && (self.guard_implies(OmegaGuardGoal::OrderedCells(ecell, 0, target_slot, 0, strict), guard, truth) == 1)) ||
          (self.statement_arm_stable_goal(state, before, OmegaGuardGoal::OrderedCells(ecell, 0, target_slot, 0, strict)) == 1)) {
-        true -> return 1
+        true -> 1
         _ -> quotient(self.immutable_value_source(expr))
     }
     machine quotient(q: i32) {
         transition self.value_kinds[q] {
             OmegaCheckedValueKind::WordOperation -> op(self.parser.binary_expressions[self.parser.expressions[q].payload0])
-            _ -> return 0
+            _ -> 0
         }
     }
     machine op(qrow: OmegaBinaryExpressionSyntax) {
         transition qrow.operator {
             OmegaBinaryOperatorKind::Divide -> check_div(qrow, self.interval_literal(qrow.right))
             OmegaBinaryOperatorKind::ShiftRight -> check_shr(qrow, self.interval_literal(qrow.right))
-            _ -> return 0
+            _ -> 0
         }
     }
     machine check_div(qrow: OmegaBinaryExpressionSyntax, d: i32) {
@@ -452,8 +452,8 @@ machine OmegaScalarCompiler::expr_below_entry_slot(
              ((strict == 1) && (d >= 2) &&
               (self.prove_place_bound(source, state, before, target_slot, 0, -1,
                   self.parameter_types[target_slot], 1, -1, guard, truth) == 1))) {
-            true -> return 1
-            _ -> return 0
+            true -> 1
+            _ -> 0
         }
     }
     machine check_shr(qrow: OmegaBinaryExpressionSyntax, s: i32) {
@@ -462,8 +462,8 @@ machine OmegaScalarCompiler::expr_below_entry_slot(
              ((strict == 1) && (s >= 1) &&
               (self.prove_place_bound(source, state, before, target_slot, 0, -1,
                   self.parameter_types[target_slot], 1, -1, guard, truth) == 1))) {
-            true -> return 1
-            _ -> return 0
+            true -> 1
+            _ -> 0
         }
     }
 }
@@ -480,12 +480,12 @@ machine OmegaScalarCompiler::variable_sum_upper_slot(
     let rslot: i32 = self.sum_operand(state, right);
     transition (lslot >= 0) || (rslot >= 0) {
         true -> next(0, lslot, rslot)
-        _ -> return -1
+        _ -> -1
     }
     machine next(index: i32, lslot: i32, rslot: i32) {
         transition index < self.bound_count[state] {
             true -> fact(index, lslot, rslot, self.entry_bounds[self.bound_first[state] + index])
-            _ -> return -1
+            _ -> -1
         }
     }
     machine fact(index: i32, lslot: i32, rslot: i32, row: OmegaEntryBound) {
@@ -526,7 +526,7 @@ machine OmegaScalarCompiler::variable_sum_upper_slot(
              ((lslot == b_slot) && (self.expr_below_entry_slot(source, state, before, right, a_slot, guard, truth, need_strict) == 1)) ||
              ((rslot == a_slot) && (self.expr_below_entry_slot(source, state, before, left, b_slot, guard, truth, need_strict) == 1)) ||
              ((rslot == b_slot) && (self.expr_below_entry_slot(source, state, before, left, a_slot, guard, truth, need_strict) == 1))) {
-            true -> return ceiling
+            true -> ceiling
             _ -> next(index + 1, lslot, rslot)
         }
     }
@@ -550,7 +550,7 @@ machine OmegaScalarCompiler::variable_sum_fact(@mutable self, state: i32, query:
     machine next(index: i32) {
         transition index < self.bound_count[state] {
             true -> fact(index, self.entry_bounds[self.bound_first[state] + index])
-            _ -> return 0
+            _ -> 0
         }
     }
     machine fact(index: i32, row: OmegaEntryBound) {
@@ -577,7 +577,7 @@ machine OmegaScalarCompiler::variable_sum_fact(@mutable self, state: i32, query:
         }
     }
     machine found(index: i32, satisfied: i32) {
-        transition satisfied { 1 -> return 1 _ -> next(index + 1) }
+        transition satisfied { 1 -> 1 _ -> next(index + 1) }
     }
 }
 
@@ -607,7 +607,7 @@ machine OmegaScalarCompiler::sum_implies_scalar_order(@mutable self, state: i32,
     }
     machine prove_add(row: OmegaBinaryExpressionSyntax) {
         transition self.prove_variable_sum(state, before, row.left, row.right, right, omega_sum_relation(strict), guard, truth) {
-            1 -> return 1
+            1 -> 1
             _ -> fallback()
         }
     }
@@ -621,8 +621,8 @@ machine OmegaScalarCompiler::guard_field_or_cell(
     @mutable self, expr: i32, root: i32, offset: i32, field: i32
 ) -> i32 {
     transition field >= 0 {
-        true -> return self.guard_scalar_field(expr, root, offset, field)
-        _ -> return self.guard_place(expr, root, offset)
+        true -> self.guard_scalar_field(expr, root, offset, field)
+        _ -> self.guard_place(expr, root, offset)
     }
 }
 
@@ -658,9 +658,9 @@ machine OmegaScalarCompiler::guard_field_variable_sum(
     machine addition(sum: i32, high: i32) {
         let row: OmegaBinaryExpressionSyntax = self.parser.binary_expressions[self.parser.expressions[sum].payload0];
         transition row.operator {
-            OmegaBinaryOperatorKind::Add -> return (self.guard_field_or_cell(high, l_root, l_off, l_field) == 1) &&
+            OmegaBinaryOperatorKind::Add -> (self.guard_field_or_cell(high, l_root, l_off, l_field) == 1) &&
                 (self.guard_field_sum_addends(a_root, a_off, a_field, b_root, b_off, b_field, row.left, row.right) == 1)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine capacity(low: i32, high: i32) {
@@ -668,13 +668,13 @@ machine OmegaScalarCompiler::guard_field_variable_sum(
             OmegaCheckedValueKind::ExactSubtraction -> difference(low, self.parser.binary_expressions[self.value_payloads[high]])
             OmegaCheckedValueKind::ExactWordArithmetic -> word_difference(low, self.parser.binary_expressions[self.parser.expressions[high].payload0])
             OmegaCheckedValueKind::WidthBoundArithmetic -> word_difference(low, self.parser.binary_expressions[self.parser.expressions[high].payload0])
-            _ -> return 0
+            _ -> 0
         }
     }
     machine word_difference(low: i32, row: OmegaBinaryExpressionSyntax) {
         transition row.operator {
             OmegaBinaryOperatorKind::Subtract -> difference(low, row)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine difference(low: i32, row: OmegaBinaryExpressionSyntax) {
@@ -717,23 +717,23 @@ machine OmegaScalarCompiler::prove_field_variable_sum(
               (row.right == b_root) && (row.right_offset == b_off) && (row.right_field == b_field)) ||
              ((row.root == b_root) && (row.offset == b_off) && (row.field == b_field) &&
               (row.right == a_root) && (row.right_offset == a_off) && (row.right_field == a_field))) {
-            true -> return 1
+            true -> 1
             _ -> scan(cursor + 1)
         }
     }
     machine branch() {
         transition relation {
-            OmegaSumRelation::AtMost -> return ((guard >= 0) &&
+            OmegaSumRelation::AtMost -> ((guard >= 0) &&
                     (self.guard_implies(OmegaGuardGoal::FieldVariableSum(state, a_root, a_off, a_field,
                         b_root, b_off, b_field, l_root, l_off, l_field, 0, 0), guard, truth) == 1)) ||
                 (self.statement_arm_stable_goal(state, before, OmegaGuardGoal::FieldVariableSum(state,
                     a_root, a_off, a_field, b_root, b_off, b_field, l_root, l_off, l_field, 0, 0)) == 1)
-            OmegaSumRelation::Strict -> return ((guard >= 0) &&
+            OmegaSumRelation::Strict -> ((guard >= 0) &&
                     (self.guard_implies(OmegaGuardGoal::FieldVariableSum(state, a_root, a_off, a_field,
                         b_root, b_off, b_field, l_root, l_off, l_field, 0, 1), guard, truth) == 1)) ||
                 (self.statement_arm_stable_goal(state, before, OmegaGuardGoal::FieldVariableSum(state,
                     a_root, a_off, a_field, b_root, b_off, b_field, l_root, l_off, l_field, 0, 1)) == 1)
-            OmegaSumRelation::Equal -> return (((guard >= 0) &&
+            OmegaSumRelation::Equal -> (((guard >= 0) &&
                     (self.guard_implies(OmegaGuardGoal::FieldVariableSum(state, a_root, a_off, a_field,
                         b_root, b_off, b_field, l_root, l_off, l_field, 0, 0), guard, truth) == 1)) ||
                     (self.statement_arm_stable_goal(state, before, OmegaGuardGoal::FieldVariableSum(state,
@@ -755,21 +755,21 @@ machine OmegaScalarCompiler::field_variable_sum_fits(
     transition (a >= 0) && (b >= 0) && ((self.place_fields[a] >= 0) || (self.place_fields[b] >= 0)) {
         true -> preserved(self.place_roots[a], self.place_offsets[a], self.place_fields[a],
             self.place_roots[b], self.place_offsets[b], self.place_fields[b])
-        _ -> return 0
+        _ -> 0
     }
     machine preserved(a_root: i32, a_off: i32, a_fld: i32, b_root: i32, b_off: i32, b_fld: i32) {
         transition (a_root >= 0) && (a_root < 65536) && (b_root >= 0) && (b_root < 65536) &&
             (self.preserve_entry_place(state, before, a_root, a_off) == 1) &&
             (self.preserve_entry_place(state, before, b_root, b_off) == 1) {
             true -> scan(a_root, a_off, a_fld, b_root, b_off, b_fld, 0)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine scan(a_root: i32, a_off: i32, a_fld: i32, b_root: i32, b_off: i32, b_fld: i32, cursor: i32) {
         transition cursor < self.bound_count[state] {
             true -> inspect(a_root, a_off, a_fld, b_root, b_off, b_fld, cursor,
                 self.entry_bounds[self.bound_first[state] + cursor])
-            _ -> return 0
+            _ -> 0
         }
     }
     machine inspect(a_root: i32, a_off: i32, a_fld: i32, b_root: i32, b_off: i32, b_fld: i32, cursor: i32, row: OmegaEntryBound) {
@@ -795,7 +795,7 @@ machine OmegaScalarCompiler::field_variable_sum_fits(
     }
     machine check_width(a_root: i32, a_off: i32, a_fld: i32, b_root: i32, b_off: i32, b_fld: i32, cursor: i32, lw: i32) {
         transition (lw > 0) && (lw <= width) {
-            true -> return 1
+            true -> 1
             _ -> scan(a_root, a_off, a_fld, b_root, b_off, b_fld, cursor + 1)
         }
     }

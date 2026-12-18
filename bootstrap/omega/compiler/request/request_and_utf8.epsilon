@@ -116,7 +116,7 @@ machine OmegaRequestEnvelope::frame_ocreq(
 machine OmegaRequestStructure::fail(@mutable self, offset: i32) -> i32 {
     transition self.malformed_offset < 0 {
         true -> record(offset)
-        _ -> return -1
+        _ -> -1
     }
 
     machine record(anchor: i32) {
@@ -164,13 +164,13 @@ machine OmegaRequestStructure::take_count(
     let count: i32 = self.take_u32(request);
     transition count >= 0 {
         true -> feasible(count, minimum_row)
-        _ -> return -1
+        _ -> -1
     }
 
     machine feasible(count: i32, minimum: i32) {
         transition count <= (self.section_end - self.cursor) / minimum {
-            true -> return count
-            _ -> return self.fail(self.cursor - 4)
+            true -> count
+            _ -> self.fail(self.cursor - 4)
         }
     }
 }
@@ -186,13 +186,13 @@ machine OmegaRequestStructure::take_tag(
     let tag: i32 = self.take_u32(request);
     transition tag >= 0 {
         true -> member(tag, low, high)
-        _ -> return -1
+        _ -> -1
     }
 
     machine member(tag: i32, low_bound: i32, high_bound: i32) {
         transition (tag >= low_bound) && (tag <= high_bound) {
-            true -> return tag
-            _ -> return self.fail(self.cursor - 4)
+            true -> tag
+            _ -> self.fail(self.cursor - 4)
         }
     }
 }
@@ -203,13 +203,13 @@ machine OmegaRequestStructure::take_bytes(@mutable self, request: @[u8]) -> i32 
     let length: i32 = self.take_u32(request);
     transition length >= 0 {
         true -> room(length)
-        _ -> return -1
+        _ -> -1
     }
 
     machine room(length: i32) {
         transition length <= self.section_end - self.cursor {
             true -> take(length)
-            _ -> return self.fail(self.section_end)
+            _ -> self.fail(self.section_end)
         }
     }
 
@@ -243,14 +243,14 @@ machine OmegaRequestStructure::take_octet(@mutable self, request: @[u8], high: i
     let at: i32 = self.take_fixed(1);
     transition at >= 0 {
         true -> member(at)
-        _ -> return -1
+        _ -> -1
     }
 
     machine member(at: i32) {
         let tag: i32 = request[at];
         transition tag <= high {
-            true -> return tag
-            _ -> return self.fail(at)
+            true -> tag
+            _ -> self.fail(at)
         }
     }
 }
@@ -260,7 +260,7 @@ machine OmegaRequestStructure::take_lineage(@mutable self, request: @[u8]) -> i3
     let start: i32 = self.take_bytes(request);
     transition start >= 0 {
         true -> bounded(start, outer_end)
-        _ -> return -1
+        _ -> -1
     }
 
     machine bounded(start: i32, parent_end: i32) {
@@ -335,7 +335,7 @@ machine OmegaRequestStructure::take_lineage(@mutable self, request: @[u8]) -> i3
     machine finish(parent_end: i32) {
         self.cursor = self.section_end;
         self.section_end = parent_end;
-        transition self.malformed_offset < 0 { true -> return 0 _ -> return -1 }
+        transition self.malformed_offset < 0 { true -> 0 _ -> -1 }
     }
 }
 
@@ -756,7 +756,7 @@ machine OmegaUtf8Validation::validate(@mutable self, source: @[u8]) {
     machine scan(index: i32) {
         transition index < source.len {
             true -> first(index)
-            _ -> return
+            _ -> {}
         }
     }
 

@@ -4,7 +4,7 @@ machine OmegaScalarCompiler::emit_wrapping_primitive(@mutable self, expression: 
     row: OmegaBinaryExpressionSyntax) -> i32 {
     transition self.emit_word_operands(expression, row) {
         1 -> operation()
-        _ -> return 0
+        _ -> 0
     }
     machine operation() {
         transition row.operator {
@@ -13,23 +13,23 @@ machine OmegaScalarCompiler::emit_wrapping_primitive(@mutable self, expression: 
             OmegaBinaryOperatorKind::Multiply -> result(5)
             OmegaBinaryOperatorKind::ShiftLeft -> shift()
             OmegaBinaryOperatorKind::ShiftRight -> shift()
-            _ -> return self.tape.fail_internal(expression)
+            _ -> self.tape.fail_internal(expression)
         }
     }
     machine shift() {
         let width: i32 = self.value_payloads[expression];
         transition (self.emit_shift_residue(width, self.cell_types[98304 + row.right]) == 1) &&
-            (self.emit_word_helper(row.operator) == 1) { true -> narrow(width) _ -> return 0 }
+            (self.emit_word_helper(row.operator) == 1) { true -> narrow(width) _ -> 0 }
     }
     machine result(opcode: i32) {
         transition self.tape.emit_rr(opcode, 0, 2) {
             1 -> narrow(self.value_payloads[expression])
-            _ -> return 0
+            _ -> 0
         }
     }
     machine narrow(width: i32) {
         transition width {
-            64 -> return 1
+            64 -> 1
             32 -> modulo(0, 1)
             _ -> modulo(1 << width, 0)
         }
@@ -49,7 +49,7 @@ machine OmegaScalarCompiler::emit_shift_residue(@mutable self, width: i32, count
     let correction: i32 = (word * word) % width;
     transition self.tape.emit_imm(3, width, 0) {
         1 -> high_word(correction)
-        _ -> return 0
+        _ -> 0
     }
     machine high_word(correction: i32) {
         transition (count_kind == 64) && (correction != 0) {
@@ -62,7 +62,7 @@ machine OmegaScalarCompiler::emit_shift_residue(@mutable self, width: i32, count
             (self.tape.emit_rrx_label(15, 2, 4, negative) == 1) && (self.tape.emit_jump_label(12, done) == 1) &&
             (self.tape.define_label(negative) == 1) && (self.tape.emit_rr(7, 2, 3) == 1) &&
             (self.tape.emit_imm(4, correction, 0) == 1) && (self.tape.emit_rr(3, 2, 4) == 1) &&
-            (self.tape.define_label(done) == 1) { true -> reduce() _ -> return 0 }
+            (self.tape.define_label(done) == 1) { true -> reduce() _ -> 0 }
     }
     machine reduce() {
         return (self.tape.emit_rr(7, 2, 3) == 1) && (self.tape.emit_rr(3, 2, 3) == 1) &&
@@ -76,14 +76,14 @@ machine OmegaScalarCompiler::emit_saturating_primitive(@mutable self, expression
     row: OmegaBinaryExpressionSyntax) -> i32 {
     transition self.emit_word_operands(expression, row) {
         1 -> operation()
-        _ -> return 0
+        _ -> 0
     }
     machine operation() {
         transition row.operator {
             OmegaBinaryOperatorKind::Add -> add_width(self.value_payloads[expression])
             OmegaBinaryOperatorKind::Subtract -> sub_unsigned(self.tape.new_label(), self.tape.new_label())
             OmegaBinaryOperatorKind::Multiply -> mul_width(self.value_payloads[expression])
-            _ -> return self.tape.fail_internal(expression)
+            _ -> self.tape.fail_internal(expression)
         }
     }
     machine mul_width(width: i32) {
@@ -92,7 +92,7 @@ machine OmegaScalarCompiler::emit_saturating_primitive(@mutable self, expression
             32 -> mul_u32(self.tape.new_label(), self.tape.new_label())
             16 -> mul_small(65535, self.tape.new_label(), self.tape.new_label())
             8 -> mul_small(255, self.tape.new_label(), self.tape.new_label())
-            _ -> return self.tape.fail_internal(expression)
+            _ -> self.tape.fail_internal(expression)
         }
     }
     machine mul_small(max_low: i32, clamp: i32, done: i32) {
@@ -138,7 +138,7 @@ machine OmegaScalarCompiler::emit_saturating_primitive(@mutable self, expression
             32 -> add_narrow(-1, self.tape.new_label(), self.tape.new_label())
             16 -> add_narrow(65535, self.tape.new_label(), self.tape.new_label())
             8 -> add_narrow(255, self.tape.new_label(), self.tape.new_label())
-            _ -> return self.tape.fail_internal(expression)
+            _ -> self.tape.fail_internal(expression)
         }
     }
     machine add_narrow(max_low: i32, clamp: i32, done: i32) {

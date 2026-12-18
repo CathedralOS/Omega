@@ -34,8 +34,8 @@ machine make_pack(slots: [Slot; 2]) -> Bag {
 
 machine bump_bag(bag: Bag) -> i32 {
     transition bag {
-        Bag::Pack{arr} -> return arr[0].bump(4)
-        Bag::Empty -> return -1
+        Bag::Pack{arr} -> arr[0].bump(4)
+        Bag::Empty -> -1
     }
 }
 
@@ -54,7 +54,7 @@ machine Main::pick_and_log(@mutable self, byte: i32, index: i32) -> i32 {
     self.console.write_byte(byte);
     transition index {
         1 -> bump_one()
-        _ -> return index
+        _ -> index
     }
     machine bump_one() {
         self.items[1].value = self.items[1].value + 100;

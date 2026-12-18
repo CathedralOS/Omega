@@ -1042,26 +1042,26 @@ machine OmegaScalarCompiler::rank_param_slot(
     let node: OmegaExpressionSyntax = self.parser.expressions[expr];
     transition node.kind {
         OmegaExpressionKind::Path -> path(node)
-        _ -> return -1
+        _ -> -1
     }
     machine path(node: OmegaExpressionSyntax) {
         transition node.path_kind {
             OmegaPathExpressionKind::Name -> name(node)
-            _ -> return -1
+            _ -> -1
         }
     }
     machine name(node: OmegaExpressionSyntax) {
         transition (node.payload1 == 1) && (node.payload2 == 0) && (node.payload3 == 1) {
             true -> slot(self.parser.members[node.payload0])
-            _ -> return -1
+            _ -> -1
         }
     }
     machine slot(span: OmegaRelativeSpan) {
         let cell: i32 = self.value_cell(source, state, 0, span.start, span.end);
         let first: i32 = self.state_first_parameter(state);
         transition (cell >= first) && (cell < first + self.state_parameter_count(state)) {
-            true -> return cell
-            _ -> return -1
+            true -> cell
+            _ -> -1
         }
     }
 }
@@ -1082,7 +1082,7 @@ machine OmegaScalarCompiler::scan_rank_bounded_int(
     transition row.kind {
         OmegaExpressionKind::Integer -> integer(row)
         OmegaExpressionKind::Path -> path_const(row)
-        _ -> return -1
+        _ -> -1
     }
     machine integer(row: OmegaExpressionSyntax) {
         transition row.payload2 == 0 {
@@ -1095,13 +1095,13 @@ machine OmegaScalarCompiler::scan_rank_bounded_int(
         transition (self.literal_status == 1) && (self.literal_high == 0) &&
             (self.literal_value >= 0) && (self.literal_value <= max_val) {
             true -> accept(self.literal_value, req_kind)
-            _ -> return -1
+            _ -> -1
         }
     }
     machine typed(row: OmegaExpressionSyntax, carrier: i32) {
         transition (omega_unsigned_width(carrier) > 0) && ((req_kind == 0) || (req_kind == carrier)) {
             true -> typed_scan(row, carrier)
-            _ -> return -1
+            _ -> -1
         }
     }
     machine typed_scan(row: OmegaExpressionSyntax, carrier: i32) {
@@ -1109,19 +1109,19 @@ machine OmegaScalarCompiler::scan_rank_bounded_int(
         transition (self.literal_status == 1) && (self.literal_high == 0) &&
             (self.literal_value >= 0) && (self.literal_value <= max_val) {
             true -> accept(self.literal_value, carrier)
-            _ -> return -1
+            _ -> -1
         }
     }
     machine path_const(row: OmegaExpressionSyntax) {
         transition row.path_kind {
             OmegaPathExpressionKind::Name -> path_name(row)
-            _ -> return -1
+            _ -> -1
         }
     }
     machine path_name(row: OmegaExpressionSyntax) {
         transition (row.payload1 == 1) && (row.payload2 == 0) && (row.payload3 == 1) {
             true -> resolve_const(self.parser.members[row.payload0])
-            _ -> return -1
+            _ -> -1
         }
     }
     machine resolve_const(name: OmegaRelativeSpan) {
@@ -1129,7 +1129,7 @@ machine OmegaScalarCompiler::scan_rank_bounded_int(
         let const_idx: i32 = self.resolve_declaration(source, name.start, name.end, OmegaDeclarationKind::Const);
         transition (shadow < 0) && (const_idx >= 0) {
             true -> check_const(const_idx, self.const_types[const_idx])
-            _ -> return -1
+            _ -> -1
         }
     }
     machine check_const(const_idx: i32, ctype: i32) {
@@ -1137,7 +1137,7 @@ machine OmegaScalarCompiler::scan_rank_bounded_int(
             (self.const_highs[const_idx] == 0) && (self.const_lows[const_idx] >= 0) &&
             (self.const_lows[const_idx] <= max_val) {
             true -> accept(self.const_lows[const_idx], ctype)
-            _ -> return -1
+            _ -> -1
         }
     }
     machine accept(val: i32, carrier: i32) {
@@ -1151,39 +1151,39 @@ machine OmegaScalarCompiler::rank_sum_leaf_slot(
 ) -> i32 {
     transition depth < 16 {
         true -> inspect(self.parser.expressions[expr])
-        _ -> return -1
+        _ -> -1
     }
     machine inspect(row: OmegaExpressionSyntax) {
         transition row.kind {
             OmegaExpressionKind::Path -> path(row)
             OmegaExpressionKind::Binary -> binary(self.parser.binary_expressions[row.payload0])
-            _ -> return -1
+            _ -> -1
         }
     }
     machine binary(brow: OmegaBinaryExpressionSyntax) {
         transition brow.operator {
-            OmegaBinaryOperatorKind::Add -> return self.rank_sum_leaf_slot(source, state, brow.right, depth + 1)
-            _ -> return -1
+            OmegaBinaryOperatorKind::Add -> self.rank_sum_leaf_slot(source, state, brow.right, depth + 1)
+            _ -> -1
         }
     }
     machine path(row: OmegaExpressionSyntax) {
         transition row.path_kind {
             OmegaPathExpressionKind::Name -> name(row)
-            _ -> return -1
+            _ -> -1
         }
     }
     machine name(row: OmegaExpressionSyntax) {
         transition (row.payload1 == 1) && (row.payload2 == 0) && (row.payload3 == 1) {
             true -> resolve(self.parser.members[row.payload0])
-            _ -> return -1
+            _ -> -1
         }
     }
     machine resolve(span: OmegaRelativeSpan) {
         let slot: i32 = self.value_cell(source, state, 0, span.start, span.end);
         let first: i32 = self.state_first_parameter(state);
         transition (slot >= first) && (slot < first + self.state_parameter_count(state)) {
-            true -> return slot
-            _ -> return -1
+            true -> slot
+            _ -> -1
         }
     }
 }
@@ -1193,25 +1193,25 @@ machine OmegaScalarCompiler::count_rank_param_sum(
 ) -> i32 {
     transition depth < 16 {
         true -> inspect(self.parser.expressions[expr])
-        _ -> return 0
+        _ -> 0
     }
     machine inspect(row: OmegaExpressionSyntax) {
         transition row.kind {
             OmegaExpressionKind::Path -> path(row)
             OmegaExpressionKind::Binary -> binary(self.parser.binary_expressions[row.payload0])
-            _ -> return 0
+            _ -> 0
         }
     }
     machine path(row: OmegaExpressionSyntax) {
         transition row.path_kind {
             OmegaPathExpressionKind::Name -> name(row)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine name(row: OmegaExpressionSyntax) {
         transition (row.payload1 == 1) && (row.payload2 == 0) && (row.payload3 == 1) {
             true -> check_slot(self.parser.members[row.payload0])
-            _ -> return 0
+            _ -> 0
         }
     }
     machine check_slot(span: OmegaRelativeSpan) {
@@ -1220,15 +1220,15 @@ machine OmegaScalarCompiler::count_rank_param_sum(
     machine binary(brow: OmegaBinaryExpressionSyntax) {
         transition brow.operator {
             OmegaBinaryOperatorKind::Add -> sum(brow)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine sum(brow: OmegaBinaryExpressionSyntax) {
         let left_count: i32 = self.count_rank_param_sum(source, state, brow.left, target_slot, depth + 1);
         let right_count: i32 = self.count_rank_param_sum(source, state, brow.right, target_slot, depth + 1);
         transition (left_count > 0) && (right_count > 0) && (left_count + right_count <= 1024) {
-            true -> return left_count + right_count
-            _ -> return 0
+            true -> left_count + right_count
+            _ -> 0
         }
     }
 }
@@ -1237,41 +1237,41 @@ machine OmegaScalarCompiler::count_rank_param_sum(
 machine OmegaScalarCompiler::max_linear_rank_base(@mutable self, width: i32, scale: i32, offset: i32) -> i32 {
     transition (scale >= 1) && (offset >= 0) {
         true -> by_width()
-        _ -> return -1
+        _ -> -1
     }
     machine by_width() {
         transition width {
             8 -> u8_max()
             16 -> u16_max()
             32 -> u32_max()
-            64 -> return 2147483647
-            _ -> return -1
+            64 -> 2147483647
+            _ -> -1
         }
     }
     machine u8_max() {
         transition offset <= 255 {
-            true -> return (255 - offset) / scale
-            _ -> return -1
+            true -> (255 - offset) / scale
+            _ -> -1
         }
     }
     machine u16_max() {
         transition offset <= 65535 {
-            true -> return (65535 - offset) / scale
-            _ -> return -1
+            true -> (65535 - offset) / scale
+            _ -> -1
         }
     }
     machine u32_max() {
         transition scale == 1 {
-            true -> return 2147483647
-            _ -> return (2147483647 - offset) / scale
+            true -> 2147483647
+            _ -> (2147483647 - offset) / scale
         }
     }
 }
 
 machine omega_word_upper_at_most_small(u: OmegaWordUpper, cap: i32) -> i32 {
     transition u {
-        OmegaWordUpper::AtMost{low, high} -> return (cap >= 0) && (omega_word_at_most(low, high, cap, 0) == 1)
-        _ -> return 0
+        OmegaWordUpper::AtMost{low, high} -> (cap >= 0) && (omega_word_at_most(low, high, cap, 0) == 1)
+        _ -> 0
     }
 }
 
@@ -1289,7 +1289,7 @@ machine OmegaScalarCompiler::check_difference_rank_entry(
     let offset: i32 = self.rank_offsets[state];
     transition slot >= 0 {
         true -> diff_step(slot, kind, limit, scale, offset)
-        _ -> return 1
+        _ -> 1
     }
     machine diff_step(slot: i32, kind: i32, limit: i32, scale: i32, offset: i32) {
         transition kind >= 3 {
@@ -1322,7 +1322,7 @@ machine OmegaScalarCompiler::check_difference_rank_entry(
         transition (b_slot >= 0) && (offset >= 0) && (offset <= 65535) && (half_max >= 0) &&
             (self.prove_place_bound(source, state, 0, slot, 0, -1, pkind, 0, half_max, -1, 0) == 1) &&
             (self.prove_place_bound(source, state, 0, b_slot, 0, -1, pkind, 0, half_max, -1, 0) == 1) {
-            true -> return 1
+            true -> 1
             _ -> check_sum_pair_u64(slot, b_slot, offset, pkind)
         }
     }
@@ -1330,13 +1330,13 @@ machine OmegaScalarCompiler::check_difference_rank_entry(
         transition (omega_unsigned_width(pkind) == 64) && (offset >= 0) && (offset <= 65535) &&
             (omega_word_upper_at_most_small(self.entry_word_upper(state, slot, 0, -1), 1073741823) == 1) &&
             (omega_word_upper_at_most_small(self.entry_word_upper(state, b_slot, 0, -1), 1073741823) == 1) {
-            true -> return 1
+            true -> 1
             _ -> reject()
         }
     }
     machine check_slice_len_rank(scale: i32, offset: i32) {
         transition (scale == 1) && (offset == 0) {
-            true -> return 1
+            true -> 1
             _ -> reject()
         }
     }
@@ -1354,7 +1354,7 @@ machine OmegaScalarCompiler::check_difference_rank_entry(
         transition (max_a >= 0) &&
             (self.prove_place_bound(source, state, 0, b_slot, b_off, b_field, pkind, 0, weight - 1, -1, 0) == 1) &&
             (self.prove_place_bound(source, state, 0, slot, 0, -1, pkind, 0, max_a, -1, 0) == 1) {
-            true -> return 1
+            true -> 1
             _ -> check_weighted_pair_field_u64_bounded(slot, b_slot, b_off, b_field, weight, pkind)
         }
     }
@@ -1362,7 +1362,7 @@ machine OmegaScalarCompiler::check_difference_rank_entry(
         transition (omega_unsigned_width(pkind) == 64) && (weight >= 2) && (weight <= 1048576) &&
             (self.prove_place_bound(source, state, 0, b_slot, b_off, b_field, pkind, 0, 1073741823, -1, 0) == 1) &&
             (self.prove_place_bound(source, state, 0, slot, 0, -1, pkind, 0, 1073741823, -1, 0) == 1) {
-            true -> return 1
+            true -> 1
             _ -> reject()
         }
     }
@@ -1390,7 +1390,7 @@ machine OmegaScalarCompiler::check_difference_rank_entry(
                 omega_u64_mul_upper(self.entry_word_upper(state, b_slot, 0, -1), OmegaWordUpper::AtMost(b_weight, 0)),
                 self.entry_word_upper(state, c_slot, 0, -1)),
             weight - 1) {
-            1 -> return 1
+            1 -> 1
             _ -> check_weighted_triple_sum_gate(slot, b_slot, c_slot, weight, b_weight, pkind)
         }
     }
@@ -1419,7 +1419,7 @@ machine OmegaScalarCompiler::check_difference_rank_entry(
         transition (row.offset == 0) && (row.field < 0) && (row.right_offset == 0) && (row.right_field < 0) &&
             (((row.root == b_slot) && (row.right == c_slot)) || ((row.root == c_slot) && (row.right == b_slot))) &&
             (omega_word_at_most(row.maximum, row.ceiling_high, cap, 0) == 1) {
-            true -> return 1
+            true -> 1
             _ -> check_weighted_triple_sum(slot, b_slot, c_slot, weight, pkind, cap, index + 1)
         }
     }
@@ -1429,14 +1429,14 @@ machine OmegaScalarCompiler::check_difference_rank_entry(
             (omega_word_upper_at_most_small(self.entry_word_upper(state, slot, 0, -1), 1073741823) == 1) &&
             (omega_word_upper_at_most_small(self.entry_word_upper(state, b_slot, 0, -1), 1073741823 / b_weight) == 1) &&
             (omega_word_upper_at_most_small(self.entry_word_upper(state, c_slot, 0, -1), 1073741823) == 1) {
-            true -> return 1
+            true -> 1
             _ -> reject()
         }
     }
     machine full_bound(slot: i32, width: i32, scale: i32, offset: i32) {
         transition ((width == 32) || (width == 64)) && (omega_unsigned_width(self.parameter_types[slot]) == width) &&
             (scale == 1) && (offset == 0) {
-            true -> return 1
+            true -> 1
             _ -> reject()
         }
     }
@@ -1453,7 +1453,7 @@ machine OmegaScalarCompiler::check_difference_rank_entry(
         transition (max_a >= 0) && (c_lim <= max_a) &&
             (self.prove_place_bound(source, state, 0, slot, 0, -1, pkind, 0, c_lim, -1, 0) == 1) &&
             (self.prove_place_bound(source, state, 0, b_slot, 0, -1, pkind, 0, weight - 1, -1, 0) == 1) {
-            true -> return 1
+            true -> 1
             _ -> check_weighted_const_diff_u64_bounded(slot, b_slot, weight, pkind, c_lim)
         }
     }
@@ -1462,7 +1462,7 @@ machine OmegaScalarCompiler::check_difference_rank_entry(
             (c_lim <= 1073741823) &&
             (self.prove_place_bound(source, state, 0, slot, 0, -1, pkind, 0, c_lim, -1, 0) == 1) &&
             (self.prove_place_bound(source, state, 0, b_slot, 0, -1, pkind, 0, 1073741823, -1, 0) == 1) {
-            true -> return 1
+            true -> 1
             _ -> reject()
         }
     }
@@ -1474,7 +1474,7 @@ machine OmegaScalarCompiler::check_difference_rank_entry(
             (self.parameter_order(source, state, 0, lo2, 0, hi2, 0, -1, 0, 0) == 1) &&
             (self.prove_place_bound(source, state, 0, hi1, 0, -1, pkind, 0, half_max, -1, 0) == 1) &&
             (self.prove_place_bound(source, state, 0, hi2, 0, -1, pkind, 0, half_max, -1, 0) == 1) {
-            true -> return 1
+            true -> 1
             _ -> reject()
         }
     }
@@ -1490,7 +1490,7 @@ machine OmegaScalarCompiler::check_difference_rank_entry(
         transition (max_a >= 0) &&
             (self.prove_place_bound(source, state, 0, b_slot, 0, -1, pkind, 0, weight - 1, -1, 0) == 1) &&
             (self.prove_place_bound(source, state, 0, slot, 0, -1, pkind, 0, max_a, -1, 0) == 1) {
-            true -> return 1
+            true -> 1
             _ -> check_weighted_pair_u64_bounded(slot, b_slot, weight, pkind)
         }
     }
@@ -1498,7 +1498,7 @@ machine OmegaScalarCompiler::check_difference_rank_entry(
         transition (omega_unsigned_width(pkind) == 64) && (weight >= 2) && (weight <= 1048576) &&
             (self.prove_place_bound(source, state, 0, b_slot, 0, -1, pkind, 0, 1073741823, -1, 0) == 1) &&
             (self.prove_place_bound(source, state, 0, slot, 0, -1, pkind, 0, 1073741823, -1, 0) == 1) {
-            true -> return 1
+            true -> 1
             _ -> reject()
         }
     }
@@ -1550,7 +1550,7 @@ machine OmegaScalarCompiler::check_difference_rank_entry(
         transition (scale > 1) || (offset > 0) {
             true -> linear_bound(slot, kind, limit,
                 self.max_linear_rank_base(omega_unsigned_width(self.parameter_types[slot]), scale, offset))
-            _ -> return 1
+            _ -> 1
         }
     }
     machine linear_bound(slot: i32, kind: i32, limit: i32, max_base: i32) {
@@ -1579,20 +1579,20 @@ machine OmegaScalarCompiler::check_difference_rank_entry(
     machine linear_slot(target_slot: i32, max_base: i32) {
         transition self.prove_place_bound(source, state, 0, target_slot, 0, -1,
             self.parameter_types[target_slot], 0, max_base, -1, 0) {
-            1 -> return 1
+            1 -> 1
             _ -> reject()
         }
     }
     machine linear_const(limit: i32, max_base: i32) {
         transition limit <= max_base {
-            true -> return 1
+            true -> 1
             _ -> reject()
         }
     }
     machine linear_slice(slice_slot: i32, max_base: i32) {
         transition self.prove_place_bound(source, state, 0, slice_slot, 8, -1,
             64, 0, max_base, -1, 0) {
-            1 -> return 1
+            1 -> 1
             _ -> reject()
         }
     }
@@ -1612,12 +1612,12 @@ machine OmegaScalarCompiler::entry_slice_plus_const_holds(
 ) -> i32 {
     transition (slot >= 0) && (slice_slot >= 0) && (shift >= 1) {
         true -> scan(0)
-        _ -> return 0
+        _ -> 0
     }
     machine scan(index: i32) {
         transition index < self.bound_count[state] {
             true -> check(index, self.entry_bounds[self.bound_first[state] + index])
-            _ -> return 0
+            _ -> 0
         }
     }
     machine check(index: i32, row: OmegaEntryBound) {
@@ -1630,7 +1630,7 @@ machine OmegaScalarCompiler::entry_slice_plus_const_holds(
     machine strict_order(index: i32, row: OmegaEntryBound) {
         transition (shift == 1) && (row.root == slot) && (row.offset == 0) && (row.field < 0) &&
             (row.right == slice_slot) && (row.right_offset == 8) && (row.right_field < 0) {
-            true -> return 1
+            true -> 1
             _ -> scan(index + 1)
         }
     }
@@ -1656,14 +1656,14 @@ machine OmegaScalarCompiler::entry_slice_plus_const_holds(
     }
     machine extent_param(index: i32, p: i32, strict: i32) {
         transition (p == slot) && (strict == 1) && (shift == 1) {
-            true -> return 1
+            true -> 1
             _ -> scan(index + 1)
         }
     }
     machine extent_add(index: i32, a: i32, b: i32, strict: i32) {
         transition ((self.term_slot(a) == slot) && (self.equation_term_unsigned_min(b, 4) >= shift - strict)) ||
             ((self.term_slot(b) == slot) && (self.equation_term_unsigned_min(a, 4) >= shift - strict)) {
-            true -> return 1
+            true -> 1
             _ -> scan(index + 1)
         }
     }
@@ -1672,7 +1672,7 @@ machine OmegaScalarCompiler::entry_slice_plus_const_holds(
 machine OmegaScalarCompiler::is_bundled_nat_type(@mutable self, source: @[u8], start: i32, end: i32) -> i32 {
     transition (start >= 0) && (end > start) && (end <= source.len) {
         true -> dispatch(self.parser.sources.unit_at(start))
-        _ -> return 0
+        _ -> 0
     }
     machine dispatch(owner: i32) {
         transition source[start] == '|' {
@@ -1685,13 +1685,13 @@ machine OmegaScalarCompiler::is_bundled_nat_type(@mutable self, source: @[u8], s
             (self.parser.scan.token_end == end) {
             true -> import_row(owner, self.file_import_named(source, owner, self.parser.selector_alias),
                 self.parser.selector_member)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine import_row(owner: i32, binding: i32, member: OmegaRelativeSpan) {
         transition binding >= 0 {
             true -> target_unit(self.import_target(source, owner, binding), member)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine target_unit(unit: i32, member: OmegaRelativeSpan) {
@@ -1730,7 +1730,7 @@ machine OmegaScalarCompiler::terminal_rank_change(
     machine ready(current: i32) {
         transition (current >= 0) && (self.rank_slots[target] >= 0) {
             true -> check_ready(current, self.rank_slots[target] - self.state_first_parameter(target))
-            _ -> return OmegaRankChange::Unknown
+            _ -> OmegaRankChange::Unknown
         }
     }
     machine check_ready(current: i32, offset: i32) {
@@ -1740,7 +1740,7 @@ machine OmegaScalarCompiler::terminal_rank_change(
             (self.rank_scales[caller] == self.rank_scales[target]) &&
             (self.preserve_entry_place(caller, before, current, pres_off) == 1) {
             true -> check_combine(current, offset, self.rank_kinds[caller])
-            _ -> return OmegaRankChange::Unknown
+            _ -> OmegaRankChange::Unknown
         }
     }
     machine check_combine(current: i32, offset: i32, rkind: i32) {
@@ -1757,31 +1757,31 @@ machine OmegaScalarCompiler::terminal_rank_change(
         transition base {
             OmegaRankChange::Equal -> equal_base(caller_off, target_off)
             OmegaRankChange::Strict -> strict_base(scale, caller_off, target_off)
-            _ -> return OmegaRankChange::Unknown
+            _ -> OmegaRankChange::Unknown
         }
     }
     machine equal_base(caller_off: i32, target_off: i32) {
         transition target_off < caller_off {
-            true -> return OmegaRankChange::Strict
+            true -> OmegaRankChange::Strict
             _ -> equal_off(caller_off, target_off)
         }
     }
     machine equal_off(caller_off: i32, target_off: i32) {
         transition target_off == caller_off {
-            true -> return OmegaRankChange::Equal
-            _ -> return OmegaRankChange::Unknown
+            true -> OmegaRankChange::Equal
+            _ -> OmegaRankChange::Unknown
         }
     }
     machine strict_base(scale: i32, caller_off: i32, target_off: i32) {
         transition target_off < caller_off + scale {
-            true -> return OmegaRankChange::Strict
+            true -> OmegaRankChange::Strict
             _ -> strict_eq(scale, caller_off, target_off)
         }
     }
     machine strict_eq(scale: i32, caller_off: i32, target_off: i32) {
         transition target_off == caller_off + scale {
-            true -> return OmegaRankChange::Equal
-            _ -> return OmegaRankChange::Unknown
+            true -> OmegaRankChange::Equal
+            _ -> OmegaRankChange::Unknown
         }
     }
 }
@@ -1831,13 +1831,13 @@ machine OmegaScalarCompiler::base_rank_change(
             self.rank_limits[target] - self.state_first_parameter(target))
         16 -> sum_pair(entry_slot, self.rank_limits[caller],
             self.rank_limits[target] - self.state_first_parameter(target))
-        _ -> return OmegaRankChange::Unknown
+        _ -> OmegaRankChange::Unknown
     }
     machine sum_pair(caller_a: i32, caller_b: i32, target_b_offset: i32) {
         transition (caller_b >= 0) && (target_b_offset >= 0) && (target_b_offset < count) &&
             (self.preserve_entry_place(caller, before, caller_b, 0) == 1) {
             true -> sum_pair_eval(caller_a, caller_b, self.parser.call_arguments[first + target_b_offset])
-            _ -> return OmegaRankChange::Unknown
+            _ -> OmegaRankChange::Unknown
         }
     }
     machine sum_pair_eval(caller_a: i32, caller_b: i32, b_actual: i32) {
@@ -1857,36 +1857,36 @@ machine OmegaScalarCompiler::base_rank_change(
     }
     machine sum_pair_b_le(caller_b: i32, b_actual: i32, b_change: OmegaRankChange) {
         transition b_change {
-            OmegaRankChange::Strict -> return OmegaRankChange::Strict
-            OmegaRankChange::Equal -> return OmegaRankChange::Strict
+            OmegaRankChange::Strict -> OmegaRankChange::Strict
+            OmegaRankChange::Equal -> OmegaRankChange::Strict
             _ -> sum_pair_noninc(caller_b, self.immutable_value_source(b_actual))
         }
     }
     machine sum_pair_b_eq(b_change: OmegaRankChange) {
         transition b_change {
-            OmegaRankChange::Strict -> return OmegaRankChange::Strict
-            OmegaRankChange::Equal -> return OmegaRankChange::Equal
-            _ -> return OmegaRankChange::Unknown
+            OmegaRankChange::Strict -> OmegaRankChange::Strict
+            OmegaRankChange::Equal -> OmegaRankChange::Equal
+            _ -> OmegaRankChange::Unknown
         }
     }
     machine sum_pair_b_strict(caller_a: i32, b_change: OmegaRankChange) {
         transition b_change {
             OmegaRankChange::Strict -> sum_pair_noninc(caller_a, self.immutable_value_source(actual))
-            _ -> return OmegaRankChange::Unknown
+            _ -> OmegaRankChange::Unknown
         }
     }
     machine sum_pair_noninc(slot: i32, val: i32) {
         transition self.value_kinds[val] {
             OmegaCheckedValueKind::Place -> sum_pair_place_le(slot, val)
-            _ -> return OmegaRankChange::Unknown
+            _ -> OmegaRankChange::Unknown
         }
     }
     machine sum_pair_place_le(slot: i32, val: i32) {
         transition (self.place_indirect[val] == 0) && (self.immutable_integer_place(caller, val) == 1) &&
             (self.parameter_order(source, caller, before, self.place_roots[val], self.place_offsets[val],
                 slot, 0, guard, truth, 0) == 1) {
-            true -> return OmegaRankChange::Strict
-            _ -> return OmegaRankChange::Unknown
+            true -> OmegaRankChange::Strict
+            _ -> OmegaRankChange::Unknown
         }
     }
     machine sub_slice(value: i32, current: i32, caller_slice: i32, shift: i32, target_slice_offset: i32) {
@@ -1895,19 +1895,19 @@ machine OmegaScalarCompiler::base_rank_change(
             (self.preserve_entry_place(caller, before, caller_slice, 8) == 1) {
             true -> sub_slice_arg(value, current, caller_slice, shift,
                 self.parser.call_arguments[first + target_slice_offset])
-            _ -> return OmegaRankChange::Unknown
+            _ -> OmegaRankChange::Unknown
         }
     }
     machine sub_slice_arg(value: i32, current: i32, caller_slice: i32, shift: i32, slice_arg: i32) {
         transition self.value_kinds[slice_arg] {
             OmegaCheckedValueKind::ForwardedReference -> sub_slice_same(value, current, caller_slice, self.value_payloads[slice_arg])
-            _ -> return OmegaRankChange::Unknown
+            _ -> OmegaRankChange::Unknown
         }
     }
     machine sub_slice_same(value: i32, current: i32, caller_slice: i32, forwarded_slot: i32) {
         transition forwarded_slot == caller_slice {
             true -> sub_slice_actual(value, current, caller_slice)
-            _ -> return OmegaRankChange::Unknown
+            _ -> OmegaRankChange::Unknown
         }
     }
     machine sub_slice_actual(value: i32, current: i32, caller_slice: i32) {
@@ -1917,29 +1917,29 @@ machine OmegaScalarCompiler::base_rank_change(
             OmegaCheckedValueKind::ExactWordArithmetic -> sub_slice_word(self.parser.binary_expressions[self.parser.expressions[value].payload0], current, caller_slice)
             OmegaCheckedValueKind::WidthBoundArithmetic -> sub_slice_word(self.parser.binary_expressions[self.parser.expressions[value].payload0], current, caller_slice)
             OmegaCheckedValueKind::MatchExpr -> sub_slice_match(current, caller_slice)
-            _ -> return OmegaRankChange::Unknown
+            _ -> OmegaRankChange::Unknown
         }
     }
     machine sub_slice_word(row: OmegaBinaryExpressionSyntax, current: i32, caller_slice: i32) {
         transition row.operator {
             OmegaBinaryOperatorKind::Add -> sub_slice_add(row, current, caller_slice)
-            _ -> return OmegaRankChange::Unknown
+            _ -> OmegaRankChange::Unknown
         }
     }
     machine sub_slice_add(row: OmegaBinaryExpressionSyntax, current: i32, caller_slice: i32) {
         transition (self.rank_sum_at_least_entry(source, caller, before, row, current, guard, truth, 1, 0) == 1) &&
             ((self.parameter_order(source, caller, before, current, 0, caller_slice, 8, guard, truth, 1) == 1) ||
              (self.entry_slice_plus_const_holds(caller, current, caller_slice, 1) == 1)) {
-            true -> return OmegaRankChange::Strict
-            _ -> return OmegaRankChange::Unknown
+            true -> OmegaRankChange::Strict
+            _ -> OmegaRankChange::Unknown
         }
     }
     machine sub_slice_match(current: i32, caller_slice: i32) {
         transition (self.rank_at_least_entry(source, caller, before, actual, current, guard, truth, 1, 0) == 1) &&
             ((self.parameter_order(source, caller, before, current, 0, caller_slice, 8, guard, truth, 1) == 1) ||
              (self.entry_slice_plus_const_holds(caller, current, caller_slice, 1) == 1)) {
-            true -> return OmegaRankChange::Strict
-            _ -> return OmegaRankChange::Unknown
+            true -> OmegaRankChange::Strict
+            _ -> OmegaRankChange::Unknown
         }
     }
     machine weighted_pair_field(caller_a: i32, caller_b: i32, caller_b_off: i32, caller_b_field: i32,
@@ -1951,7 +1951,7 @@ machine OmegaScalarCompiler::base_rank_change(
             (self.preserve_entry_place(caller, before, caller_b, caller_b_off) == 1) {
             true -> weighted_pair_field_root(caller_a, caller_b, caller_b_off, caller_b_field, weight,
                 self.parser.call_arguments[first + target_b_offset])
-            _ -> return OmegaRankChange::Unknown
+            _ -> OmegaRankChange::Unknown
         }
     }
     machine weighted_pair_field_root(caller_a: i32, caller_b: i32, caller_b_off: i32, caller_b_field: i32,
@@ -1969,7 +1969,7 @@ machine OmegaScalarCompiler::base_rank_change(
             caller, weight, actual, b_root, caller_a, caller_b, caller_b_off, caller_b_field);
         transition ((guard >= 0) && (self.guard_implies(goal, guard, truth) == 1)) ||
             (self.statement_arm_stable_goal(caller, before, goal) == 1) {
-            true -> return OmegaRankChange::Strict
+            true -> OmegaRankChange::Strict
             _ -> weighted_pair_field_a(caller_b, caller_b_off, caller_b_field, weight, b_actual, b_root,
                 self.base_rank_change(source, caller, target, before, first, count, guard, truth, actual, caller_a, 0))
         }
@@ -1979,7 +1979,7 @@ machine OmegaScalarCompiler::base_rank_change(
         transition a_change {
             OmegaRankChange::Strict -> weighted_pair_field_bound(caller_b_off, caller_b_field, weight, b_actual, b_root)
             OmegaRankChange::Equal -> weighted_pair_field_order(caller_b, caller_b_off, caller_b_field, b_root)
-            _ -> return OmegaRankChange::Unknown
+            _ -> OmegaRankChange::Unknown
         }
     }
     machine weighted_pair_field_bound(caller_b_off: i32, caller_b_field: i32,
@@ -1989,19 +1989,19 @@ machine OmegaScalarCompiler::base_rank_change(
                     self.field_types[caller_b_field], 0, weight - 1, guard, truth) == 1)) ||
             (self.prove_result_field_const_upper(source, caller, before, b_actual, caller_b_field,
                 weight - 1, guard, truth, 8) == 1) {
-            true -> return OmegaRankChange::Strict
-            _ -> return OmegaRankChange::Unknown
+            true -> OmegaRankChange::Strict
+            _ -> OmegaRankChange::Unknown
         }
     }
     machine weighted_pair_field_order(caller_b: i32, caller_b_off: i32, caller_b_field: i32, b_root: i32) {
         transition b_root >= 0 {
             true -> weighted_pair_field_same(caller_b, caller_b_off, caller_b_field, b_root)
-            _ -> return OmegaRankChange::Unknown
+            _ -> OmegaRankChange::Unknown
         }
     }
     machine weighted_pair_field_same(caller_b: i32, caller_b_off: i32, caller_b_field: i32, b_root: i32) {
         transition b_root == caller_b {
-            true -> return OmegaRankChange::Equal
+            true -> OmegaRankChange::Equal
             _ -> weighted_pair_field_strict(caller_b, caller_b_off, caller_b_field, b_root)
         }
     }
@@ -2011,8 +2011,8 @@ machine OmegaScalarCompiler::base_rank_change(
         transition (self.parameter_order(source, caller, before, b_root, caller_b_off, caller_b, caller_b_off, guard, truth, 1) == 1) ||
             ((guard >= 0) && (self.guard_implies(pgoal, guard, truth) == 1)) ||
             (self.statement_arm_stable_goal(caller, before, pgoal) == 1) {
-            true -> return OmegaRankChange::Strict
-            _ -> return OmegaRankChange::Unknown
+            true -> OmegaRankChange::Strict
+            _ -> OmegaRankChange::Unknown
         }
     }
     machine descending_slice_len(arg: i32, entry_slice: i32) {
@@ -2024,20 +2024,20 @@ machine OmegaScalarCompiler::base_rank_change(
     }
     machine slice_len_forward(fwd: i32, entry_slice: i32) {
         transition fwd == entry_slice {
-            true -> return OmegaRankChange::Equal
+            true -> OmegaRankChange::Equal
             _ -> slice_len_forward_order(fwd, entry_slice)
         }
     }
     machine slice_len_forward_order(fwd: i32, entry_slice: i32) {
         transition self.parameter_order(source, caller, before, fwd, 8, entry_slice, 8, guard, truth, 1) {
-            1 -> return OmegaRankChange::Strict
+            1 -> OmegaRankChange::Strict
             _ -> slice_len_forward_eq(fwd, entry_slice)
         }
     }
     machine slice_len_forward_eq(fwd: i32, entry_slice: i32) {
         transition self.parameter_order(source, caller, before, fwd, 8, entry_slice, 8, guard, truth, 0) {
-            1 -> return OmegaRankChange::Equal
-            _ -> return OmegaRankChange::Unknown
+            1 -> OmegaRankChange::Equal
+            _ -> OmegaRankChange::Unknown
         }
     }
     machine slice_len_subrange(arg: i32, sub: OmegaSliceSubrange, entry_slice: i32) {
@@ -2050,7 +2050,7 @@ machine OmegaScalarCompiler::base_rank_change(
         transition (bslot == entry_slice) ||
             (self.parameter_order(source, caller, before, bslot, 8, entry_slice, 8, guard, truth, 0) == 1) {
             true -> slice_len_subrange_strict(sub, bslot, entry_slice)
-            _ -> return OmegaRankChange::Unknown
+            _ -> OmegaRankChange::Unknown
         }
     }
     machine slice_len_subrange_strict(sub: OmegaSliceSubrange, bslot: i32, entry_slice: i32) {
@@ -2060,22 +2060,22 @@ machine OmegaScalarCompiler::base_rank_change(
                 (self.prove_index_at_length(source, caller, before, sub.end, entry_slice, guard, truth, 1) == 1)) ||
             ((sub.start >= 0) &&
                 (self.prove_bound(source, caller, before, sub.start, 1, -1, guard, truth) == 1)) {
-            true -> return OmegaRankChange::Strict
-            _ -> return OmegaRankChange::Equal
+            true -> OmegaRankChange::Strict
+            _ -> OmegaRankChange::Equal
         }
     }
     machine slice_len_known(klen: i32, entry_slice: i32) {
         transition (klen >= 0) &&
             (self.prove_place_bound(source, caller, before, entry_slice, 8, -1, 64, klen + 1, -1, guard, truth) == 1) {
-            true -> return OmegaRankChange::Strict
+            true -> OmegaRankChange::Strict
             _ -> slice_len_known_eq(klen, entry_slice)
         }
     }
     machine slice_len_known_eq(klen: i32, entry_slice: i32) {
         transition (klen >= 0) &&
             (self.prove_place_bound(source, caller, before, entry_slice, 8, -1, 64, klen, -1, guard, truth) == 1) {
-            true -> return OmegaRankChange::Equal
-            _ -> return OmegaRankChange::Unknown
+            true -> OmegaRankChange::Equal
+            _ -> OmegaRankChange::Unknown
         }
     }
     machine weighted_triple(caller_a: i32, caller_b: i32, caller_c: i32, weight: i32, b_weight: i32,
@@ -2090,7 +2090,7 @@ machine OmegaScalarCompiler::base_rank_change(
                 self.parser.call_arguments[first + target_b_offset],
                 self.parser.call_arguments[first + target_c_offset],
                 self.base_rank_change(source, caller, target, before, first, count, guard, truth, actual, caller_a, 0))
-            _ -> return OmegaRankChange::Unknown
+            _ -> OmegaRankChange::Unknown
         }
     }
     machine weighted_triple_a(caller_b: i32, caller_c: i32, weight: i32, b_weight: i32,
@@ -2100,7 +2100,7 @@ machine OmegaScalarCompiler::base_rank_change(
             OmegaRankChange::Equal -> weighted_triple_bc_combine(caller_c, b_weight, c_actual,
                 self.base_rank_change(source, caller, target, before, first, count, guard, truth, b_actual, caller_b, 0),
                 self.base_rank_change(source, caller, target, before, first, count, guard, truth, c_actual, caller_c, 0))
-            _ -> return OmegaRankChange::Unknown
+            _ -> OmegaRankChange::Unknown
         }
     }
     machine weighted_triple_bc_bound(caller_b: i32, caller_c: i32, weight: i32, b_weight: i32, b_actual: i32, c_actual: i32) {
@@ -2113,7 +2113,7 @@ machine OmegaScalarCompiler::base_rank_change(
                 weight - 1) == 1) ||
             ((b_weight == 1) &&
              (self.prove_sum_ceiling(source, caller, before, b_actual, c_actual, weight - 1, guard, truth) == 1)) {
-            true -> return OmegaRankChange::Strict
+            true -> OmegaRankChange::Strict
             _ -> weighted_triple_bc_delta(caller_b, caller_c, weight, b_weight, b_actual, c_actual,
                 self.base_rank_change(source, caller, target, before, first, count, guard, truth, b_actual, caller_b, 0),
                 self.base_rank_change(source, caller, target, before, first, count, guard, truth, c_actual, caller_c, 0))
@@ -2130,43 +2130,43 @@ machine OmegaScalarCompiler::base_rank_change(
     machine weighted_triple_delta_c(caller_b: i32, caller_c: i32, weight: i32,
         b_actual: i32, c_actual: i32, c_change: OmegaRankChange) {
         transition c_change {
-            OmegaRankChange::Equal -> return OmegaRankChange::Strict
-            OmegaRankChange::Strict -> return OmegaRankChange::Strict
+            OmegaRankChange::Equal -> OmegaRankChange::Strict
+            OmegaRankChange::Strict -> OmegaRankChange::Strict
             _ -> weighted_triple_delta_c_cap(caller_c, weight, c_actual)
         }
     }
     machine weighted_triple_delta_c_cap(caller_c: i32, weight: i32, c_actual: i32) {
         transition self.rank_increase_at_most(source, caller, before, c_actual, caller_c, weight - 1, guard, truth) {
-            1 -> return OmegaRankChange::Strict
-            _ -> return OmegaRankChange::Unknown
+            1 -> OmegaRankChange::Strict
+            _ -> OmegaRankChange::Unknown
         }
     }
     machine weighted_triple_delta_b(caller_b: i32, weight: i32, b_weight: i32, b_actual: i32, c_change: OmegaRankChange) {
         transition c_change {
             OmegaRankChange::Equal -> weighted_triple_delta_b_cap(caller_b, (weight - 1) / b_weight, b_actual)
             OmegaRankChange::Strict -> weighted_triple_delta_b_cap(caller_b, (weight - 1) / b_weight, b_actual)
-            _ -> return OmegaRankChange::Unknown
+            _ -> OmegaRankChange::Unknown
         }
     }
     machine weighted_triple_delta_b_cap(caller_b: i32, cap: i32, b_actual: i32) {
         transition (cap >= 1) &&
             (self.rank_increase_at_most(source, caller, before, b_actual, caller_b, cap, guard, truth) == 1) {
-            true -> return OmegaRankChange::Strict
-            _ -> return OmegaRankChange::Unknown
+            true -> OmegaRankChange::Strict
+            _ -> OmegaRankChange::Unknown
         }
     }
     machine weighted_triple_bc_combine(caller_c: i32, b_weight: i32, c_actual: i32,
         b_change: OmegaRankChange, c_change: OmegaRankChange) {
         transition b_change {
             OmegaRankChange::Strict -> weighted_triple_bc_after_strict(caller_c, b_weight, c_actual, c_change)
-            OmegaRankChange::Equal -> return c_change
-            _ -> return OmegaRankChange::Unknown
+            OmegaRankChange::Equal -> c_change
+            _ -> OmegaRankChange::Unknown
         }
     }
     machine weighted_triple_bc_after_strict(caller_c: i32, b_weight: i32, c_actual: i32, c_change: OmegaRankChange) {
         transition c_change {
-            OmegaRankChange::Strict -> return OmegaRankChange::Strict
-            OmegaRankChange::Equal -> return OmegaRankChange::Strict
+            OmegaRankChange::Strict -> OmegaRankChange::Strict
+            OmegaRankChange::Equal -> OmegaRankChange::Strict
             _ -> weighted_triple_bc_after_strict_cap(caller_c, b_weight, c_actual)
         }
     }
@@ -2175,8 +2175,8 @@ machine OmegaScalarCompiler::base_rank_change(
             ((omega_word_upper_at_most_small(
                 self.expr_u64_upper(source, caller, before, c_actual, guard, truth, 8), b_weight - 1) == 1) ||
              (self.rank_increase_at_most(source, caller, before, c_actual, caller_c, b_weight - 1, guard, truth) == 1)) {
-            true -> return OmegaRankChange::Strict
-            _ -> return OmegaRankChange::Unknown
+            true -> OmegaRankChange::Strict
+            _ -> OmegaRankChange::Unknown
         }
     }
     // Only a checked increase in the same unsigned carrier shrinks the
@@ -2184,19 +2184,19 @@ machine OmegaScalarCompiler::base_rank_change(
     machine full_bound(arg: i32, slot: i32) {
         transition self.rank_limits[caller] == self.rank_limits[target] {
             true -> advance_full(arg, slot)
-            _ -> return OmegaRankChange::Unknown
+            _ -> OmegaRankChange::Unknown
         }
     }
     machine advance_full(arg: i32, slot: i32) {
         transition self.entry_rank_operand(self.immutable_value_source(arg), slot) {
-            1 -> return OmegaRankChange::Equal
+            1 -> OmegaRankChange::Equal
             _ -> strict_full(arg, slot)
         }
     }
     machine strict_full(arg: i32, slot: i32) {
         transition self.rank_at_least_entry(source, caller, before, arg, slot, guard, truth, 1, 0) {
-            1 -> return OmegaRankChange::Strict
-            _ -> return OmegaRankChange::Unknown
+            1 -> OmegaRankChange::Strict
+            _ -> OmegaRankChange::Unknown
         }
     }
     machine weighted_const_diff(value: i32, caller_a: i32, caller_b: i32, weight: i32, c_lim: i32, target_b_offset: i32) {
@@ -2205,7 +2205,7 @@ machine OmegaScalarCompiler::base_rank_change(
             (target_b_offset >= 0) && (target_b_offset < count) &&
             (self.preserve_entry_place(caller, before, caller_b, 0) == 1) {
             true -> wcd_a_guard(value, caller_a, caller_b, weight, c_lim, self.parser.call_arguments[first + target_b_offset])
-            _ -> return OmegaRankChange::Unknown
+            _ -> OmegaRankChange::Unknown
         }
     }
     machine wcd_a_guard(value: i32, caller_a: i32, caller_b: i32, weight: i32, c_lim: i32, b_actual: i32) {
@@ -2222,41 +2222,41 @@ machine OmegaScalarCompiler::base_rank_change(
             OmegaCheckedValueKind::ExactWordArithmetic -> wcd_a_word(self.parser.binary_expressions[self.parser.expressions[value].payload0], caller_a, caller_b, weight, c_lim, b_actual)
             OmegaCheckedValueKind::WidthBoundArithmetic -> wcd_a_word(self.parser.binary_expressions[self.parser.expressions[value].payload0], caller_a, caller_b, weight, c_lim, b_actual)
             OmegaCheckedValueKind::MatchExpr -> wcd_a_match(caller_a, caller_b, weight, c_lim, b_actual)
-            _ -> return OmegaRankChange::Unknown
+            _ -> OmegaRankChange::Unknown
         }
     }
     machine wcd_a_place(value: i32, caller_a: i32, caller_b: i32, weight: i32, b_actual: i32) {
         transition self.entry_rank_operand(value, caller_a) {
-            1 -> return self.base_rank_change(source, caller, target, before, first, count,
+            1 -> self.base_rank_change(source, caller, target, before, first, count,
                 guard, truth, b_actual, caller_b, 0)
-            _ -> return OmegaRankChange::Unknown
+            _ -> OmegaRankChange::Unknown
         }
     }
     machine wcd_a_lit(lit: i32, caller_a: i32, caller_b: i32, weight: i32, c_lim: i32, b_actual: i32) {
         transition (lit > 0) && (lit <= c_lim) &&
             (self.prove_place_bound(source, caller, before, caller_a, 0, -1, self.parameter_types[caller_a], 0, lit - 1, guard, truth) == 1) {
             true -> weighted_pair_b_bound(caller_b, weight, b_actual)
-            _ -> return OmegaRankChange::Unknown
+            _ -> OmegaRankChange::Unknown
         }
     }
     machine wcd_a_word(row: OmegaBinaryExpressionSyntax, caller_a: i32, caller_b: i32, weight: i32, c_lim: i32, b_actual: i32) {
         transition row.operator {
             OmegaBinaryOperatorKind::Add -> wcd_a_add(row, caller_a, caller_b, weight, c_lim, b_actual)
-            _ -> return OmegaRankChange::Unknown
+            _ -> OmegaRankChange::Unknown
         }
     }
     machine wcd_a_add(row: OmegaBinaryExpressionSyntax, caller_a: i32, caller_b: i32, weight: i32, c_lim: i32, b_actual: i32) {
         transition (self.rank_sum_at_least_entry(source, caller, before, row, caller_a, guard, truth, 1, 0) == 1) &&
             (self.prove_place_bound(source, caller, before, caller_a, 0, -1, self.parameter_types[caller_a], 0, c_lim - 1, guard, truth) == 1) {
             true -> weighted_pair_b_bound(caller_b, weight, b_actual)
-            _ -> return OmegaRankChange::Unknown
+            _ -> OmegaRankChange::Unknown
         }
     }
     machine wcd_a_match(caller_a: i32, caller_b: i32, weight: i32, c_lim: i32, b_actual: i32) {
         transition (self.rank_at_least_entry(source, caller, before, actual, caller_a, guard, truth, 1, 0) == 1) &&
             (self.prove_place_bound(source, caller, before, caller_a, 0, -1, self.parameter_types[caller_a], 0, c_lim - 1, guard, truth) == 1) {
             true -> weighted_pair_b_bound(caller_b, weight, b_actual)
-            _ -> return OmegaRankChange::Unknown
+            _ -> OmegaRankChange::Unknown
         }
     }
     machine diff_pair(lo1: i32, hi1: i32, lo2: i32, hi2: i32, t_hi1_off: i32, t_lo2_off: i32, t_hi2_off: i32) {
@@ -2269,35 +2269,35 @@ machine OmegaScalarCompiler::base_rank_change(
                     actual, self.parser.call_arguments[first + t_hi1_off], lo1, hi1),
                 self.diff_pair_component_change(source, caller, target, before, first, count, guard, truth,
                     self.parser.call_arguments[first + t_lo2_off], self.parser.call_arguments[first + t_hi2_off], lo2, hi2))
-            _ -> return OmegaRankChange::Unknown
+            _ -> OmegaRankChange::Unknown
         }
     }
     machine diff_pair_combine(c1: OmegaRankChange, c2: OmegaRankChange) {
         transition c1 {
             OmegaRankChange::Strict -> diff_pair_after_strict(c2)
-            OmegaRankChange::Equal -> return c2
-            _ -> return OmegaRankChange::Unknown
+            OmegaRankChange::Equal -> c2
+            _ -> OmegaRankChange::Unknown
         }
     }
     machine diff_pair_after_strict(c2: OmegaRankChange) {
         transition c2 {
-            OmegaRankChange::Strict -> return OmegaRankChange::Strict
-            OmegaRankChange::Equal -> return OmegaRankChange::Strict
-            _ -> return OmegaRankChange::Unknown
+            OmegaRankChange::Strict -> OmegaRankChange::Strict
+            OmegaRankChange::Equal -> OmegaRankChange::Strict
+            _ -> OmegaRankChange::Unknown
         }
     }
     machine weighted_pair(caller_a: i32, caller_b: i32, weight: i32, target_b_offset: i32) {
         transition (caller_b >= 0) && (weight >= 2) && (target_b_offset >= 0) && (target_b_offset < count) &&
             (self.preserve_entry_place(caller, before, caller_b, 0) == 1) {
             true -> weighted_pair_check(caller_a, caller_b, weight, self.parser.call_arguments[first + target_b_offset])
-            _ -> return OmegaRankChange::Unknown
+            _ -> OmegaRankChange::Unknown
         }
     }
     machine weighted_pair_check(caller_a: i32, caller_b: i32, weight: i32, b_actual: i32) {
         let goal: OmegaGuardGoal = OmegaGuardGoal::WeightedPairStrict(caller, weight, actual, b_actual, caller_a, caller_b);
         transition ((guard >= 0) && (self.guard_implies(goal, guard, truth) == 1)) ||
             (self.statement_arm_stable_goal(caller, before, goal) == 1) {
-            true -> return OmegaRankChange::Strict
+            true -> OmegaRankChange::Strict
             _ -> weighted_pair_a(caller_b, weight, b_actual,
                 self.base_rank_change(source, caller, target, before, first, count, guard, truth, actual, caller_a, 0))
         }
@@ -2305,16 +2305,16 @@ machine OmegaScalarCompiler::base_rank_change(
     machine weighted_pair_a(caller_b: i32, weight: i32, b_actual: i32, a_change: OmegaRankChange) {
         transition a_change {
             OmegaRankChange::Strict -> weighted_pair_b_bound(caller_b, weight, b_actual)
-            OmegaRankChange::Equal -> return self.base_rank_change(source, caller, target, before, first, count,
+            OmegaRankChange::Equal -> self.base_rank_change(source, caller, target, before, first, count,
                 guard, truth, b_actual, caller_b, 0)
-            _ -> return OmegaRankChange::Unknown
+            _ -> OmegaRankChange::Unknown
         }
     }
     machine weighted_pair_b_bound(caller_b: i32, weight: i32, b_actual: i32) {
         transition (self.prove_bound(source, caller, before, b_actual, 0, weight - 1, guard, truth) == 1) ||
             (self.rank_increase_at_most(source, caller, before, b_actual, caller_b, weight - 1, guard, truth) == 1) {
-            true -> return OmegaRankChange::Strict
-            _ -> return OmegaRankChange::Unknown
+            true -> OmegaRankChange::Strict
+            _ -> OmegaRankChange::Unknown
         }
     }
     machine shifted_param(value: i32, current: i32, caller_limit: i32, shift: i32, target_limit_offset: i32) {
@@ -2323,7 +2323,7 @@ machine OmegaScalarCompiler::base_rank_change(
             (self.preserve_entry_place(caller, before, caller_limit, 0) == 1) &&
             (self.entry_rank_operand(self.immutable_value_source(self.parser.call_arguments[first + target_limit_offset]), caller_limit) == 1) {
             true -> shifted_param_actual(value, current, caller_limit)
-            _ -> return OmegaRankChange::Unknown
+            _ -> OmegaRankChange::Unknown
         }
     }
     machine shifted_param_actual(value: i32, current: i32, caller_limit: i32) {
@@ -2333,27 +2333,27 @@ machine OmegaScalarCompiler::base_rank_change(
             OmegaCheckedValueKind::ExactWordArithmetic -> shifted_param_word(self.parser.binary_expressions[self.parser.expressions[value].payload0], current, caller_limit)
             OmegaCheckedValueKind::WidthBoundArithmetic -> shifted_param_word(self.parser.binary_expressions[self.parser.expressions[value].payload0], current, caller_limit)
             OmegaCheckedValueKind::MatchExpr -> shifted_param_match(current, caller_limit)
-            _ -> return OmegaRankChange::Unknown
+            _ -> OmegaRankChange::Unknown
         }
     }
     machine shifted_param_match(current: i32, caller_limit: i32) {
         transition (self.rank_at_least_entry(source, caller, before, actual, current, guard, truth, 1, 0) == 1) &&
             (self.parameter_order(source, caller, before, current, 0, caller_limit, 0, guard, truth, 0) == 1) {
-            true -> return OmegaRankChange::Strict
-            _ -> return OmegaRankChange::Unknown
+            true -> OmegaRankChange::Strict
+            _ -> OmegaRankChange::Unknown
         }
     }
     machine shifted_param_word(row: OmegaBinaryExpressionSyntax, current: i32, caller_limit: i32) {
         transition row.operator {
             OmegaBinaryOperatorKind::Add -> shifted_param_add(row, current, caller_limit)
-            _ -> return OmegaRankChange::Unknown
+            _ -> OmegaRankChange::Unknown
         }
     }
     machine shifted_param_add(row: OmegaBinaryExpressionSyntax, current: i32, caller_limit: i32) {
         transition (self.rank_sum_at_least_entry(source, caller, before, row, current, guard, truth, 1, 0) == 1) &&
             (self.parameter_order(source, caller, before, current, 0, caller_limit, 0, guard, truth, 0) == 1) {
-            true -> return OmegaRankChange::Strict
-            _ -> return OmegaRankChange::Unknown
+            true -> OmegaRankChange::Strict
+            _ -> OmegaRankChange::Unknown
         }
     }
     machine descending(value: i32, current: i32) {
@@ -2366,7 +2366,7 @@ machine OmegaScalarCompiler::base_rank_change(
         transition (self.place_indirect[actual] == 0) && (self.immutable_integer_place(caller, actual) == 1) &&
             (self.parameter_order(source, caller, before, self.place_roots[actual], self.place_offsets[actual],
                 current, 0, guard, truth, 1) == 1) {
-            true -> return OmegaRankChange::Strict
+            true -> OmegaRankChange::Strict
             _ -> descending_value(value, current)
         }
     }
@@ -2377,14 +2377,14 @@ machine OmegaScalarCompiler::base_rank_change(
             OmegaCheckedValueKind::WordOperation -> word_shrink(self.parser.binary_expressions[self.parser.expressions[value].payload0], current)
             OmegaCheckedValueKind::Place -> descending_place(value, current)
             OmegaCheckedValueKind::Literal -> descending_lit(self.value_payloads[value], current)
-            _ -> return OmegaRankChange::Unknown
+            _ -> OmegaRankChange::Unknown
         }
     }
     machine descending_lit(lit: i32, current: i32) {
         transition (lit >= 0) && (lit < 2147483647) &&
             (self.prove_place_bound(source, caller, before, current, 0, -1,
                 self.parameter_types[current], lit + 1, -1, guard, truth) == 1) {
-            true -> return OmegaRankChange::Strict
+            true -> OmegaRankChange::Strict
             _ -> descending_lit_eq(lit, current)
         }
     }
@@ -2392,13 +2392,13 @@ machine OmegaScalarCompiler::base_rank_change(
         transition (lit >= 0) &&
             (self.prove_place_bound(source, caller, before, current, 0, -1,
                 self.parameter_types[current], lit, lit, guard, truth) == 1) {
-            true -> return OmegaRankChange::Equal
-            _ -> return OmegaRankChange::Unknown
+            true -> OmegaRankChange::Equal
+            _ -> OmegaRankChange::Unknown
         }
     }
     machine descending_place(value: i32, current: i32) {
         transition self.entry_rank_operand(value, current) {
-            1 -> return OmegaRankChange::Equal
+            1 -> OmegaRankChange::Equal
             _ -> descending_place_order(value, current)
         }
     }
@@ -2406,8 +2406,8 @@ machine OmegaScalarCompiler::base_rank_change(
         transition (self.place_indirect[value] == 0) && (self.immutable_integer_place(caller, value) == 1) &&
             (self.parameter_order(source, caller, before, self.place_roots[value], self.place_offsets[value],
                 current, 0, guard, truth, 1) == 1) {
-            true -> return OmegaRankChange::Strict
-            _ -> return OmegaRankChange::Unknown
+            true -> OmegaRankChange::Strict
+            _ -> OmegaRankChange::Unknown
         }
     }
     machine word_shrink(row: OmegaBinaryExpressionSyntax, current: i32) {
@@ -2415,14 +2415,14 @@ machine OmegaScalarCompiler::base_rank_change(
             OmegaBinaryOperatorKind::Modulo -> modulo_descent(row, current)
             OmegaBinaryOperatorKind::Divide -> divide_descent(row, current)
             OmegaBinaryOperatorKind::ShiftRight -> shift_descent(row, current)
-            _ -> return OmegaRankChange::Unknown
+            _ -> OmegaRankChange::Unknown
         }
     }
     machine modulo_descent(row: OmegaBinaryExpressionSyntax, current: i32) {
         // Unsigned `a % b` already requires `b >= 1`, so `0 <= a % b < b` always holds.
         transition self.entry_rank_operand(self.immutable_value_source(row.right), current) {
-            1 -> return OmegaRankChange::Strict
-            _ -> return OmegaRankChange::Unknown
+            1 -> OmegaRankChange::Strict
+            _ -> OmegaRankChange::Unknown
         }
     }
     machine divide_descent(row: OmegaBinaryExpressionSyntax, current: i32) {
@@ -2430,8 +2430,8 @@ machine OmegaScalarCompiler::base_rank_change(
         transition (self.entry_rank_operand(self.immutable_value_source(row.left), current) == 1) &&
             (self.operand_floor_at_read(source, caller, before, row.right, 2, guard, truth) == 1) &&
             (self.prove_bound(source, caller, before, row.left, 1, -1, guard, truth) == 1) {
-            true -> return OmegaRankChange::Strict
-            _ -> return OmegaRankChange::Unknown
+            true -> OmegaRankChange::Strict
+            _ -> OmegaRankChange::Unknown
         }
     }
     machine shift_descent(row: OmegaBinaryExpressionSyntax, current: i32) {
@@ -2439,27 +2439,27 @@ machine OmegaScalarCompiler::base_rank_change(
         transition (self.entry_rank_operand(self.immutable_value_source(row.left), current) == 1) &&
             (self.operand_floor_at_read(source, caller, before, row.right, 1, guard, truth) == 1) &&
             (self.prove_bound(source, caller, before, row.left, 1, -1, guard, truth) == 1) {
-            true -> return OmegaRankChange::Strict
-            _ -> return OmegaRankChange::Unknown
+            true -> OmegaRankChange::Strict
+            _ -> OmegaRankChange::Unknown
         }
     }
     machine word_difference(row: OmegaBinaryExpressionSyntax, current: i32) {
         transition row.operator {
             OmegaBinaryOperatorKind::Subtract -> difference(row, current)
-            _ -> return OmegaRankChange::Unknown
+            _ -> OmegaRankChange::Unknown
         }
     }
     machine equal(value: i32, current: i32) {
         transition self.entry_rank_operand(value, current) {
-            1 -> return OmegaRankChange::Equal
-            _ -> return OmegaRankChange::Unknown
+            1 -> OmegaRankChange::Equal
+            _ -> OmegaRankChange::Unknown
         }
     }
     machine difference(row: OmegaBinaryExpressionSyntax, current: i32) {
         let outer_strict: i32 = self.operand_floor_at_read(source, caller, before, row.right, 1, guard, truth);
         transition (self.entry_rank_operand(self.immutable_value_source(row.left), current) == 1) &&
             (outer_strict == 1) {
-            true -> return OmegaRankChange::Strict
+            true -> OmegaRankChange::Strict
             _ -> chained_difference(self.immutable_value_source(row.left), current, outer_strict)
         }
     }
@@ -2472,32 +2472,32 @@ machine OmegaScalarCompiler::base_rank_change(
             OmegaCheckedValueKind::ExactSubtraction -> chained_sub(self.parser.binary_expressions[self.value_payloads[left_src]], current, outer_strict)
             OmegaCheckedValueKind::ExactWordArithmetic -> chained_word_sub(self.parser.binary_expressions[self.parser.expressions[left_src].payload0], current, outer_strict)
             OmegaCheckedValueKind::WordOperation -> word_shrink(self.parser.binary_expressions[self.parser.expressions[left_src].payload0], current)
-            _ -> return OmegaRankChange::Unknown
+            _ -> OmegaRankChange::Unknown
         }
     }
     machine chained_word_sub(row: OmegaBinaryExpressionSyntax, current: i32, outer_strict: i32) {
         transition row.operator {
             OmegaBinaryOperatorKind::Subtract -> chained_sub(row, current, outer_strict)
-            _ -> return OmegaRankChange::Unknown
+            _ -> OmegaRankChange::Unknown
         }
     }
     machine chained_sub(row: OmegaBinaryExpressionSyntax, current: i32, outer_strict: i32) {
         transition (self.entry_rank_operand(self.immutable_value_source(row.left), current) == 1) &&
             ((outer_strict == 1) || (self.operand_floor_at_read(source, caller, before, row.right, 1, guard, truth) == 1)) {
-            true -> return OmegaRankChange::Strict
-            _ -> return OmegaRankChange::Unknown
+            true -> OmegaRankChange::Strict
+            _ -> OmegaRankChange::Unknown
         }
     }
     machine increasing_const(value: i32, current: i32, limit: i32) {
         transition (limit >= 0) && (self.rank_limits[target] == limit) {
             true -> increasing_const_guard(value, current, limit)
-            _ -> return OmegaRankChange::Unknown
+            _ -> OmegaRankChange::Unknown
         }
     }
     machine increasing_const_guard(value: i32, current: i32, limit: i32) {
         transition (rank_kind == 3) &&
             (self.guard_diff_rank(caller, target, before, first, guard, truth, 3, -1, limit, current) == 1) {
-            true -> return OmegaRankChange::Strict
+            true -> OmegaRankChange::Strict
             _ -> increasing_const_actual(value, current, limit)
         }
     }
@@ -2509,35 +2509,35 @@ machine OmegaScalarCompiler::base_rank_change(
             OmegaCheckedValueKind::ExactWordArithmetic -> increasing_const_word(self.parser.binary_expressions[self.parser.expressions[value].payload0], current, limit)
             OmegaCheckedValueKind::WidthBoundArithmetic -> increasing_const_word(self.parser.binary_expressions[self.parser.expressions[value].payload0], current, limit)
             OmegaCheckedValueKind::MatchExpr -> increasing_const_match(current, limit)
-            _ -> return OmegaRankChange::Unknown
+            _ -> OmegaRankChange::Unknown
         }
     }
     machine increasing_const_match(current: i32, limit: i32) {
         transition (limit > 0) &&
             (self.rank_at_least_entry(source, caller, before, actual, current, guard, truth, 1, 0) == 1) &&
             (self.prove_place_bound(source, caller, before, current, 0, -1, self.parameter_types[current], 0, limit - 1, guard, truth) == 1) {
-            true -> return OmegaRankChange::Strict
-            _ -> return OmegaRankChange::Unknown
+            true -> OmegaRankChange::Strict
+            _ -> OmegaRankChange::Unknown
         }
     }
     machine increasing_const_lit(lit: i32, current: i32, limit: i32) {
         transition (limit > 0) && (lit > 0) && (lit <= limit) &&
             (self.prove_place_bound(source, caller, before, current, 0, -1, self.parameter_types[current], 0, lit - 1, guard, truth) == 1) {
-            true -> return OmegaRankChange::Strict
-            _ -> return OmegaRankChange::Unknown
+            true -> OmegaRankChange::Strict
+            _ -> OmegaRankChange::Unknown
         }
     }
     machine increasing_const_word(row: OmegaBinaryExpressionSyntax, current: i32, limit: i32) {
         transition row.operator {
             OmegaBinaryOperatorKind::Add -> increasing_const_add(row, current, limit)
-            _ -> return OmegaRankChange::Unknown
+            _ -> OmegaRankChange::Unknown
         }
     }
     machine increasing_const_add(row: OmegaBinaryExpressionSyntax, current: i32, limit: i32) {
         transition (limit > 0) && (self.rank_sum_at_least_entry(source, caller, before, row, current, guard, truth, 1, 0) == 1) &&
             (self.prove_place_bound(source, caller, before, current, 0, -1, self.parameter_types[current], 0, limit - 1, guard, truth) == 1) {
-            true -> return OmegaRankChange::Strict
-            _ -> return OmegaRankChange::Unknown
+            true -> OmegaRankChange::Strict
+            _ -> OmegaRankChange::Unknown
         }
     }
     machine increasing_param(value: i32, current: i32, caller_limit: i32, target_limit_offset: i32) {
@@ -2545,7 +2545,7 @@ machine OmegaScalarCompiler::base_rank_change(
             (self.preserve_entry_place(caller, before, caller_limit, 0) == 1) &&
             (self.entry_rank_operand(self.immutable_value_source(self.parser.call_arguments[first + target_limit_offset]), caller_limit) == 1) {
             true -> increasing_param_actual(value, current, caller_limit)
-            _ -> return OmegaRankChange::Unknown
+            _ -> OmegaRankChange::Unknown
         }
     }
     machine difference_param(value: i32, current: i32, caller_limit: i32, target_limit_offset: i32) {
@@ -2553,12 +2553,12 @@ machine OmegaScalarCompiler::base_rank_change(
             (self.preserve_entry_place(caller, before, caller_limit, 0) == 1) {
             true -> difference_param_guard(value, current, caller_limit,
                 self.parser.call_arguments[first + target_limit_offset])
-            _ -> return OmegaRankChange::Unknown
+            _ -> OmegaRankChange::Unknown
         }
     }
     machine difference_param_guard(value: i32, current: i32, caller_limit: i32, raw_limit: i32) {
         transition self.guard_diff_rank(caller, target, before, first, guard, truth, 4, raw_limit, caller_limit, current) {
-            1 -> return OmegaRankChange::Strict
+            1 -> OmegaRankChange::Strict
             _ -> difference_param_limit(value, current, caller_limit, self.immutable_value_source(raw_limit))
         }
     }
@@ -2573,7 +2573,7 @@ machine OmegaScalarCompiler::base_rank_change(
                 (self.rank_at_least_entry(source, caller, before, actual, current, guard, truth, 0, 0) == 1)) &&
             (self.parameter_order(source, caller, before, current, 0, caller_limit, 0, guard, truth, 1) == 1) {
             true -> decreasing_limit_actual(limit_value, caller_limit)
-            _ -> return OmegaRankChange::Unknown
+            _ -> OmegaRankChange::Unknown
         }
     }
     machine decreasing_limit_actual(limit_value: i32, caller_limit: i32) {
@@ -2581,7 +2581,7 @@ machine OmegaScalarCompiler::base_rank_change(
             OmegaCheckedValueKind::ExactSubtraction -> difference(self.parser.binary_expressions[self.value_payloads[limit_value]], caller_limit)
             OmegaCheckedValueKind::ExactWordArithmetic -> word_difference(self.parser.binary_expressions[self.parser.expressions[limit_value].payload0], caller_limit)
             OmegaCheckedValueKind::WidthBoundArithmetic -> word_difference(self.parser.binary_expressions[self.parser.expressions[limit_value].payload0], caller_limit)
-            _ -> return OmegaRankChange::Unknown
+            _ -> OmegaRankChange::Unknown
         }
     }
     machine increasing_param_actual(value: i32, current: i32, caller_limit: i32) {
@@ -2592,35 +2592,35 @@ machine OmegaScalarCompiler::base_rank_change(
             OmegaCheckedValueKind::ExactWordArithmetic -> increasing_param_word(self.parser.binary_expressions[self.parser.expressions[value].payload0], current, caller_limit)
             OmegaCheckedValueKind::WidthBoundArithmetic -> increasing_param_word(self.parser.binary_expressions[self.parser.expressions[value].payload0], current, caller_limit)
             OmegaCheckedValueKind::MatchExpr -> increasing_param_match(current, caller_limit)
-            _ -> return OmegaRankChange::Unknown
+            _ -> OmegaRankChange::Unknown
         }
     }
     machine increasing_param_match(current: i32, caller_limit: i32) {
         transition (self.rank_at_least_entry(source, caller, before, actual, current, guard, truth, 1, 0) == 1) &&
             (self.parameter_order(source, caller, before, current, 0, caller_limit, 0, guard, truth, 1) == 1) {
-            true -> return OmegaRankChange::Strict
-            _ -> return OmegaRankChange::Unknown
+            true -> OmegaRankChange::Strict
+            _ -> OmegaRankChange::Unknown
         }
     }
     machine increasing_param_lit(lit: i32, current: i32, caller_limit: i32) {
         transition (lit > 0) &&
             (self.prove_place_bound(source, caller, before, current, 0, -1, self.parameter_types[current], 0, lit - 1, guard, truth) == 1) &&
             (self.prove_place_bound(source, caller, before, caller_limit, 0, -1, self.parameter_types[caller_limit], lit, -1, guard, truth) == 1) {
-            true -> return OmegaRankChange::Strict
-            _ -> return OmegaRankChange::Unknown
+            true -> OmegaRankChange::Strict
+            _ -> OmegaRankChange::Unknown
         }
     }
     machine increasing_param_word(row: OmegaBinaryExpressionSyntax, current: i32, caller_limit: i32) {
         transition row.operator {
             OmegaBinaryOperatorKind::Add -> increasing_param_add(row, current, caller_limit)
-            _ -> return OmegaRankChange::Unknown
+            _ -> OmegaRankChange::Unknown
         }
     }
     machine increasing_param_add(row: OmegaBinaryExpressionSyntax, current: i32, caller_limit: i32) {
         transition (self.rank_sum_at_least_entry(source, caller, before, row, current, guard, truth, 1, 0) == 1) &&
             (self.parameter_order(source, caller, before, current, 0, caller_limit, 0, guard, truth, 1) == 1) {
-            true -> return OmegaRankChange::Strict
-            _ -> return OmegaRankChange::Unknown
+            true -> OmegaRankChange::Strict
+            _ -> OmegaRankChange::Unknown
         }
     }
     machine increasing_slice(value: i32, current: i32, caller_slice: i32, target_slice_offset: i32) {
@@ -2628,24 +2628,24 @@ machine OmegaScalarCompiler::base_rank_change(
             (self.preserve_entry_place(caller, before, caller_slice, 8) == 1) {
             true -> increasing_slice_arg(value, current, caller_slice,
                 self.parser.call_arguments[first + target_slice_offset])
-            _ -> return OmegaRankChange::Unknown
+            _ -> OmegaRankChange::Unknown
         }
     }
     machine increasing_slice_arg(value: i32, current: i32, caller_slice: i32, slice_arg: i32) {
         transition self.value_kinds[slice_arg] {
             OmegaCheckedValueKind::ForwardedReference -> increasing_slice_same(value, current, caller_slice, self.value_payloads[slice_arg])
-            _ -> return OmegaRankChange::Unknown
+            _ -> OmegaRankChange::Unknown
         }
     }
     machine increasing_slice_same(value: i32, current: i32, caller_slice: i32, forwarded_slot: i32) {
         transition forwarded_slot == caller_slice {
             true -> increasing_slice_guard(value, current, caller_slice)
-            _ -> return OmegaRankChange::Unknown
+            _ -> OmegaRankChange::Unknown
         }
     }
     machine increasing_slice_guard(value: i32, current: i32, caller_slice: i32) {
         transition self.guard_diff_rank(caller, target, before, first, guard, truth, 5, -1, caller_slice, current) {
-            1 -> return OmegaRankChange::Strict
+            1 -> OmegaRankChange::Strict
             _ -> increasing_slice_actual(value, current, caller_slice)
         }
     }
@@ -2657,35 +2657,35 @@ machine OmegaScalarCompiler::base_rank_change(
             OmegaCheckedValueKind::ExactWordArithmetic -> increasing_slice_word(self.parser.binary_expressions[self.parser.expressions[value].payload0], current, caller_slice)
             OmegaCheckedValueKind::WidthBoundArithmetic -> increasing_slice_word(self.parser.binary_expressions[self.parser.expressions[value].payload0], current, caller_slice)
             OmegaCheckedValueKind::MatchExpr -> increasing_slice_match(current, caller_slice)
-            _ -> return OmegaRankChange::Unknown
+            _ -> OmegaRankChange::Unknown
         }
     }
     machine increasing_slice_match(current: i32, caller_slice: i32) {
         transition (self.rank_at_least_entry(source, caller, before, actual, current, guard, truth, 1, 0) == 1) &&
             (self.parameter_order(source, caller, before, current, 0, caller_slice, 8, guard, truth, 1) == 1) {
-            true -> return OmegaRankChange::Strict
-            _ -> return OmegaRankChange::Unknown
+            true -> OmegaRankChange::Strict
+            _ -> OmegaRankChange::Unknown
         }
     }
     machine increasing_slice_lit(lit: i32, current: i32, caller_slice: i32) {
         transition (lit > 0) &&
             (self.prove_place_bound(source, caller, before, current, 0, -1, self.parameter_types[current], 0, lit - 1, guard, truth) == 1) &&
             (self.prove_place_bound(source, caller, before, caller_slice, 8, -1, 64, lit, -1, guard, truth) == 1) {
-            true -> return OmegaRankChange::Strict
-            _ -> return OmegaRankChange::Unknown
+            true -> OmegaRankChange::Strict
+            _ -> OmegaRankChange::Unknown
         }
     }
     machine increasing_slice_word(row: OmegaBinaryExpressionSyntax, current: i32, caller_slice: i32) {
         transition row.operator {
             OmegaBinaryOperatorKind::Add -> increasing_slice_add(row, current, caller_slice)
-            _ -> return OmegaRankChange::Unknown
+            _ -> OmegaRankChange::Unknown
         }
     }
     machine increasing_slice_add(row: OmegaBinaryExpressionSyntax, current: i32, caller_slice: i32) {
         transition (self.rank_sum_at_least_entry(source, caller, before, row, current, guard, truth, 1, 0) == 1) &&
             (self.parameter_order(source, caller, before, current, 0, caller_slice, 8, guard, truth, 1) == 1) {
-            true -> return OmegaRankChange::Strict
-            _ -> return OmegaRankChange::Unknown
+            true -> OmegaRankChange::Strict
+            _ -> OmegaRankChange::Unknown
         }
     }
     machine increasing_record_field(
@@ -2696,7 +2696,7 @@ machine OmegaScalarCompiler::base_rank_change(
             (self.preserve_entry_place(caller, before, caller_rec, caller_off) == 1) {
             true -> increasing_record_arg(value, current, caller_rec, caller_off, caller_field,
                 self.parser.call_arguments[first + target_rec_offset])
-            _ -> return OmegaRankChange::Unknown
+            _ -> OmegaRankChange::Unknown
         }
     }
     machine increasing_record_arg(
@@ -2709,7 +2709,7 @@ machine OmegaScalarCompiler::base_rank_change(
                 value, current, caller_rec, caller_off, caller_field,
                 (self.place_roots[rec_arg] == caller_rec) && (self.place_offsets[rec_arg] == 0) &&
                 (self.place_fields[rec_arg] < 0) && (self.place_indirect[rec_arg] == 0))
-            _ -> return OmegaRankChange::Unknown
+            _ -> OmegaRankChange::Unknown
         }
     }
     machine increasing_record_same(
@@ -2717,7 +2717,7 @@ machine OmegaScalarCompiler::base_rank_change(
     ) {
         transition matched {
             1 -> increasing_record_actual(value, current, caller_rec, caller_off, caller_field)
-            _ -> return OmegaRankChange::Unknown
+            _ -> OmegaRankChange::Unknown
         }
     }
     machine increasing_record_actual(
@@ -2733,7 +2733,7 @@ machine OmegaScalarCompiler::base_rank_change(
             OmegaCheckedValueKind::WidthBoundArithmetic -> increasing_record_word(
                 self.parser.binary_expressions[self.parser.expressions[value].payload0], current, caller_rec, caller_off, caller_field)
             OmegaCheckedValueKind::MatchExpr -> increasing_record_match(current, caller_rec, caller_off, caller_field)
-            _ -> return OmegaRankChange::Unknown
+            _ -> OmegaRankChange::Unknown
         }
     }
     machine increasing_record_match(
@@ -2743,8 +2743,8 @@ machine OmegaScalarCompiler::base_rank_change(
             ((self.parameter_order(source, caller, before, current, 0, caller_rec, caller_off, guard, truth, 1) == 1) ||
              ((guard >= 0) && (self.guard_implies(OmegaGuardGoal::PlaceOrder(current, 0, -1, caller_rec, caller_off, caller_field, 1), guard, truth) == 1)) ||
              (self.statement_arm_stable_goal(caller, before, OmegaGuardGoal::PlaceOrder(current, 0, -1, caller_rec, caller_off, caller_field, 1)) == 1)) {
-            true -> return OmegaRankChange::Strict
-            _ -> return OmegaRankChange::Unknown
+            true -> OmegaRankChange::Strict
+            _ -> OmegaRankChange::Unknown
         }
     }
     machine increasing_record_lit(
@@ -2754,8 +2754,8 @@ machine OmegaScalarCompiler::base_rank_change(
             (self.prove_place_bound(source, caller, before, current, 0, -1, self.parameter_types[current], 0, lit - 1, guard, truth) == 1) &&
             (self.prove_place_bound(source, caller, before, caller_rec, caller_off, caller_field,
                 self.field_types[caller_field], lit, -1, guard, truth) == 1) {
-            true -> return OmegaRankChange::Strict
-            _ -> return OmegaRankChange::Unknown
+            true -> OmegaRankChange::Strict
+            _ -> OmegaRankChange::Unknown
         }
     }
     machine increasing_record_word(
@@ -2763,7 +2763,7 @@ machine OmegaScalarCompiler::base_rank_change(
     ) {
         transition row.operator {
             OmegaBinaryOperatorKind::Add -> increasing_record_add(row, current, caller_rec, caller_off, caller_field)
-            _ -> return OmegaRankChange::Unknown
+            _ -> OmegaRankChange::Unknown
         }
     }
     machine increasing_record_add(
@@ -2778,8 +2778,8 @@ machine OmegaScalarCompiler::base_rank_change(
                ((self.entry_order_path(caller, current, 0, caller_rec, caller_off, caller_field, 0) == 1) &&
                 (((guard >= 0) && (self.guard_implies(OmegaGuardGoal::CellsNotEqual(current, 0, caller_rec, caller_off), guard, truth) == 1)) ||
                  (self.statement_arm_stable_goal(caller, before, OmegaGuardGoal::CellsNotEqual(current, 0, caller_rec, caller_off)) == 1)))))) {
-            true -> return OmegaRankChange::Strict
-            _ -> return OmegaRankChange::Unknown
+            true -> OmegaRankChange::Strict
+            _ -> OmegaRankChange::Unknown
         }
     }
 }
@@ -2814,7 +2814,7 @@ machine OmegaScalarCompiler::try_inherit_helper_rank(
         (self.rank_scales[caller] == 1) && (self.rank_offsets[caller] == 0) &&
         (self.preserve_entry_place(caller, before, current, 0) == 1) {
         true -> find_subject(current, kind, caller_limit, t_first, 0)
-        _ -> return 0
+        _ -> 0
     }
     machine find_subject(cur: i32, rkind: i32, clim: i32, tf: i32, off: i32) {
         transition off < count {
@@ -2830,13 +2830,13 @@ machine OmegaScalarCompiler::try_inherit_helper_rank(
     machine try_descent(cur: i32, rkind: i32, clim: i32, tf: i32) {
         transition (rkind == 0) || (rkind == 3) || (rkind == 4) || (rkind == 11) {
             true -> candidate(cur, rkind, clim, tf, 0)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine candidate(cur: i32, rkind: i32, clim: i32, tf: i32, off: i32) {
         transition off < count {
             true -> candidate_type(cur, rkind, clim, tf, off)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine candidate_type(cur: i32, rkind: i32, clim: i32, tf: i32, off: i32) {
@@ -2879,7 +2879,7 @@ machine OmegaScalarCompiler::try_inherit_helper_rank(
             4 -> check_param_limit_preserved(rkind, clim, tf, subj_off)
             5 -> check_slice_preserved(clim, tf, subj_off)
             11 -> commit(tf + subj_off, 11, clim)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine check_const(t_slot: i32, clim: i32) {
@@ -2887,20 +2887,20 @@ machine OmegaScalarCompiler::try_inherit_helper_rank(
             (self.prove_place_bound(source, target, 0, t_slot, 0, -1,
                 self.parameter_types[t_slot], 0, clim, -1, 0) == 1) {
             true -> commit(t_slot, 3, clim)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine check_param_limit_preserved(rkind: i32, clim: i32, tf: i32, subj_off: i32) {
         transition (clim >= 0) && (self.preserve_entry_place(caller, before, clim, 0) == 1) {
             true -> find_param_limit(rkind, clim, tf, subj_off, 0)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine find_param_limit(rkind: i32, clim: i32, tf: i32, subj_off: i32, off: i32) {
         transition off < count {
             true -> check_param_limit(rkind, clim, tf, subj_off, off,
                 self.immutable_value_source(self.parser.call_arguments[first + off]))
-            _ -> return 0
+            _ -> 0
         }
     }
     machine check_param_limit(rkind: i32, clim: i32, tf: i32, subj_off: i32, off: i32, arg: i32) {
@@ -2914,19 +2914,19 @@ machine OmegaScalarCompiler::try_inherit_helper_rank(
         transition (rkind == 2) ||
             (self.parameter_order(source, target, 0, t_slot, 0, t_lim, 0, -1, 0, 0) == 1) {
             true -> commit(t_slot, rkind, t_lim)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine check_slice_preserved(clim: i32, tf: i32, subj_off: i32) {
         transition (clim >= 0) && (self.preserve_entry_place(caller, before, clim, 8) == 1) {
             true -> find_slice_limit(clim, tf, subj_off, 0)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine find_slice_limit(clim: i32, tf: i32, subj_off: i32, off: i32) {
         transition off < count {
             true -> check_slice_limit(clim, tf, subj_off, off, self.parser.call_arguments[first + off])
-            _ -> return 0
+            _ -> 0
         }
     }
     machine check_slice_limit(clim: i32, tf: i32, subj_off: i32, off: i32, arg: i32) {
@@ -2956,7 +2956,7 @@ machine OmegaScalarCompiler::try_inherit_helper_rank(
         self.rank_offsets[target] = 0;
         transition self.state_outgoing[target] >= 0 {
             true -> deferred()
-            _ -> return 1
+            _ -> 1
         }
     }
     // Only an unranked state can inherit, so each state enters the
@@ -2976,7 +2976,7 @@ machine OmegaScalarCompiler::finish_helper_ranks(@mutable self, source: @[u8], o
     machine next_state(cursor: i32) {
         transition cursor < self.cycles.active_count {
             true -> outgoing(cursor, self.state_outgoing[self.cycles.active[cursor]])
-            _ -> return
+            _ -> {}
         }
     }
     machine outgoing(cursor: i32, edge: i32) {
@@ -3008,13 +3008,13 @@ machine OmegaScalarCompiler::rank_at_least_entry(
 ) -> i32 {
     let origin: i32 = self.immutable_value_source(expr);
     transition (strict == 0) && (self.entry_rank_operand(origin, current) == 1) {
-        true -> return 1
+        true -> 1
         _ -> check_depth(origin)
     }
     machine check_depth(origin: i32) {
         transition (depth < 16) && (omega_unsigned_width(self.cell_types[98304 + origin]) > 0) {
             true -> kind(origin)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine kind(origin: i32) {
@@ -3025,7 +3025,7 @@ machine OmegaScalarCompiler::rank_at_least_entry(
             OmegaCheckedValueKind::Call -> call_lower(origin, self.value_payloads[origin],
                 self.parser.call_expressions[self.parser.expressions[origin].payload0])
             OmegaCheckedValueKind::MatchExpr -> match_expr(origin, self.parser.expressions[origin])
-            _ -> return 0
+            _ -> 0
         }
     }
     machine match_expr(origin: i32, row: OmegaExpressionSyntax) {
@@ -3060,7 +3060,7 @@ machine OmegaScalarCompiler::rank_at_least_entry(
         self.restore_branch_scope(outer, first, count);
         transition ok {
             1 -> match_next(row, choice.next_arm, mbefore, mguard, mtruth, next_last, next_count)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine match_fallback(fallback: i32, mbefore: i32, mguard: i32, mtruth: i32, last_cond: i32, arm_count: i32) {
@@ -3085,20 +3085,20 @@ machine OmegaScalarCompiler::rank_at_least_entry(
             (self.result_param_lower[callee] >= 0) && (self.result_param_lower[callee] < crow.argument_count) &&
             (self.pure_arguments(crow.first_argument, crow.argument_count) == 1) {
             true -> call_lower_arg(origin, callee, self.parser.call_arguments[crow.first_argument + self.result_param_lower[callee]])
-            _ -> return 0
+            _ -> 0
         }
     }
     machine call_lower_arg(origin: i32, callee: i32, arg: i32) {
         let need_strict: i32 = (strict == 1) && (self.result_param_lower_strict[callee] == 0);
         transition (origin == expr) || (self.stable_predicate(caller, arg) == 1) {
-            true -> return self.rank_at_least_entry(source, caller, before, arg, current, guard, truth, need_strict, depth + 1)
-            _ -> return 0
+            true -> self.rank_at_least_entry(source, caller, before, arg, current, guard, truth, need_strict, depth + 1)
+            _ -> 0
         }
     }
     machine word_add(row: OmegaBinaryExpressionSyntax) {
         transition row.operator {
             OmegaBinaryOperatorKind::Add -> add(row)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine add(row: OmegaBinaryExpressionSyntax) {
@@ -3115,7 +3115,7 @@ machine OmegaScalarCompiler::rank_sum_at_least_entry(
     let need_left: i32 = (strict == 1) &&
         (self.operand_floor_at_read(source, caller, before, row.right, 1, guard, truth) == 0);
     transition self.rank_at_least_entry(source, caller, before, row.left, current, guard, truth, need_left, depth) {
-        1 -> return 1
+        1 -> 1
         _ -> right()
     }
     machine right() {
@@ -3140,9 +3140,9 @@ machine OmegaScalarCompiler::same_rank_package(@mutable self, caller: i32, targe
 
 machine OmegaScalarCompiler::entry_rank_operand(@mutable self, value: i32, current: i32) -> i32 {
     transition self.value_kinds[value] {
-        OmegaCheckedValueKind::Place -> return (self.place_roots[value] == current) &&
+        OmegaCheckedValueKind::Place -> (self.place_roots[value] == current) &&
             (self.place_fields[value] < 0) && (self.place_offsets[value] == 0)
-        _ -> return 0
+        _ -> 0
     }
 }
 
@@ -3156,7 +3156,7 @@ machine OmegaScalarCompiler::diff_pair_component_change(
     transition (self.preserve_entry_place(caller, before, caller_lo, 0) == 1) &&
         (self.preserve_entry_place(caller, before, caller_hi, 0) == 1) {
         true -> check_hi(lo_val, hi_val)
-        _ -> return OmegaRankChange::Unknown
+        _ -> OmegaRankChange::Unknown
     }
     machine check_hi(lo_val: i32, hi_val: i32) {
         transition self.entry_rank_operand(hi_val, caller_hi) {
@@ -3171,41 +3171,41 @@ machine OmegaScalarCompiler::diff_pair_component_change(
             OmegaCheckedValueKind::ExactWordArithmetic -> lo_word(self.parser.binary_expressions[self.parser.expressions[lo_val].payload0])
             OmegaCheckedValueKind::WidthBoundArithmetic -> lo_word(self.parser.binary_expressions[self.parser.expressions[lo_val].payload0])
             OmegaCheckedValueKind::MatchExpr -> lo_match()
-            _ -> return OmegaRankChange::Unknown
+            _ -> OmegaRankChange::Unknown
         }
     }
     machine lo_equal(lo_val: i32) {
         transition self.entry_rank_operand(lo_val, caller_lo) {
-            1 -> return OmegaRankChange::Equal
-            _ -> return OmegaRankChange::Unknown
+            1 -> OmegaRankChange::Equal
+            _ -> OmegaRankChange::Unknown
         }
     }
     machine lo_word(row: OmegaBinaryExpressionSyntax) {
         transition row.operator {
             OmegaBinaryOperatorKind::Add -> lo_add(row)
-            _ -> return OmegaRankChange::Unknown
+            _ -> OmegaRankChange::Unknown
         }
     }
     machine lo_add(row: OmegaBinaryExpressionSyntax) {
         transition (self.rank_sum_at_least_entry(source, caller, before, row, caller_lo, guard, truth, 1, 0) == 1) &&
             (self.parameter_order(source, caller, before, caller_lo, 0, caller_hi, 0, guard, truth, 1) == 1) {
-            true -> return OmegaRankChange::Strict
-            _ -> return OmegaRankChange::Unknown
+            true -> OmegaRankChange::Strict
+            _ -> OmegaRankChange::Unknown
         }
     }
     machine lo_match() {
         transition (self.rank_at_least_entry(source, caller, before, next_lo_actual, caller_lo, guard, truth, 1, 0) == 1) &&
             (self.parameter_order(source, caller, before, caller_lo, 0, caller_hi, 0, guard, truth, 1) == 1) {
-            true -> return OmegaRankChange::Strict
-            _ -> return OmegaRankChange::Unknown
+            true -> OmegaRankChange::Strict
+            _ -> OmegaRankChange::Unknown
         }
     }
     machine shrink_hi(lo_val: i32) {
         transition (self.entry_rank_operand(lo_val, caller_lo) == 1) &&
             (self.parameter_order(source, caller, before, caller_lo, 0, caller_hi, 0, guard, truth, 1) == 1) {
-            true -> return self.base_rank_change(source, caller, target, before, first, count,
+            true -> self.base_rank_change(source, caller, target, before, first, count,
                 guard, truth, next_hi_actual, caller_hi, 0)
-            _ -> return OmegaRankChange::Unknown
+            _ -> OmegaRankChange::Unknown
         }
     }
 }
@@ -3216,27 +3216,27 @@ machine OmegaScalarCompiler::rank_stable_record_root(
     transition self.value_kinds[rec_arg] {
         OmegaCheckedValueKind::Place -> place_root()
         OmegaCheckedValueKind::ForwardedReference -> ref_root(self.value_payloads[rec_arg])
-        _ -> return -1
+        _ -> -1
     }
     machine place_root() {
         transition (self.place_offsets[rec_arg] == 0) && (self.place_fields[rec_arg] < 0) &&
             (self.place_indirect[rec_arg] == 0) {
             true -> check_root(self.place_roots[rec_arg])
-            _ -> return -1
+            _ -> -1
         }
     }
     machine ref_root(root: i32) {
         transition (root >= 0) && (root < 65536) && (self.preserve_entry_place(caller, before, root, field_off) == 1) {
-            true -> return root
-            _ -> return -1
+            true -> root
+            _ -> -1
         }
     }
     machine check_root(root: i32) {
         transition ((root >= 65536) && (root < 81920) &&
                 (self.parser.local_data_statements[root - 65536].is_mutable == 0)) ||
             ((root >= 0) && (root < 65536) && (self.preserve_entry_place(caller, before, root, field_off) == 1)) {
-            true -> return root
-            _ -> return -1
+            true -> root
+            _ -> -1
         }
     }
 }
@@ -3248,19 +3248,19 @@ machine OmegaScalarCompiler::rank_increase_at_most(
 ) -> i32 {
     transition cap >= 0 {
         true -> check_guard()
-        _ -> return 0
+        _ -> 0
     }
     machine check_guard() {
         let goal: OmegaGuardGoal = OmegaGuardGoal::DiffSlotAtConst(caller, expr, entry_slot, cap);
         transition ((guard >= 0) && (self.guard_implies(goal, guard, truth) == 1)) ||
             (self.statement_arm_stable_goal(caller, before, goal) == 1) {
-            true -> return 1
+            true -> 1
             _ -> check_expr(self.immutable_value_source(expr))
         }
     }
     machine check_expr(origin: i32) {
         transition self.entry_rank_operand(origin, entry_slot) {
-            1 -> return 1
+            1 -> 1
             _ -> check_kind(origin)
         }
     }
@@ -3269,13 +3269,13 @@ machine OmegaScalarCompiler::rank_increase_at_most(
             OmegaCheckedValueKind::ExactAddition -> check_add(self.parser.binary_expressions[self.value_payloads[origin]])
             OmegaCheckedValueKind::ExactWordArithmetic -> check_word(self.parser.binary_expressions[self.parser.expressions[origin].payload0])
             OmegaCheckedValueKind::WidthBoundArithmetic -> check_word(self.parser.binary_expressions[self.parser.expressions[origin].payload0])
-            _ -> return 0
+            _ -> 0
         }
     }
     machine check_word(row: OmegaBinaryExpressionSyntax) {
         transition row.operator {
             OmegaBinaryOperatorKind::Add -> check_add(row)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine check_add(row: OmegaBinaryExpressionSyntax) {

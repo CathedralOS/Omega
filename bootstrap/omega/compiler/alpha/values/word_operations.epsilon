@@ -3,8 +3,8 @@
 machine OmegaScalarCompiler::emit_word_operation(@mutable self, expression: i32) -> i32 {
     let row: OmegaBinaryExpressionSyntax = self.parser.binary_expressions[self.parser.expressions[expression].payload0];
     transition self.emit_word_operands(expression, row) {
-        1 -> return self.emit_word_helper(row.operator)
-        _ -> return 0
+        1 -> self.emit_word_helper(row.operator)
+        _ -> 0
     }
 }
 
@@ -17,7 +17,7 @@ machine OmegaScalarCompiler::emit_word_helper(@mutable self, kind: OmegaBinaryOp
         OmegaBinaryOperatorKind::ShiftRight -> helper(3)
         OmegaBinaryOperatorKind::Divide -> helper(5)
         OmegaBinaryOperatorKind::Modulo -> helper(6)
-        _ -> return 0
+        _ -> 0
     }
     machine helper(slot: i32) {
         transition self.word_helper_labels[slot] < 0 {
@@ -27,7 +27,7 @@ machine OmegaScalarCompiler::emit_word_helper(@mutable self, kind: OmegaBinaryOp
     }
     machine allocate(slot: i32) {
         self.word_helper_labels[slot] = self.tape.new_label();
-        transition self.word_helper_labels[slot] >= 0 { true -> invoke(slot) _ -> return 0 }
+        transition self.word_helper_labels[slot] >= 0 { true -> invoke(slot) _ -> 0 }
     }
     machine invoke(slot: i32) { return self.tape.emit_jump_label(19, self.word_helper_labels[slot]); }
 }
@@ -35,7 +35,7 @@ machine OmegaScalarCompiler::emit_word_helper(@mutable self, kind: OmegaBinaryOp
 machine OmegaScalarCompiler::emit_word_helpers(@mutable self) -> i32 {
     transition true { true -> next(0) }
     machine next(slot: i32) {
-        transition slot < 7 { true -> label(slot, self.word_helper_labels[slot]) _ -> return 1 }
+        transition slot < 7 { true -> label(slot, self.word_helper_labels[slot]) _ -> 1 }
     }
     machine label(slot: i32, entry: i32) {
         transition entry >= 0 { true -> emit(slot, entry) _ -> next(slot + 1) }
@@ -50,7 +50,7 @@ machine OmegaScalarCompiler::emit_word_helpers(@mutable self) -> i32 {
         }
     }
     machine emitted(slot: i32, success: i32) {
-        transition success { 1 -> next(slot + 1) _ -> return 0 }
+        transition success { 1 -> next(slot + 1) _ -> 0 }
     }
 }
 
@@ -79,7 +79,7 @@ machine OmegaScalarCompiler::emit_rt_bitop(@mutable self, entry: i32, operation:
         (self.tape.define_label(lp) == 1) &&
         (self.tape.emit_rx_label(13, 214, dn) == 1) {
         true -> check_bits(lp, setb, skip, aneg, adn, bneg, bdn, dn)
-        _ -> return 0
+        _ -> 0
     }
     machine check_bits(lp: i32, setb: i32, skip: i32, aneg: i32, adn: i32, bneg: i32, bdn: i32, dn: i32) {
         transition operation {
@@ -98,7 +98,7 @@ machine OmegaScalarCompiler::emit_rt_bitop(@mutable self, entry: i32, operation:
             (self.tape.define_label(setb) == 1) &&
             (self.tape.emit_rr(3, 212, 213) == 1) {
             true -> shift_operands(lp, skip, aneg, adn, bneg, bdn, dn)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine or_bits(lp: i32, setb: i32, skip: i32, aneg: i32, adn: i32, bneg: i32, bdn: i32, dn: i32) {
@@ -111,7 +111,7 @@ machine OmegaScalarCompiler::emit_rt_bitop(@mutable self, entry: i32, operation:
             (self.tape.define_label(setb) == 1) &&
             (self.tape.emit_rr(3, 212, 213) == 1) {
             true -> shift_operands(lp, skip, aneg, adn, bneg, bdn, dn)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine xor_bits(lp: i32, setb: i32, skip: i32, aneg: i32, adn: i32, bneg: i32, bdn: i32, dn: i32) {
@@ -127,7 +127,7 @@ machine OmegaScalarCompiler::emit_rt_bitop(@mutable self, entry: i32, operation:
             (self.tape.define_label(setb) == 1) &&
             (self.tape.emit_rr(3, 212, 213) == 1) {
             true -> shift_operands(lp, skip, aneg, adn, bneg, bdn, dn)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine shift_operands(lp: i32, skip: i32, aneg: i32, adn: i32, bneg: i32, bdn: i32, dn: i32) {
@@ -218,12 +218,12 @@ machine OmegaScalarCompiler::emit_rt_udiv_mod(@mutable self, entry: i32, want_mo
         (self.tape.emit_rrx_label(15, 2, 220, d_big) == 1) &&
         (self.tape.emit_rrx_label(15, 0, 220, n_big) == 1) {
         true -> fast_path(d_big, both_big, zero_q, n_big, no_carry, dn)
-        _ -> return 0
+        _ -> 0
     }
     machine fast_path(d_big: i32, both_big: i32, zero_q: i32, n_big: i32, no_carry: i32, dn: i32) {
         transition (self.tape.emit_rr(6 + want_mod, 0, 2) == 1) && (self.tape.emit_ret() == 1) {
             true -> large_divisor(d_big, both_big, zero_q, n_big, no_carry, dn)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine large_divisor(d_big: i32, both_big: i32, zero_q: i32, n_big: i32, no_carry: i32, dn: i32) {
@@ -241,7 +241,7 @@ machine OmegaScalarCompiler::emit_rt_udiv_mod(@mutable self, entry: i32, want_mo
             (self.tape.emit_rr(2, 213, 0) == 1) &&
             (self.tape.emit_jump_label(12, dn) == 1) {
             true -> large_dividend(n_big, no_carry, dn)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine large_dividend(n_big: i32, no_carry: i32, dn: i32) {

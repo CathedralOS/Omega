@@ -55,7 +55,7 @@ machine OmegaScalarCompiler::reset_file_index(@mutable self, source: @[u8], coun
     machine ready() {
         self.construction.demand_tail = 0;
         self.construction.file_count = count;
-        transition staged { 1 -> attach(count - 1, self.parser.sources.units[count - 1]) _ -> return }
+        transition staged { 1 -> attach(count - 1, self.parser.sources.units[count - 1]) _ -> {} }
     }
     machine attach(index: i32, unit: OmegaSourceUnit) {
         let bucket: i32 = omega_file_bucket(source, unit.package, unit.path, count);
@@ -73,7 +73,7 @@ machine OmegaScalarCompiler::enqueue_demanded_unit(@mutable self, unit: i32, lim
     transition (unit >= 0) && (unit < limit) && (self.parser.sources.unit_demanded[unit] == 0) &&
         (self.construction.demand_tail < 16384) {
         true -> retain()
-        _ -> return
+        _ -> {}
     }
     machine retain() {
         self.parser.sources.unit_demanded[unit] = 1;
@@ -85,7 +85,7 @@ machine OmegaScalarCompiler::enqueue_demanded_unit(@mutable self, unit: i32, lim
 machine OmegaScalarCompiler::enqueue_demanded_span(@mutable self, span: OmegaRelativeSpan, limit: i32) {
     transition span.end > 0 {
         true -> add()
-        _ -> return
+        _ -> {}
     }
     machine add() {
         self.enqueue_demanded_unit(self.parser.sources.unit_at(span.start), limit);
@@ -132,7 +132,7 @@ machine OmegaScalarCompiler::scan_unit_demands(@mutable self, source: @[u8], uni
         self.parser.scan = lexer;
         transition self.parser.scan.accepted {
             1 -> accepted(start + extent)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine accepted(search_end: i32) {
@@ -162,13 +162,13 @@ machine OmegaScalarCompiler::scan_unit_imports(@mutable self, source: @[u8], uni
     machine next(depth: i32) {
         transition self.parser.cursor < search_end {
             true -> read(depth)
-            _ -> return
+            _ -> {}
         }
     }
     machine read(depth: i32) {
         transition self.parser.scan_significant_token(source[0..end]) {
             OmegaParserScanResult::Token -> token(depth)
-            _ -> return
+            _ -> {}
         }
     }
     machine token(depth: i32) {
@@ -196,7 +196,7 @@ machine OmegaScalarCompiler::scan_unit_imports(@mutable self, source: @[u8], uni
         self.parser.member_count = 0;
         transition self.parser.file_import(source[0..end]) {
             1 -> resolved()
-            _ -> return
+            _ -> {}
         }
     }
     machine resolved() {
@@ -230,7 +230,7 @@ machine OmegaScalarCompiler::expand_demanded_units(@mutable self, source: @[u8],
     machine step(preflight: OmegaUnitPreflight) {
         transition self.construction.demand_head < self.construction.demand_tail {
             true -> visit(self.construction.demand_queue[self.construction.demand_head], preflight)
-            _ -> return preflight
+            _ -> preflight
         }
     }
     machine visit(unit: i32, preflight: OmegaUnitPreflight) {
@@ -289,7 +289,7 @@ machine OmegaScalarCompiler::order_build_products(@mutable self) {
     machine next(index: i32) {
         transition index < self.construction.demand_tail {
             true -> insert(index, index, self.construction.demand_queue[index])
-            _ -> return
+            _ -> {}
         }
     }
     machine insert(index: i32, slot: i32, unit: i32) {
@@ -323,7 +323,7 @@ machine OmegaScalarCompiler::parse_build_queue(@mutable self, source: @[u8], pre
         self.parser.parse_included_unit(source, unit, preflight);
         transition self.parser.status {
             OmegaParserStatus::Complete -> close(index, unit)
-            _ -> return
+            _ -> {}
         }
     }
     machine close(index: i32, unit: i32) {

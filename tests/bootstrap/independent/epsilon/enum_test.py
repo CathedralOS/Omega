@@ -154,7 +154,7 @@ def _run(work, vm, producer, realize, seconds, composition, compiler):
          b'machine payload(value: Carry) -> i32 { return 0; }\n', b'Carry) ->'),
         ('return', b'machine enum_result() -> OmegaNumericBase { return OmegaNumericBase::Binary; }\n', b'OmegaNumericBase {'),
         ('wildcard', b'machine enum_default(value: OmegaNumericBase) -> i32 {\n'
-         b' transition value { OmegaNumericBase::Binary -> return 1 _ -> return 0 } }\n', b'_ ->'),
+         b' transition value { OmegaNumericBase::Binary -> 1 _ -> 0 } }\n', b'_ ->'),
     ]
     for label, suffix, anchor in unsupported_controls:
         unsupported = source + suffix

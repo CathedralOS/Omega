@@ -64,16 +64,6 @@ product. Listing them gives that variant no priority over the other routes.
   compiler for the Omega compiler sources, following specified Omega semantics
   and the [self-host subset contract](bootstrap/omega/SUBSET.md); slow interpreted execution is fine when feasible.
 
-  - Migrate the evaluator, independent refinement model, fixtures and full D
-    source closure to `epsilon-expression-arm-results` in
-    [the Epsilon contract](bootstrap/epsilon/LANGUAGE.md#8-machines-states-and-transitions):
-    direct value results, forwarded machine-call results, explicit `{}` for no
-    result, unchanged state transfers and ordinary `return expression?;`. Remove
-    optional arm-return parsing and its pattern-arrow probe. Re-admit changed source
-    and artifact identities and validate the actual D sources plus focused
-    value/no-result/never/state-transfer and malformed-legacy controls before
-    claiming the migrated edge. Old receipts do not cover changed bytes; this migration stays in the deferred bootstrap work.
-
   - Finish the [standalone request](wiki/spec/build/compiler_request.md)
     field/tag, outcome/phase and scalar-resource tables with C. Exact
     and adjacent vectors, malformed-input rejection, bounded arithmetic and

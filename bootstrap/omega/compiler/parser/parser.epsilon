@@ -29,15 +29,15 @@ machine OmegaParser::parse_view(
 // their separate receiver/type meaning wherever a machine name is required.
 machine OmegaParser::ordinary_name_token(@mutable self) -> i32 {
     transition self.scan.token_kind {
-        OmegaTokenKind::Identifier -> return 1
+        OmegaTokenKind::Identifier -> 1
         OmegaTokenKind::Keyword -> keyword()
-        _ -> return 0
+        _ -> 0
     }
     machine keyword() {
         transition self.scan.keyword {
-            OmegaKeywordKind::SelfType -> return 0
-            OmegaKeywordKind::SelfValue -> return 0
-            _ -> return 1
+            OmegaKeywordKind::SelfType -> 0
+            OmegaKeywordKind::SelfValue -> 0
+            _ -> 1
         }
     }
 }
@@ -273,7 +273,7 @@ machine OmegaParser::parse_set_streaming(@mutable self, source: @[u8]) {
         self.retain_unit_namespace(source, index, self.sources.units[index].path);
         transition self.status {
             OmegaParserStatus::Complete -> declarations(index)
-            _ -> return
+            _ -> {}
         }
     }
     machine declarations(index: i32) {
@@ -281,7 +281,7 @@ machine OmegaParser::parse_set_streaming(@mutable self, source: @[u8]) {
             self.sources.units[index].start);
         transition self.status {
             OmegaParserStatus::Complete -> next(index)
-            _ -> return
+            _ -> {}
         }
     }
     machine next(index: i32) {
@@ -354,7 +354,7 @@ machine OmegaParser::parse_included_unit(@mutable self, source: @[u8], index: i3
     self.retain_unit_namespace(source, index, self.sources.units[index].path);
     transition self.status {
         OmegaParserStatus::Complete -> declarations()
-        _ -> return
+        _ -> {}
     }
     machine declarations() {
         self.append_demanded_unit(source[0..self.sources.units[index].end],
@@ -389,7 +389,7 @@ machine OmegaParser::parse_valid_units(@mutable self, source: @[u8], preflight: 
         self.parse_included_unit(source, index, preflight);
         transition self.status {
             OmegaParserStatus::Complete -> parsed(index)
-            _ -> return
+            _ -> {}
         }
     }
     machine parsed(index: i32) {
@@ -420,7 +420,7 @@ machine OmegaParser::retain_unit_namespace(@mutable self, source: @[u8], index: 
         (self.scan.span_equals(source, path.start, path.end, "hardware/assembly_model.omg") == 1);
     self.status = OmegaParserStatus::Complete;
     transition path.start == path.end {
-        true -> return
+        true -> {}
         _ -> scan(path.start, path.start)
     }
     machine scan(start: i32, cursor: i32) {
@@ -456,7 +456,7 @@ machine OmegaParser::retain_unit_namespace(@mutable self, source: @[u8], index: 
         transition (start == path.end) || (self.scan.span_equals(source, start, path.end, ".") == 1) ||
             (self.scan.span_equals(source, start, path.end, "..") == 1) {
             true -> invalid(start, path.end)
-            _ -> return
+            _ -> {}
         }
     }
     machine invalid(start: i32, end: i32) {
@@ -478,13 +478,13 @@ machine OmegaParser::reserved_namespace(@mutable self, source: @[u8], start: i32
     machine digits(cursor: i32) {
         transition cursor < end {
             true -> digit(cursor, source[cursor])
-            _ -> return 1
+            _ -> 1
         }
     }
     machine digit(cursor: i32, byte: i32) {
         transition (byte >= '0') && (byte <= '9') {
             true -> digits(cursor + 1)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine fixed() {
@@ -501,8 +501,8 @@ machine OmegaParser::reserved_namespace(@mutable self, source: @[u8], start: i32
             (self.scan.span_equals(source, start, end, "AtomicBool") == 1) ||
             (self.scan.span_equals(source, start, end, "AtomicU32") == 1) ||
             (self.scan.span_equals(source, start, end, "AtomicU64") == 1) {
-            true -> return 1
-            _ -> return 0
+            true -> 1
+            _ -> 0
         }
     }
 }
@@ -512,7 +512,7 @@ machine OmegaParser::reserved_namespace(@mutable self, source: @[u8], start: i32
 machine OmegaParser::mark_data_scope(@mutable self, coordinate: i32) {
     transition self.first_scoped_data_type < 0 {
         true -> mark()
-        _ -> return
+        _ -> {}
     }
     machine mark() { self.first_scoped_data_type = coordinate; }
 }
@@ -17009,7 +17009,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
 
     machine retain_type_consumer_row(member_end: i32, next_cursor: i32) {
         transition self.type_consumer {
-            OmegaTypeConsumer::AppliedOperand -> return
+            OmegaTypeConsumer::AppliedOperand -> {}
             OmegaTypeConsumer::ExpressionOperand -> type_operand_node()
             OmegaTypeConsumer::StaticCallOperand -> retain_static_application()
             OmegaTypeConsumer::ImplementationTrait -> retain_implementation_trait()
@@ -17441,7 +17441,7 @@ machine OmegaParser::push_chain_match_test(@mutable self, frame_index: i32, cond
         self.match_frames[frame_index].block_test = t;
         transition is_first {
             1 -> record_first(t)
-            _ -> return t
+            _ -> t
         }
     }
     machine record_first(t: i32) {
@@ -17457,7 +17457,7 @@ machine OmegaParser::emit_match_binder(@mutable self, arm: i32) {
     let frame: OmegaMatchExpressionFrame = self.match_frames[idx];
     transition frame.binder_name_end > frame.binder_name_start {
         true -> bind(idx, frame, self.local_data_statement_count)
-        _ -> return
+        _ -> {}
     }
     machine bind(idx: i32, frame: OmegaMatchExpressionFrame, slot: i32) {
         self.local_data_statements[slot].role = OmegaLocalBindingRole::MatchSubject(frame.integer_subject);
@@ -17530,14 +17530,14 @@ data OmegaParserScanResult {
 machine omega_body_scan_start(source: @[u8], first: i32) -> i32 {
     transition true { true -> scan(first) }
     machine scan(index: i32) {
-        transition index < source.len { true -> byte(index) _ -> return index }
+        transition index < source.len { true -> byte(index) _ -> index }
     }
     machine byte(index: i32) {
         transition source[index] {
-            '{' -> return index
-            '}' -> return index
-            '\"' -> return index
-            '/' -> return index
+            '{' -> index
+            '}' -> index
+            '\"' -> index
+            '/' -> index
             _ -> scan(index + 1)
         }
     }
@@ -17548,28 +17548,28 @@ machine omega_body_scan_start(source: @[u8], first: i32) -> i32 {
 machine OmegaParser::move_prefix(@mutable self, source: @[u8]) -> i32 {
     transition self.scan.span_equals(source, self.scan.token_start, self.scan.token_end, "move") {
         1 -> next()
-        _ -> return 0
+        _ -> 0
     }
     machine next() {
         let look: OmegaLexScan = self.scan;
         transition look.scan_significant(source, self.scan.next_cursor) {
             OmegaParserScanResult::Token -> operand(look)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine operand(look: OmegaLexScan) {
         transition look.token_kind {
-            OmegaTokenKind::Identifier -> return 1
+            OmegaTokenKind::Identifier -> 1
             OmegaTokenKind::Keyword -> keyword(look)
             OmegaTokenKind::Punctuation -> punctuation(look)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine keyword(look: OmegaLexScan) {
-        transition look.keyword { OmegaKeywordKind::SelfValue -> return 1 _ -> return 0 }
+        transition look.keyword { OmegaKeywordKind::SelfValue -> 1 _ -> 0 }
     }
     machine punctuation(look: OmegaLexScan) {
-        transition look.punctuation { OmegaPunctuationKind::Dollar -> return 1 _ -> return 0 }
+        transition look.punctuation { OmegaPunctuationKind::Dollar -> 1 _ -> 0 }
     }
 }
 
@@ -17590,7 +17590,7 @@ machine OmegaLexScan::has_array_type_separator(@mutable self, source: @[u8], aft
     machine next(cursor: i32, brackets: i32, parens: i32, braces: i32) {
         transition self.scan_significant(source, cursor) {
             OmegaParserScanResult::Token -> token(brackets, parens, braces)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine token(brackets: i32, parens: i32, braces: i32) {
@@ -17614,12 +17614,12 @@ machine OmegaLexScan::has_array_type_separator(@mutable self, source: @[u8], aft
     machine close(brackets: i32, parens: i32, braces: i32) {
         transition (brackets > 0) && (parens >= 0) && (braces >= 0) {
             true -> next(self.next_cursor, brackets, parens, braces)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine separator(brackets: i32, parens: i32, braces: i32) {
         transition (brackets == 1) && (parens == 0) && (braces == 0) {
-            true -> return 1
+            true -> 1
             _ -> next(self.next_cursor, brackets, parens, braces)
         }
     }
@@ -17647,7 +17647,7 @@ machine OmegaLexScan::scan_significant(@mutable self, source: @[u8], first: i32)
         self.scan_preflighted_stage(source, cursor);
         transition self.accepted {
             1 -> scanned(cursor)
-            _ -> return OmegaParserScanResult::Internal
+            _ -> OmegaParserScanResult::Internal
         }
     }
 
@@ -17665,7 +17665,7 @@ machine OmegaLexScan::scan_significant(@mutable self, source: @[u8], first: i32)
             (self.next_cursor > cursor) &&
             (self.next_cursor <= source.len) {
             true -> token_advance_shape()
-            _ -> return OmegaParserScanResult::Internal
+            _ -> OmegaParserScanResult::Internal
         }
     }
 
@@ -17681,7 +17681,7 @@ machine OmegaLexScan::scan_significant(@mutable self, source: @[u8], first: i32)
     machine line_comment_advance() {
         transition self.token_kind {
             OmegaTokenKind::LineComment -> line_comment_extent()
-            _ -> return OmegaParserScanResult::Internal
+            _ -> OmegaParserScanResult::Internal
         }
     }
 
@@ -17689,21 +17689,21 @@ machine OmegaLexScan::scan_significant(@mutable self, source: @[u8], first: i32)
         transition (self.token_end < source.len) &&
             (self.next_cursor == self.token_end + 1) {
             true -> line_comment_newline()
-            _ -> return OmegaParserScanResult::Internal
+            _ -> OmegaParserScanResult::Internal
         }
     }
 
     machine line_comment_newline() {
         transition source[self.token_end] {
             10 -> trivia()
-            _ -> return OmegaParserScanResult::Internal
+            _ -> OmegaParserScanResult::Internal
         }
     }
 
     machine end_progress(cursor: i32) {
         transition cursor == source.len {
-            true -> return OmegaParserScanResult::End
-            _ -> return OmegaParserScanResult::Internal
+            true -> OmegaParserScanResult::End
+            _ -> OmegaParserScanResult::Internal
         }
     }
 
@@ -17712,7 +17712,7 @@ machine OmegaLexScan::scan_significant(@mutable self, source: @[u8], first: i32)
             OmegaTokenKind::Whitespace -> advance_trivia()
             OmegaTokenKind::LineComment -> advance_trivia()
             OmegaTokenKind::BlockComment -> advance_trivia()
-            _ -> return OmegaParserScanResult::Token
+            _ -> OmegaParserScanResult::Token
         }
     }
 
@@ -17726,27 +17726,27 @@ machine OmegaLexScan::scan_significant(@mutable self, source: @[u8], first: i32)
 
 machine OmegaParser::machine_predicate_keyword(@mutable self, source: @[u8]) -> i32 {
     transition self.scan.span_equals(source, self.scan.token_start, self.scan.token_end, "requires") {
-        1 -> return 1
+        1 -> 1
         _ -> postcondition()
     }
     machine postcondition() {
         transition self.scan.span_equals(source, self.scan.token_start, self.scan.token_end, "ensures") {
-            1 -> return 2
-            _ -> return 0
+            1 -> 2
+            _ -> 0
         }
     }
 }
 
 machine omega_policy_operator_width(operator: OmegaBinaryOperatorKind) -> i32 {
     transition operator {
-        OmegaBinaryOperatorKind::Add -> return 1
-        OmegaBinaryOperatorKind::Subtract -> return 1
-        OmegaBinaryOperatorKind::Multiply -> return 1
-        OmegaBinaryOperatorKind::Divide -> return 1
-        OmegaBinaryOperatorKind::Modulo -> return 1
-        OmegaBinaryOperatorKind::ShiftLeft -> return 2
-        OmegaBinaryOperatorKind::ShiftRight -> return 2
-        _ -> return 0
+        OmegaBinaryOperatorKind::Add -> 1
+        OmegaBinaryOperatorKind::Subtract -> 1
+        OmegaBinaryOperatorKind::Multiply -> 1
+        OmegaBinaryOperatorKind::Divide -> 1
+        OmegaBinaryOperatorKind::Modulo -> 1
+        OmegaBinaryOperatorKind::ShiftLeft -> 2
+        OmegaBinaryOperatorKind::ShiftRight -> 2
+        _ -> 0
     }
 }
 
@@ -17754,13 +17754,13 @@ machine omega_binary_expression_kind(source: @[u8], row: OmegaBinaryExpressionSy
     let width: i32 = omega_policy_operator_width(row.operator);
     transition (width > 0) && (row.operator_end - row.operator_start == width + 1) {
         true -> policy(source[row.operator_end - 1])
-        _ -> return OmegaExpressionKind::Binary
+        _ -> OmegaExpressionKind::Binary
     }
     machine policy(ch: i32) {
         transition ch {
-            '%' -> return OmegaExpressionKind::PolicyBinary(OmegaIntegerPolicy::Wrapping)
-            '|' -> return OmegaExpressionKind::PolicyBinary(OmegaIntegerPolicy::Saturating)
-            _ -> return OmegaExpressionKind::PolicyBinary(OmegaIntegerPolicy::Trapping)
+            '%' -> OmegaExpressionKind::PolicyBinary(OmegaIntegerPolicy::Wrapping)
+            '|' -> OmegaExpressionKind::PolicyBinary(OmegaIntegerPolicy::Saturating)
+            _ -> OmegaExpressionKind::PolicyBinary(OmegaIntegerPolicy::Trapping)
         }
     }
 }
@@ -17769,24 +17769,24 @@ machine omega_binary_expression_kind(source: @[u8], row: OmegaBinaryExpressionSy
 // multi-token spelling and are consumed by the declaration grammar itself.
 machine omega_bindable_operator(token: OmegaPunctuationKind) -> i32 {
     transition token {
-        OmegaPunctuationKind::Plus -> return 2
-        OmegaPunctuationKind::Minus -> return 2
-        OmegaPunctuationKind::Asterisk -> return 2
-        OmegaPunctuationKind::Slash -> return 2
-        OmegaPunctuationKind::Percent -> return 2
-        OmegaPunctuationKind::Ampersand -> return 1
-        OmegaPunctuationKind::Pipe -> return 1
-        OmegaPunctuationKind::Caret -> return 1
-        OmegaPunctuationKind::Tilde -> return 1
-        OmegaPunctuationKind::LessLess -> return 2
-        OmegaPunctuationKind::GreaterGreater -> return 2
-        OmegaPunctuationKind::EqualEqual -> return 1
-        OmegaPunctuationKind::ExclamationEqual -> return 1
-        OmegaPunctuationKind::Less -> return 1
-        OmegaPunctuationKind::LessEqual -> return 1
-        OmegaPunctuationKind::Greater -> return 1
-        OmegaPunctuationKind::GreaterEqual -> return 1
-        _ -> return 0
+        OmegaPunctuationKind::Plus -> 2
+        OmegaPunctuationKind::Minus -> 2
+        OmegaPunctuationKind::Asterisk -> 2
+        OmegaPunctuationKind::Slash -> 2
+        OmegaPunctuationKind::Percent -> 2
+        OmegaPunctuationKind::Ampersand -> 1
+        OmegaPunctuationKind::Pipe -> 1
+        OmegaPunctuationKind::Caret -> 1
+        OmegaPunctuationKind::Tilde -> 1
+        OmegaPunctuationKind::LessLess -> 2
+        OmegaPunctuationKind::GreaterGreater -> 2
+        OmegaPunctuationKind::EqualEqual -> 1
+        OmegaPunctuationKind::ExclamationEqual -> 1
+        OmegaPunctuationKind::Less -> 1
+        OmegaPunctuationKind::LessEqual -> 1
+        OmegaPunctuationKind::Greater -> 1
+        OmegaPunctuationKind::GreaterEqual -> 1
+        _ -> 0
     }
 }
 
@@ -17871,7 +17871,7 @@ machine OmegaParser::apply_deferred_expression_mark(@mutable self, mark: OmegaDe
 machine OmegaParser::save_deferred_expression_mark(@mutable self) {
     transition (self.defer_free_bodies == 1) && (self.in_trait == 0) && (self.deferred_impl_mark.active == 0) {
         true -> save()
-        _ -> return
+        _ -> {}
     }
     machine save() {
         self.deferred_expr_mark = self.capture_deferred_expression_mark();
@@ -17881,7 +17881,7 @@ machine OmegaParser::save_deferred_expression_mark(@mutable self) {
 machine OmegaParser::restore_deferred_expression_mark(@mutable self) {
     transition self.deferred_expr_mark.active {
         1 -> restore()
-        _ -> return
+        _ -> {}
     }
     machine restore() {
         self.apply_deferred_expression_mark(self.deferred_expr_mark);
@@ -17910,7 +17910,7 @@ machine OmegaParser::save_deferred_impl_mark(@mutable self) {
 machine OmegaParser::reclaim_deferred_impl_member(@mutable self) {
     transition self.deferred_impl_mark.active {
         1 -> check()
-        _ -> return
+        _ -> {}
     }
     machine check() {
         self.deferred_impl_mark.active = 0;
@@ -17924,14 +17924,14 @@ machine OmegaParser::reclaim_deferred_impl_member(@mutable self) {
     }
     machine single_statement(root: i32, kind: OmegaStatementKind) {
         transition kind {
-            OmegaStatementKind::Call -> return
+            OmegaStatementKind::Call -> {}
             OmegaStatementKind::Expression -> single_expression(root)
             _ -> preserve_binder(root, root + 1)
         }
     }
     machine single_expression(root: i32) {
         transition self.expression_count == self.deferred_impl_mark.expression_mark.expression_count + 1 {
-            true -> return
+            true -> {}
             _ -> preserve_binder(root, root + 1)
         }
     }
@@ -17974,19 +17974,19 @@ machine OmegaParser::reclaim_deferred_impl_member(@mutable self) {
 machine OmegaParser::starts_stack_demand(@mutable self, source: @[u8]) -> i32 {
     transition self.scan.span_equals(source, self.scan.token_start, self.scan.token_end, "stack") {
         1 -> next()
-        _ -> return 0
+        _ -> 0
     }
     machine next() {
         let look: OmegaLexScan = self.scan;
         transition look.scan_significant(source, self.scan.next_cursor) {
             OmegaParserScanResult::Token -> check(look.token_kind)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine check(kind: OmegaTokenKind) {
         transition kind {
-            OmegaTokenKind::Integer -> return 1
-            _ -> return 0
+            OmegaTokenKind::Integer -> 1
+            _ -> 0
         }
     }
 }
@@ -18002,8 +18002,8 @@ machine OmegaParser::is_machine_clause_boundary(@mutable self, source: @[u8]) ->
         (self.scan.span_equals(source, self.scan.token_start, self.scan.token_end, "invokes") == 1) ||
         (self.scan.span_equals(source, self.scan.token_start, self.scan.token_end, "terminates") == 1) ||
         (self.starts_stack_demand(source) == 1) {
-        true -> return 1
-        _ -> return 0
+        true -> 1
+        _ -> 0
     }
 }
 
@@ -18034,7 +18034,7 @@ machine OmegaParser::schema_identity_fits(@mutable self, scope: OmegaSchemaScope
     first: i32, end: i32, candidate: OmegaSchemaIdentity) -> i32 {
     transition true { true -> member(first) }
     machine member(index: i32) {
-        transition index < end { true -> previous(index) _ -> return 1 }
+        transition index < end { true -> previous(index) _ -> 1 }
     }
     machine previous(index: i32) {
         transition scope {
@@ -18045,14 +18045,14 @@ machine OmegaParser::schema_identity_fits(@mutable self, scope: OmegaSchemaScope
     }
     machine compare(index: i32, other: OmegaSchemaIdentity) {
         transition candidate.end == 0 {
-            true -> return other.end == 0
+            true -> other.end == 0
             _ -> numbered(index, other)
         }
     }
     machine numbered(index: i32, other: OmegaSchemaIdentity) {
         transition (other.end > 0) && ((candidate.low != other.low) || (candidate.high != other.high)) {
             true -> member(index + 1)
-            _ -> return 0
+            _ -> 0
         }
     }
 }
@@ -18060,18 +18060,18 @@ machine OmegaParser::schema_identity_fits(@mutable self, scope: OmegaSchemaScope
 machine OmegaParser::refinement_axis(@mutable self, source: @[u8]) -> OmegaRefinementAxis {
     let start: i32 = self.scan.token_start;
     let end: i32 = self.scan.token_end;
-    transition self.scan.span_equals(source, start, end, "ensures") { 1 -> return OmegaRefinementAxis::Ensures _ -> reach(start, end) }
+    transition self.scan.span_equals(source, start, end, "ensures") { 1 -> OmegaRefinementAxis::Ensures _ -> reach(start, end) }
     machine reach(start: i32, end: i32) {
-        transition self.scan.span_equals(source, start, end, "reaches") { 1 -> return OmegaRefinementAxis::Reaches _ -> suspend(start, end) }
+        transition self.scan.span_equals(source, start, end, "reaches") { 1 -> OmegaRefinementAxis::Reaches _ -> suspend(start, end) }
     }
     machine suspend(start: i32, end: i32) {
-        transition self.scan.span_equals(source, start, end, "suspends") { 1 -> return OmegaRefinementAxis::Suspends _ -> block(start, end) }
+        transition self.scan.span_equals(source, start, end, "suspends") { 1 -> OmegaRefinementAxis::Suspends _ -> block(start, end) }
     }
     machine block(start: i32, end: i32) {
-        transition self.scan.span_equals(source, start, end, "blocks") { 1 -> return OmegaRefinementAxis::Blocks _ -> terminate(start, end) }
+        transition self.scan.span_equals(source, start, end, "blocks") { 1 -> OmegaRefinementAxis::Blocks _ -> terminate(start, end) }
     }
     machine terminate(start: i32, end: i32) {
-        transition self.scan.span_equals(source, start, end, "terminates") { 1 -> return OmegaRefinementAxis::Terminates _ -> return OmegaRefinementAxis::Other }
+        transition self.scan.span_equals(source, start, end, "terminates") { 1 -> OmegaRefinementAxis::Terminates _ -> OmegaRefinementAxis::Other }
     }
 }
 
@@ -18088,21 +18088,21 @@ machine OmegaParser::refinement_qualifier_matches(
             OmegaTypeReferenceKind::AppliedValue -> constructor(row.payload0)
             OmegaTypeReferenceKind::Named -> member(row.payload0, row.payload1)
             OmegaTypeReferenceKind::NamedWithLifetimes -> member(row.payload0, row.payload1)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine member(cursor: i32, end: i32) {
         let look: OmegaLexScan = self.scan;
         transition look.scan_significant(source, cursor) {
             OmegaParserScanResult::Token -> terminal(end, look)
-            _ -> return 0
+            _ -> 0
         }
     }
     machine terminal(end: i32, look: OmegaLexScan) {
         transition look.token_end == end { true -> compare(look) _ -> advance(end, look.next_cursor) }
     }
     machine advance(end: i32, cursor: i32) {
-        transition cursor < end { true -> member(cursor, end) _ -> return 0 }
+        transition cursor < end { true -> member(cursor, end) _ -> 0 }
     }
     machine compare(look: OmegaLexScan) {
         let name: OmegaRelativeSpan = qualifier;
