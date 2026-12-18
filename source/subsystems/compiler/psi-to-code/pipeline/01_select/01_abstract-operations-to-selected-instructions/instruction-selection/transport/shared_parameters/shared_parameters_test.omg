@@ -453,20 +453,17 @@ public machine test_slot_sharing_plan_and_owned_copy_dissolution()
         |dss|::CopyInstRow {
             instruction_id: 10u32,
             opcode_class: |dss|::COPY_INST_LOAD_OR_STORE_OR_OFFSET,
-            count_register: 0u32,
-            byte_count: 0u32
+            ..
         },
         |dss|::CopyInstRow {
             instruction_id: 11u32,
             opcode_class: |dss|::COPY_INST_LOAD_OR_STORE_OR_OFFSET,
-            count_register: 0u32,
-            byte_count: 0u32
+            ..
         },
         |dss|::CopyInstRow {
             instruction_id: 12u32,
             opcode_class: |dss|::COPY_INST_LOAD_OR_STORE_OR_OFFSET,
-            count_register: 0u32,
-            byte_count: 0u32
+            ..
         }
     ];
     let copy_accesses: [|dss|::MemoryAccessRow; 2] = [
@@ -491,13 +488,13 @@ public machine test_slot_sharing_plan_and_owned_copy_dissolution()
         true,
         16u32,
         16u32,
+        5u32,
         30u32,
         80u32,
         40u32,
         10u32,
         13u32,
-        false,
-        false,
+        |dss|::CopyExposure { .. },
         true,
         @copy_insts[..],
         @copy_accesses[..]
@@ -508,13 +505,13 @@ public machine test_slot_sharing_plan_and_owned_copy_dissolution()
         true,
         16u32,
         16u32,
+        5u32,
         30u32,
         80u32,
         40u32,
         10u32,
         13u32,
-        false,
-        false,
+        |dss|::CopyExposure { .. },
         true,
         @copy_insts[..],
         @bad_copy_accesses[..]
@@ -530,38 +527,45 @@ machine expect_copy_decision(
     crashes? Trap
 {
     mutable accesses: [|dss|::MemoryAccessRow; 1];
-    mutable seen: [bool; 2];
-    require_true(|dss|::check_owned_copy_dissolvable(
+    require_true(|ep|::shared_params_check_owned_copy_dissolvable(
         true,
         byte_size,
         byte_size,
+        5u32,
         30u32,
         80u32,
         40u32,
         10u32,
         12u32,
-        false,
-        false,
+        |dss|::CopyExposure { .. },
         unwritten,
         instructions,
         @accesses[0u64..0u64]
     ) == expected);
-    require_true(|dss|::check_owned_copy_dissolvable_with_scratch(
+}
+
+machine reject_exposure(
+    instructions: @[|dss|::CopyInstRow],
+    exposure: |dss|::CopyExposure
+)
+    crashes? Trap
+{
+    mutable accesses: [|dss|::MemoryAccessRow; 1];
+    require_true(!|ep|::shared_params_check_owned_copy_dissolvable(
         true,
-        byte_size,
-        byte_size,
+        96u32,
+        96u32,
+        5u32,
         30u32,
         80u32,
         40u32,
         10u32,
         12u32,
-        false,
-        false,
-        unwritten,
+        exposure,
+        true,
         instructions,
-        @accesses[0u64..0u64],
-        @mutable seen[..]
-    ) == expected);
+        @accesses[0u64..0u64]
+    ));
 }
 
 public machine test_owned_bulk_and_packed_transfers()
@@ -571,27 +575,86 @@ public machine test_owned_bulk_and_packed_transfers()
     mutable instructions: [|dss|::CopyInstRow; 2] = [
         |dss|::CopyInstRow {
             instruction_id: 10u32,
+            block_id: 3u32,
             opcode_class: |dss|::COPY_INST_BYTE_COUNT,
             count_register: 7u32,
-            byte_count: 96u32
+            private_count: true,
+            byte_count: 96u32,
+            ..
         },
         |dss|::CopyInstRow {
             instruction_id: 11u32,
+            block_id: 3u32,
             opcode_class: |dss|::COPY_INST_COPY_BYTES,
             count_register: 7u32,
-            byte_count: 0u32
+            source_register: 5u32,
+            destination_resolved: true,
+            destination_slot_id: 30u32,
+            ..
         }
     ];
     expect_copy_decision(@instructions[..], 96u32, true, true);
     expect_copy_decision(@instructions[..], 96u32, false, false);
     expect_copy_decision(@instructions[..], 88u32, true, false);
     expect_copy_decision(@instructions[0u64..1u64], 96u32, true, false);
+
+    reject_exposure(@instructions[..], |dss|::CopyExposure { store_or_address_use: true,.. });
+    reject_exposure(@instructions[..], |dss|::CopyExposure { case_or_reference_edge: true,.. });
+    reject_exposure(@instructions[..], |dss|::CopyExposure { pending_edge_uses_either_slot: true,.. });
+
+    instructions[1u64].source_register = 6u32;
+    expect_copy_decision(@instructions[..], 96u32, true, false);
+    instructions[1u64].source_register = 5u32;
+    instructions[1u64].destination_slot_id = 31u32;
+    expect_copy_decision(@instructions[..], 96u32, true, false);
+    instructions[1u64].destination_slot_id = 30u32;
+    instructions[1u64].destination_resolved = false;
+    expect_copy_decision(@instructions[..], 96u32, true, false);
+    instructions[1u64].destination_resolved = true;
+    instructions[1u64].block_id = 4u32;
+    expect_copy_decision(@instructions[..], 96u32, true, false);
+    instructions[1u64].block_id = 3u32;
+    instructions[0u64].private_count = false;
+    expect_copy_decision(@instructions[..], 96u32, true, false);
+    instructions[0u64].private_count = true;
     instructions[1u64].count_register = 8u32;
     expect_copy_decision(@instructions[..], 96u32, true, false);
+    instructions[1u64].count_register = 7u32;
     instructions[1u64].opcode_class = |dss|::COPY_INST_PACKED_LOAD_OR_STORE;
     expect_copy_decision(@instructions[..], 96u32, true, false);
     instructions[0u64].opcode_class = |dss|::COPY_INST_PACKED_LOAD_OR_STORE;
     expect_copy_decision(@instructions[..], 32u32, true, true);
+}
+
+public machine test_owned_copy_requires_consecutive_instructions_in_one_block()
+    satisfies SharedParametersTests::run
+    crashes? Trap
+{
+    let first: |dss|::CopyInstRow = |dss|::CopyInstRow {
+        instruction_id: 10u32,
+        opcode_class: |dss|::COPY_INST_PACKED_LOAD_OR_STORE,
+        ..
+    };
+    let last: |dss|::CopyInstRow = |dss|::CopyInstRow {
+        instruction_id: 11u32,
+        opcode_class: |dss|::COPY_INST_PACKED_LOAD_OR_STORE,
+        ..
+    };
+    let unrelated: |dss|::CopyInstRow = |dss|::CopyInstRow {
+        instruction_id: 99u32,
+        opcode_class: |dss|::COPY_INST_OTHER,
+        ..
+    };
+    mutable instructions: [|dss|::CopyInstRow; 3] = [unrelated, first, last];
+    expect_copy_decision(@instructions[..], 32u32, true, true);
+    instructions[2u64].block_id = 1u32;
+    expect_copy_decision(@instructions[..], 32u32, true, false);
+    instructions[0u64] = last;
+    expect_copy_decision(@instructions[0u64..2u64], 32u32, true, false);
+    instructions[0u64] = first;
+    instructions[1u64] = unrelated;
+    instructions[2u64] = last;
+    expect_copy_decision(@instructions[..], 32u32, true, false);
 }
 
 public machine test_wired_shared_parameters_entrypoints()
@@ -603,8 +666,36 @@ public machine test_wired_shared_parameters_entrypoints()
     require_true(top.tag == |sp|::LATTICE_TOP && bottom.tag == |sp|::LATTICE_BOTTOM);
     mutable insts: [|dss|::CopyInstRow; 1];
     mutable mem: [|dss|::MemoryAccessRow; 1];
-    require_true(!|ep|::shared_params_check_owned_copy_dissolvable(false, 8u32, 8u32, 1u32, 1u32, 1u32, 0u32, 1u32, false, false, true, @insts[..], @mem[..]));
-    require_true(!|ep|::shared_params_check_owned_copy_dissolvable(true, 8u32, 16u32, 1u32, 1u32, 1u32, 0u32, 1u32, false, false, true, @insts[..], @mem[..]));
+    require_true(!|ep|::shared_params_check_owned_copy_dissolvable(
+        false,
+        8u32,
+        8u32,
+        5u32,
+        1u32,
+        1u32,
+        1u32,
+        0u32,
+        1u32,
+        |dss|::CopyExposure { .. },
+        true,
+        @insts[..],
+        @mem[..]
+    ));
+    require_true(!|ep|::shared_params_check_owned_copy_dissolvable(
+        true,
+        8u32,
+        16u32,
+        5u32,
+        1u32,
+        1u32,
+        1u32,
+        0u32,
+        1u32,
+        |dss|::CopyExposure { .. },
+        true,
+        @insts[..],
+        @mem[..]
+    ));
 }
 
 machine fill_72_block_cfg(
@@ -858,8 +949,7 @@ machine fill_80_copy_insts(
             insts[i] = |dss|::CopyInstRow {
                 instruction_id: (100u64 + i) as u32,
                 opcode_class: |dss|::COPY_INST_LOAD_OR_STORE_OR_OFFSET,
-                count_register: 0u32,
-                byte_count: 0u32
+                ..
             };
             fill_80_copy_insts(insts, i + 1u64)
         }
@@ -964,65 +1054,105 @@ public machine test_unbounded_slot_sharing_euler_and_copy_dissolution()
     require_true(renames_out[33u64].from_slot_id == 1035u32 && renames_out[33u64].to_slot_id == 1001u32);
     require_true(renames_out[34u64].from_slot_id == 1068u32 && renames_out[34u64].to_slot_id == 1065u32);
 
-    // 2. 80-instruction owned copy range (100..180, exceeding the 64-instruction bitmask limit).
+    // 2. An 80-instruction owned copy needs no per-instruction scratch.
     mutable copy_insts: [|dss|::CopyInstRow; 80];
     fill_80_copy_insts(@mutable copy_insts[..], 0u64);
-    mutable seen_buf: [bool; 80];
     let ok_accesses: [|dss|::MemoryAccessRow; 1] = [|dss|::MemoryAccessRow { instruction_id: 179u32, origin_kind: |dss|::ACCESS_ORIGIN_OPERATION, origin_id: 80u32, role_kind: |dss|::ACCESS_ROLE_WRITE_PLACE_LIKE, slot_id: 30u32, place_id: 40u32 }];
-    require_true(|dss|::check_owned_copy_dissolvable_with_scratch(
+    require_true(|dss|::check_owned_copy_dissolvable(
         true,
         640u32,
         640u32,
+        5u32,
         30u32,
         80u32,
         40u32,
         100u32,
         180u32,
-        false,
-        false,
+        |dss|::CopyExposure { .. },
         true,
         @copy_insts[..],
-        @ok_accesses[..],
-        @mutable seen_buf[..]
+        @ok_accesses[..]
     ));
-    // Negative twin 1: missing instruction (range_end=181 exceeds seen_buf length 80) fails closed.
-    require_true(!|dss|::check_owned_copy_dissolvable_with_scratch(
+    // Negative twin 1: an incomplete sequence fails closed.
+    require_true(!|dss|::check_owned_copy_dissolvable(
         true,
         640u32,
         640u32,
+        5u32,
         30u32,
         80u32,
         40u32,
         100u32,
         181u32,
-        false,
-        false,
+        |dss|::CopyExposure { .. },
         true,
         @copy_insts[..],
-        @ok_accesses[..],
-        @mutable seen_buf[..]
+        @ok_accesses[..]
     ));
     // Negative twin 2: non-copy opcode at instruction 179 fails closed.
     copy_insts[79u64] = |dss|::CopyInstRow {
         instruction_id: 179u32,
         opcode_class: |dss|::COPY_INST_OTHER,
-        count_register: 0u32,
-        byte_count: 0u32
+        ..
     };
-    require_true(!|dss|::check_owned_copy_dissolvable_with_scratch(
+    require_true(!|dss|::check_owned_copy_dissolvable(
         true,
         640u32,
         640u32,
+        5u32,
         30u32,
         80u32,
         40u32,
         100u32,
         180u32,
-        false,
-        false,
+        |dss|::CopyExposure { .. },
         true,
         @copy_insts[..],
-        @ok_accesses[..],
-        @mutable seen_buf[..]
+        @ok_accesses[..]
     ));
+}
+
+// The three records take the same backedge. Only the fixed record is
+// invariant. The other two swap, and a mutable copy must remain private.
+data LoopRecord [copy] {
+    words: [u64; 12];
+}
+
+machine change_snapshot(
+    snapshot: @mutable LoopRecord
+) {
+    snapshot.words[0u64] = 101u64;
+    snapshot.words[11u64] = 202u64;
+}
+
+machine rotate_records(
+    fixed: LoopRecord,
+    left: LoopRecord,
+    right: LoopRecord,
+    remaining: u64
+) -> bool
+    terminates by remaining
+{
+    mutable snapshot: LoopRecord = left;
+    change_snapshot(@mutable snapshot);
+    transition {
+        snapshot.words[0u64] != 101u64 || snapshot.words[11u64] != 202u64 || left.words[0u64] == 101u64 -> false,
+        remaining > 0u64 -> rotate_records(fixed, right, left, remaining - 1u64),
+        _ -> fixed.words[11u64] == 53u64 && left.words[0u64] == 7u64 && right.words[0u64] == 3u64 && left.words[11u64] == 19u64 && right.words[11u64] == 11u64
+    }
+}
+
+public machine test_owned_backedge_preserves_snapshots_and_parallel_swaps()
+    satisfies SharedParametersTests::run
+    crashes? Trap
+{
+    mutable fixed: LoopRecord;
+    fixed.words[11u64] = 53u64;
+    mutable first: LoopRecord;
+    first.words[0u64] = 3u64;
+    first.words[11u64] = 11u64;
+    mutable second: LoopRecord;
+    second.words[0u64] = 7u64;
+    second.words[11u64] = 19u64;
+    require_true(rotate_records(fixed, first, second, 5u64));
 }
