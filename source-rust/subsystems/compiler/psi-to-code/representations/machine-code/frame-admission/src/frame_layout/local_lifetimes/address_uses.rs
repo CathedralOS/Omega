@@ -63,25 +63,14 @@ fn overwritten(
     })
 }
 
-/// Only a direct load through this pointer is admitted. Copies, conversions,
-/// stores of the address, calls, and implicit uses may expose it elsewhere.
-fn load_through(
+/// The pointer must occur only as the base. Storing the address itself
+/// or using it as the index can expose it outside this access.
+fn reads_only_as_base(
+    base_operand: u16,
     inst: &PostAllocationMachineInstruction,
     pointer: &PhysicalOperandFootprint,
     pointer_units: &PointerUnitMask<'_>,
 ) -> bool {
-    let Some(
-        Op::Load8 { base_operand, .. }
-        | Op::Load16 { base_operand, .. }
-        | Op::Load32 { base_operand, .. }
-        | Op::Load64 { base_operand, .. }
-        | Op::LoadIndexed { base_operand, .. }
-        | Op::Load8Indexed { base_operand, .. }
-        | Op::LoadScaledIndex { base_operand, .. },
-    ) = inst.address()
-    else {
-        return false;
-    };
     inst.operand_footprint(base_operand).is_some_and(|op| {
         op.view == pointer.view && op.virtual_register == pointer.virtual_register
     }) && inst
@@ -225,12 +214,14 @@ fn enqueue_successors(
     Some(())
 }
 
-pub(super) fn confined_reads(
+pub(super) fn confined_accesses(
     function: &PostAllocationMachineFunction,
     selected: &SelectedFunction,
     origin: usize,
     point: usize,
-) -> Option<Vec<usize>> {
+    byte_offset: u32,
+    size: u32,
+) -> Option<Vec<super::Access>> {
     let [pointer] = function.blocks[origin].instructions[point]
         .operands
         .as_ref()
@@ -242,10 +233,12 @@ pub(super) fn confined_reads(
         return None;
     }
     let pointer_units = PointerUnitMask::from_units(units);
-    let mut reads = Vec::new();
+    let mut accesses = Vec::new();
+    let mut pointer = pointer;
+    let mut indexed = false;
     let mut budget = 4096usize;
     let mut killed = false;
-    for (i, inst) in function.blocks[origin]
+    for (position, inst) in function.blocks[origin]
         .instructions
         .iter()
         .enumerate()
@@ -256,10 +249,64 @@ pub(super) fn confined_reads(
             return None;
         }
         if pointer_units.intersects(&inst.unit_uses) {
-            if !load_through(inst, pointer, &pointer_units) {
+            let (base, start, end, write) = match inst.address() {
+                Some(
+                    Op::Load8 { base_operand, .. }
+                    | Op::Load16 { base_operand, .. }
+                    | Op::Load32 { base_operand, .. }
+                    | Op::Load64 { base_operand, .. }
+                    | Op::LoadIndexed { base_operand, .. }
+                    | Op::Load8Indexed { base_operand, .. }
+                    | Op::LoadScaledIndex { base_operand, .. },
+                ) => (base_operand, 0, size, false),
+                Some(Op::Store {
+                    base_operand,
+                    byte_offset: displacement,
+                    byte_size,
+                }) if !indexed && byte_size != 0 => {
+                    let start = byte_offset.checked_add(displacement)?;
+                    let end = start.checked_add(u32::from(byte_size))?;
+                    if end > size {
+                        return None;
+                    }
+                    (base_operand, start, end, true)
+                }
+                // An in-place index calculation leaves only one address to
+                // track. A later load may read any byte of the original home.
+                None if !indexed
+                    && matches!(
+                        selected.blocks[origin].instructions.get(position)?.kind,
+                        SelectedInstructionKind::AddShiftedLeftI64 { .. }
+                    ) =>
+                {
+                    let [_, _, destination] = inst.operands.as_ref() else {
+                        return None;
+                    };
+                    if !reads_only_as_base(0, inst, pointer, &pointer_units)
+                        || destination.view != pointer.view
+                        || destination.storage_units.as_slice() != units
+                        || destination.write_units.as_slice() != units
+                        || destination.write_semantics != Some(RegisterWriteSemantics::ExactView)
+                        || pointer_units.intersects(&inst.unit_clobbers)
+                    {
+                        return None;
+                    }
+                    pointer = destination;
+                    indexed = true;
+                    continue;
+                }
+                _ => return None,
+            };
+            if !reads_only_as_base(base, inst, pointer, &pointer_units) {
                 return None;
             }
-            reads.push(i);
+            accesses.push(super::Access {
+                block: origin as u32,
+                point: position as u32,
+                start,
+                end,
+                write,
+            });
         }
         if overwritten(inst, pointer) {
             killed = true;
@@ -272,7 +319,7 @@ pub(super) fn confined_reads(
         }
     }
     if killed {
-        return Some(reads);
+        return Some(accesses);
     }
     let mut visited = None;
     let mut pending = PendingBlocks::new();
@@ -315,7 +362,7 @@ pub(super) fn confined_reads(
             function.blocks.len(),
         )?;
     }
-    Some(reads)
+    Some(accesses)
 }
 
 #[cfg(test)]
