@@ -113,33 +113,69 @@ machine db_types_strictly_sorted(
     }
 }
 
-data DfsFrame [copy] {
+public data DfsFrame [copy] {
+    node_pos: u64;
     idx: u64;
     end: u64;
-    active_mask: u64;
 }
 
-machine bit_set(
-    mask: u64,
-    pos: u64
-) -> bool
-    requires pos < 64u64
+const DB_MARK_WHITE: u8 = 0u8;
+const DB_MARK_GRAY: u8 = 1u8;
+const DB_MARK_BLACK: u8 = 2u8;
+const MAX_DB_BUDGET_COMPONENT: u64 = 0x0FFF_FFFF_FFFF_FFFFu64;
+
+machine clear_db_marks(
+    marks: @mutable [u8],
+    count: u64,
+    idx: u64
+)
+    requires count <= marks.length && idx <= count
+    terminates by count - idx
 {
-    ((mask >> pos) & 1u64) == 1u64
+    transition idx < count {
+        false -> {},
+        true -> {
+            marks[idx] = DB_MARK_WHITE;
+            clear_db_marks(marks, count, idx + 1u64)
+        }
+    }
 }
 
-// Tail-recursive explicit-stack DFS mirroring `zero_defaults_supported`.
-machine zero_defaults_loop(
+machine sum_db_type_fields(
+    types: @[DbTypeRow],
+    idx: u64,
+    acc: u64
+) -> u64
+    requires idx <= types.length && acc <= MAX_DB_BUDGET_COMPONENT
+    ensures result <= MAX_DB_BUDGET_COMPONENT
+    terminates by types.length - idx
+{
+    transition idx < types.length {
+        false -> acc,
+        true -> {
+            let add: u64 = types[idx].fields_len;
+            transition add <= MAX_DB_BUDGET_COMPONENT - acc {
+                true -> sum_db_type_fields(types, idx + 1u64, acc + add),
+                false -> MAX_DB_BUDGET_COMPONENT
+            }
+        }
+    }
+}
+
+// Tail-recursive 3-color explicit-stack DFS mirroring `zero_defaults_supported`.
+// Memoizing completed (BLACK) types eliminates exponential O(2^V) DAG blowup
+// while detecting all cycles via GRAY active-path marks in O((V + E) log V).
+machine zero_defaults_loop_3color(
     types: @[DbTypeRow],
     fields: @[DbFieldRow],
     stack: @mutable [DfsFrame],
+    marks: @mutable [u8],
     sp: u64,
     has_pending: bool,
     pending_carrier: u32,
-    pending_mask: u64,
     budget: u64
 ) -> bool
-    requires sp <= stack.length
+    requires sp <= stack.length && types.length <= marks.length
     terminates by budget
 {
     transition budget == 0u64 {
@@ -151,31 +187,46 @@ machine zero_defaults_loop(
                     transition pos < types.length {
                         false -> false,
                         true -> {
-                            transition pos >= 64u64 {
+                            let color: u8 = marks[pos];
+                            transition color == DB_MARK_GRAY {
                                 true -> false,
                                 false -> {
-                                    transition bit_set(pending_mask, pos) {
-                                        true -> false,
+                                    transition color == DB_MARK_BLACK {
+                                        true -> zero_defaults_loop_3color(types, fields, stack, marks, sp, false, 0u32, budget - 1u64),
                                         false -> {
                                             let row: DbTypeRow = types[pos];
                                             transition row.shape == DB_SHAPE_PRIMITIVE || row.shape == DB_SHAPE_ATOMIC_UNBOUNDED || row.shape == DB_SHAPE_SHARED_VIEW {
-                                                true -> zero_defaults_loop(types, fields, stack, sp, false, 0u32, 0u64, budget - 1u64),
+                                                true -> {
+                                                    marks[pos] = DB_MARK_BLACK;
+                                                    zero_defaults_loop_3color(types, fields, stack, marks, sp, false, 0u32, budget - 1u64)
+                                                },
                                                 false -> {
                                                     transition row.shape == DB_SHAPE_FIXED_ARRAY_LITERAL {
                                                         true -> {
                                                             transition row.literal_len == 0u64 {
-                                                                true -> zero_defaults_loop(types, fields, stack, sp, false, 0u32, 0u64, budget - 1u64),
-                                                                false ->
-                                                                    zero_defaults_loop(
-                                                                        types,
-                                                                        fields,
-                                                                        stack,
-                                                                        sp,
-                                                                        true,
-                                                                        row.child_type,
-                                                                        pending_mask | (1u64 << pos),
-                                                                        budget - 1u64
-                                                                    )
+                                                                true -> {
+                                                                    marks[pos] = DB_MARK_BLACK;
+                                                                    zero_defaults_loop_3color(types, fields, stack, marks, sp, false, 0u32, budget - 1u64)
+                                                                },
+                                                                false -> {
+                                                                    transition sp < stack.length {
+                                                                        false -> false,
+                                                                        true -> {
+                                                                            marks[pos] = DB_MARK_GRAY;
+                                                                            stack[sp] = DfsFrame { node_pos: pos, idx: 0u64, end: 0u64 };
+                                                                            zero_defaults_loop_3color(
+                                                                                types,
+                                                                                fields,
+                                                                                stack,
+                                                                                marks,
+                                                                                sp + 1u64,
+                                                                                true,
+                                                                                row.child_type,
+                                                                                budget - 1u64
+                                                                            )
+                                                                        }
+                                                                    }
+                                                                }
                                                             }
                                                         },
                                                         false -> {
@@ -188,17 +239,19 @@ machine zero_defaults_loop(
                                                                             let elem: DbTypeRow = types[epos];
                                                                             transition elem.shape == DB_SHAPE_PRIMITIVE && !elem.has_requires
                                                                                     && !elem.has_scalar_restriction {
-                                                                                true ->
-                                                                                    zero_defaults_loop(
+                                                                                true -> {
+                                                                                    marks[pos] = DB_MARK_BLACK;
+                                                                                    zero_defaults_loop_3color(
                                                                                         types,
                                                                                         fields,
                                                                                         stack,
+                                                                                        marks,
                                                                                         sp,
                                                                                         false,
                                                                                         0u32,
-                                                                                        0u64,
                                                                                         budget - 1u64
-                                                                                    ),
+                                                                                    )
+                                                                                },
                                                                                 false -> false
                                                                             }
                                                                         }
@@ -217,34 +270,37 @@ machine zero_defaults_loop(
                                                                                         false -> false,
                                                                                         true -> {
                                                                                             transition row.fields_len == 0u64 {
-                                                                                                true ->
-                                                                                                    zero_defaults_loop(
+                                                                                                true -> {
+                                                                                                    marks[pos] = DB_MARK_BLACK;
+                                                                                                    zero_defaults_loop_3color(
                                                                                                         types,
                                                                                                         fields,
                                                                                                         stack,
+                                                                                                        marks,
                                                                                                         sp,
                                                                                                         false,
                                                                                                         0u32,
-                                                                                                        0u64,
                                                                                                         budget - 1u64
-                                                                                                    ),
+                                                                                                    )
+                                                                                                },
                                                                                                 false -> {
                                                                                                     transition sp < stack.length {
                                                                                                         false -> false,
                                                                                                         true -> {
+                                                                                                            marks[pos] = DB_MARK_GRAY;
                                                                                                             stack[sp] = DfsFrame {
+                                                                                                                node_pos: pos,
                                                                                                                 idx: row.fields_start,
-                                                                                                                end: row.fields_start + row.fields_len,
-                                                                                                                active_mask: pending_mask | (1u64 << pos)
+                                                                                                                end: row.fields_start + row.fields_len
                                                                                                             };
-                                                                                                            zero_defaults_loop(
+                                                                                                            zero_defaults_loop_3color(
                                                                                                                 types,
                                                                                                                 fields,
                                                                                                                 stack,
+                                                                                                                marks,
                                                                                                                 sp + 1u64,
                                                                                                                 false,
                                                                                                                 0u32,
-                                                                                                                0u64,
                                                                                                                 budget - 1u64
                                                                                                             )
                                                                                                         }
@@ -277,15 +333,23 @@ machine zero_defaults_loop(
                             let top: u64 = sp - 1u64;
                             let fr: DfsFrame = stack[top];
                             transition fr.idx < fr.end && fr.idx < fields.length {
-                                false -> zero_defaults_loop(types, fields, stack, top, false, 0u32, 0u64, budget - 1u64),
+                                false -> {
+                                    match fr.node_pos < types.length {
+                                        true -> {
+                                            marks[fr.node_pos] = DB_MARK_BLACK;
+                                        },
+                                        false -> {}
+                                    };
+                                    zero_defaults_loop_3color(types, fields, stack, marks, top, false, 0u32, budget - 1u64)
+                                },
                                 true -> {
                                     let f: DbFieldRow = fields[fr.idx];
-                                    stack[top] = DfsFrame { idx: fr.idx + 1u64, end: fr.end, active_mask: fr.active_mask };
+                                    stack[top] = DfsFrame { node_pos: fr.node_pos, idx: fr.idx + 1u64, end: fr.end };
                                     transition f.field_kind == DB_FIELD_SCALAR_OR_ATOMIC || f.field_kind == DB_FIELD_SHARED_BYTE_VIEW_EMPTY_OK {
-                                        true -> zero_defaults_loop(types, fields, stack, sp, false, 0u32, 0u64, budget - 1u64),
+                                        true -> zero_defaults_loop_3color(types, fields, stack, marks, sp, false, 0u32, budget - 1u64),
                                         false -> {
                                             transition f.field_kind == DB_FIELD_STRUCTURAL {
-                                                true -> zero_defaults_loop(types, fields, stack, sp, true, f.nested_type, fr.active_mask, budget - 1u64),
+                                                true -> zero_defaults_loop_3color(types, fields, stack, marks, sp, true, f.nested_type, budget - 1u64),
                                                 false -> false
                                             }
                                         }
@@ -300,51 +364,59 @@ machine zero_defaults_loop(
     }
 }
 
+/// Unbounded caller-scratch 3-color DFS variant of `zero_defaults_supported`:
+/// lifts the 64-type active-mask cap, 16-frame stack cap, and 4096-step
+/// exponential-DAG ceiling. Requires `marks.length >= types.length` and fails
+/// closed (`false`) if `marks` or `stack` is undersized.
+public machine zero_defaults_supported_with_scratch(
+    types: @[DbTypeRow],
+    fields: @[DbFieldRow],
+    carrier: u32,
+    stack: @mutable [DfsFrame],
+    marks: @mutable [u8]
+) -> bool {
+    transition !db_types_strictly_sorted(types, 0u64) {
+        true -> false,
+        false -> {
+            transition types.length <= marks.length && types.length <= MAX_DB_BUDGET_COMPONENT {
+                false -> false,
+                true -> {
+                    clear_db_marks(marks, types.length, 0u64);
+                    let total_fields: u64 = sum_db_type_fields(types, 0u64, 0u64);
+                    let budget: u64 = 3u64 * types.length + 2u64 * total_fields + 2u64;
+                    zero_defaults_loop_3color(types, fields, stack, marks, 0u64, true, carrier, budget)
+                }
+            }
+        }
+    }
+}
+
 public machine zero_defaults_supported(
     types: @[DbTypeRow],
     fields: @[DbFieldRow],
     carrier: u32
 ) -> bool {
-    transition !db_types_strictly_sorted(types, 0u64) {
-        true -> false,
-        false -> {
-            let empty: DfsFrame = DfsFrame { idx: 0u64, end: 0u64, active_mask: 0u64 };
-            mutable stack: [DfsFrame; 16] = [
-                empty,
-                empty,
-                empty,
-                empty,
-                empty,
-                empty,
-                empty,
-                empty,
-                empty,
-                empty,
-                empty,
-                empty,
-                empty,
-                empty,
-                empty,
-                empty
-            ];
-            zero_defaults_loop(types, fields, @mutable stack[..], 0u64, true, carrier, 0u64, 4096u64)
-        }
-    }
+    mutable stack: [DfsFrame; 64];
+    mutable marks: [u8; 64];
+    zero_defaults_supported_with_scratch(types, fields, carrier, @mutable stack[..], @mutable marks[..])
 }
 
-// Tail-recursive explicit-stack DFS mirroring zero-alloc `type_has_defaults`.
-machine type_has_defaults_loop(
+// Tail-recursive 3-color explicit-stack DFS mirroring `type_has_defaults`.
+// Because `acc_found` is monotone (`false -> true`), skipping already-completed
+// BLACK nodes preserves both exact `has_requires` propagation and cycle/missing
+// error detection in O((V + E) log V) time.
+machine type_has_defaults_loop_3color(
     types: @[DbTypeRow],
     fields: @[DbFieldRow],
     stack: @mutable [DfsFrame],
+    marks: @mutable [u8],
     sp: u64,
     has_pending: bool,
     pending_type: u32,
-    pending_mask: u64,
     acc_found: bool,
     budget: u64
 ) -> u8
-    requires sp <= stack.length
+    requires sp <= stack.length && types.length <= marks.length
     terminates by budget
 {
     transition budget == 0u64 {
@@ -356,13 +428,13 @@ machine type_has_defaults_loop(
                     transition pos < types.length {
                         false -> DEF_MISSING_ERR,
                         true -> {
-                            transition pos >= 64u64 {
+                            let color: u8 = marks[pos];
+                            transition color == DB_MARK_GRAY {
                                 true -> DEF_CYCLE_ERR,
                                 false -> {
-                                    transition bit_set(pending_mask, pos) {
-                                        true -> DEF_CYCLE_ERR,
+                                    transition color == DB_MARK_BLACK {
+                                        true -> type_has_defaults_loop_3color(types, fields, stack, marks, sp, false, 0u32, acc_found, budget - 1u64),
                                         false -> {
-                                            let next_mask: u64 = pending_mask | (1u64 << pos);
                                             let row: DbTypeRow = types[pos];
                                             transition row.shape > DB_SHAPE_OTHER {
                                                 true -> DEF_MISSING_ERR,
@@ -370,18 +442,26 @@ machine type_has_defaults_loop(
                                                     let next_found: bool = acc_found || row.has_requires;
                                                     let is_arr: bool = row.shape == DB_SHAPE_FIXED_ARRAY_LITERAL || row.shape == DB_SHAPE_FIXED_ARRAY_SYMBOLIC;
                                                     transition is_arr {
-                                                        true ->
-                                                            type_has_defaults_loop(
-                                                                types,
-                                                                fields,
-                                                                stack,
-                                                                sp,
-                                                                true,
-                                                                row.child_type,
-                                                                next_mask,
-                                                                next_found,
-                                                                budget - 1u64
-                                                            ),
+                                                        true -> {
+                                                            transition sp < stack.length {
+                                                                false -> DEF_CYCLE_ERR,
+                                                                true -> {
+                                                                    marks[pos] = DB_MARK_GRAY;
+                                                                    stack[sp] = DfsFrame { node_pos: pos, idx: 0u64, end: 0u64 };
+                                                                    type_has_defaults_loop_3color(
+                                                                        types,
+                                                                        fields,
+                                                                        stack,
+                                                                        marks,
+                                                                        sp + 1u64,
+                                                                        true,
+                                                                        row.child_type,
+                                                                        next_found,
+                                                                        budget - 1u64
+                                                                    )
+                                                                }
+                                                            }
+                                                        },
                                                         false -> {
                                                             transition row.fields_start <= fields.length {
                                                                 false -> DEF_MISSING_ERR,
@@ -390,35 +470,38 @@ machine type_has_defaults_loop(
                                                                         false -> DEF_MISSING_ERR,
                                                                         true -> {
                                                                             transition row.fields_len == 0u64 {
-                                                                                true ->
-                                                                                    type_has_defaults_loop(
+                                                                                true -> {
+                                                                                    marks[pos] = DB_MARK_BLACK;
+                                                                                    type_has_defaults_loop_3color(
                                                                                         types,
                                                                                         fields,
                                                                                         stack,
+                                                                                        marks,
                                                                                         sp,
                                                                                         false,
                                                                                         0u32,
-                                                                                        0u64,
                                                                                         next_found,
                                                                                         budget - 1u64
-                                                                                    ),
+                                                                                    )
+                                                                                },
                                                                                 false -> {
                                                                                     transition sp < stack.length {
                                                                                         false -> DEF_CYCLE_ERR,
                                                                                         true -> {
+                                                                                            marks[pos] = DB_MARK_GRAY;
                                                                                             stack[sp] = DfsFrame {
+                                                                                                node_pos: pos,
                                                                                                 idx: row.fields_start,
-                                                                                                end: row.fields_start + row.fields_len,
-                                                                                                active_mask: next_mask
+                                                                                                end: row.fields_start + row.fields_len
                                                                                             };
-                                                                                            type_has_defaults_loop(
+                                                                                            type_has_defaults_loop_3color(
                                                                                                 types,
                                                                                                 fields,
                                                                                                 stack,
+                                                                                                marks,
                                                                                                 sp + 1u64,
                                                                                                 false,
                                                                                                 0u32,
-                                                                                                0u64,
                                                                                                 next_found,
                                                                                                 budget - 1u64
                                                                                             )
@@ -453,27 +536,35 @@ machine type_has_defaults_loop(
                             let top: u64 = sp - 1u64;
                             let fr: DfsFrame = stack[top];
                             transition fr.idx < fr.end && fr.idx < fields.length {
-                                false -> type_has_defaults_loop(types, fields, stack, top, false, 0u32, 0u64, acc_found, budget - 1u64),
+                                false -> {
+                                    match fr.node_pos < types.length {
+                                        true -> {
+                                            marks[fr.node_pos] = DB_MARK_BLACK;
+                                        },
+                                        false -> {}
+                                    };
+                                    type_has_defaults_loop_3color(types, fields, stack, marks, top, false, 0u32, acc_found, budget - 1u64)
+                                },
                                 true -> {
                                     let f: DbFieldRow = fields[fr.idx];
-                                    stack[top] = DfsFrame { idx: fr.idx + 1u64, end: fr.end, active_mask: fr.active_mask };
+                                    stack[top] = DfsFrame { node_pos: fr.node_pos, idx: fr.idx + 1u64, end: fr.end };
                                     transition f.field_kind > DB_FIELD_OTHER {
                                         true -> DEF_MISSING_ERR,
                                         false -> {
                                             transition f.field_kind == DB_FIELD_STRUCTURAL {
                                                 true ->
-                                                    type_has_defaults_loop(
+                                                    type_has_defaults_loop_3color(
                                                         types,
                                                         fields,
                                                         stack,
+                                                        marks,
                                                         sp,
                                                         true,
                                                         f.nested_type,
-                                                        fr.active_mask,
                                                         acc_found,
                                                         budget - 1u64
                                                     ),
-                                                false -> type_has_defaults_loop(types, fields, stack, sp, false, 0u32, 0u64, acc_found, budget - 1u64)
+                                                false -> type_has_defaults_loop_3color(types, fields, stack, marks, sp, false, 0u32, acc_found, budget - 1u64)
                                             }
                                         }
                                     }
@@ -487,36 +578,41 @@ machine type_has_defaults_loop(
     }
 }
 
+/// Unbounded caller-scratch 3-color DFS variant of `type_has_defaults`:
+/// lifts the 64-type active-mask cap, 16-frame stack cap, and 4096-step
+/// exponential-DAG ceiling. Requires `marks.length >= types.length` and fails
+/// closed (`DEF_CYCLE_ERR`) if `marks` or `stack` is undersized.
+public machine type_has_defaults_with_scratch(
+    types: @[DbTypeRow],
+    fields: @[DbFieldRow],
+    type_id: u32,
+    stack: @mutable [DfsFrame],
+    marks: @mutable [u8]
+) -> u8 {
+    transition !db_types_strictly_sorted(types, 0u64) {
+        true -> DEF_MISSING_ERR,
+        false -> {
+            transition types.length <= marks.length && types.length <= MAX_DB_BUDGET_COMPONENT {
+                false -> DEF_CYCLE_ERR,
+                true -> {
+                    clear_db_marks(marks, types.length, 0u64);
+                    let total_fields: u64 = sum_db_type_fields(types, 0u64, 0u64);
+                    let budget: u64 = 3u64 * types.length + 2u64 * total_fields + 2u64;
+                    type_has_defaults_loop_3color(types, fields, stack, marks, 0u64, true, type_id, false, budget)
+                }
+            }
+        }
+    }
+}
+
 public machine type_has_defaults(
     types: @[DbTypeRow],
     fields: @[DbFieldRow],
     type_id: u32
 ) -> u8 {
-    transition !db_types_strictly_sorted(types, 0u64) {
-        true -> DEF_MISSING_ERR,
-        false -> {
-            let empty: DfsFrame = DfsFrame { idx: 0u64, end: 0u64, active_mask: 0u64 };
-            mutable stack: [DfsFrame; 16] = [
-                empty,
-                empty,
-                empty,
-                empty,
-                empty,
-                empty,
-                empty,
-                empty,
-                empty,
-                empty,
-                empty,
-                empty,
-                empty,
-                empty,
-                empty,
-                empty
-            ];
-            type_has_defaults_loop(types, fields, @mutable stack[..], 0u64, true, type_id, 0u64, false, 4096u64)
-        }
-    }
+    mutable stack: [DfsFrame; 64];
+    mutable marks: [u8; 64];
+    type_has_defaults_with_scratch(types, fields, type_id, @mutable stack[..], @mutable marks[..])
 }
 
 // Mirrors `displayed(memberships)` classification of projected qualifications.

@@ -281,4 +281,107 @@ public machine test_wired_all_default_bindings_entrypoints()
     let empty_types: [|db|::DbTypeRow; 0] = [];
     let empty_fields: [|db|::DbFieldRow; 0] = [];
     expect(!|entrypoints|::default_bindings_zero_defaults_supported(@empty_types[..], @empty_fields[..], 1u32));
+    expect(|entrypoints|::default_bindings_type_has_defaults(@empty_types[..], @empty_fields[..], 1u32) == |db|::DEF_MISSING_ERR);
+}
+
+machine fill_db_diamond_dag_80(
+    types: @mutable [|db|::DbTypeRow],
+    fields: @mutable [|db|::DbFieldRow],
+    idx: u64
+)
+    requires types.length == 80u64 && fields.length == 160u64 && idx <= 80u64
+    terminates by 80u64 - idx
+{
+    transition idx < 80u64 {
+        false -> {},
+        true -> {
+            let tid: u32 = (idx + 1u64) as u32;
+            match idx == 79u64 {
+                true -> {
+                    types[idx] = |db|::DbTypeRow {
+                        type_id: tid,
+                        shape: |db|::DB_SHAPE_PRIMITIVE,
+                        has_requires: false,
+                        has_scalar_restriction: false,
+                        has_zero_case: false,
+                        child_type: 0u32,
+                        literal_len: 0u64,
+                        fields_start: 0u64,
+                        fields_len: 0u64
+                    };
+                },
+                false -> {
+                    let next_tid: u32 = (idx + 2u64) as u32;
+                    let f_off: u64 = idx * 2u64;
+                    match idx >= 49u64 {
+                        true -> {
+                            fields[f_off] = |db|::DbFieldRow { field_kind: |db|::DB_FIELD_STRUCTURAL, nested_type: next_tid };
+                            fields[f_off + 1u64] = |db|::DbFieldRow { field_kind: |db|::DB_FIELD_STRUCTURAL, nested_type: next_tid };
+                            types[idx] = |db|::DbTypeRow {
+                                type_id: tid,
+                                shape: |db|::DB_SHAPE_RECORD,
+                                has_requires: false,
+                                has_scalar_restriction: false,
+                                has_zero_case: false,
+                                child_type: 0u32,
+                                literal_len: 0u64,
+                                fields_start: f_off,
+                                fields_len: 2u64
+                            };
+                        },
+                        false -> {
+                            types[idx] = |db|::DbTypeRow {
+                                type_id: tid,
+                                shape: |db|::DB_SHAPE_FIXED_ARRAY_LITERAL,
+                                has_requires: false,
+                                has_scalar_restriction: false,
+                                has_zero_case: false,
+                                child_type: next_tid,
+                                literal_len: 4u64,
+                                fields_start: 0u64,
+                                fields_len: 0u64
+                            };
+                        }
+                    };
+                }
+            };
+            fill_db_diamond_dag_80(types, fields, idx + 1u64)
+        }
+    }
+}
+
+public machine test_unbounded_default_bindings_diamond_dag_past_64_types()
+    satisfies PsiSemanticsDefaultBindingsTests::run
+    crashes? Trap
+{
+    // 80-type catalog (> 64) with depth 80 (> 16) and a 30-level shared diamond DAG
+    // (2^30 paths without 3-color memoization).
+    mutable types80: [|db|::DbTypeRow; 80];
+    mutable fields160: [|db|::DbFieldRow; 160];
+    fill_db_diamond_dag_80(@mutable types80[..], @mutable fields160[..], 0u64);
+
+    mutable stack80: [|db|::DfsFrame; 80];
+    mutable marks80: [u8; 80];
+    expect(|entrypoints|::default_bindings_zero_defaults_supported_with_scratch(@types80[..], @fields160[..], 1u32, @mutable stack80[..], @mutable marks80[..]));
+    expect(|entrypoints|::default_bindings_type_has_defaults_with_scratch(@types80[..], @fields160[..], 1u32, @mutable stack80[..], @mutable marks80[..]) == |db|::DEF_FALSE);
+
+    // Setting has_requires at leaf type 80 (past index 64) flips type_has_defaults to DEF_TRUE.
+    types80[79u64].has_requires = true;
+    expect(|entrypoints|::default_bindings_type_has_defaults_with_scratch(@types80[..], @fields160[..], 1u32, @mutable stack80[..], @mutable marks80[..]) == |db|::DEF_TRUE);
+    types80[79u64].has_requires = false;
+
+    // Negative twin: undersized marks or stack fail closed in both DFS machines.
+    mutable marks79: [u8; 79];
+    mutable stack40: [|db|::DfsFrame; 40];
+    expect(!|entrypoints|::default_bindings_zero_defaults_supported_with_scratch(@types80[..], @fields160[..], 1u32, @mutable stack80[..], @mutable marks79[..]));
+    expect(!|entrypoints|::default_bindings_zero_defaults_supported_with_scratch(@types80[..], @fields160[..], 1u32, @mutable stack40[..], @mutable marks80[..]));
+    expect(|entrypoints|::default_bindings_type_has_defaults_with_scratch(@types80[..], @fields160[..], 1u32, @mutable stack80[..], @mutable marks79[..]) == |db|::DEF_CYCLE_ERR);
+    expect(|entrypoints|::default_bindings_type_has_defaults_with_scratch(@types80[..], @fields160[..], 1u32, @mutable stack40[..], @mutable marks80[..]) == |db|::DEF_CYCLE_ERR);
+
+    // Negative twin: back-edge cycle at leaf 80 -> 70 (both past 64) detected in both machines.
+    types80[79u64].shape = |db|::DB_SHAPE_FIXED_ARRAY_LITERAL;
+    types80[79u64].literal_len = 2u64;
+    types80[79u64].child_type = 70u32;
+    expect(!|entrypoints|::default_bindings_zero_defaults_supported_with_scratch(@types80[..], @fields160[..], 1u32, @mutable stack80[..], @mutable marks80[..]));
+    expect(|entrypoints|::default_bindings_type_has_defaults_with_scratch(@types80[..], @fields160[..], 1u32, @mutable stack80[..], @mutable marks80[..]) == |db|::DEF_CYCLE_ERR);
 }
