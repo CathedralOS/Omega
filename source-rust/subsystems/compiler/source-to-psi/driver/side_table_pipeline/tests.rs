@@ -53,6 +53,39 @@ fn parse_fixture(
     (syntax, Arc::new(sources))
 }
 
+#[test]
+fn checked_asm_popfq_requires_the_builtin_machine_control_service() {
+    let source = include_str!(
+        "../../../../../../samples/spec/language/checked_asm_flag_restore/local/main.omg"
+    );
+    check_additive_pipeline(source).unwrap_or_else(|errors| panic!("{errors:?}"));
+    let denied = source.replace("reaches MachineControl", "reaches none");
+    let errors = check_additive_pipeline(&denied)
+        .err()
+        .expect("popfq requires authority");
+    assert!(
+        errors.iter().any(|error| error
+            .message
+            .contains("assembly operation reaches MachineControl outside")),
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn checked_asm_record_fields_preserve_the_entry_obligation() {
+    let valid = include_str!(
+        "../../../../../../samples/spec/verification/checked_asm_nominal_predicate/local/main.omg"
+    );
+    let invalid = include_str!(
+        "../../../../../../samples/spec/verification/checked_asm_nominal_predicate/invalid_local/main.omg"
+    );
+    check_additive_pipeline(valid).unwrap_or_else(|errors| panic!("{errors:?}"));
+    let errors = check_additive_pipeline(invalid)
+        .err()
+        .expect("seven cannot prove nine");
+    assert!(errors.iter().any(|error| error.message.contains("cannot prove the entry requirement of assembly block `done` from the incoming register state")), "{errors:?}");
+}
+
 fn check_additive_pipeline(
     source_text: &str,
 ) -> Result<super::SideTableCheckedProgram, Vec<diagnostics::Diagnostic>> {
@@ -6530,6 +6563,7 @@ fn simd_scoped_selected_package_and_shared_erasure_diagnostics() {
     }
 }
 
+#[test]
 fn theorem_requirement_parameter_and_premise_twins() {
     let positive = r#"
 data DoubleNonnegative = machine(value: i32)

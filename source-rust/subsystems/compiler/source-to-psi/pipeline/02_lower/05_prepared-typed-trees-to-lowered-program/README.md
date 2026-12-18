@@ -4,6 +4,8 @@ All machine states receive executable plans. Only authored state names
 participate in sibling-state lookup, so a call to an outer declaration
 named `entry` keeps the target selected by resolution.
 
+[Checked assembly](src/side_table_lowering/authored_assembly.rs) uses the same service identity for `popfq` and a reach bound to the built-in `MachineControl`. A block contract reads an integer record field through the formal’s current place, its canonical field path and the declared integer type. Lowering rejects payload projections without an active case.
+
 For a symbolic array length, [lowering](src/side_table_lowering/context.rs) reads the prepared value for that symbol or the argument at the matching parameter position. Boundary method arguments follow the receiver arguments. An unbound extent stops lowering.
 
 When a reachable machine uses a constant whose value still needs lowering,

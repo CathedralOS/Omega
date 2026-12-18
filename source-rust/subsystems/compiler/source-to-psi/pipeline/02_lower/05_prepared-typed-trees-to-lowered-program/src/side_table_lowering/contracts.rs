@@ -5423,7 +5423,7 @@ fn active_case_from_proposition(prop: &Proposition) -> Option<StructuralCaseId> 
     }
 }
 
-fn lookup_record_or_sum_field(
+pub(super) fn lookup_record_or_sum_field(
     context: &SideTableContext<'_>,
     record_id: StructuralTypeId,
     field_name: &str,

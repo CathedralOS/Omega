@@ -3644,7 +3644,9 @@ fn lower_from_side_tables_internal(
                             _ => None,
                         }
                     }
-                    context::ServiceKey::Intrinsic(name) => Some((name.clone(), false, Vec::new())),
+                    context::ServiceKey::Intrinsic(service) => {
+                        Some((service.name().to_owned(), false, Vec::new()))
+                    }
                     context::ServiceKey::Unresolved(_) => None,
                 });
             if let Some((ref name, true, ref parent_refs)) = service_decl_info
