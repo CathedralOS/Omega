@@ -203,19 +203,67 @@ public machine canonical_storage_region_shape_valid(
 
 // The stack holds one cursor per active type. Siblings stay in the
 // shared child table and are read in declaration order.
-data StorageCursor [copy] {
+public data StorageCursor [copy] {
     slot: u64;
     next_child: u64;
     remaining: u64;
 }
 
-data StorageWalk {
-    frames: [StorageCursor; 64];
+public machine bitset_words_needed(
+    count: u64
+) -> u64 {
+    match count == 0u64 {
+        true -> 0u64,
+        _ -> ((count - 1u64) / 64u64) + 1u64
+    }
+}
+
+machine bitset_test(
+    words: @[u64],
+    idx: u64
+) -> bool {
+    let w: u64 = idx / 64u64;
+    let b: u64 = idx % 64u64;
+    match w < words.length {
+        true -> (words[w] & (1u64 << b)) != 0u64,
+        false -> false
+    }
+}
+
+machine bitset_set(
+    words: @mutable [u64],
+    idx: u64
+) {
+    let w: u64 = idx / 64u64;
+    let b: u64 = idx % 64u64;
+    match w < words.length {
+        true -> {
+            words[w] = words[w] | (1u64 << b);
+        },
+        false -> {}
+    }
+}
+
+machine clear_u64_prefix(
+    buf: @mutable [u64],
+    count: u64,
+    idx: u64
+)
+    requires count <= buf.length && idx <= count
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> {},
+        true -> {
+            buf[idx] = 0u64;
+            clear_u64_prefix(buf, count, idx + 1u64)
+        }
+    }
+}
+
+data StorageWalkCursor [copy] {
     depth: u64;
     next_root: u64;
-    entered: u64;
-    complete: u64;
-    applications: u64;
 }
 
 data StorageQuery [copy] {
@@ -231,6 +279,108 @@ data StorageStepResult [copy] {
     case Failed(status: u32);
 }
 
+/// Unbounded slice-backed foreign storage extent dependency traversal using
+/// caller-owned `frames_scratch` (`>= num_types`), `entered_bits` / `complete_bits`
+/// (`>= bitset_words_needed(num_types)`), and `out_app_bits` (`>= bitset_words_needed(app_count)`).
+/// Fails closed with `EXTENT_ERR_MISSING` if slices are undersized or invalid,
+/// clearing `out_app_bits` on any error.
+public machine foreign_storage_extent_dependencies_with_scratch(
+    types: @[ForeignTypeDesc],
+    num_types: u64,
+    children: @[u64],
+    roots: @[u64],
+    frames_scratch: @mutable [StorageCursor],
+    entered_bits: @mutable [u64],
+    complete_bits: @mutable [u64],
+    app_count: u64,
+    out_app_bits: @mutable [u64]
+) -> u32 {
+    let type_words: u64 = bitset_words_needed(num_types);
+    let app_words: u64 = bitset_words_needed(app_count);
+    let bad_dims: bool = num_types > types.length || num_types > 100000000u64 || children.length > 100000000u64 || roots.length > 100000000u64
+        || frames_scratch.length < num_types || entered_bits.length < type_words || complete_bits.length < type_words || out_app_bits.length < app_words;
+    match bad_dims {
+        true -> EXTENT_ERR_MISSING,
+        false -> {
+            clear_u64_prefix(entered_bits, type_words, 0u64);
+            clear_u64_prefix(complete_bits, type_words, 0u64);
+            clear_u64_prefix(out_app_bits, app_words, 0u64);
+            mutable cursor: StorageWalkCursor = StorageWalkCursor { depth: 0u64, next_root: 0u64 };
+            let result: StorageStepResult = traverse_slices(
+                @types[..num_types],
+                children,
+                roots,
+                StorageQuery::Extents,
+                @mutable cursor,
+                frames_scratch,
+                entered_bits,
+                complete_bits,
+                app_count,
+                out_app_bits
+            );
+            match result {
+                StorageStepResult::Done -> EXTENT_OK,
+                StorageStepResult::Failed { status } -> {
+                    clear_u64_prefix(out_app_bits, app_words, 0u64);
+                    status
+                },
+                _ -> {
+                    clear_u64_prefix(out_app_bits, app_words, 0u64);
+                    EXTENT_ERR_MISSING
+                }
+            }
+        }
+    }
+}
+
+/// Unbounded slice-backed callback storage slot query using caller-owned
+/// `frames_scratch` (`>= num_types`) and `entered_bits` / `complete_bits`
+/// (`>= bitset_words_needed(num_types)`).
+public machine callback_storage_has_slots_with_scratch(
+    types: @[ForeignTypeDesc],
+    num_types: u64,
+    children: @[u64],
+    root_id: u64,
+    frames_scratch: @mutable [StorageCursor],
+    entered_bits: @mutable [u64],
+    complete_bits: @mutable [u64]
+) -> u32 {
+    let type_words: u64 = bitset_words_needed(num_types);
+    let bad_dims: bool = num_types > types.length || num_types > 100000000u64 || children.length > 100000000u64 || frames_scratch.length < num_types
+        || entered_bits.length < type_words || complete_bits.length < type_words;
+    match bad_dims {
+        true -> SLOTS_ERR_MISSING,
+        false -> {
+            clear_u64_prefix(entered_bits, type_words, 0u64);
+            clear_u64_prefix(complete_bits, type_words, 0u64);
+            mutable cursor: StorageWalkCursor = StorageWalkCursor { depth: 0u64, next_root: 0u64 };
+            let roots: [u64; 1] = [root_id];
+            mutable no_apps: [u64; 0];
+            match traverse_slices(
+                    @types[..num_types],
+                    children,
+                    @roots[..],
+                    StorageQuery::Callbacks,
+                    @mutable cursor,
+                    frames_scratch,
+                    entered_bits,
+                    complete_bits,
+                    0u64,
+                    @mutable no_apps[..]
+                ) {
+                StorageStepResult::Done -> SLOTS_FALSE,
+                StorageStepResult::Callback -> SLOTS_TRUE,
+                StorageStepResult::Failed { status } ->
+                    match status == EXTENT_ERR_CYCLE {
+                        true -> SLOTS_ERR_CYCLE,
+                        false -> SLOTS_ERR_MISSING
+                    },
+                _ -> SLOTS_ERR_MISSING
+            }
+        }
+    }
+}
+
 public machine foreign_storage_extent_dependencies(
     types: @[ForeignTypeDesc],
     num_types: u64,
@@ -239,12 +389,24 @@ public machine foreign_storage_extent_dependencies(
 ) -> ExtentResult
     requires num_types <= MAX_TYPES && num_types <= types.length && children.length <= 256u64 && roots.length <= 64u64
 {
-    mutable walk: StorageWalk = StorageWalk { .. };
-    let result: StorageStepResult = traverse(@types[..num_types], children, roots, StorageQuery::Extents, @mutable walk);
-    match result {
-        StorageStepResult::Done -> ExtentResult { status: EXTENT_OK, app_mask: walk.applications },
-        StorageStepResult::Failed { status } -> ExtentResult { status: status, app_mask: 0u64 },
-        _ -> ExtentResult { status: EXTENT_ERR_MISSING, app_mask: 0u64 }
+    mutable frames: [StorageCursor; 64];
+    mutable entered: [u64; 1];
+    mutable complete: [u64; 1];
+    mutable apps: [u64; 1];
+    let status: u32 = foreign_storage_extent_dependencies_with_scratch(
+        types,
+        num_types,
+        children,
+        roots,
+        @mutable frames[..],
+        @mutable entered[..],
+        @mutable complete[..],
+        64u64,
+        @mutable apps[..]
+    );
+    match status == EXTENT_OK {
+        true -> ExtentResult { status: EXTENT_OK, app_mask: apps[0u64] },
+        false -> ExtentResult { status: status, app_mask: 0u64 }
     }
 }
 
@@ -256,43 +418,46 @@ public machine callback_storage_has_slots(
 ) -> u32
     requires num_types <= MAX_TYPES && num_types <= types.length && children.length <= 256u64
 {
-    mutable walk: StorageWalk = StorageWalk { .. };
-    let roots: [u64; 1] = [root_id];
-    match traverse(@types[..num_types], children, @roots[..], StorageQuery::Callbacks, @mutable walk) {
-        StorageStepResult::Done -> SLOTS_FALSE,
-        StorageStepResult::Callback -> SLOTS_TRUE,
-        StorageStepResult::Failed { status } ->
-            match status == EXTENT_ERR_CYCLE {
-                true -> SLOTS_ERR_CYCLE,
-                false -> SLOTS_ERR_MISSING
-            },
-        _ -> SLOTS_ERR_MISSING
-    }
+    mutable frames: [StorageCursor; 64];
+    mutable entered: [u64; 1];
+    mutable complete: [u64; 1];
+    callback_storage_has_slots_with_scratch(types, num_types, children, root_id, @mutable frames[..], @mutable entered[..], @mutable complete[..])
 }
 
-machine traverse(
+machine traverse_slices(
     types: @[ForeignTypeDesc],
     children: @[u64],
     roots: @[u64],
     query: StorageQuery,
-    walk: @mutable StorageWalk
+    cursor: @mutable StorageWalkCursor,
+    frames: @mutable [StorageCursor],
+    entered_bits: @mutable [u64],
+    complete_bits: @mutable [u64],
+    app_count: u64,
+    out_app_bits: @mutable [u64]
 ) -> StorageStepResult
-    requires types.length <= MAX_TYPES && children.length <= 256u64 && roots.length <= 64u64
+    requires types.length <= 100000000u64 && children.length <= 100000000u64 && roots.length <= 100000000u64 && types.length <= frames.length
 {
     // Two steps per root or field (resume and enter). A type expands
     // only once, with at most one carrier or element and one finish.
     let steps: u64 = 2u64 + 2u64 * roots.length + types.length * (3u64 + 2u64 * children.length);
-    run(types, children, roots, query, walk, StorageStepResult::Resume, steps)
+    run(types, children, roots, query, cursor, frames, entered_bits, complete_bits, app_count, out_app_bits, StorageStepResult::Resume, steps)
 
     machine run(
         types: @[ForeignTypeDesc],
         children: @[u64],
         roots: @[u64],
         query: StorageQuery,
-        walk: @mutable StorageWalk,
+        cursor: @mutable StorageWalkCursor,
+        frames: @mutable [StorageCursor],
+        entered_bits: @mutable [u64],
+        complete_bits: @mutable [u64],
+        app_count: u64,
+        out_app_bits: @mutable [u64],
         step: StorageStepResult,
         remaining: u64
     ) -> StorageStepResult
+        requires types.length <= frames.length
         terminates by remaining
     {
         transition remaining == 0u64 {
@@ -300,12 +465,23 @@ machine traverse(
             false ->
                 match step {
                     StorageStepResult::Resume -> {
-                        let next: StorageStepResult = resume_walk(children, roots, walk);
-                        run(types, children, roots, query, walk, next, remaining - 1u64)
+                        let next: StorageStepResult = resume_walk(children, roots, cursor, frames, complete_bits);
+                        run(types, children, roots, query, cursor, frames, entered_bits, complete_bits, app_count, out_app_bits, next, remaining - 1u64)
                     },
                     StorageStepResult::Enter { identity } -> {
-                        let next: StorageStepResult = enter_type(types, children.length, query, walk, identity);
-                        run(types, children, roots, query, walk, next, remaining - 1u64)
+                        let next: StorageStepResult = enter_type(
+                            types,
+                            children.length,
+                            query,
+                            cursor,
+                            frames,
+                            entered_bits,
+                            complete_bits,
+                            app_count,
+                            out_app_bits,
+                            identity
+                        );
+                        run(types, children, roots, query, cursor, frames, entered_bits, complete_bits, app_count, out_app_bits, next, remaining - 1u64)
                     },
                     _ -> step
                 }
@@ -316,34 +492,36 @@ machine traverse(
 machine resume_walk(
     children: @[u64],
     roots: @[u64],
-    walk: @mutable StorageWalk
+    cursor: @mutable StorageWalkCursor,
+    frames: @mutable [StorageCursor],
+    complete_bits: @mutable [u64]
 ) -> StorageStepResult {
-    let depth: u64 = walk.depth;
+    let depth: u64 = cursor.depth;
     transition {
         depth == 0u64 -> {
-            let position: u64 = walk.next_root;
+            let position: u64 = cursor.next_root;
             transition position < roots.length {
                 true -> {
-                    walk.next_root = position + 1u64;
+                    cursor.next_root = position + 1u64;
                     StorageStepResult::Enter { identity: roots[position] }
                 },
                 false -> StorageStepResult::Done
             }
         },
-        depth > MAX_TYPES -> StorageStepResult::Failed { status: EXTENT_ERR_CYCLE },
+        depth > frames.length -> StorageStepResult::Failed { status: EXTENT_ERR_CYCLE },
         _ -> {
             let top: u64 = depth - 1u64;
-            let frame: StorageCursor = walk.frames[top];
+            let frame: StorageCursor = frames[top];
             let position: u64 = frame.next_child;
             transition {
                 frame.remaining == 0u64 -> {
-                    walk.complete = walk.complete | bit_u64(frame.slot);
-                    walk.depth = top;
+                    bitset_set(complete_bits, frame.slot);
+                    cursor.depth = top;
                     StorageStepResult::Resume
                 },
                 position < children.length -> {
-                    walk.frames[top].next_child = position + 1u64;
-                    walk.frames[top].remaining = frame.remaining - 1u64;
+                    frames[top].next_child = position + 1u64;
+                    frames[top].remaining = frame.remaining - 1u64;
                     StorageStepResult::Enter { identity: children[position] }
                 },
                 _ -> StorageStepResult::Failed { status: EXTENT_ERR_MISSING }
@@ -356,34 +534,40 @@ machine enter_type(
     types: @[ForeignTypeDesc],
     child_count: u64,
     query: StorageQuery,
-    walk: @mutable StorageWalk,
+    cursor: @mutable StorageWalkCursor,
+    frames: @mutable [StorageCursor],
+    entered_bits: @mutable [u64],
+    complete_bits: @mutable [u64],
+    app_count: u64,
+    out_app_bits: @mutable [u64],
     identity: u64
-) -> StorageStepResult {
+) -> StorageStepResult
+    requires types.length <= frames.length
+{
     transition identity == 0u64 || identity > types.length {
         true -> StorageStepResult::Failed { status: EXTENT_ERR_MISSING },
         false -> {
             let slot: u64 = identity - 1u64;
-            let bit: u64 = bit_u64(slot);
             let row: ForeignTypeDesc = types[slot];
             let callbacks: bool = query == StorageQuery::Callbacks;
-            let depth: u64 = walk.depth;
+            let depth: u64 = cursor.depth;
             transition {
-                (walk.complete & bit) != 0u64 -> StorageStepResult::Resume,
-                (walk.entered & bit) != 0u64 || depth >= MAX_TYPES -> StorageStepResult::Failed { status: EXTENT_ERR_CYCLE },
+                bitset_test(@complete_bits[..], slot) -> StorageStepResult::Resume,
+                bitset_test(@entered_bits[..], slot) || depth >= frames.length -> StorageStepResult::Failed { status: EXTENT_ERR_CYCLE },
                 row.shape > FSHAPE_SUM_OR_MIXED -> StorageStepResult::Failed { status: EXTENT_ERR_MISSING },
                 callbacks && row.shape != FSHAPE_RECORD -> StorageStepResult::Resume,
                 callbacks && row.has_private_callbacks -> StorageStepResult::Callback,
                 _ -> {
-                    walk.entered = walk.entered | bit;
-                    walk.depth = depth + 1u64;
-                    walk.frames[depth] = StorageCursor { slot: slot, next_child: 0u64, remaining: 0u64 };
+                    bitset_set(entered_bits, slot);
+                    cursor.depth = depth + 1u64;
+                    frames[depth] = StorageCursor { slot: slot, next_child: 0u64, remaining: 0u64 };
                     transition {
                         !callbacks && row.has_opaque_carrier -> StorageStepResult::Enter { identity: row.opaque_carrier },
                         row.shape == FSHAPE_RECORD -> {
                             transition row.child_start > child_count || row.child_len > child_count - row.child_start {
                                 true -> StorageStepResult::Failed { status: EXTENT_ERR_MISSING },
                                 false -> {
-                                    walk.frames[depth] = StorageCursor {
+                                    frames[depth] = StorageCursor {
                                         slot: slot,
                                         next_child: row.child_start,
                                         remaining: row.child_len
@@ -393,12 +577,12 @@ machine enter_type(
                             }
                         },
                         row.shape == FSHAPE_FIXED_ARRAY -> {
-                            transition row.has_app_extent && row.app_bit >= 64u64 {
+                            transition row.has_app_extent && row.app_bit >= app_count {
                                 true -> StorageStepResult::Failed { status: EXTENT_ERR_MISSING },
                                 false -> {
                                     match row.has_app_extent {
                                         true -> {
-                                            walk.applications = walk.applications | bit_u64(row.app_bit);
+                                            bitset_set(out_app_bits, row.app_bit);
                                         },
                                         false -> {}
                                     };
