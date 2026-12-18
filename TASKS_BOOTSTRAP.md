@@ -64,12 +64,6 @@ product. Listing them gives that variant no priority over the other routes.
   compiler for the Omega compiler sources, following specified Omega semantics
   and the [self-host subset contract](bootstrap/omega/SUBSET.md); slow interpreted execution is fine when feasible.
 
-  - Finish the [standalone request](wiki/spec/build/compiler_request.md)
-    field/tag, outcome/phase and scalar-resource tables with C. Exact
-    and adjacent vectors, malformed-input rejection, bounded arithmetic and
-    Complete-only publication must agree before either side claims the V1
-    boundary. D and C both decode phases 0, 1, 2 and 6 and answer
-    `tests/product/request/test-request.sh`'s shared vectors alike.
   - Replace the old two-tag lineage text with the package manager's
     structured lineage and shared key computation under
     [shared package identity](wiki/spec/build/compiler_request.md#shared-package-identity).

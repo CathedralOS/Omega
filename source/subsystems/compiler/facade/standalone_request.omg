@@ -1,0 +1,1129 @@
+// Standalone Omega compiler request (OCREQ V1) and outcome frame (OCOUT V1)
+// tables, structural decoder (phases 0, 1, 2, and 6), bounded publication
+// arithmetic, and canonical failure-frame encoder matching
+// `wiki/spec/build/compiler_request.md` and `bootstrap/omega/compiler/request/`.
+
+public const OCREQ_INT32_MAX: u64 = 2147483647u64;
+public const OCREQ_HEADER_BYTES: u64 = 16u64;
+public const OCREQ_COMMITMENT_BYTES: u64 = 32u64;
+public const OCREQ_LINEAGE_DIGEST_BYTES: u64 = 32u64;
+public const OCOUT_BASE_FRAME_BYTES: u64 = 40u64;
+public const OCOUT_SOURCE_FRAME_BYTES: u64 = 48u64;
+
+public const OCREQ_SUBJECT_LIMIT_BYTES: u64 = 67108864u64;
+public const OCREQ_INVOCATION_LIMIT_BYTES: u64 = 1048576u64;
+public const OCREQ_STAGING_LIMIT_BYTES: u64 = 65536u64;
+
+public const HALT_COMPLETE: u8 = 0u8;
+public const HALT_REJECT: u8 = 1u8;
+public const HALT_INCOMPLETE: u8 = 2u8;
+public const HALT_INTERNAL_FAILURE: u8 = 3u8;
+
+public const SPACE_NONE: u8 = 0u8;
+public const SPACE_REQUEST: u8 = 1u8;
+public const SPACE_ARTIFACT: u8 = 2u8;
+public const SPACE_INTERNAL_ROW: u8 = 3u8;
+public const SPACE_CANONICAL_SOURCE: u8 = 4u8;
+public const SPACE_UNASSIGNED: u8 = 255u8;
+
+public const OWNER_NAMED: u32 = 1u32;
+public const OWNER_ANONYMOUS: u32 = 2u32;
+
+public const BUILD_LOCAL: u32 = 1u32;
+public const BUILD_DEFAULT: u32 = 2u32;
+
+public const ROLE_PACKAGE: u32 = 1u32;
+public const ROLE_APPLICATION: u32 = 2u32;
+
+public const EDGE_SCOPE_PRODUCT: u32 = 1u32;
+public const EDGE_SCOPE_BUILD: u32 = 2u32;
+
+public const SNAPSHOT_DIRECTORY: u32 = 1u32;
+public const SNAPSHOT_REGULAR_FILE: u32 = 2u32;
+public const SNAPSHOT_SYMBOLIC_LINK: u32 = 3u32;
+
+public const PRODUCT_CHECK: u32 = 1u32;
+public const PRODUCT_TERMINAL_ARTIFACT: u32 = 2u32;
+public const PRODUCT_NATIVE_ARTIFACT: u32 = 3u32;
+public const PRODUCT_ALPHA_BOOTSTRAP_TAPE: u32 = 4u32;
+
+public const LINEAGE_GITHUB: u8 = 0u8;
+public const LINEAGE_GITLAB: u8 = 1u8;
+public const LINEAGE_GIT: u8 = 2u8;
+public const LINEAGE_WORKSPACE: u8 = 3u8;
+public const LINEAGE_EXTERNAL_LOCAL: u8 = 4u8;
+public const LINEAGE_BUNDLED: u8 = 5u8;
+
+public const GIT_TRANSPORT_HTTPS: u8 = 0u8;
+public const GIT_TRANSPORT_SSH_URL: u8 = 1u8;
+public const GIT_TRANSPORT_SCP_LIKE: u8 = 2u8;
+
+public data RequestEnvelope [copy] {
+    complete: bool;
+    error_offset: u64;
+    subject_start: u64;
+    subject_end: u64;
+    invocation_start: u64;
+    invocation_end: u64;
+}
+
+public data RequestStructureResult [copy] {
+    complete: bool;
+    has_malformed_offset: bool;
+    malformed_offset: u64;
+    package_count: u32;
+    edge_count: u32;
+    root_package: u32;
+    root_role: u32;
+    product: u32;
+    target_start: u64;
+    target_end: u64;
+    admission_count: u32;
+    outcome_tag: u8;
+    outcome_space: u8;
+    outcome_code: u32;
+    outcome_coordinate: u64;
+    outcome_limit: u64;
+    outcome_requested: u64;
+}
+
+public data OcoutEncodeResult [copy] {
+    encoded: bool;
+    length: u64;
+}
+
+data CursorState [copy] {
+    ok: bool;
+    cursor: u64;
+    section_end: u64;
+    malformed_offset: u64;
+    value: u32;
+}
+
+// Clamp a nonnegative exact quantity to the public `0..INT32_MAX` range.
+public machine clamp_public_u64(
+    exact_quantity: u64
+) -> u64
+    reaches none
+{
+    match exact_quantity <= OCREQ_INT32_MAX {
+        true -> exact_quantity,
+        _ -> OCREQ_INT32_MAX
+    }
+}
+
+// Saturating nonnegative sum clamped at `INT32_MAX` without overflowing `u64`.
+public machine saturating_public_sum(
+    left_quantity: u64,
+    right_quantity: u64
+) -> u64
+    reaches none
+{
+    match left_quantity >= OCREQ_INT32_MAX {
+        true -> OCREQ_INT32_MAX,
+        _ ->
+            match right_quantity <= OCREQ_INT32_MAX - left_quantity {
+                true -> left_quantity + right_quantity,
+                _ -> OCREQ_INT32_MAX
+            }
+    }
+}
+
+// Assigned scalar-resource coordinate spaces (codes 1..38).
+public machine scalar_resource_space(
+    resource_code: u32
+) -> u8
+    reaches none
+{
+    match resource_code {
+        1u32 -> SPACE_REQUEST,
+        2u32 -> SPACE_REQUEST,
+        3u32 -> SPACE_CANONICAL_SOURCE,
+        4u32 -> SPACE_CANONICAL_SOURCE,
+        5u32 -> SPACE_CANONICAL_SOURCE,
+        6u32 -> SPACE_CANONICAL_SOURCE,
+        7u32 -> SPACE_CANONICAL_SOURCE,
+        8u32 -> SPACE_CANONICAL_SOURCE,
+        9u32 -> SPACE_CANONICAL_SOURCE,
+        10u32 -> SPACE_CANONICAL_SOURCE,
+        11u32 -> SPACE_CANONICAL_SOURCE,
+        12u32 -> SPACE_ARTIFACT,
+        13u32 -> SPACE_ARTIFACT,
+        14u32 -> SPACE_ARTIFACT,
+        15u32 -> SPACE_CANONICAL_SOURCE,
+        16u32 -> SPACE_CANONICAL_SOURCE,
+        17u32 -> SPACE_CANONICAL_SOURCE,
+        18u32 -> SPACE_CANONICAL_SOURCE,
+        19u32 -> SPACE_CANONICAL_SOURCE,
+        20u32 -> SPACE_CANONICAL_SOURCE,
+        21u32 -> SPACE_CANONICAL_SOURCE,
+        22u32 -> SPACE_CANONICAL_SOURCE,
+        23u32 -> SPACE_CANONICAL_SOURCE,
+        24u32 -> SPACE_NONE,
+        25u32 -> SPACE_NONE,
+        26u32 -> SPACE_REQUEST,
+        27u32 -> SPACE_INTERNAL_ROW,
+        28u32 -> SPACE_INTERNAL_ROW,
+        29u32 -> SPACE_INTERNAL_ROW,
+        30u32 -> SPACE_INTERNAL_ROW,
+        31u32 -> SPACE_INTERNAL_ROW,
+        32u32 -> SPACE_INTERNAL_ROW,
+        33u32 -> SPACE_INTERNAL_ROW,
+        34u32 -> SPACE_INTERNAL_ROW,
+        35u32 -> SPACE_INTERNAL_ROW,
+        36u32 -> SPACE_INTERNAL_ROW,
+        37u32 -> SPACE_INTERNAL_ROW,
+        38u32 -> SPACE_INTERNAL_ROW,
+        _ -> SPACE_UNASSIGNED
+    }
+}
+
+// Default scalar-resource limits (codes 1..38). Unassigned codes return 0.
+public machine scalar_resource_default_limit(
+    resource_code: u32
+) -> u64
+    reaches none
+{
+    match resource_code {
+        1u32 -> 67108864u64,
+        2u32 -> 1048576u64,
+        3u32 -> 4096u64,
+        4u32 -> 4096u64,
+        5u32 -> 16384u64,
+        6u32 -> 16384u64,
+        7u32 -> 16384u64,
+        8u32 -> 128u64,
+        9u32 -> 128u64,
+        10u32 -> 16384u64,
+        11u32 -> 16384u64,
+        12u32 -> 16777212u64,
+        13u32 -> 1864134u64,
+        14u32 -> 16777212u64,
+        15u32 -> 0u64,
+        16u32 -> 0u64,
+        17u32 -> 0u64,
+        18u32 -> 0u64,
+        19u32 -> 0u64,
+        20u32 -> 0u64,
+        21u32 -> 0u64,
+        22u32 -> 0u64,
+        23u32 -> 0u64,
+        24u32 -> 0u64,
+        25u32 -> 0u64,
+        26u32 -> 65536u64,
+        27u32 -> 128u64,
+        28u32 -> 65536u64,
+        29u32 -> 4096u64,
+        30u32 -> 4096u64,
+        31u32 -> 128u64,
+        32u32 -> 32u64,
+        33u32 -> 8u64,
+        34u32 -> 65536u64,
+        35u32 -> 65536u64,
+        36u32 -> 0u64,
+        37u32 -> 100000u64,
+        38u32 -> 64u64,
+        _ -> 0u64
+    }
+}
+
+// Validate whether `selected_limit` is canonical for `resource_code`.
+public machine scalar_resource_limit_allowed(
+    resource_code: u32,
+    selected_limit: u64
+) -> bool
+    reaches none
+{
+    match scalar_resource_space(resource_code) == SPACE_UNASSIGNED {
+        true -> false,
+        _ ->
+            match resource_code {
+                37u32 -> selected_limit == 100000u64 || selected_limit == 8192u64,
+                38u32 -> selected_limit >= 1u64 && selected_limit < OCREQ_INT32_MAX,
+                _ -> selected_limit == scalar_resource_default_limit(resource_code)
+            }
+    }
+}
+
+// Assigned Reject codes (1..97) and their fixed coordinate spaces.
+public machine reject_code_space(
+    reject_code: u32
+) -> u8
+    reaches none
+{
+    match reject_code == 1u32 {
+        true -> SPACE_REQUEST,
+        _ ->
+            match reject_code == 11u32 {
+                true -> SPACE_NONE,
+                _ ->
+                    match reject_code >= 2u32 && reject_code <= 97u32 {
+                        true -> SPACE_CANONICAL_SOURCE,
+                        _ -> SPACE_UNASSIGNED
+                    }
+            }
+    }
+}
+
+// Assigned InternalFailure codes (1) and their fixed coordinate spaces.
+public machine internal_code_space(
+    internal_code: u32
+) -> u8
+    reaches none
+{
+    match internal_code == 1u32 {
+        true -> SPACE_INTERNAL_ROW,
+        _ -> SPACE_UNASSIGNED
+    }
+}
+
+machine read_le_u32(
+    request_bytes: @[u8],
+    byte_offset: u64
+) -> u32
+    requires request_bytes.length >= 4u64 && byte_offset <= request_bytes.length - 4u64
+    reaches none
+{
+    let byte0: u32 = request_bytes[byte_offset] as u32;
+    let byte1: u32 = request_bytes[byte_offset + 1u64] as u32;
+    let byte2: u32 = request_bytes[byte_offset + 2u64] as u32;
+    let byte3: u32 = request_bytes[byte_offset + 3u64] as u32;
+    byte0 | (byte1 << 8u32) | (byte2 << 16u32) | (byte3 << 24u32)
+}
+
+machine write_le_u32(
+    output: @mutable [u8],
+    byte_offset: u64,
+    field_value: u32
+)
+    requires output.length >= 4u64 && byte_offset <= output.length - 4u64
+    reaches none
+{
+    output[byte_offset] = (field_value & 255u32) as u8;
+    output[byte_offset + 1u64] = ((field_value >> 8u32) & 255u32) as u8;
+    output[byte_offset + 2u64] = ((field_value >> 16u32) & 255u32) as u8;
+    output[byte_offset + 3u64] = ((field_value >> 24u32) & 255u32) as u8;
+}
+
+machine write_le_u64_public(
+    output: @mutable [u8],
+    byte_offset: u64,
+    field_value: u64
+)
+    requires output.length >= 8u64 && byte_offset <= output.length - 8u64 && field_value <= OCREQ_INT32_MAX
+    reaches none
+{
+    write_le_u32(output, byte_offset, field_value as u32);
+    write_le_u32(output, byte_offset + 4u64, 0u32);
+}
+
+machine ocreq_identity_byte(
+    byte_index: u64
+) -> u8
+    reaches none
+{
+    match byte_index {
+        0u64 -> 79u8,
+        1u64 -> 67u8,
+        2u64 -> 82u8,
+        3u64 -> 69u8,
+        4u64 -> 81u8,
+        5u64 -> 1u8,
+        6u64 -> 0u8,
+        _ -> 0u8
+    }
+}
+
+machine check_identity_prefix(
+    request_bytes: @[u8],
+    byte_index: u64
+) -> u64
+    requires byte_index <= 8u64
+    reaches none
+    terminates by 8u64 - byte_index
+{
+    transition byte_index < 8u64 {
+        true ->
+            match byte_index < request_bytes.length {
+                true ->
+                    match request_bytes[byte_index] == ocreq_identity_byte(byte_index) {
+                        true -> check_identity_prefix(request_bytes, byte_index + 1u64),
+                        _ -> byte_index
+                    },
+                _ -> request_bytes.length
+            },
+        _ -> 8u64
+    }
+}
+
+machine envelope_reject(
+    error_offset: u64
+) -> RequestEnvelope
+    reaches none
+    ensures !result.complete
+{
+    RequestEnvelope {
+        complete: false,
+        error_offset: error_offset,
+        subject_start: 0u64,
+        subject_end: 0u64,
+        invocation_start: 0u64,
+        invocation_end: 0u64
+    }
+}
+
+// Phase 0: OCREQ V1 outer framing (identity, reserved bytes, high bits,
+// subtraction-dominated extents, and exact end).
+public machine frame_ocreq(
+    request_bytes: @[u8]
+) -> RequestEnvelope
+    reaches none
+    ensures !result.complete
+        || (result.subject_start <= result.subject_end && result.subject_end <= request_bytes.length && result.invocation_start <= result.invocation_end && result.invocation_end <= request_bytes.length)
+{
+    let identity_result: u64 = check_identity_prefix(request_bytes, 0u64);
+    match identity_result < 8u64 {
+        true -> envelope_reject(identity_result),
+        _ ->
+            match request_bytes.length < OCREQ_HEADER_BYTES {
+                true -> envelope_reject(request_bytes.length),
+                _ ->
+                    match request_bytes[11u64] >= 128u8 {
+                        true -> envelope_reject(8u64),
+                        _ ->
+                            match request_bytes[15u64] >= 128u8 {
+                                true -> envelope_reject(12u64),
+                                _ -> {
+                                    let subject_length: u64 = read_le_u32(request_bytes, 8u64) as u64;
+                                    let invocation_length: u64 = read_le_u32(request_bytes, 12u64) as u64;
+                                    match subject_length <= request_bytes.length - OCREQ_HEADER_BYTES {
+                                        false -> envelope_reject(8u64),
+                                        _ -> {
+                                            let subject_end: u64 = OCREQ_HEADER_BYTES + subject_length;
+                                            match invocation_length <= request_bytes.length - subject_end {
+                                                false -> envelope_reject(12u64),
+                                                _ -> {
+                                                    let invocation_end: u64 = subject_end + invocation_length;
+                                                    match invocation_end == request_bytes.length {
+                                                        false -> envelope_reject(invocation_end),
+                                                        _ ->
+                                                            RequestEnvelope {
+                                                                complete: true,
+                                                                error_offset: 0u64,
+                                                                subject_start: OCREQ_HEADER_BYTES,
+                                                                subject_end: subject_end,
+                                                                invocation_start: subject_end,
+                                                                invocation_end: invocation_end
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+            }
+    }
+}
+
+// Phase 1: declared section-extent provisions (`request_subject_bytes` = 1,
+// `request_invocation_bytes` = 2; 0 when both fit).
+public machine check_envelope_capacities(
+    envelope: RequestEnvelope
+) -> u32
+    reaches none
+{
+    match envelope.complete {
+        false -> 0u32,
+        _ -> {
+            let subject_length: u64 = match envelope.subject_end >= envelope.subject_start {
+                true -> envelope.subject_end - envelope.subject_start,
+                _ -> 0u64
+            };
+            match subject_length > OCREQ_SUBJECT_LIMIT_BYTES {
+                true -> 1u32,
+                _ -> {
+                    let invocation_length: u64 = match envelope.invocation_end >= envelope.invocation_start {
+                        true -> envelope.invocation_end - envelope.invocation_start,
+                        _ -> 0u64
+                    };
+                    match invocation_length > OCREQ_INVOCATION_LIMIT_BYTES {
+                        true -> 2u32,
+                        _ -> 0u32
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine cursor_fail(
+    state: CursorState,
+    offset: u64
+) -> CursorState
+    reaches none
+    ensures !result.ok && result.section_end == state.section_end && result.cursor == state.cursor
+{
+    CursorState {
+        ok: false,
+        cursor: state.cursor,
+        section_end: state.section_end,
+        malformed_offset: offset,
+        value: 0u32
+    }
+}
+
+machine take_u32(
+    request_bytes: @[u8],
+    state: CursorState
+) -> CursorState
+    requires state.section_end <= request_bytes.length && state.cursor <= state.section_end
+    reaches none
+    ensures result.section_end == state.section_end && result.cursor <= result.section_end
+    ensures !result.ok || result.cursor >= 4u64
+{
+    match state.ok {
+        false -> state,
+        _ ->
+            match state.section_end >= 4u64 && state.cursor <= state.section_end - 4u64 {
+                false -> cursor_fail(state, state.section_end),
+                _ ->
+                    match request_bytes[state.cursor + 3u64] < 128u8 {
+                        false -> cursor_fail(state, state.cursor),
+                        _ ->
+                            CursorState {
+                                ok: true,
+                                cursor: state.cursor + 4u64,
+                                section_end: state.section_end,
+                                malformed_offset: state.malformed_offset,
+                                value: read_le_u32(request_bytes, state.cursor)
+                            }
+                    }
+            }
+    }
+}
+
+machine take_count(
+    request_bytes: @[u8],
+    state: CursorState,
+    minimum_row_bytes: u64
+) -> CursorState
+    requires state.section_end <= request_bytes.length && state.cursor <= state.section_end && minimum_row_bytes > 0u64
+    reaches none
+    ensures result.section_end == state.section_end && result.cursor <= result.section_end
+{
+    let after_count: CursorState = take_u32(request_bytes, state);
+    match after_count.ok {
+        false -> after_count,
+        _ -> {
+            let count_u64: u64 = after_count.value as u64;
+            match count_u64 <= (after_count.section_end - after_count.cursor) / minimum_row_bytes {
+                true -> after_count,
+                _ -> cursor_fail(after_count, after_count.cursor - 4u64)
+            }
+        }
+    }
+}
+
+machine take_tag(
+    request_bytes: @[u8],
+    state: CursorState,
+    low_bound: u32,
+    high_bound: u32
+) -> CursorState
+    requires state.section_end <= request_bytes.length && state.cursor <= state.section_end
+    reaches none
+    ensures result.section_end == state.section_end && result.cursor <= result.section_end
+{
+    let after_tag: CursorState = take_u32(request_bytes, state);
+    match after_tag.ok {
+        false -> after_tag,
+        _ ->
+            match after_tag.value >= low_bound && after_tag.value <= high_bound {
+                true -> after_tag,
+                _ -> cursor_fail(after_tag, after_tag.cursor - 4u64)
+            }
+    }
+}
+
+machine take_bytes(
+    request_bytes: @[u8],
+    state: CursorState
+) -> CursorState
+    requires state.section_end <= request_bytes.length && state.cursor <= state.section_end
+    reaches none
+    ensures result.section_end == state.section_end && result.cursor <= result.section_end
+{
+    let after_length: CursorState = take_u32(request_bytes, state);
+    match after_length.ok {
+        false -> after_length,
+        _ -> {
+            let payload_length: u64 = after_length.value as u64;
+            let section_end: u64 = after_length.section_end;
+            let current_cursor: u64 = after_length.cursor;
+            match current_cursor <= section_end && payload_length <= section_end - current_cursor && current_cursor <= 18446744073709551615u64 - payload_length {
+                true ->
+                    CursorState {
+                        ok: true,
+                        cursor: current_cursor + payload_length,
+                        section_end: section_end,
+                        malformed_offset: after_length.malformed_offset,
+                        value: after_length.value
+                    },
+                _ -> cursor_fail(after_length, section_end)
+            }
+        }
+    }
+}
+
+machine take_fixed(
+    state: CursorState,
+    fixed_width: u64
+) -> CursorState
+    requires state.cursor <= state.section_end
+    reaches none
+    ensures result.section_end == state.section_end && result.cursor <= result.section_end
+{
+    match state.ok {
+        false -> state,
+        _ ->
+            match state.section_end >= fixed_width && state.cursor <= state.section_end - fixed_width {
+                false -> cursor_fail(state, state.section_end),
+                _ ->
+                    CursorState {
+                        ok: true,
+                        cursor: state.cursor + fixed_width,
+                        section_end: state.section_end,
+                        malformed_offset: state.malformed_offset,
+                        value: 0u32
+                    }
+            }
+    }
+}
+
+machine take_octet(
+    request_bytes: @[u8],
+    state: CursorState,
+    high_bound: u8
+) -> CursorState
+    requires state.section_end <= request_bytes.length && state.cursor <= state.section_end
+    reaches none
+    ensures result.section_end == state.section_end && result.cursor <= result.section_end
+{
+    match state.ok {
+        false -> state,
+        _ ->
+            match state.cursor < state.section_end {
+                false -> cursor_fail(state, state.section_end),
+                _ -> {
+                    let tag_byte: u8 = request_bytes[state.cursor];
+                    match tag_byte <= high_bound {
+                        false -> cursor_fail(state, state.cursor),
+                        _ ->
+                            CursorState {
+                                ok: true,
+                                cursor: state.cursor + 1u64,
+                                section_end: state.section_end,
+                                malformed_offset: state.malformed_offset,
+                                value: tag_byte as u32
+                            }
+                    }
+                }
+            }
+    }
+}
+
+machine check_lineage_tail(
+    inner_state: CursorState,
+    parent_end: u64
+) -> CursorState
+    requires inner_state.section_end <= parent_end && inner_state.cursor <= inner_state.section_end
+    reaches none
+    ensures result.section_end == parent_end
+    ensures result.cursor <= result.section_end
+{
+    match inner_state.ok {
+        false ->
+            CursorState {
+                ok: false,
+                cursor: inner_state.section_end,
+                section_end: parent_end,
+                malformed_offset: inner_state.malformed_offset,
+                value: 0u32
+            },
+        _ ->
+            match inner_state.cursor == inner_state.section_end {
+                true -> CursorState {
+                        ok: true,
+                        cursor: inner_state.section_end,
+                        section_end: parent_end,
+                        malformed_offset: 0u64,
+                        value: 0u32
+                    },
+                _ -> CursorState {
+                        ok: false,
+                        cursor: inner_state.section_end,
+                        section_end: parent_end,
+                        malformed_offset: inner_state.cursor,
+                        value: 0u32
+                    }
+            }
+    }
+}
+
+machine decode_lineage_git(
+    request_bytes: @[u8],
+    state: CursorState
+) -> CursorState
+    requires state.section_end <= request_bytes.length && state.cursor <= state.section_end
+    reaches none
+    ensures result.section_end == state.section_end && result.cursor <= result.section_end
+{
+    let after_transport: CursorState = take_octet(request_bytes, state, GIT_TRANSPORT_SCP_LIKE);
+    let after_user_tag: CursorState = take_octet(request_bytes, after_transport, 1u8);
+    let after_user: CursorState = match after_user_tag.ok && after_user_tag.value == 1u32 {
+        true -> take_bytes(request_bytes, after_user_tag),
+        _ -> after_user_tag
+    };
+    let after_host: CursorState = take_bytes(request_bytes, after_user);
+    let after_port_tag: CursorState = take_octet(request_bytes, after_host, 1u8);
+    let after_port: CursorState = match after_port_tag.ok && after_port_tag.value == 1u32 {
+        true -> take_fixed(after_port_tag, 2u64),
+        _ -> after_port_tag
+    };
+    take_bytes(request_bytes, after_port)
+}
+
+machine decode_lineage_body(
+    request_bytes: @[u8],
+    after_family: CursorState,
+    family_tag: u32
+) -> CursorState
+    requires after_family.section_end <= request_bytes.length && after_family.cursor <= after_family.section_end
+    reaches none
+    ensures result.section_end == after_family.section_end && result.cursor <= result.section_end
+{
+    match family_tag {
+        0u32 -> {
+            let after_owner: CursorState = take_bytes(request_bytes, after_family);
+            take_bytes(request_bytes, after_owner)
+        },
+        1u32 -> take_bytes(request_bytes, after_family),
+        2u32 -> decode_lineage_git(request_bytes, after_family),
+        _ -> {
+            let after_digest: CursorState = take_fixed(after_family, OCREQ_LINEAGE_DIGEST_BYTES);
+            take_bytes(request_bytes, after_digest)
+        }
+    }
+}
+
+machine take_lineage(
+    request_bytes: @[u8],
+    state: CursorState
+) -> CursorState
+    requires state.section_end <= request_bytes.length && state.cursor <= state.section_end
+    reaches none
+    ensures result.section_end == state.section_end && result.cursor <= result.section_end
+{
+    let after_length: CursorState = take_u32(request_bytes, state);
+    match after_length.ok {
+        false -> after_length,
+        _ -> {
+            let payload_length: u64 = after_length.value as u64;
+            let parent_end: u64 = after_length.section_end;
+            let current_cursor: u64 = after_length.cursor;
+            match current_cursor <= parent_end && payload_length <= parent_end - current_cursor && current_cursor <= 18446744073709551615u64 - payload_length {
+                true -> {
+                    let lineage_end: u64 = current_cursor + payload_length;
+                    let inner_start: CursorState = CursorState {
+                        ok: true,
+                        cursor: current_cursor,
+                        section_end: lineage_end,
+                        malformed_offset: 0u64,
+                        value: 0u32
+                    };
+                    let after_family: CursorState = take_octet(request_bytes, inner_start, LINEAGE_BUNDLED);
+                    match after_family.ok && after_family.section_end <= request_bytes.length && after_family.cursor <= after_family.section_end {
+                        false -> check_lineage_tail(after_family, parent_end),
+                        _ -> {
+                            let after_body: CursorState = decode_lineage_body(request_bytes, after_family, after_family.value);
+                            check_lineage_tail(after_body, parent_end)
+                        }
+                    }
+                },
+                _ -> cursor_fail(after_length, parent_end)
+            }
+        }
+    }
+}
+
+machine decode_snapshot_payload(
+    request_bytes: @[u8],
+    after_path: CursorState,
+    kind_tag: u32
+) -> CursorState
+    requires after_path.section_end <= request_bytes.length && after_path.cursor <= after_path.section_end
+    reaches none
+    ensures result.section_end == after_path.section_end && result.cursor <= result.section_end
+{
+    match after_path.ok {
+        false -> after_path,
+        _ ->
+            match kind_tag {
+                2u32 -> {
+                    let after_exec: CursorState = take_tag(request_bytes, after_path, 0u32, 1u32);
+                    take_bytes(request_bytes, after_exec)
+                },
+                3u32 -> take_bytes(request_bytes, after_path),
+                _ -> after_path
+            }
+    }
+}
+
+machine walk_snapshot_rows(
+    request_bytes: @[u8],
+    state: CursorState,
+    remaining_rows: u64
+) -> CursorState
+    requires state.section_end <= request_bytes.length && state.cursor <= state.section_end
+    reaches none
+    terminates by remaining_rows
+    ensures result.section_end <= request_bytes.length && result.cursor <= result.section_end
+{
+    transition remaining_rows > 0u64 && state.ok {
+        true -> {
+            let after_kind: CursorState = take_tag(request_bytes, state, SNAPSHOT_DIRECTORY, SNAPSHOT_SYMBOLIC_LINK);
+            let kind_tag: u32 = after_kind.value;
+            let after_path: CursorState = take_bytes(request_bytes, after_kind);
+            let after_payload: CursorState = decode_snapshot_payload(request_bytes, after_path, kind_tag);
+            walk_snapshot_rows(request_bytes, after_payload, remaining_rows - 1u64)
+        },
+        _ -> state
+    }
+}
+
+machine decode_named_identity(
+    request_bytes: @[u8],
+    state: CursorState
+) -> CursorState
+    requires state.section_end <= request_bytes.length && state.cursor <= state.section_end
+    reaches none
+    ensures result.section_end == state.section_end && result.cursor <= result.section_end
+{
+    let after_name: CursorState = take_bytes(request_bytes, state);
+    let after_lineage: CursorState = take_lineage(request_bytes, after_name);
+    let after_revision: CursorState = take_bytes(request_bytes, after_lineage);
+    let after_tree: CursorState = take_bytes(request_bytes, after_revision);
+    let after_content: CursorState = take_bytes(request_bytes, after_tree);
+    take_bytes(request_bytes, after_content)
+}
+
+machine walk_package_rows(
+    request_bytes: @[u8],
+    state: CursorState,
+    remaining_packages: u64
+) -> CursorState
+    requires state.section_end <= request_bytes.length && state.cursor <= state.section_end
+    reaches none
+    terminates by remaining_packages
+    ensures result.section_end <= request_bytes.length && result.cursor <= result.section_end
+{
+    transition remaining_packages > 0u64 && state.ok {
+        true -> {
+            let after_owner: CursorState = take_tag(request_bytes, state, OWNER_NAMED, OWNER_ANONYMOUS);
+            let owner_kind: u32 = after_owner.value;
+            let after_build: CursorState = take_tag(request_bytes, after_owner, BUILD_LOCAL, BUILD_DEFAULT);
+            let build_kind: u32 = after_build.value;
+            let after_core: CursorState = take_fixed(after_build, OCREQ_COMMITMENT_BYTES);
+            let after_default: CursorState = match after_core.ok && build_kind == BUILD_DEFAULT {
+                true -> take_fixed(after_core, OCREQ_COMMITMENT_BYTES),
+                _ -> after_core
+            };
+            let after_identity: CursorState = match after_default.ok && owner_kind == OWNER_NAMED {
+                true -> decode_named_identity(request_bytes, after_default),
+                _ -> after_default
+            };
+            let after_role: CursorState = take_tag(request_bytes, after_identity, ROLE_PACKAGE, ROLE_APPLICATION);
+            let after_snapshot_count: CursorState = take_count(request_bytes, after_role, 8u64);
+            let after_snapshots: CursorState = match after_snapshot_count.ok {
+                true -> walk_snapshot_rows(request_bytes, after_snapshot_count, after_snapshot_count.value as u64),
+                _ -> after_snapshot_count
+            };
+            walk_package_rows(request_bytes, after_snapshots, remaining_packages - 1u64)
+        },
+        _ -> state
+    }
+}
+
+machine walk_edge_rows(
+    request_bytes: @[u8],
+    state: CursorState,
+    remaining_edges: u64
+) -> CursorState
+    requires state.section_end <= request_bytes.length && state.cursor <= state.section_end
+    reaches none
+    terminates by remaining_edges
+    ensures result.section_end <= request_bytes.length && result.cursor <= result.section_end
+{
+    transition remaining_edges > 0u64 && state.ok {
+        true -> {
+            let after_requester: CursorState = take_u32(request_bytes, state);
+            let after_scope: CursorState = take_tag(request_bytes, after_requester, EDGE_SCOPE_PRODUCT, EDGE_SCOPE_BUILD);
+            let after_alias: CursorState = take_bytes(request_bytes, after_scope);
+            let after_target: CursorState = take_u32(request_bytes, after_alias);
+            walk_edge_rows(request_bytes, after_target, remaining_edges - 1u64)
+        },
+        _ -> state
+    }
+}
+
+machine walk_admission_rows(
+    request_bytes: @[u8],
+    state: CursorState,
+    remaining_admissions: u64
+) -> CursorState
+    requires state.section_end <= request_bytes.length && state.cursor <= state.section_end
+    reaches none
+    terminates by remaining_admissions
+    ensures result.section_end <= request_bytes.length && result.cursor <= result.section_end
+{
+    transition remaining_admissions > 0u64 && state.ok {
+        true -> {
+            // OCREQ V1 assigns no admission kinds; empty range [1, 0] rejects every row.
+            let after_kind: CursorState = take_tag(request_bytes, state, 1u32, 0u32);
+            let after_data: CursorState = take_bytes(request_bytes, after_kind);
+            walk_admission_rows(request_bytes, after_data, remaining_admissions - 1u64)
+        },
+        _ -> state
+    }
+}
+
+machine structure_malformed(
+    offset: u64
+) -> RequestStructureResult
+    reaches none
+{
+    RequestStructureResult {
+        complete: false,
+        has_malformed_offset: true,
+        malformed_offset: offset,
+        package_count: 0u32,
+        edge_count: 0u32,
+        root_package: 0u32,
+        root_role: 0u32,
+        product: 0u32,
+        target_start: 0u64,
+        target_end: 0u64,
+        admission_count: 0u32,
+        outcome_tag: HALT_REJECT,
+        outcome_space: SPACE_REQUEST,
+        outcome_code: 1u32,
+        outcome_coordinate: offset,
+        outcome_limit: 0u64,
+        outcome_requested: 0u64
+    }
+}
+
+machine structure_capacity_refusal(
+    resource_code: u32,
+    coordinate: u64,
+    selected_limit: u64,
+    requested_amount: u64
+) -> RequestStructureResult
+    reaches none
+{
+    RequestStructureResult {
+        complete: false,
+        has_malformed_offset: false,
+        malformed_offset: 0u64,
+        package_count: 0u32,
+        edge_count: 0u32,
+        root_package: 0u32,
+        root_role: 0u32,
+        product: 0u32,
+        target_start: 0u64,
+        target_end: 0u64,
+        admission_count: 0u32,
+        outcome_tag: HALT_INCOMPLETE,
+        outcome_space: SPACE_REQUEST,
+        outcome_code: resource_code,
+        outcome_coordinate: coordinate,
+        outcome_limit: selected_limit,
+        outcome_requested: clamp_public_u64(requested_amount)
+    }
+}
+
+// Decode and validate OCREQ V1 phases 0 (framing), 1 (declared extents),
+// 2 (subject field/tag structure), and 6 (invocation field/tag structure).
+public machine check_ocreq_structure(
+    request_bytes: @[u8]
+) -> RequestStructureResult
+    reaches none
+{
+    let envelope: RequestEnvelope = frame_ocreq(request_bytes);
+    match envelope.complete {
+        false -> structure_malformed(envelope.error_offset),
+        _ -> {
+            let capacity_code: u32 = check_envelope_capacities(envelope);
+            match capacity_code {
+                1u32 -> structure_capacity_refusal(1u32, 8u64, OCREQ_SUBJECT_LIMIT_BYTES, envelope.subject_end - envelope.subject_start),
+                2u32 -> structure_capacity_refusal(2u32, 12u64, OCREQ_INVOCATION_LIMIT_BYTES, envelope.invocation_end - envelope.invocation_start),
+                _ -> {
+                    let subject_start_state: CursorState = CursorState {
+                        ok: true,
+                        cursor: envelope.subject_start,
+                        section_end: envelope.subject_end,
+                        malformed_offset: 0u64,
+                        value: 0u32
+                    };
+                    let after_package_count: CursorState = take_count(request_bytes, subject_start_state, 48u64);
+                    let package_count: u32 = after_package_count.value;
+                    let after_packages: CursorState = match after_package_count.ok {
+                        true -> walk_package_rows(request_bytes, after_package_count, package_count as u64),
+                        _ -> after_package_count
+                    };
+                    let after_edge_count: CursorState = take_count(request_bytes, after_packages, 16u64);
+                    let edge_count: u32 = after_edge_count.value;
+                    let after_edges: CursorState = match after_edge_count.ok {
+                        true -> walk_edge_rows(request_bytes, after_edge_count, edge_count as u64),
+                        _ -> after_edge_count
+                    };
+                    let after_root_package: CursorState = take_u32(request_bytes, after_edges);
+                    let root_package: u32 = after_root_package.value;
+                    let after_root_role: CursorState = take_tag(request_bytes, after_root_package, ROLE_PACKAGE, ROLE_APPLICATION);
+                    let root_role: u32 = after_root_role.value;
+                    match after_root_role.ok {
+                        false -> structure_malformed(after_root_role.malformed_offset),
+                        _ ->
+                            match after_root_role.cursor == after_root_role.section_end {
+                                false -> structure_malformed(after_root_role.cursor),
+                                _ -> {
+                                    let invocation_start_state: CursorState = CursorState {
+                                        ok: true,
+                                        cursor: envelope.invocation_start,
+                                        section_end: envelope.invocation_end,
+                                        malformed_offset: 0u64,
+                                        value: 0u32
+                                    };
+                                    let after_product: CursorState = take_tag(
+                                        request_bytes,
+                                        invocation_start_state,
+                                        PRODUCT_CHECK,
+                                        PRODUCT_ALPHA_BOOTSTRAP_TAPE
+                                    );
+                                    let product: u32 = after_product.value;
+                                    let target_start: u64 = match after_product.ok && after_product.section_end - after_product.cursor >= 4u64 {
+                                        true -> after_product.cursor + 4u64,
+                                        _ -> 0u64
+                                    };
+                                    let after_target: CursorState = take_bytes(request_bytes, after_product);
+                                    let target_end: u64 = after_target.cursor;
+                                    let after_admission_count: CursorState = take_count(request_bytes, after_target, 8u64);
+                                    let admission_count: u32 = after_admission_count.value;
+                                    let after_admissions: CursorState = match after_admission_count.ok {
+                                        true -> walk_admission_rows(request_bytes, after_admission_count, admission_count as u64),
+                                        _ -> after_admission_count
+                                    };
+                                    let after_commitment: CursorState = take_fixed(after_admissions, OCREQ_COMMITMENT_BYTES);
+                                    match after_commitment.ok {
+                                        false -> structure_malformed(after_commitment.malformed_offset),
+                                        _ ->
+                                            match after_commitment.cursor == after_commitment.section_end {
+                                                false -> structure_malformed(after_commitment.cursor),
+                                                _ ->
+                                                    RequestStructureResult {
+                                                        complete: true,
+                                                        has_malformed_offset: false,
+                                                        malformed_offset: 0u64,
+                                                        package_count: package_count,
+                                                        edge_count: edge_count,
+                                                        root_package: root_package,
+                                                        root_role: root_role,
+                                                        product: product,
+                                                        target_start: target_start,
+                                                        target_end: target_end,
+                                                        admission_count: admission_count,
+                                                        outcome_tag: HALT_COMPLETE,
+                                                        outcome_space: SPACE_NONE,
+                                                        outcome_code: 0u32,
+                                                        outcome_coordinate: 0u64,
+                                                        outcome_limit: 0u64,
+                                                        outcome_requested: 0u64
+                                                    }
+                                            }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Canonical OCOUT V1 failure-frame encoder. Complete (tag 0) never produces
+// a frame; every assigned failure tuple encodes to exactly 40 bytes (spaces
+// 0..3) or 48 bytes (space 4 canonical source).
+public machine encode_ocout_frame(
+    output: @mutable [u8],
+    outcome_tag: u8,
+    coordinate_space: u8,
+    outcome_code: u32,
+    primary_coordinate: u64,
+    package_ordinal: u32,
+    unit_ordinal: u32,
+    selected_limit: u64,
+    requested_amount: u64
+) -> OcoutEncodeResult
+    reaches none
+{
+    let tag_valid: bool = outcome_tag >= HALT_REJECT && outcome_tag <= HALT_INTERNAL_FAILURE;
+    let space_valid: bool = coordinate_space <= SPACE_CANONICAL_SOURCE;
+    let code_space_matches: bool = match outcome_tag {
+        1u8 -> reject_code_space(outcome_code) == coordinate_space,
+        2u8 -> scalar_resource_space(outcome_code) == coordinate_space && scalar_resource_limit_allowed(outcome_code, selected_limit),
+        3u8 -> internal_code_space(outcome_code) == coordinate_space,
+        _ -> false
+    };
+    let coordinate_valid: bool = primary_coordinate <= OCREQ_INT32_MAX && (coordinate_space != SPACE_NONE || primary_coordinate == 0u64);
+    let scalars_valid: bool = match outcome_tag == HALT_INCOMPLETE {
+        true -> selected_limit < OCREQ_INT32_MAX && requested_amount <= OCREQ_INT32_MAX,
+        _ -> selected_limit == 0u64 && requested_amount == 0u64
+    };
+    let ordinals_valid: bool = (package_ordinal as u64) <= OCREQ_INT32_MAX && (unit_ordinal as u64) <= OCREQ_INT32_MAX && (coordinate_space == SPACE_CANONICAL_SOURCE
+        || (package_ordinal == 0u32 && unit_ordinal == 0u32));
+    let frame_length: u64 = match coordinate_space == SPACE_CANONICAL_SOURCE {
+        true -> OCOUT_SOURCE_FRAME_BYTES,
+        _ -> OCOUT_BASE_FRAME_BYTES
+    };
+    match tag_valid && space_valid && code_space_matches && coordinate_valid && scalars_valid && ordinals_valid && output.length >= frame_length {
+        false -> OcoutEncodeResult { encoded: false, length: 0u64 },
+        _ -> {
+            output[0u64] = 255u8;
+            output[1u64] = 79u8;
+            output[2u64] = 67u8;
+            output[3u64] = 79u8;
+            output[4u64] = 85u8;
+            output[5u64] = 84u8;
+            output[6u64] = 1u8;
+            output[7u64] = 0u8;
+            output[8u64] = outcome_tag;
+            output[9u64] = coordinate_space;
+            output[10u64] = 0u8;
+            output[11u64] = 0u8;
+            write_le_u32(output, 12u64, outcome_code);
+            write_le_u64_public(output, 16u64, primary_coordinate);
+            write_le_u64_public(output, 24u64, selected_limit);
+            write_le_u64_public(output, 32u64, requested_amount);
+            match coordinate_space == SPACE_CANONICAL_SOURCE {
+                true -> {
+                    write_le_u32(output, 40u64, package_ordinal);
+                    write_le_u32(output, 44u64, unit_ordinal);
+                },
+                _ -> {}
+            };
+            OcoutEncodeResult { encoded: true, length: frame_length }
+        }
+    }
+}

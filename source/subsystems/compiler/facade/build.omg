@@ -1,6 +1,7 @@
 use {omega}/build/dependency.omg;
 use compiler_facade_test.omg as facade_tests;
 use runtime_consent_test.omg as consent_tests;
+use standalone_request_test.omg as request_tests;
 
 machine build(
     builder: @mutable BuildPlan
@@ -17,4 +18,5 @@ machine build(
     _ = builder.tests.group::<|facade_tests|::CompilerFacadeTests::run>();
     _ = builder.tests.group::<|facade_tests|::CompilerFacadePipelineTests::run, |facade_tests|::with_facade_test_buffers>();
     _ = builder.tests.group::<|consent_tests|::RuntimeConsentTests::run>();
+    _ = builder.tests.group::<|request_tests|::StandaloneRequestTests::run>();
 }

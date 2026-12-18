@@ -1,0 +1,537 @@
+use standalone_request.omg as request;
+
+public trait StandaloneRequestTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+    ensures condition
+{
+    match condition {
+        true -> {},
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine put_u32(
+    buffer: @mutable [u8],
+    cursor: u64,
+    field_value: u32
+) -> u64
+    requires buffer.length >= 4u64 && cursor <= buffer.length - 4u64
+    reaches none
+    ensures result == cursor + 4u64 && result <= buffer.length
+{
+    buffer[cursor] = (field_value & 255u32) as u8;
+    buffer[cursor + 1u64] = ((field_value >> 8u32) & 255u32) as u8;
+    buffer[cursor + 2u64] = ((field_value >> 16u32) & 255u32) as u8;
+    buffer[cursor + 3u64] = ((field_value >> 24u32) & 255u32) as u8;
+    cursor + 4u64
+}
+
+machine poke_u32(
+    buffer: @mutable [u8],
+    offset: u64,
+    field_value: u32
+)
+    reaches none
+{
+    match buffer.length >= 4u64 && offset <= buffer.length - 4u64 {
+        true -> {
+            buffer[offset] = (field_value & 255u32) as u8;
+            buffer[offset + 1u64] = ((field_value >> 8u32) & 255u32) as u8;
+            buffer[offset + 2u64] = ((field_value >> 16u32) & 255u32) as u8;
+            buffer[offset + 3u64] = ((field_value >> 24u32) & 255u32) as u8;
+        },
+        _ -> {}
+    }
+}
+
+machine put_zeroes(
+    buffer: @mutable [u8],
+    cursor: u64,
+    byte_count: u64
+) -> u64
+    requires byte_count <= buffer.length && cursor <= buffer.length - byte_count
+    reaches none
+    terminates by byte_count
+    ensures result <= buffer.length
+{
+    transition byte_count > 0u64 {
+        true -> {
+            buffer[cursor] = 0u8;
+            put_zeroes(buffer, cursor + 1u64, byte_count - 1u64)
+        },
+        _ -> cursor
+    }
+}
+
+machine put_ocreq_header(
+    buffer: @mutable [u8],
+    subject_length: u32,
+    invocation_length: u32
+) -> u64
+    requires buffer.length >= 16u64
+    reaches none
+    ensures result == 16u64
+{
+    buffer[0u64] = 79u8;
+    buffer[1u64] = 67u8;
+    buffer[2u64] = 82u8;
+    buffer[3u64] = 69u8;
+    buffer[4u64] = 81u8;
+    buffer[5u64] = 1u8;
+    buffer[6u64] = 0u8;
+    buffer[7u64] = 0u8;
+    poke_u32(buffer, 8u64, subject_length);
+    poke_u32(buffer, 12u64, invocation_length);
+    16u64
+}
+
+// Build a canonical single-package GitLab request and return total byte length.
+// Offsets:
+// - package_role at 55 (16 + 4 + 5 + 12 + 4 + 4 + 4 + 4 = 53? Let's compute dynamically!)
+machine build_minimal_gitlab_request(
+    buffer: @mutable [u8]
+) -> u64
+    requires buffer.length >= 320u64
+    reaches none
+    ensures result >= 64u64 && result <= 300u64
+{
+    let subject_start: u64 = put_ocreq_header(buffer, 0u32, 0u32);
+    // packages count = 1
+    let after_pkg_count: u64 = put_u32(buffer, subject_start, 1u32);
+    let after_owner: u64 = put_u32(buffer, after_pkg_count, |request|::OWNER_NAMED);
+    let after_build: u64 = put_u32(buffer, after_owner, |request|::BUILD_LOCAL);
+    _ = put_zeroes(buffer, after_build, 32u64);
+    let after_core: u64 = after_build + 32u64;
+    // name = "a" (1 byte)
+    let after_name_len: u64 = put_u32(buffer, after_core, 1u32);
+    buffer[after_name_len] = 97u8;
+    let after_name: u64 = after_name_len + 1u64;
+    // lineage = GitLab(1) + path "g/p" (3 bytes) -> payload length 1 + 4 + 3 = 8
+    let after_lineage_len: u64 = put_u32(buffer, after_name, 8u32);
+    buffer[after_lineage_len] = 1u8;
+    let after_gl_len: u64 = put_u32(buffer, after_lineage_len + 1u64, 3u32);
+    buffer[after_gl_len] = 103u8;
+    buffer[after_gl_len + 1u64] = 47u8;
+    buffer[after_gl_len + 2u64] = 112u8;
+    let after_lineage: u64 = after_gl_len + 3u64;
+    // revision, tree, content, member = empty
+    let after_rev: u64 = put_u32(buffer, after_lineage, 0u32);
+    let after_tree: u64 = put_u32(buffer, after_rev, 0u32);
+    let after_content: u64 = put_u32(buffer, after_tree, 0u32);
+    let after_member: u64 = put_u32(buffer, after_content, 0u32);
+    // role = 1 (package)
+    let after_role: u64 = put_u32(buffer, after_member, |request|::ROLE_PACKAGE);
+    // snapshot count = 0
+    let after_snap: u64 = put_u32(buffer, after_role, 0u32);
+    // edge count = 0
+    let after_edges: u64 = put_u32(buffer, after_snap, 0u32);
+    // root_package = 0, root_role = 1 (package)
+    let after_root_pkg: u64 = put_u32(buffer, after_edges, 0u32);
+    let subject_end: u64 = put_u32(buffer, after_root_pkg, |request|::ROLE_PACKAGE);
+    // invocation: product = 4 (alpha_bootstrap_tape), target = "ab" (2 bytes), admissions = 0, commitment = 32 bytes
+    let after_product: u64 = put_u32(buffer, subject_end, |request|::PRODUCT_ALPHA_BOOTSTRAP_TAPE);
+    let after_target_len: u64 = put_u32(buffer, after_product, 2u32);
+    buffer[after_target_len] = 97u8;
+    buffer[after_target_len + 1u64] = 98u8;
+    let after_target: u64 = after_target_len + 2u64;
+    let after_adm: u64 = put_u32(buffer, after_target, 0u32);
+    _ = put_zeroes(buffer, after_adm, 32u64);
+    let total_end: u64 = after_adm + 32u64;
+    poke_u32(buffer, 8u64, (subject_end - subject_start) as u32);
+    poke_u32(buffer, 12u64, (total_end - subject_end) as u32);
+    total_end
+}
+
+machine test_tables_and_arithmetic()
+    crashes? Trap
+{
+    // Scalar-resource table: codes 1..38 + boundaries 0 and 39.
+    require_true(|request|::scalar_resource_space(0u32) == |request|::SPACE_UNASSIGNED);
+    require_true(|request|::scalar_resource_default_limit(0u32) == 0u64);
+    require_true(|request|::scalar_resource_space(1u32) == |request|::SPACE_REQUEST);
+    require_true(|request|::scalar_resource_default_limit(1u32) == 67108864u64);
+    require_true(|request|::scalar_resource_space(2u32) == |request|::SPACE_REQUEST);
+    require_true(|request|::scalar_resource_default_limit(2u32) == 1048576u64);
+    require_true(|request|::scalar_resource_space(3u32) == |request|::SPACE_CANONICAL_SOURCE);
+    require_true(|request|::scalar_resource_default_limit(3u32) == 4096u64);
+    require_true(|request|::scalar_resource_space(8u32) == |request|::SPACE_CANONICAL_SOURCE);
+    require_true(|request|::scalar_resource_default_limit(8u32) == 128u64);
+    require_true(|request|::scalar_resource_space(12u32) == |request|::SPACE_ARTIFACT);
+    require_true(|request|::scalar_resource_default_limit(12u32) == 16777212u64);
+    require_true(|request|::scalar_resource_space(13u32) == |request|::SPACE_ARTIFACT);
+    require_true(|request|::scalar_resource_default_limit(13u32) == 1864134u64);
+    require_true(|request|::scalar_resource_space(15u32) == |request|::SPACE_CANONICAL_SOURCE);
+    require_true(|request|::scalar_resource_default_limit(15u32) == 0u64);
+    require_true(|request|::scalar_resource_space(23u32) == |request|::SPACE_CANONICAL_SOURCE);
+    require_true(|request|::scalar_resource_space(24u32) == |request|::SPACE_NONE);
+    require_true(|request|::scalar_resource_space(25u32) == |request|::SPACE_NONE);
+    require_true(|request|::scalar_resource_space(26u32) == |request|::SPACE_REQUEST);
+    require_true(|request|::scalar_resource_default_limit(26u32) == 65536u64);
+    require_true(|request|::scalar_resource_space(27u32) == |request|::SPACE_INTERNAL_ROW);
+    require_true(|request|::scalar_resource_default_limit(27u32) == 128u64);
+    require_true(|request|::scalar_resource_default_limit(28u32) == 65536u64);
+    require_true(|request|::scalar_resource_default_limit(29u32) == 4096u64);
+    require_true(|request|::scalar_resource_default_limit(30u32) == 4096u64);
+    require_true(|request|::scalar_resource_default_limit(31u32) == 128u64);
+    require_true(|request|::scalar_resource_default_limit(32u32) == 32u64);
+    require_true(|request|::scalar_resource_default_limit(33u32) == 8u64);
+    require_true(|request|::scalar_resource_default_limit(34u32) == 65536u64);
+    require_true(|request|::scalar_resource_default_limit(35u32) == 65536u64);
+    require_true(|request|::scalar_resource_space(36u32) == |request|::SPACE_INTERNAL_ROW);
+    require_true(|request|::scalar_resource_default_limit(36u32) == 0u64);
+    require_true(|request|::scalar_resource_space(37u32) == |request|::SPACE_INTERNAL_ROW);
+    require_true(|request|::scalar_resource_default_limit(37u32) == 100000u64);
+    require_true(|request|::scalar_resource_space(38u32) == |request|::SPACE_INTERNAL_ROW);
+    require_true(|request|::scalar_resource_default_limit(38u32) == 64u64);
+    require_true(|request|::scalar_resource_space(39u32) == |request|::SPACE_UNASSIGNED);
+    require_true(|request|::scalar_resource_default_limit(39u32) == 0u64);
+
+    // Reject codes 1..97 + boundaries 0 and 98.
+    require_true(|request|::reject_code_space(0u32) == |request|::SPACE_UNASSIGNED);
+    require_true(|request|::reject_code_space(1u32) == |request|::SPACE_REQUEST);
+    require_true(|request|::reject_code_space(2u32) == |request|::SPACE_CANONICAL_SOURCE);
+    require_true(|request|::reject_code_space(10u32) == |request|::SPACE_CANONICAL_SOURCE);
+    require_true(|request|::reject_code_space(11u32) == |request|::SPACE_NONE);
+    require_true(|request|::reject_code_space(12u32) == |request|::SPACE_CANONICAL_SOURCE);
+    require_true(|request|::reject_code_space(97u32) == |request|::SPACE_CANONICAL_SOURCE);
+    require_true(|request|::reject_code_space(98u32) == |request|::SPACE_UNASSIGNED);
+
+    // InternalFailure code 1 + boundaries 0 and 2.
+    require_true(|request|::internal_code_space(0u32) == |request|::SPACE_UNASSIGNED);
+    require_true(|request|::internal_code_space(1u32) == |request|::SPACE_INTERNAL_ROW);
+    require_true(|request|::internal_code_space(2u32) == |request|::SPACE_UNASSIGNED);
+
+    // Bounded publication arithmetic.
+    require_true(|request|::clamp_public_u64(0u64) == 0u64);
+    require_true(|request|::clamp_public_u64(2147483647u64) == 2147483647u64);
+    require_true(|request|::clamp_public_u64(2147483648u64) == 2147483647u64);
+    require_true(|request|::saturating_public_sum(3u64, 4u64) == 7u64);
+    require_true(|request|::saturating_public_sum(2147483640u64, 8u64) == 2147483647u64);
+    require_true(|request|::saturating_public_sum(2147483647u64, 0u64) == 2147483647u64);
+    require_true(|request|::saturating_public_sum(2147483647u64, 1u64) == 2147483647u64);
+}
+
+machine test_ocout_encoding()
+    crashes? Trap
+{
+    mutable frame: [u8; 48];
+
+    // Complete-only publication: tag 0 never encodes an OCOUT frame.
+    let complete_res: |request|::OcoutEncodeResult = |request|::encode_ocout_frame(@mutable frame[..], 0u8, 0u8, 0u32, 0u64, 0u32, 0u32, 0u64, 0u64);
+    require_true(!complete_res.encoded && complete_res.length == 0u64);
+
+    // Reject malformed_request at offset 37 -> 40 bytes.
+    let reject_res: |request|::OcoutEncodeResult = |request|::encode_ocout_frame(@mutable frame[..], 1u8, 1u8, 1u32, 37u64, 0u32, 0u32, 0u64, 0u64);
+    require_true(reject_res.encoded && reject_res.length == 40u64);
+    require_true(frame[0u64] == 255u8 && frame[1u64] == 79u8 && frame[5u64] == 84u8);
+    require_true(frame[8u64] == 1u8 && frame[9u64] == 1u8 && frame[12u64] == 1u8 && frame[16u64] == 37u8);
+
+    // Incomplete parser_roots (space 4) -> 48 bytes with package/unit ordinals.
+    let source_res: |request|::OcoutEncodeResult = |request|::encode_ocout_frame(@mutable frame[..], 2u8, 4u8, 3u32, 1234u64, 5u32, 7u32, 4096u64, 4097u64);
+    require_true(source_res.encoded && source_res.length == 48u64);
+    require_true(frame[40u64] == 5u8 && frame[44u64] == 7u8);
+
+    // Incomplete proof_search_goal_steps (code 37): 100000 and 8192 valid, 8193 invalid.
+    let steps_full: |request|::OcoutEncodeResult = |request|::encode_ocout_frame(@mutable frame[..], 2u8, 3u8, 37u32, 9u64, 0u32, 0u32, 100000u64, 100001u64);
+    require_true(steps_full.encoded && steps_full.length == 40u64);
+    let steps_degraded: |request|::OcoutEncodeResult = |request|::encode_ocout_frame(@mutable frame[..], 2u8, 3u8, 37u32, 9u64, 0u32, 0u32, 8192u64, 8193u64);
+    require_true(steps_degraded.encoded && steps_degraded.length == 40u64);
+    let steps_bad: |request|::OcoutEncodeResult = |request|::encode_ocout_frame(@mutable frame[..], 2u8, 3u8, 37u32, 9u64, 0u32, 0u32, 8193u64, 8194u64);
+    require_true(!steps_bad.encoded);
+
+    // Incomplete proof_index_expansion_terms (code 38): policy 1..INT32_MAX-1 valid, 0 and INT32_MAX invalid.
+    let exp_default: |request|::OcoutEncodeResult = |request|::encode_ocout_frame(@mutable frame[..], 2u8, 3u8, 38u32, 11u64, 0u32, 0u32, 64u64, 65u64);
+    require_true(exp_default.encoded && exp_default.length == 40u64);
+    let exp_min: |request|::OcoutEncodeResult = |request|::encode_ocout_frame(@mutable frame[..], 2u8, 3u8, 38u32, 11u64, 0u32, 0u32, 1u64, 2u64);
+    require_true(exp_min.encoded);
+    let exp_zero: |request|::OcoutEncodeResult = |request|::encode_ocout_frame(@mutable frame[..], 2u8, 3u8, 38u32, 11u64, 0u32, 0u32, 0u64, 1u64);
+    require_true(!exp_zero.encoded);
+    let exp_max: |request|::OcoutEncodeResult = |request|::encode_ocout_frame(
+        @mutable frame[..],
+        2u8,
+        3u8,
+        38u32,
+        11u64,
+        0u32,
+        0u32,
+        2147483647u64,
+        2147483647u64
+    );
+    require_true(!exp_max.encoded);
+
+    // Noncanonical tuples: wrong space, nonzero ordinals on non-source, nonzero scalars on Reject.
+    require_true(!(|request|::encode_ocout_frame(@mutable frame[..], 1u8, 1u8, 2u32, 0u64, 0u32, 0u32, 0u64, 0u64).encoded));
+    require_true(!(|request|::encode_ocout_frame(@mutable frame[..], 1u8, 1u8, 1u32, 0u64, 1u32, 0u32, 0u64, 0u64).encoded));
+    require_true(!(|request|::encode_ocout_frame(@mutable frame[..], 1u8, 1u8, 1u32, 0u64, 0u32, 0u32, 1u64, 0u64).encoded));
+    require_true(!(|request|::encode_ocout_frame(@mutable frame[..], 2u8, 0u8, 25u32, 1u64, 0u32, 0u32, 0u64, 0u64).encoded));
+    require_true(!(|request|::encode_ocout_frame(@mutable frame[..], 3u8, 3u8, 2u32, 0u64, 0u32, 0u32, 0u64, 0u64).encoded));
+}
+
+machine test_ocreq_structure_and_vectors()
+    crashes? Trap
+{
+    mutable buffer: [u8; 320];
+    let total_length: u64 = build_minimal_gitlab_request(@mutable buffer[..]);
+
+    // Valid minimal request passes phases 0, 1, 2, and 6.
+    let valid: |request|::RequestStructureResult = |request|::check_ocreq_structure(@buffer[0u64..total_length]);
+    require_true(valid.complete);
+    require_true(valid.package_count == 1u32);
+    require_true(valid.edge_count == 0u32);
+    require_true(valid.root_package == 0u32);
+    require_true(valid.root_role == |request|::ROLE_PACKAGE);
+    require_true(valid.product == |request|::PRODUCT_ALPHA_BOOTSTRAP_TAPE);
+    require_true(valid.admission_count == 0u32);
+    require_true(valid.outcome_tag == |request|::HALT_COMPLETE);
+
+    // Phase 0: empty, short valid prefix, short invalid prefix, bad magic, trailing byte.
+    let empty_res: |request|::RequestStructureResult = |request|::check_ocreq_structure(@buffer[0u64..0u64]);
+    require_true(!empty_res.complete && empty_res.outcome_code == 1u32 && empty_res.outcome_coordinate == 0u64);
+
+    let short_ok_prefix: |request|::RequestStructureResult = |request|::check_ocreq_structure(@buffer[0u64..4u64]);
+    require_true(!short_ok_prefix.complete && short_ok_prefix.outcome_coordinate == 4u64);
+
+    mutable short_bad: [u8; 4];
+    short_bad[0u64] = 79u8;
+    short_bad[1u64] = 67u8;
+    short_bad[2u64] = 82u8;
+    short_bad[3u64] = 88u8;
+    let short_bad_res: |request|::RequestStructureResult = |request|::check_ocreq_structure(@short_bad[..]);
+    require_true(!short_bad_res.complete && short_bad_res.outcome_coordinate == 3u64);
+
+    buffer[total_length] = 0u8;
+    let trailing_res: |request|::RequestStructureResult = |request|::check_ocreq_structure(@buffer[0u64..total_length + 1u64]);
+    require_true(!trailing_res.complete && trailing_res.outcome_coordinate == total_length);
+
+    // Phase 0: high-bit subject length rejects at offset 8.
+    let saved_b11: u8 = buffer[11u64];
+    buffer[11u64] = 128u8;
+    let high_bit_res: |request|::RequestStructureResult = |request|::check_ocreq_structure(@buffer[0u64..total_length]);
+    require_true(!high_bit_res.complete && high_bit_res.outcome_coordinate == 8u64);
+    buffer[11u64] = saved_b11;
+
+    // Phase 1: check_envelope_capacities exact and adjacent boundaries.
+    let env_subj_exact: |request|::RequestEnvelope = |request|::RequestEnvelope {
+        complete: true,
+        error_offset: 0u64,
+        subject_start: 16u64,
+        subject_end: 16u64 + 67108864u64,
+        invocation_start: 16u64 + 67108864u64,
+        invocation_end: 16u64 + 67108864u64 + 1048576u64
+    };
+    require_true(|request|::check_envelope_capacities(env_subj_exact) == 0u32);
+
+    let env_subj_over: |request|::RequestEnvelope = |request|::RequestEnvelope {
+        complete: true,
+        error_offset: 0u64,
+        subject_start: 16u64,
+        subject_end: 16u64 + 67108865u64,
+        invocation_start: 16u64 + 67108865u64,
+        invocation_end: 16u64 + 67108865u64
+    };
+    require_true(|request|::check_envelope_capacities(env_subj_over) == 1u32);
+
+    let env_inv_over: |request|::RequestEnvelope = |request|::RequestEnvelope {
+        complete: true,
+        error_offset: 0u64,
+        subject_start: 16u64,
+        subject_end: 16u64,
+        invocation_start: 16u64,
+        invocation_end: 16u64 + 1048577u64
+    };
+    require_true(|request|::check_envelope_capacities(env_inv_over) == 2u32);
+
+    // Phase 6: adjacent unassigned product tag 5 rejects at invocation start.
+    let subject_len: u64 = (buffer[8u64] as u64) + ((buffer[9u64] as u64) * 256u64);
+    let product_offset: u64 = 16u64 + subject_len;
+    require_true(product_offset <= 252u64);
+    poke_u32(@mutable buffer[..], product_offset, 5u32);
+    let bad_product: |request|::RequestStructureResult = |request|::check_ocreq_structure(@buffer[0u64..total_length]);
+    require_true(!bad_product.complete && bad_product.outcome_tag == 1u8 && bad_product.outcome_code == 1u32 && bad_product.outcome_coordinate == product_offset);
+    poke_u32(@mutable buffer[..], product_offset, |request|::PRODUCT_ALPHA_BOOTSTRAP_TAPE);
+}
+
+public machine run_tables_and_arithmetic()
+    satisfies StandaloneRequestTests::run
+    crashes? Trap
+{
+    test_tables_and_arithmetic();
+}
+
+public machine run_ocout_encoding()
+    satisfies StandaloneRequestTests::run
+    crashes? Trap
+{
+    test_ocout_encoding();
+}
+
+public machine run_ocreq_structure_and_vectors()
+    satisfies StandaloneRequestTests::run
+    crashes? Trap
+{
+    test_ocreq_structure_and_vectors();
+}
+
+machine build_rich_request(
+    buffer: @mutable [u8],
+    lineage_tag: u8,
+    snapshot_kind: u32,
+    edge_scope: u32,
+    admission_count: u32
+) -> u64
+    requires buffer.length >= 320u64
+    reaches none
+    ensures result >= 64u64 && result <= 300u64
+{
+    let subject_start: u64 = put_ocreq_header(buffer, 0u32, 0u32);
+    let after_pkg_count: u64 = put_u32(buffer, subject_start, 1u32);
+    let after_owner: u64 = put_u32(buffer, after_pkg_count, |request|::OWNER_NAMED);
+    let after_build: u64 = put_u32(buffer, after_owner, |request|::BUILD_LOCAL);
+    _ = put_zeroes(buffer, after_build, 32u64);
+    let after_core: u64 = after_build + 32u64;
+    // name = "p"
+    let after_name_len: u64 = put_u32(buffer, after_core, 1u32);
+    buffer[after_name_len] = 112u8;
+    let after_name: u64 = after_name_len + 1u64;
+    // lineage payload based on lineage_tag:
+    // 0: GitHub ("o", "r") -> 1 + 5 + 5 = 11 bytes
+    // 2: Git SSH with user "u", host "h", port 2222, repo "r" -> 1 + 1 + 1 + 5 + 5 + 1 + 2 + 5 = 21 bytes
+    // 3/4/5: 32-byte digest + path "m" -> 1 + 32 + 5 = 38 bytes
+    // default (1 or invalid 6): tag + path "r" -> 6 bytes
+    let after_lineage: u64 = match lineage_tag {
+        0u8 -> {
+            let start: u64 = put_u32(buffer, after_name, 11u32);
+            buffer[start] = 0u8;
+            let s1: u64 = put_u32(buffer, start + 1u64, 1u32);
+            buffer[s1] = 111u8;
+            let s2: u64 = put_u32(buffer, s1 + 1u64, 1u32);
+            buffer[s2] = 114u8;
+            s2 + 1u64
+        },
+        2u8 -> {
+            let start: u64 = put_u32(buffer, after_name, 21u32);
+            buffer[start] = 2u8;
+            buffer[start + 1u64] = 1u8;
+            buffer[start + 2u64] = 1u8;
+            let s1: u64 = put_u32(buffer, start + 3u64, 1u32);
+            buffer[s1] = 117u8;
+            let s2: u64 = put_u32(buffer, s1 + 1u64, 1u32);
+            buffer[s2] = 104u8;
+            buffer[s2 + 1u64] = 1u8;
+            buffer[s2 + 2u64] = 174u8;
+            buffer[s2 + 3u64] = 8u8;
+            let s3: u64 = put_u32(buffer, s2 + 4u64, 1u32);
+            buffer[s3] = 114u8;
+            s3 + 1u64
+        },
+        3u8 -> {
+            let start: u64 = put_u32(buffer, after_name, 38u32);
+            buffer[start] = 3u8;
+            _ = put_zeroes(buffer, start + 1u64, 32u64);
+            let s1: u64 = put_u32(buffer, start + 33u64, 1u32);
+            buffer[s1] = 109u8;
+            s1 + 1u64
+        },
+        _ -> {
+            let start: u64 = put_u32(buffer, after_name, 6u32);
+            buffer[start] = lineage_tag;
+            let s1: u64 = put_u32(buffer, start + 1u64, 1u32);
+            buffer[s1] = 114u8;
+            s1 + 1u64
+        }
+    };
+    let after_rev: u64 = put_u32(buffer, after_lineage, 0u32);
+    let after_tree: u64 = put_u32(buffer, after_rev, 0u32);
+    let after_content: u64 = put_u32(buffer, after_tree, 0u32);
+    let after_member: u64 = put_u32(buffer, after_content, 0u32);
+    let after_role: u64 = put_u32(buffer, after_member, |request|::ROLE_APPLICATION);
+    // 1 snapshot row
+    let after_snap_count: u64 = put_u32(buffer, after_role, 1u32);
+    let after_snap_kind: u64 = put_u32(buffer, after_snap_count, snapshot_kind);
+    let after_snap_path_len: u64 = put_u32(buffer, after_snap_kind, 1u32);
+    buffer[after_snap_path_len] = 97u8;
+    let after_snap_path: u64 = after_snap_path_len + 1u64;
+    let after_snap: u64 = match snapshot_kind {
+        2u32 -> {
+            let s1: u64 = put_u32(buffer, after_snap_path, 1u32);
+            put_u32(buffer, s1, 0u32)
+        },
+        3u32 -> put_u32(buffer, after_snap_path, 0u32),
+        _ -> after_snap_path
+    };
+    // 1 edge row
+    let after_edge_count: u64 = put_u32(buffer, after_snap, 1u32);
+    let after_req: u64 = put_u32(buffer, after_edge_count, 0u32);
+    let after_scope: u64 = put_u32(buffer, after_req, edge_scope);
+    let after_alias: u64 = put_u32(buffer, after_scope, 0u32);
+    let after_target: u64 = put_u32(buffer, after_alias, 0u32);
+    let after_root_pkg: u64 = put_u32(buffer, after_target, 0u32);
+    let subject_end: u64 = put_u32(buffer, after_root_pkg, |request|::ROLE_APPLICATION);
+    // invocation
+    let after_product: u64 = put_u32(buffer, subject_end, |request|::PRODUCT_CHECK);
+    let after_prof: u64 = put_u32(buffer, after_product, 0u32);
+    let after_adm_count: u64 = put_u32(buffer, after_prof, admission_count);
+    let after_adm: u64 = match admission_count == 1u32 {
+        true -> {
+            let s1: u64 = put_u32(buffer, after_adm_count, 1u32);
+            put_u32(buffer, s1, 0u32)
+        },
+        _ -> after_adm_count
+    };
+    _ = put_zeroes(buffer, after_adm, 32u64);
+    let total_end: u64 = after_adm + 32u64;
+    poke_u32(buffer, 8u64, (subject_end - subject_start) as u32);
+    poke_u32(buffer, 12u64, (total_end - subject_end) as u32);
+    total_end
+}
+
+public machine run_lineage_snapshot_edge_vectors()
+    satisfies StandaloneRequestTests::run
+    crashes? Trap
+{
+    mutable buffer: [u8; 320];
+
+    // GitHub + directory + product edge
+    let len_gh: u64 = build_rich_request(@mutable buffer[..], 0u8, 1u32, 1u32, 0u32);
+    let res_gh: |request|::RequestStructureResult = |request|::check_ocreq_structure(@buffer[0u64..len_gh]);
+    require_true(res_gh.complete && res_gh.edge_count == 1u32 && res_gh.root_role == 2u32 && res_gh.product == 1u32);
+
+    // Git SSH (with user + port) + regular_file + build edge
+    let len_git: u64 = build_rich_request(@mutable buffer[..], 2u8, 2u32, 2u32, 0u32);
+    let res_git: |request|::RequestStructureResult = |request|::check_ocreq_structure(@buffer[0u64..len_git]);
+    require_true(res_git.complete && res_git.edge_count == 1u32);
+
+    // Workspace (32-byte digest) + symbolic_link + product edge
+    let len_ws: u64 = build_rich_request(@mutable buffer[..], 3u8, 3u32, 1u32, 0u32);
+    let res_ws: |request|::RequestStructureResult = |request|::check_ocreq_structure(@buffer[0u64..len_ws]);
+    require_true(res_ws.complete);
+
+    // Adjacent invalid lineage tag 6 refuses at lineage payload start (offset 16 + 4 + 5 + 4 = 29).
+    let len_bad_lin: u64 = build_rich_request(@mutable buffer[..], 6u8, 1u32, 1u32, 0u32);
+    let res_bad_lin: |request|::RequestStructureResult = |request|::check_ocreq_structure(@buffer[0u64..len_bad_lin]);
+    require_true(!res_bad_lin.complete && res_bad_lin.outcome_code == 1u32 && res_bad_lin.outcome_coordinate == 69u64);
+
+    // Adjacent invalid snapshot kind 4 refuses.
+    let len_bad_snap: u64 = build_rich_request(@mutable buffer[..], 1u8, 4u32, 1u32, 0u32);
+    let res_bad_snap: |request|::RequestStructureResult = |request|::check_ocreq_structure(@buffer[0u64..len_bad_snap]);
+    require_true(!res_bad_snap.complete && res_bad_snap.outcome_code == 1u32);
+
+    // Adjacent invalid edge scope 3 refuses.
+    let len_bad_scope: u64 = build_rich_request(@mutable buffer[..], 1u8, 1u32, 3u32, 0u32);
+    let res_bad_scope: |request|::RequestStructureResult = |request|::check_ocreq_structure(@buffer[0u64..len_bad_scope]);
+    require_true(!res_bad_scope.complete && res_bad_scope.outcome_code == 1u32);
+
+    // Non-empty admission row refuses (no admission kinds assigned in V1).
+    let len_bad_adm: u64 = build_rich_request(@mutable buffer[..], 1u8, 1u32, 1u32, 1u32);
+    let res_bad_adm: |request|::RequestStructureResult = |request|::check_ocreq_structure(@buffer[0u64..len_bad_adm]);
+    require_true(!res_bad_adm.complete && res_bad_adm.outcome_code == 1u32);
+}

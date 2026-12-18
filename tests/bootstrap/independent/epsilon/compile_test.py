@@ -259,6 +259,88 @@ def stored_customers(work, observe, compile_delta, reference, compiler, pack):
         assert fields[:6] == (0, offset, 0, 0, 0, 0), (offset, fields)
         assert fields[6:8] == (0, offset), (offset, fields)
 
+    # Short prefix, high-bit length, trailing byte, and adjacent unassigned tag vectors.
+    subject_length = int.from_bytes(valid[8:12], 'little')
+    product_offset = 16 + subject_length
+    bad_product = bytearray(valid)
+    bad_product[product_offset:product_offset + 4] = struct.pack('<I', 5)
+    high_subject = bytearray(valid)
+    high_subject[11] = 0x80
+    high_invocation = bytearray(valid)
+    high_invocation[15] = 0x80
+    for label, payload, expected_offset in (
+            ('short-valid-prefix', b'OCRE', 4),
+            ('short-bad-prefix', b'OCRX', 3),
+            ('single-bad-byte', b'X', 0),
+            ('trailing-byte', valid + b'\x00', len(valid)),
+            ('high-bit-subject-len', bytes(high_subject), 8),
+            ('high-bit-invocation-len', bytes(high_invocation), 12),
+            ('adjacent-product-tag-5', bytes(bad_product), product_offset)):
+        reply = observe(executable, payload)
+        assert reply[:5] == b'\0' + struct.pack('<i', 42), label
+        fields = struct.unpack('<14i', reply[5:])
+        assert fields[6:8] == (0, expected_offset), (label, fields)
+        assert fields[8:12] == (1, 1, 1, expected_offset), (label, fields)
+
+    # Verify outcome.epsilon scalar-resource table (codes 1..38), Reject/InternalFailure
+    # spaces, bounded arithmetic, and Complete-only / canonical OCOUT V1 encoding.
+    outcome_main = b'''
+data Main {
+    console: Console;
+    frame: OmegaOutcomeFrame;
+}
+machine Main::main(@mutable self) {
+    assert omega_compiler_resource_space(0) == -1;
+    assert omega_compiler_resource_space(1) == 1;
+    assert omega_compiler_resource_limit(1) == 67108864;
+    assert omega_compiler_resource_space(2) == 1;
+    assert omega_compiler_resource_limit(2) == 1048576;
+    assert omega_compiler_resource_space(26) == 1;
+    assert omega_compiler_resource_limit(26) == 65536;
+    assert omega_compiler_resource_space(27) == 3;
+    assert omega_compiler_resource_limit(27) == 128;
+    assert omega_compiler_resource_space(36) == 3;
+    assert omega_compiler_resource_limit(36) == 0;
+    assert omega_compiler_resource_space(37) == 3;
+    assert omega_compiler_resource_limit(37) == 100000;
+    assert omega_compiler_resource_space(38) == 3;
+    assert omega_compiler_resource_limit(38) == 64;
+    assert omega_compiler_resource_space(39) == -1;
+    assert omega_compiler_resource_limit(39) == 0;
+    assert omega_reject_code_space(0) == -1;
+    assert omega_reject_code_space(1) == 1;
+    assert omega_reject_code_space(11) == 0;
+    assert omega_reject_code_space(97) == 4;
+    assert omega_reject_code_space(98) == -1;
+    assert omega_internal_code_space(1) == 3;
+    assert omega_internal_code_space(2) == -1;
+    assert omega_saturating_i32_sum(3, 4) == 7;
+    assert omega_saturating_i32_sum(2147483640, 8) == 2147483647;
+    assert omega_saturating_i32_sum(-1, 5) == -1;
+    assert self.frame.encode(0, 0, 0, 0, 0, 0, 0, 0) == 0;
+    assert self.frame.encode(1, 1, 1, 37, 0, 0, 0, 0) == 1;
+    assert self.frame.length == 40;
+    assert self.frame.encode(2, 4, 3, 1234, 5, 7, 4096, 4097) == 1;
+    assert self.frame.length == 48;
+    assert self.frame.encode(2, 3, 37, 9, 0, 0, 100000, 100001) == 1;
+    assert self.frame.encode(2, 3, 37, 9, 0, 0, 8192, 8193) == 1;
+    assert self.frame.encode(2, 3, 37, 9, 0, 0, 8193, 8194) == 0;
+    assert self.frame.encode(2, 3, 38, 11, 0, 0, 64, 65) == 1;
+    assert self.frame.encode(2, 3, 38, 11, 0, 0, 1, 2) == 1;
+    assert self.frame.encode(2, 3, 38, 11, 0, 0, 2147483646, 2147483647) == 1;
+    assert self.frame.encode(2, 3, 38, 11, 0, 0, 0, 1) == 0;
+    assert self.frame.encode(2, 3, 38, 11, 0, 0, 2147483647, 2147483647) == 0;
+    self.console.exit_process(42);
+}
+'''
+    outcome_source = ((base / 'representations.epsilon').read_bytes()
+                      + (base / 'request/request_and_utf8.epsilon').read_bytes()
+                      + (base / 'request/outcome.epsilon').read_bytes()
+                      + boundary + outcome_main)
+    outcome_exe, _ = program(outcome_source, 'outcome-target')
+    outcome_reply = observe(outcome_exe, b'')
+    assert outcome_reply == b'\0' + struct.pack('<i', 42), outcome_reply[:40].hex()
+
     # The production keyword classifier compares its actual literal views.
     lexer = (base / 'source-to-tokens/scan.epsilon').read_bytes()
     source = ((base / 'representations.epsilon').read_bytes()
