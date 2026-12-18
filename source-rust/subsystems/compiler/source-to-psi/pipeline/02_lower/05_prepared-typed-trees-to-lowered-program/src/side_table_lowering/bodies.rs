@@ -472,6 +472,7 @@ fn lower_single_machine(
             None,
         ));
     };
+    scratch.names.state = state.name.as_str(context.syntax).to_owned();
     scratch
         .spec_type_args
         .extend_from_slice(context.plan_type_args(&plan));
@@ -711,11 +712,22 @@ fn lower_single_machine(
         // A single written statement can emit several arms and temporaries.
         // Keep its ordinal before partitioning changes the lowered sequence.
         for statement in &lowered_statements[first..] {
-            if let Statement::Arm { source, target, .. } = statement
-                && !matches!(target, Target::Crash(_))
-                && let Some(span) = source.span()
-            {
-                lowerer.names.exits.push((span, index));
+            if let Statement::Arm { source, target, .. } = statement {
+                if !matches!(target, Target::Crash(_))
+                    && let Some(span) = source.span()
+                {
+                    lowerer.names.exits.push((span, index));
+                }
+                // A transition's exit span can include the guard. The proof
+                // site belongs to the returned value expression alone.
+                if let Target::Value(value) = target
+                    && value.result.is_some()
+                    && let Some(span) = value.source.span()
+                {
+                    lowerer
+                        .names
+                        .push_binding(span, terminal_check_tables::names::BinderRef::ReturnValue);
+                }
             }
         }
     }
@@ -2236,14 +2248,14 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             value_type,
                         );
                     }
+                    let init_source = init_expr.source;
+                    if let Some(span) = init_source.span() {
+                        let binder = self
+                            .names
+                            .intern_local_binder(local.name.as_str(self.context.syntax));
+                        self.names.push_binding(span, binder);
+                    }
                     if is_stored_ref_local {
-                        let init_source = init_expr.source;
-                        if let Some(span) = init_source.span() {
-                            let binder = self
-                                .names
-                                .intern_local_binder(local.name.as_str(self.context.syntax));
-                            self.names.push_binding(span, binder);
-                        }
                         self.coerce_reference_field_value(&mut init_expr, value_type, init_source);
                     }
                     if local.relevance == language_core::BindingRelevance::Erased {
