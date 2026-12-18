@@ -1,13 +1,13 @@
 use {source_files}/source_files.omg as files;
 use {wire}/hashes/digest_encoder.omg as dde;
-use source_bytes.omg;
+use store/source_bytes.omg;
 use {omega_diagnostics}/diagnostic.omg;
-use batch_paging.omg as paging_mod;
-use toolchain_store.omg;
-use parsed_unit_table.omg as units;
-use import_advisories.omg as imports;
+use batch/batch_paging.omg as paging_mod;
+use store/toolchain_store.omg;
+use batch/parsed_unit_table.omg as units;
+use batch/import_advisories.omg as imports;
 use {compiler_driver_advisories}/advisories.omg;
-use parse_source_batch_entrypoints.omg as psbe;
+use parse_source_batch.omg as psbe;
 
 public trait CompilerDriverParseSourceBatchTests {
     machine run()

@@ -1,16 +1,21 @@
-// Canonical entrypoint facade for `compiler_driver_parse_source_batch`, wiring
-// the `parsed_files` subpackage and all 5 direct modules (`batch_paging`,
-// `import_advisories`, `parsed_unit_table`, `source_bytes`, and
-// `toolchain_store`).
+// Entry point for source-batch parsing support (`compiler_driver_parse_source_batch`).
+//
+// Directory map:
+// - `batch/`: batch paging (`batch_paging.omg`), import advisories (`import_advisories.omg`),
+//   and parsed-unit tables (`parsed_unit_table.omg`).
+// - `store/`: source byte matching (`source_bytes.omg`) and retained parse store
+//   (`toolchain_store.omg`).
+// - `parsed_files/`: parsed-file selection subpackage.
+// - `parse_source_batch.omg`: unified package entrypoints.
 
 use {compiler_driver_advisories}/advisories.omg;
 use {compiler_driver_parsed_files}/parsed_files.omg as pf;
 use {source_files}/source_files.omg as files;
-use batch_paging.omg as psb_bp;
-use import_advisories.omg as psb_ia;
-use parsed_unit_table.omg as psb_put;
-use source_bytes.omg as psb_sb;
-use toolchain_store.omg as psb_ts;
+use batch/batch_paging.omg as psb_bp;
+use batch/import_advisories.omg as psb_ia;
+use batch/parsed_unit_table.omg as psb_put;
+use store/source_bytes.omg as psb_sb;
+use store/toolchain_store.omg as psb_ts;
 
 public machine psb_select_single_parsed_file_ok(
     source_id: u64,

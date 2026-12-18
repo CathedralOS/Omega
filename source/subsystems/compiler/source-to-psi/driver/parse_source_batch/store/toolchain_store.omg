@@ -1,7 +1,7 @@
 use {source_files}/source_files.omg as files;
 use {wire}/hashes/digest_encoder.omg as dde;
 use {compiler_build_inputs_core_artifact_store}/core_artifact_store.omg as backend;
-use source_bytes.omg;
+use store/source_bytes.omg;
 
 // In-process portion of parse_source_batch/toolchain_store.rs. Callers
 // retain the captured byte arena for the lifetime of the store.

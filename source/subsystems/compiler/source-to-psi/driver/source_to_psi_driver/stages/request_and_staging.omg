@@ -9,8 +9,8 @@ use {compiler_driver_entry_targets_and_contracts}/entry_contracts.omg;
 use {compiler_driver_entry_targets_and_contracts}/entry_shapes.omg;
 use {compiler_driver_entry_targets_and_contracts}/source_targets.omg;
 use {compiler_driver_layout_scopes_and_unit_table}/layout_scopes_and_unit_table.omg as layout_scopes;
-use {compiler_driver_parse_source_batch}/batch_paging.omg;
-use {compiler_driver_parse_source_batch}/parsed_unit_table.omg;
+use {compiler_driver_parse_source_batch}/batch/batch_paging.omg;
+use {compiler_driver_parse_source_batch}/batch/parsed_unit_table.omg;
 use {compiler_driver_parsed_files}/parsed_files.omg;
 use {compiler_driver_product_declarations}/product_declarations.omg;
 
