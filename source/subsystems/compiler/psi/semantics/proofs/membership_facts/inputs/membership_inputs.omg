@@ -62,6 +62,21 @@ public data DeclaredScalarDomain [copy] {
     domain_id: u64;
 }
 
+public data ExpandAlternativesResult [copy] {
+    ok: bool;
+    count: u64;
+}
+
+public data DomainSupplyResult [copy] {
+    ok: bool;
+    supplies: bool;
+}
+
+public data InputEntailmentResult [copy] {
+    ok: bool;
+    entails: bool;
+}
+
 public machine bit_u64(
     idx: u64
 ) -> u64 {
@@ -149,15 +164,16 @@ public machine bind_formal_input(
     }
 }
 
-/// 1:1 port of `inputs::selected_alternative_span`: locates the first
+/// Caller-parameterized `selected_alternative_span`: locates the first
 /// `SEG_RUNTIME_INDEX` in the formal's actual argument path and checks
-/// `1 <= array_len <= MAX_SELECTED_ALTERNATIVES`.
-public machine selected_alternative_span(
+/// `1 <= array_len <= max_alternatives`.
+public machine selected_alternative_span_with_limit(
     formal_places: @[u64],
     row: MembershipRow,
     arg_path: @[ArgPathSeg],
     is_fixed_array: bool,
-    array_len: u64
+    array_len: u64,
+    max_alternatives: u64
 ) -> SelectedSpan {
     let none: SelectedSpan = SelectedSpan {
         found: false,
@@ -165,7 +181,7 @@ public machine selected_alternative_span(
         split_pos: 0u64,
         array_len: 0u64
     };
-    match row.is_scalar_value || row.domain_kind != DOM_STRUCTURAL || !is_fixed_array || array_len == 0u64 || array_len > MAX_SELECTED_ALTERNATIVES {
+    match row.is_scalar_value || row.domain_kind != DOM_STRUCTURAL || !is_fixed_array || array_len == 0u64 || array_len > max_alternatives {
         true -> none,
         _ -> {
             let pidx: u64 = find_place(formal_places, row.formal_id, 0u64);
@@ -223,17 +239,33 @@ public machine selected_alternative_span(
     }
 }
 
-/// 1:1 port of the single-path in-place substitution loop in `inputs::bind`:
+/// 1:1 port of `inputs::selected_alternative_span`: locates the first
+/// `SEG_RUNTIME_INDEX` in the formal's actual argument path and checks
+/// `1 <= array_len <= MAX_SELECTED_ALTERNATIVES`.
+public machine selected_alternative_span(
+    formal_places: @[u64],
+    row: MembershipRow,
+    arg_path: @[ArgPathSeg],
+    is_fixed_array: bool,
+    array_len: u64
+) -> SelectedSpan {
+    selected_alternative_span_with_limit(formal_places, row, arg_path, is_fixed_array, array_len, MAX_SELECTED_ALTERNATIVES)
+}
+
+/// Fail-closed single-path in-place substitution into caller-owned `out_indices`:
 /// substitutes `FixedIndex(0..span.array_len)` at `span.split_pos` and records
 /// the emitted fixed-index elements into `out_indices`.
-public machine expand_selected_alternatives(
+public machine expand_selected_alternatives_into(
     span: SelectedSpan,
     path_buf: @mutable [ArgPathSeg],
     out_indices: @mutable [u64]
-) -> u64 {
+) -> ExpandAlternativesResult {
     match !span.found || span.split_pos >= path_buf.length || span.array_len > out_indices.length {
-        true -> 0u64,
-        _ -> emit(span.split_pos, span.array_len, path_buf, out_indices, 0u64)
+        true -> ExpandAlternativesResult { ok: false, count: 0u64 },
+        _ -> {
+            let count: u64 = emit(span.split_pos, span.array_len, path_buf, out_indices, 0u64);
+            ExpandAlternativesResult { ok: true, count: count }
+        }
     }
 
     machine emit(
@@ -259,11 +291,146 @@ public machine expand_selected_alternatives(
     }
 }
 
-/// 1:1 port of `inputs::entails`: rebases every selected callable input
-/// requirement onto the public signature's matching formal index and checks
-/// satisfaction via `provided` + transitive `domain_edges` + non-case
-/// `declared_scalar_domains`.
-public machine check_input_entailment(
+/// 1:1 port of the single-path in-place substitution loop in `inputs::bind`:
+/// substitutes `FixedIndex(0..span.array_len)` at `span.split_pos` and records
+/// the emitted fixed-index elements into `out_indices`.
+public machine expand_selected_alternatives(
+    span: SelectedSpan,
+    path_buf: @mutable [ArgPathSeg],
+    out_indices: @mutable [u64]
+) -> u64 {
+    let res: ExpandAlternativesResult = expand_selected_alternatives_into(span, path_buf, out_indices);
+    match res.ok {
+        true -> res.count,
+        _ -> 0u64
+    }
+}
+
+data DomainExpandStep [copy] {
+    ok: bool;
+    found: bool;
+    tail: u64;
+}
+
+/// Unbounded transitive domain-implication reachability over arbitrary `u64`
+/// domain IDs using caller-owned BFS scratch `visited`. Fails closed
+/// (`ok: false, supplies: false`) if `visited` cannot hold all discovered
+/// domain IDs along the search.
+public machine domain_supplies_into(
+    edges: @[DomainEdge],
+    kind: u8,
+    actual_id: u64,
+    required_id: u64,
+    visited: @mutable [u64]
+) -> DomainSupplyResult {
+    match actual_id == required_id {
+        true -> DomainSupplyResult { ok: true, supplies: true },
+        _ ->
+            match visited.length == 0u64 {
+                true -> DomainSupplyResult { ok: false, supplies: false },
+                _ -> {
+                    visited[0u64] = actual_id;
+                    bfs_loop(edges, kind, required_id, visited, 0u64, 1u64)
+                }
+            }
+    }
+
+    machine contains_u64(
+        buf: @mutable [u64],
+        len: u64,
+        target: u64,
+        idx: u64
+    ) -> bool
+        requires len <= buf.length
+        requires idx <= len
+        terminates by len - idx
+    {
+        transition idx < len {
+            false -> false,
+            true ->
+                match buf[idx] == target {
+                    true -> true,
+                    _ -> contains_u64(buf, len, target, idx + 1u64)
+                }
+        }
+    }
+
+    machine expand_node(
+        edges: @[DomainEdge],
+        kind: u8,
+        cur: u64,
+        required_id: u64,
+        visited: @mutable [u64],
+        tail: u64,
+        ei: u64
+    ) -> DomainExpandStep
+        requires tail <= visited.length
+        requires ei <= edges.length
+        ensures result.tail >= tail && result.tail <= visited.length
+        terminates by edges.length - ei
+    {
+        transition ei < edges.length {
+            false -> DomainExpandStep { ok: true, found: false, tail: tail },
+            true -> {
+                let e: DomainEdge = edges[ei];
+                match e.domain_kind == kind && e.from_id == cur {
+                    false -> expand_node(edges, kind, cur, required_id, visited, tail, ei + 1u64),
+                    true ->
+                        match e.req_id == required_id {
+                            true -> DomainExpandStep { ok: true, found: true, tail: tail },
+                            _ ->
+                                match contains_u64(visited, tail, e.req_id, 0u64) {
+                                    true -> expand_node(edges, kind, cur, required_id, visited, tail, ei + 1u64),
+                                    _ ->
+                                        match tail >= visited.length {
+                                            true -> DomainExpandStep { ok: false, found: false, tail: tail },
+                                            _ -> {
+                                                visited[tail] = e.req_id;
+                                                expand_node(edges, kind, cur, required_id, visited, tail + 1u64, ei + 1u64)
+                                            }
+                                        }
+                                }
+                        }
+                }
+            }
+        }
+    }
+
+    machine bfs_loop(
+        edges: @[DomainEdge],
+        kind: u8,
+        required_id: u64,
+        visited: @mutable [u64],
+        head: u64,
+        tail: u64
+    ) -> DomainSupplyResult
+        requires head <= tail
+        requires tail <= visited.length
+        terminates by visited.length - head
+    {
+        transition head < tail {
+            false -> DomainSupplyResult { ok: true, supplies: false },
+            true -> {
+                let cur: u64 = visited[head];
+                let step: DomainExpandStep = expand_node(edges, kind, cur, required_id, visited, tail, 0u64);
+                match !step.ok {
+                    true -> DomainSupplyResult { ok: false, supplies: false },
+                    _ ->
+                        match step.found {
+                            true -> DomainSupplyResult { ok: true, supplies: true },
+                            _ -> bfs_loop(edges, kind, required_id, visited, head + 1u64, step.tail)
+                        }
+                }
+            }
+        }
+    }
+}
+
+/// Unbounded, fail-closed `inputs::entails`: rebases every selected callable
+/// input requirement onto the public signature's matching formal index and
+/// checks satisfaction via `provided` + transitive `domain_edges` + non-case
+/// `declared_scalar_domains` using caller-owned BFS scratch `visited`.
+public machine check_input_entailment_into(
     req_values: @[u64],
     req_places: @[u64],
     sel_values: @[u64],
@@ -271,97 +438,11 @@ public machine check_input_entailment(
     sel_rows: @[MembershipRow],
     provided: @[ProvidedFact],
     domain_edges: @[DomainEdge],
-    declared_scalars: @[DeclaredScalarDomain]
-) -> bool {
+    declared_scalars: @[DeclaredScalarDomain],
+    visited: @mutable [u64]
+) -> InputEntailmentResult {
     let empty_u64: [u64; 0] = [];
-    check_rows(req_values, req_places, sel_values, sel_places, sel_rows, provided, domain_edges, declared_scalars, @empty_u64[..], 0u64)
-
-    machine domain_supplies(
-        edges: @[DomainEdge],
-        kind: u8,
-        actual_id: u64,
-        required_id: u64
-    ) -> bool {
-        match actual_id == required_id {
-            true -> true,
-            _ -> {
-                let init_r: u64 = bit_u64(actual_id);
-                let init_bits: u64 = popcount_reached(init_r, 0u64, 0u64);
-                reach(edges, kind, init_r, required_id, init_bits)
-            }
-        }
-
-        machine popcount_reached(
-            mask: u64,
-            bit: u64,
-            acc: u64
-        ) -> u64
-            requires bit <= 64u64 && acc <= bit
-            ensures result <= 64u64
-            terminates by 64u64 - bit
-        {
-            transition bit < 64u64 {
-                false -> acc,
-                true -> {
-                    let inc: u64 = match (mask & (1u64 << bit)) != 0u64 {
-                        true -> 1u64,
-                        _ -> 0u64
-                    };
-                    popcount_reached(mask, bit + 1u64, acc + inc)
-                }
-            }
-        }
-
-        machine step(
-            edges: @[DomainEdge],
-            kind: u8,
-            reached: u64,
-            ei: u64,
-            acc: u64
-        ) -> u64
-            requires ei <= edges.length
-            terminates by edges.length - ei
-        {
-            transition ei < edges.length {
-                false -> acc,
-                true -> {
-                    let e: DomainEdge = edges[ei];
-                    let next_acc: u64 = match e.domain_kind == kind && (reached & bit_u64(e.from_id)) != 0u64 {
-                        true -> acc | bit_u64(e.req_id),
-                        _ -> acc
-                    };
-                    step(edges, kind, reached, ei + 1u64, next_acc)
-                }
-            }
-        }
-
-        machine reach(
-            edges: @[DomainEdge],
-            kind: u8,
-            reached: u64,
-            target: u64,
-            prev_bits: u64
-        ) -> bool
-            requires prev_bits <= 64u64
-            terminates by 64u64 - prev_bits
-        {
-            let next_r: u64 = step(edges, kind, reached, 0u64, reached);
-            match (next_r & bit_u64(target)) != 0u64 {
-                true -> true,
-                _ ->
-                    match next_r == reached {
-                        true -> false,
-                        _ -> {
-                            let next_bits: u64 = popcount_reached(next_r, 0u64, 0u64);
-                            match next_bits > prev_bits && 64u64 - next_bits < 64u64 - prev_bits {
-                                true -> reach(edges, kind, next_r, target, next_bits),
-                                _ -> (next_r & bit_u64(target)) != 0u64
-                            }
-                        }
-                    }
-            }
-        }
-    }
+    check_rows(req_values, req_places, sel_values, sel_places, sel_rows, provided, domain_edges, declared_scalars, visited, @empty_u64[..], 0u64)
 
     machine provided_proves(
         provided: @[ProvidedFact],
@@ -370,23 +451,25 @@ public machine check_input_entailment(
         actual_id: u64,
         domain_kind: u8,
         domain_id: u64,
+        visited: @mutable [u64],
         idx: u64
-    ) -> bool
+    ) -> DomainSupplyResult
         requires idx <= provided.length
         terminates by provided.length - idx
     {
         transition idx < provided.length {
-            false -> false,
+            false -> DomainSupplyResult { ok: true, supplies: false },
             true -> {
                 let p: ProvidedFact = provided[idx];
-                match p.param_kind == param_kind && p.actual_id == actual_id && p.domain_kind == domain_kind && domain_supplies(
-                        edges,
-                        domain_kind,
-                        p.domain_id,
-                        domain_id
-                    ) {
-                    true -> true,
-                    _ -> provided_proves(provided, edges, param_kind, actual_id, domain_kind, domain_id, idx + 1u64)
+                match p.param_kind == param_kind && p.actual_id == actual_id && p.domain_kind == domain_kind {
+                    false -> provided_proves(provided, edges, param_kind, actual_id, domain_kind, domain_id, visited, idx + 1u64),
+                    true -> {
+                        let sup: DomainSupplyResult = domain_supplies_into(edges, domain_kind, p.domain_id, domain_id, visited);
+                        match !sup.ok || sup.supplies {
+                            true -> sup,
+                            _ -> provided_proves(provided, edges, param_kind, actual_id, domain_kind, domain_id, visited, idx + 1u64)
+                        }
+                    }
                 }
             }
         }
@@ -397,18 +480,25 @@ public machine check_input_entailment(
         edges: @[DomainEdge],
         place_id: u64,
         required_domain: u64,
+        visited: @mutable [u64],
         idx: u64
-    ) -> bool
+    ) -> DomainSupplyResult
         requires idx <= declared.length
         terminates by declared.length - idx
     {
         transition idx < declared.length {
-            false -> false,
+            false -> DomainSupplyResult { ok: true, supplies: false },
             true -> {
                 let d: DeclaredScalarDomain = declared[idx];
-                match d.place_id == place_id && domain_supplies(edges, DOM_SCALAR, d.domain_id, required_domain) {
-                    true -> true,
-                    _ -> declared_scalar_proves(declared, edges, place_id, required_domain, idx + 1u64)
+                match d.place_id == place_id {
+                    false -> declared_scalar_proves(declared, edges, place_id, required_domain, visited, idx + 1u64),
+                    true -> {
+                        let sup: DomainSupplyResult = domain_supplies_into(edges, DOM_SCALAR, d.domain_id, required_domain, visited);
+                        match !sup.ok || sup.supplies {
+                            true -> sup,
+                            _ -> declared_scalar_proves(declared, edges, place_id, required_domain, visited, idx + 1u64)
+                        }
+                    }
                 }
             }
         }
@@ -423,79 +513,129 @@ public machine check_input_entailment(
         provided: @[ProvidedFact],
         domain_edges: @[DomainEdge],
         declared_scalars: @[DeclaredScalarDomain],
+        visited: @mutable [u64],
         empty_u64: @[u64],
         idx: u64
-    ) -> bool
+    ) -> InputEntailmentResult
         requires idx <= sel_rows.length
         terminates by sel_rows.length - idx
     {
         transition idx < sel_rows.length {
-            false -> true,
+            false -> InputEntailmentResult { ok: true, entails: true },
             true -> {
                 let row: MembershipRow = sel_rows[idx];
                 let b: FormalBindingResult = bind_formal_input(sel_values, sel_places, row, false, empty_u64, empty_u64);
                 match !b.ok {
-                    true -> false,
+                    true -> InputEntailmentResult { ok: true, entails: false },
                     _ ->
                         match b.param_kind == PARAM_SCALAR {
                             true ->
                                 match b.param_index >= req_values.length {
-                                    true -> false,
+                                    true -> InputEntailmentResult { ok: true, entails: false },
                                     _ -> {
                                         let rebased_val: u64 = req_values[b.param_index];
-                                        match provided_proves(provided, domain_edges, PARAM_SCALAR, rebased_val, row.domain_kind, row.domain_id, 0u64) {
-                                            true ->
-                                                check_rows(
-                                                    req_values,
-                                                    req_places,
-                                                    sel_values,
-                                                    sel_places,
-                                                    sel_rows,
-                                                    provided,
-                                                    domain_edges,
-                                                    declared_scalars,
-                                                    empty_u64,
-                                                    idx + 1u64
-                                                ),
-                                            _ -> false
+                                        let prov: DomainSupplyResult = provided_proves(
+                                            provided,
+                                            domain_edges,
+                                            PARAM_SCALAR,
+                                            rebased_val,
+                                            row.domain_kind,
+                                            row.domain_id,
+                                            visited,
+                                            0u64
+                                        );
+                                        match !prov.ok {
+                                            true -> InputEntailmentResult { ok: false, entails: false },
+                                            _ ->
+                                                match prov.supplies {
+                                                    true ->
+                                                        check_rows(
+                                                            req_values,
+                                                            req_places,
+                                                            sel_values,
+                                                            sel_places,
+                                                            sel_rows,
+                                                            provided,
+                                                            domain_edges,
+                                                            declared_scalars,
+                                                            visited,
+                                                            empty_u64,
+                                                            idx + 1u64
+                                                        ),
+                                                    _ -> InputEntailmentResult { ok: true, entails: false }
+                                                }
                                         }
                                     }
                                 },
                             _ ->
                                 match b.param_index >= req_places.length {
-                                    true -> false,
+                                    true -> InputEntailmentResult { ok: true, entails: false },
                                     _ -> {
                                         let rebased_place: u64 = req_places[b.param_index];
-                                        let proved: bool = provided_proves(
+                                        let prov: DomainSupplyResult = provided_proves(
                                             provided,
                                             domain_edges,
                                             PARAM_STRUCTURAL,
                                             rebased_place,
                                             row.domain_kind,
                                             row.domain_id,
+                                            visited,
                                             0u64
-                                        ) || (row.domain_kind == DOM_SCALAR && !row.has_case_projection && declared_scalar_proves(
-                                            declared_scalars,
-                                            domain_edges,
-                                            rebased_place,
-                                            row.domain_id,
-                                            0u64
-                                        ));
-                                        match proved {
-                                            true ->
-                                                check_rows(
-                                                    req_values,
-                                                    req_places,
-                                                    sel_values,
-                                                    sel_places,
-                                                    sel_rows,
-                                                    provided,
-                                                    domain_edges,
-                                                    declared_scalars,
-                                                    empty_u64,
-                                                    idx + 1u64
-                                                ),
-                                            _ -> false
+                                        );
+                                        match !prov.ok {
+                                            true -> InputEntailmentResult { ok: false, entails: false },
+                                            _ ->
+                                                match prov.supplies {
+                                                    true ->
+                                                        check_rows(
+                                                            req_values,
+                                                            req_places,
+                                                            sel_values,
+                                                            sel_places,
+                                                            sel_rows,
+                                                            provided,
+                                                            domain_edges,
+                                                            declared_scalars,
+                                                            visited,
+                                                            empty_u64,
+                                                            idx + 1u64
+                                                        ),
+                                                    _ ->
+                                                        match row.domain_kind == DOM_SCALAR && !row.has_case_projection {
+                                                            false -> InputEntailmentResult { ok: true, entails: false },
+                                                            true -> {
+                                                                let decl: DomainSupplyResult = declared_scalar_proves(
+                                                                    declared_scalars,
+                                                                    domain_edges,
+                                                                    rebased_place,
+                                                                    row.domain_id,
+                                                                    visited,
+                                                                    0u64
+                                                                );
+                                                                match !decl.ok {
+                                                                    true -> InputEntailmentResult { ok: false, entails: false },
+                                                                    _ ->
+                                                                        match decl.supplies {
+                                                                            true ->
+                                                                                check_rows(
+                                                                                    req_values,
+                                                                                    req_places,
+                                                                                    sel_values,
+                                                                                    sel_places,
+                                                                                    sel_rows,
+                                                                                    provided,
+                                                                                    domain_edges,
+                                                                                    declared_scalars,
+                                                                                    visited,
+                                                                                    empty_u64,
+                                                                                    idx + 1u64
+                                                                                ),
+                                                                            _ -> InputEntailmentResult { ok: true, entails: false }
+                                                                        }
+                                                                }
+                                                            }
+                                                        }
+                                                }
                                         }
                                     }
                                 }
@@ -504,4 +644,33 @@ public machine check_input_entailment(
             }
         }
     }
+}
+
+/// 1:1 port of `inputs::entails`: rebases every selected callable input
+/// requirement onto the public signature's matching formal index and checks
+/// satisfaction via `provided` + transitive `domain_edges` + non-case
+/// `declared_scalar_domains`.
+public machine check_input_entailment(
+    req_values: @[u64],
+    req_places: @[u64],
+    sel_values: @[u64],
+    sel_places: @[u64],
+    sel_rows: @[MembershipRow],
+    provided: @[ProvidedFact],
+    domain_edges: @[DomainEdge],
+    declared_scalars: @[DeclaredScalarDomain]
+) -> bool {
+    mutable visited: [u64; 64] = zero_value::<[u64; 64]>();
+    let res: InputEntailmentResult = check_input_entailment_into(
+        req_values,
+        req_places,
+        sel_values,
+        sel_places,
+        sel_rows,
+        provided,
+        domain_edges,
+        declared_scalars,
+        @mutable visited[..]
+    );
+    res.ok && res.entails
 }
