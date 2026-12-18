@@ -32,6 +32,8 @@ use {compiler_compile_time_fixed_layouts_schema}/schema.omg as layout_schema_pkg
 use {compiler_compile_time_fixed_layouts_placements}/placements.omg as layout_place_pkg;
 use {compiler_compile_time_fixed_layouts_recasts}/recasts.omg as layout_recast_pkg;
 use {compiler_compile_time_fixed_layouts_reflection}/reflection.omg as layout_reflect_pkg;
+use {compiler_psi}/layouts/geometry/overlay.omg as overlay_geom;
+use {compiler_psi}/layouts/geometry/tagged.omg as tagged_geom;
 use {compiler_compile_time_fixed_layouts_tagged}/tagged.omg as layout_tagged_pkg;
 use {compiler_compile_time_fixed_layouts_validation}/validation.omg as layout_validate_pkg;
 
@@ -2771,4 +2773,733 @@ public machine test_demand_and_frontier_unbounded_scratch_exceeds_legacy_caps()
         @mutable field_slots[..]
     );
     require_ok(small_scope.refusal.code == |ref|::CTI_ERR_SPECIALIZED_SCOPE_CAPACITY);
+}
+
+public machine test_fixed_layouts_orchestration_with_scratch_exceeds_legacy_caps()
+    satisfies CompileTimeInvocationsTests::run
+    crashes? Trap
+{
+    let ok_geom: |layouts_stage|::FixedLayoutGeometryContract = |layouts_stage|::FixedLayoutGeometryContract {
+        record_size: 320u64,
+        record_alignment: 8u64,
+        is_tagged_sum: true,
+        tag_offset: 0u64,
+        tag_width_bytes: 4u64,
+        case_count: 2u64,
+        reflection_depth: 4u64,
+        max_reflection_depth: 16u64,
+        expected_layout_identity: 100u64,
+        expected_semantic_identity: 200u64,
+        install_target_id: 2u32,
+        bit_container_offset: 8u64,
+        bit_container_width: 32u64,
+        bit_fragment_width: 8u64
+    };
+    let constrained: [|layout_inv_pkg|::ConstrainedTypeNode; 1] = [|layout_inv_pkg|::ConstrainedTypeNode { is_constrained: false, has_access_policy: false, has_base: false, base_index: 0u64 }];
+    let ok_scopes: [|layout_inv_pkg|::TargetScopeRow; 1] = [|layout_inv_pkg|::TargetScopeRow { target_id: 2u32, has_facts: true, facts_valid: true, facts_profile_id: 2u32, facts_hash: 501u64, checks_subject: true, entry_count: 1u64, provider_count: 0u64 }];
+    let existing_layouts: [|layout_inv_pkg|::ExistingLayoutRow; 1] = [|layout_inv_pkg|::ExistingLayoutRow { identity: 100u64, is_invariant: false, target_start: 0u64, target_end: 1u64 }];
+    let installed_targets: [u32; 1] = [1u32];
+
+    // 64 schema fields (at Rust `schema.rs::FIELD_CAPACITY = 64`), 20 emitted/source calls (> 16 legacy),
+    // 36 receipts across 20 slot groups (> 16 groups and > 32 closed plans), and 40 bit spans (> 32 legacy).
+    mutable in_fields: [|layout_schema_pkg|::InputSchemaField; 64];
+    fill_64_schema_fields(0u64, @mutable in_fields[0u64..64u64]);
+    let in_cases: [|layout_schema_pkg|::InputSchemaCase; 0] = [];
+    let case_payloads: [|layout_schema_pkg|::InputSchemaField; 0] = [];
+    let no_retired: [u64; 0] = [];
+
+    mutable emitted_calls: [|layout_place_pkg|::EmittedCallRow; 20];
+    mutable source_calls: [|layout_place_pkg|::SourceCallRow; 20];
+    fill_20_calls(0u64, @mutable emitted_calls[0u64..20u64], @mutable source_calls[0u64..20u64]);
+
+    mutable receipts: [|layout_place_pkg|::ReceiptRow; 36];
+    fill_36_receipts(0u64, @mutable receipts[0u64..36u64]);
+
+    let raw_plan: |layout_place_pkg|::RawFieldPlanInput = |layout_place_pkg|::RawFieldPlanInput {
+        is_int_offset: false,
+        variant_kind: |layout_place_pkg|::PLAN_KIND_BITS,
+        payload_len: 5u64,
+        v0: 8i64,
+        v1: 32i64,
+        v2: 0i64,
+        v3: 0i64,
+        v4: 8i64
+    };
+
+    mutable disjoint_spans: [|layout_place_pkg|::BitSpanRow; 40];
+    fill_40_bit_spans(0u64, @mutable disjoint_spans[0u64..40u64]);
+
+    let schema_recast_nodes: [|layout_schema_pkg|::TypeRefNode; 2] = [
+        |layout_schema_pkg|::TypeRefNode {
+            canonical_id: 0u64,
+            arena_index: 0u32,
+            generation: 1u32,
+            kind: |layout_schema_pkg|::TYPE_REF_LAYOUT_STORAGE,
+            can_plan_storage: true,
+            storage_id: 500u64,
+            semantic_or_elem_ref: 1u64,
+            has_closed_data: false,
+            members_start: 0u64,
+            members_len: 0u64
+        },
+        |layout_schema_pkg|::TypeRefNode {
+            canonical_id: 1u64,
+            arena_index: 1u32,
+            generation: 1u32,
+            kind: |layout_schema_pkg|::TYPE_REF_OTHER,
+            can_plan_storage: false,
+            storage_id: 0u64,
+            semantic_or_elem_ref: 0u64,
+            has_closed_data: false,
+            members_start: 0u64,
+            members_len: 0u64
+        }
+    ];
+    let schema_recast_members: [|layout_schema_pkg|::DataMemberRef; 0] = [];
+    let walker_recast_nodes: [|layout_recast_pkg|::TypeRefNode; 2] = [
+        |layout_recast_pkg|::TypeRefNode {
+            kind: |layout_recast_pkg|::KIND_DATA,
+            inner: 0u32,
+            member_start: 0u32,
+            member_count: 0u32,
+            has_layout_storage: true,
+            can_be_planned: true,
+            semantic_type: 1u32,
+            storage_id: 500u32
+        },
+        |layout_recast_pkg|::TypeRefNode {
+            kind: |layout_recast_pkg|::KIND_OTHER,
+            inner: 0u32,
+            member_start: 0u32,
+            member_count: 0u32,
+            has_layout_storage: false,
+            can_be_planned: false,
+            semantic_type: 0u32,
+            storage_id: 0u32
+        }
+    ];
+    let walker_recast_members: [|layout_recast_pkg|::MemberField; 0] = [];
+
+    mutable out_fields: [|layout_schema_pkg|::CheckedSchemaField; 64];
+    mutable out_field_retirements: [u64; 64];
+    mutable out_case_headers: [|layout_schema_pkg|::CheckedSchemaCaseHeader; 32];
+    mutable out_case_payloads: [|layout_schema_pkg|::CheckedSchemaField; 1024];
+    mutable out_case_retirements: [u64; 1024];
+    mutable out_top_case_retirements: [u64; 32];
+    mutable matched_sites: [|layout_place_pkg|::MatchedSiteRow; 20];
+    mutable closed_groups: [|layout_place_pkg|::ClosedSlotGroup; 20];
+    mutable closed_plans: [|layout_place_pkg|::FieldLayoutPlan; 36];
+    mutable working_spans: [|layout_place_pkg|::BitSpanRow; 40];
+    mutable schema_pending: [u64; 8];
+    mutable schema_visited: [|layout_schema_pkg|::VisitedTypeKey; 8];
+    mutable schema_storage: [u64; 8];
+    mutable walker_visited: [u8; 8];
+    mutable walker_pending: [u32; 8];
+    mutable walker_storage: [u32; 8];
+
+    // Positive: slice-backed fixed-layouts pipeline exceeds 16-site, 16-group, 32-plan, and 32-span legacy limits.
+    let ok_wide: |layouts_stage|::FixedLayoutsPipelineOutcome = |entry|::orchestrate_fixed_layouts_with_scratch(
+        ok_geom,
+        @constrained[..],
+        @ok_scopes[..],
+        @existing_layouts[..],
+        @installed_targets[..],
+        @in_fields[..],
+        @in_cases[..],
+        @case_payloads[..],
+        @no_retired[..],
+        @no_retired[..],
+        @emitted_calls[..],
+        @source_calls[..],
+        raw_plan,
+        @receipts[..],
+        @disjoint_spans[..],
+        @schema_recast_nodes[..],
+        @schema_recast_members[..],
+        0u64,
+        @walker_recast_nodes[..],
+        @walker_recast_members[..],
+        0u32,
+        @mutable out_fields[..],
+        @mutable out_field_retirements[..],
+        @mutable out_case_headers[..],
+        @mutable out_case_payloads[..],
+        @mutable out_case_retirements[..],
+        @mutable out_top_case_retirements[..],
+        @mutable matched_sites[..],
+        @mutable closed_groups[..],
+        @mutable closed_plans[..],
+        @mutable working_spans[..],
+        @mutable schema_pending[..],
+        @mutable schema_visited[..],
+        @mutable schema_storage[..],
+        @mutable walker_visited[..],
+        @mutable walker_pending[..],
+        @mutable walker_storage[..]
+    );
+    require_ok(|ref|::refusal_is_ok(ok_wide.refusal));
+    require_ok(ok_wide.schema_field_count == 64u64);
+    require_ok(ok_wide.matched_site_count == 20u64);
+    require_ok(ok_wide.closed_group_count == 20u64);
+    require_ok(ok_wide.closed_plan_count == 36u64);
+    require_ok(ok_wide.schema_recast_count == 1u64 && ok_wide.walker_recast_count == 1u64);
+
+    // Negative twin 1: undersized matched_sites fails closed on placement site matching.
+    let small_sites: |layouts_stage|::FixedLayoutsPipelineOutcome = |entry|::orchestrate_fixed_layouts_with_scratch(
+        ok_geom,
+        @constrained[..],
+        @ok_scopes[..],
+        @existing_layouts[..],
+        @installed_targets[..],
+        @in_fields[..],
+        @in_cases[..],
+        @case_payloads[..],
+        @no_retired[..],
+        @no_retired[..],
+        @emitted_calls[..],
+        @source_calls[..],
+        raw_plan,
+        @receipts[..],
+        @disjoint_spans[..],
+        @schema_recast_nodes[..],
+        @schema_recast_members[..],
+        0u64,
+        @walker_recast_nodes[..],
+        @walker_recast_members[..],
+        0u32,
+        @mutable out_fields[..],
+        @mutable out_field_retirements[..],
+        @mutable out_case_headers[..],
+        @mutable out_case_payloads[..],
+        @mutable out_case_retirements[..],
+        @mutable out_top_case_retirements[..],
+        @mutable matched_sites[0u64..19u64],
+        @mutable closed_groups[..],
+        @mutable closed_plans[..],
+        @mutable working_spans[..],
+        @mutable schema_pending[..],
+        @mutable schema_visited[..],
+        @mutable schema_storage[..],
+        @mutable walker_visited[..],
+        @mutable walker_pending[..],
+        @mutable walker_storage[..]
+    );
+    require_ok(small_sites.refusal.code == |ref|::CTI_ERR_LAYOUT_PLACEMENT_SITE_FAILED);
+
+    // Negative twin 2: undersized closed_plans fails closed on receipt closure.
+    let small_plans: |layouts_stage|::FixedLayoutsPipelineOutcome = |entry|::orchestrate_fixed_layouts_with_scratch(
+        ok_geom,
+        @constrained[..],
+        @ok_scopes[..],
+        @existing_layouts[..],
+        @installed_targets[..],
+        @in_fields[..],
+        @in_cases[..],
+        @case_payloads[..],
+        @no_retired[..],
+        @no_retired[..],
+        @emitted_calls[..],
+        @source_calls[..],
+        raw_plan,
+        @receipts[..],
+        @disjoint_spans[..],
+        @schema_recast_nodes[..],
+        @schema_recast_members[..],
+        0u64,
+        @walker_recast_nodes[..],
+        @walker_recast_members[..],
+        0u32,
+        @mutable out_fields[..],
+        @mutable out_field_retirements[..],
+        @mutable out_case_headers[..],
+        @mutable out_case_payloads[..],
+        @mutable out_case_retirements[..],
+        @mutable out_top_case_retirements[..],
+        @mutable matched_sites[..],
+        @mutable closed_groups[..],
+        @mutable closed_plans[0u64..35u64],
+        @mutable working_spans[..],
+        @mutable schema_pending[..],
+        @mutable schema_visited[..],
+        @mutable schema_storage[..],
+        @mutable walker_visited[..],
+        @mutable walker_pending[..],
+        @mutable walker_storage[..]
+    );
+    require_ok(small_plans.refusal.code == |ref|::CTI_ERR_LAYOUT_PLACEMENT_RECEIPT_FAILED);
+
+    // Negative twin 3: undersized working_spans fails closed on bit-span check.
+    let small_spans: |layouts_stage|::FixedLayoutsPipelineOutcome = |entry|::orchestrate_fixed_layouts_with_scratch(
+        ok_geom,
+        @constrained[..],
+        @ok_scopes[..],
+        @existing_layouts[..],
+        @installed_targets[..],
+        @in_fields[..],
+        @in_cases[..],
+        @case_payloads[..],
+        @no_retired[..],
+        @no_retired[..],
+        @emitted_calls[..],
+        @source_calls[..],
+        raw_plan,
+        @receipts[..],
+        @disjoint_spans[..],
+        @schema_recast_nodes[..],
+        @schema_recast_members[..],
+        0u64,
+        @walker_recast_nodes[..],
+        @walker_recast_members[..],
+        0u32,
+        @mutable out_fields[..],
+        @mutable out_field_retirements[..],
+        @mutable out_case_headers[..],
+        @mutable out_case_payloads[..],
+        @mutable out_case_retirements[..],
+        @mutable out_top_case_retirements[..],
+        @mutable matched_sites[..],
+        @mutable closed_groups[..],
+        @mutable closed_plans[..],
+        @mutable working_spans[0u64..39u64],
+        @mutable schema_pending[..],
+        @mutable schema_visited[..],
+        @mutable schema_storage[..],
+        @mutable walker_visited[..],
+        @mutable walker_pending[..],
+        @mutable walker_storage[..]
+    );
+    require_ok(small_spans.refusal.code == |ref|::CTI_ERR_LAYOUT_PLACEMENT_BIT_OVERLAP);
+
+    machine fill_64_schema_fields(
+        field_index: u64,
+        dest_fields: @mutable [|layout_schema_pkg|::InputSchemaField]
+    )
+        reaches none
+        requires dest_fields.length == 64u64
+        requires field_index <= 64u64
+        terminates by 64u64 - field_index
+    {
+        match field_index < 64u64 {
+            false -> {},
+            true -> {
+                dest_fields[field_index] = |layout_schema_pkg|::InputSchemaField {
+                    key: field_index + 1u64,
+                    byte_size: 4u64,
+                    byte_alignment: 4u64,
+                    has_identity: true,
+                    identity: field_index + 1u64,
+                    kind: |layout_schema_pkg|::FIELD_KIND_SCALAR,
+                    layout_source: |layout_schema_pkg|::LAYOUT_SOURCE_EXPLICIT
+                };
+                fill_64_schema_fields(field_index + 1u64, dest_fields)
+            }
+        }
+    }
+
+    machine fill_20_calls(
+        call_index: u64,
+        dest_emitted: @mutable [|layout_place_pkg|::EmittedCallRow],
+        dest_source: @mutable [|layout_place_pkg|::SourceCallRow]
+    )
+        reaches none
+        requires dest_emitted.length == 20u64
+        requires dest_source.length == 20u64
+        requires call_index <= 20u64
+        terminates by 20u64 - call_index
+    {
+        match call_index < 20u64 {
+            false -> {},
+            true -> {
+                let site_id: u64 = 10u64 + call_index;
+                let slot_id: u64 = 100u64 + call_index;
+                dest_emitted[call_index] = |layout_place_pkg|::EmittedCallRow {
+                    caller: 1u64,
+                    site: site_id,
+                    callee: 50u64,
+                    callee_symbol: 900u64,
+                    is_private_callback: true
+                };
+                dest_source[call_index] = |layout_place_pkg|::SourceCallRow {
+                    caller: 1u64,
+                    site: site_id,
+                    target_parent_symbol: 900u64,
+                    is_sealed_private_decl: true,
+                    slot_symbol: slot_id
+                };
+                fill_20_calls(call_index + 1u64, dest_emitted, dest_source)
+            }
+        }
+    }
+
+    machine fill_36_receipts(
+        receipt_index: u64,
+        dest_receipts: @mutable [|layout_place_pkg|::ReceiptRow]
+    )
+        reaches none
+        requires dest_receipts.length == 36u64
+        requires receipt_index <= 36u64
+        terminates by 36u64 - receipt_index
+    {
+        match receipt_index < 36u64 {
+            false -> {},
+            true -> {
+                let group_index: u64 = receipt_index % 20u64;
+                let slot_id: u64 = 100u64 + group_index;
+                dest_receipts[receipt_index] = |layout_place_pkg|::ReceiptRow {
+                    slot_symbol: slot_id,
+                    slot_generation: 1u64,
+                    layout_identity: 100u64,
+                    semantic_identity: 200u64,
+                    has_closed_override: false,
+                    plan: |layout_place_pkg|::FieldLayoutPlan {
+                        kind: |layout_place_pkg|::PLAN_KIND_BITS,
+                        offset_or_container: 8u64,
+                        container_width: 32u64,
+                        destination_lsb: 0u64,
+                        source_lsb: 0u64,
+                        width: 8u64
+                    }
+                };
+                fill_36_receipts(receipt_index + 1u64, dest_receipts)
+            }
+        }
+    }
+
+    machine fill_40_bit_spans(
+        span_index: u64,
+        dest_spans: @mutable [|layout_place_pkg|::BitSpanRow]
+    )
+        reaches none
+        requires dest_spans.length == 40u64
+        requires span_index <= 40u64
+        terminates by 40u64 - span_index
+    {
+        match span_index < 40u64 {
+            false -> {},
+            true -> {
+                let start_bit: u64 = span_index * 8u64;
+                dest_spans[span_index] = |layout_place_pkg|::BitSpanRow { start_bit: start_bit, end_bit: start_bit + 8u64 };
+                fill_40_bit_spans(span_index + 1u64, dest_spans)
+            }
+        }
+    }
+}
+
+public machine test_fixed_layout_reflection_and_plans_with_scratch_exceeds_legacy_caps()
+    satisfies CompileTimeInvocationsTests::run
+    crashes? Trap
+{
+    let target_facts: |layout_reflect_pkg|::LayoutTargetFacts = |layout_reflect_pkg|::LayoutTargetFacts {
+        pointer_size: 8u64,
+        pointer_alignment: 8u64,
+        case_tag_size: 1u64,
+        case_tag_alignment: 1u64
+    };
+    let ok_types: [|layout_reflect_pkg|::ReflectedTypeRow; 1] = [|layout_reflect_pkg|::ReflectedTypeRow { kind: |layout_reflect_pkg|::TYPE_KIND_PRIMITIVE_INT, int_bits: 64u16, planned_size: 0u64, planned_alignment: 0u64, referee_checked_shape_data: false, array_elem_type: 0u64, array_len: 0u64, has_array_len: false, data_has_quotient: false, common_fields_start: 0u64, common_fields_len: 0u64, cases_start: 0u64, cases_len: 0u64 }];
+    let nested_fields: [|layout_reflect_pkg|::NestedFieldRef; 0] = [];
+    let nested_cases: [|layout_reflect_pkg|::NestedCaseRef; 0] = [];
+
+    // 72 retirement IDs (> 64 legacy cap), all >= 100 so they do not conflict with member identities 1 and 2.
+    mutable retired_ids: [u64; 72];
+    fill_72_retirements(0u64, @mutable retired_ids[0u64..72u64]);
+
+    mutable ok_members: [|layout_reflect_pkg|::ReflectedMember; 2] = [
+        |layout_reflect_pkg|::ReflectedMember {
+            key: 20u64,
+            declaration_position: 1u32,
+            has_identity: true,
+            identity: 2u64,
+            byte_size: 8u64,
+            byte_alignment: 8u64,
+            field_kind: |layout_reflect_pkg|::FIELD_KIND_SCALAR
+        },
+        |layout_reflect_pkg|::ReflectedMember {
+            key: 10u64,
+            declaration_position: 0u32,
+            has_identity: true,
+            identity: 1u64,
+            byte_size: 4u64,
+            byte_alignment: 4u64,
+            field_kind: |layout_reflect_pkg|::FIELD_KIND_SCALAR
+        }
+    ];
+
+    // 72 record schema fields + 72 record entries (> 64 legacy MAX_PLAN_ENTRIES and MAX_SCHEMA_FIELDS).
+    let record_header: |layout_validate_pkg|::ReturnedRecordHeader = |layout_validate_pkg|::ReturnedRecordHeader {
+        size: 288u64,
+        align: 8u64,
+        entry_count: 72u64
+    };
+    mutable record_entries: [|layout_validate_pkg|::ReturnedRecordEntry; 72];
+    mutable record_schema: [|layout_validate_pkg|::RecordSchemaField; 72];
+    fill_72_record_fields(0u64, @mutable record_entries[0u64..72u64], @mutable record_schema[0u64..72u64]);
+
+    // 36 tagged-sum cases (> 32 legacy MAX_SCHEMA_CASES) and 72 tagged plan entries (> 64 legacy MAX_PLAN_ENTRIES).
+    let tagged_header: |layout_tagged_pkg|::ReturnedPlanHeader = |layout_tagged_pkg|::ReturnedPlanHeader { size: 16u64, align: 4u64, entry_count: 72u64 };
+    mutable tagged_entries: [|layout_tagged_pkg|::ReturnedPlanEntry; 72];
+    let tagged_common: [|layout_tagged_pkg|::SchemaFieldSpec; 0] = [];
+    mutable tagged_cases: [|layout_tagged_pkg|::SchemaCaseSpec; 36];
+    mutable tagged_payloads: [|layout_tagged_pkg|::SchemaFieldSpec; 36];
+    fill_36_tagged_cases(0u64, @mutable tagged_entries[0u64..72u64], @mutable tagged_cases[0u64..36u64], @mutable tagged_payloads[0u64..36u64]);
+
+    mutable normalized_retired: [u64; 72];
+    mutable record_key_index_scratch: [|layout_validate_pkg|::KeyIndex; 72];
+    mutable record_has_group_scratch: [bool; 72];
+    mutable record_groups_scratch: [u64; 72];
+    mutable record_field_entries_scratch: [|layout_validate_pkg|::FieldEntryRow; 72];
+    mutable record_spans_scratch: [|overlay_geom|::FieldBits; 72];
+    mutable record_out_offsets: [u64; 72];
+    mutable record_out_overlay_keys: [u64; 72];
+    mutable record_out_overlay_groups: [u64; 72];
+    mutable tagged_tags_scratch: [|layout_tagged_pkg|::KeyValuePair; 36];
+    mutable tagged_offsets_scratch: [|layout_tagged_pkg|::KeyValuePair; 36];
+    mutable tagged_used_tags_scratch: [bool; 36];
+    mutable tagged_used_offsets_scratch: [bool; 36];
+    mutable tagged_field_order_scratch: [u64; 36];
+    mutable tagged_case_order_scratch: [u64; 36];
+    mutable tagged_live_scratch: [|tagged_geom|::ByteRange; 64];
+    mutable tagged_tag_scratch: [u64; 36];
+    mutable tagged_out_common: [|tagged_geom|::FieldRegion; 4];
+    mutable tagged_out_cases: [|tagged_geom|::CaseLayoutSlice; 36];
+    mutable tagged_out_payloads: [|tagged_geom|::FieldRegion; 36];
+
+    // Positive: exceeds 64 retirements, 64 record fields/entries, 32 tagged cases, and 64 tagged entries.
+    let ok_wide: |layouts_stage|::FixedLayoutPlanValidationOutcome = |entry|::orchestrate_fixed_layout_reflection_and_plans_with_scratch(
+        @ok_types[..],
+        @nested_fields[..],
+        @nested_cases[..],
+        0u64,
+        target_facts,
+        @retired_ids[..],
+        @mutable ok_members[..],
+        2u64,
+        record_header,
+        @record_entries[..],
+        @record_schema[..],
+        true,
+        tagged_header,
+        @tagged_entries[..],
+        @tagged_common[..],
+        @tagged_cases[..],
+        @tagged_payloads[..],
+        @mutable normalized_retired[..],
+        @mutable record_key_index_scratch[..],
+        @mutable record_has_group_scratch[..],
+        @mutable record_groups_scratch[..],
+        @mutable record_field_entries_scratch[..],
+        @mutable record_spans_scratch[..],
+        @mutable record_out_offsets[..],
+        @mutable record_out_overlay_keys[..],
+        @mutable record_out_overlay_groups[..],
+        @mutable tagged_tags_scratch[..],
+        @mutable tagged_offsets_scratch[..],
+        @mutable tagged_used_tags_scratch[..],
+        @mutable tagged_used_offsets_scratch[..],
+        @mutable tagged_field_order_scratch[..],
+        @mutable tagged_case_order_scratch[..],
+        @mutable tagged_live_scratch[..],
+        @mutable tagged_tag_scratch[..],
+        @mutable tagged_out_common[..],
+        @mutable tagged_out_cases[..],
+        @mutable tagged_out_payloads[..]
+    );
+    require_ok(|ref|::refusal_is_ok(ok_wide.refusal));
+    require_ok(ok_wide.retired_count == 72u64);
+    require_ok(ok_wide.record_bit_span_count == 72u64 && !ok_wide.record_is_overlay);
+    require_ok(ok_wide.tagged_case_count == 36u64 && ok_wide.tagged_storage_size == 16u64);
+
+    // Negative twin 1: undersized normalized_retired fails closed on reflection.
+    let small_retired: |layouts_stage|::FixedLayoutPlanValidationOutcome = |entry|::orchestrate_fixed_layout_reflection_and_plans_with_scratch(
+        @ok_types[..],
+        @nested_fields[..],
+        @nested_cases[..],
+        0u64,
+        target_facts,
+        @retired_ids[..],
+        @mutable ok_members[..],
+        2u64,
+        record_header,
+        @record_entries[..],
+        @record_schema[..],
+        true,
+        tagged_header,
+        @tagged_entries[..],
+        @tagged_common[..],
+        @tagged_cases[..],
+        @tagged_payloads[..],
+        @mutable normalized_retired[0u64..71u64],
+        @mutable record_key_index_scratch[..],
+        @mutable record_has_group_scratch[..],
+        @mutable record_groups_scratch[..],
+        @mutable record_field_entries_scratch[..],
+        @mutable record_spans_scratch[..],
+        @mutable record_out_offsets[..],
+        @mutable record_out_overlay_keys[..],
+        @mutable record_out_overlay_groups[..],
+        @mutable tagged_tags_scratch[..],
+        @mutable tagged_offsets_scratch[..],
+        @mutable tagged_used_tags_scratch[..],
+        @mutable tagged_used_offsets_scratch[..],
+        @mutable tagged_field_order_scratch[..],
+        @mutable tagged_case_order_scratch[..],
+        @mutable tagged_live_scratch[..],
+        @mutable tagged_tag_scratch[..],
+        @mutable tagged_out_common[..],
+        @mutable tagged_out_cases[..],
+        @mutable tagged_out_payloads[..]
+    );
+    require_ok(small_retired.refusal.code == |ref|::CTI_ERR_LAYOUT_REFLECTION_FAILED);
+
+    // Negative twin 2: undersized record_out_offsets fails closed on record plan validation.
+    let small_record_offsets: |layouts_stage|::FixedLayoutPlanValidationOutcome = |entry|::orchestrate_fixed_layout_reflection_and_plans_with_scratch(
+        @ok_types[..],
+        @nested_fields[..],
+        @nested_cases[..],
+        0u64,
+        target_facts,
+        @retired_ids[..],
+        @mutable ok_members[..],
+        2u64,
+        record_header,
+        @record_entries[..],
+        @record_schema[..],
+        true,
+        tagged_header,
+        @tagged_entries[..],
+        @tagged_common[..],
+        @tagged_cases[..],
+        @tagged_payloads[..],
+        @mutable normalized_retired[..],
+        @mutable record_key_index_scratch[..],
+        @mutable record_has_group_scratch[..],
+        @mutable record_groups_scratch[..],
+        @mutable record_field_entries_scratch[..],
+        @mutable record_spans_scratch[..],
+        @mutable record_out_offsets[0u64..71u64],
+        @mutable record_out_overlay_keys[..],
+        @mutable record_out_overlay_groups[..],
+        @mutable tagged_tags_scratch[..],
+        @mutable tagged_offsets_scratch[..],
+        @mutable tagged_used_tags_scratch[..],
+        @mutable tagged_used_offsets_scratch[..],
+        @mutable tagged_field_order_scratch[..],
+        @mutable tagged_case_order_scratch[..],
+        @mutable tagged_live_scratch[..],
+        @mutable tagged_tag_scratch[..],
+        @mutable tagged_out_common[..],
+        @mutable tagged_out_cases[..],
+        @mutable tagged_out_payloads[..]
+    );
+    require_ok(small_record_offsets.refusal.code == |ref|::CTI_ERR_LAYOUT_RECORD_PLAN_FAILED);
+
+    // Negative twin 3: undersized tagged_out_cases fails closed on tagged-sum resolution.
+    let small_tagged_cases: |layouts_stage|::FixedLayoutPlanValidationOutcome = |entry|::orchestrate_fixed_layout_reflection_and_plans_with_scratch(
+        @ok_types[..],
+        @nested_fields[..],
+        @nested_cases[..],
+        0u64,
+        target_facts,
+        @retired_ids[..],
+        @mutable ok_members[..],
+        2u64,
+        record_header,
+        @record_entries[..],
+        @record_schema[..],
+        true,
+        tagged_header,
+        @tagged_entries[..],
+        @tagged_common[..],
+        @tagged_cases[..],
+        @tagged_payloads[..],
+        @mutable normalized_retired[..],
+        @mutable record_key_index_scratch[..],
+        @mutable record_has_group_scratch[..],
+        @mutable record_groups_scratch[..],
+        @mutable record_field_entries_scratch[..],
+        @mutable record_spans_scratch[..],
+        @mutable record_out_offsets[..],
+        @mutable record_out_overlay_keys[..],
+        @mutable record_out_overlay_groups[..],
+        @mutable tagged_tags_scratch[..],
+        @mutable tagged_offsets_scratch[..],
+        @mutable tagged_used_tags_scratch[..],
+        @mutable tagged_used_offsets_scratch[..],
+        @mutable tagged_field_order_scratch[..],
+        @mutable tagged_case_order_scratch[..],
+        @mutable tagged_live_scratch[..],
+        @mutable tagged_tag_scratch[..],
+        @mutable tagged_out_common[..],
+        @mutable tagged_out_cases[0u64..35u64],
+        @mutable tagged_out_payloads[..]
+    );
+    require_ok(small_tagged_cases.refusal.code == |ref|::CTI_ERR_LAYOUT_TAGGED_SUM_FAILED);
+
+    machine fill_72_retirements(
+        retire_index: u64,
+        dest_ids: @mutable [u64]
+    )
+        reaches none
+        requires dest_ids.length == 72u64
+        requires retire_index <= 72u64
+        terminates by 72u64 - retire_index
+    {
+        match retire_index < 72u64 {
+            false -> {},
+            true -> {
+                dest_ids[retire_index] = 172u64 - retire_index;
+                fill_72_retirements(retire_index + 1u64, dest_ids)
+            }
+        }
+    }
+
+    machine fill_72_record_fields(
+        field_index: u64,
+        dest_entries: @mutable [|layout_validate_pkg|::ReturnedRecordEntry],
+        dest_schema: @mutable [|layout_validate_pkg|::RecordSchemaField]
+    )
+        reaches none
+        requires dest_entries.length == 72u64
+        requires dest_schema.length == 72u64
+        requires field_index <= 72u64
+        terminates by 72u64 - field_index
+    {
+        match field_index < 72u64 {
+            false -> {},
+            true -> {
+                let field_key: u64 = 1000u64 + field_index;
+                let byte_offset: u64 = field_index * 4u64;
+                dest_entries[field_index] = |layout_validate_pkg|::returned_record_at(field_key, byte_offset);
+                dest_schema[field_index] = |layout_validate_pkg|::record_schema_field(field_key, 4u64, 4u64, true, 32u64);
+                fill_72_record_fields(field_index + 1u64, dest_entries, dest_schema)
+            }
+        }
+    }
+
+    machine fill_36_tagged_cases(
+        case_index: u64,
+        dest_entries: @mutable [|layout_tagged_pkg|::ReturnedPlanEntry],
+        dest_cases: @mutable [|layout_tagged_pkg|::SchemaCaseSpec],
+        dest_payloads: @mutable [|layout_tagged_pkg|::SchemaFieldSpec]
+    )
+        reaches none
+        requires dest_entries.length == 72u64
+        requires dest_cases.length == 36u64
+        requires dest_payloads.length == 36u64
+        requires case_index <= 36u64
+        terminates by 36u64 - case_index
+    {
+        match case_index < 36u64 {
+            false -> {},
+            true -> {
+                let case_key: u64 = 100u64 + case_index;
+                let payload_key: u64 = 500u64 + case_index;
+                let tag_entry_index: u64 = case_index * 2u64;
+                dest_entries[tag_entry_index] = |layout_tagged_pkg|::returned_case_tag_entry(case_key, 0u64, 8u64, case_index + 1u64);
+                dest_entries[tag_entry_index + 1u64] = |layout_tagged_pkg|::returned_at_entry(payload_key, 4u64);
+                dest_cases[case_index] = |layout_tagged_pkg|::schema_case_spec(case_key, case_index, case_index, 1u64);
+                dest_payloads[case_index] = |layout_tagged_pkg|::schema_field_spec(payload_key, 0u64, 4u64, 4u64);
+                fill_36_tagged_cases(case_index + 1u64, dest_entries, dest_cases, dest_payloads)
+            }
+        }
+    }
 }
