@@ -3024,7 +3024,9 @@ fn promote_function(
     }
 
     // Pair adjacent AArch64 64-bit GPR and 128-bit vector loads/stores into `ldp`/`stp`.
-    if pair_memory::pair_aarch64_loads_and_stores(function, environment, keys) {
+    if byte_store_fusion::fuse(function, environment, keys)
+        | pair_memory::pair_aarch64_loads_and_stores(function, environment, keys)
+    {
         prune_dead_metadata(function);
         renumber_function(function);
     }
@@ -3256,7 +3258,9 @@ pub(crate) fn normalize_baseline_addressing(
                 any_changed = true;
             }
         }
-        if pair_memory::pair_aarch64_loads_and_stores(function, environment, &keys) {
+        if byte_store_fusion::fuse(function, environment, &keys)
+            | pair_memory::pair_aarch64_loads_and_stores(function, environment, &keys)
+        {
             prune_dead_metadata(function);
             renumber_function(function);
             any_changed = true;
@@ -3939,6 +3943,8 @@ mod address_cse;
 mod address_mode_fold;
 mod block_promotion;
 mod block_state;
+#[path = "addressing/byte_store_fusion.rs"]
+mod byte_store_fusion;
 #[path = "control_flow/ccmp.rs"]
 mod ccmp;
 #[path = "cleanup/cleanup.rs"]
