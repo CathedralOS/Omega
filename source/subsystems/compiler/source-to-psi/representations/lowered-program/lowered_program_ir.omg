@@ -124,6 +124,8 @@ public const OP_ALIGN_OF: u8 = 51u8;
 // Atomic scalar cell operation. arg_a holds ATOMIC_OP_*, arg_b and imm_u64
 // select `[receiver, arguments...]` in program.args.
 public const OP_ATOMIC_OP: u8 = 52u8;
+// align_of(value). arg_a identifies the place or reference SSA operand.
+public const OP_STORAGE_ALIGNMENT: u8 = 53u8;
 
 public const ATOMIC_OP_LOAD: u32 = 1u32;
 public const ATOMIC_OP_STORE: u32 = 2u32;

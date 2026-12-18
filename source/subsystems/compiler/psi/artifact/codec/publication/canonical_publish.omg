@@ -5155,8 +5155,31 @@ public machine push_primitive_local(
     value: u64
 ) -> u64 {
     transition {
-        producer == 0 || value == 0 || scalar_cell_width(input, storage) == 0 -> 0,
+        producer == 0 || value == 0 || primitive_cell(input, storage).tag == 0 -> 0,
         _ -> push_structural_home(input, producer, storage, |decl_tags|::MULTIPLICITY_UNRESTRICTED, |sop_enc|::OP_ESTABLISH_PRIMITIVE_LOCAL, value, 0, 0)
+    }
+}
+
+// Booleans have addressable storage, but no numeric bit width for
+// reinterpreting that storage through a scalar view.
+machine primitive_cell(
+    input: @CanonicalPublishInput,
+    storage: u64
+) -> |places|::ScalarTypeWire {
+    let invalid: |places|::ScalarTypeWire = |places|::ScalarTypeWire { .. };
+    transition {
+        storage == 0 || storage > input.structural_type_count || storage > input.structural_types.length -> invalid,
+        _ -> {
+            let row: PublishedStructuralTypeSpec = input.structural_types[storage - 1];
+            let cell: |places|::ScalarTypeWire = row.primitive_scalar;
+            transition {
+                row.id != storage || row.shape_tag != |stype|::TAG_PRIMITIVE_SCALAR || row.multiplicity != |decl_tags|::MULTIPLICITY_UNRESTRICTED -> invalid,
+                cell.contract_id != 0 || !is_valid_scalar_wire(cell) -> invalid,
+                cell.tag == |places|::SCALAR_BOOLEAN && !same_scalar_wire(cell, publication_type(|scalar|::boolean_type())) -> invalid,
+                cell.tag == |places|::SCALAR_INTEGER && cell.sub_tag != |places|::INT_WIRE_SIGNED && cell.sub_tag != |places|::INT_WIRE_UNSIGNED -> invalid,
+                _ -> cell
+            }
+        }
     }
 }
 
@@ -5164,20 +5187,12 @@ machine scalar_cell_width(
     input: @CanonicalPublishInput,
     storage: u64
 ) -> u16 {
+    let cell: |places|::ScalarTypeWire = primitive_cell(input, storage);
     transition {
-        storage == 0 || storage > input.structural_type_count || storage > input.structural_types.length -> 0,
-        _ -> {
-            let row: PublishedStructuralTypeSpec = input.structural_types[storage - 1];
-            let cell: |places|::ScalarTypeWire = row.primitive_scalar;
-            transition {
-                row.id != storage || row.shape_tag != |stype|::TAG_PRIMITIVE_SCALAR || row.multiplicity != |decl_tags|::MULTIPLICITY_UNRESTRICTED -> 0,
-                cell.contract_id != 0 || !is_valid_scalar_wire(cell) -> 0,
-                cell.tag == |places|::SCALAR_INTEGER && (cell.sub_tag == 1 || cell.sub_tag == 2) -> cell.width_bits,
-                cell.tag == |places|::SCALAR_IEEE_FLOAT && cell.sub_tag == |places|::FLOAT_BINARY32 -> 32,
-                cell.tag == |places|::SCALAR_IEEE_FLOAT && cell.sub_tag == |places|::FLOAT_BINARY64 -> 64,
-                _ -> 0
-            }
-        }
+        cell.tag == |places|::SCALAR_INTEGER -> cell.width_bits,
+        cell.tag == |places|::SCALAR_IEEE_FLOAT && cell.sub_tag == |places|::FLOAT_BINARY32 -> 32,
+        cell.tag == |places|::SCALAR_IEEE_FLOAT && cell.sub_tag == |places|::FLOAT_BINARY64 -> 64,
+        _ -> 0
     }
 }
 

@@ -3096,19 +3096,29 @@ machine prepare_call_expression(
     transition {
         callee_sym == |rside|::SYMBOL_NONE -> {},
         |rside|::layout_builtin(resolved, callee_sym) -> {
+            let symbol: u64 = callee_sym as u64;
+            let alignment: bool = symbol > 0 && symbol <= resolved.symbol_name.length && |rside|::name_equals(
+                @resolved.names,
+                resolved.symbol_name[symbol - 1],
+                "align_of"
+            );
+            let location: bool = alignment && call_value.machine_arguments.count == 0 && call_value.arity == 1;
             match {
-                call_value.machine_arguments.count != 1 || call_value.lifetime_count != 0 || call_value.evidence_count != 0 ->
-                    |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_STATIC_ARITY_MISMATCH, span_start, span_end, callee_sym),
-                call_value.arity != 0 -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CALL_ARITY_MISMATCH, span_start, span_end, callee_sym),
-                !layout_operand(tables, resolved, typed, call_value) || typed.expr_types[expr_slot] != |tside|::TYPE_U64 || !permits_call_wait(typed, caller, callee_sym, call_value.operational_acknowledgement, false) ->
-                    |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET, span_start, span_end, callee_sym),
-                (callee_sym as u64) > resolved.symbol_name.length ->
+                symbol == 0 || symbol > resolved.symbol_name.length ->
                     |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, span_start, span_end, callee_sym),
+                (!location && call_value.machine_arguments.count != 1) || call_value.lifetime_count != 0 || call_value.evidence_count != 0 ->
+                    |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_STATIC_ARITY_MISMATCH, span_start, span_end, callee_sym),
+                !location && call_value.arity != 0 ->
+                    |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CALL_ARITY_MISMATCH, span_start, span_end, callee_sym),
+                (!location && !layout_operand(tables, resolved, typed, call_value)) || typed.expr_types[expr_slot] != |tside|::TYPE_U64 || !permits_call_wait(typed, caller, callee_sym, call_value.operational_acknowledgement, false) ->
+                    |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET, span_start, span_end, callee_sym),
+                location -> {
+                    prepared.calls[expr_slot].target = |pside|::CallTarget::StorageAlignment;
+                },
                 _ -> {
-                    let name: u32 = resolved.symbol_name[(callee_sym - 1) as u64];
                     prepared.calls[expr_slot].target = |pside|::CallTarget::Layout {
                         type_argument: call_value.machine_arguments.start.arena_index,
-                        alignment: |rside|::name_equals(@resolved.names, name, "align_of")
+                        alignment: alignment
                     };
                 }
             }

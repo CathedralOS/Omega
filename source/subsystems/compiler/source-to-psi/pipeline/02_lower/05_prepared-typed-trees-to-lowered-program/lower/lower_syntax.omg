@@ -2741,6 +2741,20 @@ machine finish_lower_expr(
                                     match target {
                                         |pside|::CallTarget::Layout { type_argument, alignment } ->
                                             emit_layout_query(typed, type_argument, alignment, expr_ty, val_map, block_id, span_start, span_end, program),
+                                        |pside|::CallTarget::StorageAlignment -> {
+                                            let at: u64 = value.arguments.start.arena_index as u64;
+                                            let subject: u32 = match value.arguments.count == 1 && at > 0 && at <= tables.expressions.expression_handles.length {
+                                                true -> get_expr_val(val_map, tables.expressions.expression_handles[at - 1]),
+                                                false -> |lpir|::VALUE_NONE
+                                            };
+                                            match subject == |lpir|::VALUE_NONE || expr_ty != |tside|::TYPE_U64 {
+                                                true -> {
+                                                    |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, span_start, span_end, 0);
+                                                    |lpir|::VALUE_NONE
+                                                },
+                                                false -> |lpir|::append_inst(program, block_id, |lpir|::OP_STORAGE_ALIGNMENT, expr_ty, subject, 0, 0)
+                                            }
+                                        },
                                         |pside|::CallTarget::Selection { request } ->
                                             emit_selection(tables, typed, prepared, block_id, request, expr_ty, val_map, program),
                                         _ -> {
