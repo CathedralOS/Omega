@@ -1,5 +1,5 @@
 use access_views_and_initialization.omg as avi;
-use boundary_inputs_entrypoints.omg as bie;
+use boundary_inputs.omg as bie;
 use scalar_fields_and_borrowed_completion.omg as sfbc;
 use byte_views_and_structural_buffers.omg as bvsb;
 use reference_outputs_and_storage_buffers.omg as rosb;

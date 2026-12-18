@@ -13,14 +13,14 @@ use {interpreter_embedding_instance_and_program}/declarations_and_instance.omg a
 use {interpreter_embedding_instance_and_program}/program_execution.omg as prog_exec;
 use {interpreter_embedding_instance_and_program}/instance_errors.omg as inst_err;
 use {interpreter_embedding_boundary_inputs}/access_views_and_initialization.omg as binputs_views;
-use {interpreter_embedding_boundary_inputs}/boundary_inputs_entrypoints.omg as binputs_ep;
+use {interpreter_embedding_boundary_inputs}/boundary_inputs.omg as binputs_ep;
 use {interpreter_embedding_boundary_inputs}/byte_views_and_structural_buffers.omg as binputs_bytes;
 use {interpreter_embedding_boundary_values}/adapters_and_observations.omg as bvalues_adapt;
 use {interpreter_embedding_boundary_values}/aggregate_plans.omg as bvalues_ap;
-use {interpreter_embedding_boundary_values}/boundary_values_entrypoints.omg as bvalues_ep;
+use {interpreter_embedding_boundary_values}/boundary_values.omg as bvalues_ep;
 use {interpreter_embedding_boundary_values}/memory_ordering_and_layouts.omg as bvalues_mol;
 use {interpreter_embedding_boundary_values}/result_custody_and_entry_results.omg as bvalues_custody;
-use {interpreter_embedding_boundary_effects}/boundary_effects_entrypoints.omg as beffects_ep;
+use {interpreter_embedding_boundary_effects}/boundary_effects.omg as beffects_ep;
 use {interpreter_embedding_boundary_effects}/boundary_predicates.omg as beffects_pred;
 use {interpreter_embedding_boundary_effects}/boundary_results.omg as beffects_res;
 use {interpreter_embedding_boundary_effects}/original_storage.omg as beffects_os;

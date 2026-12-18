@@ -1,9 +1,11 @@
-// Package facade wiring all 5 canonical `interpreter_embedding_boundary_values` modules:
-// - `adapters_and_observations`
-// - `aggregate_plans`
-// - `boundary_value_errors`
-// - `memory_ordering_and_layouts`
-// - `result_custody_and_entry_results`
+// Package entry point for `interpreter_embedding_boundary_values`.
+//
+// Directory map:
+// - `adapters_and_observations.omg`: import adapter contracts and call observations.
+// - `aggregate_plans.omg`: fixed-array and aggregate marshalling plans.
+// - `boundary_value_errors.omg`: boundary value error codes and classification.
+// - `memory_ordering_and_layouts.omg`: memory ordering and carrier layout rules.
+// - `result_custody_and_entry_results.omg`: return custody and entry result encoding.
 
 use adapters_and_observations.omg as aao;
 use aggregate_plans.omg as ap;

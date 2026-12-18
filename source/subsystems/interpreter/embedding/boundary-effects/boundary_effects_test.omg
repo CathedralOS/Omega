@@ -1,4 +1,4 @@
-use boundary_effects_entrypoints.omg as bee;
+use boundary_effects.omg as bee;
 use boundary_predicates.omg as bp;
 use boundary_results.omg as br;
 use byte_buffers.omg as bb;
