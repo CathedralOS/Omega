@@ -114,3 +114,54 @@ public machine calls_element_view_access_admits(
 ) -> bool {
     |c|::element_view_access_admits(actual_access, expected_access, formal_access)
 }
+
+public machine calls_folded_nominal_types_match_with_scratch(
+    machine_id: u64,
+    edges: @[|c|::FoldedNominalEdge],
+    from: u64,
+    to: u64,
+    visited: @mutable [bool],
+    stack: @mutable [u64]
+) -> bool {
+    |c|::folded_nominal_types_match_with_scratch(machine_id, edges, from, to, visited, stack)
+}
+
+public machine calls_pair_visited_words_required(
+    num_types: u64
+) -> u64 {
+    |c|::pair_visited_words_required(num_types)
+}
+
+public machine calls_dependent_argument_matches_with_scratch(
+    types: @[|c|::CallTypeDesc],
+    fields: @[|c|::CallFieldDesc],
+    cases: @[|c|::CallCaseDesc],
+    caller_id: u64,
+    callee_id: u64,
+    bindings: @[|c|::ParamBinding],
+    actual_root: u64,
+    expected_root: u64,
+    has_const_args: bool,
+    formal_access: u32,
+    same_family_transport: bool,
+    vis_words: @mutable [u64],
+    stack_a: @mutable [u64],
+    stack_e: @mutable [u64]
+) -> bool {
+    |c|::dependent_argument_matches_with_scratch(
+        types,
+        fields,
+        cases,
+        caller_id,
+        callee_id,
+        bindings,
+        actual_root,
+        expected_root,
+        has_const_args,
+        formal_access,
+        same_family_transport,
+        vis_words,
+        stack_a,
+        stack_e
+    )
+}
