@@ -144,9 +144,18 @@ pub fn selected_checked_invocation_rows<'plan, 'module>(
                 }
                 header
             };
+            let package_matches = header.package == *machine_package_identity
+                || (header.package.is_none()
+                    && header.compiler_evaluation.as_ref().is_ok_and(|eval| {
+                        matches!(
+                            eval.custody,
+                            semantic_vocabulary::compiler_evaluation::DeclarationCustody::Toolchain
+                                | semantic_vocabulary::compiler_evaluation::DeclarationCustody::ToolchainContract
+                        )
+                    }));
             if !header.product_eligible
                 || !header.supplies_checked_body
-                || header.package != *machine_package_identity
+                || !package_matches
                 || !header
                     .callable
                     .as_ref()

@@ -851,7 +851,10 @@ fn build_native_service_method_and_calling(
         target: representation_target,
         shape_graph,
         semantic_parameters,
-        semantic_result: result.clone(),
+        semantic_result: match boundary_row.completion {
+            semantic_vocabulary::BoundaryCompletion::NormalReturn => result.clone(),
+            semantic_vocabulary::BoundaryCompletion::External(_) => None,
+        },
         dispatch_only_formal: calling_app.dispatch_only_formal,
         native_parameters,
         callbacks,
@@ -1119,16 +1122,14 @@ fn canonical_nominal_key(
     identity: &PackageReviewNominalIdentity,
 ) -> Result<String, Vec<Diagnostic>> {
     use application_identity::type_identity::{
-        encoding::{atom, byte_atom, compound},
+        encoding::{atom, bare, byte_atom, compound},
         vocabulary::{Label, NameForm, OwnerForm},
     };
     let owner = match identity.owner {
         PackageReviewNominalOwner::Package(package) => {
             byte_atom(OwnerForm::Package, &package.digest())
         }
-        PackageReviewNominalOwner::ToolchainSource(source) => {
-            byte_atom(OwnerForm::ToolchainSource, &source.digest)
-        }
+        PackageReviewNominalOwner::ToolchainSource(_) => bare(OwnerForm::Toolchain),
         PackageReviewNominalOwner::Unresolved => {
             return Err(unavailable("a resolved nominal owner for calling ABI key"));
         }

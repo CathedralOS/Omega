@@ -317,7 +317,7 @@ impl Encoder<'_> {
                                 )
                             })
                             || (!index_args.is_empty() && index_args.len() != domain_params.len())
-                            || domain.alias.is_some()
+                            || (domain.alias.is_some() && !constraint_args.is_empty())
                         {
                             return Err("member type requires a closed declared domain".into());
                         }
@@ -329,6 +329,63 @@ impl Encoder<'_> {
                         self.check_arguments(domain.target_type, depth + 1)?;
                         if !self.domain_carrier_matches(target, carrier) {
                             return Err("member domain requires its exact declared carrier".into());
+                        }
+                        if let Some(alias) = &domain.alias {
+                            if alias.constituents.is_empty() {
+                                return Err("member type requires a closed declared domain".into());
+                            }
+                            for constituent in &alias.constituents {
+                                let segments =
+                                    program.ast.items.identifier_path_members(*constituent);
+                                let Some(last) = segments.last() else {
+                                    return Err(
+                                        "member type requires a closed declared domain".into()
+                                    );
+                                };
+                                let lookup_name = last.as_str(&program.ast);
+                                let mut matches =
+                                    program.ast.root_item_handles().iter().copied().filter_map(
+                                        |item_handle| {
+                                            let Item::Domain(candidate) =
+                                                program.ast.root_item(item_handle)
+                                            else {
+                                                return None;
+                                            };
+                                            let candidate_sym = program
+                                                .resolved
+                                                .item_symbol(&program.dense_index, item_handle)?;
+                                            let candidate_target = program
+                                                .type_reference_type(candidate.target_type)?;
+                                            if candidate_target != target {
+                                                return None;
+                                            }
+                                            if candidate.name.as_str(&program.ast) == lookup_name
+                                                || program
+                                                    .resolved
+                                                    .domain_named(candidate_sym.raw(), lookup_name)
+                                            {
+                                                Some(candidate)
+                                            } else {
+                                                None
+                                            }
+                                        },
+                                    );
+                                let (Some(constituent_domain), None) =
+                                    (matches.next(), matches.next())
+                                else {
+                                    return Err(
+                                        "member type requires a closed declared domain".into()
+                                    );
+                                };
+                                if constituent_domain.alias.is_some() {
+                                    return Err(
+                                        "member type requires a closed declared domain".into()
+                                    );
+                                }
+                                let constituent_name = self.domain_name(constituent_domain)?;
+                                domains.push(declared_domain(&constituent_name));
+                            }
+                            continue;
                         }
                         let domain_name = self.domain_name(domain)?;
                         if constraint_args.is_empty() {
@@ -525,13 +582,30 @@ impl Encoder<'_> {
                                         TypeParameterKind::Type => {
                                             self.reference(arg_handle, depth + 1)?
                                         }
-                                        TypeParameterKind::Const { .. } => {
+                                        TypeParameterKind::Const { .. }
+                                        | TypeParameterKind::Value { .. } => {
                                             let arg_id = carrier_args
                                                 .and_then(|slice| slice.get(idx))
                                                 .copied()
                                                 .and_then(TypeId::new)
                                                 .ok_or("member type lost a const argument")?;
-                                            self.closed(arg_id, true, depth + 1)?
+                                            if (pool.row(arg_id).is_some_and(|row| {
+                                                row.kind == TypeKind::GenericParam
+                                            }) || (matches!(
+                                                param.kind,
+                                                TypeParameterKind::Value { .. }
+                                            ) && !pool.row(arg_id).is_some_and(|row| {
+                                                row.kind == TypeKind::ConstInteger
+                                            }))) && let TypeReferenceNode::Named(param_name) =
+                                                types.type_reference(arg_handle)
+                                            {
+                                                atom(
+                                                    IndexForm::ConstName,
+                                                    param_name.as_str(&program.ast),
+                                                )
+                                            } else {
+                                                self.closed(arg_id, true, depth + 1)?
+                                            }
                                         }
                                         _ => {
                                             return Err(
@@ -980,7 +1054,7 @@ impl Encoder<'_> {
         for (parameter, &argument) in parameters.iter().zip(arguments) {
             let index = match parameter.kind {
                 TypeParameterKind::Type => false,
-                TypeParameterKind::Const { .. } => true,
+                TypeParameterKind::Const { .. } | TypeParameterKind::Value { .. } => true,
                 _ => return Err("member type requires an unsupported argument kind".into()),
             };
             parts.push(self.closed(
