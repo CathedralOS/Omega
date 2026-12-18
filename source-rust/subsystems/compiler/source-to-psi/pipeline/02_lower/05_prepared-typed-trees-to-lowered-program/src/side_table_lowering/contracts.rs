@@ -1230,7 +1230,17 @@ pub(crate) fn lower_state_signature_contracts(
         .items
         .capability_contracts(state_sig.contracts)
         .to_vec();
-    if contracts.is_empty() && !indexed_signature(context, signature) {
+    let param_handles: Vec<syntax_trees::item::StateParameterHandle> = context
+        .syntax
+        .items
+        .state_parameters(state_sig.parameters)
+        .to_vec();
+    let has_domain_predicates = param_handles.iter().any(|&handle| {
+        let param = context.syntax.items.state_parameter(handle);
+        type_reference_has_non_policy_domain(context, param.type_reference)
+    }) || (state_sig.return_type.is_valid()
+        && type_reference_has_non_policy_domain(context, state_sig.return_type));
+    if contracts.is_empty() && !indexed_signature(context, signature) && !has_domain_predicates {
         return Ok(());
     }
     let requires_scope = ClauseScope::from_state_signature(
@@ -1268,6 +1278,25 @@ pub(crate) fn lower_state_signature_contracts(
         )?;
     }
     let mut authored_crash_routes: Vec<terminal_psi::CrashRouteBucket> = Vec::new();
+    for (position, &param_handle) in param_handles.iter().enumerate() {
+        let param = context.syntax.items.state_parameter(param_handle);
+        expand_formal_domain_predicates(
+            context,
+            &requires_scope,
+            position,
+            param.type_reference,
+            &mut requires_clauses,
+        )?;
+    }
+    if state_sig.return_type.is_valid() {
+        expand_result_domain_predicates(
+            context,
+            &ensures_scope,
+            state_sig.return_type,
+            signature.result,
+            &mut ensures_clauses,
+        )?;
+    }
     for contract in contracts {
         let facts: Vec<ProofFact> = context.syntax.items.proof_facts(contract.facts).to_vec();
         match contract.kind {
