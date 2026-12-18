@@ -253,14 +253,17 @@ public machine test_origin_set_fast_append_and_slice_extend()
 {
     let sorted_input: [u64; 4] = [2u64, 5u64, 9u64, 14u64];
     mutable storage: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    let built: |oset|::OriginSetResult = |oset|::origin_set_from_slice(@mutable storage[..], @sorted_input[..]);
+    let built: |oset|::OriginSetResult = |entry|::engine_origin_set_from_slice(@mutable storage[..], @sorted_input[..]);
     assert_true(built.ok && built.length == 4u64);
     assert_true(|oset|::origin_set_cmp(@storage[..built.length], @sorted_input[..]) == 0u64);
     let extra: [u64; 4] = [14u64, 1u64, 5u64, 20u64];
-    let extended: |oset|::OriginSetResult = |oset|::origin_set_extend_slice(@mutable storage[..], built.length, @extra[..]);
+    let extended: |oset|::OriginSetResult = |entry|::engine_origin_set_extend_slice(@mutable storage[..], built.length, @extra[..]);
     let expected: [u64; 6] = [1u64, 2u64, 5u64, 9u64, 14u64, 20u64];
     assert_true(extended.ok && extended.length == 6u64);
     assert_true(|oset|::origin_set_cmp(@storage[..], @expected[..]) == 0u64);
+    let overflow_extra: [u64; 1] = [99u64];
+    let overflow_ext: |oset|::OriginSetResult = |entry|::engine_origin_set_extend_slice(@mutable storage[..], extended.length, @overflow_extra[..]);
+    assert_true(!overflow_ext.ok && overflow_ext.length == 0u64);
 }
 
 public machine test_union_retains_all_distinct_origins()
@@ -286,9 +289,9 @@ public machine test_union_retains_all_distinct_origins()
     assert_true(empty.ok && empty.length == 0u64);
 
     let unordered: [u64; 10] = [8u64, 6u64, 2u64, 5u64, 1u64, 2u64, 9u64, 7u64, 3u64, 4u64];
-    let truncated: |oset|::OriginSetResult = |oset|::origin_set_from_slice(@mutable storage[..8u64], @unordered[..]);
+    let truncated: |oset|::OriginSetResult = |entry|::engine_origin_set_from_slice(@mutable storage[..8u64], @unordered[..]);
     assert_true(!truncated.ok && truncated.length == 0u64);
-    let built: |oset|::OriginSetResult = |oset|::origin_set_from_slice(@mutable storage[..], @unordered[..]);
+    let built: |oset|::OriginSetResult = |entry|::engine_origin_set_from_slice(@mutable storage[..], @unordered[..]);
     assert_true(built.ok && built.length == 9u64);
     assert_true(|oset|::origin_set_is_subset(@odd[..], @storage[..built.length]));
     assert_true(|oset|::origin_set_is_subset(@even[..], @storage[..built.length]));
