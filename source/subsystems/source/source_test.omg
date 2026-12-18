@@ -4,7 +4,7 @@ use source.omg as src;
 use requires.omg as req;
 use utf8.omg;
 use lexer.omg as lex;
-use source_entrypoints.omg as entry;
+use source.omg as entry;
 use format/format.omg as fmt;
 use {source_rewrite}/plan.omg as rw_plan;
 use {source_rewrite}/rules.omg as rw_rules;

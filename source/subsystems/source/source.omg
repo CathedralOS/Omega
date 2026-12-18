@@ -1,6 +1,19 @@
+// Entrypoint for `source/subsystems/source` (`omega_source`).
 // Authored source operations and diagnostics. The hosted parse command
 // validates the bytes here before calling source_syntax::parse_text.
+//
+// Directory map:
+// - root: UTF-8 validation (`utf8.omg`), keywords (`keywords.omg`), lexer
+//   (`lexer.omg`), requires-clause extraction (`requires.omg`)
+// - `format/`: source formatter (`format/format.omg`)
+// - `lexer-literals/`: identifier/number/quoted-byte literal scanning (`lexer_literals.omg`)
+// - `rewrite/`: source rewrite rules, planning, and transactions (`rewrite.omg`)
+// - `complexity/`: symbolic work estimation and reports (`complexity.omg`)
+// - `analysis/`: advisory layout, access, and allocation analyses (`analysis.omg`)
+
 use {wire}/codec_bytes.omg;
+use keywords.omg as kw;
+use lexer.omg as lex;
 use utf8.omg;
 use requires.omg as source_requires;
 use format/format.omg as source_format;
@@ -1235,4 +1248,73 @@ public machine extract_requires_upper_bound(
     subject_id: u64
 ) -> |source_requires|::UpperBoundOutcome {
     |source_requires|::literal_scalar_upper_bound(clauses, root_start, root_len, subject_id)
+}
+
+public machine source_is_identifier(
+    src_bytes: @[u8],
+    start: u64,
+    len: u64
+) -> bool {
+    |kw|::is_identifier(src_bytes, start, len)
+}
+
+public machine source_is_word_token(
+    kind: u16
+) -> bool {
+    |lex|::is_word_token(kind)
+}
+
+public machine source_lex_slice(
+    src_bytes: @[u8],
+    ts: @mutable |lex|::TokenStream
+) -> bool {
+    |lex|::lex_slice(src_bytes, ts)
+}
+
+public machine source_lex_slice_small(
+    src_bytes: @[u8],
+    ts: @mutable |lex|::SmallTokenStream
+) -> bool {
+    |lex|::lex_slice_small(src_bytes, ts)
+}
+
+public machine source_requires_prop_other(
+) -> |source_requires|::RequiresProposition {
+    |source_requires|::prop_other()
+}
+
+public machine source_literal_scalar_upper_bound_with_scratch(
+    clauses: @[|source_requires|::RequiresProposition],
+    root_start: u64,
+    root_len: u64,
+    subject_id: u64,
+    step_budget: u64,
+    max_visit_groups: u64,
+    pending_groups: @mutable [|source_requires|::ClauseSpan]
+) -> |source_requires|::UpperBoundOutcome {
+    |source_requires|::literal_scalar_upper_bound_with_scratch(clauses, root_start, root_len, subject_id, step_budget, max_visit_groups, pending_groups)
+}
+
+public machine source_validate_encoding(
+    bytes: @[u8]
+) -> SourceEncoding {
+    validate_source_encoding(bytes)
+}
+
+public machine source_extract_requires_upper_bound_with_scratch(
+    clauses: @[|source_requires|::RequiresProposition],
+    root_start: u64,
+    root_len: u64,
+    subject_id: u64,
+    step_budget: u64,
+    max_visit_groups: u64,
+    pending_groups: @mutable [|source_requires|::ClauseSpan]
+) -> |source_requires|::UpperBoundOutcome {
+    extract_requires_upper_bound_with_scratch(clauses, root_start, root_len, subject_id, step_budget, max_visit_groups, pending_groups)
+}
+
+public machine source_validate_utf8_span(
+    bytes: @[u8]
+) -> |utf8|::Utf8ValidationOutcome {
+    |utf8|::validate_utf8_span(bytes)
 }

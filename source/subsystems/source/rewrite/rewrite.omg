@@ -1,5 +1,10 @@
-// Canonical facade entrypoints for the source_rewrite package.
-// Wires all 4 sibling modules (plan, rules, tokens, transaction).
+// Entrypoint for `source/subsystems/source/rewrite` (`source_rewrite`).
+//
+// Directory map:
+// - `tokens.omg`: rewrite-aware token scanning
+// - `rules.omg`: declarative source rewrite rule selection
+// - `plan.omg`: edit planning and span conflict resolution
+// - `transaction.omg`: transactional rewrite manifest and application
 
 use plan.omg as pl;
 use rules.omg as rl;

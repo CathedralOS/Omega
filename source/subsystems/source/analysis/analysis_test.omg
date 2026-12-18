@@ -3,7 +3,7 @@
 // `layout/tests.rs`, `wire/tests.rs`, plus coverage for `allocation/lifetime.omg`,
 // `allocation/visits.omg`, `layout/constraints.omg`, `timings.omg`, and `analysis.omg`.
 
-use analysis_entrypoints.omg as entrypoints;
+use analysis.omg as entrypoints;
 use model.omg;
 use timings.omg;
 use layout/ordering.omg;

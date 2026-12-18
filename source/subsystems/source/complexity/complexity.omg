@@ -1,6 +1,11 @@
-// Unified entrypoints for all 5 `source_complexity` modules:
-// `inputs_and_estimate`, `lengths_and_summaries`, `paths`, `report`,
-// and `work_algebra`.
+// Entrypoint for `source/subsystems/source/complexity` (`source_complexity`).
+//
+// Directory map:
+// - `work_algebra.omg`: symbolic work cost algebra and bounds
+// - `lengths_and_summaries.omg`: loop/collection length summaries
+// - `inputs_and_estimate.omg`: analysis inputs and work estimation
+// - `paths.omg`: CFG path enumeration and cycle handling
+// - `report.omg`: human-readable complexity report rendering
 
 use inputs_and_estimate.omg as ie;
 use lengths_and_summaries.omg as ls;
