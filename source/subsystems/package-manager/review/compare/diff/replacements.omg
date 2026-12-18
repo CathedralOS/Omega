@@ -2,9 +2,9 @@
 // Mirrors `source-rust/subsystems/package-manager/review/compare/replacements.rs` 1:1.
 
 use {wire}/hashes/digest_encoder.omg as dde;
-use limits.omg as lim;
-use merge.omg as mrg;
-use fingerprints.omg as fp;
+use diff/limits.omg as lim;
+use diff/merge.omg as mrg;
+use diff/fingerprints.omg as fp;
 
 public const MAX_DEPS: u64 = 64u64;
 public const MAX_ALIAS_LEN: u64 = 32u64;

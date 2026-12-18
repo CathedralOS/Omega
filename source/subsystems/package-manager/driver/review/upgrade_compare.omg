@@ -1,18 +1,18 @@
 // Canonical lockfile upgrade comparison, review-diff assembly, BLAKE3 comparison
 // fingerprinting, lock-target proposal gating, and source patch auditing.
 // Composes:
-//   - `{package_manager_review_compare}/{limits,merge,fingerprints,replacements,assembly}.omg`
-//   - `{package_manager_review_inspect}/package_change.omg`
+//   - `{package_manager_review_compare}/{diff/{limits,merge,fingerprints,replacements},graph/assembly}.omg`
+//   - `{package_manager_review_inspect}/reports/package_change.omg`
 //   - `{package_manager_review_audit}/audit.omg`
 //   - `{pm_source_patch_audit}/source_patch_audit.omg`
-//   - `{wire}/digest_encoder.omg`
+//   - `{wire}/hashes/digest_encoder.omg`
 
 use {package_manager_review_audit}/audit.omg as source_audit;
-use {package_manager_review_compare}/assembly.omg as compare_assembly;
-use {package_manager_review_compare}/fingerprints.omg as compare_fingerprints;
-use {package_manager_review_compare}/limits.omg as compare_limits;
-use {package_manager_review_compare}/merge.omg as compare_merge;
-use {package_manager_review_compare}/replacements.omg as compare_replacements;
+use {package_manager_review_compare}/graph/assembly.omg as compare_assembly;
+use {package_manager_review_compare}/diff/fingerprints.omg as compare_fingerprints;
+use {package_manager_review_compare}/diff/limits.omg as compare_limits;
+use {package_manager_review_compare}/diff/merge.omg as compare_merge;
+use {package_manager_review_compare}/diff/replacements.omg as compare_replacements;
 use {package_manager_review_inspect}/reports/package_change.omg as package_change_gate;
 use {pm_source_patch_audit}/source_patch_audit.omg as patch_audit;
 use {wire}/hashes/digest_encoder.omg;

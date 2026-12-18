@@ -1,29 +1,40 @@
 /*
 Package-manager/review/compare/compare.omg:
-1:1 Omega port of the top-level `compare_package_policy_changes` orchestrator in
+Canonical entry point for `package_manager_review_compare`, mirroring
 `source-rust/subsystems/package-manager/review/compare/compare.rs`.
+
+Directory map:
+  - `compare.omg`                        -- package entry point, orchestrator, and child-subpackage bridge
+  - `diff/`                              -- budgets (`limits.omg`), row diff/merge (`merge.omg`),
+                                            fingerprints (`fingerprints.omg`), replacements (`replacements.omg`)
+  - `graph/`                             -- package union alignment (`assembly.omg`), BFS paths (`paths.omg`),
+                                            candidate projection & custody (`projection.omg`)
+  - `assembly/`, `paths/`, `review-fingerprints-and-rendering/` -- child sub-packages
 
 Wires all 7 comparison modules end-to-end under one cumulative `Budget`:
   1. Target agreement (`CMP_ERR_TARGET_MISMATCH`)
-  2. Candidate projection & custody coverage (`projection.omg`)
-  3. Canonical source context byte charges & BLAKE3 context initialization (`limits.omg`, `fingerprints.omg`)
-  4. Sorted package union counting, slot budgeting, and O(1)-indexed alignment (`assembly.omg`)
-  5. Canonical BFS shortest dependency path construction & reconstruction (`paths.omg`)
-  6. Per-package Product + Build row merge & classification (`merge.omg`, `assembly.omg`)
-  7. Final `comparison_fingerprint` stamping across packages and row changes (`fingerprints.omg`)
-  8. Root-role contract break & requester-local source replacement detection (`assembly.omg`, `replacements.omg`)
+  2. Candidate projection & custody coverage (`graph/projection.omg`)
+  3. Canonical source context byte charges & BLAKE3 context initialization (`diff/limits.omg`, `diff/fingerprints.omg`)
+  4. Sorted package union counting, slot budgeting, and O(1)-indexed alignment (`graph/assembly.omg`)
+  5. Canonical BFS shortest dependency path construction & reconstruction (`graph/paths.omg`)
+  6. Per-package Product + Build row merge & classification (`diff/merge.omg`, `graph/assembly.omg`)
+  7. Final `comparison_fingerprint` stamping across packages and row changes (`diff/fingerprints.omg`)
+  8. Root-role contract break & requester-local source replacement detection (`graph/assembly.omg`, `diff/replacements.omg`)
 
 Zero `terminates?`: every loop carries an explicit proved termination measure.
 */
 
 use {wire}/hashes/digest_encoder.omg as dde;
-use limits.omg as lim;
-use merge.omg as mrg;
-use fingerprints.omg as fp;
-use replacements.omg as rep;
-use paths.omg as pth;
-use projection.omg as prj;
-use assembly.omg as asm;
+use {pm_review_compare_assembly}/package_change_assembly.omg as rc_asm;
+use {pm_review_compare_paths}/bfs_paths_and_role_change.omg as rc_paths;
+use {package_manager_review_fingerprints_and_rendering}/review_rendering.omg as rc_rend;
+use diff/limits.omg as lim;
+use diff/merge.omg as mrg;
+use diff/fingerprints.omg as fp;
+use diff/replacements.omg as rep;
+use graph/paths.omg as pth;
+use graph/projection.omg as prj;
+use graph/assembly.omg as asm;
 
 public const CMP_ERR_TARGET_MISMATCH: u8 = 30u8;
 public const MAX_COMPARE_PACKAGES: u64 = 64u64;
@@ -1038,4 +1049,201 @@ public machine compare_package_policy_changes(
         path_steps_out,
         replacements_out
     )
+}
+
+// ---------------------------------------------------------------------------
+// Child-subpackage bridge (`assembly/`, `paths/`, `review-fingerprints-and-rendering/`)
+// and package-level convenience entry points
+// ---------------------------------------------------------------------------
+
+public data SharedUnionSummary [copy] {
+    shared_count: u64;
+    union_count: u64;
+}
+
+public data RootDiffSummary [copy] {
+    root_changed: bool;
+    source_subject_changed: bool;
+    deep_graph_checks: u64;
+}
+
+public data RenderPushSummary [copy] {
+    len: u64;
+    first_byte: u8;
+    overflow: bool;
+}
+
+machine snap_row(
+    key_id: u64
+) -> |rc_asm|::PackageSnapshotRow {
+    |rc_asm|::PackageSnapshotRow {
+        key_id: key_id,
+        resolution_id: key_id,
+        path_hash: 0u64,
+        nav_hash: 0u64,
+        dep_proj_hash: 0u64,
+        occ_context_hash: 0u64,
+        audit_present: false,
+        row_audit_changed: false
+    }
+}
+
+public machine rc_count_shared_pair(
+    old_a: u64,
+    old_b: u64,
+    new_a: u64,
+    new_b: u64
+) -> SharedUnionSummary {
+    let z: |rc_asm|::PackageSnapshotRow = snap_row(0u64);
+    let old_pkgs: [|rc_asm|::PackageSnapshotRow; 16] = [
+        snap_row(old_a),
+        snap_row(old_b),
+        z,
+        z,
+        z,
+        z,
+        z,
+        z,
+        z,
+        z,
+        z,
+        z,
+        z,
+        z,
+        z,
+        z
+    ];
+    let new_pkgs: [|rc_asm|::PackageSnapshotRow; 16] = [
+        snap_row(new_a),
+        snap_row(new_b),
+        z,
+        z,
+        z,
+        z,
+        z,
+        z,
+        z,
+        z,
+        z,
+        z,
+        z,
+        z,
+        z,
+        z
+    ];
+    let out: |rc_asm|::UnionCountOutcome = |rc_asm|::count_shared_sorted_packages(@old_pkgs, 2u64, @new_pkgs, 2u64);
+    SharedUnionSummary { shared_count: out.shared_count, union_count: out.union_count }
+}
+
+public machine rc_evaluate_root_and_source_diff(
+    has_accepted: bool,
+    old_root_key: u64,
+    new_root_key: u64,
+    old_root_role: u64,
+    new_root_role: u64,
+    old_fp: u64,
+    new_fp: u64,
+    same_graph_deep: bool
+) -> RootDiffSummary {
+    let out: |rc_paths|::RootAndSourceDiff = |rc_paths|::evaluate_root_and_source_diff(
+        has_accepted,
+        old_root_key,
+        new_root_key,
+        old_root_role,
+        new_root_role,
+        old_fp,
+        new_fp,
+        same_graph_deep
+    );
+    RootDiffSummary {
+        root_changed: out.root_changed,
+        source_subject_changed: out.source_subject_changed,
+        deep_graph_checks: out.deep_graph_checks
+    }
+}
+
+public machine rc_render_push_byte(
+    start_len: u64,
+    byte_val: u8
+) -> RenderPushSummary {
+    mutable buf: |rc_rend|::RenderBuf = |rc_rend|::buf_new();
+    buf.len = start_len;
+    |rc_rend|::push_byte(@mutable buf, byte_val);
+    RenderPushSummary {
+        len: buf.len,
+        first_byte: buf.bytes[0u64],
+        overflow: buf.overflow
+    }
+}
+
+public machine rc_init_comparison_context(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    policy_row_version: u16,
+    has_accepted: bool,
+    accepted_source_bytes: @[u8],
+    candidate_source_bytes: @[u8]
+) {
+    |fp|::init_comparison_context(enc, policy_row_version, has_accepted, accepted_source_bytes, candidate_source_bytes)
+}
+
+public machine rc_detect_root_role_contract_break(
+    has_baseline: bool,
+    old_root_digest: @[u8; 32],
+    new_root_digest: @[u8; 32],
+    old_role: u8,
+    new_role: u8
+) -> u8 {
+    |asm|::detect_root_role_contract_break(has_baseline, old_root_digest, new_root_digest, old_role, new_role)
+}
+
+public machine rc_build_bfs_paths_csr(
+    pkg_count: u64,
+    root_idx: u64,
+    edges: @[|pth|::DependencyEdgeRecord],
+    budget: @mutable |lim|::Budget,
+    parents: @mutable [|pth|::ParentLink],
+    queue: @mutable [u32]
+) -> u8 {
+    |pth|::build_bfs_paths_csr(pkg_count, root_idx, edges, budget, parents, queue)
+}
+
+public machine rc_reconstruct_path_csr(
+    pkg_count: u64,
+    root_idx: u64,
+    parents: @[|pth|::ParentLink],
+    pkg_digests: @[[u8; 32]],
+    edges: @[|pth|::DependencyEdgeRecord],
+    target_idx: u64,
+    budget: @mutable |lim|::Budget,
+    dst: @mutable [|pth|::DependencyPathStep]
+) -> |pth|::ReconstructPathResult {
+    |pth|::reconstruct_path_csr(pkg_count, root_idx, parents, pkg_digests, edges, target_idx, budget, dst)
+}
+
+public machine rc_validate_candidate_reviews_unbounded(
+    reviews: @[|prj|::CandidateReviewHeader],
+    custodies: @[|prj|::CustodyHeader],
+    roster: @[|prj|::RosterOccurrence],
+    product_target: @[u8],
+    budget: @mutable |lim|::Budget,
+    out_order: @mutable [u64],
+    custody_order_scratch: @mutable [u64]
+) -> |prj|::CandidateProjectionResult {
+    |prj|::validate_candidate_reviews_unbounded(reviews, custodies, roster, product_target, budget, out_order, custody_order_scratch)
+}
+
+public machine rc_compare_replacements_unbounded(
+    has_baseline: bool,
+    old_root: [u8; 32],
+    new_root: [u8; 32],
+    old_deps: @[|rep|::DependencySelectionRecord],
+    new_deps: @[|rep|::DependencySelectionRecord],
+    comparison_fp: @[u8; 32],
+    budget: @mutable |lim|::Budget,
+    enc: @mutable |dde|::DomainDigestEncoder,
+    old_ord: @mutable [u32],
+    new_ord: @mutable [u32],
+    out: @mutable [|rep|::SourceReplacementRecord]
+) -> |rep|::ReplacementsResult {
+    |rep|::compare_replacements_unbounded(has_baseline, old_root, new_root, old_deps, new_deps, comparison_fp, budget, enc, old_ord, new_ord, out)
 }

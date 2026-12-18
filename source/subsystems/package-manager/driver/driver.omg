@@ -23,9 +23,9 @@ use {package_manager_local_capture_policy_and_identity}/local_capture_policy_and
 use {package_manager_lockfile_primitives}/hex_and_canonical.omg as lock_hex;
 use {package_manager_lockfile_primitives}/occurrence_roster.omg;
 use {package_manager_lockfile_primitives}/policy_membership.omg;
-use {package_manager_review_compare}/limits.omg as compare_limits;
-use {package_manager_review_compare}/merge.omg as compare_merge;
-use {package_manager_review_compare}/replacements.omg as compare_replacements;
+use {package_manager_review_compare}/diff/limits.omg as compare_limits;
+use {package_manager_review_compare}/diff/merge.omg as compare_merge;
+use {package_manager_review_compare}/diff/replacements.omg as compare_replacements;
 use {package_manager_review_inspect}/reports/package_report.omg;
 use {package_manager_review_inspect}/reports/rendering.omg as review_render;
 use {package_manager_review_inspect}/reports/source_report.omg;

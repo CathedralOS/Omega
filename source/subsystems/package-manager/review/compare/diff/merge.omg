@@ -1,7 +1,7 @@
 // Two-pointer sorted acceptance-row diff and merge with pre-charged budget.
 // Mirrors `source-rust/subsystems/package-manager/review/compare/merge.rs` 1:1.
 
-use limits.omg as lim;
+use diff/limits.omg as lim;
 
 public const PURPOSE_PRODUCT: u8 = 0u8;
 public const PURPOSE_BUILD: u8 = 1u8;
