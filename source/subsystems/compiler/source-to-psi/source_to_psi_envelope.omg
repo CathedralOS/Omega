@@ -1051,6 +1051,7 @@ machine supported_clauses(
                 |machine_decl|::ClauseKind::Requires -> allow_requires,
                 |machine_decl|::ClauseKind::Ensures -> true,
                 |machine_decl|::ClauseKind::ReachesNone -> true,
+                |machine_decl|::ClauseKind::Reaches -> true,
                 |machine_decl|::ClauseKind::TerminatesQuestion -> true,
                 |machine_decl|::ClauseKind::TerminatesBy -> true,
                 |machine_decl|::ClauseKind::Blocks -> true,

@@ -1303,6 +1303,72 @@ public machine start() crashes? Trap {
         .unwrap();
     }
 
+    // Select the same interface on two targets. Only the Linux x86-64
+    // request can discharge this Product's call on the requested target.
+    fn provider_cases(dir: &Path, compilers: &[PathBuf]) -> usize {
+        let mut failures = 0;
+        for (name, selection) in [
+            ("first", Some("First")),
+            ("second", Some("Second")),
+            ("missing", None),
+        ] {
+            let case = dir.join(format!("provider-{name}"));
+            fs::create_dir(&case).unwrap();
+            let selected = selection.map_or_else(String::new, |provider| {
+                format!("Build::select_provider::<|app|::Value, |app|::{provider}>(builder, linux_x86_64);")
+            });
+            fs::write(
+                case.join("build.omg"),
+                format!(
+                    r#"use main.omg as app;
+machine build(builder: @mutable BuildPlan) {{
+    builder.product = BuildProduct::Application {{ name: "selected" }};
+    Build::select_provider::<|app|::Value, |app|::First>(builder, linux_arm64);
+    {selected}
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::start);
+}}"#
+                ),
+            )
+            .unwrap();
+            fs::write(
+                case.join("main.omg"),
+                r#"boundary trait Value {
+    machine get() -> u64 reaches none;
+}
+First satisfies Value {
+    machine get() -> u64 { 23 }
+}
+Second satisfies Value {
+    machine get() -> u64 { 29 }
+}
+public machine start() reaches Value crashes? Trap {
+    transition Value::get() == 23u64 {
+        true -> {},
+        false -> { crash Trap; }
+    }
+}"#,
+            )
+            .unwrap();
+            for cli in compilers {
+                let output = run(
+                    &case,
+                    cli,
+                    &["--check", "--target", "linux_x86_64", "build.omg"],
+                );
+                let ok = if selection.is_some() {
+                    output.status.success()
+                } else {
+                    output.status.code() == Some(1) && message(&output).contains("provider")
+                };
+                if !ok {
+                    eprintln!("{cli:?} provider {name} check failed: {output:?}");
+                    failures += 1;
+                }
+            }
+        }
+        failures
+    }
+
     fn calls(dir: &Path, cli: &Path, source: &str, wrong: bool) -> usize {
         calls_with_library(dir, cli, source, wrong, None)
     }
@@ -1659,6 +1725,7 @@ public machine start() crashes? Trap {
         let dir = root.0.join("check-products");
         fs::create_dir(&dir).unwrap();
         failures += check_products(&dir, &args);
+        failures += provider_cases(&dir, &args);
         let dir = root.0.join("closed-packages");
         fs::create_dir(&dir).unwrap();
         failures += closed_packages(&dir, &args);

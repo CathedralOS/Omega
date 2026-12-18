@@ -3283,7 +3283,7 @@ public machine prepare_application(
                 closure_status in |packages|::Status::Cycle -> fail_child(command, root_display, "cyclic package dependency"),
                 closure_status in |packages|::Status::Invalid -> fail_child(command, root_display, "invalid package dependency graph"),
                 closure_status in |packages|::Status::Capacity -> fail_child(command, root_display, "package dependencies exceed hosted storage"),
-                child.library_count != 0 && planned in |local|::PlanResult::Planned && (!stage.is_successor || !supplied_application(root, root_path, logical_path, target, outcome, execution, inputs, children, child, @product.planning.validated)) ->
+                child.library_count != 0 && (planned in |local|::PlanResult::Planned || planned in |local|::PlanResult::NeedsProviders) && (!stage.is_successor || !supplied_application(root, root_path, logical_path, target, outcome, execution, inputs, children, child, @product.planning.validated)) ->
                     fail_child(command, root_display, "successor Build library does not match checked Application inputs"),
                 _ -> {
                     // Select the identity separately. Both views always borrow
@@ -3501,7 +3501,7 @@ machine prepare_bound_member<'stage, 'library>(
                 _ -> {
                     let source: @[u8] = @product.pool[body.start..used];
                     let prepared: |bound|::Preparation = match {
-                        product.checked.verdict.admitted && product.planning.providers.requests.count == 0 && retained_children.provider_count == 0 && retained_children.native_count == 0 ->
+                        product.checked.verdict.admitted && product.checked.lowered.boundary_provider_selection_count == 0 && product.checked.lowered.native_binding_count == 0 && product.planning.providers.requests.count == 0 && retained_children.provider_count == 0 && retained_children.native_count == 0 ->
                             |bound|::Preparation::Ready,
                         !(|src|::validate_source_encoding(source) in |src|::SourceEncoding::Valid) -> |bound|::Preparation::InvalidEncoding,
                         !(|syntax|::parse_page(source, 0, 1, false, @mutable product.checked.parsed) in |syntax|::ParseResult::Complete) ->
@@ -3572,44 +3572,6 @@ machine finish_application<'stage, 'library>(
 {
     transition planned {
         |local|::PlanResult::InvalidDependencies { reason } -> fail_child(command, display_path, child_reason(reason)),
-        |local|::PlanResult::NeedsProviders -> {
-            // Stage 06 must see the provider edges before checking the caller.
-            let prepared: |bound|::Preparation = blocks? prepare_bound_member(
-                inputs,
-                @parsed.roots,
-                inventory,
-                prefix,
-                target,
-                retained_children,
-                pages,
-                frozen,
-                origin,
-                product
-            );
-            transition {
-                prepared in |bound|::Preparation::Ready && !check_only && command in SourceCommand::Build && product.slot.schema == |targets|::ENTRY_SCHEMA_LINUX_CLI_APP -> {
-                    product.machine_id = 0;
-                    source_error(command, "", display_path, "", ": ", "Linux CLI entry launch requires process arguments");
-                    false
-                },
-                prepared in |bound|::Preparation::Ready -> {
-                    transition product.machine_id != 0 && product.slot.owner == target {
-                        true -> true,
-                        false -> {
-                            product.machine_id = 0;
-                            source_error(command, "", display_path, "", ": ", "checked entry does not match the requested target");
-                            false
-                        }
-                    }
-                },
-                report_binding_failure(command, display_path, inputs, prefix, product) -> false,
-                _ ->
-                    match prepared {
-                        |bound|::Preparation::CheckFailed { outcome as refusal } -> report_member_check(command, prefix, product, refusal),
-                        _ -> fail_child(command, display_path, |bound|::preparation_message(prepared))
-                    }
-            }
-        },
         |local|::PlanResult::NeedsPackages -> fail_child(command, display_path, "Build inputs still require package and provider admission"),
         |local|::PlanResult::InvalidCount -> {
             mutable message: [u8; 8192];
@@ -3653,7 +3615,8 @@ machine finish_application<'stage, 'library>(
             source_error(command, "", display_path, "", ": ", "invalid or ambiguous Product entry binding");
             false
         },
-        |local|::PlanResult::Planned -> {
+        // Planned and NeedsProviders share binding, checking and entry selection.
+        _ -> {
             let prepared: |bound|::Preparation = blocks? prepare_bound_member(
                 inputs,
                 @parsed.roots,
