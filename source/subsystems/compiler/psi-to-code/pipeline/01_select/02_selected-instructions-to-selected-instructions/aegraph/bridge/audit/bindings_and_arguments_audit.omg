@@ -316,12 +316,13 @@ machine op_slices_equal_loop(
     }
 }
 
-machine copy_ops_to_expected_loop(
+machine copy_ops_to_slice_loop(
     pool: @[u64],
     start: u64,
     offset: u64,
     len: u64,
-    ws: @mutable BindingsWorkspace
+    dst: @mutable [u64],
+    dst_count: @mutable u64
 ) -> bool
     requires offset <= len
     terminates by len - offset
@@ -329,12 +330,12 @@ machine copy_ops_to_expected_loop(
     match offset < len {
         true -> {
             let src_index: u64 = start +% offset;
-            let dst_index: u64 = ws.expected_op_count;
-            match src_index < pool.length && dst_index < BIND_MAX_ITEMS {
+            let dst_index: u64 = $dst_count;
+            match src_index < pool.length && dst_index < dst.length {
                 true -> {
-                    ws.expected_ops[dst_index] = pool[src_index];
-                    ws.expected_op_count = dst_index + 1u64;
-                    copy_ops_to_expected_loop(pool, start, offset + 1u64, len, ws)
+                    dst[dst_index] = pool[src_index];
+                    $dst_count = dst_index + 1u64;
+                    copy_ops_to_slice_loop(pool, start, offset + 1u64, len, dst, dst_count)
                 },
                 false -> false
             }
@@ -343,12 +344,13 @@ machine copy_ops_to_expected_loop(
     }
 }
 
-machine append_unique_ops_to_expected_loop(
+machine append_unique_ops_to_slice_loop(
     pool: @[u64],
     start: u64,
     offset: u64,
     len: u64,
-    ws: @mutable BindingsWorkspace
+    dst: @mutable [u64],
+    dst_count: @mutable u64
 ) -> bool
     requires offset <= len
     terminates by len - offset
@@ -359,19 +361,19 @@ machine append_unique_ops_to_expected_loop(
             match src_index < pool.length {
                 true -> {
                     let op_value: u64 = pool[src_index];
-                    let current_count: u64 = ws.expected_op_count;
-                    let already_present: bool = match current_count <= BIND_MAX_ITEMS {
-                        true -> contains_u64_loop(@ws.expected_ops[..], 0u64, current_count, op_value),
+                    let current_count: u64 = $dst_count;
+                    let already_present: bool = match current_count <= dst.length {
+                        true -> contains_u64_loop(@dst[..], 0u64, current_count, op_value),
                         false -> true
                     };
                     match already_present {
-                        true -> append_unique_ops_to_expected_loop(pool, start, offset + 1u64, len, ws),
+                        true -> append_unique_ops_to_slice_loop(pool, start, offset + 1u64, len, dst, dst_count),
                         false ->
-                            match current_count < BIND_MAX_ITEMS {
+                            match current_count < dst.length {
                                 true -> {
-                                    ws.expected_ops[current_count] = op_value;
-                                    ws.expected_op_count = current_count + 1u64;
-                                    append_unique_ops_to_expected_loop(pool, start, offset + 1u64, len, ws)
+                                    dst[current_count] = op_value;
+                                    $dst_count = current_count + 1u64;
+                                    append_unique_ops_to_slice_loop(pool, start, offset + 1u64, len, dst, dst_count)
                                 },
                                 false -> false
                             }
@@ -384,11 +386,12 @@ machine append_unique_ops_to_expected_loop(
     }
 }
 
-machine append_region_ops_to_expected_loop(
+machine append_region_ops_to_slice_loop(
     region: @[BindingSite],
     site_index: u64,
     region_ops: @[u64],
-    ws: @mutable BindingsWorkspace
+    dst: @mutable [u64],
+    dst_count: @mutable u64
 ) -> bool
     requires site_index <= region.length
     terminates by region.length - site_index
@@ -396,36 +399,9 @@ machine append_region_ops_to_expected_loop(
     match site_index < region.length {
         true -> {
             let site: BindingSite = region[site_index];
-            let ok: bool = append_unique_ops_to_expected_loop(region_ops, site.operation_start as u64, 0u64, site.operation_len as u64, ws);
+            let ok: bool = append_unique_ops_to_slice_loop(region_ops, site.operation_start as u64, 0u64, site.operation_len as u64, dst, dst_count);
             match ok {
-                true -> append_region_ops_to_expected_loop(region, site_index + 1u64, region_ops, ws),
-                false -> false
-            }
-        },
-        false -> true
-    }
-}
-
-machine copy_ops_to_actual_loop(
-    pool: @[u64],
-    start: u64,
-    offset: u64,
-    len: u64,
-    ws: @mutable BindingsWorkspace
-) -> bool
-    requires offset <= len
-    terminates by len - offset
-{
-    match offset < len {
-        true -> {
-            let src_index: u64 = start +% offset;
-            let dst_index: u64 = ws.actual_op_count;
-            match src_index < pool.length && dst_index < BIND_MAX_ITEMS {
-                true -> {
-                    ws.actual_ops[dst_index] = pool[src_index];
-                    ws.actual_op_count = dst_index + 1u64;
-                    copy_ops_to_actual_loop(pool, start, offset + 1u64, len, ws)
-                },
+                true -> append_region_ops_to_slice_loop(region, site_index + 1u64, region_ops, dst, dst_count),
                 false -> false
             }
         },
@@ -567,7 +543,12 @@ machine check_placement_rows_loop(
     register_count: u32,
     largest_input_id: u32,
     attached: bool,
-    ws: @mutable BindingsWorkspace
+    written_destinations: @mutable [u32],
+    written_count: @mutable u64,
+    expected_ops: @mutable [u64],
+    actual_ops: @mutable [u64],
+    scratch: @mutable [ScratchAllocation],
+    scratch_count: @mutable u64
 ) -> u8
     requires row_index <= retained.length
     terminates by retained.length - row_index
@@ -575,19 +556,19 @@ machine check_placement_rows_loop(
     match row_index < retained.length {
         true -> {
             let row: RetainedPlacementRow = retained[row_index];
-            let written_count: u64 = ws.written_count;
-            let already_written: bool = match written_count <= BIND_MAX_ITEMS {
-                true -> contains_u32_loop(@ws.written_destinations[..], 0u64, written_count, row.destination_register),
+            let cur_written: u64 = $written_count;
+            let already_written: bool = match cur_written <= written_destinations.length {
+                true -> contains_u32_loop(@written_destinations[..], 0u64, cur_written, row.destination_register),
                 false -> true
             };
             match already_written {
                 true -> BIND_STATUS_REPEATED_OUTPUT,
                 false ->
-                    match written_count >= BIND_MAX_ITEMS {
+                    match cur_written >= written_destinations.length {
                         true -> BIND_STATUS_CAPACITY,
                         false -> {
-                            ws.written_destinations[written_count] = row.destination_register;
-                            ws.written_count = written_count + 1u64;
+                            written_destinations[cur_written] = row.destination_register;
+                            $written_count = cur_written + 1u64;
                             let is_original: bool = row.destination_register < register_count;
                             match is_original {
                                 true -> {
@@ -622,44 +603,56 @@ machine check_placement_rows_loop(
                                                                         register_count,
                                                                         largest_input_id,
                                                                         true,
-                                                                        ws
+                                                                        written_destinations,
+                                                                        written_count,
+                                                                        expected_ops,
+                                                                        actual_ops,
+                                                                        scratch,
+                                                                        scratch_count
                                                                     ),
                                                                 false -> BIND_STATUS_CHANGED_OUTPUT_REFS
                                                             }
                                                         },
                                                         false -> {
-                                                            ws.expected_op_count = 0u64;
-                                                            ws.actual_op_count = 0u64;
-                                                            let ok_own: bool = copy_ops_to_expected_loop(region_ops, own_start, 0u64, own_len, ws);
+                                                            mutable exp_count: u64 = 0u64;
+                                                            mutable act_count: u64 = 0u64;
+                                                            let ok_own: bool = copy_ops_to_slice_loop(
+                                                                region_ops,
+                                                                own_start,
+                                                                0u64,
+                                                                own_len,
+                                                                expected_ops,
+                                                                @mutable exp_count
+                                                            );
                                                             let ok_reg: bool = match ok_own {
-                                                                true -> append_region_ops_to_expected_loop(region, 0u64, region_ops, ws),
+                                                                true ->
+                                                                    append_region_ops_to_slice_loop(region, 0u64, region_ops, expected_ops, @mutable exp_count),
                                                                 false -> false
                                                             };
                                                             let ok_act: bool = match ok_reg {
                                                                 true ->
-                                                                    copy_ops_to_actual_loop(
+                                                                    copy_ops_to_slice_loop(
                                                                         retained_ops,
                                                                         row.operation_start as u64,
                                                                         0u64,
                                                                         row.operation_len as u64,
-                                                                        ws
+                                                                        actual_ops,
+                                                                        @mutable act_count
                                                                     ),
                                                                 false -> false
                                                             };
                                                             match !ok_act {
                                                                 true -> BIND_STATUS_CAPACITY,
-                                                                false -> {
-                                                                    let exp_count: u64 = ws.expected_op_count;
-                                                                    let act_count: u64 = ws.actual_op_count;
-                                                                    match exp_count != act_count || exp_count > BIND_MAX_ITEMS {
+                                                                false ->
+                                                                    match exp_count != act_count || exp_count > expected_ops.length || act_count > actual_ops.length {
                                                                         true -> BIND_STATUS_CHANGED_PROVENANCE,
                                                                         false -> {
-                                                                            sort_u64_prefix_loop(@mutable ws.expected_ops[..], 0u64, exp_count);
-                                                                            sort_u64_prefix_loop(@mutable ws.actual_ops[..], 0u64, act_count);
+                                                                            sort_u64_prefix_loop(expected_ops, 0u64, exp_count);
+                                                                            sort_u64_prefix_loop(actual_ops, 0u64, act_count);
                                                                             match op_slices_equal_loop(
-                                                                                    @ws.expected_ops[..],
+                                                                                    @expected_ops[..],
                                                                                     0u64,
-                                                                                    @ws.actual_ops[..],
+                                                                                    @actual_ops[..],
                                                                                     0u64,
                                                                                     0u64,
                                                                                     exp_count
@@ -674,13 +667,17 @@ machine check_placement_rows_loop(
                                                                                         register_count,
                                                                                         largest_input_id,
                                                                                         true,
-                                                                                        ws
+                                                                                        written_destinations,
+                                                                                        written_count,
+                                                                                        expected_ops,
+                                                                                        actual_ops,
+                                                                                        scratch,
+                                                                                        scratch_count
                                                                                     ),
                                                                                 false -> BIND_STATUS_CHANGED_PROVENANCE
                                                                             }
                                                                         }
                                                                     }
-                                                                }
                                                             }
                                                         }
                                                     }
@@ -693,25 +690,25 @@ machine check_placement_rows_loop(
                                     match row.instruction_id <= largest_input_id {
                                         true -> BIND_STATUS_SCRATCH_OVERWRITES_INPUT,
                                         false -> {
-                                            let scratch_count: u64 = ws.scratch_count;
-                                            match scratch_count >= BIND_MAX_ITEMS {
+                                            let cur_scratch: u64 = $scratch_count;
+                                            match cur_scratch >= scratch.length {
                                                 true -> BIND_STATUS_CAPACITY,
                                                 false -> {
                                                     let conflict: u8 = check_scratch_conflict_loop(
-                                                        @ws.scratch[..],
+                                                        @scratch[..],
                                                         0u64,
-                                                        scratch_count,
+                                                        cur_scratch,
                                                         row.destination_register,
                                                         row.instruction_id
                                                     );
                                                     match conflict != BIND_STATUS_OK {
                                                         true -> conflict,
                                                         false -> {
-                                                            ws.scratch[scratch_count] = ScratchAllocation {
+                                                            scratch[cur_scratch] = ScratchAllocation {
                                                                 register_id: row.destination_register,
                                                                 instruction_id: row.instruction_id
                                                             };
-                                                            ws.scratch_count = scratch_count + 1u64;
+                                                            $scratch_count = cur_scratch + 1u64;
                                                             match attached || row.is_copy {
                                                                 true ->
                                                                     match row.operation_len == 0u32 {
@@ -725,39 +722,49 @@ machine check_placement_rows_loop(
                                                                                 register_count,
                                                                                 largest_input_id,
                                                                                 attached,
-                                                                                ws
+                                                                                written_destinations,
+                                                                                written_count,
+                                                                                expected_ops,
+                                                                                actual_ops,
+                                                                                scratch,
+                                                                                scratch_count
                                                                             ),
                                                                         false -> BIND_STATUS_CHANGED_OUTPUT_REFS
                                                                     },
                                                                 false -> {
-                                                                    ws.expected_op_count = 0u64;
-                                                                    ws.actual_op_count = 0u64;
-                                                                    let ok_reg: bool = append_region_ops_to_expected_loop(region, 0u64, region_ops, ws);
+                                                                    mutable exp_count: u64 = 0u64;
+                                                                    mutable act_count: u64 = 0u64;
+                                                                    let ok_reg: bool = append_region_ops_to_slice_loop(
+                                                                        region,
+                                                                        0u64,
+                                                                        region_ops,
+                                                                        expected_ops,
+                                                                        @mutable exp_count
+                                                                    );
                                                                     let ok_act: bool = match ok_reg {
                                                                         true ->
-                                                                            copy_ops_to_actual_loop(
+                                                                            copy_ops_to_slice_loop(
                                                                                 retained_ops,
                                                                                 row.operation_start as u64,
                                                                                 0u64,
                                                                                 row.operation_len as u64,
-                                                                                ws
+                                                                                actual_ops,
+                                                                                @mutable act_count
                                                                             ),
                                                                         false -> false
                                                                     };
                                                                     match !ok_act {
                                                                         true -> BIND_STATUS_CAPACITY,
-                                                                        false -> {
-                                                                            let exp_count: u64 = ws.expected_op_count;
-                                                                            let act_count: u64 = ws.actual_op_count;
-                                                                            match exp_count != act_count || exp_count > BIND_MAX_ITEMS {
+                                                                        false ->
+                                                                            match exp_count != act_count || exp_count > expected_ops.length || act_count > actual_ops.length {
                                                                                 true -> BIND_STATUS_CHANGED_PROVENANCE,
                                                                                 false -> {
-                                                                                    sort_u64_prefix_loop(@mutable ws.expected_ops[..], 0u64, exp_count);
-                                                                                    sort_u64_prefix_loop(@mutable ws.actual_ops[..], 0u64, act_count);
+                                                                                    sort_u64_prefix_loop(expected_ops, 0u64, exp_count);
+                                                                                    sort_u64_prefix_loop(actual_ops, 0u64, act_count);
                                                                                     match op_slices_equal_loop(
-                                                                                            @ws.expected_ops[..],
+                                                                                            @expected_ops[..],
                                                                                             0u64,
-                                                                                            @ws.actual_ops[..],
+                                                                                            @actual_ops[..],
                                                                                             0u64,
                                                                                             0u64,
                                                                                             exp_count
@@ -772,13 +779,17 @@ machine check_placement_rows_loop(
                                                                                                 register_count,
                                                                                                 largest_input_id,
                                                                                                 true,
-                                                                                                ws
+                                                                                                written_destinations,
+                                                                                                written_count,
+                                                                                                expected_ops,
+                                                                                                actual_ops,
+                                                                                                scratch,
+                                                                                                scratch_count
                                                                                             ),
                                                                                         false -> BIND_STATUS_CHANGED_PROVENANCE
                                                                                     }
                                                                                 }
                                                                             }
-                                                                        }
                                                                     }
                                                                 }
                                                             }
@@ -807,6 +818,41 @@ public machine reset_bindings_scratch(
     ws.scratch_count = 0u64;
 }
 
+// Unbounded slice-backed port of `bindings.rs::check_placement`.
+// Appends new scratch allocations into `scratch` starting at `$scratch_count`
+// and returns `BIND_STATUS_CAPACITY` fail-closed when any caller buffer is too small.
+public machine check_placement_slice(
+    region: @[BindingSite],
+    region_ops: @[u64],
+    retained: @[RetainedPlacementRow],
+    retained_ops: @[u64],
+    register_count: u32,
+    largest_input_id: u32,
+    written_destinations: @mutable [u32],
+    expected_ops: @mutable [u64],
+    actual_ops: @mutable [u64],
+    scratch: @mutable [ScratchAllocation],
+    scratch_count: @mutable u64
+) -> u8 {
+    mutable written_count: u64 = 0u64;
+    check_placement_rows_loop(
+        region,
+        region_ops,
+        retained,
+        retained_ops,
+        0u64,
+        register_count,
+        largest_input_id,
+        false,
+        written_destinations,
+        @mutable written_count,
+        expected_ops,
+        actual_ops,
+        scratch,
+        scratch_count
+    )
+}
+
 public machine check_placement(
     region: @[BindingSite],
     region_ops: @[u64],
@@ -817,7 +863,22 @@ public machine check_placement(
     ws: @mutable BindingsWorkspace
 ) -> u8 {
     ws.written_count = 0u64;
-    check_placement_rows_loop(region, region_ops, retained, retained_ops, 0u64, register_count, largest_input_id, false, ws)
+    mutable sc: u64 = ws.scratch_count;
+    let status: u8 = check_placement_slice(
+        region,
+        region_ops,
+        retained,
+        retained_ops,
+        register_count,
+        largest_input_id,
+        @mutable ws.written_destinations[..],
+        @mutable ws.expected_ops[..],
+        @mutable ws.actual_ops[..],
+        @mutable ws.scratch[..],
+        @mutable sc
+    );
+    ws.scratch_count = sc;
+    status
 }
 
 // ============================================================================
@@ -1142,9 +1203,9 @@ machine carrier_bounds_descend_loop(
     registers: @[BindingRegister],
     rows: @[BindingSite],
     frame_count: u64,
-    ws: @mutable BindingsWorkspace
+    carrier_frames: @mutable [CarrierFrame]
 ) -> CarrierBoundsResult
-    requires frame_count <= BIND_MAX_DEPTH
+    requires frame_count <= carrier_frames.length
     terminates by depth_left
 {
     let none_res: CarrierBoundsResult = CarrierBoundsResult {
@@ -1154,22 +1215,22 @@ machine carrier_bounds_descend_loop(
     };
     let reg_index: u64 = source_reg as u64;
     match depth_left == 0u64 || reg_index >= registers.length {
-        true -> unwind_carrier_frames_loop(@ws.carrier_frames[..], frame_count, none_res),
+        true -> unwind_carrier_frames_loop(@carrier_frames[..], frame_count, none_res),
         false -> {
             let register: BindingRegister = registers[reg_index];
             match register.definition_count != 1u32 {
-                true -> unwind_carrier_frames_loop(@ws.carrier_frames[..], frame_count, none_res),
+                true -> unwind_carrier_frames_loop(@carrier_frames[..], frame_count, none_res),
                 false ->
                     match register.has_literal {
                         true -> {
                             let lit: |av|::Signed128 = |av|::s128_from_u64(register.literal_bits);
-                            unwind_carrier_frames_loop(@ws.carrier_frames[..], frame_count, CarrierBoundsResult { found: true, low: lit, high: lit })
+                            unwind_carrier_frames_loop(@carrier_frames[..], frame_count, CarrierBoundsResult { found: true, low: lit, high: lit })
                         },
                         false ->
                             match use_parameters && register.has_entry_range {
                                 true ->
                                     unwind_carrier_frames_loop(
-                                        @ws.carrier_frames[..],
+                                        @carrier_frames[..],
                                         frame_count,
                                         CarrierBoundsResult {
                                             found: true,
@@ -1179,11 +1240,11 @@ machine carrier_bounds_descend_loop(
                                     ),
                                 false ->
                                     match !register.has_producer {
-                                        true -> unwind_carrier_frames_loop(@ws.carrier_frames[..], frame_count, none_res),
+                                        true -> unwind_carrier_frames_loop(@carrier_frames[..], frame_count, none_res),
                                         false -> {
                                             let producer_index: u64 = register.producer_index as u64;
                                             match producer_index >= rows.length {
-                                                true -> unwind_carrier_frames_loop(@ws.carrier_frames[..], frame_count, none_res),
+                                                true -> unwind_carrier_frames_loop(@carrier_frames[..], frame_count, none_res),
                                                 false -> {
                                                     let site: BindingSite = rows[producer_index];
                                                     match site.kind == BIND_SITE_BITWISE_AND_I64 {
@@ -1229,24 +1290,24 @@ machine carrier_bounds_descend_loop(
                                                                 },
                                                                 false -> none_res
                                                             };
-                                                            unwind_carrier_frames_loop(@ws.carrier_frames[..], frame_count, leaf_res)
+                                                            unwind_carrier_frames_loop(@carrier_frames[..], frame_count, leaf_res)
                                                         },
                                                         false -> {
                                                             let parent_reg_id: u32 = site.read0;
                                                             match site.read_count == 1u8 && (parent_reg_id as u64) < registers.length {
-                                                                false -> unwind_carrier_frames_loop(@ws.carrier_frames[..], frame_count, none_res),
+                                                                false -> unwind_carrier_frames_loop(@carrier_frames[..], frame_count, none_res),
                                                                 true -> {
                                                                     let parent_reg: BindingRegister = registers[parent_reg_id as u64];
                                                                     match parent_reg.class_id != register.class_id || parent_reg_id == source_reg {
-                                                                        true -> unwind_carrier_frames_loop(@ws.carrier_frames[..], frame_count, none_res),
+                                                                        true -> unwind_carrier_frames_loop(@carrier_frames[..], frame_count, none_res),
                                                                         false -> {
                                                                             let earlier: bool = !parent_reg.has_producer || parent_reg.producer_index < register.producer_index;
                                                                             let has_uwidth: bool = register.unsigned_width >= 1u8 && register.unsigned_width < 64u8;
                                                                             match has_uwidth {
                                                                                 true ->
-                                                                                    match earlier && frame_count < BIND_MAX_DEPTH {
+                                                                                    match earlier && frame_count < carrier_frames.length {
                                                                                         true -> {
-                                                                                            ws.carrier_frames[frame_count] = CarrierFrame {
+                                                                                            carrier_frames[frame_count] = CarrierFrame {
                                                                                                 site_kind: site.kind,
                                                                                                 shift_amount: 0u8,
                                                                                                 unsigned_width: register.unsigned_width
@@ -1258,7 +1319,7 @@ machine carrier_bounds_descend_loop(
                                                                                                 registers,
                                                                                                 rows,
                                                                                                 frame_count + 1u64,
-                                                                                                ws
+                                                                                                carrier_frames
                                                                                             )
                                                                                         },
                                                                                         false -> {
@@ -1269,7 +1330,7 @@ machine carrier_bounds_descend_loop(
                                                                                                 high: |av|::s128_from_u64(mask_u64)
                                                                                             };
                                                                                             unwind_carrier_frames_loop(
-                                                                                                @ws.carrier_frames[..],
+                                                                                                @carrier_frames[..],
                                                                                                 frame_count,
                                                                                                 clamped
                                                                                             )
@@ -1279,7 +1340,7 @@ machine carrier_bounds_descend_loop(
                                                                                     match !earlier {
                                                                                         true ->
                                                                                             unwind_carrier_frames_loop(
-                                                                                                @ws.carrier_frames[..],
+                                                                                                @carrier_frames[..],
                                                                                                 frame_count,
                                                                                                 none_res
                                                                                             ),
@@ -1287,7 +1348,7 @@ machine carrier_bounds_descend_loop(
                                                                                             match site.kind == BIND_SITE_SIGN_EXTEND_I8 {
                                                                                                 true ->
                                                                                                     unwind_carrier_frames_loop(
-                                                                                                        @ws.carrier_frames[..],
+                                                                                                        @carrier_frames[..],
                                                                                                         frame_count,
                                                                                                         CarrierBoundsResult {
                                                                                                             found: true,
@@ -1299,7 +1360,7 @@ machine carrier_bounds_descend_loop(
                                                                                                     match site.kind == BIND_SITE_SIGN_EXTEND_I16 {
                                                                                                         true ->
                                                                                                             unwind_carrier_frames_loop(
-                                                                                                                @ws.carrier_frames[..],
+                                                                                                                @carrier_frames[..],
                                                                                                                 frame_count,
                                                                                                                 CarrierBoundsResult {
                                                                                                                     found: true,
@@ -1311,7 +1372,7 @@ machine carrier_bounds_descend_loop(
                                                                                                             match site.kind == BIND_SITE_SIGN_EXTEND_I32 {
                                                                                                                 true ->
                                                                                                                     unwind_carrier_frames_loop(
-                                                                                                                        @ws.carrier_frames[..],
+                                                                                                                        @carrier_frames[..],
                                                                                                                         frame_count,
                                                                                                                         CarrierBoundsResult {
                                                                                                                             found: true,
@@ -1325,9 +1386,9 @@ machine carrier_bounds_descend_loop(
                                                                                                                         || site.kind == BIND_SITE_SHR_I64_IMM)
                                                                                                                         && site.shift_amount >= 1u8
                                                                                                                         && site.shift_amount < 64u8);
-                                                                                                                    match is_shift_or_copy && frame_count < BIND_MAX_DEPTH {
+                                                                                                                    match is_shift_or_copy && frame_count < carrier_frames.length {
                                                                                                                         true -> {
-                                                                                                                            ws.carrier_frames[frame_count] = CarrierFrame {
+                                                                                                                            carrier_frames[frame_count] = CarrierFrame {
                                                                                                                                 site_kind: site.kind,
                                                                                                                                 shift_amount: site.shift_amount,
                                                                                                                                 unsigned_width: 0u8
@@ -1339,12 +1400,12 @@ machine carrier_bounds_descend_loop(
                                                                                                                                 registers,
                                                                                                                                 rows,
                                                                                                                                 frame_count + 1u64,
-                                                                                                                                ws
+                                                                                                                                carrier_frames
                                                                                                                             )
                                                                                                                         },
                                                                                                                         false ->
                                                                                                                             unwind_carrier_frames_loop(
-                                                                                                                                @ws.carrier_frames[..],
+                                                                                                                                @carrier_frames[..],
                                                                                                                                 frame_count,
                                                                                                                                 none_res
                                                                                                                             )
@@ -1372,6 +1433,23 @@ machine carrier_bounds_descend_loop(
     }
 }
 
+// Unbounded slice-backed port of `bindings.rs::carrier_bounds` supporting
+// caller-chosen chain depth up to `carrier_frames.length`.
+public machine carrier_bounds_slice(
+    source_reg: u32,
+    depth: u64,
+    use_parameters: bool,
+    registers: @[BindingRegister],
+    rows: @[BindingSite],
+    carrier_frames: @mutable [CarrierFrame]
+) -> CarrierBoundsResult {
+    let clamped_depth: u64 = match depth <= carrier_frames.length {
+        true -> depth,
+        false -> carrier_frames.length
+    };
+    carrier_bounds_descend_loop(source_reg, clamped_depth, use_parameters, registers, rows, 0u64, carrier_frames)
+}
+
 public machine carrier_bounds(
     source_reg: u32,
     depth: u64,
@@ -1380,11 +1458,7 @@ public machine carrier_bounds(
     rows: @[BindingSite],
     ws: @mutable BindingsWorkspace
 ) -> CarrierBoundsResult {
-    let clamped_depth: u64 = match depth <= BIND_MAX_DEPTH {
-        true -> depth,
-        false -> BIND_MAX_DEPTH
-    };
-    carrier_bounds_descend_loop(source_reg, clamped_depth, use_parameters, registers, rows, 0u64, ws)
+    carrier_bounds_slice(source_reg, depth, use_parameters, registers, rows, @mutable ws.carrier_frames[..])
 }
 
 // ============================================================================
