@@ -49,41 +49,35 @@ machine row_less_than(
 machine sift_down_index(
     index: @mutable [OccurrenceIndexRow],
     heap_len: u64,
-    root: u64,
-    fuel: u64
+    root: u64
 )
     requires heap_len <= index.length
     requires root < heap_len
-    terminates by fuel
+    terminates by heap_len - root
 {
-    transition fuel > 0u64 {
+    let tail_count: u64 = heap_len - root;
+    transition tail_count > root + 1u64 {
         false -> {},
         true -> {
-            let rem_m1: u64 = (heap_len - root) - 1u64;
-            match root < rem_m1 {
+            let tail: u64 = tail_count - (root + 1u64);
+            let left: u64 = heap_len - tail;
+            let best: u64 = match tail > 1u64 {
+                true -> {
+                    let right: u64 = heap_len - (tail - 1u64);
+                    match row_less_than(index[left], index[right]) {
+                        true -> right,
+                        false -> left
+                    }
+                },
+                false -> left
+            };
+            match best > root && heap_len - best < heap_len - root && row_less_than(index[root], index[best]) {
                 false -> {},
                 true -> {
-                    let tail: u64 = rem_m1 - root;
-                    let left: u64 = heap_len - tail;
-                    let best: u64 = match tail > 1u64 {
-                        true -> {
-                            let right: u64 = heap_len - (tail - 1u64);
-                            match row_less_than(index[left], index[right]) {
-                                true -> right,
-                                false -> left
-                            }
-                        },
-                        false -> left
-                    };
-                    match row_less_than(index[root], index[best]) {
-                        false -> {},
-                        true -> {
-                            let tmp: OccurrenceIndexRow = index[root];
-                            index[root] = index[best];
-                            index[best] = tmp;
-                            sift_down_index(index, heap_len, best, fuel - 1u64)
-                        }
-                    }
+                    let tmp: OccurrenceIndexRow = index[root];
+                    index[root] = index[best];
+                    index[best] = tmp;
+                    sift_down_index(index, heap_len, best)
                 }
             }
         }
@@ -103,7 +97,7 @@ machine heapify_index(
         false -> {},
         true -> {
             let root: u64 = remaining - 1u64;
-            sift_down_index(index, len, root, 64u64);
+            sift_down_index(index, len, root);
             heapify_index(index, len, root)
         }
     }
@@ -123,7 +117,7 @@ machine extract_index(
             let tmp: OccurrenceIndexRow = index[0u64];
             index[0u64] = index[last];
             index[last] = tmp;
-            sift_down_index(index, last, 0u64, 64u64);
+            sift_down_index(index, last, 0u64);
             extract_index(index, last)
         }
     }

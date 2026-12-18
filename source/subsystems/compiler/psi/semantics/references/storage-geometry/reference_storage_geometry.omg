@@ -336,41 +336,34 @@ machine spans_non_decreasing_loop(
 machine sift_down_spans_loop(
     spans: @mutable [ByteSpanRow],
     root: u64,
-    end: u64,
-    fuel: u64
+    end: u64
 )
     requires end <= spans.length && root < end
-    terminates by fuel
+    terminates by end - root
 {
-    match fuel == 0u64 || root >= 9223372036854775807u64 {
-        true -> {},
-        false -> {
-            let left: u64 = root * 2u64 + 1u64;
-            match left < end {
+    let tail_count: u64 = end - root;
+    transition tail_count > root + 1u64 {
+        false -> {},
+        true -> {
+            let rem_after_left: u64 = tail_count - (root + 1u64);
+            let left: u64 = end - rem_after_left;
+            let best: u64 = match rem_after_left > 1u64 {
+                true -> {
+                    let right: u64 = end - (rem_after_left - 1u64);
+                    match span_less(spans[left], spans[right]) {
+                        true -> right,
+                        false -> left
+                    }
+                },
+                false -> left
+            };
+            match best > root && end - best < end - root && span_less(spans[root], spans[best]) {
                 false -> {},
                 true -> {
-                    let best_l: u64 = match span_less(spans[root], spans[left]) {
-                        true -> left,
-                        false -> root
-                    };
-                    let right: u64 = left + 1u64;
-                    let best: u64 = match right < end && best_l < end {
-                        true ->
-                            match span_less(spans[best_l], spans[right]) {
-                                true -> right,
-                                false -> best_l
-                            },
-                        false -> best_l
-                    };
-                    match best != root && best < end {
-                        false -> {},
-                        true -> {
-                            let tmp: ByteSpanRow = spans[root];
-                            spans[root] = spans[best];
-                            spans[best] = tmp;
-                            sift_down_spans_loop(spans, best, end, fuel - 1u64)
-                        }
-                    }
+                    let tmp: ByteSpanRow = spans[root];
+                    spans[root] = spans[best];
+                    spans[best] = tmp;
+                    sift_down_spans_loop(spans, best, end)
                 }
             }
         }
@@ -389,7 +382,7 @@ machine build_spans_heap_loop(
         true -> {},
         false -> {
             let root: u64 = next_start - 1u64;
-            sift_down_spans_loop(spans, root, len, 64u64);
+            sift_down_spans_loop(spans, root, len);
             build_spans_heap_loop(spans, len, root)
         }
     }
@@ -409,7 +402,7 @@ machine drain_spans_heap_loop(
             let top: ByteSpanRow = spans[0u64];
             spans[0u64] = spans[last];
             spans[last] = top;
-            sift_down_spans_loop(spans, 0u64, last, 64u64);
+            sift_down_spans_loop(spans, 0u64, last);
             drain_spans_heap_loop(spans, last)
         }
     }
