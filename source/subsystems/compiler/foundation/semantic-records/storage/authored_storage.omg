@@ -486,41 +486,43 @@ public machine validate_authored_bit_fragments_with_scratch(
     machine sift_down_interval(
         starts: @mutable [u64],
         ends: @mutable [u64],
-        heap_count: u64,
-        root_index: u64,
-        steps_remaining: u64
+        heap_size: u64,
+        root_index: u64
     )
-        requires heap_count <= starts.length && heap_count <= ends.length && root_index < heap_count && root_index < starts.length && root_index < ends.length
-        terminates by steps_remaining
+        requires heap_size <= starts.length && heap_size <= ends.length && root_index < heap_size
+        terminates by heap_size - root_index
     {
-        match steps_remaining > 0u64 && root_index < 1073741824u64 {
+        let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+        transition root_index < remaining_after_root {
             false -> {},
             true -> {
-                let left_child: u64 = root_index * 2u64 + 1u64;
-                match left_child < heap_count && left_child < starts.length && left_child < ends.length {
+                let tail_count: u64 = remaining_after_root - root_index;
+                let left_child: u64 = heap_size - tail_count;
+                let largest_child: u64 = match tail_count > 1u64 {
+                    true -> {
+                        let right_child: u64 = heap_size - (tail_count - 1u64);
+                        match interval_less_than(starts[left_child], ends[left_child], starts[right_child], ends[right_child]) {
+                            true -> right_child,
+                            false -> left_child
+                        }
+                    },
+                    false -> left_child
+                };
+                transition heap_size - largest_child < heap_size - root_index && interval_less_than(
+                        starts[root_index],
+                        ends[root_index],
+                        starts[largest_child],
+                        ends[largest_child]
+                    ) {
                     false -> {},
                     true -> {
-                        let right_child: u64 = left_child + 1u64;
-                        let best_child: u64 = match right_child < heap_count && right_child < starts.length && right_child < ends.length {
-                            true ->
-                                match interval_less_than(starts[left_child], ends[left_child], starts[right_child], ends[right_child]) {
-                                    true -> right_child,
-                                    false -> left_child
-                                },
-                            false -> left_child
-                        };
-                        match interval_less_than(starts[root_index], ends[root_index], starts[best_child], ends[best_child]) {
-                            true -> {
-                                let saved_start: u64 = starts[root_index];
-                                let saved_end: u64 = ends[root_index];
-                                starts[root_index] = starts[best_child];
-                                ends[root_index] = ends[best_child];
-                                starts[best_child] = saved_start;
-                                ends[best_child] = saved_end;
-                                sift_down_interval(starts, ends, heap_count, best_child, steps_remaining - 1u64)
-                            },
-                            false -> {}
-                        }
+                        let saved_start: u64 = starts[root_index];
+                        let saved_end: u64 = ends[root_index];
+                        starts[root_index] = starts[largest_child];
+                        ends[root_index] = ends[largest_child];
+                        starts[largest_child] = saved_start;
+                        ends[largest_child] = saved_end;
+                        sift_down_interval(starts, ends, heap_size, largest_child)
                     }
                 }
             }
@@ -533,14 +535,14 @@ public machine validate_authored_bit_fragments_with_scratch(
         count: u64,
         next_cursor: u64
     )
-        requires count <= starts.length && count <= ends.length && next_cursor <= count && next_cursor <= starts.length && next_cursor <= ends.length
+        requires count <= starts.length && count <= ends.length && next_cursor <= count
         terminates by next_cursor
     {
         match next_cursor == 0u64 {
             true -> {},
             false -> {
                 let root_index: u64 = next_cursor - 1u64;
-                sift_down_interval(starts, ends, count, root_index, 64u64);
+                sift_down_interval(starts, ends, count, root_index);
                 heapify_intervals(starts, ends, count, root_index)
             }
         }
@@ -549,22 +551,22 @@ public machine validate_authored_bit_fragments_with_scratch(
     machine extract_intervals(
         starts: @mutable [u64],
         ends: @mutable [u64],
-        heap_count: u64
+        heap_size: u64
     )
-        requires heap_count <= starts.length && heap_count <= ends.length
-        terminates by heap_count
+        requires heap_size <= starts.length && heap_size <= ends.length
+        terminates by heap_size
     {
-        match heap_count <= 1u64 {
+        match heap_size <= 1u64 {
             true -> {},
             false -> {
-                let last_index: u64 = heap_count - 1u64;
+                let last_index: u64 = heap_size - 1u64;
                 let saved_start: u64 = starts[0u64];
                 let saved_end: u64 = ends[0u64];
                 starts[0u64] = starts[last_index];
                 ends[0u64] = ends[last_index];
                 starts[last_index] = saved_start;
                 ends[last_index] = saved_end;
-                sift_down_interval(starts, ends, last_index, 0u64, 64u64);
+                sift_down_interval(starts, ends, last_index, 0u64);
                 extract_intervals(starts, ends, last_index)
             }
         }
