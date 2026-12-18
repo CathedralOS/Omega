@@ -13,10 +13,9 @@ use {provider_admission_authority_review}/authority_review.omg as auth_rev;
 use {provider_admission_review_context}/review_context.omg as rev_ctx;
 use {provider_admission_terminal_authority_policy}/terminal_authority_policy.omg as tap;
 use authority.omg as auth_orch;
-use mechanisms.omg as mech;
-use permission_policy_and_handle_release.omg as pphr;
-use receipt.omg as rcpt;
-use authority_entrypoints.omg as ep;
+use receipts/mechanisms.omg as mech;
+use receipts/permission_policy_and_handle_release.omg as pphr;
+use receipts/receipt.omg as rcpt;
 
 public data AuthorityBufs {
     enc: |dde|::DomainDigestEncoder;
@@ -694,31 +693,31 @@ public machine test_permission_policy_custody_and_retained_reentry(
     fill_perm_rows_48(@mutable sorted48[..], @mutable reversed48[..], 0u64);
 
     assert_true(|pphr|::validate_package_permission_custody(@sorted48[..]) == |pphr|::PERM_OK);
-    assert_true(|ep|::authority_validate_package_permission_custody_indexed_into(@sorted48[..], @mutable ret_scratch[..]) == |pphr|::PERM_OK);
-    assert_true(|ep|::authority_validate_package_permission_custody_indexed_into(@reversed48[..], @mutable ret_scratch[..]) == |pphr|::PERM_OK);
-    assert_true(|ep|::authority_validate_package_permission_custody_indexed_into(@reversed48[..], @mutable ret_scratch[0u64..47u64]) == |pphr|::PERM_SCRATCH_TOO_SMALL);
+    assert_true(|auth_orch|::authority_validate_package_permission_custody_indexed_into(@sorted48[..], @mutable ret_scratch[..]) == |pphr|::PERM_OK);
+    assert_true(|auth_orch|::authority_validate_package_permission_custody_indexed_into(@reversed48[..], @mutable ret_scratch[..]) == |pphr|::PERM_OK);
+    assert_true(|auth_orch|::authority_validate_package_permission_custody_indexed_into(@reversed48[..], @mutable ret_scratch[0u64..47u64]) == |pphr|::PERM_SCRATCH_TOO_SMALL);
 
     assert_true(|pphr|::validate_retained_package_permissions(@sorted48[..], @sorted48[..]) == |pphr|::PERM_OK);
     assert_true(|pphr|::validate_retained_package_permissions(@reversed48[..], @sorted48[..]) == |pphr|::PERM_OK);
-    assert_true(|ep|::authority_validate_retained_package_permissions_indexed_into(
+    assert_true(|auth_orch|::authority_validate_retained_package_permissions_indexed_into(
         @sorted48[..],
         @sorted48[..],
         @mutable ret_scratch[..],
         @mutable acc_scratch[..]
     ) == |pphr|::PERM_OK);
-    assert_true(|ep|::authority_validate_retained_package_permissions_indexed_into(
+    assert_true(|auth_orch|::authority_validate_retained_package_permissions_indexed_into(
         @reversed48[..],
         @sorted48[..],
         @mutable ret_scratch[..],
         @mutable acc_scratch[..]
     ) == |pphr|::PERM_OK);
-    assert_true(|ep|::authority_validate_retained_package_permissions_indexed_into(
+    assert_true(|auth_orch|::authority_validate_retained_package_permissions_indexed_into(
         @reversed48[..],
         @reversed48[..],
         @mutable ret_scratch[..],
         @mutable acc_scratch[..]
     ) == |pphr|::PERM_OK);
-    assert_true(|ep|::authority_validate_retained_package_permissions_indexed_into(
+    assert_true(|auth_orch|::authority_validate_retained_package_permissions_indexed_into(
         @reversed48[..],
         @sorted48[..],
         @mutable ret_scratch[0u64..47u64],
@@ -728,7 +727,7 @@ public machine test_permission_policy_custody_and_retained_reentry(
     // Left-branch binary-search miss (schema/req strictly smaller than sorted48[0] and between rows).
     let left_miss: [|pphr|::PermissionRow; 1] = [|pphr|::PermissionRow { schema_id: 1u64, req_id: 5u64, disp_mask: 1u32 }];
     assert_true(|pphr|::validate_retained_package_permissions(@left_miss[..], @sorted48[..]) == |pphr|::PERM_MISSING_ACCEPTED);
-    assert_true(|ep|::authority_validate_retained_package_permissions_indexed_into(
+    assert_true(|auth_orch|::authority_validate_retained_package_permissions_indexed_into(
         @left_miss[..],
         @sorted48[..],
         @mutable ret_scratch[..],
@@ -737,7 +736,7 @@ public machine test_permission_policy_custody_and_retained_reentry(
 
     // Unretained row fails closed on both sorted and indexed_into paths.
     assert_true(|pphr|::validate_retained_package_permissions(@sorted48[0u64..47u64], @sorted48[..]) == |pphr|::PERM_UNRETAINED_ACCEPTED);
-    assert_true(|ep|::authority_validate_retained_package_permissions_indexed_into(
+    assert_true(|auth_orch|::authority_validate_retained_package_permissions_indexed_into(
         @sorted48[0u64..47u64],
         @sorted48[..],
         @mutable ret_scratch[..],
@@ -748,7 +747,7 @@ public machine test_permission_policy_custody_and_retained_reentry(
     mutable altered48: [|pphr|::PermissionRow; 48] = sorted48;
     altered48[23u64].disp_mask = 999u32;
     assert_true(|pphr|::validate_retained_package_permissions(@altered48[..], @sorted48[..]) == |pphr|::PERM_ALTERED_DISP);
-    assert_true(|ep|::authority_validate_retained_package_permissions_indexed_into(
+    assert_true(|auth_orch|::authority_validate_retained_package_permissions_indexed_into(
         @altered48[..],
         @sorted48[..],
         @mutable ret_scratch[..],
@@ -758,14 +757,14 @@ public machine test_permission_policy_custody_and_retained_reentry(
     // Duplicate in unsorted 48-row input detected by heapsort path.
     mutable dup48: [|pphr|::PermissionRow; 48] = reversed48;
     dup48[30u64] = reversed48[5u64];
-    assert_true(|ep|::authority_validate_package_permission_custody_indexed_into(@dup48[..], @mutable ret_scratch[..]) == |pphr|::PERM_DUP_CUSTODY);
-    assert_true(|ep|::authority_validate_retained_package_permissions_indexed_into(
+    assert_true(|auth_orch|::authority_validate_package_permission_custody_indexed_into(@dup48[..], @mutable ret_scratch[..]) == |pphr|::PERM_DUP_CUSTODY);
+    assert_true(|auth_orch|::authority_validate_retained_package_permissions_indexed_into(
         @dup48[..],
         @sorted48[..],
         @mutable ret_scratch[..],
         @mutable acc_scratch[..]
     ) == |pphr|::PERM_DUP_RETAINED);
-    assert_true(|ep|::authority_validate_retained_package_permissions_indexed_into(
+    assert_true(|auth_orch|::authority_validate_retained_package_permissions_indexed_into(
         @sorted48[..],
         @dup48[..],
         @mutable ret_scratch[..],
@@ -1147,21 +1146,21 @@ public machine test_wired_authority_entrypoints(
     mutable zero_d: [u8; 32];
     mutable nz_d: [u8; 32];
     nz_d[0u64] = 9u8;
-    assert_true(|ep|::authority_digest32_is_zero(@zero_d));
-    assert_true(!|ep|::authority_digest32_is_zero(@nz_d));
+    assert_true(|auth_orch|::authority_digest32_is_zero(@zero_d));
+    assert_true(!|auth_orch|::authority_digest32_is_zero(@nz_d));
 
     mutable empty_rows: [|pphr|::PermissionRow; 1];
-    assert_true(|ep|::authority_validate_package_permission_custody(@empty_rows[0u64..0u64]) == |pphr|::PERM_OK);
+    assert_true(|auth_orch|::authority_validate_package_permission_custody(@empty_rows[0u64..0u64]) == |pphr|::PERM_OK);
 
-    let origin: |rcpt|::TerminalAuthorityClosureLeafOrigin = |ep|::authority_origin_selected_boundary();
+    let origin: |rcpt|::TerminalAuthorityClosureLeafOrigin = |auth_orch|::authority_origin_selected_boundary();
     assert_true(origin.kind == |rcpt|::ORIGIN_SELECTED_BOUNDARY);
 
     mutable pol: |tap|::TerminalAuthorityPolicy;
     mutable mech_id: |tap|::MechanismIdentity;
-    let sys_adm: |auth_orch|::ExternalMechanismAdmission = |ep|::authority_admit_linux_direct_syscall_mechanism(true, 999999u32, pol, mech_id);
+    let sys_adm: |auth_orch|::ExternalMechanismAdmission = |auth_orch|::authority_admit_linux_direct_syscall_mechanism(true, 999999u32, pol, mech_id);
     assert_true(sys_adm.status != |auth_orch|::AUTHORITY_OK);
     let closure: [u8; 32] = empty_selected_provider_closure_digest(@mutable bufs.enc);
-    assert_true(!|ep|::authority_digest32_is_zero(@closure));
+    assert_true(!|auth_orch|::authority_digest32_is_zero(@closure));
 }
 
 machine fill_pattern_bytes_loop(
@@ -1189,13 +1188,13 @@ machine check_streaming_vs_buffered_digest(
 )
     crashes? Trap
 {
-    let enc_res: |mech|::EncodedMechanismSlice = |ep|::authority_encode_mechanism_identity_into(header, intrinsic_bytes, scratch);
+    let enc_res: |mech|::EncodedMechanismSlice = |auth_orch|::authority_encode_mechanism_identity_into(header, intrinsic_bytes, scratch);
     assert_true(enc_res.ok && enc_res.len > 0u64);
 
     // Undersized exact-minus-1 output buffer must fail closed.
     match enc_res.len > 0u64 {
         true -> {
-            let short_res: |mech|::EncodedMechanismSlice = |ep|::authority_encode_mechanism_identity_into(
+            let short_res: |mech|::EncodedMechanismSlice = |auth_orch|::authority_encode_mechanism_identity_into(
                 header,
                 intrinsic_bytes,
                 @mutable scratch[0u64..(enc_res.len - 1u64)]
@@ -1208,7 +1207,7 @@ machine check_streaming_vs_buffered_digest(
     };
 
     // Re-encode into full buffer and compare buffered digest vs zero-copy streaming digest.
-    let full_res: |mech|::EncodedMechanismSlice = |ep|::authority_encode_mechanism_identity_into(header, intrinsic_bytes, scratch);
+    let full_res: |mech|::EncodedMechanismSlice = |auth_orch|::authority_encode_mechanism_identity_into(header, intrinsic_bytes, scratch);
     assert_true(full_res.ok && full_res.len == enc_res.len);
     let dom: [u8; 4] = "MECH";
     |dde|::dde_init(enc, @dom[..]);
@@ -1217,7 +1216,7 @@ machine check_streaming_vs_buffered_digest(
     let buffered_digest: [u8; 32] = |dde|::dde_finish(enc);
 
     |dde|::dde_init(enc, @dom[..]);
-    assert_true(|ep|::authority_encode_mechanism_to_digest_slices(enc, header, intrinsic_bytes));
+    assert_true(|auth_orch|::authority_encode_mechanism_to_digest_slices(enc, header, intrinsic_bytes));
     let streamed_digest: [u8; 32] = |dde|::dde_finish(enc);
     assert_true(|mech|::digest32_eq(@buffered_digest, @streamed_digest));
 }
@@ -1242,7 +1241,7 @@ public machine test_mechanism_identity_slices_and_streaming_digest(
     check_streaming_vs_buffered_digest(@mutable bufs.enc, hdr_intr, @intr_a[..], @mutable scratch_l[..]);
 
     // Slice comparison distinguishes 200-byte payloads at the final byte and is symmetric.
-    assert_true(|ep|::authority_compare_mechanism_identities_slices(
+    assert_true(|auth_orch|::authority_compare_mechanism_identities_slices(
         hdr_intr,
         @intr_a[..],
         hdr_intr,
@@ -1250,7 +1249,7 @@ public machine test_mechanism_identity_slices_and_streaming_digest(
         @mutable scratch_l[..],
         @mutable scratch_r[..]
     ) == 0i8);
-    let cmp_ab: i8 = |ep|::authority_compare_mechanism_identities_slices(
+    let cmp_ab: i8 = |auth_orch|::authority_compare_mechanism_identities_slices(
         hdr_intr,
         @intr_a[..],
         hdr_intr,
@@ -1258,7 +1257,7 @@ public machine test_mechanism_identity_slices_and_streaming_digest(
         @mutable scratch_l[..],
         @mutable scratch_r[..]
     );
-    let cmp_ba: i8 = |ep|::authority_compare_mechanism_identities_slices(
+    let cmp_ba: i8 = |auth_orch|::authority_compare_mechanism_identities_slices(
         hdr_intr,
         @intr_b[..],
         hdr_intr,
@@ -1303,11 +1302,11 @@ public machine test_mechanism_identity_slices_and_streaming_digest(
     // 3. Negative twins: invalid kind, invalid sub_kind, and invalid target profile fail closed on both encode and stream.
     mutable bad_hdr: |mech|::TerminalMechanismHeader = |mech|::mechanism_header_from_identity(nf_plan);
     bad_hdr.sub_kind = 9u8;
-    assert_true(!|ep|::authority_encode_mechanism_identity_into(bad_hdr, @empty_intr[..], @mutable scratch_l[..]).ok);
-    assert_true(!|ep|::authority_encode_mechanism_to_digest_slices(@mutable bufs.enc, bad_hdr, @empty_intr[..]));
+    assert_true(!|auth_orch|::authority_encode_mechanism_identity_into(bad_hdr, @empty_intr[..], @mutable scratch_l[..]).ok);
+    assert_true(!|auth_orch|::authority_encode_mechanism_to_digest_slices(@mutable bufs.enc, bad_hdr, @empty_intr[..]));
 
     mutable bad_kind: |mech|::TerminalMechanismHeader = hdr_intr;
     bad_kind.kind = 99u8;
-    assert_true(!|ep|::authority_encode_mechanism_identity_into(bad_kind, @empty_intr[..], @mutable scratch_l[..]).ok);
-    assert_true(!|ep|::authority_encode_mechanism_to_digest_slices(@mutable bufs.enc, bad_kind, @empty_intr[..]));
+    assert_true(!|auth_orch|::authority_encode_mechanism_identity_into(bad_kind, @empty_intr[..], @mutable scratch_l[..]).ok);
+    assert_true(!|auth_orch|::authority_encode_mechanism_to_digest_slices(@mutable bufs.enc, bad_kind, @empty_intr[..]));
 }
