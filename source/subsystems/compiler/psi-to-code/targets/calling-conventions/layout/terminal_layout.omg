@@ -93,9 +93,6 @@ const STATE_PENDING: u8 = 0u8;
 const STATE_RESOLVED: u8 = 1u8;
 const STATE_ERROR: u8 = 2u8;
 
-// Max cases per sum during inline layout evaluation.
-const MAX_SUM_CASES: u64 = 16u64;
-
 public data ScalarSpec [copy] {
     closed: bool;
     kind: u8;
@@ -983,9 +980,10 @@ data CollectStatus [copy] {
 }
 
 // Compute the resolved native `ShapeResult` for every declaration in `decls[0..N]`
-// via bounded dependency rounds (total, 0 `terminates?`). Unresolved cycles report
-// `LAYOUT_ERR_RECURSIVE`.
-public machine resolve_all_structural_shapes(
+// via bounded dependency rounds (total, 0 `terminates?`) using caller-owned
+// sum-layout scratch slices (lifting the legacy 16-case / 32-field stack caps).
+// Unresolved cycles report `LAYOUT_ERR_RECURSIVE`.
+public machine resolve_all_structural_shapes_into(
     decls: @[StructuralDecl],
     fields: @[StructuralFieldDecl],
     cases: @[StructuralCaseDecl],
@@ -993,13 +991,42 @@ public machine resolve_all_structural_shapes(
     exec_owners: @[ExecutionOwnerHome],
     pkg_witnesses: @[u64],
     out_states: @mutable [u8],
-    out_shapes: @mutable [ShapeResult]
+    out_shapes: @mutable [ShapeResult],
+    common_shapes_scratch: @mutable [|voc|::ValueShape],
+    case_shapes_scratch: @mutable [|voc|::ValueShape],
+    case_ranges_scratch: @mutable [|geom|::U64SliceRange],
+    sc_common_scratch: @mutable [|geom|::StorageGeometry],
+    sc_case_scratch: @mutable [|geom|::StorageGeometry],
+    off_common_scratch: @mutable [u64],
+    off_case_scratch: @mutable [u64],
+    out_cf_scratch: @mutable [|agg|::PackedFieldLayout],
+    out_pf_scratch: @mutable [|agg|::PackedFieldLayout],
+    out_cr_scratch: @mutable [|geom|::U64SliceRange]
 )
     requires decls.length <= out_states.length && decls.length <= out_shapes.length
 {
     init_states(out_states, out_shapes, decls.length, 0u64);
     seed_exec_owners(decls, exec_owners, out_states, out_shapes, 0u64);
-    run_rounds(decls, fields, cases, seq_bounds, pkg_witnesses, out_states, out_shapes, decls.length);
+    run_rounds(
+        decls,
+        fields,
+        cases,
+        seq_bounds,
+        pkg_witnesses,
+        out_states,
+        out_shapes,
+        common_shapes_scratch,
+        case_shapes_scratch,
+        case_ranges_scratch,
+        sc_common_scratch,
+        sc_case_scratch,
+        off_common_scratch,
+        off_case_scratch,
+        out_cf_scratch,
+        out_pf_scratch,
+        out_cr_scratch,
+        decls.length
+    );
     finalize_cycles(decls, out_states, out_shapes, 0u64);
 
     machine done() {
@@ -1065,6 +1092,16 @@ public machine resolve_all_structural_shapes(
         pw: @[u64],
         st: @mutable [u8],
         sh: @mutable [ShapeResult],
+        common_shapes_s: @mutable [|voc|::ValueShape],
+        case_shapes_s: @mutable [|voc|::ValueShape],
+        case_ranges_s: @mutable [|geom|::U64SliceRange],
+        sc_common_s: @mutable [|geom|::StorageGeometry],
+        sc_case_s: @mutable [|geom|::StorageGeometry],
+        off_common_s: @mutable [u64],
+        off_case_s: @mutable [u64],
+        out_cf_s: @mutable [|agg|::PackedFieldLayout],
+        out_pf_s: @mutable [|agg|::PackedFieldLayout],
+        out_cr_s: @mutable [|geom|::U64SliceRange],
         rounds_left: u64
     )
         requires ds.length <= st.length && ds.length <= sh.length
@@ -1072,9 +1109,49 @@ public machine resolve_all_structural_shapes(
     {
         transition rounds_left > 0u64 {
             true -> {
-                let progressed: bool = sweep(ds, fs, cs, bs, pw, st, sh, 0u64, false);
+                let progressed: bool = sweep(
+                    ds,
+                    fs,
+                    cs,
+                    bs,
+                    pw,
+                    st,
+                    sh,
+                    common_shapes_s,
+                    case_shapes_s,
+                    case_ranges_s,
+                    sc_common_s,
+                    sc_case_s,
+                    off_common_s,
+                    off_case_s,
+                    out_cf_s,
+                    out_pf_s,
+                    out_cr_s,
+                    0u64,
+                    false
+                );
                 transition progressed {
-                    true -> run_rounds(ds, fs, cs, bs, pw, st, sh, rounds_left - 1u64),
+                    true ->
+                        run_rounds(
+                            ds,
+                            fs,
+                            cs,
+                            bs,
+                            pw,
+                            st,
+                            sh,
+                            common_shapes_s,
+                            case_shapes_s,
+                            case_ranges_s,
+                            sc_common_s,
+                            sc_case_s,
+                            off_common_s,
+                            off_case_s,
+                            out_cf_s,
+                            out_pf_s,
+                            out_cr_s,
+                            rounds_left - 1u64
+                        ),
                     _ -> done()
                 }
             },
@@ -1090,6 +1167,16 @@ public machine resolve_all_structural_shapes(
         pw: @[u64],
         st: @mutable [u8],
         sh: @mutable [ShapeResult],
+        common_shapes_s: @mutable [|voc|::ValueShape],
+        case_shapes_s: @mutable [|voc|::ValueShape],
+        case_ranges_s: @mutable [|geom|::U64SliceRange],
+        sc_common_s: @mutable [|geom|::StorageGeometry],
+        sc_case_s: @mutable [|geom|::StorageGeometry],
+        off_common_s: @mutable [u64],
+        off_case_s: @mutable [u64],
+        out_cf_s: @mutable [|agg|::PackedFieldLayout],
+        out_pf_s: @mutable [|agg|::PackedFieldLayout],
+        out_cr_s: @mutable [|geom|::U64SliceRange],
         i: u64,
         progressed: bool
     ) -> bool
@@ -1100,10 +1187,70 @@ public machine resolve_all_structural_shapes(
             true -> {
                 transition st[i] == STATE_PENDING {
                     true -> {
-                        let step_done: bool = try_resolve_one(ds, fs, cs, bs, pw, st, sh, i);
-                        sweep(ds, fs, cs, bs, pw, st, sh, i + 1u64, progressed || step_done)
+                        let step_done: bool = try_resolve_one(
+                            ds,
+                            fs,
+                            cs,
+                            bs,
+                            pw,
+                            st,
+                            sh,
+                            common_shapes_s,
+                            case_shapes_s,
+                            case_ranges_s,
+                            sc_common_s,
+                            sc_case_s,
+                            off_common_s,
+                            off_case_s,
+                            out_cf_s,
+                            out_pf_s,
+                            out_cr_s,
+                            i
+                        );
+                        sweep(
+                            ds,
+                            fs,
+                            cs,
+                            bs,
+                            pw,
+                            st,
+                            sh,
+                            common_shapes_s,
+                            case_shapes_s,
+                            case_ranges_s,
+                            sc_common_s,
+                            sc_case_s,
+                            off_common_s,
+                            off_case_s,
+                            out_cf_s,
+                            out_pf_s,
+                            out_cr_s,
+                            i + 1u64,
+                            progressed || step_done
+                        )
                     },
-                    _ -> sweep(ds, fs, cs, bs, pw, st, sh, i + 1u64, progressed)
+                    _ ->
+                        sweep(
+                            ds,
+                            fs,
+                            cs,
+                            bs,
+                            pw,
+                            st,
+                            sh,
+                            common_shapes_s,
+                            case_shapes_s,
+                            case_ranges_s,
+                            sc_common_s,
+                            sc_case_s,
+                            off_common_s,
+                            off_case_s,
+                            out_cf_s,
+                            out_pf_s,
+                            out_cr_s,
+                            i + 1u64,
+                            progressed
+                        )
                 }
             },
             _ -> progressed
@@ -1118,6 +1265,16 @@ public machine resolve_all_structural_shapes(
         pw: @[u64],
         st: @mutable [u8],
         sh: @mutable [ShapeResult],
+        common_shapes_s: @mutable [|voc|::ValueShape],
+        case_shapes_s: @mutable [|voc|::ValueShape],
+        case_ranges_s: @mutable [|geom|::U64SliceRange],
+        sc_common_s: @mutable [|geom|::StorageGeometry],
+        sc_case_s: @mutable [|geom|::StorageGeometry],
+        off_common_s: @mutable [u64],
+        off_case_s: @mutable [u64],
+        out_cf_s: @mutable [|agg|::PackedFieldLayout],
+        out_pf_s: @mutable [|agg|::PackedFieldLayout],
+        out_cr_s: @mutable [|geom|::U64SliceRange],
         idx: u64
     ) -> bool
         requires idx < ds.length && ds.length <= st.length && ds.length <= sh.length
@@ -1249,7 +1406,26 @@ public machine resolve_all_structural_shapes(
             },
             d.shape_kind == SHAPE_FIXED_ARRAY -> try_resolve_array(ds, st, sh, idx, d),
             d.shape_kind == SHAPE_RECORD -> try_resolve_record(ds, fs, st, sh, idx, d),
-            d.shape_kind == SHAPE_SUM || d.shape_kind == SHAPE_MIXED || d.shape_kind == SHAPE_TARGET_SUM -> try_resolve_sum(ds, fs, cs, st, sh, idx, d),
+            d.shape_kind == SHAPE_SUM || d.shape_kind == SHAPE_MIXED || d.shape_kind == SHAPE_TARGET_SUM ->
+                try_resolve_sum(
+                    ds,
+                    fs,
+                    cs,
+                    st,
+                    sh,
+                    common_shapes_s,
+                    case_shapes_s,
+                    case_ranges_s,
+                    sc_common_s,
+                    sc_case_s,
+                    off_common_s,
+                    off_case_s,
+                    out_cf_s,
+                    out_pf_s,
+                    out_cr_s,
+                    idx,
+                    d
+                ),
             _ -> {
                 st[idx] = STATE_ERROR;
                 sh[idx] = shape_err(LAYOUT_ERR_INVALID_GEOMETRY, d.type_id);
@@ -1652,6 +1828,16 @@ public machine resolve_all_structural_shapes(
         cs: @[StructuralCaseDecl],
         st: @mutable [u8],
         sh: @mutable [ShapeResult],
+        common_shapes_s: @mutable [|voc|::ValueShape],
+        case_shapes_s: @mutable [|voc|::ValueShape],
+        case_ranges_s: @mutable [|geom|::U64SliceRange],
+        sc_common_s: @mutable [|geom|::StorageGeometry],
+        sc_case_s: @mutable [|geom|::StorageGeometry],
+        off_common_s: @mutable [u64],
+        off_case_s: @mutable [u64],
+        out_cf_s: @mutable [|agg|::PackedFieldLayout],
+        out_pf_s: @mutable [|agg|::PackedFieldLayout],
+        out_cr_s: @mutable [|geom|::U64SliceRange],
         idx: u64,
         d: StructuralDecl
     ) -> bool
@@ -1671,22 +1857,10 @@ public machine resolve_all_structural_shapes(
                     true -> 0u64,
                     _ -> d.field_len
                 };
-                transition cstart <= cs.length && clen <= cs.length - cstart && fstart <= fs.length && flen <= fs.length - fstart && clen <= MAX_SUM_CASES {
+                transition cstart <= cs.length && clen <= cs.length - cstart && fstart <= fs.length && flen <= fs.length - fstart && clen <= case_ranges_s.length
+                        && clen <= out_cr_s.length {
                     true -> {
-                        mutable common_shapes: [|voc|::ValueShape; 16];
-                        mutable case_shapes: [|voc|::ValueShape; 32];
-                        mutable case_ranges: [|geom|::U64SliceRange; 16];
-                        let cr: CollectStatus = collect_field_shapes(
-                            ds,
-                            fs,
-                            @st[..],
-                            @sh[..],
-                            d.type_id,
-                            fstart,
-                            fstart + flen,
-                            @mutable common_shapes[..],
-                            0u64
-                        );
+                        let cr: CollectStatus = collect_field_shapes(ds, fs, @st[..], @sh[..], d.type_id, fstart, fstart + flen, common_shapes_s, 0u64);
                         transition {
                             cr.status == 1u8 -> false,
                             cr.status == 2u8 -> {
@@ -1705,9 +1879,9 @@ public machine resolve_all_structural_shapes(
                                     cstart,
                                     cstart + clen,
                                     0u64,
-                                    @mutable case_shapes[..],
+                                    case_shapes_s,
                                     0u64,
-                                    @mutable case_ranges[..]
+                                    case_ranges_s
                                 );
                                 transition {
                                     pr.status == 1u8 -> false,
@@ -1733,12 +1907,17 @@ public machine resolve_all_structural_shapes(
                                                 }
                                             },
                                             _ -> {
-                                                let c1_start: u64 = case_ranges[1u64].start;
-                                                let use_zs: bool = cr.count == 0u64 && clen == 2u64 && case_ranges[0u64].len == 0u64 && case_ranges[1u64].len == 1u64
-                                                    && d.zero_sentinel_eligible;
-                                                transition use_zs && c1_start < 32u64 {
+                                                let use_zs: bool = match clen == 2u64 && cr.count == 0u64 && d.zero_sentinel_eligible {
+                                                    true -> case_ranges_s[0u64].len == 0u64 && case_ranges_s[1u64].len == 1u64,
+                                                    _ -> false
+                                                };
+                                                let c1_start: u64 = match clen >= 2u64 {
+                                                    true -> case_ranges_s[1u64].start,
+                                                    _ -> case_shapes_s.length
+                                                };
+                                                transition use_zs && c1_start < case_shapes_s.length {
                                                     true -> {
-                                                        let payload: |voc|::ValueShape = case_shapes[c1_start];
+                                                        let payload: |voc|::ValueShape = case_shapes_s[c1_start];
                                                         mutable zs_cr: [|geom|::U64SliceRange; 2];
                                                         mutable zs_co: [u64; 1];
                                                         mutable zs_cf: [|agg|::PackedFieldLayout; 1];
@@ -1762,26 +1941,21 @@ public machine resolve_all_structural_shapes(
                                                         }
                                                     },
                                                     _ -> {
-                                                        transition cr.count <= 16u64 && pr.count <= 32u64 {
+                                                        transition cr.count <= common_shapes_s.length && cr.count <= sc_common_s.length && cr.count <= off_common_s.length
+                                                                && cr.count <= out_cf_s.length && pr.count <= case_shapes_s.length && pr.count <= sc_case_s.length
+                                                                && pr.count <= off_case_s.length && pr.count <= out_pf_s.length {
                                                             true -> {
-                                                                mutable sc_common: [|geom|::StorageGeometry; 16];
-                                                                mutable sc_case: [|geom|::StorageGeometry; 32];
-                                                                mutable off_common: [u64; 16];
-                                                                mutable off_case: [u64; 32];
-                                                                mutable out_cf: [|agg|::PackedFieldLayout; 16];
-                                                                mutable out_pf: [|agg|::PackedFieldLayout; 32];
-                                                                mutable out_cr: [|geom|::U64SliceRange; 16];
                                                                 let hdr: |agg|::ConventionalSumLayoutHeader = |agg|::evaluate_conventional_sum_layout(
-                                                                    @common_shapes[0u64..cr.count],
-                                                                    @case_ranges[0u64..clen],
-                                                                    @case_shapes[0u64..pr.count],
-                                                                    @mutable sc_common[..],
-                                                                    @mutable sc_case[..],
-                                                                    @mutable off_common[..],
-                                                                    @mutable out_cr[..],
-                                                                    @mutable off_case[..],
-                                                                    @mutable out_cf[..],
-                                                                    @mutable out_pf[..]
+                                                                    @common_shapes_s[0u64..cr.count],
+                                                                    @case_ranges_s[0u64..clen],
+                                                                    @case_shapes_s[0u64..pr.count],
+                                                                    sc_common_s,
+                                                                    sc_case_s,
+                                                                    off_common_s,
+                                                                    out_cr_s,
+                                                                    off_case_s,
+                                                                    out_cf_s,
+                                                                    out_pf_s
                                                                 );
                                                                 transition hdr.error == |agg|::AGG_LAYOUT_OK {
                                                                     true -> {
@@ -1844,6 +2018,51 @@ public machine resolve_all_structural_shapes(
             _ -> done()
         }
     }
+}
+
+// Legacy 16-case / 32-field facade delegating to `resolve_all_structural_shapes_into`.
+public machine resolve_all_structural_shapes(
+    decls: @[StructuralDecl],
+    fields: @[StructuralFieldDecl],
+    cases: @[StructuralCaseDecl],
+    seq_bounds: @[OwnedSeqBound],
+    exec_owners: @[ExecutionOwnerHome],
+    pkg_witnesses: @[u64],
+    out_states: @mutable [u8],
+    out_shapes: @mutable [ShapeResult]
+)
+    requires decls.length <= out_states.length && decls.length <= out_shapes.length
+{
+    mutable common_shapes: [|voc|::ValueShape; 16];
+    mutable case_shapes: [|voc|::ValueShape; 32];
+    mutable case_ranges: [|geom|::U64SliceRange; 16];
+    mutable sc_common: [|geom|::StorageGeometry; 16];
+    mutable sc_case: [|geom|::StorageGeometry; 32];
+    mutable off_common: [u64; 16];
+    mutable off_case: [u64; 32];
+    mutable out_cf: [|agg|::PackedFieldLayout; 16];
+    mutable out_pf: [|agg|::PackedFieldLayout; 32];
+    mutable out_cr: [|geom|::U64SliceRange; 16];
+    resolve_all_structural_shapes_into(
+        decls,
+        fields,
+        cases,
+        seq_bounds,
+        exec_owners,
+        pkg_witnesses,
+        out_states,
+        out_shapes,
+        @mutable common_shapes[..],
+        @mutable case_shapes[..],
+        @mutable case_ranges[..],
+        @mutable sc_common[..],
+        @mutable sc_case[..],
+        @mutable off_common[..],
+        @mutable off_case[..],
+        @mutable out_cf[..],
+        @mutable out_pf[..],
+        @mutable out_cr[..]
+    );
 }
 
 public machine field_shape_from_resolved(
