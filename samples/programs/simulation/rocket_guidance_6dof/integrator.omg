@@ -1,0 +1,112 @@
+use physics.omg;
+use {omega}/language/core/float/float_operations.omg;
+
+machine offset(
+    state: @|physics|::State,
+    slope: @|physics|::State,
+    duration: f64
+) -> |physics|::State {
+    |physics|::State {
+        position: |physics|::Vector {
+            east: state.position.east + duration * slope.position.east,
+            north: state.position.north + duration * slope.position.north,
+            up: state.position.up + duration * slope.position.up
+        },
+        velocity: |physics|::Vector {
+            east: state.velocity.east + duration * slope.velocity.east,
+            north: state.velocity.north + duration * slope.velocity.north,
+            up: state.velocity.up + duration * slope.velocity.up
+        },
+        attitude: |physics|::Quaternion {
+            scalar: state.attitude.scalar + duration * slope.attitude.scalar,
+            roll: state.attitude.roll + duration * slope.attitude.roll,
+            pitch: state.attitude.pitch + duration * slope.attitude.pitch,
+            yaw: state.attitude.yaw + duration * slope.attitude.yaw
+        },
+        spin: |physics|::Rates {
+            roll: state.spin.roll + duration * slope.spin.roll,
+            pitch: state.spin.pitch + duration * slope.spin.pitch,
+            yaw: state.spin.yaw + duration * slope.spin.yaw
+        }
+    }
+}
+
+machine normalize(
+    attitude: @mutable |physics|::Quaternion
+) {
+    let length: f64 = |float_operations|::F64::square_root(attitude.scalar * attitude.scalar + attitude.roll * attitude.roll + attitude.pitch * attitude.pitch + attitude.yaw * attitude.yaw);
+    attitude.scalar = attitude.scalar / length;
+    attitude.roll = attitude.roll / length;
+    attitude.pitch = attitude.pitch / length;
+    attitude.yaw = attitude.yaw / length;
+}
+
+// Hold the sampled gimbal command fixed across all four stages.
+public machine step(
+    state: @|physics|::State,
+    motor: @|physics|::Engine,
+    command: @|physics|::Gimbal,
+    duration: f64
+) -> |physics|::State {
+    let half: f64 = 0.5 * duration;
+    let first: |physics|::State = |physics|::derivative(state, motor, command, 0.0);
+    let midpoint: |physics|::State = offset(state, @first, half);
+    let second: |physics|::State = |physics|::derivative(@midpoint, motor, command, half);
+    let corrected: |physics|::State = offset(state, @second, half);
+    // Keep both the initial values and partial sums live across the remaining evaluations.
+    let initial_position_east: f64 = state.position.east;
+    let partial_position_east: f64 = first.position.east + 2.0 * second.position.east;
+    let initial_position_north: f64 = state.position.north;
+    let partial_position_north: f64 = first.position.north + 2.0 * second.position.north;
+    let initial_position_up: f64 = state.position.up;
+    let partial_position_up: f64 = first.position.up + 2.0 * second.position.up;
+    let initial_velocity_east: f64 = state.velocity.east;
+    let partial_velocity_east: f64 = first.velocity.east + 2.0 * second.velocity.east;
+    let initial_velocity_north: f64 = state.velocity.north;
+    let partial_velocity_north: f64 = first.velocity.north + 2.0 * second.velocity.north;
+    let initial_velocity_up: f64 = state.velocity.up;
+    let partial_velocity_up: f64 = first.velocity.up + 2.0 * second.velocity.up;
+    let initial_attitude_scalar: f64 = state.attitude.scalar;
+    let partial_attitude_scalar: f64 = first.attitude.scalar + 2.0 * second.attitude.scalar;
+    let initial_attitude_roll: f64 = state.attitude.roll;
+    let partial_attitude_roll: f64 = first.attitude.roll + 2.0 * second.attitude.roll;
+    let initial_attitude_pitch: f64 = state.attitude.pitch;
+    let partial_attitude_pitch: f64 = first.attitude.pitch + 2.0 * second.attitude.pitch;
+    let initial_attitude_yaw: f64 = state.attitude.yaw;
+    let partial_attitude_yaw: f64 = first.attitude.yaw + 2.0 * second.attitude.yaw;
+    let initial_spin_roll: f64 = state.spin.roll;
+    let partial_spin_roll: f64 = first.spin.roll + 2.0 * second.spin.roll;
+    let initial_spin_pitch: f64 = state.spin.pitch;
+    let partial_spin_pitch: f64 = first.spin.pitch + 2.0 * second.spin.pitch;
+    let initial_spin_yaw: f64 = state.spin.yaw;
+    let partial_spin_yaw: f64 = first.spin.yaw + 2.0 * second.spin.yaw;
+    let third: |physics|::State = |physics|::derivative(@corrected, motor, command, half);
+    let endpoint: |physics|::State = offset(state, @third, duration);
+    let fourth: |physics|::State = |physics|::derivative(@endpoint, motor, command, duration);
+    let weight: f64 = duration / 6.0;
+    mutable updated: |physics|::State = |physics|::State {
+        position: |physics|::Vector {
+            east: initial_position_east + weight * (partial_position_east + 2.0 * third.position.east + fourth.position.east),
+            north: initial_position_north + weight * (partial_position_north + 2.0 * third.position.north + fourth.position.north),
+            up: initial_position_up + weight * (partial_position_up + 2.0 * third.position.up + fourth.position.up)
+        },
+        velocity: |physics|::Vector {
+            east: initial_velocity_east + weight * (partial_velocity_east + 2.0 * third.velocity.east + fourth.velocity.east),
+            north: initial_velocity_north + weight * (partial_velocity_north + 2.0 * third.velocity.north + fourth.velocity.north),
+            up: initial_velocity_up + weight * (partial_velocity_up + 2.0 * third.velocity.up + fourth.velocity.up)
+        },
+        attitude: |physics|::Quaternion {
+            scalar: initial_attitude_scalar + weight * (partial_attitude_scalar + 2.0 * third.attitude.scalar + fourth.attitude.scalar),
+            roll: initial_attitude_roll + weight * (partial_attitude_roll + 2.0 * third.attitude.roll + fourth.attitude.roll),
+            pitch: initial_attitude_pitch + weight * (partial_attitude_pitch + 2.0 * third.attitude.pitch + fourth.attitude.pitch),
+            yaw: initial_attitude_yaw + weight * (partial_attitude_yaw + 2.0 * third.attitude.yaw + fourth.attitude.yaw)
+        },
+        spin: |physics|::Rates {
+            roll: initial_spin_roll + weight * (partial_spin_roll + 2.0 * third.spin.roll + fourth.spin.roll),
+            pitch: initial_spin_pitch + weight * (partial_spin_pitch + 2.0 * third.spin.pitch + fourth.spin.pitch),
+            yaw: initial_spin_yaw + weight * (partial_spin_yaw + 2.0 * third.spin.yaw + fourth.spin.yaw)
+        }
+    };
+    normalize(@mutable updated.attitude);
+    updated
+}
