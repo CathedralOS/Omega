@@ -15,6 +15,9 @@ public data Input [copy] {
     access: u8;
     multiplicity: u8;
     region: u8;
+    // A shared input may be forwarded by value only when no reachable
+    // consumer observes the identity of the original storage.
+    observes_address: bool;
 }
 
 // The caller owns the operation destination. The callee declares a
@@ -50,8 +53,10 @@ public data Formals [copy] {
     end: u64;
 }
 
+public const MAX_INPUTS: u64 = 1024;
+
 public data Table {
-    rows: [Input; 1024];
+    rows: [Input; MAX_INPUTS];
     count: u64;
 }
 
@@ -152,6 +157,113 @@ public machine matches(
             table.rows[a].storage != table.rows[b].storage || table.rows[a].access != table.rows[b].access || table.rows[a].count != table.rows[b].count ->
                 false,
             _ -> check(table, a + 1, b + 1, remaining - 1)
+        }
+    }
+}
+
+// Each shared call operand links one destination formal to its source.
+// A forwarded parameter is also a formal of the caller. Indices here are
+// one-based so that a local source has no incoming edge.
+public data Loan [copy] {
+    formal: u64;
+    forwarded: u64;
+}
+
+public data LoanLinks {
+    rows: [Loan; MAX_INPUTS];
+}
+
+public machine link_loans(
+    links: @mutable LoanLinks,
+    table: @Table,
+    caller: Span,
+    actual: Span,
+    callee: Span,
+    remaining: u64
+) -> bool
+    terminates by remaining
+{
+    transition {
+        remaining == 0 -> true,
+        remaining >(actual.count as u64) || remaining >(callee.count as u64) -> false,
+        _ -> {
+            let slot: u64 = (actual.first as u64) + remaining - 1;
+            let target: u64 = (callee.first as u64) + remaining;
+            transition {
+                slot >= links.rows.length || slot >= table.rows.length || target > table.count || target > MAX_INPUTS -> false,
+                _ -> {
+                    let arg: Input = table.rows[slot];
+                    match arg.access == |tags|::ACCESS_SHARED_BORROW {
+                        true -> {
+                            let source: u64 = match arg.place > 0 && arg.place <= (caller.count as u64) {
+                                true -> (caller.first as u64) + arg.place,
+                                false -> 0
+                            };
+                            links.rows[slot] = Loan { formal: target, forwarded: source };
+                        },
+                        false -> {}
+                    };
+                    link_loans(links, table, caller, actual, callee, remaining - 1)
+                }
+            }
+        }
+    }
+}
+
+// Propagate only along the checked argument positions. Every additional
+// pass marks at least one new formal, even on a recursive call cycle.
+public machine resolve_loans(
+    links: @LoanLinks,
+    table: @mutable Table,
+    remaining: u64
+) -> bool
+    terminates by remaining
+{
+    let count: u64 = table.count;
+    mutable changed: bool = false;
+    transition {
+        !propagate(links, table, @mutable changed, count) -> false,
+        !changed -> true,
+        remaining == 0 -> false,
+        _ -> resolve_loans(links, table, remaining - 1)
+    }
+
+    machine propagate(
+        links: @LoanLinks,
+        table: @mutable Table,
+        changed: @mutable bool,
+        count: u64
+    ) -> bool
+        terminates by count
+    {
+        transition {
+            count == 0 -> true,
+            count > links.rows.length || count > table.rows.length -> false,
+            _ -> {
+                let slot: u64 = count - 1;
+                let link: Loan = links.rows[slot];
+                let formal: u64 = link.formal;
+                let source: u64 = link.forwarded;
+                transition {
+                    formal > table.rows.length || source > table.rows.length -> false,
+                    _ -> {
+                        match formal != 0 && table.rows[formal - 1].observes_address {
+                            true -> {
+                                table.rows[slot].observes_address = true;
+                                match source != 0 && table.rows[source - 1].access == |tags|::ACCESS_SHARED_BORROW && !table.rows[source - 1].observes_address {
+                                    true -> {
+                                        table.rows[source - 1].observes_address = true;
+                                        $changed = true;
+                                    },
+                                    false -> {}
+                                };
+                            },
+                            false -> {}
+                        };
+                        propagate(links, table, changed, slot)
+                    }
+                }
+            }
         }
     }
 }
