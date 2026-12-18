@@ -916,8 +916,18 @@ impl Backing {
             // A returned-reference capture can also be reborrowed directly when
             // its selector is reentry-stable and inline.
             (Some(DescriptorCallOrigin::Argument { source, projection }), None) => {
+                // A whole-array view keeps the reference's captured address
+                // in its window descriptor. Reusing that exact capture does
+                // not evaluate the selector again, even inside a loop.
+                let same_capture = parent.place == child.place
+                    && child.place_is_exact
+                    && projection.captured_at.is_some()
+                    && projection.window.is_none()
+                    && child.window_projection.as_ref().is_some_and(|window| {
+                        window.collection_formation.is_none() && window.projection == *projection
+                    });
                 matches!(comparison, CaptureComparison::CheckedReborrow)
-                    && !parent.index_can_change_on_reentry
+                    && (!parent.index_can_change_on_reentry || same_capture)
                     && !child.index_can_change_on_reentry
                     && !parent.native_storage
                     && *source == child.place.root
@@ -2408,6 +2418,45 @@ mod address_comparison_tests {
         assert!(!projects(&captured(root, ValueId::new(2).unwrap(), false)));
         assert!(!projects(&captured(PlaceId::new(2).unwrap(), index, false)));
         assert!(!projects(&captured(root, index, true)));
+    }
+
+    #[test]
+    fn indexed_field_view_must_reuse_the_lenders_exact_capture() {
+        let root = PlaceId::new(1).unwrap();
+        let index = ValueId::new(1).unwrap();
+        let place = Lineage {
+            root,
+            segments: vec![
+                Segment::RuntimeIndex { selector: index },
+                Segment::Field(semantic_vocabulary::StructuralFieldId::new(1).unwrap()),
+            ],
+        };
+        let capture = |index, position| {
+            Projection::new(&[StructuralPathSegment::RuntimeIndex {
+                index,
+                obligation: ObligationId::new(1).unwrap(),
+            }])
+            .at((BlockId::new(1).unwrap(), position))
+        };
+        let mut lender = Backing::direct(place.clone());
+        lender.regions[0].origin = Some(DescriptorCallOrigin::Argument {
+            source: root,
+            projection: capture(index, 0),
+        });
+        lender.regions[0].index_can_change_on_reentry = true;
+        let view = |selector, position| {
+            Backing::direct(place.clone()).with_window_projection(capture(selector, position))
+        };
+        let child = view(index, 0);
+        assert!(lender.contains_reborrow(&child));
+        assert!(!lender.definitely_contains(&child));
+        assert!(!lender.contains_reborrow(&view(index, 1)));
+        assert!(!lender.contains_reborrow(&view(ValueId::new(2).unwrap(), 0)));
+        assert!(!lender.contains_reborrow(&Backing::direct(place.clone())));
+        let mut other_field = child.clone();
+        other_field.regions[0].place.segments[1] =
+            Segment::Field(semantic_vocabulary::StructuralFieldId::new(2).unwrap());
+        assert!(!lender.contains_reborrow(&other_field));
     }
 
     #[test]
