@@ -1026,3 +1026,419 @@ public machine test_wired_all_component_description_entrypoints(
     require_true(bufs.dst.schema == |r|::COMPONENT_DESCRIPTION_SCHEMA);
     require_true(|cde|::cd_decode_component_description(@bufs.wire[0u64..4u64], @mutable bufs.dst) != 0u8);
 }
+
+machine init_cd_unbounded_methods_48(
+    methods: @mutable [|rp|::MethodSchema],
+    raw_rows: @mutable [|rp|::RawProviderRow],
+    claimed: @mutable [u64],
+    sealed: @mutable [|ver|::SealedRequirementRow],
+    exports: @mutable [|ver|::CheckedExportCandidate],
+    plan_digest: @[u8],
+    reverse_reqs: bool,
+    i: u64
+)
+    requires methods.length == 48u64
+        && raw_rows.length == 48u64
+        && claimed.length == 48u64
+        && sealed.length == 24u64
+        && exports.length == 24u64
+        && plan_digest.length == 32u64
+        && i <= 48u64
+    terminates by 48u64 - i
+{
+    transition i < 48u64 {
+        true -> {
+            let req_id: u64 = match reverse_reqs {
+                true -> 10000u64 + (47u64 - i) * 10u64,
+                false -> 10000u64 + i * 10u64
+            };
+            let name_id: u64 = 100u64 + i;
+            methods[i] = |rp|::MethodSchema {
+                name_id: name_id,
+                requirement_id: req_id,
+                parameter_count: 1u64,
+                has_result: 0u64,
+                claim_start: 0u64,
+                claim_count: 0u64,
+                result_claim_start: 0u64,
+                result_claim_count: 0u64,
+                membership_start: 0u64,
+                membership_count: 0u64,
+                invocation_start: 0u64,
+                invocation_count: 0u64,
+                premise_start: 0u64,
+                premise_count: 0u64,
+                calling_app_start: 0u64,
+                calling_app_count: 0u64
+            };
+            let is_called: bool = i % 2u64 == 0u64;
+            raw_rows[i] = |rp|::RawProviderRow {
+                name_id: name_id,
+                requirement_id: req_id,
+                declared_requirement_id: req_id,
+                has_calling_signature: 0u64,
+                calling_signature: 0u64,
+                partition_hash: 1u64,
+                binding_tag: match is_called {
+                    true -> |rp|::BINDING_SCALAR,
+                    false -> |rp|::BINDING_CHECKED_ADAPTER
+                },
+                evaluated_subtag: 0u64,
+                evaluated_commitment_len: 0u64,
+                adapter_machine_id: match is_called {
+                    true -> 0u64,
+                    false -> 7000u64 + i
+                },
+                has_adapter_package: match is_called {
+                    true -> 0u64,
+                    false -> 1u64
+                },
+                adapter_package_id: match is_called {
+                    true -> 0u64,
+                    false -> 500u64
+                }
+            };
+            claimed[i] = 10000u64 + i * 10u64;
+            let half_slot: u64 = i / 2u64;
+            match is_called {
+                true -> {
+                    mutable d32: [u8; 32];
+                    copy_digest32(plan_digest, @mutable d32[..], 0u64);
+                    sealed[half_slot] = |ver|::SealedRequirementRow { requirement_id: req_id, plan_digest: d32 };
+                },
+                false -> {
+                    exports[half_slot] = |ver|::CheckedExportCandidate {
+                        requirement_id: req_id,
+                        provider_id: 42u64,
+                        candidate_machine_id: 7000u64 + i,
+                        has_package: 1u64,
+                        package_id: 500u64,
+                        body_matches_candidate: true
+                    };
+                }
+            };
+            init_cd_unbounded_methods_48(methods, raw_rows, claimed, sealed, exports, plan_digest, reverse_reqs, i + 1u64)
+        },
+        false -> {}
+    }
+
+    machine copy_digest32(
+        src: @[u8],
+        dst: @mutable [u8],
+        k: u64
+    )
+        requires src.length == 32u64 && dst.length == 32u64 && k <= 32u64
+        terminates by 32u64 - k
+    {
+        transition k < 32u64 {
+            true -> {
+                dst[k] = src[k];
+                copy_digest32(src, dst, k + 1u64)
+            },
+            false -> {}
+        }
+    }
+}
+
+public machine test_retained_provider_plan_closure_unbounded_48(
+    bufs: @mutable ComponentDescriptionTestBufs
+)
+    satisfies ComponentDescriptionTests::run
+    crashes? Trap
+{
+    let _unused_len: u64 = bufs.wire.length;
+    let plan_digest: [u8; 32] = make_digest(0x61u8);
+    let wrong_digest: [u8; 32] = make_digest(0x62u8);
+    mutable zero_digest: [u8; 32];
+
+    let header: |rp|::ProviderPlanHeader = |rp|::ProviderPlanHeader {
+        bytes_len: 2048u64,
+        cursor_end: 2048u64,
+        actual_commitment: 424242u64,
+        expected_commitment: 424242u64,
+        domain_tag: |rp|::PROVIDER_PLAN_DOMAIN_TAG,
+        provider_id: 42u64,
+        target_id: 7u64,
+        has_provider_package: 1u64,
+        provider_package_id: 500u64,
+        has_origin_package: 1u64,
+        origin_package_id: 500u64
+    };
+
+    mutable methods: [|rp|::MethodSchema; 48];
+    mutable raw_rows: [|rp|::RawProviderRow; 48];
+    mutable claimed: [u64; 48];
+    mutable sealed: [|ver|::SealedRequirementRow; 24];
+    mutable exports: [|ver|::CheckedExportCandidate; 24];
+    mutable ec: [|rp|::EntryClaim; 0];
+    mutable rc: [|rp|::ResultClaim; 0];
+    mutable ms: [|rp|::DomainMembership; 0];
+    mutable iv: [|rp|::SyncInvocation; 0];
+    mutable pr: [|rp|::ProgressPremise; 0];
+    mutable ca: [|rp|::CallingApplication; 0];
+    mutable out_rows: [|rp|::RetainedPlanRow; 48];
+    mutable covered: [u8; 48];
+    mutable req_slots: [u64; 97];
+
+    // 1. Strictly-ascending plan_rows & called_sealed (48 methods > MAX_METHODS=16, 48 rows > MAX_PLAN_ROWS=16)
+    init_cd_unbounded_methods_48(
+        @mutable methods[..],
+        @mutable raw_rows[..],
+        @mutable claimed[..],
+        @mutable sealed[..],
+        @mutable exports[..],
+        @plan_digest[..],
+        false,
+        0u64
+    );
+    let ok_sorted: u8 = |ver|::verify_retained_provider_plan_input_unbounded(
+        header,
+        @methods[..],
+        48u64,
+        @ec[..],
+        0u64,
+        @rc[..],
+        0u64,
+        @ms[..],
+        0u64,
+        @iv[..],
+        0u64,
+        @pr[..],
+        0u64,
+        @ca[..],
+        0u64,
+        @raw_rows[..],
+        48u64,
+        @plan_digest[..],
+        @claimed[..],
+        @sealed[..],
+        @exports[..],
+        @mutable out_rows[..],
+        @mutable covered[..],
+        @mutable req_slots[..]
+    );
+    require_true(ok_sorted == |ver|::VER_OK);
+
+    // 2. Direct zero-scratch closure entrypoint call on strictly-sorted plan_rows
+    let summary_ok: |rp|::ProviderPlanSummary = |rp|::read_provider_plan_input_unbounded(
+        header,
+        @methods[..],
+        48u64,
+        @ec[..],
+        0u64,
+        @rc[..],
+        0u64,
+        @ms[..],
+        0u64,
+        @iv[..],
+        0u64,
+        @pr[..],
+        0u64,
+        @ca[..],
+        0u64,
+        @raw_rows[..],
+        48u64,
+        @mutable out_rows[..],
+        @mutable covered[..],
+        @mutable req_slots[..]
+    );
+    mutable empty_scratch: [u64; 0];
+    require_true(|cde|::cd_verify_retained_provider_plan_closure_unbounded(
+        @summary_ok,
+        @out_rows[..],
+        @plan_digest[..],
+        @claimed[..],
+        @sealed[..],
+        @exports[..],
+        @mutable empty_scratch[..]
+    ) == |ver|::VER_OK);
+
+    // 3. Reverse-ordered requirement IDs in plan_rows & called_sealed exercise O(R log R) heapsort + linear sealed fallback
+    init_cd_unbounded_methods_48(
+        @mutable methods[..],
+        @mutable raw_rows[..],
+        @mutable claimed[..],
+        @mutable sealed[..],
+        @mutable exports[..],
+        @plan_digest[..],
+        true,
+        0u64
+    );
+    let ok_unsorted: u8 = |ver|::verify_retained_provider_plan_input_unbounded(
+        header,
+        @methods[..],
+        48u64,
+        @ec[..],
+        0u64,
+        @rc[..],
+        0u64,
+        @ms[..],
+        0u64,
+        @iv[..],
+        0u64,
+        @pr[..],
+        0u64,
+        @ca[..],
+        0u64,
+        @raw_rows[..],
+        48u64,
+        @plan_digest[..],
+        @claimed[..],
+        @sealed[..],
+        @exports[..],
+        @mutable out_rows[..],
+        @mutable covered[..],
+        @mutable req_slots[..]
+    );
+    require_true(ok_unsorted == |ver|::VER_OK);
+
+    // 4. Fail-closed twins
+    // 4a. Zero digest -> VER_INCONSISTENT_PROVIDER
+    require_true(|ver|::verify_retained_provider_plan_input_unbounded(
+        header,
+        @methods[..],
+        48u64,
+        @ec[..],
+        0u64,
+        @rc[..],
+        0u64,
+        @ms[..],
+        0u64,
+        @iv[..],
+        0u64,
+        @pr[..],
+        0u64,
+        @ca[..],
+        0u64,
+        @raw_rows[..],
+        48u64,
+        @zero_digest[..],
+        @claimed[..],
+        @sealed[..],
+        @exports[..],
+        @mutable out_rows[..],
+        @mutable covered[..],
+        @mutable req_slots[..]
+    ) == |ver|::VER_INCONSISTENT_PROVIDER);
+
+    // 4b. Unsorted claimed_requirements -> VER_INCONSISTENT_PROVIDER
+    mutable bad_claimed: [u64; 48] = claimed;
+    let tmp_c: u64 = bad_claimed[10u64];
+    bad_claimed[10u64] = bad_claimed[11u64];
+    bad_claimed[11u64] = tmp_c;
+    require_true(|ver|::verify_retained_provider_plan_input_unbounded(
+        header,
+        @methods[..],
+        48u64,
+        @ec[..],
+        0u64,
+        @rc[..],
+        0u64,
+        @ms[..],
+        0u64,
+        @iv[..],
+        0u64,
+        @pr[..],
+        0u64,
+        @ca[..],
+        0u64,
+        @raw_rows[..],
+        48u64,
+        @plan_digest[..],
+        @bad_claimed[..],
+        @sealed[..],
+        @exports[..],
+        @mutable out_rows[..],
+        @mutable covered[..],
+        @mutable req_slots[..]
+    ) == |ver|::VER_INCONSISTENT_PROVIDER);
+
+    // 4c. Called requirement sealed to wrong digest -> VER_UNSEALED_PROVIDER
+    mutable bad_sealed: [|ver|::SealedRequirementRow; 24] = sealed;
+    bad_sealed[12u64].plan_digest = wrong_digest;
+    require_true(|ver|::verify_retained_provider_plan_input_unbounded(
+        header,
+        @methods[..],
+        48u64,
+        @ec[..],
+        0u64,
+        @rc[..],
+        0u64,
+        @ms[..],
+        0u64,
+        @iv[..],
+        0u64,
+        @pr[..],
+        0u64,
+        @ca[..],
+        0u64,
+        @raw_rows[..],
+        48u64,
+        @plan_digest[..],
+        @claimed[..],
+        @bad_sealed[..],
+        @exports[..],
+        @mutable out_rows[..],
+        @mutable covered[..],
+        @mutable req_slots[..]
+    ) == |ver|::VER_UNSEALED_PROVIDER);
+
+    // 4d. Duplicate matching checked export (non-unique) -> VER_SMUGGLED_PROVIDER_REQUIREMENT
+    mutable dup_exports: [|ver|::CheckedExportCandidate; 24] = exports;
+    dup_exports[0u64] = dup_exports[1u64];
+    require_true(|ver|::verify_retained_provider_plan_input_unbounded(
+        header,
+        @methods[..],
+        48u64,
+        @ec[..],
+        0u64,
+        @rc[..],
+        0u64,
+        @ms[..],
+        0u64,
+        @iv[..],
+        0u64,
+        @pr[..],
+        0u64,
+        @ca[..],
+        0u64,
+        @raw_rows[..],
+        48u64,
+        @plan_digest[..],
+        @claimed[..],
+        @sealed[..],
+        @dup_exports[..],
+        @mutable out_rows[..],
+        @mutable covered[..],
+        @mutable req_slots[..]
+    ) == |ver|::VER_SMUGGLED_PROVIDER_REQUIREMENT);
+
+    // 4e. Undersized out_rows -> VER_CAPACITY_EXCEEDED
+    mutable small_out: [|rp|::RetainedPlanRow; 47];
+    require_true(|ver|::verify_retained_provider_plan_input_unbounded(
+        header,
+        @methods[..],
+        48u64,
+        @ec[..],
+        0u64,
+        @rc[..],
+        0u64,
+        @ms[..],
+        0u64,
+        @iv[..],
+        0u64,
+        @pr[..],
+        0u64,
+        @ca[..],
+        0u64,
+        @raw_rows[..],
+        48u64,
+        @plan_digest[..],
+        @claimed[..],
+        @sealed[..],
+        @exports[..],
+        @mutable small_out[..],
+        @mutable covered[..],
+        @mutable req_slots[..]
+    ) == |ver|::VER_CAPACITY_EXCEEDED);
+}
