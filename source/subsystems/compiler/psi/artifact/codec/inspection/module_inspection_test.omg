@@ -1759,3 +1759,85 @@ public machine test_provider_candidate_references_resolve_in_the_decoded_module(
         put_id(writer, out, 1);
     }
 }
+
+public machine test_selected_provider_requires_unique_schema_target_and_exact_custody(
+    bufs: @mutable ModuleInspectionTestBufs
+)
+    satisfies ModuleInspectionTests::run
+    crashes? Trap
+{
+    mutable counts: |catalog|::ModuleSectionCounts = |catalog|::zero_module_section_counts();
+    counts.service_schema_count = 1;
+    counts.provider_selection_count = 1;
+    bufs.semantic[0] = 65;
+    bufs.semantic[1] = 66;
+    bufs.semantic[2] = 67;
+    bufs.semantic[3] = 68;
+    bufs.identities[1] = |prefix|::IdentitySlot { start: 0, end: 1 };
+    bufs.identities[2] = |prefix|::IdentitySlot { start: 1, end: 2 };
+    bufs.identities[3] = |prefix|::IdentitySlot { start: 2, end: 3 };
+    bufs.identities[4] = |prefix|::IdentitySlot { start: 3, end: 4 };
+    bufs.tables.service_schemas[0].declaration = 1;
+    bufs.tables.service_schemas[0].application = 2;
+    bufs.tables.service_schemas[0].receiver_count = 1;
+    bufs.tables.service_schemas[0].root_application.start = 1;
+    bufs.tables.service_schemas[0].root_application.len = 1;
+    bufs.semantic[4] = 88;
+    bufs.semantic[5] = 88;
+    bufs.semantic[32] = 7;
+    bufs.semantic[64] = 7;
+    let row: |providers|::ProviderSelectionRow = |providers|::ProviderSelectionRow {
+        target_start: 4,
+        target_length: 1,
+        schema_declaration: 1,
+        schema_application: 2,
+        provider_declaration: 3,
+        provider_identity: 4,
+        has_provider_package: true,
+        provider_package_offset: 32,
+        provider_custody_tag: |providers|::CUSTODY_PACKAGE,
+        custody_package_offset: 64,
+        ..
+    };
+    bufs.tables.provider_selections[0] = row;
+    require_ok(valid(bufs, @counts));
+    // The last byte of the custodian's digest participates in equality.
+    bufs.semantic[95] = 1;
+    require_ok(!valid(bufs, @counts));
+    bufs.semantic[95] = 0;
+    bufs.tables.provider_selections[0].provider_custody_tag = |providers|::CUSTODY_TOOLCHAIN;
+    require_ok(!valid(bufs, @counts));
+    bufs.tables.provider_selections[0].has_provider_package = false;
+    require_ok(valid(bufs, @counts));
+    bufs.tables.provider_selections[0].provider_custody_tag = |providers|::CUSTODY_TOOLCHAIN_CONTRACT;
+    require_ok(valid(bufs, @counts));
+    bufs.tables.provider_selections[0].provider_custody_tag = |providers|::CUSTODY_PACKAGE;
+    require_ok(!valid(bufs, @counts));
+    bufs.tables.provider_selections[0] = row;
+    bufs.tables.provider_selections[0].schema_application = 3;
+    require_ok(!valid(bufs, @counts));
+    bufs.tables.provider_selections[0] = row;
+    bufs.tables.provider_selections[0].has_provider_application = true;
+    bufs.tables.provider_selections[0].provider_application = 5;
+    require_ok(!valid(bufs, @counts));
+    bufs.tables.provider_selections[0].provider_application = 4;
+    require_ok(valid(bufs, @counts));
+    // Equal target bytes at different offsets still identify one slot.
+    bufs.tables.provider_selections[1] = row;
+    bufs.tables.provider_selections[1].target_start = 5;
+    counts.provider_selection_count = 2;
+    require_ok(!valid(bufs, @counts));
+    bufs.semantic[5] = 89;
+    require_ok(valid(bufs, @counts));
+    bufs.tables.provider_selections[1].target_length = 0;
+    require_ok(!valid(bufs, @counts));
+    counts.provider_selection_count = 1;
+    require_ok(valid(bufs, @counts));
+
+    machine valid(
+        bufs: @ModuleInspectionTestBufs,
+        counts: @|catalog|::ModuleSectionCounts
+    ) -> bool {
+        |mi|::validate_declaration_references(@bufs.semantic[..96], @bufs.identities[..5], counts, @bufs.tables)
+    }
+}

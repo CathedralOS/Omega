@@ -1441,6 +1441,13 @@ public machine test_entry_contract_references(
         ids: @[|prefix|::IdentitySlot],
         declarations: @[|module|::MachineEntryRow]
     ) -> bool {
-        |contracts|::validate_references(@b.encoded[..], ids, @b.service_schemas[..1], @b.program_entry_contracts[..2], declarations)
+        |contracts|::validate_references(
+            @b.encoded[..],
+            ids,
+            @b.service_schemas[..1],
+            @b.program_entry_contracts[..2],
+            @b.provider_selections[..0],
+            declarations
+        )
     }
 }

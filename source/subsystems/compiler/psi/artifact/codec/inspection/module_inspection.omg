@@ -242,7 +242,7 @@ machine close_module(
 }
 
 // Validate root service parent-graph acyclicity, root reach references,
-// service schemas, entry contracts and provider candidate references using
+// service schemas, entry contracts and provider references using
 // caller-supplied `visits` scratch (fails closed if `visits.length < service_count`).
 public machine validate_declaration_references_with_scratch(
     semantic: @[u8],
@@ -256,9 +256,11 @@ public machine validate_declaration_references_with_scratch(
     let roots: u64 = counts.concrete_reach_count;
     let schemas: u64 = counts.service_schema_count;
     let entries: u64 = counts.program_entry_contract_count;
+    let selections: u64 = counts.provider_selection_count;
     let machines: u64 = counts.machine_count;
-    transition schemas <= tables.service_schemas.length && entries <= tables.program_entry_contracts.length && machines <= tables.machines.length
-            && services <= tables.services.length && services <= visits.length && parents <= tables.service_parents.length && roots <= tables.concrete_reach.length {
+    transition selections <= tables.provider_selections.length && schemas <= tables.service_schemas.length && entries <= tables.program_entry_contracts.length
+            && machines <= tables.machines.length && services <= tables.services.length && services <= visits.length && parents <= tables.service_parents.length
+            && roots <= tables.concrete_reach.length {
         true ->
             |declarations|::validate_root_services(
                 @tables.services[..services],
@@ -270,6 +272,7 @@ public machine validate_declaration_references_with_scratch(
                 identities,
                 @tables.service_schemas[..schemas],
                 @tables.program_entry_contracts[..entries],
+                @tables.provider_selections[..selections],
                 @tables.machines[..machines]
             ),
         _ -> false
@@ -277,7 +280,7 @@ public machine validate_declaration_references_with_scratch(
 }
 
 // Validate root service parent-graph acyclicity, root reach references,
-// service schemas, entry contracts and provider candidate references.
+// service schemas, entry contracts and provider references.
 public machine validate_declaration_references(
     semantic: @[u8],
     identities: @[|prefix|::IdentitySlot],

@@ -1,4 +1,4 @@
-// Resolve references from the decoded service and program entry tables.
+// Resolve references from the decoded service, entry and provider tables.
 // A valid reference is only one part of validating a service surface.
 use codecs/sections/structure/module_catalog.omg as catalog;
 use foundation_validation/values/declaration_foundations/entry_policy.omg as policy;
@@ -12,9 +12,10 @@ public machine validate_references(
     names: @[|prefix|::IdentitySlot],
     schemas: @[|providers|::ServiceSchemaRow],
     entries: @[|providers|::ProgramEntryContractRow],
+    selections: @[|providers|::ProviderSelectionRow],
     machines: @[|catalog|::MachineEntryRow]
 ) -> bool {
-    valid_schemas(bytes, names, schemas, 0) && valid_entries(bytes, schemas, entries, machines, 0)
+    valid_schemas(bytes, names, schemas, 0) && valid_entries(bytes, schemas, entries, machines, 0) && valid_selections(bytes, names, schemas, selections, 0)
 }
 
 // Each declaration/application pair must resolve exactly once, including
@@ -47,19 +48,74 @@ machine valid_schemas(
     transition i < schemas.length {
         true -> {
             let row: |providers|::ServiceSchemaRow = schemas[i];
-            let d: u64 = row.declaration as u64;
             let a: u64 = row.application as u64;
             transition {
-                d >= names.length || a >= names.length -> false,
-                names[d].start >= names[d].end || names[d].end > bytes.length -> false,
-                names[a].start >= names[a].end || names[a].end > bytes.length -> false,
-                row.receiver_count == 0 || names[a].end - names[a].start != row.root_application.len -> false,
+                a >= names.length || !|prefix|::has_text(bytes, names, row.declaration) || !|prefix|::has_text(bytes, names, row.application) -> false,
+                row.receiver_count == 0 || names[a].end -| names[a].start != row.root_application.len -> false,
                 !|wire|::spans_equal_loop(bytes, names[a].start, row.root_application.start, row.root_application.len) -> false,
                 contains_schema(schemas, row.declaration, row.application, i + 1) -> false,
                 _ -> valid_schemas(bytes, names, schemas, i + 1)
             }
         },
         _ -> true
+    }
+}
+
+// TerminalModule::provider_selection keys a choice by target and the
+// complete schema application. Independent and fused choices share this key.
+machine valid_selections(
+    bytes: @[u8],
+    names: @[|prefix|::IdentitySlot],
+    schemas: @[|providers|::ServiceSchemaRow],
+    rows: @[|providers|::ProviderSelectionRow],
+    index: u64
+) -> bool
+    requires index <= rows.length
+    terminates by rows.length - index
+{
+    transition index == rows.length {
+        true -> true,
+        false -> {
+            let row: |providers|::ProviderSelectionRow = rows[index];
+            let start: u64 = row.target_start;
+            let size: u64 = row.target_length;
+            transition {
+                size == 0 || start > bytes.length || size > bytes.length - start -> false,
+                !contains_schema(schemas, row.schema_declaration, row.schema_application, 0) -> false,
+                !|prefix|::has_text(bytes, names, row.provider_declaration) || !|prefix|::has_text(bytes, names, row.provider_identity) -> false,
+                row.has_provider_application && !|prefix|::has_text(bytes, names, row.provider_application) -> false,
+                !custody(bytes, row) || !unique(bytes, rows, row, index + 1) -> false,
+                _ -> valid_selections(bytes, names, schemas, rows, index + 1)
+            }
+        }
+    }
+
+    machine custody(
+        bytes: @[u8],
+        row: |providers|::ProviderSelectionRow
+    ) -> bool {
+        let tag: u8 = row.provider_custody_tag;
+        transition row.has_provider_package {
+            true -> tag == |providers|::CUSTODY_PACKAGE && |wire|::spans_equal_loop(bytes, row.provider_package_offset, row.custody_package_offset, 32),
+            false -> tag == |providers|::CUSTODY_TOOLCHAIN || tag == |providers|::CUSTODY_TOOLCHAIN_CONTRACT
+        }
+    }
+
+    machine unique(
+        bytes: @[u8],
+        rows: @[|providers|::ProviderSelectionRow],
+        row: |providers|::ProviderSelectionRow,
+        next: u64
+    ) -> bool
+        requires next <= rows.length
+        terminates by rows.length - next
+    {
+        transition {
+            next == rows.length -> true,
+            rows[next].schema_declaration == row.schema_declaration && rows[next].schema_application == row.schema_application && rows[next].target_length == row.target_length && |wire|::spans_equal_loop(bytes, row.target_start, rows[next].target_start, row.target_length) ->
+                false,
+            _ -> unique(bytes, rows, row, next + 1)
+        }
     }
 }
 

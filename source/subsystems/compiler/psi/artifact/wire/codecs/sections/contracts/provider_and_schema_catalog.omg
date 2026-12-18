@@ -28,9 +28,9 @@ const ORDER_LESS: u8 = 0u8;
 const ORDER_EQUAL: u8 = 1u8;
 const ORDER_GREATER: u8 = 2u8;
 
-const CUSTODY_PACKAGE: u8 = 1u8;
-const CUSTODY_TOOLCHAIN: u8 = 2u8;
-const CUSTODY_TOOLCHAIN_CONTRACT: u8 = 5u8;
+public const CUSTODY_PACKAGE: u8 = 1u8;
+public const CUSTODY_TOOLCHAIN: u8 = 2u8;
+public const CUSTODY_TOOLCHAIN_CONTRACT: u8 = 5u8;
 
 const OPAQUE_ORIGIN_NAMED_CONFORMANCE: u8 = 1u8;
 const OPAQUE_LIFECYCLE_INERT: u8 = 1u8;
