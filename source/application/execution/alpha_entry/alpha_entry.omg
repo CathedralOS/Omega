@@ -2,21 +2,45 @@
 // Reaches only `StandardInput`, `StandardOutput`, and `ProcessExit` (a strict
 // subset of the Alpha VM's `{StandardInput, StandardOutput, ProcessExit,
 // OsPageMemory}` ceiling per `bootstrap/alpha/SEMANTICS.md`), reading one
-// framed OCREQ V1 request from stdin and writing a canonical OCOUT V1 frame
-// to stdout per `wiki/spec/build/compiler_request.md`.
+// framed OCREQ V1 request from stdin and writing either the unwrapped Alpha
+// bootstrap tape (Complete, exit 0) or a canonical OCOUT V1 failure frame
+// (Reject / Incomplete / InternalFailure, exits 1..3) to stdout per
+// `wiki/spec/build/compiler_request.md`.
 
+use {backend_target}/target_profile.omg;
+use {canonical_native_pipeline}/canonical_native_pipeline.omg as native_driver;
+use {canonical_native_pipeline}/canonical_native_pipeline_entrypoints.omg as native_entry;
+use {canonical_native_pipeline}/psiart_to_canonical_native.omg as psiart_bridge;
 use {compiler_facade}/standalone_request.omg as standalone;
+use {compiler_source_to_psi}/source_to_psi_envelope.omg as source_to_psi;
 use {omega}/language/core/authority/process_authority.omg as process;
 use {omega}/language/core/process/process_exit.omg;
 use {system}/console.omg;
 use {system}/filesystem.omg as fs;
 
 public const ALPHA_REQUEST_STAGING_CAPACITY: u64 = |standalone|::OCREQ_STAGING_LIMIT_BYTES + 1u64;
-public const ALPHA_RESPONSE_CAPACITY: u64 = |standalone|::OCOUT_SOURCE_FRAME_BYTES;
+public const ALPHA_PSIART_CAPACITY: u64 = 32768u64;
+public const ALPHA_RESPONSE_CAPACITY: u64 = 65536u64;
 
+public const ALPHA_EXIT_COMPLETE: i32 = 0i32;
 public const ALPHA_EXIT_REJECT: i32 = 1i32;
 public const ALPHA_EXIT_INCOMPLETE: i32 = 2i32;
 public const ALPHA_EXIT_INTERNAL_FAILURE: i32 = 3i32;
+
+const ALPHA_TARGET_NAME_LENGTH: u64 = 15u64;
+const CODE_COVERAGE_SOURCE_FORMS: u32 = 15u32;
+const CODE_COVERAGE_EMPTY_SUBJECT: u32 = 24u32;
+const CODE_COVERAGE_REQUEST_SEMANTICS: u32 = 25u32;
+const CODE_TAPE_PAYLOAD_BYTES: u32 = 12u32;
+const CODE_REJECT_SYNTAX: u32 = 43u32;
+const CODE_REJECT_CHECK: u32 = 90u32;
+
+public data AlphaCompileWorkspace {
+    frontend: |source_to_psi|::Stage06Workspace;
+    publish_workspace: |source_to_psi|::CanonicalPsiartWorkspace;
+    psiart_bytes: [u8; ALPHA_PSIART_CAPACITY];
+    backend_workspace: |psiart_bridge|::PsiartCanonicalNativeWorkspace;
+}
 
 public data StandaloneDispatchOutcome [copy] {
     encoded: bool;
@@ -30,14 +54,488 @@ data RequestReadOutcome [copy] {
     bytes_read: u64;
 }
 
-public machine handle_standalone_request(
+data RootSourceExtraction [copy] {
+    status: u8;
+    source_start: u64;
+    source_end: u64;
+    error_offset: u64;
+}
+
+const EXTRACT_OK: u8 = 0u8;
+const EXTRACT_MALFORMED: u8 = 1u8;
+const EXTRACT_EMPTY_SUBJECT: u8 = 2u8;
+const EXTRACT_UNSUPPORTED_MULTI_FILE: u8 = 3u8;
+
+data SnapshotScanResult [copy] {
+    ok: bool;
+    cursor: u64;
+    source_count: u64;
+    source_start: u64;
+    source_end: u64;
+}
+
+machine read_le_u32(
+    bytes: @[u8],
+    offset: u64
+) -> u32
+    requires bytes.length >= 4u64 && offset <= bytes.length - 4u64
+    reaches none
+{
+    let byte0: u32 = bytes[offset] as u32;
+    let byte1: u32 = (bytes[offset + 1u64] as u32) << 8u32;
+    let byte2: u32 = (bytes[offset + 2u64] as u32) << 16u32;
+    let byte3: u32 = (bytes[offset + 3u64] as u32) << 24u32;
+    byte0 | byte1 | byte2 | byte3
+}
+
+machine skip_length_prefixed_bytes(
+    bytes: @[u8],
+    cursor: u64,
+    limit: u64
+) -> u64
+    requires limit <= bytes.length && limit <= |standalone|::OCREQ_STAGING_LIMIT_BYTES && cursor <= limit
+    ensures result <= limit
+    reaches none
+{
+    transition limit >= 4u64 && cursor <= limit - 4u64 {
+        false -> limit,
+        true -> {
+            let field_length: u64 = read_le_u32(bytes, cursor) as u64;
+            let payload_start: u64 = cursor + 4u64;
+            transition field_length <= limit - payload_start {
+                true -> payload_start + field_length,
+                false -> limit
+            }
+        }
+    }
+}
+
+machine is_alpha_bootstrap_target_name(
+    target_bytes: @[u8]
+) -> bool
+    reaches none
+{
+    transition target_bytes.length == ALPHA_TARGET_NAME_LENGTH {
+        false -> false,
+        true ->
+            target_bytes[0u64] == 97u8 && target_bytes[1u64] == 108u8 && target_bytes[2u64] == 112u8 && target_bytes[3u64] == 104u8 && target_bytes[4u64] == 97u8
+                && target_bytes[5u64] == 95u8 && target_bytes[6u64] == 98u8 && target_bytes[7u64] == 111u8 && target_bytes[8u64] == 111u8 && target_bytes[9u64] == 116u8
+                && target_bytes[10u64] == 115u8 && target_bytes[11u64] == 116u8 && target_bytes[12u64] == 114u8 && target_bytes[13u64] == 97u8
+                && target_bytes[14u64] == 112u8
+    }
+}
+
+machine is_build_manifest_path(
+    path_bytes: @[u8]
+) -> bool
+    reaches none
+{
+    let exact_build: bool = match path_bytes.length == 9u64 {
+        false -> false,
+        true ->
+            path_bytes[0u64] == 98u8 && path_bytes[1u64] == 117u8 && path_bytes[2u64] == 105u8 && path_bytes[3u64] == 108u8 && path_bytes[4u64] == 100u8
+                && path_bytes[5u64] == 46u8 && path_bytes[6u64] == 111u8 && path_bytes[7u64] == 109u8 && path_bytes[8u64] == 103u8
+    };
+    let rooted_build: bool = match path_bytes.length == 10u64 {
+        false -> false,
+        true ->
+            path_bytes[0u64] == 47u8 && path_bytes[1u64] == 98u8 && path_bytes[2u64] == 117u8 && path_bytes[3u64] == 105u8 && path_bytes[4u64] == 108u8
+                && path_bytes[5u64] == 100u8 && path_bytes[6u64] == 46u8 && path_bytes[7u64] == 111u8 && path_bytes[8u64] == 109u8 && path_bytes[9u64] == 103u8
+    };
+    exact_build || rooted_build
+}
+
+machine is_omega_source_path(
+    path_bytes: @[u8]
+) -> bool
+    reaches none
+{
+    let length: u64 = path_bytes.length;
+    transition length >= 5u64 {
+        false -> false,
+        true -> {
+            let has_suffix: bool = path_bytes[length - 4u64] == 46u8 && path_bytes[length - 3u64] == 111u8 && path_bytes[length - 2u64] == 109u8
+                && path_bytes[length - 1u64] == 103u8;
+            has_suffix && !is_build_manifest_path(path_bytes)
+        }
+    }
+}
+
+machine scan_snapshot_rows(
+    bytes: @[u8],
+    cursor: u64,
+    limit: u64,
+    remaining_rows: u64,
+    source_count: u64,
+    source_start: u64,
+    source_end: u64
+) -> SnapshotScanResult
+    requires limit <= bytes.length && limit <= |standalone|::OCREQ_STAGING_LIMIT_BYTES && cursor <= limit && source_end <= limit && source_start <= source_end
+    ensures result.cursor <= limit && result.source_end <= limit && result.source_start <= result.source_end
+    reaches none
+    terminates by remaining_rows
+{
+    transition remaining_rows == 0u64 {
+        true -> SnapshotScanResult {
+                ok: true,
+                cursor: cursor,
+                source_count: source_count,
+                source_start: source_start,
+                source_end: source_end
+            },
+        false -> {
+            transition limit >= 8u64 && cursor <= limit - 8u64 {
+                false -> SnapshotScanResult {
+                        ok: false,
+                        cursor: cursor,
+                        source_count: source_count,
+                        source_start: source_start,
+                        source_end: source_end
+                    },
+                true -> {
+                    let row_kind: u32 = read_le_u32(bytes, cursor);
+                    let path_length: u64 = read_le_u32(bytes, cursor + 4u64) as u64;
+                    let path_start: u64 = cursor + 8u64;
+                    transition path_length <= limit - path_start {
+                        false ->
+                            SnapshotScanResult {
+                                ok: false,
+                                cursor: cursor,
+                                source_count: source_count,
+                                source_start: source_start,
+                                source_end: source_end
+                            },
+                        true -> {
+                            let path_end: u64 = path_start + path_length;
+                            match row_kind {
+                                1u32 -> scan_snapshot_rows(bytes, path_end, limit, remaining_rows - 1u64, source_count, source_start, source_end),
+                                2u32 -> {
+                                    transition limit >= 8u64 && path_end <= limit - 8u64 {
+                                        false ->
+                                            SnapshotScanResult {
+                                                ok: false,
+                                                cursor: path_end,
+                                                source_count: source_count,
+                                                source_start: source_start,
+                                                source_end: source_end
+                                            },
+                                        true -> {
+                                            let content_length_offset: u64 = path_end + 4u64;
+                                            transition bytes.length >= 4u64 && content_length_offset <= bytes.length - 4u64 {
+                                                false ->
+                                                    SnapshotScanResult {
+                                                        ok: false,
+                                                        cursor: path_end,
+                                                        source_count: source_count,
+                                                        source_start: source_start,
+                                                        source_end: source_end
+                                                    },
+                                                true -> {
+                                                    let content_length: u64 = read_le_u32(bytes, content_length_offset) as u64;
+                                                    let content_start: u64 = path_end + 8u64;
+                                                    transition content_length <= limit - content_start {
+                                                        false ->
+                                                            SnapshotScanResult {
+                                                                ok: false,
+                                                                cursor: content_start,
+                                                                source_count: source_count,
+                                                                source_start: source_start,
+                                                                source_end: source_end
+                                                            },
+                                                        true -> {
+                                                            let content_end: u64 = content_start + content_length;
+                                                            transition is_omega_source_path(@bytes[path_start..path_end]) {
+                                                                true -> {
+                                                                    transition source_count == 0u64 {
+                                                                        true ->
+                                                                            scan_snapshot_rows(
+                                                                                bytes,
+                                                                                content_end,
+                                                                                limit,
+                                                                                remaining_rows - 1u64,
+                                                                                1u64,
+                                                                                content_start,
+                                                                                content_end
+                                                                            ),
+                                                                        false ->
+                                                                            scan_snapshot_rows(
+                                                                                bytes,
+                                                                                content_end,
+                                                                                limit,
+                                                                                remaining_rows - 1u64,
+                                                                                source_count +| 1u64,
+                                                                                source_start,
+                                                                                source_end
+                                                                            )
+                                                                    }
+                                                                },
+                                                                false ->
+                                                                    scan_snapshot_rows(
+                                                                        bytes,
+                                                                        content_end,
+                                                                        limit,
+                                                                        remaining_rows - 1u64,
+                                                                        source_count,
+                                                                        source_start,
+                                                                        source_end
+                                                                    )
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                },
+                                3u32 -> {
+                                    let after_target: u64 = skip_length_prefixed_bytes(bytes, path_end, limit);
+                                    scan_snapshot_rows(bytes, after_target, limit, remaining_rows - 1u64, source_count, source_start, source_end)
+                                },
+                                _ ->
+                                    SnapshotScanResult {
+                                        ok: false,
+                                        cursor: cursor,
+                                        source_count: source_count,
+                                        source_start: source_start,
+                                        source_end: source_end
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine extract_single_package_source(
     request_bytes: @[u8],
-    truncated: bool,
+    expected_root_role: u32
+) -> RootSourceExtraction
+    ensures result.source_end <= request_bytes.length && result.source_start <= result.source_end
+    reaches none
+{
+    let envelope: |standalone|::RequestEnvelope = |standalone|::frame_ocreq(request_bytes);
+    let subject_start: u64 = envelope.subject_start;
+    let subject_limit: u64 = envelope.subject_end;
+    transition envelope.complete && subject_limit <= request_bytes.length && subject_limit <= |standalone|::OCREQ_STAGING_LIMIT_BYTES && subject_limit >= 12u64
+            && subject_start <= subject_limit - 12u64 {
+        false -> RootSourceExtraction {
+                status: EXTRACT_MALFORMED,
+                source_start: 0u64,
+                source_end: 0u64,
+                error_offset: envelope.error_offset
+            },
+        true -> {
+            let cursor_after_pkg_count: u64 = subject_start + 4u64;
+            let owner_kind: u32 = read_le_u32(request_bytes, cursor_after_pkg_count);
+            let build_kind: u32 = read_le_u32(request_bytes, cursor_after_pkg_count + 4u64);
+            let after_build: u64 = cursor_after_pkg_count + 8u64;
+            let fixed_revision_bytes: u64 = match build_kind == |standalone|::BUILD_DEFAULT {
+                true -> 64u64,
+                false -> 32u64
+            };
+            transition fixed_revision_bytes <= subject_limit && after_build <= subject_limit - fixed_revision_bytes {
+                false -> RootSourceExtraction {
+                        status: EXTRACT_MALFORMED,
+                        source_start: 0u64,
+                        source_end: 0u64,
+                        error_offset: after_build
+                    },
+                true -> {
+                    let after_revisions: u64 = after_build + fixed_revision_bytes;
+                    let after_identity: u64 = match owner_kind == |standalone|::OWNER_NAMED {
+                        true -> {
+                            let after_name: u64 = skip_length_prefixed_bytes(request_bytes, after_revisions, subject_limit);
+                            let after_lineage: u64 = skip_length_prefixed_bytes(request_bytes, after_name, subject_limit);
+                            let after_revision: u64 = skip_length_prefixed_bytes(request_bytes, after_lineage, subject_limit);
+                            let after_tree: u64 = skip_length_prefixed_bytes(request_bytes, after_revision, subject_limit);
+                            let after_content: u64 = skip_length_prefixed_bytes(request_bytes, after_tree, subject_limit);
+                            skip_length_prefixed_bytes(request_bytes, after_content, subject_limit)
+                        },
+                        false -> after_revisions
+                    };
+                    transition subject_limit >= 8u64 && after_identity <= subject_limit - 8u64 {
+                        false -> RootSourceExtraction {
+                                status: EXTRACT_MALFORMED,
+                                source_start: 0u64,
+                                source_end: 0u64,
+                                error_offset: after_identity
+                            },
+                        true -> {
+                            let package_role: u32 = read_le_u32(request_bytes, after_identity);
+                            transition package_role != expected_root_role {
+                                true -> RootSourceExtraction {
+                                        status: EXTRACT_MALFORMED,
+                                        source_start: 0u64,
+                                        source_end: 0u64,
+                                        error_offset: after_identity
+                                    },
+                                false -> {
+                                    let snapshot_count: u64 = read_le_u32(request_bytes, after_identity + 4u64) as u64;
+                                    let scan: SnapshotScanResult = scan_snapshot_rows(
+                                        request_bytes,
+                                        after_identity + 8u64,
+                                        subject_limit,
+                                        snapshot_count,
+                                        0u64,
+                                        0u64,
+                                        0u64
+                                    );
+                                    transition {
+                                        !scan.ok ->
+                                            RootSourceExtraction {
+                                                status: EXTRACT_MALFORMED,
+                                                source_start: 0u64,
+                                                source_end: 0u64,
+                                                error_offset: scan.cursor
+                                            },
+                                        scan.source_count == 0u64 ->
+                                            RootSourceExtraction {
+                                                status: EXTRACT_EMPTY_SUBJECT,
+                                                source_start: 0u64,
+                                                source_end: 0u64,
+                                                error_offset: 0u64
+                                            },
+                                        scan.source_count > 1u64 ->
+                                            RootSourceExtraction {
+                                                status: EXTRACT_UNSUPPORTED_MULTI_FILE,
+                                                source_start: 0u64,
+                                                source_end: 0u64,
+                                                error_offset: 0u64
+                                            },
+                                        _ ->
+                                            RootSourceExtraction {
+                                                status: EXTRACT_OK,
+                                                source_start: scan.source_start,
+                                                source_end: scan.source_end,
+                                                error_offset: 0u64
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine compile_extracted_source_to_alpha(
+    source_bytes: @[u8],
+    workspace: @mutable AlphaCompileWorkspace,
     response_output: @mutable [u8]
 ) -> StandaloneDispatchOutcome
     requires response_output.length >= ALPHA_RESPONSE_CAPACITY
     ensures result.response_length <= response_output.length
     reaches none
+    crashes? Trap
+{
+    let psiart_result: |source_to_psi|::CanonicalPsiartResult = |source_to_psi|::compile_source_to_canonical_psiart_v4(
+        source_bytes,
+        @mutable workspace.frontend,
+        @mutable workspace.publish_workspace,
+        @mutable workspace.psiart_bytes[..]
+    );
+    transition !psiart_result.ok || psiart_result.written == 0u64 || psiart_result.written > workspace.psiart_bytes.length {
+        true -> {
+            transition !workspace.frontend.verdict.admitted {
+                true -> {
+                    let reject_code: u32 = match {
+                        workspace.frontend.parsed.roots.count == 0u64 -> CODE_REJECT_SYNTAX,
+                        _ -> CODE_REJECT_CHECK
+                    };
+                    let encoded: |standalone|::OcoutEncodeResult = |standalone|::encode_ocout_frame(
+                        response_output,
+                        |standalone|::HALT_REJECT,
+                        |standalone|::SPACE_CANONICAL_SOURCE,
+                        reject_code,
+                        0u64,
+                        0u32,
+                        0u32,
+                        0u64,
+                        0u64
+                    );
+                    dispatch_result(encoded, ALPHA_EXIT_REJECT, response_output.length)
+                },
+                false -> {
+                    let encoded: |standalone|::OcoutEncodeResult = |standalone|::encode_ocout_frame(
+                        response_output,
+                        |standalone|::HALT_INCOMPLETE,
+                        |standalone|::SPACE_CANONICAL_SOURCE,
+                        CODE_COVERAGE_SOURCE_FORMS,
+                        0u64,
+                        0u32,
+                        0u32,
+                        0u64,
+                        1u64
+                    );
+                    dispatch_result(encoded, ALPHA_EXIT_INCOMPLETE, response_output.length)
+                }
+            }
+        },
+        false -> {
+            let native_result: |native_driver|::CanonicalNativeResult = |native_entry|::compile_psiart_v4(
+                @workspace.psiart_bytes[..psiart_result.written],
+                |target_profile|::PROFILE_ALPHA_BOOTSTRAP,
+                @mutable workspace.backend_workspace,
+                response_output
+            );
+            transition native_result.admitted && native_result.failed_stage == |native_driver|::STAGE_NONE && native_result.image_byte_length > 0u64
+                    && native_result.image_byte_length <= response_output.length {
+                true -> StandaloneDispatchOutcome {
+                        encoded: true,
+                        response_length: native_result.image_byte_length,
+                        exit_code: ALPHA_EXIT_COMPLETE
+                    },
+                false -> {
+                    transition native_result.status_code == |native_driver|::EMIT_REFUSAL_BUFFER_TOO_SMALL {
+                        true -> {
+                            let encoded: |standalone|::OcoutEncodeResult = |standalone|::encode_ocout_frame(
+                                response_output,
+                                |standalone|::HALT_INCOMPLETE,
+                                |standalone|::SPACE_ARTIFACT,
+                                CODE_TAPE_PAYLOAD_BYTES,
+                                0u64,
+                                0u32,
+                                0u32,
+                                |standalone|::scalar_resource_default_limit(CODE_TAPE_PAYLOAD_BYTES),
+                                |standalone|::scalar_resource_default_limit(CODE_TAPE_PAYLOAD_BYTES)
+                            );
+                            dispatch_result(encoded, ALPHA_EXIT_INCOMPLETE, response_output.length)
+                        },
+                        false -> {
+                            let encoded: |standalone|::OcoutEncodeResult = |standalone|::encode_ocout_frame(
+                                response_output,
+                                |standalone|::HALT_INCOMPLETE,
+                                |standalone|::SPACE_CANONICAL_SOURCE,
+                                CODE_COVERAGE_SOURCE_FORMS,
+                                0u64,
+                                0u32,
+                                0u32,
+                                0u64,
+                                1u64
+                            );
+                            dispatch_result(encoded, ALPHA_EXIT_INCOMPLETE, response_output.length)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine handle_standalone_request_with_workspace(
+    request_bytes: @[u8],
+    truncated: bool,
+    workspace: @mutable AlphaCompileWorkspace,
+    response_output: @mutable [u8]
+) -> StandaloneDispatchOutcome
+    requires response_output.length >= ALPHA_RESPONSE_CAPACITY
+    ensures result.response_length <= response_output.length
+    reaches none
+    crashes? Trap
 {
     transition truncated || request_bytes.length > |standalone|::OCREQ_STAGING_LIMIT_BYTES {
         true -> {
@@ -90,24 +588,115 @@ public machine handle_standalone_request(
                     }
                 },
                 true -> {
-                    // Fail closed with canonical OCOUT V1 InternalFailure until full
-                    // in-process standalone compilation over decoded OCREQ subjects is wired.
-                    let encoded: |standalone|::OcoutEncodeResult = |standalone|::encode_ocout_frame(
-                        response_output,
-                        |standalone|::HALT_INTERNAL_FAILURE,
-                        |standalone|::SPACE_NONE,
-                        1u32,
-                        0u64,
-                        0u32,
-                        0u32,
-                        0u64,
-                        0u64
-                    );
-                    dispatch_result(encoded, ALPHA_EXIT_INTERNAL_FAILURE, response_output.length)
+                    let target_start: u64 = structure.target_start;
+                    let target_end: u64 = structure.target_end;
+                    transition target_end <= request_bytes.length && target_start <= target_end && structure.root_package < structure.package_count {
+                        false -> {
+                            let encoded: |standalone|::OcoutEncodeResult = |standalone|::encode_ocout_frame(
+                                response_output,
+                                |standalone|::HALT_REJECT,
+                                |standalone|::SPACE_REQUEST,
+                                1u32,
+                                0u64,
+                                0u32,
+                                0u32,
+                                0u64,
+                                0u64
+                            );
+                            dispatch_result(encoded, ALPHA_EXIT_REJECT, response_output.length)
+                        },
+                        true -> {
+                            let supported_request: bool = structure.product == |standalone|::PRODUCT_ALPHA_BOOTSTRAP_TAPE && is_alpha_bootstrap_target_name(@request_bytes[target_start..target_end])
+                                && structure.package_count == 1u32 && structure.edge_count == 0u32 && structure.admission_count == 0u32;
+                            transition !supported_request {
+                                true -> {
+                                    let encoded: |standalone|::OcoutEncodeResult = |standalone|::encode_ocout_frame(
+                                        response_output,
+                                        |standalone|::HALT_INCOMPLETE,
+                                        |standalone|::SPACE_NONE,
+                                        CODE_COVERAGE_REQUEST_SEMANTICS,
+                                        0u64,
+                                        0u32,
+                                        0u32,
+                                        0u64,
+                                        1u64
+                                    );
+                                    dispatch_result(encoded, ALPHA_EXIT_INCOMPLETE, response_output.length)
+                                },
+                                false -> {
+                                    let extracted: RootSourceExtraction = extract_single_package_source(request_bytes, structure.root_role);
+                                    transition {
+                                        extracted.status == EXTRACT_OK ->
+                                            compile_extracted_source_to_alpha(
+                                                @request_bytes[extracted.source_start..extracted.source_end],
+                                                workspace,
+                                                response_output
+                                            ),
+                                        extracted.status == EXTRACT_MALFORMED -> {
+                                            let encoded: |standalone|::OcoutEncodeResult = |standalone|::encode_ocout_frame(
+                                                response_output,
+                                                |standalone|::HALT_REJECT,
+                                                |standalone|::SPACE_REQUEST,
+                                                1u32,
+                                                extracted.error_offset,
+                                                0u32,
+                                                0u32,
+                                                0u64,
+                                                0u64
+                                            );
+                                            dispatch_result(encoded, ALPHA_EXIT_REJECT, response_output.length)
+                                        },
+                                        extracted.status == EXTRACT_EMPTY_SUBJECT -> {
+                                            let encoded: |standalone|::OcoutEncodeResult = |standalone|::encode_ocout_frame(
+                                                response_output,
+                                                |standalone|::HALT_INCOMPLETE,
+                                                |standalone|::SPACE_NONE,
+                                                CODE_COVERAGE_EMPTY_SUBJECT,
+                                                0u64,
+                                                0u32,
+                                                0u32,
+                                                0u64,
+                                                1u64
+                                            );
+                                            dispatch_result(encoded, ALPHA_EXIT_INCOMPLETE, response_output.length)
+                                        },
+                                        _ -> {
+                                            let encoded: |standalone|::OcoutEncodeResult = |standalone|::encode_ocout_frame(
+                                                response_output,
+                                                |standalone|::HALT_INCOMPLETE,
+                                                |standalone|::SPACE_NONE,
+                                                CODE_COVERAGE_REQUEST_SEMANTICS,
+                                                0u64,
+                                                0u32,
+                                                0u32,
+                                                0u64,
+                                                1u64
+                                            );
+                                            dispatch_result(encoded, ALPHA_EXIT_INCOMPLETE, response_output.length)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
     }
+}
+
+public machine handle_standalone_request(
+    request_bytes: @[u8],
+    truncated: bool,
+    response_output: @mutable [u8]
+) -> StandaloneDispatchOutcome
+    requires response_output.length >= ALPHA_RESPONSE_CAPACITY
+    ensures result.response_length <= response_output.length
+    reaches none
+    crashes? Trap
+{
+    mutable workspace: AlphaCompileWorkspace;
+    handle_standalone_request_with_workspace(request_bytes, truncated, @mutable workspace, response_output)
 }
 
 machine dispatch_result(
@@ -189,13 +778,14 @@ public machine run()
 {
     mutable request_buffer: [u8; ALPHA_REQUEST_STAGING_CAPACITY];
     mutable response_buffer: [u8; ALPHA_RESPONSE_CAPACITY];
+    mutable compile_workspace: AlphaCompileWorkspace;
     let read_outcome: RequestReadOutcome = blocks? read_request_stream(@mutable request_buffer[..], 0u64, ALPHA_REQUEST_STAGING_CAPACITY);
     transition read_outcome.ok {
         false -> {
             let fallback: |standalone|::OcoutEncodeResult = |standalone|::encode_ocout_frame(
                 @mutable response_buffer[..],
                 |standalone|::HALT_INTERNAL_FAILURE,
-                |standalone|::SPACE_NONE,
+                |standalone|::SPACE_INTERNAL_ROW,
                 1u32,
                 0u64,
                 0u32,
@@ -209,9 +799,10 @@ public machine run()
             }
         },
         true -> {
-            let outcome: StandaloneDispatchOutcome = handle_standalone_request(
+            let outcome: StandaloneDispatchOutcome = handle_standalone_request_with_workspace(
                 @request_buffer[..read_outcome.bytes_read],
                 read_outcome.truncated,
+                @mutable compile_workspace,
                 @mutable response_buffer[..]
             );
             transition outcome.encoded && outcome.response_length <= ALPHA_RESPONSE_CAPACITY {

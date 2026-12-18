@@ -146,6 +146,8 @@ pub enum TargetCpuFeaturePolicies {
         guaranteed: Aarch64FeatureSet, // Assumed present at compile time; takes precedence over `disabled`.
         disabled: Aarch64FeatureSet, // Forbidden at compile/run time, including features that imply it.
     },
+    /// Concrete target architecture with no x86-64 or AArch64 CPU features (e.g. Alpha, Wasm).
+    None,
 }
 
 impl TargetCpuFeaturePolicies {
