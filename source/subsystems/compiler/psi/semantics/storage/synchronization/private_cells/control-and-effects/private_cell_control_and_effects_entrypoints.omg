@@ -37,6 +37,48 @@ public machine frontier_queue_decision(
     |ccf|::frontier_queue_decision(stack_empty, is_certain, pending_empty, at_block_entry, linear_steps, already_visited, pending_has_key)
 }
 
+public machine visited_coordinate_set_contains_slices(
+    hashes: @[u64],
+    entries: @[|ccf|::VisitedCoordinateKey],
+    entry_count: u64,
+    slots: @[u64],
+    promoted: bool,
+    key: |ccf|::VisitedCoordinateKey
+) -> bool {
+    |ccf|::visited_coordinate_set_contains_slices(hashes, entries, entry_count, slots, promoted, key)
+}
+
+public machine visited_coordinate_set_insert_slices(
+    hashes: @mutable [u64],
+    entries: @mutable [|ccf|::VisitedCoordinateKey],
+    entry_count: u64,
+    slots: @mutable [u64],
+    promoted: bool,
+    key: |ccf|::VisitedCoordinateKey
+) -> |ccf|::VisitedCoordinateInsertResult {
+    |ccf|::visited_coordinate_set_insert_slices(hashes, entries, entry_count, slots, promoted, key)
+}
+
+public machine pending_coordinate_queue_push_or_join_slices(
+    heap_keys: @mutable [|ccf|::VisitedCoordinateKey],
+    heap_len: u64,
+    slots: @mutable [|ccf|::PendingCoordinateSlot],
+    occupied_count: u64,
+    key: |ccf|::VisitedCoordinateKey,
+    payload_mask: u64
+) -> |ccf|::PendingCoordinatePushResult {
+    |ccf|::pending_coordinate_queue_push_or_join_slices(heap_keys, heap_len, slots, occupied_count, key, payload_mask)
+}
+
+public machine pending_coordinate_queue_pop_min_slices(
+    heap_keys: @mutable [|ccf|::VisitedCoordinateKey],
+    heap_len: u64,
+    slots: @mutable [|ccf|::PendingCoordinateSlot],
+    occupied_count: u64
+) -> |ccf|::PendingCoordinatePopSliceResult {
+    |ccf|::pending_coordinate_queue_pop_min_slices(heap_keys, heap_len, slots, occupied_count)
+}
+
 public machine frontier_queue(
     fr: @mutable |fst|::DescendingFrontier,
     coord: u64,

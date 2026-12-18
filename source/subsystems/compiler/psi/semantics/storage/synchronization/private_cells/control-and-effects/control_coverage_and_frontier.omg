@@ -253,7 +253,6 @@ public machine frontier_queue_decision(
 public const VISITED_COORD_INLINE_LIMIT: u64 = 16u64;
 public const VISITED_COORD_MAX_ENTRIES: u64 = 64u64;
 public const VISITED_COORD_SLOT_COUNT: u64 = 128u64;
-const VISITED_COORD_SLOT_MASK: u64 = 127u64;
 
 public data VisitedCoordinateKey [copy] {
     head_frame: FramePos;
@@ -265,8 +264,14 @@ public data VisitedCoordinateSet [copy] {
     hashes: [u64; 64];
     entries: [VisitedCoordinateKey; 64];
     entry_count: u64;
-    slots: [u16; 128];
+    slots: [u64; 128];
     promoted: bool;
+}
+
+public data VisitedCoordinateInsertResult [copy] {
+    inserted: bool;
+    next_entry_count: u64;
+    next_promoted: bool;
 }
 
 public machine visited_coordinate_set_new(
@@ -293,6 +298,22 @@ machine hash_coordinate_key(
     combined ^ (combined >> 16u64) ^ (combined >> 32u64)
 }
 
+machine visited_coord_clear_slots(
+    slots: @mutable [u64],
+    pos: u64
+)
+    requires pos <= slots.length
+    terminates by slots.length - pos
+{
+    transition pos == slots.length {
+        true -> {},
+        false -> {
+            slots[pos] = 0u64;
+            visited_coord_clear_slots(slots, pos + 1u64)
+        }
+    }
+}
+
 machine visited_coord_scan_inline(
     hashes: @[u64],
     entries: @[VisitedCoordinateKey],
@@ -314,41 +335,38 @@ machine visited_coord_scan_inline(
     }
 }
 
-machine visited_coord_probe_slot(
+machine visited_coord_probe_slot_slice(
     hashes: @[u64],
     entries: @[VisitedCoordinateKey],
-    slots: @[u16],
+    entry_count: u64,
+    slots: @[u64],
     hash_value: u64,
     key: VisitedCoordinateKey,
     slot_position: u64,
     remaining_probes: u64
 ) -> u64
-    requires slot_position < VISITED_COORD_SLOT_COUNT && slots.length == VISITED_COORD_SLOT_COUNT
+    requires slots.length > 0u64 && slot_position < slots.length
+    requires entry_count <= hashes.length && entry_count <= entries.length
+    ensures result <= slots.length
     terminates by remaining_probes
 {
     transition remaining_probes == 0u64 {
-        true -> VISITED_COORD_SLOT_COUNT,
+        true -> slots.length,
         false -> {
-            let encoded: u64 = slots[slot_position] as u64;
+            let encoded: u64 = slots[slot_position];
             match encoded > 0u64 {
                 false -> slot_position,
                 true -> {
                     let entry_index: u64 = encoded - 1u64;
-                    match entry_index < hashes.length && entry_index < entries.length && hashes[entry_index] == hash_value && coordinate_key_eq(
-                            entries[entry_index],
-                            key
-                        ) {
+                    match entry_index < entry_count && hashes[entry_index] == hash_value && coordinate_key_eq(entries[entry_index], key) {
                         true -> slot_position,
-                        false ->
-                            visited_coord_probe_slot(
-                                hashes,
-                                entries,
-                                slots,
-                                hash_value,
-                                key,
-                                (slot_position + 1u64) & VISITED_COORD_SLOT_MASK,
-                                remaining_probes - 1u64
-                            )
+                        false -> {
+                            let next_slot: u64 = match slot_position + 1u64 < slots.length {
+                                true -> slot_position + 1u64,
+                                false -> 0u64
+                            };
+                            visited_coord_probe_slot_slice(hashes, entries, entry_count, slots, hash_value, key, next_slot, remaining_probes - 1u64)
+                        }
                     }
                 }
             }
@@ -356,40 +374,209 @@ machine visited_coord_probe_slot(
     }
 }
 
-machine visited_coord_place_slot(
-    slots: @mutable [u16],
+machine visited_coord_place_slot_slice(
+    slots: @mutable [u64],
     entry_index: u64,
     slot_position: u64,
     remaining_probes: u64
 )
-    requires entry_index < VISITED_COORD_MAX_ENTRIES && slot_position < VISITED_COORD_SLOT_COUNT && slots.length == VISITED_COORD_SLOT_COUNT
+    requires entry_index < 18446744073709551615u64
+    requires slots.length > 0u64 && slot_position < slots.length
     terminates by remaining_probes
 {
     transition remaining_probes == 0u64 {
         true -> {},
         false ->
-            match slots[slot_position] == 0u16 {
+            match slots[slot_position] == 0u64 {
                 true -> {
-                    slots[slot_position] = (entry_index + 1u64) as u16;
+                    slots[slot_position] = entry_index + 1u64;
                 },
-                false -> visited_coord_place_slot(slots, entry_index, (slot_position + 1u64) & VISITED_COORD_SLOT_MASK, remaining_probes - 1u64)
+                false -> {
+                    let next_slot: u64 = match slot_position + 1u64 < slots.length {
+                        true -> slot_position + 1u64,
+                        false -> 0u64
+                    };
+                    visited_coord_place_slot_slice(slots, entry_index, next_slot, remaining_probes - 1u64)
+                }
             }
     }
 }
 
-machine visited_coord_promote_loop(
-    set: @mutable VisitedCoordinateSet,
-    entry_index: u64
+machine visited_coord_promote_loop_slice(
+    hashes: @[u64],
+    slots: @mutable [u64],
+    entry_index: u64,
+    entry_count: u64
 )
-    requires entry_index <= set.entry_count && set.entry_count <= VISITED_COORD_MAX_ENTRIES
-    terminates by set.entry_count - entry_index
+    requires slots.length > 0u64
+    requires entry_index <= entry_count && entry_count <= hashes.length
+    terminates by entry_count - entry_index
 {
-    transition entry_index == set.entry_count {
+    transition entry_index == entry_count {
         true -> {},
         false -> {
-            let start_slot: u64 = set.hashes[entry_index] & VISITED_COORD_SLOT_MASK;
-            visited_coord_place_slot(@mutable set.slots[..], entry_index, start_slot, VISITED_COORD_SLOT_COUNT);
-            visited_coord_promote_loop(set, entry_index + 1u64)
+            let start_slot: u64 = hashes[entry_index] % slots.length;
+            visited_coord_place_slot_slice(slots, entry_index, start_slot, slots.length);
+            visited_coord_promote_loop_slice(hashes, slots, entry_index + 1u64, entry_count)
+        }
+    }
+}
+
+// Unbounded membership check over caller-owned visited coordinate slices.
+public machine visited_coordinate_set_contains_slices(
+    hashes: @[u64],
+    entries: @[VisitedCoordinateKey],
+    entry_count: u64,
+    slots: @[u64],
+    promoted: bool,
+    key: VisitedCoordinateKey
+) -> bool {
+    match entry_count > hashes.length || entry_count > entries.length {
+        true -> false,
+        false -> {
+            let hash_value: u64 = hash_coordinate_key(key);
+            match !promoted {
+                true -> visited_coord_scan_inline(hashes, entries, entry_count, hash_value, key, 0u64),
+                false ->
+                    match slots.length == 0u64 {
+                        true -> false,
+                        false -> {
+                            let start_slot: u64 = hash_value % slots.length;
+                            let slot: u64 = visited_coord_probe_slot_slice(hashes, entries, entry_count, slots, hash_value, key, start_slot, slots.length);
+                            match slot < slots.length {
+                                true -> slots[slot] != 0u64,
+                                false -> false
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+// Unbounded insert over caller-owned visited coordinate slices.
+// Promotes from inline linear scan to open-addressed probing past `VISITED_COORD_INLINE_LIMIT`.
+// Fails closed without mutating `hashes`, `entries`, or `slots` if capacity is exhausted.
+public machine visited_coordinate_set_insert_slices(
+    hashes: @mutable [u64],
+    entries: @mutable [VisitedCoordinateKey],
+    entry_count: u64,
+    slots: @mutable [u64],
+    promoted: bool,
+    key: VisitedCoordinateKey
+) -> VisitedCoordinateInsertResult {
+    match entry_count > hashes.length || entry_count > entries.length {
+        true -> VisitedCoordinateInsertResult {
+                inserted: false,
+                next_entry_count: entry_count,
+                next_promoted: promoted
+            },
+        false -> {
+            let hash_value: u64 = hash_coordinate_key(key);
+            match !promoted {
+                true ->
+                    match visited_coord_scan_inline(@hashes[..], @entries[..], entry_count, hash_value, key, 0u64) {
+                        true -> VisitedCoordinateInsertResult {
+                                inserted: false,
+                                next_entry_count: entry_count,
+                                next_promoted: false
+                            },
+                        false ->
+                            match entry_count < hashes.length && entry_count < entries.length {
+                                false -> VisitedCoordinateInsertResult {
+                                        inserted: false,
+                                        next_entry_count: entry_count,
+                                        next_promoted: false
+                                    },
+                                true -> {
+                                    let next_count: u64 = entry_count + 1u64;
+                                    let needs_promotion: bool = next_count > VISITED_COORD_INLINE_LIMIT;
+                                    match needs_promotion && slots.length < next_count {
+                                        true -> VisitedCoordinateInsertResult {
+                                                inserted: false,
+                                                next_entry_count: entry_count,
+                                                next_promoted: false
+                                            },
+                                        false -> {
+                                            hashes[entry_count] = hash_value;
+                                            entries[entry_count] = key;
+                                            match needs_promotion {
+                                                true -> {
+                                                    visited_coord_clear_slots(slots, 0u64);
+                                                    visited_coord_promote_loop_slice(@hashes[..], slots, 0u64, next_count);
+                                                    VisitedCoordinateInsertResult {
+                                                        inserted: true,
+                                                        next_entry_count: next_count,
+                                                        next_promoted: true
+                                                    }
+                                                },
+                                                false -> VisitedCoordinateInsertResult {
+                                                        inserted: true,
+                                                        next_entry_count: next_count,
+                                                        next_promoted: false
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    },
+                false ->
+                    match slots.length == 0u64 {
+                        true -> VisitedCoordinateInsertResult {
+                                inserted: false,
+                                next_entry_count: entry_count,
+                                next_promoted: true
+                            },
+                        false -> {
+                            let start_slot: u64 = hash_value % slots.length;
+                            let slot: u64 = visited_coord_probe_slot_slice(
+                                @hashes[..],
+                                @entries[..],
+                                entry_count,
+                                @slots[..],
+                                hash_value,
+                                key,
+                                start_slot,
+                                slots.length
+                            );
+                            match slot < slots.length {
+                                false -> VisitedCoordinateInsertResult {
+                                        inserted: false,
+                                        next_entry_count: entry_count,
+                                        next_promoted: true
+                                    },
+                                true ->
+                                    match slots[slot] != 0u64 {
+                                        true -> VisitedCoordinateInsertResult {
+                                                inserted: false,
+                                                next_entry_count: entry_count,
+                                                next_promoted: true
+                                            },
+                                        false ->
+                                            match entry_count < hashes.length && entry_count < entries.length {
+                                                false -> VisitedCoordinateInsertResult {
+                                                        inserted: false,
+                                                        next_entry_count: entry_count,
+                                                        next_promoted: true
+                                                    },
+                                                true -> {
+                                                    let next_count: u64 = entry_count + 1u64;
+                                                    hashes[entry_count] = hash_value;
+                                                    entries[entry_count] = key;
+                                                    slots[slot] = next_count;
+                                                    VisitedCoordinateInsertResult {
+                                                        inserted: true,
+                                                        next_entry_count: next_count,
+                                                        next_promoted: true
+                                                    }
+                                                }
+                                            }
+                                    }
+                            }
+                        }
+                    }
+            }
         }
     }
 }
@@ -398,98 +585,24 @@ public machine visited_coordinate_set_contains(
     set: @VisitedCoordinateSet,
     key: VisitedCoordinateKey
 ) -> bool {
-    match set.entry_count > VISITED_COORD_MAX_ENTRIES {
-        true -> false,
-        false -> {
-            let hash_value: u64 = hash_coordinate_key(key);
-            match !set.promoted {
-                true -> visited_coord_scan_inline(@set.hashes[..], @set.entries[..], set.entry_count, hash_value, key, 0u64),
-                false -> {
-                    let start_slot: u64 = hash_value & VISITED_COORD_SLOT_MASK;
-                    let slot: u64 = visited_coord_probe_slot(
-                        @set.hashes[..],
-                        @set.entries[..],
-                        @set.slots[..],
-                        hash_value,
-                        key,
-                        start_slot,
-                        VISITED_COORD_SLOT_COUNT
-                    );
-                    match slot < VISITED_COORD_SLOT_COUNT {
-                        true -> set.slots[slot] != 0u16,
-                        false -> false
-                    }
-                }
-            }
-        }
-    }
+    visited_coordinate_set_contains_slices(@set.hashes[..], @set.entries[..], set.entry_count, @set.slots[..], set.promoted, key)
 }
 
 public machine visited_coordinate_set_insert(
     set: @mutable VisitedCoordinateSet,
     key: VisitedCoordinateKey
 ) -> bool {
-    match set.entry_count > VISITED_COORD_MAX_ENTRIES {
-        true -> false,
-        false -> {
-            let hash_value: u64 = hash_coordinate_key(key);
-            match !set.promoted {
-                true ->
-                    match visited_coord_scan_inline(@set.hashes[..], @set.entries[..], set.entry_count, hash_value, key, 0u64) {
-                        true -> false,
-                        false ->
-                            match set.entry_count < VISITED_COORD_MAX_ENTRIES {
-                                false -> false,
-                                true -> {
-                                    let entry_index: u64 = set.entry_count;
-                                    set.hashes[entry_index] = hash_value;
-                                    set.entries[entry_index] = key;
-                                    set.entry_count = entry_index + 1u64;
-                                    match set.entry_count > VISITED_COORD_INLINE_LIMIT {
-                                        true -> {
-                                            set.promoted = true;
-                                            visited_coord_promote_loop(set, 0u64);
-                                        },
-                                        false -> {}
-                                    };
-                                    true
-                                }
-                            }
-                    },
-                false -> {
-                    let start_slot: u64 = hash_value & VISITED_COORD_SLOT_MASK;
-                    let slot: u64 = visited_coord_probe_slot(
-                        @set.hashes[..],
-                        @set.entries[..],
-                        @set.slots[..],
-                        hash_value,
-                        key,
-                        start_slot,
-                        VISITED_COORD_SLOT_COUNT
-                    );
-                    match slot < VISITED_COORD_SLOT_COUNT {
-                        false -> false,
-                        true ->
-                            match set.slots[slot] != 0u16 {
-                                true -> false,
-                                false ->
-                                    match set.entry_count < VISITED_COORD_MAX_ENTRIES {
-                                        false -> false,
-                                        true -> {
-                                            let entry_index: u64 = set.entry_count;
-                                            set.hashes[entry_index] = hash_value;
-                                            set.entries[entry_index] = key;
-                                            set.entry_count = entry_index + 1u64;
-                                            set.slots[slot] = (entry_index + 1u64) as u16;
-                                            true
-                                        }
-                                    }
-                            }
-                    }
-                }
-            }
-        }
-    }
+    let res: VisitedCoordinateInsertResult = visited_coordinate_set_insert_slices(
+        @mutable set.hashes[..],
+        @mutable set.entries[..],
+        set.entry_count,
+        @mutable set.slots[..],
+        set.promoted,
+        key
+    );
+    set.entry_count = res.next_entry_count;
+    set.promoted = res.next_promoted;
+    res.inserted
 }
 
 // =========================================================================
@@ -498,7 +611,6 @@ public machine visited_coordinate_set_insert(
 // =========================================================================
 
 public const PENDING_COORD_SLOT_COUNT: u64 = 32u64;
-const PENDING_COORD_SLOT_MASK: u64 = 31u64;
 
 public data PendingCoordinateSlot [copy] {
     occupied: bool;
@@ -511,6 +623,20 @@ public data PendingCoordinatePop [copy] {
     present: bool;
     key: VisitedCoordinateKey;
     payload_mask: u64;
+}
+
+public data PendingCoordinatePushResult [copy] {
+    ok: bool;
+    next_heap_len: u64;
+    next_occupied_count: u64;
+}
+
+public data PendingCoordinatePopSliceResult [copy] {
+    present: bool;
+    key: VisitedCoordinateKey;
+    payload_mask: u64;
+    next_heap_len: u64;
+    next_occupied_count: u64;
 }
 
 public data PendingCoordinateQueue [copy] {
@@ -564,10 +690,10 @@ machine pending_heap_sift_down(
     parent_index: u64,
     remaining: u64
 )
-    requires heap_len <= keys.length && keys.length <= 1000000u64 && parent_index < keys.length
+    requires heap_len <= keys.length && parent_index < keys.length
     terminates by remaining
 {
-    transition remaining > 0u64 && parent_index < heap_len {
+    transition remaining > 0u64 && parent_index < heap_len && parent_index <= 9223372036854775806u64 {
         false -> {},
         true -> {
             let left_child: u64 = parent_index * 2u64 + 1u64;
@@ -598,13 +724,13 @@ machine pending_heap_sift_down(
     }
 }
 
-machine pending_backward_shift(
+machine pending_backward_shift_slice(
     slots: @mutable [PendingCoordinateSlot],
     hole_index: u64,
     probe_index: u64,
     remaining: u64
 )
-    requires slots.length == PENDING_COORD_SLOT_COUNT && hole_index < slots.length && probe_index < slots.length && remaining < slots.length
+    requires slots.length > 0u64 && hole_index < slots.length && probe_index < slots.length && remaining < slots.length
     terminates by remaining
 {
     transition remaining > 0u64 {
@@ -614,18 +740,208 @@ machine pending_backward_shift(
             match !candidate.occupied {
                 true -> {},
                 false -> {
-                    let home_index: u64 = candidate.hash_value & PENDING_COORD_SLOT_MASK;
-                    let probe_distance: u64 = (probe_index + PENDING_COORD_SLOT_COUNT - home_index) & PENDING_COORD_SLOT_MASK;
-                    let hole_distance: u64 = (hole_index + PENDING_COORD_SLOT_COUNT - home_index) & PENDING_COORD_SLOT_MASK;
-                    let next_probe: u64 = (probe_index + 1u64) & PENDING_COORD_SLOT_MASK;
+                    let home_index: u64 = candidate.hash_value % slots.length;
+                    let probe_distance: u64 = match probe_index >= home_index {
+                        true -> probe_index - home_index,
+                        false -> slots.length - (home_index - probe_index)
+                    };
+                    let hole_distance: u64 = match hole_index >= home_index {
+                        true -> hole_index - home_index,
+                        false -> slots.length - (home_index - hole_index)
+                    };
+                    let next_probe: u64 = match probe_index + 1u64 < slots.length {
+                        true -> probe_index + 1u64,
+                        false -> 0u64
+                    };
                     match hole_distance < probe_distance {
                         true -> {
                             slots[hole_index] = candidate;
                             slots[probe_index].occupied = false;
-                            pending_backward_shift(slots, probe_index, next_probe, remaining - 1u64)
+                            pending_backward_shift_slice(slots, probe_index, next_probe, remaining - 1u64)
                         },
-                        false -> pending_backward_shift(slots, hole_index, next_probe, remaining - 1u64)
+                        false -> pending_backward_shift_slice(slots, hole_index, next_probe, remaining - 1u64)
                     }
+                }
+            }
+        }
+    }
+}
+
+// Unbounded push-or-join over caller-owned min-heap and open-addressed join table slices.
+// Fails closed without mutating `heap_keys` or `slots` if either buffer is full or invalid.
+public machine pending_coordinate_queue_push_or_join_slices(
+    heap_keys: @mutable [VisitedCoordinateKey],
+    heap_len: u64,
+    slots: @mutable [PendingCoordinateSlot],
+    occupied_count: u64,
+    key: VisitedCoordinateKey,
+    payload_mask: u64
+) -> PendingCoordinatePushResult {
+    match slots.length == 0u64 || heap_len > heap_keys.length || occupied_count > slots.length {
+        true -> PendingCoordinatePushResult {
+                ok: false,
+                next_heap_len: heap_len,
+                next_occupied_count: occupied_count
+            },
+        false -> {
+            let hash_value: u64 = hash_coordinate_key(key);
+            let start_slot: u64 = hash_value % slots.length;
+            probe_insert(heap_keys, heap_len, slots, occupied_count, hash_value, key, payload_mask, start_slot, slots.length)
+        }
+    }
+
+    machine probe_insert(
+        hkeys: @mutable [VisitedCoordinateKey],
+        hlen: u64,
+        stbl: @mutable [PendingCoordinateSlot],
+        occ: u64,
+        h: u64,
+        k: VisitedCoordinateKey,
+        mask_val: u64,
+        slot_index: u64,
+        remaining: u64
+    ) -> PendingCoordinatePushResult
+        requires stbl.length > 0u64 && slot_index < stbl.length && remaining <= stbl.length
+        requires hlen <= hkeys.length && occ <= stbl.length
+        terminates by remaining
+    {
+        transition remaining > 0u64 {
+            false -> PendingCoordinatePushResult { ok: false, next_heap_len: hlen, next_occupied_count: occ },
+            true -> {
+                let current: PendingCoordinateSlot = stbl[slot_index];
+                match !current.occupied {
+                    true ->
+                        match hlen < hkeys.length && occ < stbl.length {
+                            false -> PendingCoordinatePushResult { ok: false, next_heap_len: hlen, next_occupied_count: occ },
+                            true -> {
+                                stbl[slot_index] = PendingCoordinateSlot {
+                                    occupied: true,
+                                    hash_value: h,
+                                    key: k,
+                                    payload_mask: mask_val
+                                };
+                                hkeys[hlen] = k;
+                                pending_heap_sift_up(hkeys, hlen);
+                                PendingCoordinatePushResult {
+                                    ok: true,
+                                    next_heap_len: hlen + 1u64,
+                                    next_occupied_count: occ + 1u64
+                                }
+                            }
+                        },
+                    false ->
+                        match current.hash_value == h && coordinate_key_eq(current.key, k) {
+                            true -> {
+                                stbl[slot_index].payload_mask = current.payload_mask | mask_val;
+                                PendingCoordinatePushResult { ok: true, next_heap_len: hlen, next_occupied_count: occ }
+                            },
+                            false -> {
+                                let next_slot: u64 = match slot_index + 1u64 < stbl.length {
+                                    true -> slot_index + 1u64,
+                                    false -> 0u64
+                                };
+                                probe_insert(hkeys, hlen, stbl, occ, h, k, mask_val, next_slot, remaining - 1u64)
+                            }
+                        }
+                }
+            }
+        }
+    }
+}
+
+// Unbounded min-pop over caller-owned min-heap and open-addressed join table slices
+// using tombstone-free backward-shift deletion.
+public machine pending_coordinate_queue_pop_min_slices(
+    heap_keys: @mutable [VisitedCoordinateKey],
+    heap_len: u64,
+    slots: @mutable [PendingCoordinateSlot],
+    occupied_count: u64
+) -> PendingCoordinatePopSliceResult {
+    let empty_key: VisitedCoordinateKey = zero_value::<VisitedCoordinateKey>();
+    match heap_len == 0u64 || heap_len > heap_keys.length || occupied_count == 0u64 || slots.length == 0u64 {
+        true ->
+            PendingCoordinatePopSliceResult {
+                present: false,
+                key: empty_key,
+                payload_mask: 0u64,
+                next_heap_len: heap_len,
+                next_occupied_count: occupied_count
+            },
+        false -> {
+            let min_key: VisitedCoordinateKey = heap_keys[0u64];
+            let next_len: u64 = heap_len - 1u64;
+            match next_len > 0u64 {
+                true -> {
+                    heap_keys[0u64] = heap_keys[next_len];
+                    pending_heap_sift_down(heap_keys, next_len, 0u64, 64u64);
+                },
+                false -> {}
+            };
+            let hash_value: u64 = hash_coordinate_key(min_key);
+            let start_slot: u64 = hash_value % slots.length;
+            remove_slot(slots, occupied_count, next_len, hash_value, min_key, start_slot, slots.length)
+        }
+    }
+
+    machine remove_slot(
+        stbl: @mutable [PendingCoordinateSlot],
+        occ: u64,
+        next_hlen: u64,
+        h: u64,
+        k: VisitedCoordinateKey,
+        slot_index: u64,
+        remaining: u64
+    ) -> PendingCoordinatePopSliceResult
+        requires stbl.length > 0u64 && slot_index < stbl.length && remaining <= stbl.length
+        terminates by remaining
+    {
+        transition remaining > 0u64 {
+            false -> PendingCoordinatePopSliceResult {
+                    present: false,
+                    key: k,
+                    payload_mask: 0u64,
+                    next_heap_len: next_hlen,
+                    next_occupied_count: occ
+                },
+            true -> {
+                let current: PendingCoordinateSlot = stbl[slot_index];
+                match !current.occupied {
+                    true -> PendingCoordinatePopSliceResult {
+                            present: false,
+                            key: k,
+                            payload_mask: 0u64,
+                            next_heap_len: next_hlen,
+                            next_occupied_count: occ
+                        },
+                    false ->
+                        match current.hash_value == h && coordinate_key_eq(current.key, k) {
+                            true -> {
+                                stbl[slot_index].occupied = false;
+                                let next_occ: u64 = match occ > 0u64 {
+                                    true -> occ - 1u64,
+                                    false -> 0u64
+                                };
+                                let next_probe: u64 = match slot_index + 1u64 < stbl.length {
+                                    true -> slot_index + 1u64,
+                                    false -> 0u64
+                                };
+                                pending_backward_shift_slice(stbl, slot_index, next_probe, stbl.length - 1u64);
+                                PendingCoordinatePopSliceResult {
+                                    present: true,
+                                    key: k,
+                                    payload_mask: current.payload_mask,
+                                    next_heap_len: next_hlen,
+                                    next_occupied_count: next_occ
+                                }
+                            },
+                            false -> {
+                                let next_slot: u64 = match slot_index + 1u64 < stbl.length {
+                                    true -> slot_index + 1u64,
+                                    false -> 0u64
+                                };
+                                remove_slot(stbl, occ, next_hlen, h, k, next_slot, remaining - 1u64)
+                            }
+                        }
                 }
             }
         }
@@ -637,113 +953,33 @@ public machine pending_coordinate_queue_push_or_join(
     key: VisitedCoordinateKey,
     payload_mask: u64
 ) -> bool {
-    let hash_value: u64 = hash_coordinate_key(key);
-    probe_insert(queue, hash_value, key, payload_mask, hash_value & PENDING_COORD_SLOT_MASK, PENDING_COORD_SLOT_COUNT)
-
-    machine probe_insert(
-        q: @mutable PendingCoordinateQueue,
-        h: u64,
-        k: VisitedCoordinateKey,
-        mask_val: u64,
-        slot_index: u64,
-        remaining: u64
-    ) -> bool
-        requires slot_index < PENDING_COORD_SLOT_COUNT && remaining <= PENDING_COORD_SLOT_COUNT
-        terminates by remaining
-    {
-        transition remaining > 0u64 {
-            false -> false,
-            true -> {
-                let current: PendingCoordinateSlot = q.slots[slot_index];
-                match !current.occupied {
-                    true ->
-                        match q.heap_len < PENDING_COORD_SLOT_COUNT && q.occupied_count < PENDING_COORD_SLOT_COUNT {
-                            false -> false,
-                            true -> {
-                                q.slots[slot_index] = PendingCoordinateSlot {
-                                    occupied: true,
-                                    hash_value: h,
-                                    key: k,
-                                    payload_mask: mask_val
-                                };
-                                let write_pos: u64 = q.heap_len;
-                                q.heap_keys[write_pos] = k;
-                                q.heap_len = write_pos + 1u64;
-                                q.occupied_count = q.occupied_count + 1u64;
-                                pending_heap_sift_up(@mutable q.heap_keys[..], write_pos);
-                                true
-                            }
-                        },
-                    false ->
-                        match current.hash_value == h && coordinate_key_eq(current.key, k) {
-                            true -> {
-                                q.slots[slot_index].payload_mask = current.payload_mask | mask_val;
-                                true
-                            },
-                            false -> probe_insert(q, h, k, mask_val, (slot_index + 1u64) & PENDING_COORD_SLOT_MASK, remaining - 1u64)
-                        }
-                }
-            }
-        }
-    }
+    let res: PendingCoordinatePushResult = pending_coordinate_queue_push_or_join_slices(
+        @mutable queue.heap_keys[..],
+        queue.heap_len,
+        @mutable queue.slots[..],
+        queue.occupied_count,
+        key,
+        payload_mask
+    );
+    queue.heap_len = res.next_heap_len;
+    queue.occupied_count = res.next_occupied_count;
+    res.ok
 }
 
 public machine pending_coordinate_queue_pop_min(
     queue: @mutable PendingCoordinateQueue
 ) -> PendingCoordinatePop {
-    let empty_key: VisitedCoordinateKey = zero_value::<VisitedCoordinateKey>();
-    match queue.heap_len == 0u64 || queue.heap_len > PENDING_COORD_SLOT_COUNT || queue.occupied_count == 0u64 {
-        true -> PendingCoordinatePop { present: false, key: empty_key, payload_mask: 0u64 },
-        false -> {
-            let min_key: VisitedCoordinateKey = queue.heap_keys[0u64];
-            let next_len: u64 = queue.heap_len - 1u64;
-            queue.heap_len = next_len;
-            match next_len > 0u64 {
-                true -> {
-                    queue.heap_keys[0u64] = queue.heap_keys[next_len];
-                    pending_heap_sift_down(@mutable queue.heap_keys[..], next_len, 0u64, PENDING_COORD_SLOT_COUNT);
-                },
-                false -> {}
-            };
-            let hash_value: u64 = hash_coordinate_key(min_key);
-            remove_slot(queue, hash_value, min_key, hash_value & PENDING_COORD_SLOT_MASK, PENDING_COORD_SLOT_COUNT)
-        }
-    }
-
-    machine remove_slot(
-        q: @mutable PendingCoordinateQueue,
-        h: u64,
-        k: VisitedCoordinateKey,
-        slot_index: u64,
-        remaining: u64
-    ) -> PendingCoordinatePop
-        requires slot_index < PENDING_COORD_SLOT_COUNT && remaining <= PENDING_COORD_SLOT_COUNT
-        terminates by remaining
-    {
-        transition remaining > 0u64 {
-            false -> PendingCoordinatePop { present: false, key: k, payload_mask: 0u64 },
-            true -> {
-                let current: PendingCoordinateSlot = q.slots[slot_index];
-                match !current.occupied {
-                    true -> PendingCoordinatePop { present: false, key: k, payload_mask: 0u64 },
-                    false ->
-                        match current.hash_value == h && coordinate_key_eq(current.key, k) {
-                            true -> {
-                                q.slots[slot_index].occupied = false;
-                                match q.occupied_count > 0u64 {
-                                    true -> {
-                                        q.occupied_count = q.occupied_count - 1u64;
-                                    },
-                                    false -> {}
-                                };
-                                let next_probe: u64 = (slot_index + 1u64) & PENDING_COORD_SLOT_MASK;
-                                pending_backward_shift(@mutable q.slots[..], slot_index, next_probe, PENDING_COORD_SLOT_COUNT - 1u64);
-                                PendingCoordinatePop { present: true, key: k, payload_mask: current.payload_mask }
-                            },
-                            false -> remove_slot(q, h, k, (slot_index + 1u64) & PENDING_COORD_SLOT_MASK, remaining - 1u64)
-                        }
-                }
-            }
-        }
+    let res: PendingCoordinatePopSliceResult = pending_coordinate_queue_pop_min_slices(
+        @mutable queue.heap_keys[..],
+        queue.heap_len,
+        @mutable queue.slots[..],
+        queue.occupied_count
+    );
+    queue.heap_len = res.next_heap_len;
+    queue.occupied_count = res.next_occupied_count;
+    PendingCoordinatePop {
+        present: res.present,
+        key: res.key,
+        payload_mask: res.payload_mask
     }
 }
