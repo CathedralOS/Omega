@@ -141,6 +141,14 @@ pub enum ForeignSharedLibraryContainer {
 }
 
 impl ForeignSharedLibraryContainer {
+    pub(crate) fn into_output(self) -> image::SharedLibraryOutput {
+        match self {
+            Self::Elf(image) => image.into_output(),
+            Self::MachO(image) => image.into_output(),
+            Self::Pe(image) => image.into_output(),
+        }
+    }
+
     pub const fn image(&self) -> &image::FinalImage {
         match self {
             Self::Elf(image) => image.image(),

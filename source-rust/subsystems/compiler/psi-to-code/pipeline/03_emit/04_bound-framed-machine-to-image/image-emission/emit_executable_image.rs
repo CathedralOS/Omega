@@ -489,22 +489,22 @@ fn emit_foreign_shared_library_image(
         ObjectFormat::WasmComponent => "wasm-component",
         ObjectFormat::AlphaTape => "alpha-tape",
     };
-    let final_image = container.image();
-    let final_text_bytes = container.final_text_bytes().to_vec();
-    let final_data_bytes = final_image.memory.data.clone();
-    let executable_regions = image::place_executable_extent(
-        &final_text_bytes,
-        final_image.executable_regions.clone(),
-        0,
-    )?;
+    let image::SharedLibraryOutput {
+        image: final_image,
+        bytes,
+        final_text_bytes,
+    } = container.into_output();
+    let final_data_bytes = final_image.memory.data;
+    let executable_regions =
+        image::place_executable_extent(&final_text_bytes, final_image.executable_regions, 0)?;
     let data_regions = image::place_data_extent(
         &final_data_bytes,
-        final_image.data_regions.clone(),
+        final_image.data_regions,
         0,
         "initialized data",
     )?;
     let output = EmittedImageOutput {
-        bytes: image::ImageBytes::copy_from_slice(container.contents()),
+        bytes,
         final_image_layout: image::FinalImageLayout::default(),
         text_bytes: final_text_bytes.len(),
         data_bytes: final_data_bytes.len(),
@@ -514,7 +514,7 @@ fn emit_foreign_shared_library_image(
         final_image_symbols: final_image.symbol_table.symbols.len(),
         final_image_imports: final_image.symbol_table.imports.len(),
         final_image_relocations: final_image.relocation_table.relocations.len(),
-        final_text_bytes: final_text_bytes.into(),
+        final_text_bytes,
         final_data_bytes: final_data_bytes.into(),
         final_import_data_bytes: Vec::new(),
         callback_placement_identity_report_fingerprint: 0,

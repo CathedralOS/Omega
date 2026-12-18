@@ -108,6 +108,14 @@ pub struct PeForeignSharedLibraryImage {
 }
 
 impl PeForeignSharedLibraryImage {
+    pub fn into_output(self) -> image::SharedLibraryOutput {
+        image::SharedLibraryOutput {
+            image: self.image,
+            bytes: self.contents,
+            final_text_bytes: self.final_text_bytes,
+        }
+    }
+
     pub const fn image(&self) -> &FinalImage {
         &self.image
     }
