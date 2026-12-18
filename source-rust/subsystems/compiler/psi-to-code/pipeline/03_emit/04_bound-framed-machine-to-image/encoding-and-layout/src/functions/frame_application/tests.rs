@@ -1528,3 +1528,53 @@ fn check_loop_entry(elide_jump: bool) {
         validate_frame_protocol_application(&source, &protocol, physical(), &tampered).is_err()
     );
 }
+
+#[test]
+fn validate_frame_protocol_handles_borrowed_source_and_protocol_ordering_paths() {
+    let mut plan = source_plan();
+    let m1 = plan.functions[0].machine;
+    let m2 = MachineId::new(m1.get() + 1).unwrap();
+    let mut second = plan.functions[0].clone();
+    second.machine = m2;
+    plan.functions.push(second);
+
+    let mut prot = protocol(m1);
+    let mut second_prot = prot.functions[0];
+    second_prot.machine = m2;
+    prot.functions.push(second_prot);
+
+    let placed = apply_frame_protocol_to_fragments(&plan, &prot, physical()).unwrap();
+    let controls = fixture_controls(&plan, physical());
+
+    // Aligned sorted protocol with run_pgo_layout = false exercises FragmentRef::Borrowed and ProtocolLookup::Aligned.
+    super::validate_frame_protocol_application(
+        &plan, &prot, &controls, None, None, false, false, false, &placed,
+    )
+    .unwrap();
+
+    // Unsorted protocol rows exercise ProtocolLookup::Sorted fallback.
+    let mut reversed_prot = prot.clone();
+    reversed_prot.functions.reverse();
+    super::validate_frame_protocol_application(
+        &plan,
+        &reversed_prot,
+        &controls,
+        None,
+        None,
+        false,
+        false,
+        false,
+        &placed,
+    )
+    .unwrap();
+
+    // Sorted but non-aligned (duplicate) protocol rows must reject with FunctionRosterMismatch.
+    let mut dup_prot = prot;
+    dup_prot.functions[1].machine = m1;
+    assert_eq!(
+        super::validate_frame_protocol_application(
+            &plan, &dup_prot, &controls, None, None, false, false, false, &placed,
+        ),
+        Err(FunctionFragmentFrameApplicationError::FunctionRosterMismatch)
+    );
+}

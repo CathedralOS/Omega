@@ -5,14 +5,21 @@ public trait FrameProtocolTests {
         crashes? Trap;
 }
 
+public data FrameProtocolTestFn = machine() crashes? Trap;
+
+public machine run_frame_protocol_test<const Test: FrameProtocolTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine assert_true(
     cond: bool
 )
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -81,4 +88,26 @@ public machine test_full_protocol_arena_validation()
     // Wrong return address custody for AArch64 must fail closed
     let bad_rows: [|fp|::FunctionProtocolRow; 1] = [|fp|::FunctionProtocolRow { machine: 7u64, frame_machine: 7u64, has_committed_extent: true, return_address_custody: |fp|::CUSTODY_CALLER_ACTIVATION_STACK, prologue: |fp|::ByteSpan { offset: 0u64, length: 4u64 }, epilogue: |fp|::ByteSpan { offset: 4u64, length: 4u64 }, prologue_steps: |fp|::StepSpan { offset: 0u64, length: 1u64 }, epilogue_steps: |fp|::StepSpan { offset: 1u64, length: 1u64 }, expected_prologue_start: 0u64, expected_prologue_len: 4u64, expected_epilogue_start: 4u64, expected_epilogue_len: 4u64, expected_psteps_start: 0u64, expected_psteps_len: 1u64, expected_esteps_start: 1u64, expected_esteps_len: 1u64 }];
     assert_true(|fp|::validate_target_frame_protocol_encoding(roots, 1u64, @bad_rows[..], @bytes[..], @bytes[..], @steps[..], @steps[..]) == |fp|::ERR_UNSUPPORTED_RETURN_ADDRESS_CUSTODY);
+}
+
+public machine test_sorted_unique_protocol_lookup()
+    satisfies FrameProtocolTests::run
+    crashes? Trap
+{
+    let sorted_machines: [u64; 5] = [2u64, 5u64, 5u64, 9u64, 20u64];
+    assert_true(|fp|::protocol_machines_sorted(@sorted_machines[..]));
+
+    let r2: |fp|::ProtocolLookupResult = |fp|::lookup_unique_protocol_machine_sorted(@sorted_machines[..], 2u64);
+    let r5: |fp|::ProtocolLookupResult = |fp|::lookup_unique_protocol_machine_sorted(@sorted_machines[..], 5u64);
+    let r7: |fp|::ProtocolLookupResult = |fp|::lookup_unique_protocol_machine_sorted(@sorted_machines[..], 7u64);
+    let r9: |fp|::ProtocolLookupResult = |fp|::lookup_unique_protocol_machine_sorted(@sorted_machines[..], 9u64);
+    let r20: |fp|::ProtocolLookupResult = |fp|::lookup_unique_protocol_machine_sorted(@sorted_machines[..], 20u64);
+    assert_true(r2.status == |fp|::PROTOCOL_LOOKUP_OK && r2.row_index == 0u64);
+    assert_true(r5.status == |fp|::PROTOCOL_LOOKUP_AMBIGUOUS);
+    assert_true(r7.status == |fp|::PROTOCOL_LOOKUP_MISSING);
+    assert_true(r9.status == |fp|::PROTOCOL_LOOKUP_OK && r9.row_index == 3u64);
+    assert_true(r20.status == |fp|::PROTOCOL_LOOKUP_OK && r20.row_index == 4u64);
+
+    let unsorted_machines: [u64; 3] = [9u64, 2u64, 5u64];
+    assert_true(!|fp|::protocol_machines_sorted(@unsorted_machines[..]));
 }

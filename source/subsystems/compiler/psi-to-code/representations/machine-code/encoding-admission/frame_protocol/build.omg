@@ -4,5 +4,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "encoding_admission_frame_protocol" };
-    _ = builder.tests.group::<|fptest|::FrameProtocolTests::run>();
+    _ = builder.tests.group::<|fptest|::FrameProtocolTests::run, |fptest|::run_frame_protocol_test>();
 }

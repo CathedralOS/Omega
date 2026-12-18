@@ -1,6 +1,124 @@
 use super::*;
 use machine_code::{FunctionTargetFrameLayout, TargetFrameLayoutPlan};
 
+enum ProtocolLookup<'a> {
+    Aligned(&'a [FunctionTargetFrameProtocolEncoding]),
+    Direct(&'a [FunctionTargetFrameProtocolEncoding]),
+    Sorted(Vec<(MachineId, &'a FunctionTargetFrameProtocolEncoding)>),
+}
+
+impl<'a> ProtocolLookup<'a> {
+    fn build(
+        source: &[FunctionFragment],
+        protocol: &'a [FunctionTargetFrameProtocolEncoding],
+    ) -> Self {
+        let aligned = protocol.len() == source.len()
+            && protocol
+                .windows(2)
+                .all(|pair| pair[0].machine < pair[1].machine)
+            && source
+                .iter()
+                .zip(protocol)
+                .all(|(src, row)| src.machine == row.machine);
+        if aligned {
+            return Self::Aligned(protocol);
+        }
+        if protocol.is_sorted_by_key(|row| row.machine) {
+            return Self::Direct(protocol);
+        }
+        let mut sorted: Vec<_> = protocol.iter().map(|row| (row.machine, row)).collect();
+        sorted.sort_unstable_by_key(|&(machine, _)| machine);
+        Self::Sorted(sorted)
+    }
+
+    fn lookup_unique(
+        &self,
+        index: usize,
+        machine: MachineId,
+    ) -> Result<&'a FunctionTargetFrameProtocolEncoding, FunctionFragmentFrameApplicationError>
+    {
+        match self {
+            Self::Aligned(rows) => Ok(&rows[index]),
+            Self::Direct(rows) => {
+                let pos = rows
+                    .binary_search_by_key(&machine, |row| row.machine)
+                    .map_err(|_| FunctionFragmentFrameApplicationError::MissingFunction(machine))?;
+                if (pos > 0 && rows[pos - 1].machine == machine)
+                    || (pos + 1 < rows.len() && rows[pos + 1].machine == machine)
+                {
+                    return Err(FunctionFragmentFrameApplicationError::FunctionRosterMismatch);
+                }
+                Ok(&rows[pos])
+            }
+            Self::Sorted(sorted_protocols) => {
+                let pos = sorted_protocols
+                    .binary_search_by_key(&machine, |&(candidate, _)| candidate)
+                    .map_err(|_| FunctionFragmentFrameApplicationError::MissingFunction(machine))?;
+                if (pos > 0 && sorted_protocols[pos - 1].0 == machine)
+                    || (pos + 1 < sorted_protocols.len() && sorted_protocols[pos + 1].0 == machine)
+                {
+                    return Err(FunctionFragmentFrameApplicationError::FunctionRosterMismatch);
+                }
+                Ok(sorted_protocols[pos].1)
+            }
+        }
+    }
+}
+
+enum FrameLookup<'a> {
+    Empty,
+    Direct(&'a [FunctionTargetFrameLayout]),
+    Sorted(Vec<(MachineId, &'a FunctionTargetFrameLayout)>),
+}
+
+impl<'a> FrameLookup<'a> {
+    fn build(plan: Option<&'a TargetFrameLayoutPlan>) -> Self {
+        let Some(plan) = plan else {
+            return Self::Empty;
+        };
+        if plan.functions.is_sorted_by_key(|row| row.machine) {
+            return Self::Direct(&plan.functions);
+        }
+        let mut sorted: Vec<_> = plan
+            .functions
+            .iter()
+            .map(|row| (row.machine, row))
+            .collect();
+        sorted.sort_unstable_by_key(|&(machine, _)| machine);
+        Self::Sorted(sorted)
+    }
+
+    fn lookup(&self, machine: MachineId) -> Option<&'a FunctionTargetFrameLayout> {
+        match self {
+            Self::Empty => None,
+            Self::Direct(rows) => rows
+                .binary_search_by_key(&machine, |row| row.machine)
+                .ok()
+                .map(|idx| &rows[idx]),
+            Self::Sorted(rows) => rows
+                .binary_search_by_key(&machine, |&(candidate, _)| candidate)
+                .ok()
+                .map(|idx| rows[idx].1),
+        }
+    }
+}
+
+enum FragmentRef<'a> {
+    Borrowed(&'a FunctionFragment),
+    Owned(FunctionFragment),
+}
+
+impl std::ops::Deref for FragmentRef<'_> {
+    type Target = FunctionFragment;
+
+    fn deref(&self) -> &Self::Target {
+        match self {
+            Self::Borrowed(fragment) => fragment,
+            Self::Owned(fragment) => fragment,
+        }
+    }
+}
+
 pub(crate) fn validate_frame_protocol_application(
     source: &FunctionFragmentEmissionPlan,
     protocol: &TargetFrameProtocolEncodingPlan,
@@ -28,25 +146,8 @@ pub(crate) fn validate_frame_protocol_application(
     } else {
         crate::pgo_layout::PgoProfile::empty()
     };
-    let mut frame_by_machine: Vec<_> = frame_plan
-        .map(|plan| {
-            plan.functions
-                .iter()
-                .map(|row| (row.machine, row))
-                .collect::<Vec<_>>()
-        })
-        .unwrap_or_default();
-    if !frame_by_machine.is_sorted_by_key(|(machine, _)| *machine) {
-        frame_by_machine.sort_unstable_by_key(|(machine, _)| *machine);
-    }
-    let mut protocol_by_machine: Vec<_> = protocol
-        .functions
-        .iter()
-        .map(|row| (row.machine, row))
-        .collect();
-    if !protocol_by_machine.is_sorted_by_key(|(machine, _)| *machine) {
-        protocol_by_machine.sort_unstable_by_key(|(machine, _)| *machine);
-    }
+    let frame_lookup = FrameLookup::build(frame_plan);
+    let protocol_lookup = ProtocolLookup::build(&source.functions, &protocol.functions);
     let mut origins = Vec::with_capacity(source.functions.len());
     for (index, (((source_function, candidate_function), application), controls)) in source
         .functions
@@ -56,17 +157,14 @@ pub(crate) fn validate_frame_protocol_application(
         .zip(controls)
         .enumerate()
     {
-        let protocol_row = lookup_unique_protocol(&protocol_by_machine, source_function.machine)?;
+        let protocol_row = protocol_lookup.lookup_unique(index, source_function.machine)?;
         let prologue = protocol_row.prologue.bytes(&protocol.bytes).ok_or(
             FunctionFragmentFrameApplicationError::InvalidProtocolSpan(source_function.machine),
         )?;
         let epilogue = protocol_row.epilogue.bytes(&protocol.bytes).ok_or(
             FunctionFragmentFrameApplicationError::InvalidProtocolSpan(source_function.machine),
         )?;
-        let frame_layout = frame_by_machine
-            .binary_search_by_key(&source_function.machine, |(machine, _)| *machine)
-            .ok()
-            .map(|index| frame_by_machine[index].1);
+        let frame_layout = frame_lookup.lookup(source_function.machine);
         let is_checked_assembly = contracts
             .and_then(|contracts| contracts.function_abi(source_function.machine))
             .is_some_and(|abi| {
@@ -111,21 +209,6 @@ fn same_plan_roots(
         && source.functions.len() == candidate.functions.len()
 }
 
-fn lookup_unique_protocol<'a>(
-    sorted_protocols: &[(MachineId, &'a FunctionTargetFrameProtocolEncoding)],
-    machine: MachineId,
-) -> Result<&'a FunctionTargetFrameProtocolEncoding, FunctionFragmentFrameApplicationError> {
-    let pos = sorted_protocols
-        .binary_search_by_key(&machine, |&(candidate, _)| candidate)
-        .map_err(|_| FunctionFragmentFrameApplicationError::MissingFunction(machine))?;
-    if (pos > 0 && sorted_protocols[pos - 1].0 == machine)
-        || (pos + 1 < sorted_protocols.len() && sorted_protocols[pos + 1].0 == machine)
-    {
-        return Err(FunctionFragmentFrameApplicationError::FunctionRosterMismatch);
-    }
-    Ok(sorted_protocols[pos].1)
-}
-
 #[cfg(test)]
 pub(crate) fn unique_protocol(
     protocol: &TargetFrameProtocolEncodingPlan,
@@ -163,17 +246,23 @@ fn validate_function(
     next_machine: Option<MachineId>,
 ) -> Result<FunctionFrameBranchOrigins, FunctionFragmentFrameApplicationError> {
     let (reordered, mut resolved_controls) = if run_pgo_layout {
-        crate::pgo_layout::replay_reordered_source(source, architecture, controls, pgo_profile)?
+        let (reordered, resolved_controls) = crate::pgo_layout::replay_reordered_source(
+            source,
+            architecture,
+            controls,
+            pgo_profile,
+        )?;
+        (FragmentRef::Owned(reordered), resolved_controls)
     } else {
         (
-            source.clone(),
+            FragmentRef::Borrowed(source),
             crate::pgo_layout::ResolvedControls::unchanged(controls.clone()),
         )
     };
     let source = if !run_post_alloc_peephole || is_checked_assembly {
         reordered
     } else {
-        crate::post_alloc_opt::replay_optimized_source(
+        FragmentRef::Owned(crate::post_alloc_opt::replay_optimized_source(
             &reordered,
             architecture,
             Some(crate::post_alloc_opt::PlacementContext {
@@ -182,9 +271,9 @@ fn validate_function(
                 next_machine,
             }),
             frame_layout,
-        )?
+        )?)
     };
-    let source = &source;
+    let source = &*source;
     let controls = &resolved_controls;
     let loop_headers = super::branch_patching::x86_64_loop_header_blocks(source, architecture);
     validate_widths(
@@ -208,25 +297,35 @@ fn validate_function(
     {
         return Err(FunctionFragmentFrameApplicationError::ArtifactMismatch);
     }
-    let mut block_offsets: Vec<_> = candidate
+    let candidate_blocks_strictly_sorted = candidate
         .blocks
-        .iter()
-        .map(|block| (block.block, block.offset))
-        .collect();
-    if block_offsets.len() > 1 {
-        block_offsets.sort_by_key(|&(block, _)| block);
-        let mut write = 0usize;
-        let len = block_offsets.len();
-        for read in 0..len {
-            if read + 1 < len && block_offsets[read].0 == block_offsets[read + 1].0 {
-                continue;
+        .windows(2)
+        .all(|pair| pair[0].block < pair[1].block);
+    let block_offsets: Vec<(SelectedBlockId, u64)> = if candidate_blocks_strictly_sorted {
+        Vec::new()
+    } else {
+        let mut offsets: Vec<_> = candidate
+            .blocks
+            .iter()
+            .map(|block| (block.block, block.offset))
+            .collect();
+        if offsets.len() > 1 {
+            offsets.sort_by_key(|&(block, _)| block);
+            let mut write = 0usize;
+            let len = offsets.len();
+            for read in 0..len {
+                if read + 1 < len && offsets[read].0 == offsets[read + 1].0 {
+                    continue;
+                }
+                offsets[write] = offsets[read];
+                write += 1;
             }
-            block_offsets[write] = block_offsets[read];
-            write += 1;
+            offsets.truncate(write);
         }
-        block_offsets.truncate(write);
-    }
+        offsets
+    };
     let mut expected_epilogues = Vec::new();
+    let mut expected_pad = Vec::new();
     let mut cursor = prologue.len() as u64;
     for (block_index, (source_block, candidate_block)) in
         source.blocks.iter().zip(&candidate.blocks).enumerate()
@@ -234,7 +333,7 @@ fn validate_function(
         if loop_headers.contains(block_index) {
             let pad = ((16 - (cursor % 16)) % 16) as usize;
             if pad > 0 {
-                let mut expected_pad = Vec::with_capacity(pad);
+                expected_pad.clear();
                 crate::text_placement::append_x86_64_nop_padding(&mut expected_pad, pad);
                 check_bytes(&candidate.bytes, cursor, &expected_pad)?;
                 cursor = advance(cursor, pad)?;
@@ -309,10 +408,24 @@ fn validate_function(
                     architecture,
                     controls,
                     |block| {
-                        block_offsets
-                            .binary_search_by_key(&block, |&(id, _)| id)
-                            .ok()
-                            .map(|pos| block_offsets[pos].1)
+                        if candidate_blocks_strictly_sorted {
+                            let direct = block.0 as usize;
+                            if let Some(entry) = candidate.blocks.get(direct)
+                                && entry.block == block
+                            {
+                                return Some(entry.offset);
+                            }
+                            candidate
+                                .blocks
+                                .binary_search_by_key(&block, |entry| entry.block)
+                                .ok()
+                                .map(|pos| candidate.blocks[pos].offset)
+                        } else {
+                            block_offsets
+                                .binary_search_by_key(&block, |&(id, _)| id)
+                                .ok()
+                                .map(|pos| block_offsets[pos].1)
+                        }
                     },
                 )?;
             } else if candidate_row.branch.is_some() || candidate_row.bytes != source_row.bytes {
@@ -443,11 +556,15 @@ fn validate_widths(
         }
     }
 
+    let blocks_strictly_sorted = source
+        .blocks
+        .windows(2)
+        .all(|pair| pair[0].block < pair[1].block);
+
     // Fast path when no conditional branches exist: verify offsets + duplicate
     // block IDs and compare widths directly without allocating row tables.
     if !has_conditional_branch {
         let mut cursor = prologue as u64;
-        let mut block_ids = Vec::with_capacity(block_count);
         for (block_index, block) in source.blocks.iter().enumerate() {
             if loop_headers.contains(block_index) {
                 let pad = (16 - (cursor % 16)) % 16;
@@ -455,7 +572,6 @@ fn validate_widths(
                     .checked_add(pad)
                     .ok_or(FunctionFragmentFrameApplicationError::OffsetOverflow)?;
             }
-            block_ids.push(block.block);
             for row in &block.instructions {
                 if matches!(
                     row.control,
@@ -471,10 +587,10 @@ fn validate_widths(
                     .ok_or(FunctionFragmentFrameApplicationError::OffsetOverflow)?;
             }
         }
-        if block_ids.len() > 1 {
-            if !block_ids.is_sorted() {
-                block_ids.sort_unstable();
-            }
+        if !blocks_strictly_sorted {
+            let mut block_ids: Vec<SelectedBlockId> =
+                source.blocks.iter().map(|block| block.block).collect();
+            block_ids.sort_unstable();
             if block_ids.windows(2).any(|pair| pair[0] == pair[1]) {
                 return Err(FunctionFragmentFrameApplicationError::ArtifactMismatch);
             }
@@ -510,19 +626,20 @@ fn validate_widths(
     let mut block_offsets = vec![0u64; block_count];
     let mut row_offsets = vec![0u64; total_rows];
 
-    // Pre-sort `(block_id, block_index)` once outside the relaxation loop.
-    let mut sorted_block_indices: Vec<(SelectedBlockId, usize)> = source
-        .blocks
-        .iter()
-        .enumerate()
-        .map(|(block_index, block)| (block.block, block_index))
-        .collect();
-    if sorted_block_indices.len() > 1 && !sorted_block_indices.is_sorted_by_key(|&(id, _)| id) {
-        sorted_block_indices.sort_unstable_by_key(|&(id, _)| id);
-    }
-    let has_duplicate_block_id = sorted_block_indices
-        .windows(2)
-        .any(|pair| pair[0].0 == pair[1].0);
+    // Pre-sort `(block_id, block_index)` only when `source.blocks` is not already strictly sorted.
+    let (sorted_block_indices, has_duplicate_block_id) = if blocks_strictly_sorted {
+        (Vec::new(), false)
+    } else {
+        let mut indices: Vec<(SelectedBlockId, usize)> = source
+            .blocks
+            .iter()
+            .enumerate()
+            .map(|(block_index, block)| (block.block, block_index))
+            .collect();
+        indices.sort_unstable_by_key(|&(id, _)| id);
+        let duplicate = indices.windows(2).any(|pair| pair[0].0 == pair[1].0);
+        (indices, duplicate)
+    };
 
     // Pre-resolved conditional branches `(flat_row_index, instruction_id, target_block_index)`,
     // populated on the first pass after offset-overflow and duplicate-ID checks.
@@ -567,17 +684,40 @@ fn validate_widths(
                     if let Some(FunctionFragmentBranchEvidence::Conditional(branch)) =
                         row.branch.as_deref()
                     {
-                        let target_pos = sorted_block_indices
-                            .binary_search_by_key(&branch.when_taken_block, |&(id, _)| id)
-                            .map_err(|_| {
-                                FunctionFragmentFrameApplicationError::MissingTargetBlock(
-                                    branch.when_taken_block,
-                                )
-                            })?;
+                        let target_block_index = if blocks_strictly_sorted {
+                            let direct = branch.when_taken_block.0 as usize;
+                            if source
+                                .blocks
+                                .get(direct)
+                                .is_some_and(|entry| entry.block == branch.when_taken_block)
+                            {
+                                direct
+                            } else {
+                                source
+                                    .blocks
+                                    .binary_search_by_key(&branch.when_taken_block, |entry| {
+                                        entry.block
+                                    })
+                                    .map_err(|_| {
+                                        FunctionFragmentFrameApplicationError::MissingTargetBlock(
+                                            branch.when_taken_block,
+                                        )
+                                    })?
+                            }
+                        } else {
+                            let target_pos = sorted_block_indices
+                                .binary_search_by_key(&branch.when_taken_block, |&(id, _)| id)
+                                .map_err(|_| {
+                                    FunctionFragmentFrameApplicationError::MissingTargetBlock(
+                                        branch.when_taken_block,
+                                    )
+                                })?;
+                            sorted_block_indices[target_pos].1
+                        };
                         conditional_branches.push((
                             row_cursor,
                             row.instruction,
-                            sorted_block_indices[target_pos].1,
+                            target_block_index,
                         ));
                     }
                     row_cursor += 1;
