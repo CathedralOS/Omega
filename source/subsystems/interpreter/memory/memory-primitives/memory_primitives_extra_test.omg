@@ -1411,6 +1411,27 @@ public machine test_primitive_storage_and_runtime_indexes_unbounded_slices()
     );
     expect_true(proj_ok.status == |ridx|::PROJECTION_STATUS_OK && proj_ok.was_owned && proj_ok.operand_count == 8u64);
     expect_true(out_ops_8[7u64].path.segments[0u64].kind == |ridx|::SEGMENT_FIXED_INDEX && out_ops_8[7u64].path.segments[0u64].value == 3u64);
+    let empty_prefix: |ridx|::ProjectionPath = |ridx|::empty_projection_path();
+    let idx_sel_ok: |ridx|::IndexSelectionOutcome = |mpe|::mp_select_runtime_index_slices(
+        @scalars_24[..],
+        24u64,
+        @shapes_24[..],
+        24u64,
+        223u64,
+        @empty_prefix,
+        123u64
+    );
+    expect_true(idx_sel_ok.status == |ridx|::PROJECTION_STATUS_OK && idx_sel_ok.selected_element == 3u64);
+    let single_proj_ok: |ridx|::OperandProjectionOutcome = |mpe|::mp_select_runtime_projection_slices(
+        @scalars_24[..],
+        24u64,
+        @shapes_24[..],
+        24u64,
+        @cases_24[..],
+        24u64,
+        @source_ops_8[7u64]
+    );
+    expect_true(single_proj_ok.status == |ridx|::PROJECTION_STATUS_OK && single_proj_ok.operand.path.segments[0u64].value == 3u64);
 
     // Negative twin: active-case mismatch at row 23 (operand 7) fails closed with PROJECTION_ERROR_CASE_MISMATCH.
     cases_24[23u64].active_case_id = 9999u64;
@@ -1677,6 +1698,22 @@ public machine test_aggregate_projection_and_overlay_unbounded_slices()
         0u64
     );
     expect_true(staged_proj.status == |agp|::PROJECTION_OK && staged_proj.write_count == 32u64);
+    let cell_got: |ps|::ScalarConvertOutcome = |mpe|::mp_primitive_storage_cells_get_slice(@cells_40[..], 40u64, selected_16[15u64].endpoint);
+    expect_true(cell_got.status == |ps|::STORAGE_OK);
+    let no_enc: |ps|::PrimitiveStorageEncoding = |ps|::PrimitiveStorageEncoding {
+        has_encoding: false,
+        view_scalar_type: |ps|::SCALAR_TYPE_U8,
+        stored_scalar_type: |ps|::SCALAR_TYPE_U8
+    };
+    let pending_got: |agp|::PendingValueOutcome = |mpe|::mp_pending_storage_value_slices(
+        @writes_40[..],
+        32u64,
+        @cells_40[..],
+        40u64,
+        selected_16[0u64].endpoint,
+        no_enc
+    );
+    expect_true(pending_got.status == |agp|::PROJECTION_OK);
 
     // Negative twin: undersized write buffer (24 < 32) fails closed with PROJECTION_STAGE_FAILED.
     let staged_small: |agp|::SliceStageOutcome = |mpe|::mp_stage_projection_slices(
@@ -1765,7 +1802,7 @@ public machine test_aggregate_projection_and_overlay_unbounded_slices()
         @mutable key_scratch_20[..]
     );
     expect_true(subtree_ok.status == |ovl|::OVERLAY_OK && subtree_ok.backing_count == 20u64 && subtree_ok.next_backing_id == 21u64);
-    expect_true(|ovl|::overlay_find_backing_slice(@subtree_backings_20[..], 20u64, 20u64) == 19u64);
+    expect_true(|mpe|::mp_overlay_find_backing_slice(@subtree_backings_20[..], 20u64, 20u64) == 19u64);
 }
 
 machine reserve_many_ledger_claims(
@@ -1801,7 +1838,7 @@ machine retire_many_ledger_claims(
     match claim_index < total_claims {
         false -> true,
         true ->
-            match |act|::activation_ledger_retire_claim_slice(header, claims, claim_index + 1u64) {
+            match |mpe|::mp_activation_ledger_retire_claim_slice(header, claims, claim_index + 1u64) {
                 false -> false,
                 true -> retire_many_ledger_claims(header, claims, claim_index + 1u64, total_claims)
             }
@@ -2005,7 +2042,7 @@ machine record_many_loans(
     match loan_index < total_loans {
         false -> true,
         true -> {
-            let byte_out: |act|::LoanRecordOutcome = |act|::record_byte_loan_slice(
+            let byte_out: |act|::LoanRecordOutcome = |mpe|::mp_record_byte_loan_slice(
                 byte_loans,
                 header.byte_loan_count,
                 99u64,
@@ -2014,7 +2051,7 @@ machine record_many_loans(
                 false
             );
             header.byte_loan_count = byte_out.loan_count;
-            let ref_out: |act|::LoanRecordOutcome = |act|::record_reference_loan_slice(
+            let ref_out: |act|::LoanRecordOutcome = |mpe|::mp_record_reference_loan_slice(
                 reference_loans,
                 header.reference_loan_count,
                 8000u64 + loan_index,
@@ -2038,7 +2075,7 @@ public machine test_activation_storage_unbounded_slices()
     mutable single_claims: [|act|::ActivationClaimRecord; 24];
     expect_true(reserve_many_ledger_claims(@mutable single_header, @mutable single_claims[..], 0u64, 24u64));
     expect_true(single_header.claim_count == 24u64 && single_header.committed_units == 96u64);
-    expect_true(!|act|::activation_ledger_is_empty_slice(@single_header, @single_claims[..]));
+    expect_true(!|mpe|::mp_activation_ledger_is_empty_slice(@single_header, @single_claims[..]));
 
     // Negative twin: 25th claim fails closed with ACTIVATION_CAPACITY_EXCEEDED on 24-slot slice.
     let overflow_claim: |act|::ReserveClaimOutcome = |mpe|::mp_activation_ledger_reserve_claim_slice(@mutable single_header, @mutable single_claims[..], 4u64);
@@ -2046,7 +2083,27 @@ public machine test_activation_storage_unbounded_slices()
 
     // Retire all 24 claims and verify ledger returns cleanly to empty.
     expect_true(retire_many_ledger_claims(@mutable single_header, @mutable single_claims[..], 0u64, 24u64));
-    expect_true(|act|::activation_ledger_is_empty_slice(@single_header, @single_claims[..]));
+    expect_true(|mpe|::mp_activation_ledger_is_empty_slice(@single_header, @single_claims[..]));
+
+    // Direct facade check for standalone ledger split/merge slices.
+    let split_base: |act|::ReserveClaimOutcome = |mpe|::mp_activation_ledger_reserve_claim_slice(@mutable single_header, @mutable single_claims[..], 16u64);
+    expect_true(split_base.status == |act|::ACTIVATION_OK && split_base.established);
+    let split_res: |act|::SplitClaimOutcome = |mpe|::mp_activation_ledger_split_claim_slice(
+        @mutable single_header,
+        @mutable single_claims[..],
+        split_base.claim_id,
+        6u64
+    );
+    expect_true(split_res.status == |act|::ACTIVATION_OK && split_res.succeeded);
+    let merge_res: |act|::MergeClaimOutcome = |mpe|::mp_activation_ledger_merge_claims_slice(
+        @mutable single_header,
+        @mutable single_claims[..],
+        split_res.lower_claim_id,
+        split_res.upper_claim_id
+    );
+    expect_true(merge_res.status == |act|::ACTIVATION_OK && merge_res.succeeded && merge_res.merged_units == 16u64);
+    expect_true(|mpe|::mp_activation_ledger_retire_claim_slice(@mutable single_header, @mutable single_claims[..], merge_res.parent_claim_id));
+    expect_true(|mpe|::mp_activation_ledger_is_empty_slice(@single_header, @single_claims[..]));
 
     // 2. Full runtime activation storage exceeding ALL 7 legacy caps simultaneously:
     //    20 ledgers (>8), 40+ active claims (>16), 40+ grants (>16), 80 descriptors (>24),
@@ -2062,12 +2119,12 @@ public machine test_activation_storage_unbounded_slices()
 
     expect_true(record_many_loans(@mutable storage_header, @mutable byte_loans_20[..], @mutable reference_loans_20[..], 0u64, 20u64));
     expect_true(storage_header.byte_loan_count == 20u64 && storage_header.reference_loan_count == 20u64);
-    expect_true(|act|::has_live_reference_loan_for_home_slice(@reference_loans_20[..], 20u64, 8019u64));
+    expect_true(|mpe|::mp_has_live_reference_loan_for_home_slice(@reference_loans_20[..], 20u64, 8019u64));
     let no_retired_places: [u64; 1] = [0u64];
-    expect_true(|act|::has_retained_byte_loan_for_home_slice(@byte_loans_20[..], 20u64, 9019u64, 99u64, @no_retired_places[..], 0u64));
+    expect_true(|mpe|::mp_has_retained_byte_loan_for_home_slice(@byte_loans_20[..], 20u64, 9019u64, 99u64, @no_retired_places[..], 0u64));
     // Retiring holder place 519 in frame 99 clears byte loan on home 9019.
     let retired_519: [u64; 1] = [519u64];
-    expect_true(!|act|::has_retained_byte_loan_for_home_slice(@byte_loans_20[..], 20u64, 9019u64, 99u64, @retired_519[..], 1u64));
+    expect_true(!|mpe|::mp_has_retained_byte_loan_for_home_slice(@byte_loans_20[..], 20u64, 9019u64, 99u64, @retired_519[..], 1u64));
 
     mutable lower_homes_20: [u64; 20];
     mutable upper_homes_20: [u64; 20];
@@ -2089,6 +2146,7 @@ public machine test_activation_storage_unbounded_slices()
     ));
     expect_true(storage_header.ledger_count == 20u64 && storage_header.split_child_count == 20u64);
     expect_true(storage_header.grant_count == 40u64 && storage_header.descriptor_count == 40u64);
+    expect_true(|mpe|::mp_is_live_activation_descriptor_slice(@descriptors_80[..], 40u64, descriptors_80[39u64].descriptor_id));
 
     // Unreleased claims block completion on ledger 19 (frame 20, machine 119).
     expect_true(|mpe|::mp_complete_activation_storage_slices(@storage_header, @mutable ledgers_20[..], @claims_64[..], 20u64, 119u64) == |act|::ACTIVATION_UNRELEASED_ON_EXIT);
