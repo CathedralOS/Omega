@@ -777,7 +777,7 @@ public machine test_unbounded_residence_and_decomposition_csr_slices()
         11u64,
         105u64
     ];
-    |residence_decomposition|::decomposition_protect_slice(
+    |raae|::raa_decomposition_protect_slice(
         @mutable decomp_kind,
         @mutable field_spans[..],
         @mutable field_count,
@@ -819,13 +819,16 @@ public machine test_unbounded_residence_and_decomposition_csr_slices()
         11u64,
         999u64
     ];
-    assert_true(|residence_decomposition|::decomposition_requires_conservation_at_slice(decomp_kind, @field_spans[..], @segment_pool[..], @descendant14[..]));
-    assert_true(!|residence_decomposition|::decomposition_requires_conservation_at_slice(decomp_kind, @field_spans[..], @segment_pool[..], @sibling12[..]));
-    assert_true(|residence_decomposition|::delegated_cleanup_covers_field_slice(@field_spans[..], @segment_pool[..], @descendant14[..]));
-    assert_true(!|residence_decomposition|::delegated_cleanup_covers_field_slice(@field_spans[..], @segment_pool[..], @sibling12[..]));
+    assert_true(|raae|::raa_compare_path_slice(@dup_path[..], @sibling12[..]) < 0i8);
+    assert_true(|raae|::raa_path_starts_with_slice(@descendant14[..], @descendant14[0u64..12u64]));
+    assert_true(!|raae|::raa_path_starts_with_slice(@descendant14[..], @sibling12[..]));
+    assert_true(|raae|::raa_decomposition_requires_conservation_at_slice(decomp_kind, @field_spans[..], @segment_pool[..], @descendant14[..]));
+    assert_true(!|raae|::raa_decomposition_requires_conservation_at_slice(decomp_kind, @field_spans[..], @segment_pool[..], @sibling12[..]));
+    assert_true(|raae|::raa_delegated_cleanup_covers_field_slice(@field_spans[..], @segment_pool[..], @descendant14[..]));
+    assert_true(!|raae|::raa_delegated_cleanup_covers_field_slice(@field_spans[..], @segment_pool[..], @sibling12[..]));
 
     // Fail-closed twin: 21st unique path exceeding capacity degrades to DECOMPOSITION_QUALIFIED_ROOT.
-    |residence_decomposition|::decomposition_protect_slice(
+    |raae|::raa_decomposition_protect_slice(
         @mutable decomp_kind,
         @mutable field_spans[..],
         @mutable field_count,
@@ -835,12 +838,7 @@ public machine test_unbounded_residence_and_decomposition_csr_slices()
         @sibling12[..]
     );
     assert_true(decomp_kind == |residence_decomposition|::DECOMPOSITION_QUALIFIED_ROOT && field_count == 0u64);
-    assert_true(|residence_decomposition|::decomposition_requires_conservation_at_slice(
-        decomp_kind,
-        @field_spans[0u64..0u64],
-        @segment_pool[..],
-        @sibling12[..]
-    ));
+    assert_true(|raae|::raa_decomposition_requires_conservation_at_slice(decomp_kind, @field_spans[0u64..0u64], @segment_pool[..], @sibling12[..]));
 
     // 2. Residence CSR beyond MAX_LIVE_POSITIONS = 16 and MAX_RESIDENCES = 16:
     //    24 live positions in reverse order + 20 ResidenceSpan entries.
@@ -849,22 +847,35 @@ public machine test_unbounded_residence_and_decomposition_csr_slices()
     insert_24_positions_reverse(@mutable live_pool[..], @mutable live_count, 24u64);
     assert_true(live_count == 24u64);
     // Duplicate succeeds; 25th unique fails closed.
-    assert_true(|residence_decomposition|::residence_insert_position_slice(
+    assert_true(|raae|::raa_residence_insert_position_slice(
         @mutable live_pool[..],
         @mutable live_count,
         |residence_decomposition|::DescriptorPosition { block_id: 23u64, operation_ordinal: 0u32 }
     ));
-    assert_true(!|residence_decomposition|::residence_insert_position_slice(
+    assert_true(!|raae|::raa_residence_insert_position_slice(
         @mutable live_pool[..],
         @mutable live_count,
         |residence_decomposition|::DescriptorPosition { block_id: 99u64, operation_ordinal: 0u32 }
     ));
     assert_true(live_count == 24u64);
+    assert_true(|raae|::raa_residence_is_live_at_slice(
+        @live_pool[..],
+        |residence_decomposition|::DescriptorPosition { block_id: 23u64, operation_ordinal: 0u32 }
+    ));
+    assert_true(!|raae|::raa_residence_is_live_at_slice(
+        @live_pool[..],
+        |residence_decomposition|::DescriptorPosition { block_id: 99u64, operation_ordinal: 0u32 }
+    ));
+    mutable unique_places: [u64; 4];
+    mutable unique_place_count: u64 = 0u64;
+    assert_true(|raae|::raa_insert_unique_place_slice(@mutable unique_places[..], @mutable unique_place_count, 519u64));
+    assert_true(|raae|::raa_insert_unique_place_slice(@mutable unique_places[..], @mutable unique_place_count, 519u64));
+    assert_true(unique_place_count == 1u64);
 
     mutable residences: [|residence_decomposition|::ResidenceSpan; 20];
     fill_20_residences(@mutable residences[..], 0u64);
     let empty_regions: [|residence_decomposition|::RegionWindowStatus; 0] = [];
-    let win: |residence_decomposition|::OpenWindowResult = |residence_decomposition|::find_open_window_slice(
+    let win: |residence_decomposition|::OpenWindowResult = |raae|::raa_find_open_window_slice(
         false,
         0u64,
         true,
@@ -875,8 +886,8 @@ public machine test_unbounded_residence_and_decomposition_csr_slices()
         false
     );
     assert_true(win.found && win.place_id == 519u64);
-    assert_true(|residence_decomposition|::residence_is_pinned_at_block_entry_slice(@residences[..], @live_pool[..], 519u64, 22u64));
-    assert_true(!|residence_decomposition|::residence_is_pinned_at_block_entry_slice(@residences[..], @live_pool[..], 519u64, 99u64));
+    assert_true(|raae|::raa_residence_is_pinned_at_block_entry_slice(@residences[..], @live_pool[..], 519u64, 22u64));
+    assert_true(!|raae|::raa_residence_is_pinned_at_block_entry_slice(@residences[..], @live_pool[..], 519u64, 99u64));
 
     // 3. ReferenceBacking CSR beyond MAX_BACKING_ENTRIES = 16 and MAX_BACKING_PLACES = 8:
     //    20 distinct positions in reverse order + 12 distinct places on position 5 (31 pool slots total).
@@ -892,7 +903,7 @@ public machine test_unbounded_residence_and_decomposition_csr_slices()
 
     // Duplicate place on pos 5 succeeds even at full pool; 13th unique place fails closed.
     let pos5: |residence_decomposition|::DescriptorPosition = |residence_decomposition|::DescriptorPosition { block_id: 5u64, operation_ordinal: 0u32 };
-    assert_true(|residence_decomposition|::reference_backing_record_slice(
+    assert_true(|raae|::raa_reference_backing_record_slice(
         @mutable backing_entries[..],
         @mutable backing_count,
         @mutable place_pool[..],
@@ -900,7 +911,7 @@ public machine test_unbounded_residence_and_decomposition_csr_slices()
         pos5,
         900u64
     ));
-    assert_true(!|residence_decomposition|::reference_backing_record_slice(
+    assert_true(!|raae|::raa_reference_backing_record_slice(
         @mutable backing_entries[..],
         @mutable backing_count,
         @mutable place_pool[..],
@@ -908,19 +919,11 @@ public machine test_unbounded_residence_and_decomposition_csr_slices()
         pos5,
         9999u64
     ));
-    let look5: |residence_decomposition|::BackingLookupResult = |residence_decomposition|::reference_backing_lookup_slice(
-        @backing_entries[..],
-        place_used,
-        pos5
-    );
+    let look5: |residence_decomposition|::BackingLookupResult = |raae|::raa_reference_backing_lookup_slice(@backing_entries[..], place_used, pos5);
     assert_true(look5.found && look5.entry_index == 5u64 && look5.place_count == 12u64);
     // Verify another entry whose place_start shifted right still points to its own place_id.
     let pos19: |residence_decomposition|::DescriptorPosition = |residence_decomposition|::DescriptorPosition { block_id: 19u64, operation_ordinal: 0u32 };
-    let look19: |residence_decomposition|::BackingLookupResult = |residence_decomposition|::reference_backing_lookup_slice(
-        @backing_entries[..],
-        place_used,
-        pos19
-    );
+    let look19: |residence_decomposition|::BackingLookupResult = |raae|::raa_reference_backing_lookup_slice(@backing_entries[..], place_used, pos19);
     assert_true(look19.found && look19.entry_index == 19u64 && look19.place_count == 1u64);
     let p19_start: u64 = backing_entries[19u64].place_start;
     assert_true(p19_start < 31u64 && place_pool[p19_start] == 1019u64);
@@ -954,7 +957,7 @@ public machine test_unbounded_residence_and_decomposition_csr_slices()
                     11u64,
                     100u64 + idx
                 ];
-                |residence_decomposition|::decomposition_protect_slice(kind, spans, count, pool, used, true, @path[..]);
+                |raae|::raa_decomposition_protect_slice(kind, spans, count, pool, used, true, @path[..]);
                 insert_20_long_paths_reverse(kind, spans, count, pool, used, idx)
             }
         }
@@ -973,7 +976,7 @@ public machine test_unbounded_residence_and_decomposition_csr_slices()
             true -> {},
             false -> {
                 let idx: u64 = remaining - 1u64;
-                assert_true(|residence_decomposition|::residence_insert_position_slice(
+                assert_true(|raae|::raa_residence_insert_position_slice(
                     pool,
                     count,
                     |residence_decomposition|::DescriptorPosition { block_id: idx, operation_ordinal: 0u32 }
@@ -1019,7 +1022,7 @@ public machine test_unbounded_residence_and_decomposition_csr_slices()
             true -> {},
             false -> {
                 let idx: u64 = remaining - 1u64;
-                assert_true(|residence_decomposition|::reference_backing_record_slice(
+                assert_true(|raae|::raa_reference_backing_record_slice(
                     entries,
                     count,
                     pool,
@@ -1047,7 +1050,7 @@ public machine test_unbounded_residence_and_decomposition_csr_slices()
             true -> {},
             false -> {
                 let idx: u64 = remaining - 1u64;
-                assert_true(|residence_decomposition|::reference_backing_record_slice(
+                assert_true(|raae|::raa_reference_backing_record_slice(
                     entries,
                     count,
                     pool,
@@ -1074,17 +1077,17 @@ public machine test_region_tree_and_meet_unbounded_slices()
     set_child_range(@mutable mine_h, @mutable mine_children[..], 0u64, 24u64, false);
     assert_true(mine_h.child_len == 24u64 && mine_h.unavailable_children == 24u64);
     assert_true(!|reg|::region_available_root_header(mine_h));
-    assert_true(!|reg|::region_available_child_slice(mine_h, @mine_children[..], 0u64));
-    assert_true(!|reg|::region_available_child_slice(mine_h, @mine_children[..], 23u64));
-    assert_true(|reg|::region_available_child_slice(mine_h, @mine_children[..], 24u64));
+    assert_true(!|raae|::raa_region_available_child_slice(mine_h, @mine_children[..], 0u64));
+    assert_true(!|raae|::raa_region_available_child_slice(mine_h, @mine_children[..], 23u64));
+    assert_true(|raae|::raa_region_available_child_slice(mine_h, @mine_children[..], 24u64));
 
     // Prune the first 12 back to base availability (`true`).
     set_child_range(@mutable mine_h, @mutable mine_children[..], 0u64, 12u64, true);
     assert_true(mine_h.child_len == 12u64 && mine_h.unavailable_children == 12u64);
-    assert_true(|reg|::region_available_child_slice(mine_h, @mine_children[..], 0u64));
-    assert_true(|reg|::region_available_child_slice(mine_h, @mine_children[..], 11u64));
-    assert_true(!|reg|::region_available_child_slice(mine_h, @mine_children[..], 12u64));
-    assert_true(!|reg|::region_available_child_slice(mine_h, @mine_children[..], 23u64));
+    assert_true(|raae|::raa_region_available_child_slice(mine_h, @mine_children[..], 0u64));
+    assert_true(|raae|::raa_region_available_child_slice(mine_h, @mine_children[..], 11u64));
+    assert_true(!|raae|::raa_region_available_child_slice(mine_h, @mine_children[..], 12u64));
+    assert_true(!|raae|::raa_region_available_child_slice(mine_h, @mine_children[..], 23u64));
 
     // Intersect with another region holding 16 disjoint vacancies (100..116, also > 8).
     mutable other_h: |reg|::RegionHeader = |reg|::region_header_new(true);
@@ -1092,12 +1095,12 @@ public machine test_region_tree_and_meet_unbounded_slices()
     set_child_range(@mutable other_h, @mutable other_children[..], 100u64, 16u64, false);
     assert_true(other_h.child_len == 16u64);
 
-    assert_true(|reg|::region_intersection_slice(@mutable mine_h, @mutable mine_children[..], other_h, @other_children[..]) == |reg|::REGION_OK);
+    assert_true(|raae|::raa_region_intersection_slice(@mutable mine_h, @mutable mine_children[..], other_h, @other_children[..]) == |reg|::REGION_OK);
     assert_true(mine_h.child_len == 28u64 && mine_h.unavailable_children == 28u64);
-    assert_true(!|reg|::region_available_child_slice(mine_h, @mine_children[..], 12u64));
-    assert_true(!|reg|::region_available_child_slice(mine_h, @mine_children[..], 100u64));
-    assert_true(!|reg|::region_available_child_slice(mine_h, @mine_children[..], 115u64));
-    assert_true(|reg|::region_available_child_slice(mine_h, @mine_children[..], 999u64));
+    assert_true(!|raae|::raa_region_available_child_slice(mine_h, @mine_children[..], 12u64));
+    assert_true(!|raae|::raa_region_available_child_slice(mine_h, @mine_children[..], 100u64));
+    assert_true(!|raae|::raa_region_available_child_slice(mine_h, @mine_children[..], 115u64));
+    assert_true(|raae|::raa_region_available_child_slice(mine_h, @mine_children[..], 999u64));
 
     // Initializing aggregate beyond 8 children promotes once all 12 vacancies are restored.
     mutable init_h: |reg|::RegionHeader = |reg|::region_header_new_initializing();
@@ -1110,28 +1113,28 @@ public machine test_region_tree_and_meet_unbounded_slices()
     // Partition count beyond the legacy 1000 cap, and fail-closed overflow at u64::MAX.
     mutable part_h: |reg|::RegionHeader = |reg|::region_header_new(true);
     part_h.partition_count = 1500u64;
-    assert_true(|reg|::region_partition_root_slice(@mutable part_h) == |reg|::REGION_OK);
+    assert_true(|raae|::raa_region_partition_root_slice(@mutable part_h) == |reg|::REGION_OK);
     assert_true(part_h.mode == 2u64 && part_h.partition_count == 1501u64 && (!part_h.whole));
 
     mutable part_max: |reg|::RegionHeader = |reg|::region_header_new(true);
     part_max.partition_count = 18446744073709551615u64;
-    assert_true(|reg|::region_partition_root_slice(@mutable part_max) == |reg|::REGION_ERR_PARTITION_OVERFLOW);
+    assert_true(|raae|::raa_region_partition_root_slice(@mutable part_max) == |reg|::REGION_ERR_PARTITION_OVERFLOW);
     assert_true(part_max.mode == 0u64);
 
     // Fail-closed capacity on full child slice and undersized intersection target.
     mutable tiny_h: |reg|::RegionHeader = |reg|::region_header_new(true);
     mutable tiny_children: [|reg|::ChildSlot; 4] = zero_value::<[|reg|::ChildSlot; 4]>();
     set_child_range(@mutable tiny_h, @mutable tiny_children[..], 1u64, 4u64, false);
-    assert_true(|reg|::region_set_child_slice(@mutable tiny_h, @mutable tiny_children[..], 99u64, false) == |reg|::REGION_ERR_CAPACITY);
+    assert_true(|raae|::raa_region_set_child_slice(@mutable tiny_h, @mutable tiny_children[..], 99u64, false) == |reg|::REGION_ERR_CAPACITY);
     assert_true(tiny_h.child_len == 4u64);
-    assert_true(|reg|::region_intersection_slice(@mutable tiny_h, @mutable tiny_children[..], other_h, @other_children[..]) == |reg|::REGION_ERR_CAPACITY);
+    assert_true(|raae|::raa_region_intersection_slice(@mutable tiny_h, @mutable tiny_children[..], other_h, @other_children[..]) == |reg|::REGION_ERR_CAPACITY);
 
     // Fail-closed corrupt header length (> backing slice length).
     mutable bad_h: |reg|::RegionHeader = tiny_h;
     bad_h.child_len = 9u64;
-    assert_true(!|reg|::region_available_child_slice(bad_h, @tiny_children[..], 1u64));
-    assert_true(|reg|::region_set_child_slice(@mutable bad_h, @mutable tiny_children[..], 1u64, false) == |reg|::REGION_ERR_CORRUPT_LEN);
-    assert_true(|reg|::region_intersection_slice(@mutable bad_h, @mutable tiny_children[..], other_h, @other_children[..]) == |reg|::REGION_ERR_CORRUPT_LEN);
+    assert_true(!|raae|::raa_region_available_child_slice(bad_h, @tiny_children[..], 1u64));
+    assert_true(|raae|::raa_region_set_child_slice(@mutable bad_h, @mutable tiny_children[..], 1u64, false) == |reg|::REGION_ERR_CORRUPT_LEN);
+    assert_true(|raae|::raa_region_intersection_slice(@mutable bad_h, @mutable tiny_children[..], other_h, @other_children[..]) == |reg|::REGION_ERR_CORRUPT_LEN);
 
     machine set_child_range(
         h: @mutable |reg|::RegionHeader,
@@ -1148,7 +1151,7 @@ public machine test_region_tree_and_meet_unbounded_slices()
             true -> {},
             false -> {
                 let next: u64 = count - 1u64;
-                assert_true(|reg|::region_set_child_slice(h, children, base_seg + next, available) == |reg|::REGION_OK);
+                assert_true(|raae|::raa_region_set_child_slice(h, children, base_seg + next, available) == |reg|::REGION_OK);
                 set_child_range(h, children, base_seg, next, available)
             }
         }
@@ -1171,10 +1174,10 @@ public machine test_resident_contents_unbounded_slices()
     let slot20: |rc|::ResidentSlot = make_slot(20u64);
     let slot24: |rc|::ResidentSlot = make_slot(24u64);
     let slot99: |rc|::ResidentSlot = make_slot(99u64);
-    assert_true(|rc|::rc_get_slice(@entries[..], len, slot1) == 1u64);
-    assert_true(|rc|::rc_get_slice(@entries[..], len, slot20) == 20u64);
-    assert_true(|rc|::rc_get_slice(@entries[..], len, slot24) == 24u64);
-    assert_true(|rc|::rc_get_slice(@entries[..], len, slot99) == 0u64);
+    assert_true(|raae|::raa_rc_get_slice(@entries[..], len, slot1) == 1u64);
+    assert_true(|raae|::raa_rc_get_slice(@entries[..], len, slot20) == 20u64);
+    assert_true(|raae|::raa_rc_get_slice(@entries[..], len, slot24) == 24u64);
+    assert_true(|raae|::raa_rc_get_slice(@entries[..], len, slot99) == 0u64);
 
     // Full buffer fails closed on new distinct slot, but allows in-place overwrite.
     let extra_entry: |rc|::ResidentEntry = |rc|::ResidentEntry {
@@ -1183,7 +1186,7 @@ public machine test_resident_contents_unbounded_slices()
         claim_start: 0u64,
         claim_count: 1u64
     };
-    assert_true(!|rc|::rc_insert_slice(@mutable entries[..], @mutable len, extra_entry));
+    assert_true(!|raae|::raa_rc_insert_slice(@mutable entries[..], @mutable len, extra_entry));
     assert_true(len == 24u64);
 
     let vacant20: |rc|::ResidentEntry = |rc|::ResidentEntry {
@@ -1192,36 +1195,36 @@ public machine test_resident_contents_unbounded_slices()
         claim_start: 0u64,
         claim_count: 0u64
     };
-    assert_true(|rc|::rc_insert_slice(@mutable entries[..], @mutable len, vacant20));
+    assert_true(|raae|::raa_rc_insert_slice(@mutable entries[..], @mutable len, vacant20));
     assert_true(len == 24u64);
 
     // Vacant owner scan reaches past index 16 and finds place 20.
-    let vac: |rc|::VacantOwnerResult = |rc|::rc_vacant_owner_slice(@entries[..], len);
+    let vac: |rc|::VacantOwnerResult = |raae|::raa_rc_vacant_owner_slice(@entries[..], len);
     assert_true(vac.found && vac.place == 20u64);
 
     // Exposing place 20 fails closed with RC_ERR_UNRESTORED; exposing place 24 replaces it.
-    assert_true(|rc|::rc_expose_owner_slice(@mutable entries[..], @mutable len, true, 20u64, false, 0u64) == |rc|::RC_ERR_UNRESTORED);
+    assert_true(|raae|::raa_rc_expose_owner_slice(@mutable entries[..], @mutable len, true, 20u64, false, 0u64) == |rc|::RC_ERR_UNRESTORED);
     assert_true(len == 24u64);
-    assert_true(|rc|::rc_expose_owner_slice(@mutable entries[..], @mutable len, true, 24u64, false, 0u64) == |rc|::RC_OK);
-    assert_true(len == 23u64 && |rc|::rc_get_slice(@entries[..], len, slot24) == 0u64);
+    assert_true(|raae|::raa_rc_expose_owner_slice(@mutable entries[..], @mutable len, true, 24u64, false, 0u64) == |rc|::RC_OK);
+    assert_true(len == 23u64 && |raae|::raa_rc_get_slice(@entries[..], len, slot24) == 0u64);
 
     // Removing slot 20 clears the vacancy; meet agrees across 22-entry slices (> 16).
-    assert_true(|rc|::rc_remove_slice(@mutable entries[..], @mutable len, slot20));
-    assert_true(len == 22u64 && (!|rc|::rc_vacant_owner_slice(@entries[..], len).found));
+    assert_true(|raae|::raa_rc_remove_slice(@mutable entries[..], @mutable len, slot20));
+    assert_true(len == 22u64 && (!|raae|::raa_rc_vacant_owner_slice(@entries[..], len).found));
 
     mutable other: [|rc|::ResidentEntry; 24] = entries;
-    assert_true(|rc|::rc_meet_agrees_slice(@entries[..], len, @other[..], len, @claims[..]) == |rc|::RC_OK);
+    assert_true(|raae|::raa_rc_meet_agrees_slice(@entries[..], len, @other[..], len, @claims[..]) == |rc|::RC_OK);
     other[21u64].claim_start = 1u64;
-    assert_true(|rc|::rc_meet_agrees_slice(@entries[..], len, @other[..], len, @claims[..]) == |rc|::RC_ERR_MEET_MISMATCH);
+    assert_true(|raae|::raa_rc_meet_agrees_slice(@entries[..], len, @other[..], len, @claims[..]) == |rc|::RC_ERR_MEET_MISMATCH);
 
     // Fail-closed corrupt length checks (> backing slice capacity).
     mutable bad_len: u64 = 25u64;
-    assert_true(|rc|::rc_get_slice(@entries[..], bad_len, slot1) == 0u64);
-    assert_true(!|rc|::rc_insert_slice(@mutable entries[..], @mutable bad_len, extra_entry));
-    assert_true(!|rc|::rc_remove_slice(@mutable entries[..], @mutable bad_len, slot1));
-    assert_true(!|rc|::rc_vacant_owner_slice(@entries[..], bad_len).found);
-    assert_true(|rc|::rc_meet_agrees_slice(@entries[..], bad_len, @other[..], bad_len, @claims[..]) == |rc|::RC_ERR_MEET_MISMATCH);
-    assert_true(|rc|::rc_expose_owner_slice(@mutable entries[..], @mutable bad_len, true, 1u64, false, 0u64) == |rc|::RC_ERR_UNRESTORED);
+    assert_true(|raae|::raa_rc_get_slice(@entries[..], bad_len, slot1) == 0u64);
+    assert_true(!|raae|::raa_rc_insert_slice(@mutable entries[..], @mutable bad_len, extra_entry));
+    assert_true(!|raae|::raa_rc_remove_slice(@mutable entries[..], @mutable bad_len, slot1));
+    assert_true(!|raae|::raa_rc_vacant_owner_slice(@entries[..], bad_len).found);
+    assert_true(|raae|::raa_rc_meet_agrees_slice(@entries[..], bad_len, @other[..], bad_len, @claims[..]) == |rc|::RC_ERR_MEET_MISMATCH);
+    assert_true(|raae|::raa_rc_expose_owner_slice(@mutable entries[..], @mutable bad_len, true, 1u64, false, 0u64) == |rc|::RC_ERR_UNRESTORED);
 
     machine make_slot(
         place: u64
@@ -1255,7 +1258,7 @@ public machine test_resident_contents_unbounded_slices()
                     claim_start: 0u64,
                     claim_count: 1u64
                 };
-                assert_true(|rc|::rc_insert_slice(entries, len, entry));
+                assert_true(|raae|::raa_rc_insert_slice(entries, len, entry));
                 insert_24_slots_reverse(entries, len, remaining - 1u64)
             }
         }

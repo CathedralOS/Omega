@@ -1,5 +1,6 @@
 // Unified entrypoints for all 4 `psi_semantics_plain_affine_regions_and_access` modules:
-// `access_and_erased`, `region_tree_and_meet`, `residence_and_decomposition`, and `resident_contents`.
+// `access_and_erased`, `region_tree_and_meet`, `residence_and_decomposition`, and `resident_contents`,
+// including all 22 unbounded caller-slice APIs.
 
 use access_and_erased.omg as acc;
 use region_tree_and_meet.omg as reg;
@@ -25,6 +26,42 @@ public machine raa_region_new(
     |reg|::region_new(available)
 }
 
+public machine raa_region_available_child_slice(
+    h: |reg|::RegionHeader,
+    children: @[|reg|::ChildSlot],
+    seg: u64
+) -> bool {
+    |reg|::region_available_child_slice(h, children, seg)
+}
+
+public machine raa_region_set_child_slice(
+    h: @mutable |reg|::RegionHeader,
+    children: @mutable [|reg|::ChildSlot],
+    seg: u64,
+    available: bool
+) -> u64
+    ensures h.child_len <= children.length || result == |reg|::REGION_ERR_CORRUPT_LEN
+{
+    |reg|::region_set_child_slice(h, children, seg, available)
+}
+
+public machine raa_region_partition_root_slice(
+    h: @mutable |reg|::RegionHeader
+) -> u64 {
+    |reg|::region_partition_root_slice(h)
+}
+
+public machine raa_region_intersection_slice(
+    mine_h: @mutable |reg|::RegionHeader,
+    mine_children: @mutable [|reg|::ChildSlot],
+    other_h: |reg|::RegionHeader,
+    other_children: @[|reg|::ChildSlot]
+) -> u64
+    ensures mine_h.child_len <= mine_children.length || result == |reg|::REGION_ERR_CORRUPT_LEN
+{
+    |reg|::region_intersection_slice(mine_h, mine_children, other_h, other_children)
+}
+
 // 3. residence_and_decomposition.omg
 public machine raa_compare_descriptor_position(
     left: |rd|::DescriptorPosition,
@@ -33,10 +70,215 @@ public machine raa_compare_descriptor_position(
     |rd|::compare_descriptor_position(left, right)
 }
 
+public machine raa_compare_path_slice(
+    left: @[u64],
+    right: @[u64]
+) -> i8
+    reaches none
+{
+    |rd|::compare_path_slice(left, right)
+}
+
+public machine raa_path_starts_with_slice(
+    full_path: @[u64],
+    prefix_path: @[u64]
+) -> bool
+    reaches none
+{
+    |rd|::path_starts_with_slice(full_path, prefix_path)
+}
+
+public machine raa_residence_insert_position_slice(
+    live_positions: @mutable [|rd|::DescriptorPosition],
+    live_count: @mutable u64,
+    position: |rd|::DescriptorPosition
+) -> bool
+    reaches none
+{
+    |rd|::residence_insert_position_slice(live_positions, live_count, position)
+}
+
+public machine raa_residence_is_live_at_slice(
+    live_positions: @[|rd|::DescriptorPosition],
+    query_position: |rd|::DescriptorPosition
+) -> bool
+    reaches none
+{
+    |rd|::residence_is_live_at_slice(live_positions, query_position)
+}
+
+public machine raa_insert_unique_place_slice(
+    places: @mutable [u64],
+    place_count: @mutable u64,
+    place_id: u64
+) -> bool
+    reaches none
+{
+    |rd|::insert_unique_place_slice(places, place_count, place_id)
+}
+
+public machine raa_decomposition_protect_slice(
+    kind: @mutable u8,
+    field_spans: @mutable [|rd|::PathSpan],
+    field_count: @mutable u64,
+    segment_pool: @mutable [u64],
+    segment_used: @mutable u64,
+    has_path: bool,
+    path_segments: @[u64]
+)
+    reaches none
+{
+    |rd|::decomposition_protect_slice(kind, field_spans, field_count, segment_pool, segment_used, has_path, path_segments)
+}
+
+public machine raa_decomposition_requires_conservation_at_slice(
+    kind: u8,
+    field_spans: @[|rd|::PathSpan],
+    segment_pool: @[u64],
+    query_segments: @[u64]
+) -> bool
+    reaches none
+{
+    |rd|::decomposition_requires_conservation_at_slice(kind, field_spans, segment_pool, query_segments)
+}
+
+public machine raa_delegated_cleanup_covers_field_slice(
+    delegated_spans: @[|rd|::PathSpan],
+    segment_pool: @[u64],
+    field_segments: @[u64]
+) -> bool
+    reaches none
+{
+    |rd|::delegated_cleanup_covers_field_slice(delegated_spans, segment_pool, field_segments)
+}
+
+public machine raa_find_open_window_slice(
+    has_vacant_resident: bool,
+    vacant_resident_place: u64,
+    has_current_position: bool,
+    current_position: |rd|::DescriptorPosition,
+    residences: @[|rd|::ResidenceSpan],
+    live_positions: @[|rd|::DescriptorPosition],
+    regions: @[|rd|::RegionWindowStatus],
+    placed_transfers: bool
+) -> |rd|::OpenWindowResult
+    reaches none
+{
+    |rd|::find_open_window_slice(
+        has_vacant_resident,
+        vacant_resident_place,
+        has_current_position,
+        current_position,
+        residences,
+        live_positions,
+        regions,
+        placed_transfers
+    )
+}
+
+public machine raa_residence_is_pinned_at_block_entry_slice(
+    residences: @[|rd|::ResidenceSpan],
+    live_positions: @[|rd|::DescriptorPosition],
+    target_place_id: u64,
+    target_block_id: u64
+) -> bool
+    reaches none
+{
+    |rd|::residence_is_pinned_at_block_entry_slice(residences, live_positions, target_place_id, target_block_id)
+}
+
+public machine raa_reference_backing_record_slice(
+    entries: @mutable [|rd|::ReferenceBackingSpan],
+    entry_count: @mutable u64,
+    place_pool: @mutable [u64],
+    place_used: @mutable u64,
+    position: |rd|::DescriptorPosition,
+    place_id: u64
+) -> bool
+    reaches none
+{
+    |rd|::reference_backing_record_slice(entries, entry_count, place_pool, place_used, position, place_id)
+}
+
+public machine raa_reference_backing_lookup_slice(
+    entries: @[|rd|::ReferenceBackingSpan],
+    place_pool_len: u64,
+    position: |rd|::DescriptorPosition
+) -> |rd|::BackingLookupResult
+    reaches none
+{
+    |rd|::reference_backing_lookup_slice(entries, place_pool_len, position)
+}
+
 // 4. resident_contents.omg
 public machine raa_slot_same_location(
     a: |rc|::ResidentSlot,
     b: |rc|::ResidentSlot
 ) -> bool {
     |rc|::slot_same_location(a, b)
+}
+
+public machine raa_rc_get_slice(
+    entries: @[|rc|::ResidentEntry],
+    len: u64,
+    slot: |rc|::ResidentSlot
+) -> u64
+    reaches none
+    ensures result <= entries.length
+{
+    |rc|::rc_get_slice(entries, len, slot)
+}
+
+public machine raa_rc_insert_slice(
+    entries: @mutable [|rc|::ResidentEntry],
+    len: @mutable u64,
+    entry: |rc|::ResidentEntry
+) -> bool
+    reaches none
+{
+    |rc|::rc_insert_slice(entries, len, entry)
+}
+
+public machine raa_rc_remove_slice(
+    entries: @mutable [|rc|::ResidentEntry],
+    len: @mutable u64,
+    slot: |rc|::ResidentSlot
+) -> bool
+    reaches none
+{
+    |rc|::rc_remove_slice(entries, len, slot)
+}
+
+public machine raa_rc_vacant_owner_slice(
+    entries: @[|rc|::ResidentEntry],
+    len: u64
+) -> |rc|::VacantOwnerResult
+    reaches none
+{
+    |rc|::rc_vacant_owner_slice(entries, len)
+}
+
+public machine raa_rc_meet_agrees_slice(
+    a: @[|rc|::ResidentEntry],
+    a_len: u64,
+    b: @[|rc|::ResidentEntry],
+    b_len: u64,
+    claims: @[u64]
+) -> u8
+    reaches none
+{
+    |rc|::rc_meet_agrees_slice(a, a_len, b, b_len, claims)
+}
+
+public machine raa_rc_expose_owner_slice(
+    entries: @mutable [|rc|::ResidentEntry],
+    len: @mutable u64,
+    may_replace: bool,
+    place: u64,
+    has_seg: bool,
+    seg: u64
+) -> u8
+    reaches none
+{
+    |rc|::rc_expose_owner_slice(entries, len, may_replace, place, has_seg, seg)
 }
