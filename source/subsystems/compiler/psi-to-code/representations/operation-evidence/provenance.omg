@@ -91,64 +91,64 @@ public machine site_node(
 }
 
 machine put_u32_le(
-    buf: @mutable [u8],
-    off: u64,
-    v: u32
+    buffer: @mutable [u8],
+    offset: u64,
+    value: u32
 )
-    requires buf.length >= 4u64 && off <= buf.length - 4u64
+    requires buffer.length >= 4u64 && offset <= buffer.length - 4u64
 {
-    buf[off] = (v & 255u32) as u8;
-    buf[off + 1u64] = ((v >> 8u32) & 255u32) as u8;
-    buf[off + 2u64] = ((v >> 16u32) & 255u32) as u8;
-    buf[off + 3u64] = ((v >> 24u32) & 255u32) as u8;
+    buffer[offset] = (value & 255u32) as u8;
+    buffer[offset + 1u64] = ((value >> 8u32) & 255u32) as u8;
+    buffer[offset + 2u64] = ((value >> 16u32) & 255u32) as u8;
+    buffer[offset + 3u64] = ((value >> 24u32) & 255u32) as u8;
 }
 
 machine put_u64_le(
-    buf: @mutable [u8],
-    off: u64,
-    v: u64
+    buffer: @mutable [u8],
+    offset: u64,
+    value: u64
 )
-    requires buf.length >= 8u64 && off <= buf.length - 8u64
+    requires buffer.length >= 8u64 && offset <= buffer.length - 8u64
 {
-    buf[off] = (v & 255u64) as u8;
-    buf[off + 1u64] = ((v >> 8u64) & 255u64) as u8;
-    buf[off + 2u64] = ((v >> 16u64) & 255u64) as u8;
-    buf[off + 3u64] = ((v >> 24u64) & 255u64) as u8;
-    buf[off + 4u64] = ((v >> 32u64) & 255u64) as u8;
-    buf[off + 5u64] = ((v >> 40u64) & 255u64) as u8;
-    buf[off + 6u64] = ((v >> 48u64) & 255u64) as u8;
-    buf[off + 7u64] = ((v >> 56u64) & 255u64) as u8;
+    buffer[offset] = (value & 255u64) as u8;
+    buffer[offset + 1u64] = ((value >> 8u64) & 255u64) as u8;
+    buffer[offset + 2u64] = ((value >> 16u64) & 255u64) as u8;
+    buffer[offset + 3u64] = ((value >> 24u64) & 255u64) as u8;
+    buffer[offset + 4u64] = ((value >> 32u64) & 255u64) as u8;
+    buffer[offset + 5u64] = ((value >> 40u64) & 255u64) as u8;
+    buffer[offset + 6u64] = ((value >> 48u64) & 255u64) as u8;
+    buffer[offset + 7u64] = ((value >> 56u64) & 255u64) as u8;
 }
 
 // Canonical little-endian site identity encoding matching Rust `encode_value_definition_site_identity`.
 public machine encode_value_definition_site_identity(
     site: ValueDefinitionSite
 ) -> EncodedSiteIdentity {
-    mutable out: EncodedSiteIdentity;
+    mutable encoded: EncodedSiteIdentity;
     match site.kind {
         0u8 -> {
-            out.len = 5u64;
-            out.bytes[0] = 0u8;
-            put_u32_le(@mutable out.bytes[..], 1u64, site.position_or_node);
-            out
+            encoded.len = 5u64;
+            encoded.bytes[0] = 0u8;
+            put_u32_le(@mutable encoded.bytes[..], 1u64, site.position_or_node);
+            encoded
         },
         1u8 -> {
-            out.len = 13u64;
-            out.bytes[0] = 1u8;
-            put_u64_le(@mutable out.bytes[..], 1u64, site.block);
-            put_u32_le(@mutable out.bytes[..], 9u64, site.position_or_node);
-            out
+            encoded.len = 13u64;
+            encoded.bytes[0] = 1u8;
+            put_u64_le(@mutable encoded.bytes[..], 1u64, site.block);
+            put_u32_le(@mutable encoded.bytes[..], 9u64, site.position_or_node);
+            encoded
         },
         2u8 -> {
-            out.len = 13u64;
-            out.bytes[0] = 2u8;
-            put_u64_le(@mutable out.bytes[..], 1u64, site.block);
-            put_u32_le(@mutable out.bytes[..], 9u64, site.position_or_node);
-            out
+            encoded.len = 13u64;
+            encoded.bytes[0] = 2u8;
+            put_u64_le(@mutable encoded.bytes[..], 1u64, site.block);
+            put_u32_le(@mutable encoded.bytes[..], 9u64, site.position_or_node);
+            encoded
         },
         _ -> {
-            out.len = 0u64;
-            out
+            encoded.len = 0u64;
+            encoded
         }
     }
 }
