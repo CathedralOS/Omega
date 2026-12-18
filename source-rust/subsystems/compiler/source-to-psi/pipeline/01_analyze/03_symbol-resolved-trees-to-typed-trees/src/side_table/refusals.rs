@@ -120,21 +120,16 @@ impl SideTableTyper<'_> {
                 _ => return None,
             },
             TypeKind::Data | TypeKind::GenericInstance => {
-                let name = self
-                    .data_names
-                    .iter()
-                    .find(|(symbol, _)| *symbol == row.data_first)
-                    .map(|(_, name)| name.as_str())
-                    .or_else(|| {
-                        self.ast.roots.items.iter().find_map(|&handle| {
-                            let Item::Conformance(declaration) = self.ast.items.item(handle) else {
-                                return None;
-                            };
-                            let symbol = self.resolved.item_symbol(self.dense_index, handle)?;
-                            (symbol.raw() == row.data_first)
-                                .then_some(declaration.alias.as_ref()?.as_str(self.ast))
-                        })
-                    })?;
+                let name = self.data_names.get(row.data_first).copied().or_else(|| {
+                    self.ast.roots.items.iter().find_map(|&handle| {
+                        let Item::Conformance(declaration) = self.ast.items.item(handle) else {
+                            return None;
+                        };
+                        let symbol = self.resolved.item_symbol(self.dense_index, handle)?;
+                        (symbol.raw() == row.data_first)
+                            .then_some(declaration.alias.as_ref()?.as_str(self.ast))
+                    })
+                })?;
                 // Keep the written qualifier only for a matching declaration.
                 // An alias may expand to a different owner and argument list.
                 let written = annotation

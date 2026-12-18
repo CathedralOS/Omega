@@ -11776,7 +11776,7 @@ mod contract_tests {
             super::SideTableContext::new(&syntax, &dense_index, &resolved, &typed, &prepared);
         let mut context = context;
         context.bind_symbol_item(domain.raw(), domain_item);
-        context.bind_domain(domain.raw(), "Nonnegative".to_owned(), domain_item);
+        context.bind_domain(domain.raw(), "Nonnegative", domain_item);
 
         // Positive twin: qualified field `i32 in Nonnegative` matches `bounded(value: i32 in Nonnegative)`.
         let mut positive_scope = super::ClauseScope::for_data_record(

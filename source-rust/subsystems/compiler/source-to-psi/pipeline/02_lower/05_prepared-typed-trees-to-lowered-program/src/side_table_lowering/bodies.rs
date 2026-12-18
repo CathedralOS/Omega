@@ -6535,9 +6535,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             } => self
                                 .context
                                 .contract_signatures
-                                .iter()
-                                .find(|(id, _)| id == contract)
-                                .map(|&(_, sig_handle)| {
+                                .get(contract.get())
+                                .copied()
+                                .map(|sig_handle| {
                                     let ret = self
                                         .context
                                         .syntax

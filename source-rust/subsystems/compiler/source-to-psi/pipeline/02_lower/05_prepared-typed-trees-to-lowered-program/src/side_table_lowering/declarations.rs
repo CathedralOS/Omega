@@ -1463,11 +1463,11 @@ fn index_item_tree(
             }
         }
         Item::Domain(domain_def) => {
-            let domain_name = domain_def.name.as_str(context.syntax).to_owned();
+            let domain_name = domain_def.name.as_str(context.syntax);
             context.bind_domain(symbol_id, domain_name, item_handle);
         }
         Item::Const(const_def) => {
-            let const_name = const_def.name.as_str(context.syntax).to_owned();
+            let const_name = const_def.name.as_str(context.syntax);
             context.bind_const_item(const_name, item_handle);
         }
         Item::TypeAlias(alias) => {
