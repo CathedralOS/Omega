@@ -1327,6 +1327,7 @@ fn compile_product_for_extent_target(
     struct PreparedSideTableEntryContract<'a> {
         target_name: &'a str,
         boundary_schema: &'a str,
+        semantic_arrival_requirement: &'a str,
         physical_arrival_requirement: Option<String>,
         physical_parameters: Vec<String>,
         physical_result: Option<String>,
@@ -1371,12 +1372,11 @@ fn compile_product_for_extent_target(
         }
     }
     for binding in &prepared_product.root_bindings {
-        let Some(profile) = source
-            .product
-            .targets
-            .iter()
-            .find(|profile| profile.entry_slot_for_binding(&binding.slot).is_some())
-        else {
+        let Some((profile, slot)) = source.product.targets.iter().find_map(|profile| {
+            profile
+                .entry_slot_for_binding(&binding.slot)
+                .map(|slot| (profile, slot))
+        }) else {
             continue;
         };
         if !source.product.calling_targets.is_empty()
@@ -1384,9 +1384,10 @@ fn compile_product_for_extent_target(
         {
             continue;
         }
-        let (Some(contract), Some(boundary_schema)) =
-            (profile.entry_contract.as_ref(), profile.boundary_schema)
-        else {
+        let (Some(contract), Some(boundary_schema)) = (
+            profile.entry_contract.as_ref(),
+            slot.boundary_schema.or(profile.boundary_schema),
+        ) else {
             continue;
         };
         if prepared_entry_contracts
@@ -1429,6 +1430,7 @@ fn compile_product_for_extent_target(
         prepared_entry_contracts.push(PreparedSideTableEntryContract {
             target_name: profile.name,
             boundary_schema,
+            semantic_arrival_requirement: slot.entry.semantic_arrival_requirement,
             physical_arrival_requirement,
             physical_parameters,
             physical_result,
@@ -1844,9 +1846,14 @@ fn compile_product_for_extent_target(
             });
         }
     }
-    let (mut elaboration, mathematics, mut extra_root_machines, lowered_requirements) =
-        timings.record_result(stages::LOWER, || {
-            prepared_typed_trees_to_lowered_program::lower_from_side_tables_with_extra_roots_and_conformances(
+    let (
+        mut elaboration,
+        mathematics,
+        mut extra_root_machines,
+        lowered_requirements,
+        collected_calls,
+    ) = timings.record_result(stages::LOWER, || {
+            prepared_typed_trees_to_lowered_program::lower_from_side_tables_with_extra_roots_conformances_and_calls(
                 prepared_typed_trees_to_lowered_program::SideTableLoweringInput {
                     syntax: &typed.ast,
                     dense_index: &typed.dense_index,
@@ -1909,7 +1916,7 @@ fn compile_product_for_extent_target(
             prepared_typed_trees_to_lowered_program::SideTableEntryContractInput {
                 target_name: entry.target_name,
                 boundary_schema: entry.boundary_schema,
-                semantic_arrival_requirement: "ProgramStorageEntry::enter",
+                semantic_arrival_requirement: entry.semantic_arrival_requirement,
                 physical_arrival_requirement: entry.physical_arrival_requirement.as_deref(),
                 physical_parameters: &physical_param_pool[start..end],
                 physical_result: entry.physical_result.as_deref(),
@@ -2210,11 +2217,17 @@ fn compile_product_for_extent_target(
         Ok::<_, Vec<Diagnostic>>(Arc::new(sealed))
     })?;
 
+    let dependency_calls = build_side_table_dependency_calls(
+        checked.program().elaboration(),
+        &collected_calls,
+        &source.parsed.imports,
+    );
     let summary = checked_program_to_psi::AcceptedTerminalSummary::from_checked_program(
         Arc::clone(checked.program()),
         terminal_codec::TerminalPublication::Portable,
     )
-    .with_source_map(Arc::clone(&source.parsed.files));
+    .with_source_map(Arc::clone(&source.parsed.files))
+    .with_dependency_calls(dependency_calls);
 
     let native_supplies = complete_native_supplies(
         &prepared_product.native_supplies,
@@ -3188,6 +3201,102 @@ fn validate_side_table_declaration_scope(
     }
 
     Ok(())
+}
+
+fn build_side_table_dependency_calls(
+    elaboration: &terminal_check_tables::program::Elaboration,
+    collected_calls: &[prepared_typed_trees_to_lowered_program::SideTableCallSite],
+    imports: &[crate::source_symbols::SourceScopedTopLevelBinding],
+) -> Vec<lowered_source_publication::SourceDependencyCallSummary> {
+    use semantic_vocabulary::{
+        InvocationSite, SourceLocator, dependency_reach::DependencyCallOrigin,
+    };
+
+    if collected_calls.is_empty() || imports.is_empty() {
+        return Vec::new();
+    }
+    let span_key =
+        |span: source_text::SourceSpan| (span.source_id.0, span.span.start, span.span.end);
+    let mut calls_by_span: Vec<((usize, usize, usize), &str)> = collected_calls
+        .iter()
+        .map(|call| (span_key(call.span), call.path.as_str()))
+        .collect();
+    calls_by_span.sort_unstable();
+    calls_by_span.dedup();
+
+    let mut summaries = Vec::new();
+    for machine in &elaboration.module.machines {
+        let Some(machine_sources) = elaboration.sources.get(machine.id) else {
+            continue;
+        };
+        let sites = machine
+            .module_invocations()
+            .map(|invocation| invocation.site)
+            .chain(
+                machine
+                    .boundary_invocations()
+                    .map(|invocation| invocation.site),
+            );
+        for site in sites {
+            let span = match site {
+                InvocationSite::Operation(operation) => machine_sources
+                    .operations
+                    .get(operation)
+                    .and_then(|origin| origin.span()),
+                InvocationSite::ExternalCompletion(edge) | InvocationSite::InvokeNoNormal(edge) => {
+                    machine_sources
+                        .edges
+                        .get(edge)
+                        .and_then(|origin| origin.span())
+                }
+                InvocationSite::Cleanup { .. } => None,
+            };
+            let Some(span) = span else {
+                continue;
+            };
+            let key = span_key(span);
+            let start = calls_by_span.partition_point(|&(candidate, _)| candidate < key);
+            let mut matching_paths = calls_by_span[start..]
+                .iter()
+                .take_while(|&&(candidate, _)| candidate == key);
+            let Some(&(_, path)) = matching_paths.next() else {
+                continue;
+            };
+            if matching_paths.next().is_some() {
+                continue;
+            }
+            let Some(alias) = SourceLocator::parse(path).and_then(|locator| locator.alias) else {
+                continue;
+            };
+            let mut bindings = imports.iter().filter(|binding| {
+                binding.reference_source() == span.source_id
+                    && binding
+                        .file_import_alias()
+                        .is_some_and(|(file, _)| file == alias)
+            });
+            let Some(binding) = bindings.next() else {
+                continue;
+            };
+            if bindings.next().is_some() {
+                continue;
+            }
+            let origin =
+                binding
+                    .dependency()
+                    .map(|(dep_alias, dep_package)| DependencyCallOrigin {
+                        alias: dep_alias.to_owned(),
+                        package: dep_package,
+                    });
+            summaries.push(lowered_source_publication::SourceDependencyCallSummary {
+                machine: machine.id,
+                site,
+                path: path.to_owned(),
+                span,
+                origin,
+            });
+        }
+    }
+    summaries
 }
 
 #[cfg(test)]

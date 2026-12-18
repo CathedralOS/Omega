@@ -106,6 +106,9 @@ impl DeclarationUsageAdvisories {
                 used_symbols.push(symbol_id);
             }
         }
+        for symbol in resolved.static_machine_symbols() {
+            used_symbols.push(symbol.raw());
+        }
         for call in &prepared.closed_calls {
             if let prepared_source::side_table::PreparedCallTarget::Machine { spec_id } =
                 call.target

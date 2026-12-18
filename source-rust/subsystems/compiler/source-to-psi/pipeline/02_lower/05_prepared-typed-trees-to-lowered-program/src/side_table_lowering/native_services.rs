@@ -1067,6 +1067,34 @@ pub fn attach_native_services(
                 });
             updated_schemas = true;
         }
+        if let Some(pkg) = surface.trait_package_identity {
+            use application_identity::type_identity::encoding::{
+                CoordinateTag, atom, byte_atom, compound,
+            };
+            use application_identity::type_identity::vocabulary::{NameForm, OwnerForm};
+            let canonical_decl = identities.intern(&compound(
+                NameForm::Nominal,
+                [
+                    byte_atom(OwnerForm::Package, &pkg.digest()),
+                    atom(CoordinateTag::Path, owner_name),
+                ],
+            ));
+            if canonical_decl != owner_declaration
+                && !module.interfaces.service_schemas.iter().any(|schema| {
+                    schema.declaration == canonical_decl && schema.application == service_identity
+                })
+            {
+                module
+                    .interfaces
+                    .service_schemas
+                    .push(TerminalServiceSchema {
+                        declaration: canonical_decl,
+                        application: service_identity,
+                        surface: Arc::clone(surface),
+                    });
+                updated_schemas = true;
+            }
+        }
         let (abi_requirement_text, abi_static_operands): (
             String,
             Vec<(

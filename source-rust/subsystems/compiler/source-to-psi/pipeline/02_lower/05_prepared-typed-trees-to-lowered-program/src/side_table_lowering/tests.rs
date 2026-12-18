@@ -621,8 +621,16 @@ fn entry_signatures_keep_complete_structural_backing() {
     );
     assert_eq!(
         methods[1].declared_type_signature,
-        service_surface::declared_type_signature(["u64", "address", "i32"].into_iter(), "i32")
-            .unwrap()
+        service_surface::declared_type_signature(
+            [
+                "named(name(u64))",
+                "named(name(address))",
+                "named(name(i32))",
+            ]
+            .into_iter(),
+            "named(name(i32))",
+        )
+        .unwrap()
     );
 
     let signatures = &elaboration.module.interfaces.calling_abi_signatures;

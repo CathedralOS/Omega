@@ -275,7 +275,14 @@ pub(super) fn collect_reachable_machine_sources(
         for spec_slot in 0..context.prepared.specialization_count() {
             let spec_id = SpecId::from_zero_based(spec_slot);
             let spec_entry = context.prepared.specs[spec_slot];
-            if context.machine_source_for_symbol(spec_entry.declaration_symbol_id) != Some(source) {
+            if (!default_methods.is_empty()
+                && !inactive_specs.is_empty()
+                && !spec_entry.type_args.is_empty()
+                && inactive_specs[spec_slot]
+                && Some(spec_id) != entry_spec)
+                || context.machine_source_for_symbol(spec_entry.declaration_symbol_id)
+                    != Some(source)
+            {
                 continue;
             }
             // A generic call through an implementation binder names a trait

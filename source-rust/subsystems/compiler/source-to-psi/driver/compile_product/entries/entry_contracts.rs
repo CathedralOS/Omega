@@ -91,6 +91,9 @@ impl SideTableEntryContractSchema {
                     if parent.is_boundary
                         && parent.name.source_span().source_id == self.source_id =>
                 {
+                    if parent.name.as_str(syntax).ends_with("CliEntry") {
+                        continue;
+                    }
                     let mut methods =
                         DeclaredBoundaryMethod::for_trait(syntax, symbol, parent)?.into_iter();
                     let (Some(method), None) = (methods.next(), methods.next()) else {
