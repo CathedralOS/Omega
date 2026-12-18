@@ -9400,3 +9400,255 @@ public machine test_byte_capture_and_packed_zero_heapsorts(
         }
     }
 }
+
+public machine test_known_bits_unbounded_slices(
+    _bufs: @mutable TestBufs
+)
+    satisfies AegraphBridgeTests::run
+    crashes? Trap
+{
+    // 80 e-classes (> legacy KB_MAX_CLASSES = 64):
+    //   class 0: Const(0x0F)
+    //   class 1: OtherGpr with range [0..255] (known_zeros = ~0xFF)
+    //   class 2: SHL_IMM(class 1, 4) (low 4 bits known zero -> disjoint from 0x0F)
+    //   class 3: Const(0xFF)
+    //   classes 4..79 (76 classes, 4 nodes each):
+    //     - ADD(0, 2) -> disjoint bits -> emits KB_OP_OR equiv
+    //     - XOR(0, 2) -> disjoint bits -> emits KB_OP_OR equiv (152 total equivs > KB_MAX_OUTPUTS = 128!)
+    //     - AND(1, 3) -> identity -> emits union to class 1
+    //     - ZEXT(1, width=8) -> identity -> emits union to class 1 (152 total unions > KB_MAX_OUTPUTS = 128!)
+    mutable classes: [|kb|::KnownBitsClassInfo; 80];
+    mutable nodes: [|kb|::KnownBitsNode; 308];
+    mutable canon: [u32; 80];
+
+    nodes[0u64] = |kb|::KnownBitsNode {
+        op_kind: |kb|::KB_OP_CONST,
+        child_count: 0u8,
+        child0: 0u32,
+        child1: 0u32,
+        const_value: 0x0Fu64,
+        imm_u32: 0u32,
+        shift_amount: 0u8,
+        bit_width: 0u8
+    };
+    nodes[1u64] = |kb|::KnownBitsNode {
+        op_kind: |kb|::KB_OP_OTHER_GPR,
+        child_count: 0u8,
+        child0: 0u32,
+        child1: 0u32,
+        const_value: 0u64,
+        imm_u32: 0u32,
+        shift_amount: 0u8,
+        bit_width: 0u8
+    };
+    nodes[2u64] = |kb|::KnownBitsNode {
+        op_kind: |kb|::KB_OP_SHL_IMM,
+        child_count: 1u8,
+        child0: 1u32,
+        child1: 0u32,
+        const_value: 0u64,
+        imm_u32: 0u32,
+        shift_amount: 4u8,
+        bit_width: 0u8
+    };
+    nodes[3u64] = |kb|::KnownBitsNode {
+        op_kind: |kb|::KB_OP_CONST,
+        child_count: 0u8,
+        child0: 0u32,
+        child1: 0u32,
+        const_value: 0xFFu64,
+        imm_u32: 0u32,
+        shift_amount: 0u8,
+        bit_width: 0u8
+    };
+
+    classes[0u64] = |kb|::KnownBitsClassInfo {
+        nodes_start: 0u32,
+        nodes_len: 1u32,
+        has_value_range: false,
+        range_min_negative: false,
+        range_max_negative: false,
+        range_min: 0u64,
+        range_max: 0u64,
+        has_const_val: true
+    };
+    classes[1u64] = |kb|::KnownBitsClassInfo {
+        nodes_start: 1u32,
+        nodes_len: 1u32,
+        has_value_range: true,
+        range_min_negative: false,
+        range_max_negative: false,
+        range_min: 0u64,
+        range_max: 255u64,
+        has_const_val: false
+    };
+    classes[2u64] = |kb|::KnownBitsClassInfo {
+        nodes_start: 2u32,
+        nodes_len: 1u32,
+        has_value_range: false,
+        range_min_negative: false,
+        range_max_negative: false,
+        range_min: 0u64,
+        range_max: 0u64,
+        has_const_val: false
+    };
+    classes[3u64] = |kb|::KnownBitsClassInfo {
+        nodes_start: 3u32,
+        nodes_len: 1u32,
+        has_value_range: false,
+        range_min_negative: false,
+        range_max_negative: false,
+        range_min: 0u64,
+        range_max: 0u64,
+        has_const_val: true
+    };
+    canon[0u64] = 0u32;
+    canon[1u64] = 1u32;
+    canon[2u64] = 2u32;
+    canon[3u64] = 3u32;
+    fill_76_classes(@mutable classes[..], @mutable nodes[..], @mutable canon[..], 4u64);
+
+    mutable facts: [|kb|::KnownBits; 80];
+    mutable topo_state: [u8; 80];
+    mutable stack_class: [u32; 80];
+    mutable stack_cursor: [u32; 80];
+    mutable stack_slot: [u8; 80];
+    mutable topo_order: [u32; 80];
+    mutable equivs: [|kb|::KnownBitsEquiv; 160];
+    mutable unions: [|kb|::KnownBitsUnion; 160];
+
+    let res: |kb|::KnownBitsSliceResult = |abe|::ab_collect_known_bits_slice(
+        @classes[..],
+        @nodes[..],
+        @canon[..],
+        @mutable facts[..],
+        @mutable topo_state[..],
+        @mutable stack_class[..],
+        @mutable stack_cursor[..],
+        @mutable stack_slot[..],
+        @mutable topo_order[..],
+        @mutable equivs[..],
+        @mutable unions[..]
+    );
+    require_true(res.ok && !res.overflowed && res.topo_order_count == 80u64 && res.equiv_count == 152u64 && res.union_count == 152u64);
+    require_true(facts[79u64].known_ones == 0x0Fu64);
+    require_true(equivs[151u64].class_id == 79u32 && equivs[151u64].op_kind == |kb|::KB_OP_OR);
+    require_true(unions[151u64].class_id == 79u32 && unions[151u64].target_class == 1u32);
+
+    // Negative twin 1: undersized per-class workspace slice fails closed.
+    let small_facts: |kb|::KnownBitsSliceResult = |kb|::collect_known_bits_slice(
+        @classes[..],
+        @nodes[..],
+        @canon[..],
+        @mutable facts[0u64..79u64],
+        @mutable topo_state[..],
+        @mutable stack_class[..],
+        @mutable stack_cursor[..],
+        @mutable stack_slot[..],
+        @mutable topo_order[..],
+        @mutable equivs[..],
+        @mutable unions[..]
+    );
+    require_true(!small_facts.ok && small_facts.overflowed && small_facts.topo_order_count == 0u64);
+
+    // Negative twin 2: undersized equivs output slice reports overflow fail-closed.
+    let small_equivs: |kb|::KnownBitsSliceResult = |kb|::collect_known_bits_slice(
+        @classes[..],
+        @nodes[..],
+        @canon[..],
+        @mutable facts[..],
+        @mutable topo_state[..],
+        @mutable stack_class[..],
+        @mutable stack_cursor[..],
+        @mutable stack_slot[..],
+        @mutable topo_order[..],
+        @mutable equivs[0u64..100u64],
+        @mutable unions[..]
+    );
+    require_true(!small_equivs.ok && small_equivs.overflowed && small_equivs.equiv_count == 100u64 && small_equivs.union_count == 152u64);
+
+    // Negative twin 3: undersized unions output slice reports overflow fail-closed.
+    let small_unions: |kb|::KnownBitsSliceResult = |kb|::collect_known_bits_slice(
+        @classes[..],
+        @nodes[..],
+        @canon[..],
+        @mutable facts[..],
+        @mutable topo_state[..],
+        @mutable stack_class[..],
+        @mutable stack_cursor[..],
+        @mutable stack_slot[..],
+        @mutable topo_order[..],
+        @mutable equivs[..],
+        @mutable unions[0u64..100u64]
+    );
+    require_true(!small_unions.ok && small_unions.overflowed && small_unions.equiv_count == 152u64 && small_unions.union_count == 100u64);
+
+    machine fill_76_classes(
+        out_classes: @mutable [|kb|::KnownBitsClassInfo],
+        out_nodes: @mutable [|kb|::KnownBitsNode],
+        out_canon: @mutable [u32],
+        c: u64
+    )
+        requires out_classes.length == 80u64 && out_nodes.length == 308u64 && out_canon.length == 80u64 && c >= 4u64 && c <= 80u64
+        terminates by 80u64 - c
+    {
+        transition c < 80u64 {
+            false -> {},
+            true -> {
+                let base: u64 = 4u64 + (c - 4u64) * 4u64;
+                out_nodes[base] = |kb|::KnownBitsNode {
+                    op_kind: |kb|::KB_OP_ADD,
+                    child_count: 2u8,
+                    child0: 0u32,
+                    child1: 2u32,
+                    const_value: 0u64,
+                    imm_u32: 0u32,
+                    shift_amount: 0u8,
+                    bit_width: 0u8
+                };
+                out_nodes[base + 1u64] = |kb|::KnownBitsNode {
+                    op_kind: |kb|::KB_OP_XOR,
+                    child_count: 2u8,
+                    child0: 0u32,
+                    child1: 2u32,
+                    const_value: 0u64,
+                    imm_u32: 0u32,
+                    shift_amount: 0u8,
+                    bit_width: 0u8
+                };
+                out_nodes[base + 2u64] = |kb|::KnownBitsNode {
+                    op_kind: |kb|::KB_OP_AND,
+                    child_count: 2u8,
+                    child0: 1u32,
+                    child1: 3u32,
+                    const_value: 0u64,
+                    imm_u32: 0u32,
+                    shift_amount: 0u8,
+                    bit_width: 0u8
+                };
+                out_nodes[base + 3u64] = |kb|::KnownBitsNode {
+                    op_kind: |kb|::KB_OP_ZEXT,
+                    child_count: 1u8,
+                    child0: 1u32,
+                    child1: 0u32,
+                    const_value: 0u64,
+                    imm_u32: 0u32,
+                    shift_amount: 0u8,
+                    bit_width: 8u8
+                };
+                out_classes[c] = |kb|::KnownBitsClassInfo {
+                    nodes_start: base as u32,
+                    nodes_len: 4u32,
+                    has_value_range: false,
+                    range_min_negative: false,
+                    range_max_negative: false,
+                    range_min: 0u64,
+                    range_max: 0u64,
+                    has_const_val: false
+                };
+                out_canon[c] = c as u32;
+                fill_76_classes(out_classes, out_nodes, out_canon, c + 1u64)
+            }
+        }
+    }
+}
