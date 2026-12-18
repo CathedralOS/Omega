@@ -27,3 +27,51 @@ public machine runtime_spill_slots_uf_find(
 {
     |sl|::uf_find(parent, member)
 }
+
+public machine runtime_spill_slots_bucket_window_positions(
+    window_count: u64,
+    positions: @[|sl|::WindowPositionEntry],
+    offsets_out: @mutable [u64],
+    cursors: @mutable [u64],
+    bucketed_out: @mutable [|sl|::WindowPositionEntry]
+) -> u64
+    requires window_count <= |sl|::MAX_SPILL_BUCKETS
+        && window_count < offsets_out.length
+        && window_count <= cursors.length
+        && positions.length <= bucketed_out.length
+        && positions.length <= |sl|::MAX_SPILL_BUCKETS
+{
+    |sl|::bucket_window_positions(window_count, positions, offsets_out, cursors, bucketed_out)
+}
+
+public machine runtime_spill_slots_bucket_valid_slot_accesses(
+    slot_count: u64,
+    invalid_slots: @[bool],
+    raw_accesses: @[|sl|::RawSlotAccessEntry],
+    offsets_out: @mutable [u64],
+    cursors: @mutable [u64],
+    bucketed_out: @mutable [|sl|::RawSlotAccessEntry]
+) -> u64
+    requires slot_count <= |sl|::MAX_SPILL_BUCKETS
+        && slot_count <= invalid_slots.length
+        && slot_count < offsets_out.length
+        && slot_count <= cursors.length
+        && raw_accesses.length <= bucketed_out.length
+        && raw_accesses.length <= |sl|::MAX_SPILL_BUCKETS
+{
+    |sl|::bucket_valid_slot_accesses(slot_count, invalid_slots, raw_accesses, offsets_out, cursors, bucketed_out)
+}
+
+public machine runtime_spill_slots_compute_reaching_entries_multiword(
+    last_def: @[u32],
+    succ_offsets: @[u64],
+    succ_targets: @[u64],
+    words_per_block: u64,
+    entry_words: @mutable [u64],
+    state_scratch: @mutable [u64],
+    queued: @mutable [bool],
+    queue: @mutable [u64],
+    budget: u64
+) -> bool {
+    |sl|::compute_reaching_entries_multiword(last_def, succ_offsets, succ_targets, words_per_block, entry_words, state_scratch, queued, queue, budget)
+}
