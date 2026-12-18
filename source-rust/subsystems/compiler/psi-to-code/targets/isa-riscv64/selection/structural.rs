@@ -14,6 +14,37 @@ use terminal_psi::{
     StructuralTypeShape, TerminalIdentityIndex, control_flow::ByteSequenceOperand,
 };
 
+const fn scalar_load_access(bits: u16, is_signed: bool) -> Access {
+    match (bits, is_signed) {
+        (1..=8, true) => Access::ByteSigned,
+        (1..=8, false) => Access::Byte,
+        (9..=16, true) => Access::HalfSigned,
+        (9..=16, false) => Access::Half,
+        (17..=32, true) => Access::WordSigned,
+        (17..=32, false) => Access::Word,
+        _ => Access::Double,
+    }
+}
+
+const fn scalar_store_access(bits: u16) -> Access {
+    match bits {
+        1..=8 => Access::Byte,
+        9..=16 => Access::Half,
+        17..=32 => Access::Word,
+        _ => Access::Double,
+    }
+}
+
+const fn tag_access_for_bytes(byte_size: u32) -> Option<Access> {
+    match byte_size {
+        1 => Some(Access::Byte),
+        2 => Some(Access::Half),
+        4 => Some(Access::Word),
+        8 => Some(Access::Double),
+        _ => None,
+    }
+}
+
 impl Selector<'_> {
     fn is_view_descriptor_type(&self, ty: StructuralTypeId) -> bool {
         let Some(resolver) = &self.resolver else {
@@ -408,15 +439,7 @@ impl Selector<'_> {
             ClosedScalarType::Integer(integer) => {
                 let bits = integer.bits();
                 let is_signed = integer.sign() == IntegerSign::Signed;
-                let access = match (bits, is_signed) {
-                    (1..=8, true) => Access::ByteSigned,
-                    (1..=8, false) => Access::Byte,
-                    (9..=16, true) => Access::HalfSigned,
-                    (9..=16, false) => Access::Half,
-                    (17..=32, true) => Access::WordSigned,
-                    (17..=32, false) => Access::Word,
-                    _ => Access::Double,
-                };
+                let access = scalar_load_access(bits, is_signed);
                 if matches!(bits, 8 | 16 | 32 | 64) {
                     self.unary(Operation::Load(access, offset), destination, base);
                 } else {
@@ -449,12 +472,7 @@ impl Selector<'_> {
                 self.emit(Operation::Store(Access::Byte, offset), NONE, base, source);
             }
             ClosedScalarType::Integer(integer) => {
-                let access = match integer.bits() {
-                    1..=8 => Access::Byte,
-                    9..=16 => Access::Half,
-                    17..=32 => Access::Word,
-                    _ => Access::Double,
-                };
+                let access = scalar_store_access(integer.bits());
                 self.emit(Operation::Store(access, offset), NONE, base, source);
             }
             ClosedScalarType::IeeeFloat(format) => {
@@ -468,6 +486,37 @@ impl Selector<'_> {
             ClosedScalarType::Callable(_) => {
                 self.emit(Operation::Store(Access::Double, offset), NONE, base, source);
             }
+        }
+    }
+
+    fn copy_tail_bytes(&mut self, dst: Register, src: Register, mut offset: i64, total: i64) {
+        if offset + 4 <= total {
+            self.unary(Operation::Load(Access::Word, offset), THIRD, src);
+            self.emit(Operation::Store(Access::Word, offset), NONE, dst, THIRD);
+            offset += 4;
+        }
+        if offset + 2 <= total {
+            self.unary(Operation::Load(Access::Half, offset), THIRD, src);
+            self.emit(Operation::Store(Access::Half, offset), NONE, dst, THIRD);
+            offset += 2;
+        }
+        if offset < total {
+            self.unary(Operation::Load(Access::Byte, offset), THIRD, src);
+            self.emit(Operation::Store(Access::Byte, offset), NONE, dst, THIRD);
+        }
+    }
+
+    fn zero_tail_bytes(&mut self, dst: Register, mut offset: i64, total: i64) {
+        if offset + 4 <= total {
+            self.emit(Operation::Store(Access::Word, offset), NONE, dst, NONE);
+            offset += 4;
+        }
+        if offset + 2 <= total {
+            self.emit(Operation::Store(Access::Half, offset), NONE, dst, NONE);
+            offset += 2;
+        }
+        if offset < total {
+            self.emit(Operation::Store(Access::Byte, offset), NONE, dst, NONE);
         }
     }
 
@@ -485,44 +534,29 @@ impl Selector<'_> {
                 self.emit(Operation::Store(Access::Double, offset), NONE, dst, THIRD);
                 offset += 8;
             }
-            while offset < total {
-                self.unary(Operation::Load(Access::Byte, offset), THIRD, src);
-                self.emit(Operation::Store(Access::Byte, offset), NONE, dst, THIRD);
-                offset += 1;
-            }
+            self.copy_tail_bytes(dst, src, offset, total);
             return;
         }
-        // Loop for larger structs/arrays using THIRD (counter), AUX (src cursor), AUX2 (dst cursor).
+        // Word loop for bulk 8-byte chunks + inline power-of-two tail copy.
+        let word_bytes = i64::from(byte_size & !7);
+        let tail_bytes = i64::from(byte_size & 7);
         self.copy(AUX, src);
         self.copy(AUX2, dst);
-        self.constant(THIRD, i64::from(byte_size));
+        self.constant(THIRD, word_bytes);
         let loop_head = self.label();
-        let byte_loop = self.label();
         let done = self.label();
         self.simple(Operation::Label(loop_head));
-        self.constant(TEMP, 8);
-        self.emit(
-            Operation::Branch(Condition::LessUnsigned, byte_loop),
-            NONE,
-            THIRD,
-            TEMP,
-        );
+        self.emit(Operation::Branch(Condition::Equal, done), NONE, THIRD, NONE);
         self.unary(Operation::Load(Access::Double, 0), TEMP, AUX);
         self.emit(Operation::Store(Access::Double, 0), NONE, AUX2, TEMP);
         self.unary(Operation::AddImmediate(8), AUX, AUX);
         self.unary(Operation::AddImmediate(8), AUX2, AUX2);
         self.unary(Operation::AddImmediate(-8), THIRD, THIRD);
         self.simple(Operation::Jump(loop_head));
-
-        self.simple(Operation::Label(byte_loop));
-        self.emit(Operation::Branch(Condition::Equal, done), NONE, THIRD, NONE);
-        self.unary(Operation::Load(Access::Byte, 0), TEMP, AUX);
-        self.emit(Operation::Store(Access::Byte, 0), NONE, AUX2, TEMP);
-        self.unary(Operation::AddImmediate(1), AUX, AUX);
-        self.unary(Operation::AddImmediate(1), AUX2, AUX2);
-        self.unary(Operation::AddImmediate(-1), THIRD, THIRD);
-        self.simple(Operation::Jump(byte_loop));
         self.simple(Operation::Label(done));
+        if tail_bytes > 0 {
+            self.copy_tail_bytes(AUX2, AUX, 0, tail_bytes);
+        }
     }
 
     pub(super) fn zero_bytes(&mut self, dst: Register, byte_size: u32) {
@@ -536,23 +570,25 @@ impl Selector<'_> {
                 self.emit(Operation::Store(Access::Double, offset), NONE, dst, NONE);
                 offset += 8;
             }
-            while offset < total {
-                self.emit(Operation::Store(Access::Byte, offset), NONE, dst, NONE);
-                offset += 1;
-            }
+            self.zero_tail_bytes(dst, offset, total);
             return;
         }
+        let word_bytes = i64::from(byte_size & !7);
+        let tail_bytes = i64::from(byte_size & 7);
         self.copy(AUX2, dst);
-        self.constant(THIRD, i64::from(byte_size));
+        self.constant(THIRD, word_bytes);
         let loop_head = self.label();
         let done = self.label();
         self.simple(Operation::Label(loop_head));
         self.emit(Operation::Branch(Condition::Equal, done), NONE, THIRD, NONE);
-        self.emit(Operation::Store(Access::Byte, 0), NONE, AUX2, NONE);
-        self.unary(Operation::AddImmediate(1), AUX2, AUX2);
-        self.unary(Operation::AddImmediate(-1), THIRD, THIRD);
+        self.emit(Operation::Store(Access::Double, 0), NONE, AUX2, NONE);
+        self.unary(Operation::AddImmediate(8), AUX2, AUX2);
+        self.unary(Operation::AddImmediate(-8), THIRD, THIRD);
         self.simple(Operation::Jump(loop_head));
         self.simple(Operation::Label(done));
+        if tail_bytes > 0 {
+            self.zero_tail_bytes(AUX2, 0, tail_bytes);
+        }
     }
 
     fn init_record_fields(
@@ -661,13 +697,8 @@ impl Selector<'_> {
         }
         self.emit(Operation::StoreLocal(base_slot), NONE, NONE, SECOND);
 
-        let tag_access = match layout.tag_shape.byte_size {
-            1 => Access::Byte,
-            2 => Access::Half,
-            4 => Access::Word,
-            8 => Access::Double,
-            _ => return Err("unsupported RISC-V sum tag width".into()),
-        };
+        let tag_access = tag_access_for_bytes(layout.tag_shape.byte_size)
+            .ok_or("unsupported RISC-V sum tag width")?;
 
         for case in cases {
             let next_case = self.label();
@@ -679,13 +710,22 @@ impl Selector<'_> {
             );
             match layout.discriminant {
                 SumDiscriminantEncoding::Tagged => {
-                    self.constant(THIRD, case.case_tag as i64);
-                    self.emit(
-                        Operation::Branch(Condition::NotEqual, next_case),
-                        NONE,
-                        TEMP,
-                        THIRD,
-                    );
+                    if case.case_tag == 0 {
+                        self.emit(
+                            Operation::Branch(Condition::NotEqual, next_case),
+                            NONE,
+                            TEMP,
+                            NONE,
+                        );
+                    } else {
+                        self.constant(THIRD, case.case_tag as i64);
+                        self.emit(
+                            Operation::Branch(Condition::NotEqual, next_case),
+                            NONE,
+                            TEMP,
+                            THIRD,
+                        );
+                    }
                 }
                 SumDiscriminantEncoding::ZeroSentinel => {
                     if case.case_tag == 0 {
@@ -798,7 +838,6 @@ impl Selector<'_> {
                 let slot = self.local(res.place)?;
                 self.unary(Operation::AddressLocal(slot), Fixed(A0), NONE);
                 self.zero_bytes(Fixed(A0), shape.byte_size);
-                self.unary(Operation::AddressLocal(slot), Fixed(A0), NONE);
                 self.init_record_fields(Fixed(A0), res.structural_type, None, fields)?;
                 Ok(true)
             }
@@ -812,7 +851,6 @@ impl Selector<'_> {
                 let slot = self.local(res.place)?;
                 self.unary(Operation::AddressLocal(slot), Fixed(A0), NONE);
                 self.zero_bytes(Fixed(A0), layout.shape.byte_size);
-                self.unary(Operation::AddressLocal(slot), Fixed(A0), NONE);
                 let resolver = self
                     .resolver
                     .as_ref()
@@ -833,20 +871,17 @@ impl Selector<'_> {
                     .as_ref()
                     .and_then(|tags| tags.get(case_ordinal).copied())
                     .unwrap_or(case_ordinal as u64);
-                let tag_access = match layout.tag_shape.byte_size {
-                    1 => Access::Byte,
-                    2 => Access::Half,
-                    4 => Access::Word,
-                    8 => Access::Double,
-                    _ => return Err("unsupported RISC-V case tag width".into()),
-                };
-                self.constant(TEMP, tag_value as i64);
-                self.emit(
-                    Operation::Store(tag_access, i64::from(layout.tag_byte_offset)),
-                    NONE,
-                    Fixed(A0),
-                    TEMP,
-                );
+                let tag_access = tag_access_for_bytes(layout.tag_shape.byte_size)
+                    .ok_or("unsupported RISC-V case tag width")?;
+                if tag_value != 0 {
+                    self.constant(TEMP, tag_value as i64);
+                    self.emit(
+                        Operation::Store(tag_access, i64::from(layout.tag_byte_offset)),
+                        NONE,
+                        Fixed(A0),
+                        TEMP,
+                    );
+                }
                 self.init_record_fields(
                     Fixed(A0),
                     res.structural_type,
@@ -868,42 +903,43 @@ impl Selector<'_> {
             } => {
                 let result = result.ok_or("missing case membership result")?;
                 self.address_of_path(*source, path, indices, SECOND)?;
-                let tag_access = match tag_byte_size {
-                    1 => Access::Byte,
-                    2 => Access::Half,
-                    4 => Access::Word,
-                    8 => Access::Double,
-                    _ => return Err("unsupported RISC-V case membership tag width".into()),
-                };
+                let tag_access = tag_access_for_bytes(u32::from(*tag_byte_size))
+                    .ok_or("unsupported RISC-V case membership tag width")?;
                 self.unary(
                     Operation::Load(tag_access, i64::from(*tag_byte_offset)),
-                    TEMP,
+                    SECOND,
                     SECOND,
                 );
-                let is_match = self.label();
                 let done = self.label();
+                self.constant(TEMP, 0);
                 match discriminant {
                     SumDiscriminantEncoding::Tagged => {
-                        self.constant(THIRD, *case_tag as i64);
-                        self.emit(
-                            Operation::Branch(Condition::Equal, is_match),
-                            NONE,
-                            TEMP,
-                            THIRD,
-                        );
+                        if *case_tag == 0 {
+                            self.emit(
+                                Operation::Branch(Condition::NotEqual, done),
+                                NONE,
+                                SECOND,
+                                NONE,
+                            );
+                        } else {
+                            self.constant(THIRD, *case_tag as i64);
+                            self.emit(
+                                Operation::Branch(Condition::NotEqual, done),
+                                NONE,
+                                SECOND,
+                                THIRD,
+                            );
+                        }
                     }
                     SumDiscriminantEncoding::ZeroSentinel => {
-                        let cond = if *case_tag == 0 {
-                            Condition::Equal
-                        } else {
+                        let reject = if *case_tag == 0 {
                             Condition::NotEqual
+                        } else {
+                            Condition::Equal
                         };
-                        self.emit(Operation::Branch(cond, is_match), NONE, TEMP, NONE);
+                        self.emit(Operation::Branch(reject, done), NONE, SECOND, NONE);
                     }
                 }
-                self.constant(TEMP, 0);
-                self.simple(Operation::Jump(done));
-                self.simple(Operation::Label(is_match));
                 self.constant(TEMP, 1);
                 self.simple(Operation::Label(done));
                 self.copy(Value(result.value), TEMP);
@@ -1517,23 +1553,18 @@ impl Selector<'_> {
     ) -> Result<(), String> {
         match predicate {
             ByteSequencePredicate::NonEmpty => {
-                let non_empty = self.label();
                 let done = self.label();
-                self.emit(
-                    Operation::Branch(Condition::NotEqual, non_empty),
-                    NONE,
-                    len,
-                    NONE,
-                );
                 self.constant(TEMP, 0);
-                self.simple(Operation::Jump(done));
-                self.simple(Operation::Label(non_empty));
+                self.emit(Operation::Branch(Condition::Equal, done), NONE, len, NONE);
                 self.constant(TEMP, 1);
                 self.simple(Operation::Label(done));
                 self.copy(destination, TEMP);
             }
             ByteSequencePredicate::NoNul | ByteSequencePredicate::AsciiOnly => {
                 self.copy(THIRD, len);
+                if predicate == ByteSequencePredicate::AsciiOnly {
+                    self.constant(SECOND, 128);
+                }
                 let loop_head = self.label();
                 let fail = self.label();
                 let ok = self.label();
@@ -1544,7 +1575,6 @@ impl Selector<'_> {
                 if predicate == ByteSequencePredicate::NoNul {
                     self.emit(Operation::Branch(Condition::Equal, fail), NONE, TEMP, NONE);
                 } else {
-                    self.constant(SECOND, 128);
                     self.emit(
                         Operation::Branch(Condition::GreaterEqualUnsigned, fail),
                         NONE,
@@ -1568,5 +1598,32 @@ impl Selector<'_> {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn structural_access_tables_match_rv64() {
+        assert_eq!(scalar_load_access(1, false), Access::Byte);
+        assert_eq!(scalar_load_access(8, true), Access::ByteSigned);
+        assert_eq!(scalar_load_access(16, false), Access::Half);
+        assert_eq!(scalar_load_access(16, true), Access::HalfSigned);
+        assert_eq!(scalar_load_access(32, false), Access::Word);
+        assert_eq!(scalar_load_access(32, true), Access::WordSigned);
+        assert_eq!(scalar_load_access(64, true), Access::Double);
+
+        assert_eq!(scalar_store_access(8), Access::Byte);
+        assert_eq!(scalar_store_access(16), Access::Half);
+        assert_eq!(scalar_store_access(32), Access::Word);
+        assert_eq!(scalar_store_access(64), Access::Double);
+
+        assert_eq!(tag_access_for_bytes(1), Some(Access::Byte));
+        assert_eq!(tag_access_for_bytes(2), Some(Access::Half));
+        assert_eq!(tag_access_for_bytes(4), Some(Access::Word));
+        assert_eq!(tag_access_for_bytes(8), Some(Access::Double));
+        assert_eq!(tag_access_for_bytes(3), None);
     }
 }

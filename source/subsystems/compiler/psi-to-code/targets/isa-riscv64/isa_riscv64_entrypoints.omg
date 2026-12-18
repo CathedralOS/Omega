@@ -1,6 +1,6 @@
 // Unified public facade for the `backend_isa_riscv64` package wiring
 // `encoding.omg`, `binding.omg`, `program.omg`, `float_selection.omg`,
-// `call_selection.omg`, and `integer_selection.omg`.
+// `call_selection.omg`, `integer_selection.omg`, and `structural_selection.omg`.
 
 use encoding.omg as enc;
 use binding.omg as bnd;
@@ -8,6 +8,7 @@ use program.omg as prog;
 use float_selection.omg as fsel;
 use call_selection.omg as csel;
 use integer_selection.omg as isel;
+use structural_selection.omg as ssel;
 
 public machine riscv64_binary_word(
     operator: u8,
@@ -446,4 +447,82 @@ public machine riscv64_select_trapping_convert_into(
     ensures result <= out.length
 {
     |isel|::rv_select_trapping_convert_into(out, count, dest, operand, src_carrier, dst_carrier, label_base)
+}
+
+public machine riscv64_scalar_load_access(
+    bits: u16,
+    is_signed: bool
+) -> u8 {
+    |ssel|::rv_scalar_load_access(bits, is_signed)
+}
+
+public machine riscv64_scalar_store_access(
+    bits: u16
+) -> u8 {
+    |ssel|::rv_scalar_store_access(bits)
+}
+
+public machine riscv64_tag_access_for_bytes(
+    byte_size: u32
+) -> u8 {
+    |ssel|::rv_tag_access_for_bytes(byte_size)
+}
+
+public machine riscv64_select_copy_bytes_into(
+    out: @mutable [|bnd|::RvSelectedInst],
+    count: u64,
+    dst: |bnd|::RvRegSpec,
+    src: |bnd|::RvRegSpec,
+    byte_size: u32,
+    label_base: u64
+) -> u64
+    requires count <= out.length && label_base <= 18446744073709551610u64
+    ensures result <= out.length
+{
+    |ssel|::rv_select_copy_bytes_into(out, count, dst, src, byte_size, label_base)
+}
+
+public machine riscv64_select_zero_bytes_into(
+    out: @mutable [|bnd|::RvSelectedInst],
+    count: u64,
+    dst: |bnd|::RvRegSpec,
+    byte_size: u32,
+    label_base: u64
+) -> u64
+    requires count <= out.length && label_base <= 18446744073709551610u64
+    ensures result <= out.length
+{
+    |ssel|::rv_select_zero_bytes_into(out, count, dst, byte_size, label_base)
+}
+
+public machine riscv64_select_case_membership_into(
+    out: @mutable [|bnd|::RvSelectedInst],
+    count: u64,
+    dest: |bnd|::RvRegSpec,
+    base: |bnd|::RvRegSpec,
+    tag_byte_offset: i64,
+    tag_byte_size: u32,
+    is_zero_sentinel: bool,
+    case_tag: i64,
+    done_label_id: u64
+) -> u64
+    requires count <= out.length
+    ensures result <= out.length
+{
+    |ssel|::rv_select_case_membership_into(out, count, dest, base, tag_byte_offset, tag_byte_size, is_zero_sentinel, case_tag, done_label_id)
+}
+
+public machine riscv64_select_byte_sequence_predicate_into(
+    out: @mutable [|bnd|::RvSelectedInst],
+    count: u64,
+    dest: |bnd|::RvRegSpec,
+    ptr: |bnd|::RvRegSpec,
+    len: |bnd|::RvRegSpec,
+    predicate: u8,
+    label_base: u64
+) -> u64
+    requires count <= out.length && label_base <= 18446744073709551610u64
+    ensures result <= out.length
+{
+    |ssel|::rv_select_byte_sequence_predicate_into(out, count, dest, ptr, len, predicate, label_base)
 }
