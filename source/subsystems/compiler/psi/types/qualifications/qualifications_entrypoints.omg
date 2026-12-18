@@ -36,6 +36,55 @@ public machine tq_requirements_satisfy_u32(
     |req|::requirements_satisfy_u32(rows, row_count, required_pool, local_ok, key_index, remaining, dep_head, dep_nodes, pending, answers)
 }
 
+public machine tq_domain_closure_slice(
+    root: |q|::StructuralDomainDecl,
+    rows: @[|q|::StructuralDomainDecl],
+    rows_len: u64,
+    required_pool: @[u64],
+    pruned: @[u64],
+    pruned_len: u64,
+    pending_dom: @mutable [u64],
+    pending_done: @mutable [bool],
+    active: @mutable [u64],
+    visited: @mutable [u64],
+    node_domains_out: @mutable [u64]
+) -> |req|::ClosureSliceResult
+    requires rows_len <= rows.length
+    requires pruned_len <= pruned.length
+{
+    |req|::domain_closure_slice(root, rows, rows_len, required_pool, pruned, pruned_len, pending_dom, pending_done, active, visited, node_domains_out)
+}
+
+public machine tq_content_independent_memberships_slice(
+    rows: @[|q|::StructuralDomainDecl],
+    domain_count: u64,
+    required_pool: @[u64],
+    local_ok: @mutable [bool],
+    key_index: @mutable [|req|::DomainKeyIndex],
+    remaining: @mutable [u32],
+    dep_head: @mutable [u32],
+    dep_nodes: @mutable [|req|::DependentEdgeNode],
+    pending: @mutable [u32],
+    answers: @mutable [bool],
+    output_ids: @mutable [u64]
+) -> |req|::ContentIndependentResult
+    requires domain_count <= rows.length
+{
+    |req|::content_independent_memberships_slice(
+        rows,
+        domain_count,
+        required_pool,
+        local_ok,
+        key_index,
+        remaining,
+        dep_head,
+        dep_nodes,
+        pending,
+        answers,
+        output_ids
+    )
+}
+
 // 3. scalar.omg
 public machine tq_float_is_nan(
     v: |sc|::IeeeFloatVal
