@@ -505,3 +505,49 @@ public machine lex_use_digit_prefixed_segments(
 {
     require_true(test_lex_use_digit_prefixed_segments(ts));
 }
+
+// Parity with #23053: nested block comment depth 64 succeeds while depth 65 fails closed.
+public machine lex_adversarial_block_comment_depth_bound(
+    ts: @mutable |lex|::TokenStream
+)
+    satisfies LexerTests::run
+    crashes? Trap
+{
+    mutable nested_buf: [u8; 260];
+    fill_nested_comment(@mutable nested_buf[..], 64u64, 0u64);
+    require_true(|lex|::lex_slice(@nested_buf[0..256], ts) && ts.ok && ts.count == 0u64);
+
+    fill_nested_comment(@mutable nested_buf[..], 65u64, 0u64);
+    require_true(!|lex|::lex_slice(@nested_buf[0..260], ts) && !ts.ok);
+
+    machine fill_nested_comment(
+        buffer: @mutable [u8],
+        depth: u64,
+        level: u64
+    )
+        requires depth <= 65u64
+        requires depth * 4u64 <= buffer.length
+        requires level <= depth
+        terminates by depth - level
+    {
+        transition level < depth {
+            true -> {
+                let open_pos: u64 = level * 2u64;
+                let open_next: u64 = open_pos + 1u64;
+                let close_pos: u64 = (depth * 2u64) + (level * 2u64);
+                let close_next: u64 = close_pos + 1u64;
+                transition open_pos < buffer.length && open_next < buffer.length && close_pos < buffer.length && close_next < buffer.length {
+                    true -> {
+                        buffer[open_pos] = 47u8;
+                        buffer[open_next] = 42u8;
+                        buffer[close_pos] = 42u8;
+                        buffer[close_next] = 47u8;
+                        fill_nested_comment(buffer, depth, level + 1u64)
+                    },
+                    false -> {}
+                }
+            },
+            false -> {}
+        }
+    }
+}

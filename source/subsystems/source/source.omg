@@ -215,7 +215,7 @@ public machine format_source_diagnostic(
     format_at(file_path, position.line, position.column, start, end, message, output)
 }
 
-// Build diagnostics use the same byte columns as source parse, with
+// Build diagnostics use the same Unicode scalar columns as source parse, with
 // the selected path and message supplied separately by the command.
 public machine format_source_position(
     bytes: @[u8],

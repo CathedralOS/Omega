@@ -69,9 +69,9 @@ public machine test_utf8_and_keyword_span_consolidation(
     let bad_surrogate: [u8; 4] = [97u8, 237u8, 160u8, 128u8];
     let bad_res: |utf8|::Utf8ValidationOutcome = |utf8|::validate_utf8_span(@bad_surrogate[..]);
     require_true(!bad_res.ok && bad_res.valid_up_to == 1u64 && bad_res.span_end == 2u64);
-    // Byte column semantics preserved on multi-byte lines.
+    // Unicode scalar column semantics preserved on multi-byte lines.
     let pos: |utf8|::SourcePosition = |utf8|::line_column_at_offset("\n\xC3\xA9z", 3u64);
-    require_true(pos.line == 2u64 && pos.column == 3u64);
+    require_true(pos.line == 2u64 && pos.column == 2u64);
 
     // Positive & negative `keywords::span_eq_bytes` twins routed through `source_bytes_eq`.
     let code: [u8; 18] = "calling_convention";

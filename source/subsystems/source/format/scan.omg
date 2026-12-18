@@ -224,7 +224,7 @@ public machine compute_delim_match(
     token_count: u64,
     delim_match: @mutable [u32],
     stack: @mutable [u32]
-) {
+) -> bool {
     zero_delim_table(delim_match, token_count, 0);
     scan_delimiters(tokens, token_count, delim_match, stack, 0, 0)
 
@@ -261,7 +261,7 @@ public machine compute_delim_match(
         stack: @mutable [u32],
         token_index: u64,
         stack_top: u64
-    )
+    ) -> bool
         requires token_index <= token_count
         terminates by token_count - token_index
     {
@@ -275,7 +275,7 @@ public machine compute_delim_match(
                                 stack[stack_top] = token_index as u32;
                                 scan_delimiters(tokens, token_count, delim_match, stack, token_index + 1, stack_top + 1)
                             },
-                            _ -> scan_delimiters(tokens, token_count, delim_match, stack, token_index + 1, stack_top)
+                            false -> false
                         }
                     },
                     kind == |stream|::FK_RPAREN || kind == |stream|::FK_RBRACKET || kind == |stream|::FK_RBRACE -> {
@@ -291,16 +291,16 @@ public machine compute_delim_match(
                                         delim_match[token_index] = (open_index + 1) as u32;
                                         scan_delimiters(tokens, token_count, delim_match, stack, token_index + 1, stack_top - 1)
                                     },
-                                    _ -> scan_delimiters(tokens, token_count, delim_match, stack, token_index + 1, stack_top)
+                                    false -> scan_delimiters(tokens, token_count, delim_match, stack, token_index + 1, stack_top)
                                 }
                             },
-                            _ -> scan_delimiters(tokens, token_count, delim_match, stack, token_index + 1, stack_top)
+                            false -> scan_delimiters(tokens, token_count, delim_match, stack, token_index + 1, stack_top)
                         }
                     },
                     _ -> scan_delimiters(tokens, token_count, delim_match, stack, token_index + 1, stack_top)
                 }
             },
-            _ -> {}
+            false -> true
         }
     }
 }
