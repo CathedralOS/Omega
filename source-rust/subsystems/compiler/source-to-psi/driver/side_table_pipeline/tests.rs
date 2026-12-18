@@ -7559,3 +7559,35 @@ reaches none {
         "passing a Second slice to consume_first must fail closed"
     );
 }
+#[test]
+fn build_obligations_preserve_source_identity() {
+    for (valid, original, replacement, expected) in [
+        (
+            "boundary trait Meter { machine read(limit: u64, value: u64) reaches none requires limit <= 4 && value <= 60; }
+             machine main() reaches Meter { Meter::read(4, 60); }",
+            "4, 60", "4, 61", "value <= 60"
+        ),
+        (
+            "domain u64::Small requires self <= 60;
+             data Cell { value: u64 in Small; }
+             machine take(value: u64 in Small) {}
+             machine read(cells: @[Cell; 3]) { take(cells[1].value); }",
+            "value: u64 in Small;", "value: u64;", "the parameter it is passed for declares `u64::Small`"
+        ),
+        (
+            "data Mode { case Fast; case Slow; }
+             machine choose() -> Mode { Mode::Fast }",
+            "Mode::Fast", "Mode::Missing", "data `Mode` has no member `Missing`"
+        ),
+        (
+            "data Cell { value: u64; }
+             machine read(cell: @mutable Cell) { let alias: @mutable Cell = cell; }",
+            "cell: @mutable", "cell: @", "this value grants only shared access"
+        ),
+    ] {
+        check_additive_pipeline(valid).expect("valid twin");
+        let invalid = valid.replace(original, replacement);
+        let errors = check_additive_pipeline(&invalid).err().expect("invalid twin");
+        assert!(errors.iter().any(|error| error.message.contains(expected)), "{invalid}: {errors:?}");
+    }
+}

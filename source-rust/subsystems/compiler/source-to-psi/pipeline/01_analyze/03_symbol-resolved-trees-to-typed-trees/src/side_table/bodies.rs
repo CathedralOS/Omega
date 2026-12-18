@@ -127,13 +127,20 @@ impl<'input> SideTableTyper<'input> {
                                 .push((machine.name.as_str(self.ast), sig_ty));
                         }
                     }
-                    for member in self.ast.items.conformance_members(conformance.members) {
+                    for (ordinal, member) in self
+                        .ast
+                        .items
+                        .conformance_members(conformance.members)
+                        .iter()
+                        .enumerate()
+                    {
                         if let ConformanceMember::Machine(machine)
                         | ConformanceMember::TraitDefault { machine, .. }
                         | ConformanceMember::Synthesized(machine) = member
                         {
                             self.collect_unrestricted_boundary_parameters(symbol, machine);
-                            self.type_machine_body(machine, None);
+                            let symbol = self.resolved.conformance_member_symbol(conf_sym, ordinal);
+                            self.type_machine_body(machine, symbol);
                             self.unrestricted_boundary_parameters.clear();
                         }
                     }

@@ -627,6 +627,7 @@ pub(crate) struct SideTableContext<'a> {
     pub(super) machine_contract_texts:
         Vec<Option<(Vec<crate::ClauseText>, Vec<crate::ClauseText>)>>,
     pub(super) callback_bound_violations: Vec<(MachineId, Option<source_text::SourceSpan>, String)>,
+    pub(super) boundary_requires: Vec<Option<(Vec<String>, Vec<crate::ClauseText>)>>,
     pub(super) boundary_display_names: Vec<(BoundaryMachineId, String)>,
     pub(super) finite_contracts: Vec<(StructuralTypeId, Vec<(u64, CallableContractId)>)>,
     pub(super) layout_storage_records: Vec<LoweredLayoutStorageRecord>,
@@ -743,6 +744,8 @@ pub(crate) struct SideTableContext<'a> {
     pub field_openings: crate::read::field_openings::FieldOpenings,
     /// Ordered list of machines/states/specializations to lower.
     pub machine_plans: Vec<LoweredMachinePlan>,
+    /// Resolved generic slots for which Build selected a provider explicitly.
+    pub(super) selected_generic_members: Vec<SymbolId>,
     pub(super) selected_provider_methods: Vec<SelectedProviderMethod>,
     pub(super) qualified_arguments: Vec<(MachineId, usize, ValueType)>,
     /// Flat lookup from `ItemHandle` to lowered `MachineId` (covers nested machines inside
@@ -805,6 +808,7 @@ impl<'a> SideTableContext<'a> {
             structural_laws: Vec::new(),
             machine_contract_texts: Vec::new(),
             callback_bound_violations: Vec::new(),
+            boundary_requires: Vec::new(),
             boundary_display_names: Vec::new(),
             target: super::SideTableTarget::default(),
             indexed: Default::default(),
@@ -877,6 +881,7 @@ impl<'a> SideTableContext<'a> {
             call_site_to_boundary: Vec::new(),
             specialized_boundary_methods: Vec::new(),
             synthetic_conformance_specs: Vec::new(),
+            selected_generic_members: Vec::new(),
             selected_provider_methods: Vec::new(),
             active_const_overrides: Vec::new(),
             active_type_parameters: None,

@@ -262,7 +262,26 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             }
         } else if call.callee.is_valid() {
             // Dynamic callable / closure call (`callee(args)` where callee has Callable type).
-            let mut callable_expr = self.lower_expression(call.callee)?;
+            let mut callable_expr = self.lower_expression(call.callee).map_err(|mut error| {
+                // A resolved boundary member without a closed application is
+                // not a local callable. Retain its authored provider slot.
+                let resolved = self.context.resolved;
+                let member = resolved
+                    .expression_symbol(self.context.dense_index, handle)
+                    .or_else(|| resolved.expression_symbol(self.context.dense_index, call.callee));
+                if let Some(member) = member
+                    && let Some(&(signature, _)) = resolved.boundary_members.iter().find(|&&(_, candidate)| candidate == member)
+                    && !self.context.syntax.items.state_signature(signature).type_parameters.is_empty()
+                {
+                    let name = self.context.syntax.expressions.expression(call.callee).display_name(self.context.syntax);
+                    error.detail = if self.context.selected_generic_members.contains(&member) {
+                        format!("cannot specialize generic boundary application `{name}` with its selected provider")
+                    } else {
+                        format!("generic boundary application `{name}` has no explicit Build provider selection and no closed implementation")
+                    };
+                }
+                error
+            })?;
             if let Some(ValueType::Record(record, _, _)) = callable_expr.result
                 && let Some((_, rows)) = self
                     .context
@@ -676,6 +695,11 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     }
                 }
                 let known_actual = match &unwrapped.kind {
+                    ExpressionKind::Field { base, field }
+                        if matches!(unwrapped.result, Some(ValueType::Scalar(..))) =>
+                    {
+                        self.context.scalar_field_domain(base.result, *field)
+                    }
                     ExpressionKind::Call {
                         callee: CallTarget::Selected { contract, .. },
                         ..
@@ -878,7 +902,14 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 arguments.push(lowered_val);
             }
         }
-        if matches!(callee, CallTarget::Boundary { .. }) {
+        if let CallTarget::Boundary { boundary, .. } = callee {
+            if let Some(Some((formals, clauses))) =
+                self.context.boundary_requires.get(boundary.get() as usize)
+            {
+                self.names
+                    .callee_requires
+                    .push((call_span, formals.clone(), clauses.clone()));
+            }
             let name = if call.callee.is_valid() {
                 self.context
                     .syntax

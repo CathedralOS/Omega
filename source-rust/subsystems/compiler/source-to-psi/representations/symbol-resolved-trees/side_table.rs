@@ -361,6 +361,7 @@ pub enum TypeLookup {
     },
     ConformanceTrait(ItemHandle),
     ImplementationOperation(ExpressionHandle),
+    DataMember(ExpressionHandle),
 }
 
 /// Structured Stage 02 resolution refusal anchored to an authored source span.
@@ -1374,7 +1375,7 @@ impl ResolvedSyntaxProgram {
                 reference,
                 declaration,
             } => (reference, declaration),
-            TypeLookup::ImplementationOperation(handle) => {
+            TypeLookup::ImplementationOperation(handle) | TypeLookup::DataMember(handle) => {
                 let syntax_trees::expression::ExpressionNode::Name { members, .. } =
                     self.ast.expressions.expression(handle)
                 else {
@@ -1384,6 +1385,13 @@ impl ResolvedSyntaxProgram {
                 else {
                     return None;
                 };
+                if matches!(lookup, TypeLookup::DataMember(_)) {
+                    return Some(format!(
+                        "data `{}` has no member `{}`",
+                        owner.as_str(&self.ast),
+                        operation.as_str(&self.ast)
+                    ));
+                }
                 return Some(format!(
                     "named implementation `{}` has no operation `{}`",
                     owner.as_str(&self.ast),

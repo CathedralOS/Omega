@@ -196,12 +196,14 @@ pub(in crate::side_table_lowering) fn register_boundary_trait_method(
         },
         ranking: None,
     };
+    let mut requires_text = (Vec::new(), Vec::new());
     if super::super::contracts::lower_state_signature_contracts(
         context,
         bootstrap_machine,
         type_args,
         sig_handle,
         &mut signature,
+        Some(&mut requires_text),
     )
     .is_err()
     {
@@ -253,6 +255,11 @@ pub(in crate::side_table_lowering) fn register_boundary_trait_method(
         && let Some(row) = context.boundaries.rows.get_mut(boundary_id)
     {
         row.declaration.state = nominal.identity(Some("entry"));
+    }
+    if !requires_text.1.is_empty() {
+        let index = boundary_id.get() as usize;
+        context.boundary_requires.resize_with(index + 1, || None);
+        context.boundary_requires[index] = Some(requires_text);
     }
     if let Some(display_name) = display_name {
         context

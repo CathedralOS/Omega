@@ -1394,6 +1394,7 @@ impl<'a> SideTableContext<'a> {
                 spec_type_args,
                 sig_handle,
                 &mut contract_sig,
+                None,
             )?;
         }
         let mut lifetime_inputs = Vec::new();

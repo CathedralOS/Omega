@@ -982,6 +982,7 @@ pub(crate) fn lower_state_signature_contracts(
     spec_type_args: &[u32],
     state_sig_handle: StateSignatureHandle,
     signature: &mut Signature,
+    boundary_text: Option<&mut (Vec<String>, Vec<crate::ClauseText>)>,
 ) -> Checked<Vec<Option<usize>>> {
     let state_sig = context.syntax.items.state_signature(state_sig_handle);
     let contracts: Vec<CapabilityContract> = context
@@ -1056,13 +1057,23 @@ pub(crate) fn lower_state_signature_contracts(
             &mut ensures_clauses,
         )?;
     }
-    let mut origins = vec![None; requires_clauses.len()];
+    let mut origins = vec![(None, None); requires_clauses.len()];
     let mut authored = 0;
     for contract in contracts {
         let facts: Vec<ProofFact> = context.syntax.items.proof_facts(contract.facts).to_vec();
         match contract.kind {
             CapabilityContractKind::Requires => {
                 for fact in facts {
+                    let text = boundary_text.as_ref().map(|_| {
+                        clause_text_from_proof_fact(
+                            context.syntax,
+                            &requires_scope.formal_names,
+                            &requires_scope.const_bindings,
+                            &[],
+                            false,
+                            &fact,
+                        )
+                    });
                     lower_signature_fact(
                         context,
                         &requires_scope,
@@ -1071,8 +1082,8 @@ pub(crate) fn lower_state_signature_contracts(
                         false,
                         &mut requires_clauses,
                     )?;
+                    origins.resize(requires_clauses.len(), (Some(authored), text));
                 }
-                origins.resize(requires_clauses.len(), Some(authored));
                 authored += 1;
             }
             CapabilityContractKind::Ensures => {
@@ -1140,7 +1151,20 @@ pub(crate) fn lower_state_signature_contracts(
             machine_id,
         )?;
     }
-    Ok(origins)
+    if let Some((formals, clauses)) = boundary_text
+        && origins.iter().any(|(_, text)| text.is_some())
+    {
+        *formals = requires_scope.formal_names;
+        for (position, (_, text)) in origins.iter_mut().enumerate() {
+            clauses.push(text.take().unwrap_or_else(|| {
+                crate::ClauseText::from(vec![crate::Piece::Text(format!(
+                    "clause {}",
+                    position + 1
+                ))])
+            }));
+        }
+    }
+    Ok(origins.into_iter().map(|(ordinal, _)| ordinal).collect())
 }
 
 pub(in super::super) fn format_type_reference_name(

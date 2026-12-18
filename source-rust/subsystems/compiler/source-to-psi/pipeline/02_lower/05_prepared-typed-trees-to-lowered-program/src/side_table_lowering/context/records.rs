@@ -638,6 +638,7 @@ impl<'a> SideTableContext<'a> {
                 &[],
                 sig_handle,
                 &mut contract_sig,
+                None,
             )?;
             let contract_id = self.intern_callable_contract(
                 format!("{trait_name}::{method_name}"),

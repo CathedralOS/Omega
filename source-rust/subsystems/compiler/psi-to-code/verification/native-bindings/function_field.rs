@@ -208,17 +208,14 @@ fn resolve_access_view_function_field(
     })
 }
 
+const MISSING_TABLE_ISSUER: &str = "native function table needs provenance from an admitted foreign issuer; a readable record alone cannot establish its function address";
+
 fn selected_table<'module>(
     module: &TerminalModule,
     boundary: &'module BoundaryMachineDeclaration,
     evaluated: &EvaluatedFunctionField,
 ) -> Result<(u32, &'module terminal_psi::StructuralParameterDeclaration), String> {
     let selector = evaluated.selector();
-    if module.identities.text(boundary.identity).map(str::as_bytes)
-        != Some(selector.table.requirement_application.as_slice())
-    {
-        return Err("function table formal belongs to a different requirement application".into());
-    }
     let formal = u32::try_from(selector.table.declaration_position)
         .map_err(|_| "function table formal exceeds its native coordinate")?;
     // A selector names a source formal. Terminal Psi indexes scalar and
@@ -245,6 +242,22 @@ fn selected_table<'module>(
                 )
         })
         .ok_or("function table formal must be a readable record borrow")?;
+    // Both layout resolution and admission must reject a plain table with
+    // no possible issuer. Access views have a separate lifecycle proof.
+    if table.qualifications.is_empty()
+        && !table
+            .additional_input_qualifications
+            .iter()
+            .any(|qualification| qualification.path.is_empty())
+        && !is_access_view_carrier(module, table.structural_type)
+    {
+        return Err(MISSING_TABLE_ISSUER.into());
+    }
+    if module.identities.text(boundary.identity).map(str::as_bytes)
+        != Some(selector.table.requirement_application.as_slice())
+    {
+        return Err("function table formal belongs to a different requirement application".into());
+    }
     Ok((formal, table))
 }
 
@@ -642,7 +655,7 @@ pub(super) fn check_table_issuers(
     if admits_access_view_table(module, retained, profile, table.structural_type, &mut index) {
         return Ok(());
     }
-    Err("native function table needs provenance from an admitted foreign issuer; a readable record alone cannot establish its function address".into())
+    Err(MISSING_TABLE_ISSUER.into())
 }
 
 /// Evaluate the exact sealed establishment routes governing `domain`, whether

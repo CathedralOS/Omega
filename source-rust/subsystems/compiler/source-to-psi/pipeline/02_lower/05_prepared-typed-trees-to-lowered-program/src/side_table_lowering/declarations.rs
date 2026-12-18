@@ -463,6 +463,11 @@ pub(crate) fn lower_declarations_and_signatures(
         for sig_handle in sig_handles {
             let state_sig = context.syntax.items.state_signature(sig_handle);
             if !state_sig.type_parameters.is_empty() {
+                if selected_service
+                    && let Some(member) = context.resolved.boundary_member(sig_handle)
+                {
+                    context.selected_generic_members.push(member);
+                }
                 continue;
             }
             let method_name = state_sig.name.as_str(context.syntax).to_owned();
