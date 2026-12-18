@@ -415,13 +415,13 @@ public data IdentityProveResult [copy] {
 // Internal work-stack records
 // ---------------------------------------------------------------------------
 
-data OrderPair [copy] {
+public data OrderPair [copy] {
     left_term: u64;
     right_term: u64;
     tree_depth: u64;
 }
 
-data RewriteWalkFrame [copy] {
+public data RewriteWalkFrame [copy] {
     node: u64;
     tree_depth: u64;
     state: u8;
@@ -1430,8 +1430,26 @@ machine bind_law_citation_values_step(
     }
 }
 
-// 1:1 with `Declarations::cite`.
-public machine validate_and_instantiate_law_citation(
+machine zero_bool_prefix_step(
+    flags: @mutable [bool],
+    count: u64,
+    idx: u64
+)
+    requires count <= flags.length
+    requires idx <= count
+    terminates by count - idx
+{
+    match idx == count {
+        true -> {},
+        false -> {
+            flags[idx] = false;
+            zero_bool_prefix_step(flags, count, idx + 1u64)
+        }
+    }
+}
+
+// 1:1 with `Declarations::cite` over a caller-owned `bound_flags` scratch slice (dirty-scratch safe).
+public machine validate_and_instantiate_law_citation_slice(
     nodes: @mutable [|abstraction|::TermNode],
     node_count: u64,
     has_scalar_identities: bool,
@@ -1446,7 +1464,8 @@ public machine validate_and_instantiate_law_citation(
     binders: @[LawBinderSpec],
     binder_count: u64,
     law_handle: u64,
-    instantiated_arguments_out: @mutable [u64]
+    instantiated_arguments_out: @mutable [u64],
+    bound_flags: @mutable [bool]
 ) -> LawCitationResult
     requires node_count <= nodes.length
     requires original_value_count <= original_values.length
@@ -1473,7 +1492,7 @@ public machine validate_and_instantiate_law_citation(
                         next_node_count: node_count
                     },
                 true ->
-                    match binder_count <= 32u64 {
+                    match binder_count <= bound_flags.length {
                         false ->
                             LawCitationResult {
                                 error_code: DECL_ERR_SIGNATURE_OVERFLOW,
@@ -1482,7 +1501,7 @@ public machine validate_and_instantiate_law_citation(
                                 next_node_count: node_count
                             },
                         true -> {
-                            mutable bound_flags: [bool; 32];
+                            zero_bool_prefix_step(bound_flags, binder_count, 0u64);
                             let bind_error: u8 = bind_law_citation_values_step(
                                 @nodes[..],
                                 node_count,
@@ -1492,7 +1511,7 @@ public machine validate_and_instantiate_law_citation(
                                 0u64,
                                 binders,
                                 binder_count,
-                                @mutable bound_flags[..],
+                                bound_flags,
                                 instantiated_arguments_out
                             );
                             match bind_error != DECL_ERR_NONE {
@@ -1543,6 +1562,52 @@ public machine validate_and_instantiate_law_citation(
                     }
             }
     }
+}
+
+// 1:1 with `Declarations::cite`.
+public machine validate_and_instantiate_law_citation(
+    nodes: @mutable [|abstraction|::TermNode],
+    node_count: u64,
+    has_scalar_identities: bool,
+    original_left: u64,
+    original_right: u64,
+    actual_left: u64,
+    actual_right: u64,
+    original_values: @[ClauseValueSpec],
+    original_value_count: u64,
+    actual_values: @[ClauseValueSpec],
+    actual_value_count: u64,
+    binders: @[LawBinderSpec],
+    binder_count: u64,
+    law_handle: u64,
+    instantiated_arguments_out: @mutable [u64]
+) -> LawCitationResult
+    requires node_count <= nodes.length
+    requires original_value_count <= original_values.length
+    requires actual_value_count <= actual_values.length
+    requires binder_count <= binders.length
+    requires binder_count <= instantiated_arguments_out.length
+    ensures result.next_node_count <= nodes.length
+{
+    mutable bound_flags: [bool; 32];
+    validate_and_instantiate_law_citation_slice(
+        nodes,
+        node_count,
+        has_scalar_identities,
+        original_left,
+        original_right,
+        actual_left,
+        actual_right,
+        original_values,
+        original_value_count,
+        actual_values,
+        actual_value_count,
+        binders,
+        binder_count,
+        law_handle,
+        instantiated_arguments_out,
+        @mutable bound_flags[..]
+    )
 }
 
 // ---------------------------------------------------------------------------
@@ -2253,6 +2318,49 @@ machine scalar_closure_fixpoint_step(
     }
 }
 
+// 1:1 with `equality.rs:564-634` over a caller-owned `used_flags` slice (dirty-scratch safe).
+public machine collect_connected_scalar_equalities_slice(
+    premises: @[ScalarEqualityPremise],
+    premise_count: u64,
+    connected_terms: @mutable [u64],
+    initial_connected_count: u64,
+    admitted_rows_out: @mutable [u64],
+    used_flags: @mutable [bool]
+) -> ScalarClosureResult
+    requires premise_count <= premises.length
+    requires initial_connected_count <= connected_terms.length
+{
+    match premise_count <= used_flags.length {
+        false -> ScalarClosureResult {
+                admitted_count: 0u64,
+                connected_count: initial_connected_count
+            },
+        true -> {
+            zero_bool_prefix_step(used_flags, premise_count, 0u64);
+            let after_realized: ScalarClosureResult = admit_realized_scalar_pass_step(
+                premises,
+                premise_count,
+                0u64,
+                used_flags,
+                connected_terms,
+                initial_connected_count,
+                admitted_rows_out,
+                0u64
+            );
+            scalar_closure_fixpoint_step(
+                premises,
+                premise_count,
+                used_flags,
+                connected_terms,
+                after_realized.connected_count,
+                admitted_rows_out,
+                after_realized.admitted_count,
+                premise_count
+            )
+        }
+    }
+}
+
 // 1:1 with `equality.rs:564-634`.
 public machine collect_connected_scalar_equalities(
     premises: @[ScalarEqualityPremise],
@@ -2264,35 +2372,8 @@ public machine collect_connected_scalar_equalities(
     requires premise_count <= premises.length
     requires initial_connected_count <= connected_terms.length
 {
-    match premise_count <= 64u64 {
-        false -> ScalarClosureResult {
-                admitted_count: 0u64,
-                connected_count: initial_connected_count
-            },
-        true -> {
-            mutable used_flags: [bool; 64];
-            let after_realized: ScalarClosureResult = admit_realized_scalar_pass_step(
-                premises,
-                premise_count,
-                0u64,
-                @mutable used_flags[..],
-                connected_terms,
-                initial_connected_count,
-                admitted_rows_out,
-                0u64
-            );
-            scalar_closure_fixpoint_step(
-                premises,
-                premise_count,
-                @mutable used_flags[..],
-                connected_terms,
-                after_realized.connected_count,
-                admitted_rows_out,
-                after_realized.admitted_count,
-                premise_count
-            )
-        }
-    }
+    mutable used_flags: [bool; 64];
+    collect_connected_scalar_equalities_slice(premises, premise_count, connected_terms, initial_connected_count, admitted_rows_out, @mutable used_flags[..])
 }
 
 // ---------------------------------------------------------------------------
@@ -2442,6 +2523,28 @@ machine compare_term_order_step(
     }
 }
 
+public machine compare_term_order_slice(
+    nodes: @[|abstraction|::TermNode],
+    node_count: u64,
+    left_term: u64,
+    right_term: u64,
+    stack: @mutable [OrderPair]
+) -> u8
+    requires node_count <= nodes.length
+{
+    match stack.length == 0u64 {
+        true -> ORDER_EQUAL,
+        false -> {
+            stack[0u64] = OrderPair {
+                left_term: left_term,
+                right_term: right_term,
+                tree_depth: 0u64
+            };
+            compare_term_order_step(nodes, node_count, stack, 1u64, |abstraction|::preorder_weight(0u64))
+        }
+    }
+}
+
 public machine compare_term_order(
     nodes: @[|abstraction|::TermNode],
     node_count: u64,
@@ -2451,12 +2554,29 @@ public machine compare_term_order(
     requires node_count <= nodes.length
 {
     mutable stack: [OrderPair; 64];
-    stack[0u64] = OrderPair {
-        left_term: left_term,
-        right_term: right_term,
-        tree_depth: 0u64
-    };
-    compare_term_order_step(nodes, node_count, @mutable stack[..], 1u64, |abstraction|::preorder_weight(0u64))
+    compare_term_order_slice(nodes, node_count, left_term, right_term, @mutable stack[..])
+}
+
+// 1:1 with `search.rs::larger` over a caller-owned `stack` slice.
+public machine is_larger_term_slice(
+    nodes: @[|abstraction|::TermNode],
+    node_count: u64,
+    left_term: u64,
+    right_term: u64,
+    stack: @mutable [OrderPair]
+) -> bool
+    requires node_count <= nodes.length
+{
+    let left_size: u64 = |abstraction|::term_size(nodes, node_count, left_term);
+    let right_size: u64 = |abstraction|::term_size(nodes, node_count, right_term);
+    match left_size > right_size {
+        true -> true,
+        false ->
+            match left_size < right_size {
+                true -> false,
+                false -> compare_term_order_slice(nodes, node_count, left_term, right_term, stack) == ORDER_GREATER
+            }
+    }
 }
 
 // 1:1 with `search.rs::larger`: larger node count, or tie-broken by term order.
@@ -2468,16 +2588,8 @@ public machine is_larger_term(
 ) -> bool
     requires node_count <= nodes.length
 {
-    let left_size: u64 = |abstraction|::term_size(nodes, node_count, left_term);
-    let right_size: u64 = |abstraction|::term_size(nodes, node_count, right_term);
-    match left_size > right_size {
-        true -> true,
-        false ->
-            match left_size < right_size {
-                true -> false,
-                false -> compare_term_order(nodes, node_count, left_term, right_term) == ORDER_GREATER
-            }
-    }
+    mutable stack: [OrderPair; 64];
+    is_larger_term_slice(nodes, node_count, left_term, right_term, @mutable stack[..])
 }
 
 machine plug_surrounding_step(
@@ -2831,6 +2943,28 @@ machine find_first_rewrite_step(
     }
 }
 
+// 1:1 with `search.rs::first_rewrite` over a caller-owned `stack` slice.
+public machine find_first_rewrite_slice(
+    nodes: @[|abstraction|::TermNode],
+    node_count: u64,
+    rules: @[EqualityRule],
+    rule_count: u64,
+    root_term: u64,
+    slots_out: @mutable [u8],
+    stack: @mutable [RewriteWalkFrame]
+) -> RewriteMatch
+    requires node_count <= nodes.length
+    requires rule_count <= rules.length
+{
+    match stack.length == 0u64 {
+        true -> RewriteMatch { found: false, rule_index: NO_INDEX, slot_count: 0u64 },
+        false -> {
+            stack[0u64] = RewriteWalkFrame { node: root_term, tree_depth: 0u64, state: 0u8 };
+            find_first_rewrite_step(nodes, node_count, rules, rule_count, stack, 1u64, slots_out, 0u64, |abstraction|::postorder_weight(0u64, 0u8))
+        }
+    }
+}
+
 // 1:1 with `search.rs::first_rewrite`.
 public machine find_first_rewrite(
     nodes: @[|abstraction|::TermNode],
@@ -2844,8 +2978,7 @@ public machine find_first_rewrite(
     requires rule_count <= rules.length
 {
     mutable stack: [RewriteWalkFrame; 64];
-    stack[0u64] = RewriteWalkFrame { node: root_term, tree_depth: 0u64, state: 0u8 };
-    find_first_rewrite_step(nodes, node_count, rules, rule_count, @mutable stack[..], 1u64, slots_out, 0u64, |abstraction|::postorder_weight(0u64, 0u8))
+    find_first_rewrite_slice(nodes, node_count, rules, rule_count, root_term, slots_out, @mutable stack[..])
 }
 
 machine collect_slot_path_step(
@@ -2887,6 +3020,43 @@ machine collect_slot_path_step(
     }
 }
 
+public machine apply_slot_rewrite_slice(
+    nodes: @mutable [|abstraction|::TermNode],
+    node_count: u64,
+    root_term: u64,
+    slots: @[u8],
+    slot_count: u64,
+    replacement: u64,
+    path: @mutable [SurroundingFrame]
+) -> |abstraction|::ArenaWriteResult
+    requires node_count <= nodes.length
+    requires slot_count <= slots.length
+    ensures result.next_len <= nodes.length
+{
+    match slot_count == 0u64 {
+        true -> |abstraction|::ArenaWriteResult { ok: true, handle: replacement, next_len: node_count },
+        false ->
+            match slot_count <= path.length {
+                false -> |abstraction|::ArenaWriteResult {
+                        ok: false,
+                        handle: |abstraction|::NO_TERM,
+                        next_len: node_count
+                    },
+                true -> {
+                    let path_valid: bool = collect_slot_path_step(@nodes[..], node_count, root_term, slots, slot_count, 0u64, path);
+                    match path_valid {
+                        false -> |abstraction|::ArenaWriteResult {
+                                ok: false,
+                                handle: |abstraction|::NO_TERM,
+                                next_len: node_count
+                            },
+                        true -> plug_surrounding(nodes, node_count, @path[..], slot_count, replacement, 0u64)
+                    }
+                }
+            }
+    }
+}
+
 public machine apply_slot_rewrite(
     nodes: @mutable [|abstraction|::TermNode],
     node_count: u64,
@@ -2899,29 +3069,8 @@ public machine apply_slot_rewrite(
     requires slot_count <= slots.length
     ensures result.next_len <= nodes.length
 {
-    match slot_count == 0u64 {
-        true -> |abstraction|::ArenaWriteResult { ok: true, handle: replacement, next_len: node_count },
-        false ->
-            match slot_count <= 32u64 {
-                false -> |abstraction|::ArenaWriteResult {
-                        ok: false,
-                        handle: |abstraction|::NO_TERM,
-                        next_len: node_count
-                    },
-                true -> {
-                    mutable path: [SurroundingFrame; 32];
-                    let path_valid: bool = collect_slot_path_step(@nodes[..], node_count, root_term, slots, slot_count, 0u64, @mutable path[..]);
-                    match path_valid {
-                        false -> |abstraction|::ArenaWriteResult {
-                                ok: false,
-                                handle: |abstraction|::NO_TERM,
-                                next_len: node_count
-                            },
-                        true -> plug_surrounding(nodes, node_count, @path[..], slot_count, replacement, 0u64)
-                    }
-                }
-            }
-    }
+    mutable path: [SurroundingFrame; 32];
+    apply_slot_rewrite_slice(nodes, node_count, root_term, slots, slot_count, replacement, @mutable path[..])
 }
 
 // ---------------------------------------------------------------------------
