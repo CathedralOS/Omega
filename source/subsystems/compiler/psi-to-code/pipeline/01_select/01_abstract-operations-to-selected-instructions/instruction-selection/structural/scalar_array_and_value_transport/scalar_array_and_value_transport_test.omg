@@ -713,3 +713,116 @@ public machine test_wired_scalar_array_and_value_transport_entrypoints()
     let h2: u64 = |ep|::scalar_array_hash_place_id(12u64);
     require_true(h1 == |ep|::scalar_array_hash_place_id(11u64) && h1 != h2);
 }
+
+machine fill_reverse_byte_reads_and_arrays(
+    rows: @mutable [|sal|::SaInstructionRow],
+    elem_pool: @mutable [u32],
+    group_index: u64
+)
+    requires rows.length == 144u64 && elem_pool.length == 64u64 && group_index <= 16u64
+    terminates by 16u64 - group_index
+{
+    transition group_index < 16u64 {
+        false -> {},
+        true -> {
+            let reverse_group: u64 = 15u64 - group_index;
+            let row_base: u64 = group_index * 9u64;
+            let elem_base: u64 = group_index * 4u64;
+            let base_offset: u64 = reverse_group * 4u64;
+            let base_val_id: u32 = ((reverse_group * 10u64) + 100u64) as u32;
+            let est_op_id: u32 = (500u64 + reverse_group) as u32;
+
+            // 4 (ConstantUnsigned, ByteSequenceRead) pairs with descending value/op IDs.
+            fill_four_byte_reads(rows, elem_pool, row_base, elem_base, base_offset, base_val_id, 0u64);
+
+            mutable est: |sal|::SaInstructionRow = make_empty_sa_row();
+            est.operation_id = est_op_id;
+            est.kind = |sal|::SaInstructionKind::EstablishScalarArray;
+            est.place_id = 1000u64 + group_index;
+            est.elem_start = elem_base;
+            est.elem_len = 4u64;
+            est.element_is_u8 = true;
+            est.shape_byte_size = 4u64;
+            est.shape_alignment = 1u64;
+            rows[row_base + 8u64] = est;
+
+            fill_reverse_byte_reads_and_arrays(rows, elem_pool, group_index + 1u64)
+        }
+    }
+
+    machine fill_four_byte_reads(
+        rows: @mutable [|sal|::SaInstructionRow],
+        elem_pool: @mutable [u32],
+        row_base: u64,
+        elem_base: u64,
+        base_offset: u64,
+        base_val_id: u32,
+        lane: u64
+    )
+        requires rows.length == 144u64 && elem_pool.length == 64u64
+        requires row_base <= 135u64 && elem_base <= 60u64 && base_offset <= 60u64 && base_val_id <= 300u32 && lane <= 4u64
+        terminates by 4u64 - lane
+    {
+        transition lane < 4u64 {
+            false -> {},
+            true -> {
+                let const_val: u32 = base_val_id + ((lane + lane) as u32);
+                let read_val: u32 = const_val + 1u32;
+                let pair_row: u64 = row_base + lane + lane;
+
+                mutable c_row: |sal|::SaInstructionRow = make_empty_sa_row();
+                c_row.operation_id = const_val;
+                c_row.has_result = true;
+                c_row.result_value_id = const_val;
+                c_row.kind = |sal|::SaInstructionKind::ConstantUnsigned;
+                c_row.constant_u64 = base_offset + lane;
+                rows[pair_row] = c_row;
+
+                mutable r_row: |sal|::SaInstructionRow = make_empty_sa_row();
+                r_row.operation_id = read_val;
+                r_row.has_result = true;
+                r_row.result_value_id = read_val;
+                r_row.result_is_u8 = true;
+                r_row.kind = |sal|::SaInstructionKind::ByteSequenceRead;
+                r_row.source_place_id = 500u64;
+                r_row.index_value_id = const_val;
+                r_row.length_value_id = 1u32;
+                rows[pair_row + 1u64] = r_row;
+
+                elem_pool[elem_base + lane] = read_val;
+                fill_four_byte_reads(rows, elem_pool, row_base, elem_base, base_offset, base_val_id, lane + 1u64)
+            }
+        }
+    }
+}
+
+public machine test_scalar_array_lowering_heapsort_large_reverse_plan()
+    satisfies ScalarArrayAndValueTransportTests::run
+    crashes? Trap
+{
+    let params: [|sal|::SaStructuralParam; 1] = [|sal|::SaStructuralParam { place_id: 500u64, param_access: |sal|::SaStructuralAccess::Owned, carrier: |sal|::SaByteSeqCarrier::BorrowedView, has_carrier_access: true, carrier_access: |sal|::SaStructuralAccess::SharedBorrow }];
+    let func_param_vals: [u32; 1] = [999u32];
+    mutable rows: [|sal|::SaInstructionRow; 144];
+    mutable elem_pool: [u32; 64];
+    fill_reverse_byte_reads_and_arrays(@mutable rows[..], @mutable elem_pool[..], 0u64);
+
+    let blocks: [|sal|::SaBlockSpan; 1] = [|sal|::SaBlockSpan { inst_start: 0u64, inst_len: 144u64 }];
+    let plan: |sal|::ByteSliceArrayAliasPlan = |sal|::analyze_byte_slice_array_aliases(
+        true,
+        @params[..],
+        @func_param_vals[..],
+        @blocks[..],
+        @rows[..],
+        @elem_pool[..]
+    );
+
+    // All 16 EstablishScalarArray ops (500..515) aliased and all 64 ByteSequenceRead ops marked elidable.
+    require_true(plan.alias_len == 16u64 && plan.elidable_read_len == 64u64);
+    let lk_first: |sal|::ByteSliceAliasLookup = |sal|::plan_lookup_alias(@plan, 500u32);
+    let lk_last: |sal|::ByteSliceAliasLookup = |sal|::plan_lookup_alias(@plan, 515u32);
+    require_true(lk_first.found && lk_first.alias.base_offset == 0u32);
+    require_true(lk_last.found && lk_last.alias.base_offset == 60u32);
+    require_true(|sal|::plan_is_elidable_read(@plan, 101u32));
+    require_true(|sal|::plan_is_elidable_read(@plan, 257u32));
+    require_true(!|sal|::plan_is_elidable_read(@plan, 999u32));
+}

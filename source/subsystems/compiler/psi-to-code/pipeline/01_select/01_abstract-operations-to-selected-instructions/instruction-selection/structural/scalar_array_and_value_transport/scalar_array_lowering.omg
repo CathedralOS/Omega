@@ -639,45 +639,97 @@ machine scan_instructions_loop(
     }
 }
 
-// Insertion sort for `ValueConstEntry` by `value_id` (only called when unsorted).
-machine sort_constants_insert(
-    arr: @mutable [ValueConstEntry],
-    pos: u64
-) -> bool
-    requires pos < arr.length
-    terminates by pos
+// In-place O(N log N) binary heapsort for `ValueConstEntry` by `value_id`.
+machine heapsort_constants_prefix(
+    values: @mutable [ValueConstEntry],
+    count: u64
+)
+    requires count <= values.length
 {
-    transition pos > 0u64 {
-        false -> true,
-        true -> {
-            let prev: ValueConstEntry = arr[pos - 1u64];
-            let curr: ValueConstEntry = arr[pos];
-            match prev.value_id > curr.value_id {
-                false -> true,
-                true -> {
-                    arr[pos - 1u64] = curr;
-                    arr[pos] = prev;
-                    sort_constants_insert(arr, pos - 1u64)
+    transition count <= 1u64 {
+        true -> {},
+        false -> {
+            let last_parent: u64 = (count - 2u64) / 2u64;
+            build_max_heap(values, count, last_parent);
+            drain_max_heap(values, count);
+        }
+    }
+
+    machine sift_down(
+        heap: @mutable [ValueConstEntry],
+        heap_size: u64,
+        root_index: u64,
+        remaining_depth: u64
+    )
+        requires heap_size <= heap.length && root_index < heap_size
+        terminates by remaining_depth
+    {
+        transition remaining_depth > 0u64 {
+            false -> {},
+            true -> {
+                let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+                match root_index < remaining_after_root {
+                    false -> {},
+                    true -> {
+                        let tail_count: u64 = remaining_after_root - root_index;
+                        let left_child: u64 = heap_size - tail_count;
+                        let largest_child: u64 = match tail_count > 1u64 {
+                            true -> {
+                                let right_child: u64 = heap_size - (tail_count - 1u64);
+                                match heap[left_child].value_id < heap[right_child].value_id {
+                                    true -> right_child,
+                                    false -> left_child
+                                }
+                            },
+                            false -> left_child
+                        };
+                        match heap[root_index].value_id < heap[largest_child].value_id {
+                            true -> {
+                                let saved: ValueConstEntry = heap[root_index];
+                                heap[root_index] = heap[largest_child];
+                                heap[largest_child] = saved;
+                                sift_down(heap, heap_size, largest_child, remaining_depth - 1u64)
+                            },
+                            false -> {}
+                        }
+                    }
                 }
             }
         }
     }
-}
 
-machine sort_constants_loop(
-    arr: @mutable [ValueConstEntry],
-    len: u64,
-    idx: u64
-) -> bool
-    requires len <= arr.length
-    requires idx <= len
-    terminates by len - idx
-{
-    transition idx < len {
-        false -> true,
-        true -> {
-            _ = sort_constants_insert(arr, idx);
-            sort_constants_loop(arr, len, idx + 1u64)
+    machine build_max_heap(
+        heap: @mutable [ValueConstEntry],
+        heap_size: u64,
+        parent_index: u64
+    )
+        requires heap_size <= heap.length && parent_index < heap_size
+        terminates by parent_index
+    {
+        sift_down(heap, heap_size, parent_index, 64u64);
+        transition parent_index > 0u64 {
+            false -> {},
+            true -> build_max_heap(heap, heap_size, parent_index - 1u64)
+        }
+    }
+
+    machine drain_max_heap(
+        heap: @mutable [ValueConstEntry],
+        heap_size: u64
+    )
+        requires heap_size <= heap.length && heap_size >= 1u64
+        terminates by heap_size
+    {
+        transition heap_size > 1u64 {
+            false -> {},
+            true -> {
+                let next_size: u64 = heap_size - 1u64;
+                let saved: ValueConstEntry = heap[0u64];
+                heap[0u64] = heap[next_size];
+                heap[next_size] = saved;
+                sift_down(heap, next_size, 0u64, 64u64);
+                drain_max_heap(heap, next_size)
+            }
         }
     }
 }
@@ -820,45 +872,97 @@ machine is_function_param_value(
     }
 }
 
-// Insertion sort for `BlockRead64` by `value_id`.
-machine sort_block_reads_insert(
-    arr: @mutable [BlockRead64],
-    pos: u64
-) -> bool
-    requires pos < arr.length
-    terminates by pos
+// In-place O(N log N) binary heapsort for `BlockRead64` by `value_id`.
+machine heapsort_block_reads_prefix(
+    values: @mutable [BlockRead64],
+    count: u64
+)
+    requires count <= values.length
 {
-    transition pos > 0u64 {
-        false -> true,
-        true -> {
-            let prev: BlockRead64 = arr[pos - 1u64];
-            let curr: BlockRead64 = arr[pos];
-            match prev.value_id > curr.value_id {
-                false -> true,
-                true -> {
-                    arr[pos - 1u64] = curr;
-                    arr[pos] = prev;
-                    sort_block_reads_insert(arr, pos - 1u64)
+    transition count <= 1u64 {
+        true -> {},
+        false -> {
+            let last_parent: u64 = (count - 2u64) / 2u64;
+            build_max_heap(values, count, last_parent);
+            drain_max_heap(values, count);
+        }
+    }
+
+    machine sift_down(
+        heap: @mutable [BlockRead64],
+        heap_size: u64,
+        root_index: u64,
+        remaining_depth: u64
+    )
+        requires heap_size <= heap.length && root_index < heap_size
+        terminates by remaining_depth
+    {
+        transition remaining_depth > 0u64 {
+            false -> {},
+            true -> {
+                let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+                match root_index < remaining_after_root {
+                    false -> {},
+                    true -> {
+                        let tail_count: u64 = remaining_after_root - root_index;
+                        let left_child: u64 = heap_size - tail_count;
+                        let largest_child: u64 = match tail_count > 1u64 {
+                            true -> {
+                                let right_child: u64 = heap_size - (tail_count - 1u64);
+                                match heap[left_child].value_id < heap[right_child].value_id {
+                                    true -> right_child,
+                                    false -> left_child
+                                }
+                            },
+                            false -> left_child
+                        };
+                        match heap[root_index].value_id < heap[largest_child].value_id {
+                            true -> {
+                                let saved: BlockRead64 = heap[root_index];
+                                heap[root_index] = heap[largest_child];
+                                heap[largest_child] = saved;
+                                sift_down(heap, heap_size, largest_child, remaining_depth - 1u64)
+                            },
+                            false -> {}
+                        }
+                    }
                 }
             }
         }
     }
-}
 
-machine sort_block_reads_loop(
-    arr: @mutable [BlockRead64],
-    len: u64,
-    idx: u64
-) -> bool
-    requires len <= arr.length
-    requires idx <= len
-    terminates by len - idx
-{
-    transition idx < len {
-        false -> true,
-        true -> {
-            _ = sort_block_reads_insert(arr, idx);
-            sort_block_reads_loop(arr, len, idx + 1u64)
+    machine build_max_heap(
+        heap: @mutable [BlockRead64],
+        heap_size: u64,
+        parent_index: u64
+    )
+        requires heap_size <= heap.length && parent_index < heap_size
+        terminates by parent_index
+    {
+        sift_down(heap, heap_size, parent_index, 64u64);
+        transition parent_index > 0u64 {
+            false -> {},
+            true -> build_max_heap(heap, heap_size, parent_index - 1u64)
+        }
+    }
+
+    machine drain_max_heap(
+        heap: @mutable [BlockRead64],
+        heap_size: u64
+    )
+        requires heap_size <= heap.length && heap_size >= 1u64
+        terminates by heap_size
+    {
+        transition heap_size > 1u64 {
+            false -> {},
+            true -> {
+                let next_size: u64 = heap_size - 1u64;
+                let saved: BlockRead64 = heap[0u64];
+                heap[0u64] = heap[next_size];
+                heap[next_size] = saved;
+                sift_down(heap, next_size, 0u64, 64u64);
+                drain_max_heap(heap, next_size)
+            }
         }
     }
 }
@@ -1211,7 +1315,7 @@ machine process_block_instructions_loop(
                                     match scratch.block_reads_sorted {
                                         true -> {},
                                         false -> {
-                                            _ = sort_block_reads_loop(@mutable scratch.block_reads[..], scratch.block_read_len, 0u64);
+                                            heapsort_block_reads_prefix(@mutable scratch.block_reads[..], scratch.block_read_len);
                                             scratch.block_reads_sorted = true;
                                         }
                                     };
@@ -1334,88 +1438,192 @@ machine process_blocks_loop(
     }
 }
 
-// Insertion sort for `ByteSliceArrayAlias` by `operation_id`.
-machine sort_aliases_insert(
-    arr: @mutable [ByteSliceArrayAlias],
-    pos: u64
-) -> bool
-    requires pos < arr.length
-    terminates by pos
+// In-place O(N log N) binary heapsort for `ByteSliceArrayAlias` by `operation_id`.
+machine heapsort_aliases_prefix(
+    values: @mutable [ByteSliceArrayAlias],
+    count: u64
+)
+    requires count <= values.length
 {
-    transition pos > 0u64 {
-        false -> true,
-        true -> {
-            let prev: ByteSliceArrayAlias = arr[pos - 1u64];
-            let curr: ByteSliceArrayAlias = arr[pos];
-            match prev.operation_id > curr.operation_id {
-                false -> true,
-                true -> {
-                    arr[pos - 1u64] = curr;
-                    arr[pos] = prev;
-                    sort_aliases_insert(arr, pos - 1u64)
+    transition count <= 1u64 {
+        true -> {},
+        false -> {
+            let last_parent: u64 = (count - 2u64) / 2u64;
+            build_max_heap(values, count, last_parent);
+            drain_max_heap(values, count);
+        }
+    }
+
+    machine sift_down(
+        heap: @mutable [ByteSliceArrayAlias],
+        heap_size: u64,
+        root_index: u64,
+        remaining_depth: u64
+    )
+        requires heap_size <= heap.length && root_index < heap_size
+        terminates by remaining_depth
+    {
+        transition remaining_depth > 0u64 {
+            false -> {},
+            true -> {
+                let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+                match root_index < remaining_after_root {
+                    false -> {},
+                    true -> {
+                        let tail_count: u64 = remaining_after_root - root_index;
+                        let left_child: u64 = heap_size - tail_count;
+                        let largest_child: u64 = match tail_count > 1u64 {
+                            true -> {
+                                let right_child: u64 = heap_size - (tail_count - 1u64);
+                                match heap[left_child].operation_id < heap[right_child].operation_id {
+                                    true -> right_child,
+                                    false -> left_child
+                                }
+                            },
+                            false -> left_child
+                        };
+                        match heap[root_index].operation_id < heap[largest_child].operation_id {
+                            true -> {
+                                let saved: ByteSliceArrayAlias = heap[root_index];
+                                heap[root_index] = heap[largest_child];
+                                heap[largest_child] = saved;
+                                sift_down(heap, heap_size, largest_child, remaining_depth - 1u64)
+                            },
+                            false -> {}
+                        }
+                    }
                 }
+            }
+        }
+    }
+
+    machine build_max_heap(
+        heap: @mutable [ByteSliceArrayAlias],
+        heap_size: u64,
+        parent_index: u64
+    )
+        requires heap_size <= heap.length && parent_index < heap_size
+        terminates by parent_index
+    {
+        sift_down(heap, heap_size, parent_index, 64u64);
+        transition parent_index > 0u64 {
+            false -> {},
+            true -> build_max_heap(heap, heap_size, parent_index - 1u64)
+        }
+    }
+
+    machine drain_max_heap(
+        heap: @mutable [ByteSliceArrayAlias],
+        heap_size: u64
+    )
+        requires heap_size <= heap.length && heap_size >= 1u64
+        terminates by heap_size
+    {
+        transition heap_size > 1u64 {
+            false -> {},
+            true -> {
+                let next_size: u64 = heap_size - 1u64;
+                let saved: ByteSliceArrayAlias = heap[0u64];
+                heap[0u64] = heap[next_size];
+                heap[next_size] = saved;
+                sift_down(heap, next_size, 0u64, 64u64);
+                drain_max_heap(heap, next_size)
             }
         }
     }
 }
 
-machine sort_aliases_loop(
-    arr: @mutable [ByteSliceArrayAlias],
-    len: u64,
-    idx: u64
-) -> bool
-    requires len <= arr.length
-    requires idx <= len
-    terminates by len - idx
+// In-place O(N log N) binary heapsort + dedup for `u32` `elidable_reads`.
+machine heapsort_u32_prefix(
+    values: @mutable [u32],
+    count: u64
+)
+    requires count <= values.length
 {
-    transition idx < len {
-        false -> true,
-        true -> {
-            _ = sort_aliases_insert(arr, idx);
-            sort_aliases_loop(arr, len, idx + 1u64)
+    transition count <= 1u64 {
+        true -> {},
+        false -> {
+            let last_parent: u64 = (count - 2u64) / 2u64;
+            build_max_heap(values, count, last_parent);
+            drain_max_heap(values, count);
         }
     }
-}
 
-// Insertion sort + dedup for `u32` `elidable_reads`.
-machine sort_u32_insert(
-    arr: @mutable [u32],
-    pos: u64
-) -> bool
-    requires pos < arr.length
-    terminates by pos
-{
-    transition pos > 0u64 {
-        false -> true,
-        true -> {
-            let prev: u32 = arr[pos - 1u64];
-            let curr: u32 = arr[pos];
-            match prev > curr {
-                false -> true,
-                true -> {
-                    arr[pos - 1u64] = curr;
-                    arr[pos] = prev;
-                    sort_u32_insert(arr, pos - 1u64)
+    machine sift_down(
+        heap: @mutable [u32],
+        heap_size: u64,
+        root_index: u64,
+        remaining_depth: u64
+    )
+        requires heap_size <= heap.length && root_index < heap_size
+        terminates by remaining_depth
+    {
+        transition remaining_depth > 0u64 {
+            false -> {},
+            true -> {
+                let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+                match root_index < remaining_after_root {
+                    false -> {},
+                    true -> {
+                        let tail_count: u64 = remaining_after_root - root_index;
+                        let left_child: u64 = heap_size - tail_count;
+                        let largest_child: u64 = match tail_count > 1u64 {
+                            true -> {
+                                let right_child: u64 = heap_size - (tail_count - 1u64);
+                                match heap[left_child] < heap[right_child] {
+                                    true -> right_child,
+                                    false -> left_child
+                                }
+                            },
+                            false -> left_child
+                        };
+                        match heap[root_index] < heap[largest_child] {
+                            true -> {
+                                let saved: u32 = heap[root_index];
+                                heap[root_index] = heap[largest_child];
+                                heap[largest_child] = saved;
+                                sift_down(heap, heap_size, largest_child, remaining_depth - 1u64)
+                            },
+                            false -> {}
+                        }
+                    }
                 }
             }
         }
     }
-}
 
-machine sort_u32_loop(
-    arr: @mutable [u32],
-    len: u64,
-    idx: u64
-) -> bool
-    requires len <= arr.length
-    requires idx <= len
-    terminates by len - idx
-{
-    transition idx < len {
-        false -> true,
-        true -> {
-            _ = sort_u32_insert(arr, idx);
-            sort_u32_loop(arr, len, idx + 1u64)
+    machine build_max_heap(
+        heap: @mutable [u32],
+        heap_size: u64,
+        parent_index: u64
+    )
+        requires heap_size <= heap.length && parent_index < heap_size
+        terminates by parent_index
+    {
+        sift_down(heap, heap_size, parent_index, 64u64);
+        transition parent_index > 0u64 {
+            false -> {},
+            true -> build_max_heap(heap, heap_size, parent_index - 1u64)
+        }
+    }
+
+    machine drain_max_heap(
+        heap: @mutable [u32],
+        heap_size: u64
+    )
+        requires heap_size <= heap.length && heap_size >= 1u64
+        terminates by heap_size
+    {
+        transition heap_size > 1u64 {
+            false -> {},
+            true -> {
+                let next_size: u64 = heap_size - 1u64;
+                let saved: u32 = heap[0u64];
+                heap[0u64] = heap[next_size];
+                heap[next_size] = saved;
+                sift_down(heap, next_size, 0u64, 64u64);
+                drain_max_heap(heap, next_size)
+            }
         }
     }
 }
@@ -1487,7 +1695,7 @@ public machine analyze_byte_slice_array_aliases(
                                             transition scan.const_len <= 256u64 && scan.edge_len <= 128u64 && scan.written_len <= 128u64 {
                                                 false -> byte_slice_alias_plan_empty(),
                                                 true -> {
-                                                    _ = sort_constants_loop(@mutable scan.constants[..], scan.const_len, 0u64);
+                                                    heapsort_constants_prefix(@mutable scan.constants[..], scan.const_len);
                                                     let fp_ok: bool = match scan.edge_len > 0u64 {
                                                         false -> true,
                                                         true ->
@@ -1527,8 +1735,8 @@ public machine analyze_byte_slice_array_aliases(
                                                                     transition plan.alias_len <= 64u64 && plan.elidable_read_len <= 256u64 {
                                                                         false -> byte_slice_alias_plan_empty(),
                                                                         true -> {
-                                                                            _ = sort_aliases_loop(@mutable plan.aliases[..], plan.alias_len, 0u64);
-                                                                            _ = sort_u32_loop(@mutable plan.elidable_reads[..], plan.elidable_read_len, 0u64);
+                                                                            heapsort_aliases_prefix(@mutable plan.aliases[..], plan.alias_len);
+                                                                            heapsort_u32_prefix(@mutable plan.elidable_reads[..], plan.elidable_read_len);
                                                                             plan.elidable_read_len = dedup_u32_loop(
                                                                                 @mutable plan.elidable_reads[..],
                                                                                 plan.elidable_read_len,
