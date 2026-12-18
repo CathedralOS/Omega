@@ -457,7 +457,7 @@ machine checked_body(
     storage: @[|record_types|::StructuralRow],
     decl: |scope|::ScalarDeclarationLayout,
     start: u64,
-    sites: @[|scalar|::DirectCallSite],
+    sites: @[|scalar|::CallSite],
     identities: @[|prefix|::IdentitySlot],
     parameters: @mutable [|scalar|::ScalarValue],
     operations: @mutable [|scalar|::ScalarOperation],
