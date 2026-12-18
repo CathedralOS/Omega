@@ -274,3 +274,164 @@ public machine test_wired_supply_packages_subpackages()
     require_true(|pe|::pkg_bind_witness_substitution(@sample_types[..], @opened_w[..], @pairs_ok[..]));
     require_true(!|pe|::pkg_bind_witness_substitution(@sample_types[..], @opened_w[..], @pairs_bad[..]));
 }
+
+machine fill_witness_types_and_pairs(
+    types: @mutable [|pkg|::TypeMeta],
+    opened_w: @mutable [u64],
+    pairs: @mutable [|pkg|::TypePair],
+    idx: u64,
+    total: u64
+)
+    requires total <= types.length && total <= opened_w.length && total <= pairs.length && idx <= total && total <= 64u64
+    terminates by total - idx
+{
+    transition idx < total {
+        false -> {},
+        true -> {
+            let wid: u64 = 100u64 + idx;
+            let actual_id: u64 = 200u64 + idx;
+            types[idx] = |pkg|::TypeMeta {
+                id: actual_id,
+                shape_kind: |pkg|::SHAPE_RECORD,
+                has_cleanup: false,
+                has_requires: false
+            };
+            opened_w[idx] = wid;
+            pairs[idx] = |pkg|::TypePair { formal: wid, actual: actual_id };
+            fill_witness_types_and_pairs(types, opened_w, pairs, idx + 1u64, total)
+        }
+    }
+}
+
+machine fill_projected_sites_40(
+    sites: @mutable [|pkg|::PackageSiteRow],
+    idx: u64,
+    total: u64
+)
+    requires total <= sites.length && idx <= total && total <= 64u64
+    terminates by total - idx
+{
+    transition idx < total {
+        false -> {},
+        true -> {
+            sites[idx] = |pkg|::PackageSiteRow {
+                machine_id: 10u64,
+                operation_id: 1u64 + idx,
+                event_kind: |pkg|::EVENT_PROJECT,
+                opening_index: 0u64,
+                projected_kind: |pkg|::PROJ_DESCRIPTOR,
+                projected_id: 500u64 + idx
+            };
+            fill_projected_sites_40(sites, idx + 1u64, total)
+        }
+    }
+}
+
+public machine test_unbounded_packages_witnesses_and_sites_past_caps()
+    satisfies PackagesTests::run
+    crashes? Trap
+{
+    // 1. bind_witness_substitution_with_scratch scales past MAX_WITNESSES=16 (24 distinct witnesses).
+    mutable types24: [|pkg|::TypeMeta; 24];
+    mutable opened24: [u64; 24];
+    mutable pairs24: [|pkg|::TypePair; 24];
+    fill_witness_types_and_pairs(@mutable types24[..], @mutable opened24[..], @mutable pairs24[..], 0u64, 24u64);
+
+    mutable bound_pub24: [u64; 24];
+    mutable bound_act24: [u64; 24];
+    require_true(|pe|::pkg_bind_witness_substitution_with_scratch(@types24[..], @opened24[..], @pairs24[..], @mutable bound_pub24[..], @mutable bound_act24[..]));
+
+    // Negative twin: undersized scratch (23 < 24 witnesses) fails closed.
+    mutable bound_pub23: [u64; 23];
+    require_true(!|pe|::pkg_bind_witness_substitution_with_scratch(
+        @types24[..],
+        @opened24[..],
+        @pairs24[..],
+        @mutable bound_pub23[..],
+        @mutable bound_act24[..]
+    ));
+
+    // Negative twin: conflicting binding for witness 23 fails closed.
+    mutable conflict_pairs: [|pkg|::TypePair; 25];
+    copy_pairs24(@pairs24[..], @mutable conflict_pairs[..], 0u64);
+    conflict_pairs[24] = |pkg|::TypePair { formal: 123u64, actual: 200u64 };
+    require_true(!|pe|::pkg_bind_witness_substitution_with_scratch(
+        @types24[..],
+        @opened24[..],
+        @conflict_pairs[..],
+        @mutable bound_pub24[..],
+        @mutable bound_act24[..]
+    ));
+
+    // 2. validate_package_sites_with_scratch scales past MAX_ORIGINS=32 (40 projected sites + invoke site).
+    let schemas: [|pkg|::PackageSchemaRow; 1] = [|pkg|::PackageSchemaRow { record: 1u64, witnesses_start: 0u64, witnesses_len: 1u64 }];
+    let openings: [|pkg|::PackageOpeningRow; 1] = [|pkg|::PackageOpeningRow { machine_id: 10u64, record: 1u64, subject_type: 1u64, witnesses_start: 0u64, witnesses_len: 1u64 }];
+    mutable sites41: [|pkg|::PackageSiteRow; 41];
+    fill_projected_sites_40(@mutable sites41[..], 0u64, 40u64);
+    sites41[40] = |pkg|::PackageSiteRow {
+        machine_id: 10u64,
+        operation_id: 41u64,
+        event_kind: |pkg|::EVENT_INVOKE,
+        opening_index: 0u64,
+        projected_kind: |pkg|::PROJ_NONE,
+        projected_id: 0u64
+    };
+    let invoke_last_ok: [|pkg|::OperationCheckRow; 1] = [|pkg|::OperationCheckRow { machine_id: 10u64, operation_id: 41u64, is_establish_record: false, result_type: 0u64, is_call_machine: true, callee_id: 539u64, callee_uses_abstract_witness: false, terminator_enters_package: false }];
+
+    mutable proj_m40: [u64; 40];
+    mutable proj_k40: [u8; 40];
+    mutable proj_i40: [u64; 40];
+    require_true(|pe|::pkg_validate_package_sites_with_scratch(
+        @schemas[..],
+        @openings[..],
+        @sites41[..],
+        @invoke_last_ok[..],
+        @mutable proj_m40[..],
+        @mutable proj_k40[..],
+        @mutable proj_i40[..]
+    ) == |pkg|::SITE_OK);
+
+    // Negative twin: calling 40th projected descriptor (539) without Invoke site fails closed.
+    let invoke_last_missing: [|pkg|::OperationCheckRow; 1] = [|pkg|::OperationCheckRow { machine_id: 10u64, operation_id: 99u64, is_establish_record: false, result_type: 0u64, is_call_machine: true, callee_id: 539u64, callee_uses_abstract_witness: false, terminator_enters_package: false }];
+    require_true(|pe|::pkg_validate_package_sites_with_scratch(
+        @schemas[..],
+        @openings[..],
+        @sites41[..],
+        @invoke_last_missing[..],
+        @mutable proj_m40[..],
+        @mutable proj_k40[..],
+        @mutable proj_i40[..]
+    ) == |pkg|::SITE_INVOKE_MISSING_OPENING);
+
+    // Negative twin: undersized projected-origin scratch (39 < 40) fails closed.
+    mutable proj_m39: [u64; 39];
+    require_true(|pe|::pkg_validate_package_sites_with_scratch(
+        @schemas[..],
+        @openings[..],
+        @sites41[..],
+        @invoke_last_ok[..],
+        @mutable proj_m39[..],
+        @mutable proj_k40[..],
+        @mutable proj_i40[..]
+    ) == |pkg|::SITE_DUPLICATE_PROJECTED_CLAIM);
+
+    // Legacy facade wrapper still fails closed past MAX_ORIGINS=32.
+    require_true(|pe|::pkg_validate_package_sites(@schemas[..], @openings[..], @sites41[..], @invoke_last_ok[..]) == |pkg|::SITE_DUPLICATE_PROJECTED_CLAIM);
+
+    machine copy_pairs24(
+        src: @[|pkg|::TypePair],
+        dst: @mutable [|pkg|::TypePair],
+        idx: u64
+    )
+        requires src.length == 24u64 && dst.length >= 24u64 && idx <= 24u64
+        terminates by 24u64 - idx
+    {
+        transition idx < 24u64 {
+            false -> {},
+            true -> {
+                dst[idx] = src[idx];
+                copy_pairs24(src, dst, idx + 1u64)
+            }
+        }
+    }
+}
