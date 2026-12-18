@@ -446,6 +446,7 @@ public data TypedSyntaxSideTable {
     // A single subject expression can serve several membership facts.
     fact_targets: [u32; |machines|::CONTRACT_ROW_CAPACITY];
     static_types: [u32; |values|::STATIC_ARGUMENT_CAPACITY];
+    static_fields: [u32; |values|::STATIC_ARGUMENT_CAPACITY];
     type_ref_types: [u32; MAX_TYPE_REF_TYPES];
     expr_types: [u32; MAX_EXPR_TYPES];
     // member_binding.rs retains the selected declaration on each member
@@ -2223,6 +2224,7 @@ public machine init_typed_side_table(
     typed.membership_domains = zero_value::<[u32; MAX_EXPR_TYPES]>();
     typed.fact_targets = zero_value::<[u32; |machines|::CONTRACT_ROW_CAPACITY]>();
     typed.static_types = zero_value::<[u32; |values|::STATIC_ARGUMENT_CAPACITY]>();
+    typed.static_fields = zero_value::<[u32; |values|::STATIC_ARGUMENT_CAPACITY]>();
     typed.type_ref_types = zero_value::<[u32; MAX_TYPE_REF_TYPES]>();
     typed.expr_types = zero_value::<[u32; MAX_EXPR_TYPES]>();
     typed.member_fields = zero_value::<[u32; MAX_EXPR_TYPES]>();

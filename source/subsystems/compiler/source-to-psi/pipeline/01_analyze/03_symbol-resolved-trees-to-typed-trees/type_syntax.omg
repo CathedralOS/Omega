@@ -3028,6 +3028,54 @@ public machine complete_stored_fields(
     }
 }
 
+// A dotted static argument can name a field of a runtime value.
+// Keep its receiver in the resolved table and select the field on the
+// receiver's declared type, including any applied field substitutions.
+machine type_argument_fields(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @mutable |tside|::TypedSyntaxSideTable,
+    arguments: |rel|::PageHandleSpan,
+    remaining: u32
+)
+    terminates by remaining
+{
+    let first: u64 = arguments.start.arena_index as u64;
+    let slot: u64 = (first + (remaining as u64)) -| 2;
+    transition {
+        remaining == 0 || first == 0 || arguments.start.generation != tables.text.sources[0].generation -> {},
+        slot >= (tables.expressions.static_count as u64) || slot >= tables.expressions.static_arguments.length || slot >= resolved.static_syms.length || slot >= typed.static_fields.length || slot >= typed.static_types.length -> {},
+        _ -> {
+            let argument: |exprs|::StaticMachineArgument = tables.expressions.static_arguments[slot];
+            match argument {
+                |exprs|::StaticMachineArgument::EvidenceProjection { member,.. } -> {
+                    let receiver: u32 = |type_declarations|::get_sym_type(typed, resolved.static_syms[slot]);
+                    let kind: u8 = |tside|::type_kind(@typed.pool, receiver);
+                    match kind == |tside|::TY_KIND_DATA || kind == |tside|::TY_KIND_GENERIC_INSTANCE {
+                        true -> {
+                            let owner: u32 = |tside|::type_data_a(@typed.pool, receiver);
+                            let name: u32 = lookup_identifier_name_id(source, @tables.expressions.path_text, resolved, member);
+                            let field: u32 = |rside|::find_child_by_name_and_kind(resolved, owner, name, |rside|::KIND_FIELD);
+                            match field != 0 && name != 0 {
+                                true -> {
+                                    let declared: u32 = field_type(resolved, typed, receiver, field);
+                                    typed.static_fields[slot] = field;
+                                    typed.static_types[slot] = declared;
+                                },
+                                false -> {}
+                            };
+                        },
+                        false -> {}
+                    };
+                },
+                _ -> {}
+            };
+            type_argument_fields(source, tables, resolved, typed, arguments, remaining - 1)
+        }
+    }
+}
+
 machine field_type(
     resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @mutable |tside|::TypedSyntaxSideTable,
@@ -5177,6 +5225,7 @@ machine finish_expression_type(
                             }
                         },
                         |exprs|::ExpressionNode::Call { value } -> {
+                            type_argument_fields(source, tables, resolved, typed, value.machine_arguments, value.machine_arguments.count);
                             match {
                                 |rside|::is_selection(resolved.call_routes[slot]) ->
                                     type_build_selection(source, tables, resolved, value, slot, span_start, span_end, typed),

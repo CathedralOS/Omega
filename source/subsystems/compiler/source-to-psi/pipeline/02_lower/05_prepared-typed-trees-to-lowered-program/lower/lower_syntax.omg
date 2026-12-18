@@ -443,6 +443,15 @@ machine member_field_offset(
         true -> typed.member_fields[slot],
         false -> 0
     };
+    field_offset_for_symbol(resolved, prepared, symbol, program)
+}
+
+machine field_offset_for_symbol(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    symbol: u32,
+    program: @mutable |lpir|::LoweredProgram
+) -> u32 {
     transition symbol != 0 && (symbol as u64) <= prepared.sym_field_offset.length {
         true -> {
             let index: u64 = (symbol - 1) as u64;
@@ -661,6 +670,7 @@ machine value_binder(
 }
 
 machine append_value_arguments(
+    page: @|exprs|::ExpressionTable,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @|tside|::TypedSyntaxSideTable,
     prepared: @|pside|::PreparedSyntaxSideTable,
@@ -680,9 +690,8 @@ machine append_value_arguments(
             transition {
                 call.value_count != |pside|::value_formals(prepared, callee) -> false,
                 count == 0 -> true,
-                base > prepared.open_arguments.length || count > prepared.open_arguments.length - base || base + count >(prepared.open_argument_count as u64) ->
-                    false,
-                _ -> emit(resolved, typed, callee, @prepared.open_arguments[base..base + count], block, local_start, program, 0)
+                base > page.static_arguments.length || count > page.static_arguments.length - base || base + count >(page.static_count as u64) -> false,
+                _ -> emit(resolved, typed, prepared, callee, @page.static_arguments[base..base + count], base, block, local_start, program, 0)
             }
         }
     }
@@ -690,8 +699,10 @@ machine append_value_arguments(
     machine emit(
         resolved: @|rside|::ResolvedSyntaxSideTable,
         typed: @|tside|::TypedSyntaxSideTable,
+        prepared: @|pside|::PreparedSyntaxSideTable,
         callee: u32,
-        arguments: @[|pside|::OpenArgument],
+        arguments: @[|exprs|::StaticMachineArgument],
+        base: u64,
         block: u32,
         local_start: u32,
         program: @mutable |lpir|::LoweredProgram,
@@ -704,28 +715,62 @@ machine append_value_arguments(
             true -> true,
             false -> {
                 let carrier: u32 = runtime_carrier(typed, get_sym_type(typed, value_binder(resolved, callee, offset)));
-                let argument: |pside|::OpenArgument = arguments[offset];
+                let slot: u64 = base +| offset;
+                let argument: |exprs|::StaticMachineArgument = arguments[offset];
                 let operand: u32 = match argument {
-                    |pside|::OpenArgument::Symbol { symbol } -> {
-                        let id: u32 = |lpir|::find_local_by_sym(program, local_start, program.local_count -| local_start, symbol);
-                        match {
-                            id == 0 || (id as u64) > program.locals.length -> 0,
-                            program.locals[(id - 1) as u64].type_id != carrier -> 0,
-                            _ -> |lpir|::append_inst(program, block, |lpir|::OP_LOAD_LOCAL, carrier, id, 0, 0)
-                        }
-                    },
-                    |pside|::OpenArgument::Constant { value } -> {
+                    |exprs|::StaticMachineArgument::ConstLiteral { value,.. } -> {
                         let op: u8 = match |tside|::type_data_a(@typed.pool, carrier) == 1 {
                             true -> |lpir|::OP_CONST_INT,
                             false -> |lpir|::OP_CONST_UINT
                         };
-                        |lpir|::append_inst(program, block, op, carrier, 0, 0, value)
+                        |lpir|::append_inst(program, block, op, carrier, 0, 0, value.magnitude)
                     },
+                    |exprs|::StaticMachineArgument::Name { .. } -> load(resolved, typed, prepared, slot, false, carrier, block, local_start, program),
+                    |exprs|::StaticMachineArgument::EvidenceProjection { .. } ->
+                        load(resolved, typed, prepared, slot, true, carrier, block, local_start, program),
                     _ -> 0
                 };
                 transition carrier != |tside|::TYPE_NONE && operand != 0 && |lpir|::append_arg(program, operand) {
                     false -> false,
-                    true -> emit(resolved, typed, callee, arguments, block, local_start, program, offset + 1)
+                    true -> emit(resolved, typed, prepared, callee, arguments, base, block, local_start, program, offset + 1)
+                }
+            }
+        }
+    }
+
+    machine load(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        prepared: @|pside|::PreparedSyntaxSideTable,
+        slot: u64,
+        projected: bool,
+        carrier: u32,
+        block: u32,
+        local_start: u32,
+        program: @mutable |lpir|::LoweredProgram
+    ) -> u32 {
+        transition slot < resolved.static_syms.length && slot < typed.static_fields.length && slot < typed.static_types.length {
+            false -> 0,
+            true -> {
+                let symbol: u32 = resolved.static_syms[slot];
+                let id: u32 = |lpir|::find_local_by_sym(program, local_start, program.local_count -| local_start, symbol);
+                transition {
+                    symbol == 0 || id == 0 || (id as u64) > program.locals.length -> 0,
+                    _ -> {
+                        let ty: u32 = program.locals[(id - 1) as u64].type_id;
+                        let field: u32 = typed.static_fields[slot];
+                        transition {
+                            !projected && ty == carrier -> |lpir|::append_inst(program, block, |lpir|::OP_LOAD_LOCAL, ty, id, 0, 0),
+                            !projected || field == 0 || (field as u64) > resolved.symbol_parent.length || runtime_carrier(typed, typed.static_types[slot]) != carrier ->
+                                0,
+                            resolved.symbol_parent[(field - 1) as u64] != |tside|::type_data_a(@typed.pool, ty) -> 0,
+                            _ -> {
+                                let base: u32 = |lpir|::append_inst(program, block, |lpir|::OP_LOAD_LOCAL, ty, id, 0, 0);
+                                let position: u32 = field_offset_for_symbol(resolved, prepared, field, program);
+                                |lpir|::append_inst(program, block, |lpir|::OP_FIELD_READ, carrier, base, position, 0)
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -2977,7 +3022,16 @@ machine finish_lower_expr(
                                                     );
                                                     val_map.expr_policy[slot] = |policies|::numeric_policy_from_type_id(resolved, typed, instance);
                                                     let call: |pside|::PreparedCall = prepared.calls[slot];
-                                                    match append_value_arguments(resolved, typed, prepared, call, block_id, local_start, program) {
+                                                    match append_value_arguments(
+                                                            @tables.expressions,
+                                                            resolved,
+                                                            typed,
+                                                            prepared,
+                                                            call,
+                                                            block_id,
+                                                            local_start,
+                                                            program
+                                                        ) {
                                                         false -> {
                                                             |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_UNRESOLVED_CALL, span_start, span_end, id);
                                                             |lpir|::VALUE_NONE

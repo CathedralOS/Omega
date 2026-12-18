@@ -230,8 +230,8 @@ public data CallTarget [copy] {
 }
 
 public data PreparedCall [copy] {
-    // Trailing runtime operands in open_arguments. These are call inputs,
-    // never entries in a specialization key.
+    // Validated trailing operands in the original static argument page.
+    // They do not consume template substitution storage.
     first_value: u32;
     value_count: u32;
     route: u8;
