@@ -736,3 +736,188 @@ fn word_pairs_respect_register_banks_and_scaled_writeback() {
         assert_eq!(fragment.bytes[..8], words.map(u32::to_le_bytes).concat());
     }
 }
+
+#[test]
+fn neon_accumulate_requires_a_dead_shift_result_on_both_edges() {
+    // SSHR v2.4s, v2.4s, #5 / ADD v1.4s, v2.4s, v1.4s
+    let pair = [0x4f3b_0442, 0x4ea1_8441];
+    let kill = super::ldr_q(2, 0, 0);
+    let read = super::str_q(2, 0, 0);
+    let good = placed(&[
+        (&pair, If(Predicate::NonZeroV1, 2)),
+        (&[kill], Return),
+        (&[kill], Return),
+    ]);
+    let bad = placed(&[
+        (&pair, If(Predicate::NonZeroV1, 2)),
+        (&[kill], Return),
+        (&[read], Return),
+    ]);
+    assert!(good.blocks[0].instructions[0].bytes.is_empty());
+    assert_eq!(
+        good.blocks[0].instructions[1].bytes,
+        0x4f3b_1441u32.to_le_bytes()
+    );
+    assert_eq!(bad.blocks[0].instructions[0].bytes, pair[0].to_le_bytes());
+    assert_eq!(bad.blocks[0].instructions[1].bytes, pair[1].to_le_bytes());
+}
+
+#[test]
+fn neon_accumulate_keeps_live_partial_and_unknown_consumers() {
+    // USHR v0.4s, v0.4s, #5 / ADD v1.4s, v1.4s, v0.4s
+    let shift = 0x6f3b_0400u32;
+    let add = 0x4ea0_8421u32;
+    let kill = super::ldr_q(0, 1, 0);
+    let folded = placed(&[(&[shift, add, kill], Return)]);
+    assert_eq!(
+        folded.blocks[0].instructions[1].bytes,
+        0x6f3b_1401u32.to_le_bytes()
+    );
+    for barrier in [super::str_q(0, 1, 0), 0x4e18_1d20, 0xd503_3f9f] {
+        let kept = placed(&[(&[shift, add, barrier, kill], Return)]);
+        assert_eq!(kept.blocks[0].instructions[0].bytes, shift.to_le_bytes());
+    }
+    let live = placed(&[(&[shift, add], Return)]);
+    assert_eq!(live.blocks[0].instructions[0].bytes, shift.to_le_bytes());
+}
+
+#[test]
+fn neon_accumulate_checks_backedge_before_discarding_a_shift() {
+    let shift = 0x4f3b_0442u32;
+    let add = 0x4ea1_8441u32;
+    let kill = super::ldr_q(2, 0, 0);
+    let read = super::str_q(2, 0, 0);
+    // The fallthrough path exits with a fresh V2. On the loop path the
+    // first instruction either overwrites or observes the previous shift.
+    for (first, expected) in [(kill, true), (read, false)] {
+        let code = [first, shift, add];
+        let result = placed(&[(&code, If(Predicate::NonZeroV1, 0)), (&[kill], Return)]);
+        assert_eq!(result.blocks[0].instructions[1].bytes.is_empty(), expected);
+    }
+}
+
+#[test]
+fn neon_accumulate_rejects_wrong_shapes_and_register_ties() {
+    let shift = 0x4f3b_0442u32;
+    let add = 0x4ea1_8441u32;
+    let kill = super::ldr_q(2, 0, 0);
+    for (producer, consumer) in [
+        (shift, 0x4ea1_8442), // result overwrites the temporary, not the accumulator
+        (shift, 0x4ea2_8441), // both inputs read the temporary
+        (shift, 0x4ea1_8443), // third destination
+        (shift, 0x6ea1_8441), // subtract
+        (shift, 0x4e61_8441), // 8H add
+        (0x4f3b_2442, add),   // rounding shift
+        (0x0f3b_0442, add),   // 2S shift
+        (0x4f1b_0442, add),   // 8H shift
+    ] {
+        let result = placed(&[(&[producer, consumer, kill], Return)]);
+        assert_eq!(
+            result.blocks[0].instructions[0].bytes,
+            producer.to_le_bytes()
+        );
+    }
+}
+
+#[test]
+fn neon_shift_subtraction_respects_the_shift_input_and_live_accumulator() {
+    let prefix = [0x4f3b_0442u32, 0x4ea1_8441];
+    for (sub, next, reorder) in [
+        (0x6ea0_8420, super::ldr_q(1, 0, 0), true),
+        (0x6ea0_8420, super::str_q(1, 0, 0), false),
+        (0x6ea0_8422, super::ldr_q(1, 0, 0), false),
+    ] {
+        let f = placed(&[(
+            &[prefix[0], prefix[1], sub, next, super::ldr_q(2, 0, 0)],
+            Return,
+        )]);
+        assert_eq!(
+            f.blocks[0].instructions[1].bytes == sub.to_le_bytes(),
+            reorder
+        );
+    }
+}
+
+#[test]
+fn counted_vector_loop_needs_an_exact_multiple_and_an_unmodified_counter() {
+    for (start, limit, update, expected) in [
+        (0, 16, 1, true),
+        (1, 16, 1, false),
+        (0, 15, 1, false),
+        (0, 16, 2, false),
+    ] {
+        let mut f = placed(&[
+            (&[0xd280_0003 | (start << 5)], Jump(1)),
+            (
+                &[compare_immediate(3, limit)],
+                If(Predicate::U64GreaterOrEqualV1, 4),
+            ),
+            (&[0x4ea1_8400, add_imm(3, 3, update)], Jump(3)),
+            (&[], Jump(1)),
+            (&[], Return),
+        ]);
+        let edges = super::super::spill_reload::build_successors(&f).unwrap();
+        assert_eq!(
+            super::super::aarch64_unroll::unroll(&mut f, &edges, 0),
+            expected
+        );
+        if expected {
+            assert_eq!(f.blocks[2].instructions[1].bytes.len(), 4 + 7 * 8)
+        }
+    }
+}
+
+#[test]
+fn integer_lane_loads_keep_vector_reads_and_occupied_destinations() {
+    for (last, expected) in [
+        (super::str_q(2, 1, 0), false),
+        (super::ldr_q(2, 1, 0), true),
+    ] {
+        let mut f = placed(&[(
+            &[
+                super::ldr_q(2, 0, 32),
+                add_imm(4, 10, 3),
+                0x9e66_004a,
+                0x4e18_3c4b,
+                last,
+            ],
+            Return,
+        )]);
+        let edges = super::super::spill_reload::build_successors(&f).unwrap();
+        assert_eq!(
+            super::super::aarch64_lanes::lower(&mut f, &edges, 1 << 14, 0),
+            expected
+        );
+        if expected {
+            assert_eq!(
+                f.blocks[0].instructions[0].bytes,
+                0xa942_2c0eu32.to_le_bytes()
+            );
+            assert_eq!(
+                f.blocks[0].instructions[2].bytes,
+                0xaa0e_03eau32.to_le_bytes()
+            );
+        }
+    }
+}
+
+#[test]
+fn unused_lane_still_reads_the_full_pair_and_keeps_live_vector_consumers() {
+    for (end, accept) in [
+        (super::ldr_q(5, 0, 0), true),
+        (super::str_q(5, 0, 0), false),
+    ] {
+        let mut f = placed(&[(&[super::ldr_q(5, 7, 32), 0x9e66_00abu32, end], Return)]);
+        let edges = super::super::spill_reload::build_successors(&f).unwrap();
+        assert_eq!(
+            super::super::aarch64_lanes::lower(&mut f, &edges, 0, 0),
+            accept
+        );
+        if accept {
+            assert_eq!(
+                f.blocks[0].instructions[0].bytes,
+                0xa942_7cebu32.to_le_bytes()
+            )
+        }
+    }
+}

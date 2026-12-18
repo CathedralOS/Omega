@@ -300,6 +300,16 @@ fn append_counter_test(header: &Block, body: &mut [Row], sites: &ForeignSiteSet)
     {
         return false;
     }
+    // Edge transfers can put the increment in a predecessor and leave
+    // only zero-byte copies in the latch. Repeat CMP at the original
+    // jump, after all incoming paths have finished their updates.
+    if body.iter().all(inert)
+        && let Some(slot) = body.last_mut()
+        && !sites.matches_row(slot)
+    {
+        slot.bytes.extend_from_slice(&compare.to_le_bytes());
+        return true;
+    }
     let Some(update) = body.iter_mut().rev().find(|row| !inert(row)) else {
         return false;
     };

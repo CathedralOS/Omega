@@ -66,100 +66,176 @@ public machine lex_unit_reusing(
         requires position <= source.length, source.length <= 4294967295u64, index <= |tokens_ir|::COMPACT_MAX_TOKENS
         terminates by |tokens_ir|::COMPACT_MAX_TOKENS - index
     {
-        transition position < source.length {
-            false -> {
-                tokens.token_len = index;
-                LexResult { status: OK, span_start: 0u64, span_end: position }
-            },
-            true -> {
-                let mask: u64 = match ends == 0u64 && |arm|::cpu_supports(|arm|::Feature::Neon)
-                    && source.length - position >= 64u64 {
+        transition {
+            source.length >= 128u64 && position <= source.length - 128u64
+                && index < |tokens_ir|::COMPACT_MAX_TOKENS && |arm|::cpu_supports(|arm|::Feature::Neon) -> {
+                let bits: u64 = match ends == 0u64 {
                     true -> |scan|::run_ends(source, position),
                     false -> ends
                 };
-                let first: u8 = source[position];
-                // run_ends excludes lane 63. For every nonzero mask the
-                // first boundary is 1..63 bytes away. A zero mask goes
-                // through the scalar path, including runs spanning windows.
-                let width: u64 = (|int_ops|::trailing_zeros_u64(mask) +% 1u64) % 64u64;
-                let next: u64 = position + width;
-                let base: u8 = FAST_KIND[first as u64];
-                let kind: u8 = match base == |tokens_ir|::TAG_INVALID && position + 1u64 < source.length {
-                    true -> secondary_kind(source, position, first, source[position + 1u64], width),
-                    false -> base
-                };
-                transition mask != 0u64 && kind != |tokens_ir|::TAG_INVALID && index < |tokens_ir|::COMPACT_MAX_TOKENS
-                    && next <= source.length {
+                transition bits == 0u64 {
+                    true -> slow(source, position, tokens, index, 0u64),
+                    false -> window(source, position, position, tokens, index, bits)
+                }
+            },
+            position < source.length -> slow(source, position, tokens, index, ends),
+            _ -> {
+                tokens.token_len = index;
+                LexResult { status: OK, span_start: 0u64, span_end: position }
+            }
+        }
+    }
+
+    // Keep boundary bits relative to a fixed origin. Clearing the lowest
+    // set bit lets the next token start without a variable shift by the
+    // previous token's width. run_ends never sets bit 63. The extra input
+    // after the window makes every eight-byte keyword load in bounds.
+    // Rebase the remaining bits only when returning to the scalar path.
+    machine window(
+        source: @[u8], origin: u64, position: u64, tokens: @mutable |tokens_ir|::CompactTokenStream,
+        index: u64, ends: u64
+    ) -> LexResult
+        requires source.length <= 4294967295u64, source.length >= 128u64, origin <= source.length - 128u64,
+            origin + 63u64 <= source.length - 8u64,
+            position <= source.length - 8u64, index <= |tokens_ir|::COMPACT_MAX_TOKENS
+        terminates by |tokens_ir|::COMPACT_MAX_TOKENS - index
+    {
+        transition {
+            index >= |tokens_ir|::COMPACT_MAX_TOKENS -> slow(source, position, tokens, index, 0u64),
+            _ -> {
+                let next: u64 = origin + ((|int_ops|::trailing_zeros_u64(ends) +% 1u64) % 64u64);
+                let word: u64 = |bytes|::load_u64_le(source, position);
+                let direct: u8 = FAST_PAIR[word & 4095u64];
+                let code: u8 = match direct == 254u8 {
+                    false -> direct,
                     true -> {
-                        let code: u8 = match kind == 254u8 {
-                            true -> match width <= 8u64 && source.length >= 8u64 && position <= source.length - 8u64 {
-                                true -> {
-                                    let word: u64 = |bytes|::load_u64_le(source, position);
-                                    let key: u64 = (word & 65535u64) ^ (width <<% 8u64);
-                                    let slot: u64 = ((key *% 949u64) >> 10u64) & 63u64;
-                                    let bits: u64 = (0u64 -% (width <<% 3u64)) % 64u64;
-                                    let prefix: u64 = word & (18446744073709551615u64 >> bits);
-                                    match prefix == SHORT_WORD[slot] {
-                                        true -> SHORT_KIND[slot],
-                                        false -> |tokens_ir|::KIND_IDENTIFIER
-                                    }
-                                },
-                                false -> match width <= 8u64 || width == 10u64 || width == 18u64 {
-                                    true -> identifier_kind(@source[position..next]),
+                        let width: u64 = (next -% position) % 64u64;
+                        match width <= 8u64 {
+                            false -> 255u8,
+                            true -> {
+                                let key: u64 = (word & 65535u64) ^ (width <<% 8u64);
+                                let slot: u64 = ((key *% 949u64) >> 10u64) & 63u64;
+                                let bits: u64 = (0u64 -% (width <<% 3u64)) % 64u64;
+                                let prefix: u64 = word & (18446744073709551615u64 >> bits);
+                                match prefix == SHORT_WORD[slot] {
+                                    true -> SHORT_KIND[slot],
                                     false -> |tokens_ir|::KIND_IDENTIFIER
                                 }
-                            },
-                            false -> kind
-                        };
+                            }
+                        }
+                    }
+                };
+                transition code == 255u8 {
+                    true -> slow(source, position, tokens, index, ends >> ((position -% origin) % 64u64)),
+                    false -> {
                         tokens.kinds[index] = code;
                         tokens.starts[index] = position as u32;
-                        fill_tokens(source, next, tokens, index + 1u64, mask >> width)
+                        let rest: u64 = ends & (ends -% 1u64);
+                        transition rest != 0u64 {
+                            true -> window(source, origin, next, tokens, index + 1u64, rest),
+                            false -> fill_tokens(source, next, tokens, index + 1u64, 0u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Handle tails, ambiguous prefixes, long identifiers and literals.
+    // Here the mask is relative to position, as in fill_tokens.
+    machine slow(
+        source: @[u8], position: u64, tokens: @mutable |tokens_ir|::CompactTokenStream,
+        index: u64, ends: u64
+    ) -> LexResult
+        requires position < source.length, source.length <= 4294967295u64, index <= |tokens_ir|::COMPACT_MAX_TOKENS
+        terminates by |tokens_ir|::COMPACT_MAX_TOKENS - index
+    {
+        let mask: u64 = match ends == 0u64 && |arm|::cpu_supports(|arm|::Feature::Neon)
+            && source.length - position >= 64u64 {
+            true -> |scan|::run_ends(source, position),
+            false -> ends
+        };
+        let first: u8 = source[position];
+        // run_ends excludes lane 63. For every nonzero mask the
+        // first boundary is 1..63 bytes away. A zero mask goes
+        // through the scalar path, including runs spanning windows.
+        let width: u64 = (|int_ops|::trailing_zeros_u64(mask) +% 1u64) % 64u64;
+        let next: u64 = position + width;
+        let base: u8 = FAST_KIND[first as u64];
+        let kind: u8 = match base == |tokens_ir|::TAG_INVALID && position + 1u64 < source.length {
+            true -> secondary_kind(source, position, first, source[position + 1u64], width),
+            false -> base
+        };
+        transition mask != 0u64 && kind != |tokens_ir|::TAG_INVALID && index < |tokens_ir|::COMPACT_MAX_TOKENS
+            && next <= source.length {
+            true -> {
+                let code: u8 = match kind == 254u8 {
+                    true -> match width <= 8u64 && source.length >= 8u64 && position <= source.length - 8u64 {
+                        true -> {
+                            let word: u64 = |bytes|::load_u64_le(source, position);
+                            let key: u64 = (word & 65535u64) ^ (width <<% 8u64);
+                            let slot: u64 = ((key *% 949u64) >> 10u64) & 63u64;
+                            let bits: u64 = (0u64 -% (width <<% 3u64)) % 64u64;
+                            let prefix: u64 = word & (18446744073709551615u64 >> bits);
+                            match prefix == SHORT_WORD[slot] {
+                                true -> SHORT_KIND[slot],
+                                false -> |tokens_ir|::KIND_IDENTIFIER
+                            }
+                        },
+                        false -> match width <= 8u64 || width == 10u64 || width == 18u64 {
+                            true -> identifier_kind(@source[position..next]),
+                            false -> |tokens_ir|::KIND_IDENTIFIER
+                        }
+                    },
+                    false -> kind
+                };
+                tokens.kinds[index] = code;
+                tokens.starts[index] = position as u32;
+                fill_tokens(source, next, tokens, index + 1u64, mask >> width)
+            },
+            false -> {
+                // These operators have no longer spelling. All other
+                // candidates use the ordinary longest-match scanner.
+                let op: u8 = match index < |tokens_ir|::COMPACT_MAX_TOKENS && position + 1u64 < source.length {
+                    true -> {
+                        let pair: u64 = ((first as u64) <<% 8u64) | (source[position + 1u64] as u64);
+                        match pair {
+                            0x2d3eu64 -> |punctuation|::PUNCT_ARROW,
+                            0x3a3au64 -> |punctuation|::PUNCT_COLON_COLON,
+                            0x3d3du64 -> |punctuation|::PUNCT_EQUAL_EQUAL,
+                            0x2626u64 -> |punctuation|::PUNCT_AND_AND,
+                            0x7c7cu64 -> |punctuation|::PUNCT_PIPE_PIPE,
+                            0x3c3du64 -> |punctuation|::PUNCT_LESS_EQUAL,
+                            0x3e3du64 -> |punctuation|::PUNCT_GREATER_EQUAL,
+                            _ -> |tokens_ir|::TAG_INVALID
+                        }
+                    },
+                    false -> |tokens_ir|::TAG_INVALID
+                };
+                transition op < |punctuation|::PUNCT_COUNT
+                    && index < |tokens_ir|::COMPACT_MAX_TOKENS && position + 2u64 <= source.length {
+                    true -> {
+                        tokens.kinds[index] = |tokens_ir|::PUNCT_BASE + op;
+                        tokens.starts[index] = position as u32;
+                        fill_tokens(source, position + 2u64, tokens, index + 1u64, mask >> 2u64)
                     },
                     false -> {
-                        // These operators have no longer spelling. All other
-                        // candidates use the ordinary longest-match scanner.
-                        let op: u8 = match index < |tokens_ir|::COMPACT_MAX_TOKENS && position + 1u64 < source.length {
-                            true -> {
-                                let pair: u64 = ((first as u64) <<% 8u64) | (source[position + 1u64] as u64);
-                                match pair {
-                                    0x2d3eu64 -> |punctuation|::PUNCT_ARROW,
-                                    0x3a3au64 -> |punctuation|::PUNCT_COLON_COLON,
-                                    0x3d3du64 -> |punctuation|::PUNCT_EQUAL_EQUAL,
-                                    0x2626u64 -> |punctuation|::PUNCT_AND_AND,
-                                    0x7c7cu64 -> |punctuation|::PUNCT_PIPE_PIPE,
-                                    0x3c3du64 -> |punctuation|::PUNCT_LESS_EQUAL,
-                                    0x3e3du64 -> |punctuation|::PUNCT_GREATER_EQUAL,
-                                    _ -> |tokens_ir|::TAG_INVALID
-                                }
+                        tokens.token_len = index;
+                        let step: LexResult = scan_token(source, position, tokens);
+                        let after: u64 = step.span_end;
+                        let count: u64 = tokens.token_len;
+                        transition {
+                            step.status != OK -> step,
+                            after > position && after <= source.length
+                                && count > index && count <= |tokens_ir|::COMPACT_MAX_TOKENS
+                                && |tokens_ir|::COMPACT_MAX_TOKENS - count < |tokens_ir|::COMPACT_MAX_TOKENS - index -> {
+                                let rest: u64 = match after - position < 64u64 {
+                                    true -> mask >> (after - position),
+                                    false -> 0u64
+                                };
+                                fill_tokens(source, after, tokens, count, rest)
                             },
-                            false -> |tokens_ir|::TAG_INVALID
-                        };
-                        transition op < |punctuation|::PUNCT_COUNT
-                            && index < |tokens_ir|::COMPACT_MAX_TOKENS && position + 2u64 <= source.length {
-                            true -> {
-                                tokens.kinds[index] = |tokens_ir|::PUNCT_BASE + op;
-                                tokens.starts[index] = position as u32;
-                                fill_tokens(source, position + 2u64, tokens, index + 1u64, mask >> 2u64)
-                            },
-                            false -> {
-                                tokens.token_len = index;
-                                let step: LexResult = scan_token(source, position, tokens);
-                                let after: u64 = step.span_end;
-                                let count: u64 = tokens.token_len;
-                                transition {
-                                    step.status != OK -> step,
-                                    after > position && after <= source.length
-                                        && count > index && count <= |tokens_ir|::COMPACT_MAX_TOKENS
-                                        && |tokens_ir|::COMPACT_MAX_TOKENS - count < |tokens_ir|::COMPACT_MAX_TOKENS - index -> {
-                                        let rest: u64 = match after - position < 64u64 {
-                                            true -> mask >> (after - position),
-                                            false -> 0u64
-                                        };
-                                        fill_tokens(source, after, tokens, count, rest)
-                                    },
-                                    _ -> LexResult { status: OUTSIDE_LEXICAL_PROFILE, span_start: position, span_end: position + 1u64 }
-                                }
-                            }
+                            _ -> LexResult { status: OUTSIDE_LEXICAL_PROFILE, span_start: position, span_end: position + 1u64 }
                         }
                     }
                 }
@@ -205,6 +281,289 @@ const FAST_KIND: [u8; 256] = [
     255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
     255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8
 ];
+
+// Low twelve bits of a little-endian load: first byte plus the low
+// nibble of the next byte. Each 256-entry page starts from FAST_KIND.
+// A keyword initial becomes an identifier if no keyword has that prefix.
+// Keep r before possible raw quotes on the full path. For : = . | > <,
+// emit a single punctuation code only when every possible second byte
+// rules out a longer spelling or a decimal. Collisions use the original
+// scanner (255) or verify the entire keyword (254).
+const FAST_PAIR: [u8; 4096] = [
+    // Second byte ends in 0x0.
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 2u8, 2u8, 255u8, 255u8, 2u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    2u8, 255u8, 255u8, 86u8, 77u8, 255u8, 255u8, 255u8, 89u8, 92u8, 255u8, 255u8, 85u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 66u8, 93u8, 64u8, 71u8, 75u8, 94u8,
+    78u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 88u8, 255u8, 91u8, 84u8, 0u8,
+    255u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 87u8, 82u8, 90u8, 95u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    // Second byte ends in 0x1.
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 2u8, 2u8, 255u8, 255u8, 2u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    2u8, 255u8, 255u8, 86u8, 77u8, 255u8, 255u8, 255u8, 89u8, 92u8, 255u8, 255u8, 85u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 66u8, 93u8, 64u8, 71u8, 75u8, 94u8,
+    78u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 88u8, 255u8, 91u8, 84u8, 0u8,
+    255u8, 0u8, 0u8, 254u8, 254u8, 0u8, 254u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 254u8, 0u8, 0u8,
+    0u8, 0u8, 0u8, 0u8, 254u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 87u8, 82u8, 90u8, 95u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    // Second byte ends in 0x2.
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 2u8, 2u8, 255u8, 255u8, 2u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    2u8, 255u8, 255u8, 86u8, 77u8, 255u8, 255u8, 255u8, 89u8, 92u8, 255u8, 255u8, 85u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 66u8, 93u8, 64u8, 71u8, 75u8, 94u8,
+    78u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 88u8, 255u8, 91u8, 84u8, 0u8,
+    255u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    0u8, 0u8, 255u8, 0u8, 254u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 87u8, 82u8, 90u8, 95u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    // Second byte ends in 0x3.
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 2u8, 2u8, 255u8, 255u8, 2u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    2u8, 255u8, 255u8, 86u8, 77u8, 255u8, 255u8, 255u8, 89u8, 92u8, 255u8, 255u8, 85u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 66u8, 93u8, 64u8, 71u8, 75u8, 94u8,
+    78u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 88u8, 255u8, 91u8, 84u8, 0u8,
+    255u8, 254u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    0u8, 0u8, 255u8, 0u8, 0u8, 254u8, 0u8, 0u8, 0u8, 0u8, 0u8, 87u8, 82u8, 90u8, 95u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    // Second byte ends in 0x4.
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 2u8, 2u8, 255u8, 255u8, 2u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    2u8, 255u8, 255u8, 86u8, 77u8, 255u8, 255u8, 255u8, 89u8, 92u8, 255u8, 255u8, 85u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 66u8, 93u8, 64u8, 71u8, 75u8, 94u8,
+    78u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 88u8, 255u8, 91u8, 84u8, 0u8,
+    255u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    0u8, 0u8, 0u8, 254u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 87u8, 82u8, 90u8, 95u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    // Second byte ends in 0x5.
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 2u8, 2u8, 255u8, 255u8, 2u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    2u8, 255u8, 255u8, 86u8, 77u8, 255u8, 255u8, 255u8, 89u8, 92u8, 255u8, 255u8, 85u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 66u8, 93u8, 64u8, 71u8, 75u8, 94u8,
+    78u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 88u8, 255u8, 91u8, 84u8, 0u8,
+    255u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 254u8, 0u8, 0u8, 0u8,
+    254u8, 0u8, 254u8, 254u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 87u8, 82u8, 90u8, 95u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    // Second byte ends in 0x6.
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 2u8, 2u8, 255u8, 255u8, 2u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    2u8, 255u8, 255u8, 86u8, 77u8, 255u8, 255u8, 255u8, 89u8, 92u8, 255u8, 255u8, 85u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 66u8, 93u8, 64u8, 71u8, 75u8, 94u8,
+    78u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 88u8, 255u8, 91u8, 84u8, 0u8,
+    255u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 254u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 87u8, 82u8, 90u8, 95u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    // Second byte ends in 0x7.
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 2u8, 2u8, 255u8, 255u8, 2u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    2u8, 255u8, 255u8, 86u8, 77u8, 255u8, 255u8, 255u8, 89u8, 92u8, 255u8, 255u8, 85u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 66u8, 93u8, 64u8, 71u8, 75u8, 94u8,
+    78u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 88u8, 255u8, 91u8, 84u8, 0u8,
+    255u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 254u8,
+    0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 87u8, 82u8, 90u8, 95u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    // Second byte ends in 0x8.
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 2u8, 2u8, 255u8, 255u8, 2u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    2u8, 255u8, 255u8, 86u8, 77u8, 255u8, 255u8, 255u8, 89u8, 92u8, 255u8, 255u8, 85u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 66u8, 93u8, 64u8, 71u8, 75u8, 94u8,
+    78u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 88u8, 255u8, 91u8, 84u8, 0u8,
+    255u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 254u8, 0u8, 0u8, 0u8, 87u8, 82u8, 90u8, 95u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    // Second byte ends in 0x9.
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 2u8, 2u8, 255u8, 255u8, 2u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    2u8, 255u8, 255u8, 86u8, 77u8, 255u8, 255u8, 255u8, 89u8, 92u8, 255u8, 255u8, 85u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 66u8, 93u8, 64u8, 71u8, 75u8, 94u8,
+    78u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 88u8, 255u8, 91u8, 84u8, 0u8,
+    255u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 254u8, 0u8, 0u8, 0u8,
+    0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 87u8, 82u8, 90u8, 95u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    // Second byte ends in 0xa.
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 2u8, 2u8, 255u8, 255u8, 2u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    2u8, 255u8, 255u8, 86u8, 77u8, 255u8, 255u8, 255u8, 89u8, 92u8, 255u8, 255u8, 85u8, 255u8, 69u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 93u8, 64u8, 71u8, 75u8, 94u8,
+    78u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 88u8, 255u8, 91u8, 84u8, 0u8,
+    255u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 87u8, 82u8, 90u8, 95u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    // Second byte ends in 0xb.
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 2u8, 2u8, 255u8, 255u8, 2u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    2u8, 255u8, 255u8, 86u8, 77u8, 255u8, 255u8, 255u8, 89u8, 92u8, 255u8, 255u8, 85u8, 255u8, 69u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 66u8, 93u8, 64u8, 71u8, 75u8, 94u8,
+    78u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 88u8, 255u8, 91u8, 84u8, 0u8,
+    255u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 87u8, 82u8, 90u8, 95u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    // Second byte ends in 0xc.
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 2u8, 2u8, 255u8, 255u8, 2u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    2u8, 255u8, 255u8, 86u8, 77u8, 255u8, 255u8, 255u8, 89u8, 92u8, 255u8, 255u8, 85u8, 255u8, 69u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 66u8, 93u8, 255u8, 71u8, 75u8, 94u8,
+    78u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 88u8, 255u8, 91u8, 84u8, 0u8,
+    255u8, 0u8, 0u8, 0u8, 0u8, 254u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    254u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 87u8, 255u8, 90u8, 95u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    // Second byte ends in 0xd.
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 2u8, 2u8, 255u8, 255u8, 2u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    2u8, 255u8, 255u8, 86u8, 77u8, 255u8, 255u8, 255u8, 89u8, 92u8, 255u8, 255u8, 85u8, 255u8, 69u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 66u8, 93u8, 255u8, 255u8, 255u8, 94u8,
+    78u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 88u8, 255u8, 91u8, 84u8, 0u8,
+    255u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 87u8, 82u8, 90u8, 95u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    // Second byte ends in 0xe.
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 2u8, 2u8, 255u8, 255u8, 2u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    2u8, 255u8, 255u8, 86u8, 77u8, 255u8, 255u8, 255u8, 89u8, 92u8, 255u8, 255u8, 85u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 66u8, 93u8, 64u8, 71u8, 75u8, 94u8,
+    78u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 88u8, 255u8, 91u8, 84u8, 0u8,
+    255u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 87u8, 82u8, 90u8, 95u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    // Second byte ends in 0xf.
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 2u8, 2u8, 255u8, 255u8, 2u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    2u8, 255u8, 255u8, 86u8, 77u8, 255u8, 255u8, 255u8, 89u8, 92u8, 255u8, 255u8, 85u8, 255u8, 69u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 66u8, 93u8, 64u8, 71u8, 75u8, 94u8,
+    78u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 88u8, 255u8, 91u8, 84u8, 0u8,
+    255u8, 0u8, 0u8, 254u8, 0u8, 0u8, 254u8, 0u8, 254u8, 0u8, 0u8, 0u8, 254u8, 0u8, 0u8, 0u8,
+    0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 87u8, 82u8, 90u8, 95u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8
+];
+
 
 // Hash the leading pair and width into 64 slots. The word comparison
 // rejects collisions. ASCII identifier bytes are nonzero, so zero padding
