@@ -18,6 +18,7 @@ public const BLOCK_VAL_I32: u8 = 0x7Fu8;
 public const BLOCK_VAL_I64: u8 = 0x7Eu8;
 
 public const PREFIX_MISC_FC: u8 = 0xFCu8;
+public const PREFIX_SIMD_FD: u8 = 0xFDu8;
 public const PREFIX_ATOMICS_FE: u8 = 0xFEu8;
 
 public const SUBOP_MEMORY_INIT: u32 = 8u32;
@@ -182,6 +183,7 @@ public const OP_I64_CLZ: u8 = 76u8;
 public const OP_I64_CTZ: u8 = 77u8;
 public const OP_I64_ROTL: u8 = 78u8;
 public const OP_I64_ROTR: u8 = 79u8;
+public const OP_I64_LOAD: u8 = 80u8;
 
 public data AtomicsCapabilities [copy] {
     shared_memory: bool;
@@ -307,6 +309,103 @@ public machine wasm_op_block(
         mem_align: 0u32,
         mem_offset: 0u64,
         subopcode: 0u32,
+        imm_u32: 0u32,
+        imm_u64: 0u64,
+        imm_len: 0u8,
+        imm0: 0u8,
+        imm1: 0u8,
+        imm2: 0u8,
+        imm3: 0u8,
+        imm4: 0u8,
+        imm5: 0u8
+    }
+}
+
+public machine wasm_op_mem(
+    kind: u8,
+    mem_align: u32,
+    mem_offset: u64
+) -> WasmOp {
+    WasmOp {
+        kind: kind,
+        prefix: 0u8,
+        block_type: 0u8,
+        has_memarg: true,
+        mem_align: mem_align,
+        mem_offset: mem_offset,
+        subopcode: 0u32,
+        imm_u32: 0u32,
+        imm_u64: 0u64,
+        imm_len: 0u8,
+        imm0: 0u8,
+        imm1: 0u8,
+        imm2: 0u8,
+        imm3: 0u8,
+        imm4: 0u8,
+        imm5: 0u8
+    }
+}
+
+public machine wasm_op_simd_simple(
+    subopcode: u32
+) -> WasmOp {
+    WasmOp {
+        kind: OP_PREFIXED,
+        prefix: PREFIX_SIMD_FD,
+        block_type: 0u8,
+        has_memarg: false,
+        mem_align: 0u32,
+        mem_offset: 0u64,
+        subopcode: subopcode,
+        imm_u32: 0u32,
+        imm_u64: 0u64,
+        imm_len: 0u8,
+        imm0: 0u8,
+        imm1: 0u8,
+        imm2: 0u8,
+        imm3: 0u8,
+        imm4: 0u8,
+        imm5: 0u8
+    }
+}
+
+public machine wasm_op_simd_lane(
+    subopcode: u32,
+    lane: u8
+) -> WasmOp {
+    WasmOp {
+        kind: OP_PREFIXED,
+        prefix: PREFIX_SIMD_FD,
+        block_type: 0u8,
+        has_memarg: false,
+        mem_align: 0u32,
+        mem_offset: 0u64,
+        subopcode: subopcode,
+        imm_u32: 0u32,
+        imm_u64: 0u64,
+        imm_len: 1u8,
+        imm0: lane,
+        imm1: 0u8,
+        imm2: 0u8,
+        imm3: 0u8,
+        imm4: 0u8,
+        imm5: 0u8
+    }
+}
+
+public machine wasm_op_simd_mem(
+    subopcode: u32,
+    mem_align: u32,
+    mem_offset: u64
+) -> WasmOp {
+    WasmOp {
+        kind: OP_PREFIXED,
+        prefix: PREFIX_SIMD_FD,
+        block_type: 0u8,
+        has_memarg: true,
+        mem_align: mem_align,
+        mem_offset: mem_offset,
+        subopcode: subopcode,
         imm_u32: 0u32,
         imm_u64: 0u64,
         imm_len: 0u8,

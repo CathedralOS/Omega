@@ -1,0 +1,1312 @@
+// WebAssembly associative integer reduction lowering: balanced reduction trees,
+// schoolbook square-column halving, and contiguous private-memory `v128.load`
+// pairing over canonical `WasmOp` streams.
+// Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/wasm/src/lower/reductions.rs`
+// 1:1 with zero heap allocation and proved totality.
+
+use lowering/atomics_and_memory64.omg as am;
+use simd/simd_v128.omg as sv;
+
+public const MAX_REDUCTION_TERMS: u64 = 64u64;
+
+public const INPUT_LOCAL: u8 = 0u8;
+public const INPUT_WORD: u8 = 1u8;
+
+public const TERM_PLAIN: u8 = 0u8;
+public const TERM_PRODUCT: u8 = 1u8;
+public const TERM_PAIR: u8 = 2u8;
+
+const MAX_U64: u64 = 18446744073709551615u64;
+
+public data ReductionInput [copy] {
+    kind: u8;
+    local: u32;
+    mem_align: u32;
+    mem_offset: u64;
+}
+
+public data ReductionTerm [copy] {
+    kind: u8;
+    left: ReductionInput;
+    right: ReductionInput;
+    pair_base: u32;
+    pair_offset: u64;
+}
+
+public data ReductionLowerOutcome [copy] {
+    ok: bool;
+    written: u64;
+    rewritten: bool;
+    allocated_v128_local: bool;
+    v128_local_index: u32;
+}
+
+data TreeFrame [copy] {
+    start: u64;
+    count: u64;
+    is_combine: bool;
+}
+
+data WordMatch [copy] {
+    found: bool;
+    input: ReductionInput;
+    result_local: u32;
+    next_index: u64;
+}
+
+data TermMatch [copy] {
+    found: bool;
+    term: ReductionTerm;
+    result_local: u32;
+    next_index: u64;
+}
+
+data ReductionMatch [copy] {
+    found: bool;
+    end_index: u64;
+    result_local: u32;
+    op_kind: u8;
+    term_count: u64;
+}
+
+data PackOutcome [copy] {
+    packed: bool;
+    term_count: u64;
+}
+
+public machine vector_subop_for_op(
+    op_kind: u8
+) -> u32 {
+    match op_kind {
+        |am|::OP_I64_ADD -> |sv|::SUBOP_I64X2_ADD,
+        |am|::OP_I64_XOR -> |sv|::SUBOP_V128_XOR,
+        |am|::OP_I64_OR -> |sv|::SUBOP_V128_OR,
+        |am|::OP_I64_AND -> |sv|::SUBOP_V128_AND,
+        _ -> 0u32
+    }
+}
+
+machine input_local(
+    local: u32
+) -> ReductionInput {
+    ReductionInput {
+        kind: INPUT_LOCAL,
+        local: local,
+        mem_align: 0u32,
+        mem_offset: 0u64
+    }
+}
+
+machine input_word(
+    base: u32,
+    mem_align: u32,
+    mem_offset: u64
+) -> ReductionInput {
+    ReductionInput {
+        kind: INPUT_WORD,
+        local: base,
+        mem_align: mem_align,
+        mem_offset: mem_offset
+    }
+}
+
+machine inputs_equal(
+    a: ReductionInput,
+    b: ReductionInput
+) -> bool {
+    a.kind == b.kind && a.local == b.local && a.mem_align == b.mem_align && a.mem_offset == b.mem_offset
+}
+
+machine term_plain(
+    input: ReductionInput
+) -> ReductionTerm {
+    ReductionTerm {
+        kind: TERM_PLAIN,
+        left: input,
+        right: input_local(0u32),
+        pair_base: 0u32,
+        pair_offset: 0u64
+    }
+}
+
+machine term_product(
+    left: ReductionInput,
+    right: ReductionInput
+) -> ReductionTerm {
+    ReductionTerm {
+        kind: TERM_PRODUCT,
+        left: left,
+        right: right,
+        pair_base: 0u32,
+        pair_offset: 0u64
+    }
+}
+
+machine term_pair(
+    base: u32,
+    offset: u64
+) -> ReductionTerm {
+    ReductionTerm {
+        kind: TERM_PAIR,
+        left: input_local(0u32),
+        right: input_local(0u32),
+        pair_base: base,
+        pair_offset: offset
+    }
+}
+
+machine no_word(
+    start: u64
+) -> WordMatch
+    ensures !result.found && result.next_index == start
+{
+    WordMatch {
+        found: false,
+        input: input_local(0u32),
+        result_local: 0u32,
+        next_index: start
+    }
+}
+
+machine no_term(
+    start: u64
+) -> TermMatch
+    ensures !result.found && result.next_index == start
+{
+    TermMatch {
+        found: false,
+        term: term_plain(input_local(0u32)),
+        result_local: 0u32,
+        next_index: start
+    }
+}
+
+machine no_reduction(
+    start: u64
+) -> ReductionMatch
+    ensures !result.found && result.end_index == start && result.term_count == 0u64
+{
+    ReductionMatch {
+        found: false,
+        end_index: start,
+        result_local: 0u32,
+        op_kind: 0u8,
+        term_count: 0u64
+    }
+}
+
+machine push_out_op(
+    out_ops: @mutable [|am|::WasmOp],
+    state: |am|::EmitStreamResult,
+    op: |am|::WasmOp
+) -> |am|::EmitStreamResult
+    requires state.count <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    transition !state.ok {
+        true -> |am|::EmitStreamResult { ok: false, count: state.count },
+        false -> {
+            transition state.count < out_ops.length {
+                false -> |am|::EmitStreamResult { ok: false, count: state.count },
+                true -> {
+                    out_ops[state.count] = op;
+                    |am|::EmitStreamResult { ok: true, count: state.count + 1u64 }
+                }
+            }
+        }
+    }
+}
+
+machine copy_ops_range(
+    src: @[|am|::WasmOp],
+    start: u64,
+    end: u64,
+    out_ops: @mutable [|am|::WasmOp],
+    state: |am|::EmitStreamResult
+) -> |am|::EmitStreamResult
+    requires start <= end && end <= src.length && state.count <= out_ops.length
+    ensures result.count <= out_ops.length
+    terminates by end - start
+{
+    transition !state.ok {
+        true -> state,
+        false -> {
+            transition start < end {
+                false -> state,
+                true -> {
+                    let next_state: |am|::EmitStreamResult = push_out_op(out_ops, state, src[start]);
+                    copy_ops_range(src, start + 1u64, end, out_ops, next_state)
+                }
+            }
+        }
+    }
+}
+
+machine emit_input(
+    input: ReductionInput,
+    out_ops: @mutable [|am|::WasmOp],
+    state: |am|::EmitStreamResult
+) -> |am|::EmitStreamResult
+    requires state.count <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    match input.kind == INPUT_WORD {
+        true -> {
+            let s1: |am|::EmitStreamResult = push_out_op(out_ops, state, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, input.local));
+            push_out_op(out_ops, s1, |am|::wasm_op_mem(|am|::OP_I64_LOAD, input.mem_align, input.mem_offset))
+        },
+        false -> push_out_op(out_ops, state, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, input.local))
+    }
+}
+
+machine emit_term(
+    term: ReductionTerm,
+    out_ops: @mutable [|am|::WasmOp],
+    state: |am|::EmitStreamResult
+) -> |am|::EmitStreamResult
+    requires state.count <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    match term.kind == TERM_PRODUCT {
+        true -> {
+            let s1: |am|::EmitStreamResult = emit_input(term.left, out_ops, state);
+            let s2: |am|::EmitStreamResult = emit_input(term.right, out_ops, s1);
+            push_out_op(out_ops, s2, |am|::wasm_op_simple(|am|::OP_I64_MUL))
+        },
+        false ->
+            match term.kind == TERM_PAIR {
+                true -> {
+                    let s1: |am|::EmitStreamResult = push_out_op(out_ops, state, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, term.pair_base));
+                    push_out_op(out_ops, s1, |am|::wasm_op_simd_mem(|sv|::SUBOP_V128_LOAD, 0u32, term.pair_offset))
+                },
+                false -> emit_input(term.left, out_ops, state)
+            }
+    }
+}
+
+// Emits a balanced binary reduction tree in exact postorder using a bounded
+// explicit frame stack (max depth <= ceil(log2(64)) = 6, max height <= 13 <= 32).
+machine emit_balanced_tree(
+    terms: @[ReductionTerm],
+    count: u64,
+    combine_op: |am|::WasmOp,
+    out_ops: @mutable [|am|::WasmOp],
+    state: |am|::EmitStreamResult
+) -> |am|::EmitStreamResult
+    requires count >= 1u64 && count <= MAX_REDUCTION_TERMS && count <= terms.length
+    requires state.count <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    mutable stack: [TreeFrame; 32] = zero_value::<[TreeFrame; 32]>();
+    stack[0u64] = TreeFrame { start: 0u64, count: count, is_combine: false };
+    let budget: u64 = 3u64 * count;
+    step(terms, combine_op, out_ops, @mutable stack[..], 1u64, budget, state)
+
+    machine step(
+        items: @[ReductionTerm],
+        op: |am|::WasmOp,
+        dst: @mutable [|am|::WasmOp],
+        frames: @mutable [TreeFrame],
+        sp: u64,
+        rem_steps: u64,
+        cur: |am|::EmitStreamResult
+    ) -> |am|::EmitStreamResult
+        requires sp <= frames.length && cur.count <= dst.length
+        ensures result.count <= dst.length
+        terminates by rem_steps
+    {
+        transition !cur.ok {
+            true -> cur,
+            false -> {
+                transition sp == 0u64 {
+                    true -> cur,
+                    false -> {
+                        transition rem_steps == 0u64 {
+                            true -> |am|::EmitStreamResult { ok: false, count: cur.count },
+                            false -> {
+                                let top_idx: u64 = sp - 1u64;
+                                let frame: TreeFrame = frames[top_idx];
+                                transition frame.is_combine {
+                                    true -> {
+                                        let next_cur: |am|::EmitStreamResult = push_out_op(dst, cur, op);
+                                        step(items, op, dst, frames, top_idx, rem_steps - 1u64, next_cur)
+                                    },
+                                    false -> {
+                                        transition frame.count == 1u64 {
+                                            true -> {
+                                                transition frame.start < items.length {
+                                                    false -> |am|::EmitStreamResult { ok: false, count: cur.count },
+                                                    true -> {
+                                                        let next_cur: |am|::EmitStreamResult = emit_term(items[frame.start], dst, cur);
+                                                        step(items, op, dst, frames, top_idx, rem_steps - 1u64, next_cur)
+                                                    }
+                                                }
+                                            },
+                                            false -> {
+                                                transition frame.count >= 2u64 {
+                                                    false -> |am|::EmitStreamResult { ok: false, count: cur.count },
+                                                    true -> {
+                                                        transition frame.start <= items.length {
+                                                            false -> |am|::EmitStreamResult { ok: false, count: cur.count },
+                                                            true -> {
+                                                                transition frame.count <= items.length - frame.start {
+                                                                    false -> |am|::EmitStreamResult { ok: false, count: cur.count },
+                                                                    true -> {
+                                                                        transition frames.length >= 3u64 {
+                                                                            false -> |am|::EmitStreamResult { ok: false, count: cur.count },
+                                                                            true -> {
+                                                                                transition top_idx <= frames.length - 3u64 {
+                                                                                    false -> |am|::EmitStreamResult { ok: false, count: cur.count },
+                                                                                    true -> {
+                                                                                        let left_count: u64 = frame.count / 2u64;
+                                                                                        let right_count: u64 = frame.count - left_count;
+                                                                                        transition frame.start <= MAX_REDUCTION_TERMS && left_count <= MAX_REDUCTION_TERMS {
+                                                                                            false -> |am|::EmitStreamResult { ok: false, count: cur.count },
+                                                                                            true -> {
+                                                                                                frames[top_idx] = TreeFrame {
+                                                                                                    start: 0u64,
+                                                                                                    count: 0u64,
+                                                                                                    is_combine: true
+                                                                                                };
+                                                                                                frames[top_idx + 1u64] = TreeFrame {
+                                                                                                    start: frame.start + left_count,
+                                                                                                    count: right_count,
+                                                                                                    is_combine: false
+                                                                                                };
+                                                                                                frames[top_idx + 2u64] = TreeFrame {
+                                                                                                    start: frame.start,
+                                                                                                    count: left_count,
+                                                                                                    is_combine: false
+                                                                                                };
+                                                                                                step(
+                                                                                                    items,
+                                                                                                    op,
+                                                                                                    dst,
+                                                                                                    frames,
+                                                                                                    top_idx + 3u64,
+                                                                                                    rem_steps - 1u64,
+                                                                                                    cur
+                                                                                                )
+                                                                                            }
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine emit_square_column(
+    terms: @[ReductionTerm],
+    term_count: u64,
+    out_ops: @mutable [|am|::WasmOp],
+    state: |am|::EmitStreamResult
+) -> |am|::EmitStreamResult
+    requires term_count >= 2u64 && term_count <= MAX_REDUCTION_TERMS && term_count <= terms.length
+    requires state.count <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    let half: u64 = term_count / 2u64;
+    let add_op: |am|::WasmOp = |am|::wasm_op_simple(|am|::OP_I64_ADD);
+    transition half >= 1u64 && half < term_count {
+        false -> |am|::EmitStreamResult { ok: false, count: state.count },
+        true -> {
+            let s1: |am|::EmitStreamResult = emit_balanced_tree(terms, half, add_op, out_ops, state);
+            let s2: |am|::EmitStreamResult = push_out_op(out_ops, s1, |am|::wasm_op_i64(|am|::OP_I64_CONST, 1u64));
+            let s3: |am|::EmitStreamResult = push_out_op(out_ops, s2, |am|::wasm_op_simple(|am|::OP_I64_SHL));
+            transition (term_count % 2u64) == 0u64 {
+                true -> s3,
+                false -> {
+                    let s4: |am|::EmitStreamResult = emit_term(terms[half], out_ops, s3);
+                    push_out_op(out_ops, s4, add_op)
+                }
+            }
+        }
+    }
+}
+
+machine is_square_column(
+    terms: @[ReductionTerm],
+    term_count: u64,
+    op_kind: u8
+) -> bool
+    requires term_count <= terms.length
+{
+    transition op_kind == |am|::OP_I64_ADD {
+        false -> false,
+        true -> {
+            transition term_count >= 2u64 {
+                false -> false,
+                true -> {
+                    let half: u64 = term_count / 2u64;
+                    transition half <= term_count {
+                        false -> false,
+                        true -> check_pair(terms, term_count, 0u64, half)
+                    }
+                }
+            }
+        }
+    }
+
+    machine check_pair(
+        items: @[ReductionTerm],
+        total: u64,
+        idx: u64,
+        half: u64
+    ) -> bool
+        requires total >= 2u64 && total <= items.length && half <= total && idx <= half
+        terminates by half - idx
+    {
+        transition idx < half {
+            false -> true,
+            true -> {
+                let rev_idx: u64 = total - 1u64 - idx;
+                let first: ReductionTerm = items[idx];
+                let last: ReductionTerm = items[rev_idx];
+                let mirrored: bool = first.kind == TERM_PRODUCT && last.kind == TERM_PRODUCT && ((inputs_equal(first.left, last.right) && inputs_equal(
+                    first.right,
+                    last.left
+                )) || (inputs_equal(first.left, last.left) && inputs_equal(first.right, last.right)));
+                match mirrored {
+                    false -> false,
+                    true -> check_pair(items, total, idx + 1u64, half)
+                }
+            }
+        }
+    }
+}
+
+machine pack_contiguous_loads(
+    terms: @mutable [ReductionTerm],
+    term_count: u64
+) -> PackOutcome
+    requires term_count <= terms.length && term_count <= MAX_REDUCTION_TERMS
+    ensures result.term_count <= term_count
+{
+    transition term_count >= 8u64 {
+        false -> PackOutcome { packed: false, term_count: term_count },
+        true -> {
+            transition (term_count % 2u64) == 0u64 {
+                false -> PackOutcome { packed: false, term_count: term_count },
+                true -> {
+                    let first: ReductionTerm = terms[0u64];
+                    transition first.kind == TERM_PLAIN && first.left.kind == INPUT_WORD {
+                        false -> PackOutcome { packed: false, term_count: term_count },
+                        true -> {
+                            let base: u32 = first.left.local;
+                            let first_offset: u64 = first.left.mem_offset;
+                            let half: u64 = term_count / 2u64;
+                            transition half <= term_count {
+                                false -> PackOutcome { packed: false, term_count: term_count },
+                                true -> {
+                                    transition verify_contiguous(@terms[..], term_count, base, first_offset, 0u64) {
+                                        false -> PackOutcome { packed: false, term_count: term_count },
+                                        true -> {
+                                            let wrote: bool = write_pairs(terms, half, base, first_offset, 0u64);
+                                            match wrote {
+                                                true -> PackOutcome { packed: true, term_count: half },
+                                                false -> PackOutcome { packed: false, term_count: term_count }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine verify_contiguous(
+        items: @[ReductionTerm],
+        count: u64,
+        base: u32,
+        expected_offset: u64,
+        idx: u64
+    ) -> bool
+        requires count <= items.length && count <= MAX_REDUCTION_TERMS && idx <= count
+        terminates by count - idx
+    {
+        transition idx < count {
+            false -> true,
+            true -> {
+                let term: ReductionTerm = items[idx];
+                let ok_here: bool = term.kind == TERM_PLAIN && term.left.kind == INPUT_WORD && term.left.local == base && term.left.mem_offset == expected_offset;
+                transition !ok_here {
+                    true -> false,
+                    false -> {
+                        let next_idx: u64 = idx + 1u64;
+                        transition next_idx >= count {
+                            true -> true,
+                            false -> {
+                                transition expected_offset <= MAX_U64 - 8u64 {
+                                    false -> false,
+                                    true -> verify_contiguous(items, count, base, expected_offset + 8u64, next_idx)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine write_pairs(
+        items: @mutable [ReductionTerm],
+        half: u64,
+        base: u32,
+        cur_offset: u64,
+        idx: u64
+    ) -> bool
+        requires half <= items.length && half <= MAX_REDUCTION_TERMS && idx <= half
+        terminates by half - idx
+    {
+        transition idx < half {
+            false -> true,
+            true -> {
+                items[idx] = term_pair(base, cur_offset);
+                let next_idx: u64 = idx + 1u64;
+                transition next_idx >= half {
+                    true -> true,
+                    false -> {
+                        transition cur_offset <= MAX_U64 - 16u64 {
+                            false -> false,
+                            true -> write_pairs(items, half, base, cur_offset + 16u64, next_idx)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine read_count_for(
+    reads: @[u8],
+    local: u32
+) -> u8 {
+    let idx: u64 = local as u64;
+    transition idx < reads.length {
+        true -> reads[idx],
+        false -> 255u8
+    }
+}
+
+machine match_word(
+    ops: @[|am|::WasmOp],
+    reads: @[u8],
+    start: u64,
+    op_count: u64,
+    private_memory: bool
+) -> WordMatch
+    requires op_count <= ops.length && start <= op_count
+    ensures result.next_index <= op_count
+    ensures !result.found || result.next_index > start
+{
+    transition private_memory {
+        false -> no_word(start),
+        true -> {
+            transition op_count >= 3u64 {
+                false -> no_word(start),
+                true -> {
+                    transition start <= op_count - 3u64 {
+                        false -> no_word(start),
+                        true -> {
+                            let first_op: |am|::WasmOp = ops[start];
+                            let second_op: |am|::WasmOp = ops[start + 1u64];
+                            let skip_dead_const: bool = (first_op.kind == |am|::OP_I64_CONST || first_op.kind == |am|::OP_I32_CONST) && second_op.kind == |am|::OP_LOCAL_SET
+                                && read_count_for(reads, second_op.imm_u32) == 0u8;
+                            let idx: u64 = match skip_dead_const {
+                                true -> start + 2u64,
+                                false -> start
+                            };
+                            transition idx <= op_count - 3u64 {
+                                false -> no_word(start),
+                                true -> {
+                                    let base_op: |am|::WasmOp = ops[idx];
+                                    let load_op: |am|::WasmOp = ops[idx + 1u64];
+                                    let set_op: |am|::WasmOp = ops[idx + 2u64];
+                                    transition base_op.kind == |am|::OP_LOCAL_GET && load_op.kind == |am|::OP_I64_LOAD && set_op.kind == |am|::OP_LOCAL_SET
+                                            && read_count_for(reads, set_op.imm_u32) == 1u8 {
+                                        false -> no_word(start),
+                                        true ->
+                                            WordMatch {
+                                                found: true,
+                                                input: input_word(base_op.imm_u32, load_op.mem_align, load_op.mem_offset),
+                                                result_local: set_op.imm_u32,
+                                                next_index: idx + 3u64
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine match_term(
+    ops: @[|am|::WasmOp],
+    reads: @[u8],
+    start: u64,
+    op_count: u64,
+    private_memory: bool
+) -> TermMatch
+    requires op_count <= ops.length && start <= op_count
+    ensures result.next_index <= op_count
+    ensures !result.found || result.next_index > start
+{
+    transition op_count >= 4u64 {
+        false -> match_word_term(ops, reads, start, op_count, private_memory),
+        true -> {
+            transition start <= op_count - 4u64 {
+                false -> match_word_term(ops, reads, start, op_count, private_memory),
+                true -> {
+                    let op0: |am|::WasmOp = ops[start];
+                    let op1: |am|::WasmOp = ops[start + 1u64];
+                    let op2: |am|::WasmOp = ops[start + 2u64];
+                    let op3: |am|::WasmOp = ops[start + 3u64];
+                    transition op0.kind == |am|::OP_LOCAL_GET && op1.kind == |am|::OP_LOCAL_GET && op2.kind == |am|::OP_I64_MUL && op3.kind == |am|::OP_LOCAL_SET
+                            && read_count_for(reads, op3.imm_u32) == 1u8 {
+                        true ->
+                            TermMatch {
+                                found: true,
+                                term: term_product(input_local(op0.imm_u32), input_local(op1.imm_u32)),
+                                result_local: op3.imm_u32,
+                                next_index: start + 4u64
+                            },
+                        false -> match_word_term(ops, reads, start, op_count, private_memory)
+                    }
+                }
+            }
+        }
+    }
+
+    machine match_word_term(
+        items: @[|am|::WasmOp],
+        rc: @[u8],
+        pos: u64,
+        limit: u64,
+        priv_mem: bool
+    ) -> TermMatch
+        requires limit <= items.length && pos <= limit
+        ensures result.next_index <= limit
+        ensures !result.found || result.next_index > pos
+    {
+        let left_word: WordMatch = match_word(items, rc, pos, limit, priv_mem);
+        transition !left_word.found {
+            true -> no_term(pos),
+            false -> {
+                let right_word: WordMatch = match_word(items, rc, left_word.next_index, limit, priv_mem);
+                let plain_fallback: TermMatch = TermMatch {
+                    found: true,
+                    term: term_plain(left_word.input),
+                    result_local: left_word.result_local,
+                    next_index: left_word.next_index
+                };
+                transition !right_word.found {
+                    true -> plain_fallback,
+                    false -> {
+                        transition limit >= 4u64 {
+                            false -> plain_fallback,
+                            true -> {
+                                transition right_word.next_index <= limit - 4u64 {
+                                    false -> plain_fallback,
+                                    true -> {
+                                        let m0: |am|::WasmOp = items[right_word.next_index];
+                                        let m1: |am|::WasmOp = items[right_word.next_index + 1u64];
+                                        let m2: |am|::WasmOp = items[right_word.next_index + 2u64];
+                                        let m3: |am|::WasmOp = items[right_word.next_index + 3u64];
+                                        transition m0.kind == |am|::OP_LOCAL_GET && m1.kind == |am|::OP_LOCAL_GET && m2.kind == |am|::OP_I64_MUL
+                                                && m3.kind == |am|::OP_LOCAL_SET && m0.imm_u32 == left_word.result_local && m1.imm_u32 == right_word.result_local
+                                                && read_count_for(rc, m3.imm_u32) == 1u8 {
+                                            true ->
+                                                TermMatch {
+                                                    found: true,
+                                                    term: term_product(left_word.input, right_word.input),
+                                                    result_local: m3.imm_u32,
+                                                    next_index: right_word.next_index + 4u64
+                                                },
+                                            false -> plain_fallback
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+data StepCandidate [copy] {
+    found: bool;
+    term: ReductionTerm;
+    operand_local: u32;
+    combine_pos: u64;
+}
+
+machine find_next_step(
+    ops: @[|am|::WasmOp],
+    reads: @[u8],
+    index: u64,
+    op_count: u64,
+    private_memory: bool,
+    accumulator: u32
+) -> StepCandidate
+    requires op_count <= ops.length && index <= op_count
+    ensures result.combine_pos <= op_count
+    ensures result.combine_pos >= index
+{
+    let next_term: TermMatch = match_term(ops, reads, index, op_count, private_memory);
+    transition next_term.found {
+        true -> StepCandidate {
+                found: true,
+                term: next_term.term,
+                operand_local: next_term.result_local,
+                combine_pos: next_term.next_index
+            },
+        false -> {
+            let empty_step: StepCandidate = StepCandidate {
+                found: false,
+                term: term_plain(input_local(0u32)),
+                operand_local: 0u32,
+                combine_pos: index
+            };
+            transition op_count >= 4u64 {
+                false -> empty_step,
+                true -> {
+                    transition index <= op_count - 4u64 {
+                        false -> empty_step,
+                        true -> {
+                            let g0: |am|::WasmOp = ops[index];
+                            let g1: |am|::WasmOp = ops[index + 1u64];
+                            transition g0.kind == |am|::OP_LOCAL_GET && g0.imm_u32 == accumulator && g1.kind == |am|::OP_LOCAL_GET {
+                                false -> empty_step,
+                                true -> StepCandidate {
+                                        found: true,
+                                        term: term_plain(input_local(g1.imm_u32)),
+                                        operand_local: g1.imm_u32,
+                                        combine_pos: index
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine finish_reduction(
+    first_kind: u8,
+    term_count: u64,
+    end_index: u64,
+    accumulator: u32,
+    op_kind: u8
+) -> ReductionMatch
+    requires term_count >= 2u64 && term_count <= MAX_REDUCTION_TERMS
+    ensures result.end_index == end_index && result.term_count == term_count
+{
+    ReductionMatch {
+        found: term_count >= 4u64 || first_kind == TERM_PRODUCT,
+        end_index: end_index,
+        result_local: accumulator,
+        op_kind: op_kind,
+        term_count: term_count
+    }
+}
+
+machine extend_reduction_loop(
+    ops: @[|am|::WasmOp],
+    reads: @[u8],
+    op_count: u64,
+    private_memory: bool,
+    terms: @mutable [ReductionTerm],
+    term_count: u64,
+    index: u64,
+    accumulator: u32,
+    op_kind: u8
+) -> ReductionMatch
+    requires op_count <= ops.length
+    requires index <= op_count
+    requires term_count >= 2u64 && term_count <= MAX_REDUCTION_TERMS && terms.length >= MAX_REDUCTION_TERMS
+    ensures result.end_index <= op_count
+    ensures result.term_count >= 2u64 && result.term_count <= MAX_REDUCTION_TERMS
+    terminates by MAX_REDUCTION_TERMS - term_count
+{
+    let first_kind: u8 = terms[0u64].kind;
+    transition term_count < MAX_REDUCTION_TERMS {
+        false -> finish_reduction(first_kind, term_count, index, accumulator, op_kind),
+        true -> {
+            transition read_count_for(reads, accumulator) == 1u8 {
+                false -> finish_reduction(first_kind, term_count, index, accumulator, op_kind),
+                true -> {
+                    let cand: StepCandidate = find_next_step(ops, reads, index, op_count, private_memory, accumulator);
+                    transition !cand.found {
+                        true -> finish_reduction(first_kind, term_count, index, accumulator, op_kind),
+                        false -> {
+                            transition op_count >= 4u64 {
+                                false -> finish_reduction(first_kind, term_count, index, accumulator, op_kind),
+                                true -> {
+                                    transition cand.combine_pos <= op_count - 4u64 {
+                                        false -> finish_reduction(first_kind, term_count, index, accumulator, op_kind),
+                                        true -> {
+                                            let c0: |am|::WasmOp = ops[cand.combine_pos];
+                                            let c1: |am|::WasmOp = ops[cand.combine_pos + 1u64];
+                                            let c2: |am|::WasmOp = ops[cand.combine_pos + 2u64];
+                                            let c3: |am|::WasmOp = ops[cand.combine_pos + 3u64];
+                                            transition c0.kind == |am|::OP_LOCAL_GET && c1.kind == |am|::OP_LOCAL_GET && c2.kind == op_kind && c3.kind == |am|::OP_LOCAL_SET
+                                                    && c0.imm_u32 == accumulator && c1.imm_u32 == cand.operand_local {
+                                                false -> finish_reduction(first_kind, term_count, index, accumulator, op_kind),
+                                                true -> {
+                                                    terms[term_count] = cand.term;
+                                                    extend_reduction_loop(
+                                                        ops,
+                                                        reads,
+                                                        op_count,
+                                                        private_memory,
+                                                        terms,
+                                                        term_count + 1u64,
+                                                        cand.combine_pos + 4u64,
+                                                        c3.imm_u32,
+                                                        op_kind
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine match_reduction(
+    ops: @[|am|::WasmOp],
+    reads: @[u8],
+    start: u64,
+    op_count: u64,
+    private_memory: bool,
+    terms: @mutable [ReductionTerm]
+) -> ReductionMatch
+    requires op_count <= ops.length && start <= op_count && terms.length >= MAX_REDUCTION_TERMS
+    ensures result.end_index <= op_count
+    ensures !result.found || (result.term_count >= 2u64 && result.term_count <= MAX_REDUCTION_TERMS)
+{
+    transition op_count >= 4u64 {
+        false -> no_reduction(start),
+        true -> {
+            transition start <= op_count - 4u64 {
+                false -> no_reduction(start),
+                true -> {
+                    let s0: |am|::WasmOp = ops[start];
+                    let s1: |am|::WasmOp = ops[start + 1u64];
+                    let s2: |am|::WasmOp = ops[start + 2u64];
+                    let s3: |am|::WasmOp = ops[start + 3u64];
+                    transition s0.kind == |am|::OP_LOCAL_GET && s1.kind == |am|::OP_LOCAL_GET && vector_subop_for_op(s2.kind) != 0u32 && s3.kind == |am|::OP_LOCAL_SET {
+                        true -> {
+                            terms[0u64] = term_plain(input_local(s0.imm_u32));
+                            terms[1u64] = term_plain(input_local(s1.imm_u32));
+                            extend_reduction_loop(ops, reads, op_count, private_memory, terms, 2u64, start + 4u64, s3.imm_u32, s2.kind)
+                        },
+                        false -> match_term_pair_start(ops, reads, start, op_count, private_memory, terms)
+                    }
+                }
+            }
+        }
+    }
+
+    machine match_term_pair_start(
+        items: @[|am|::WasmOp],
+        rc: @[u8],
+        pos: u64,
+        limit: u64,
+        priv_mem: bool,
+        term_buf: @mutable [ReductionTerm]
+    ) -> ReductionMatch
+        requires limit <= items.length && pos <= limit && term_buf.length >= MAX_REDUCTION_TERMS
+        ensures result.end_index <= limit
+        ensures !result.found || (result.term_count >= 2u64 && result.term_count <= MAX_REDUCTION_TERMS)
+    {
+        let first: TermMatch = match_term(items, rc, pos, limit, priv_mem);
+        transition !first.found {
+            true -> no_reduction(pos),
+            false -> {
+                let second: TermMatch = match_term(items, rc, first.next_index, limit, priv_mem);
+                transition !second.found {
+                    true -> no_reduction(pos),
+                    false -> {
+                        transition limit >= 4u64 {
+                            false -> no_reduction(pos),
+                            true -> {
+                                transition second.next_index <= limit - 4u64 {
+                                    false -> no_reduction(pos),
+                                    true -> {
+                                        let combine: u64 = second.next_index;
+                                        let c0: |am|::WasmOp = items[combine];
+                                        let c1: |am|::WasmOp = items[combine + 1u64];
+                                        let c2: |am|::WasmOp = items[combine + 2u64];
+                                        let c3: |am|::WasmOp = items[combine + 3u64];
+                                        transition c0.kind == |am|::OP_LOCAL_GET && c1.kind == |am|::OP_LOCAL_GET && c0.imm_u32 == first.result_local
+                                                && c1.imm_u32 == second.result_local && vector_subop_for_op(c2.kind) != 0u32 && c3.kind == |am|::OP_LOCAL_SET {
+                                            false -> no_reduction(pos),
+                                            true -> {
+                                                term_buf[0u64] = first.term;
+                                                term_buf[1u64] = second.term;
+                                                extend_reduction_loop(items, rc, limit, priv_mem, term_buf, 2u64, combine + 4u64, c3.imm_u32, c2.kind)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine zero_reads_loop(
+    reads: @mutable [u8],
+    idx: u64,
+    count: u64
+)
+    requires count <= reads.length && idx <= count
+    terminates by count - idx
+{
+    transition idx >= count {
+        true -> {},
+        false -> {
+            reads[idx] = 0u8;
+            zero_reads_loop(reads, idx + 1u64, count)
+        }
+    }
+}
+
+machine count_reads_loop(
+    ops: @[|am|::WasmOp],
+    idx: u64,
+    op_count: u64,
+    local_count: u32,
+    reads: @mutable [u8]
+)
+    requires op_count <= ops.length && idx <= op_count && (local_count as u64) <= reads.length
+    terminates by op_count - idx
+{
+    transition idx >= op_count {
+        true -> {},
+        false -> {
+            let op: |am|::WasmOp = ops[idx];
+            transition op.kind == |am|::OP_LOCAL_GET && op.imm_u32 < local_count {
+                true -> {
+                    let loc: u64 = op.imm_u32 as u64;
+                    let cur: u8 = reads[loc];
+                    reads[loc] = match cur < 255u8 {
+                        true -> cur + 1u8,
+                        false -> 255u8
+                    };
+                    count_reads_loop(ops, idx + 1u64, op_count, local_count, reads)
+                },
+                false -> count_reads_loop(ops, idx + 1u64, op_count, local_count, reads)
+            }
+        }
+    }
+}
+
+machine has_reduction_window_loop(
+    ops: @[|am|::WasmOp],
+    idx: u64,
+    op_count: u64
+) -> bool
+    requires op_count <= ops.length && idx <= op_count
+    terminates by op_count - idx
+{
+    transition op_count >= 4u64 {
+        false -> false,
+        true -> {
+            transition idx <= op_count - 4u64 {
+                false -> false,
+                true -> {
+                    let w0: |am|::WasmOp = ops[idx];
+                    let w1: |am|::WasmOp = ops[idx + 1u64];
+                    let w2: |am|::WasmOp = ops[idx + 2u64];
+                    let w3: |am|::WasmOp = ops[idx + 3u64];
+                    let matched: bool = w0.kind == |am|::OP_LOCAL_GET && w1.kind == |am|::OP_LOCAL_GET && vector_subop_for_op(w2.kind) != 0u32
+                        && w3.kind == |am|::OP_LOCAL_SET;
+                    match matched {
+                        true -> true,
+                        false -> has_reduction_window_loop(ops, idx + 1u64, op_count)
+                    }
+                }
+            }
+        }
+    }
+}
+
+data EmitReductionStep [copy] {
+    state: |am|::EmitStreamResult;
+    allocated_v128: bool;
+}
+
+machine emit_matched_reduction(
+    terms: @mutable [ReductionTerm],
+    term_count: u64,
+    op_kind: u8,
+    result_local: u32,
+    local_count: u32,
+    out_ops: @mutable [|am|::WasmOp],
+    state: |am|::EmitStreamResult,
+    allocated_v128: bool
+) -> EmitReductionStep
+    requires term_count >= 2u64 && term_count <= MAX_REDUCTION_TERMS && terms.length >= MAX_REDUCTION_TERMS
+    requires state.count <= out_ops.length
+    ensures result.state.count <= out_ops.length
+{
+    transition is_square_column(@terms[..], term_count, op_kind) {
+        true -> {
+            let s_sq: |am|::EmitStreamResult = emit_square_column(@terms[..], term_count, out_ops, state);
+            let s_set: |am|::EmitStreamResult = push_out_op(out_ops, s_sq, |am|::wasm_op_u32(|am|::OP_LOCAL_SET, result_local));
+            EmitReductionStep { state: s_set, allocated_v128: allocated_v128 }
+        },
+        false -> {
+            let packed: PackOutcome = pack_contiguous_loads(terms, term_count);
+            let vec_subop: u32 = vector_subop_for_op(op_kind);
+            transition packed.packed && packed.term_count >= 1u64 && packed.term_count <= MAX_REDUCTION_TERMS && vec_subop != 0u32 {
+                true -> {
+                    let s_tree: |am|::EmitStreamResult = emit_balanced_tree(@terms[..], packed.term_count, |am|::wasm_op_simd_simple(vec_subop), out_ops, state);
+                    let s_tee: |am|::EmitStreamResult = push_out_op(out_ops, s_tree, |am|::wasm_op_u32(|am|::OP_LOCAL_TEE, local_count));
+                    let s_lane0: |am|::EmitStreamResult = push_out_op(out_ops, s_tee, |am|::wasm_op_simd_lane(|sv|::SUBOP_I64X2_EXTRACT_LANE, 0u8));
+                    let s_get: |am|::EmitStreamResult = push_out_op(out_ops, s_lane0, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, local_count));
+                    let s_lane1: |am|::EmitStreamResult = push_out_op(out_ops, s_get, |am|::wasm_op_simd_lane(|sv|::SUBOP_I64X2_EXTRACT_LANE, 1u8));
+                    let s_comb: |am|::EmitStreamResult = push_out_op(out_ops, s_lane1, |am|::wasm_op_simple(op_kind));
+                    let s_set: |am|::EmitStreamResult = push_out_op(out_ops, s_comb, |am|::wasm_op_u32(|am|::OP_LOCAL_SET, result_local));
+                    EmitReductionStep { state: s_set, allocated_v128: true }
+                },
+                false -> {
+                    let s_tree: |am|::EmitStreamResult = emit_balanced_tree(@terms[..], term_count, |am|::wasm_op_simple(op_kind), out_ops, state);
+                    let s_set: |am|::EmitStreamResult = push_out_op(out_ops, s_tree, |am|::wasm_op_u32(|am|::OP_LOCAL_SET, result_local));
+                    EmitReductionStep { state: s_set, allocated_v128: allocated_v128 }
+                }
+            }
+        }
+    }
+}
+
+machine rewrite_loop(
+    ops: @[|am|::WasmOp],
+    reads: @[u8],
+    op_count: u64,
+    local_count: u32,
+    private_memory: bool,
+    terms: @mutable [ReductionTerm],
+    out_ops: @mutable [|am|::WasmOp],
+    index: u64,
+    copied: u64,
+    state: |am|::EmitStreamResult,
+    allocated_v128: bool
+) -> ReductionLowerOutcome
+    requires op_count <= ops.length
+    requires index <= op_count && copied <= index
+    requires terms.length >= MAX_REDUCTION_TERMS
+    requires state.count <= out_ops.length
+    ensures result.written <= out_ops.length
+    terminates by op_count - index
+{
+    transition !state.ok {
+        true ->
+            ReductionLowerOutcome {
+                ok: false,
+                written: state.count,
+                rewritten: copied != 0u64,
+                allocated_v128_local: allocated_v128,
+                v128_local_index: local_count
+            },
+        false -> {
+            transition index >= op_count {
+                true -> {
+                    transition copied == 0u64 {
+                        true -> ReductionLowerOutcome {
+                                ok: true,
+                                written: 0u64,
+                                rewritten: false,
+                                allocated_v128_local: false,
+                                v128_local_index: local_count
+                            },
+                        false -> {
+                            let tail: |am|::EmitStreamResult = copy_ops_range(ops, copied, op_count, out_ops, state);
+                            ReductionLowerOutcome {
+                                ok: tail.ok,
+                                written: tail.count,
+                                rewritten: true,
+                                allocated_v128_local: allocated_v128,
+                                v128_local_index: local_count
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    let head_kind: u8 = ops[index].kind;
+                    let can_start: bool = head_kind == |am|::OP_LOCAL_GET || (private_memory && (head_kind == |am|::OP_I64_CONST || head_kind == |am|::OP_I32_CONST));
+                    transition !can_start {
+                        true -> rewrite_loop(ops, reads, op_count, local_count, private_memory, terms, out_ops, index + 1u64, copied, state, allocated_v128),
+                        false -> {
+                            let found: ReductionMatch = match_reduction(ops, reads, index, op_count, private_memory, terms);
+                            transition !found.found {
+                                true ->
+                                    rewrite_loop(ops, reads, op_count, local_count, private_memory, terms, out_ops, index + 1u64, copied, state, allocated_v128),
+                                false -> {
+                                    let next_index: u64 = found.end_index;
+                                    transition next_index > index {
+                                        false ->
+                                            rewrite_loop(
+                                                ops,
+                                                reads,
+                                                op_count,
+                                                local_count,
+                                                private_memory,
+                                                terms,
+                                                out_ops,
+                                                index + 1u64,
+                                                copied,
+                                                state,
+                                                allocated_v128
+                                            ),
+                                        true -> {
+                                            transition next_index <= op_count {
+                                                false ->
+                                                    rewrite_loop(
+                                                        ops,
+                                                        reads,
+                                                        op_count,
+                                                        local_count,
+                                                        private_memory,
+                                                        terms,
+                                                        out_ops,
+                                                        index + 1u64,
+                                                        copied,
+                                                        state,
+                                                        allocated_v128
+                                                    ),
+                                                true -> {
+                                                    transition found.term_count >= 2u64 && found.term_count <= MAX_REDUCTION_TERMS {
+                                                        false ->
+                                                            rewrite_loop(
+                                                                ops,
+                                                                reads,
+                                                                op_count,
+                                                                local_count,
+                                                                private_memory,
+                                                                terms,
+                                                                out_ops,
+                                                                index + 1u64,
+                                                                copied,
+                                                                state,
+                                                                allocated_v128
+                                                            ),
+                                                        true -> {
+                                                            let s_prefix: |am|::EmitStreamResult = copy_ops_range(ops, copied, index, out_ops, state);
+                                                            let emitted: EmitReductionStep = emit_matched_reduction(
+                                                                terms,
+                                                                found.term_count,
+                                                                found.op_kind,
+                                                                found.result_local,
+                                                                local_count,
+                                                                out_ops,
+                                                                s_prefix,
+                                                                allocated_v128
+                                                            );
+                                                            transition op_count - next_index < op_count - index {
+                                                                true ->
+                                                                    rewrite_loop(
+                                                                        ops,
+                                                                        reads,
+                                                                        op_count,
+                                                                        local_count,
+                                                                        private_memory,
+                                                                        terms,
+                                                                        out_ops,
+                                                                        next_index,
+                                                                        next_index,
+                                                                        emitted.state,
+                                                                        emitted.allocated_v128
+                                                                    ),
+                                                                false ->
+                                                                    ReductionLowerOutcome {
+                                                                        ok: false,
+                                                                        written: emitted.state.count,
+                                                                        rewritten: true,
+                                                                        allocated_v128_local: emitted.allocated_v128,
+                                                                        v128_local_index: local_count
+                                                                    }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine lower_reductions_into(
+    ops: @[|am|::WasmOp],
+    op_count: u64,
+    local_count: u32,
+    shared: bool,
+    read_counts: @mutable [u8],
+    terms: @mutable [ReductionTerm],
+    out_ops: @mutable [|am|::WasmOp]
+) -> ReductionLowerOutcome
+    requires op_count <= ops.length
+    requires (local_count as u64) <= read_counts.length
+    requires terms.length >= MAX_REDUCTION_TERMS
+    ensures result.written <= out_ops.length
+{
+    transition op_count < 12u64 || !has_reduction_window_loop(ops, 0u64, op_count) {
+        true -> ReductionLowerOutcome {
+                ok: true,
+                written: 0u64,
+                rewritten: false,
+                allocated_v128_local: false,
+                v128_local_index: local_count
+            },
+        false -> {
+            zero_reads_loop(read_counts, 0u64, local_count as u64);
+            count_reads_loop(ops, 0u64, op_count, local_count, read_counts);
+            let init_state: |am|::EmitStreamResult = |am|::EmitStreamResult { ok: true, count: 0u64 };
+            rewrite_loop(ops, @read_counts[..], op_count, local_count, !shared, terms, out_ops, 0u64, 0u64, init_state, false)
+        }
+    }
+}

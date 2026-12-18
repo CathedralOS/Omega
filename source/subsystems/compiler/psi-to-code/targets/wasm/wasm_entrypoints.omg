@@ -22,6 +22,7 @@ use lowering/lower_activation.omg as lact;
 use lowering/lower_storage_and_scalar.omg as lss;
 use lowering/memory_layout.omg as mlay;
 use lowering/peephole.omg as peep;
+use lowering/reductions.omg as red;
 use lowering/rotate.omg as rot;
 use simd/simd_emit.omg as semit;
 use simd/simd_v128.omg as sv128;
@@ -402,4 +403,27 @@ public machine wasm_select_rotates_in_place(
     ensures result <= op_count
 {
     |rot|::select_rotates_in_place(ops, op_count, local_count, imported, helpers, helper_count, read_counts, removed_mask)
+}
+
+public machine wasm_reduction_vector_subop(
+    op_kind: u8
+) -> u32 {
+    |red|::vector_subop_for_op(op_kind)
+}
+
+public machine wasm_lower_reductions_into(
+    ops: @[|am|::WasmOp],
+    op_count: u64,
+    local_count: u32,
+    shared: bool,
+    read_counts: @mutable [u8],
+    terms: @mutable [|red|::ReductionTerm],
+    out_ops: @mutable [|am|::WasmOp]
+) -> |red|::ReductionLowerOutcome
+    requires op_count <= ops.length
+    requires (local_count as u64) <= read_counts.length
+    requires terms.length >= |red|::MAX_REDUCTION_TERMS
+    ensures result.written <= out_ops.length
+{
+    |red|::lower_reductions_into(ops, op_count, local_count, shared, read_counts, terms, out_ops)
 }
