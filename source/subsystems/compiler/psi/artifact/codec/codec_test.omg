@@ -2994,12 +2994,13 @@ public machine test_installed_policy_uses_the_retained_body_and_its_own_signatur
     require_ok(bufs.input.interfaces.calling.request_count == 0 && bufs.input.interfaces.entries[0].policy.selected == 0);
     // A retained helper keeps its own name and shares the installed
     // policy's evaluation custody. The original application does neither.
-    let helper: |ssw|::ByteSpan = |entry_fixture|::text(@mutable bufs.input, "Policy::helper");
+    let helper: |ssw|::ByteSpan = |entry_fixture|::text(@mutable bufs.input, "entry_shapes.omg::helper");
     bufs.input.machines[2] = bufs.input.machines[0];
     bufs.input.machines[2].id = 3;
     bufs.input.machines[2].name_start = helper.start;
     bufs.input.machines[2].name_len = helper.len;
     bufs.input.machines[2].first_block = 2;
+    bufs.input.machines[2].package_key = sample_digest(42);
     bufs.input.machine_count = 3;
     bufs.input.blocks.rows[2] = bufs.input.blocks.rows[0];
     bufs.input.blocks.count = 3;
@@ -3026,7 +3027,20 @@ public machine test_installed_policy_uses_the_retained_body_and_its_own_signatur
     require_ok(!|canon|::bind_installed_policy(@mutable bufs.input, 0, 1, 1, 2));
     require_ok(bufs.input.interfaces.calling.instances[0].declaration == 2 && bufs.input.interfaces.calling.instances[0].machine_id == 2);
     let installed: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
-    require_ok(installed.ok && native_entry(bufs, installed.written));
+    require_ok(installed.ok);
+    check_identity(
+        @bufs.scratch,
+        bufs.scratch.machine_id_idx[2],
+        "nominal(toolchain-source-owner(32:2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a),path(entry_shapes.omg::helper))"
+    );
+    check_identity(
+        @bufs.scratch,
+        bufs.scratch.state_id_idx[2],
+        "nominal(toolchain-source-owner(32:2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a),path(entry_shapes.omg::helper::entry))"
+    );
+    check_identity(@bufs.scratch, bufs.scratch.semantic_decl_idx[2], "side_table::helper#3");
+    check_identity(@bufs.scratch, bufs.scratch.callable_id_idx[2], "machine side_table::helper#3");
+    require_ok(native_entry(bufs, installed.written));
     bufs.input.interfaces.entries[0].schema_index = 0;
     require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
     bufs.input.interfaces.entries[0].schema_index = 1;
@@ -3057,6 +3071,20 @@ public machine test_installed_policy_uses_the_retained_body_and_its_own_signatur
     bufs.input.interfaces.schemas[1].policy_declaration = declaration;
     bufs.input.interfaces.calling.instances[0].machine_id = 1;
     require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+
+    machine check_identity(
+        scratch: @|canon|::CanonicalPublishScratch,
+        id: u32,
+        expected: @[u8]
+    )
+        crashes? Trap
+    {
+        let index: u64 = id as u64;
+        require_ok(index > 0 && index <= scratch.identity_count && index <= scratch.identity_slots.length);
+        let slot: |prefix|::IdentitySlot = scratch.identity_slots[index - 1];
+        require_ok(slot.start < slot.end && slot.end <= scratch.identity_text.length && slot.end - slot.start == expected.length);
+        require_ok(contains_slice(@scratch.identity_text[slot.start..slot.end], expected));
+    }
 }
 
 machine native_entry(

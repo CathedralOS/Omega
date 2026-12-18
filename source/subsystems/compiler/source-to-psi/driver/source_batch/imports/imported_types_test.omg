@@ -1308,7 +1308,10 @@ public machine test_product_query_filenames_belong_to_the_same_package()
     check(symbols.module_filename[slot] == 0);
     let imported: |side|::ModuleFile = |side|::declaration_file(@symbols, scope);
     check(imported.filename == symbols.module_filename[0]);
-    check(|provenance|::package_key_eq(imported.package, pages[1].file.package_identity));
+    match imported.owner {
+        |side|::FileOwner::Package { key } -> check(|provenance|::package_key_eq(key, pages[1].file.package_identity)),
+        _ -> check(false)
+    };
     check(|provenance|::package_key_eq(symbols.product_package, files[0].package_identity));
 
     // Reintroducing the original key makes the duplicate path ambiguous.

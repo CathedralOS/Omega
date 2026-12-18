@@ -186,11 +186,17 @@ public data MembershipDomain [copy] {
     byte_slice: bool;
 }
 
-// A logical filename is unique only within its declaring package.
+// A package key covers an entire package. An installed contract
+// instead authenticates the revision of each consumed source file.
+public data FileOwner [copy] {
+    case Package(key: |provenance|::PackageKeyIdentity);
+    case Toolchain(revision: [u8; 32]);
+}
+
 public data ModuleFile [copy] {
     scope: u32;
     filename: u32;
-    package: |provenance|::PackageKeyIdentity;
+    owner: FileOwner;
 }
 
 public data FileAlias [copy] {
@@ -2152,6 +2158,56 @@ public machine build_call_selection_operation(
     }
 }
 
+// Foreign declarations use their own file even when a use renames
+// their module. The caller checks the corresponding source inventory.
+public machine retain_file(
+    resolved: @mutable ResolvedSyntaxSideTable,
+    file: ModuleFile
+) -> bool {
+    let count: u64 = resolved.imported_file_count;
+    let slot: u64 = (file.scope as u64) -| 1;
+    transition {
+        count >= resolved.imported_files.length || file.filename == 0 || file.scope == 0 || file.scope > resolved.symbol_count -> false,
+        slot >= resolved.module_filename.length || resolved.module_filename[slot] != 0 || file.filename > resolved.names.count -> false,
+        duplicate(@resolved.imported_files[..count], file, 0) -> false,
+        _ -> {
+            resolved.imported_files[count] = file;
+            resolved.imported_file_count = count + 1;
+            true
+        }
+    }
+
+    machine duplicate(
+        files: @[ModuleFile],
+        file: ModuleFile,
+        at: u64
+    ) -> bool
+        requires at <= files.length
+        terminates by files.length - at
+    {
+        transition {
+            at == files.length -> false,
+            files[at].scope == file.scope -> true,
+            files[at].filename == file.filename && same_root(files[at].owner, file.owner) -> true,
+            _ -> duplicate(files, file, at + 1)
+        }
+    }
+
+    machine same_root(
+        left: FileOwner,
+        right: FileOwner
+    ) -> bool {
+        match left {
+            FileOwner::Toolchain { .. } -> right in FileOwner::Toolchain,
+            FileOwner::Package { key } ->
+                match right {
+                    FileOwner::Package { key as other } -> |provenance|::package_key_eq(key, other),
+                    _ -> false
+                }
+        }
+    }
+}
+
 // Resolve against the defining scope even when a use renamed the module.
 public machine declaration_file(
     resolved: @ResolvedSyntaxSideTable,
@@ -2161,10 +2217,11 @@ public machine declaration_file(
     let count: u64 = resolved.imported_file_count;
     transition {
         scope == 0 || scope > resolved.symbol_count || slot >= resolved.module_filename.length -> ModuleFile { .. },
-        resolved.module_filename[slot] != 0 -> ModuleFile {
+        resolved.module_filename[slot] != 0 ->
+            ModuleFile {
                 scope: scope,
                 filename: resolved.module_filename[slot],
-                package: resolved.product_package
+                owner: FileOwner::Package { key: resolved.product_package }
             },
         count > resolved.imported_files.length -> ModuleFile { .. },
         _ -> find_file(@resolved.imported_files[..count], scope, 0)
