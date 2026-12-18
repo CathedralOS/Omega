@@ -1,0 +1,173 @@
+use {omega}/language/core/cryptography/sha256.omg;
+
+public machine equal(
+    left: @[u8],
+    right: @[u8]
+) -> bool {
+    transition left.length == right.length {
+        true -> compare(left, right, 0),
+        _ -> {
+            false
+        }
+    }
+    machine compare(
+        left: @[u8],
+        right: @[u8],
+        index: u64
+    ) -> bool
+        requires index <= left.length, left.length == right.length
+        terminates by left.length - index
+    {
+        transition index < left.length {
+            true -> {
+                transition left[index] == right[index] {
+                    true -> compare(left, right, index + 1),
+                    _ -> {
+                        false
+                    }
+                }
+            },
+            _ -> {
+                true
+            }
+        }
+    }
+}
+
+machine copy_into(
+    buffer: @mutable [u8],
+    offset: u64,
+    source: @[u8]
+)
+    requires offset <= buffer.length, source.length <= buffer.length - offset
+{
+    transition {
+        _ -> copy_byte(buffer, offset, source, 0)
+    }
+    machine copy_byte(
+        buffer: @mutable [u8],
+        offset: u64,
+        source: @[u8],
+        index: u64
+    )
+        requires offset <= buffer.length, source.length <= buffer.length - offset, index <= source.length
+        terminates by source.length - index
+    {
+        transition index < source.length {
+            true -> {
+                buffer[offset + index] = source[index];
+                copy_byte(buffer, offset, source, index + 1)
+            },
+            _ -> {}
+        }
+    }
+}
+
+machine leaf(
+    record: @[u8]
+) -> [u8; 32]
+    requires record.length == 16
+{
+    mutable input: [u8; 17];
+    input[0] = 0;
+    copy_into(@mutable input[..], 1, record);
+    mutable hash: |sha256|::Sha256;
+    |sha256|::digest_slice(@mutable hash, @input[..]);
+    hash.out32
+}
+
+machine parent(
+    left: @[u8; 32],
+    right: @[u8; 32]
+) -> [u8; 32] {
+    mutable input: [u8; 65];
+    input[0] = 1;
+    copy_into(@mutable input[..], 1, @left[..]);
+    copy_into(@mutable input[..], 33, @right[..]);
+    mutable hash: |sha256|::Sha256;
+    |sha256|::digest_slice(@mutable hash, @input[..]);
+    hash.out32
+}
+
+data Proof {
+    sibling: [u8; 32];
+    opposite_pair: [u8; 32];
+}
+
+machine verify(
+    record: @[u8],
+    position: u64,
+    proof: @Proof,
+    root: @[u8; 32]
+) -> bool
+    requires record.length == 16, position < 4
+{
+    let digest: [u8; 32] = leaf(record);
+    let pair: [u8; 32] = match (position & 1) == 0 {
+        true -> parent(@digest, @proof.sibling),
+        false -> parent(@proof.sibling, @digest)
+    };
+    let candidate: [u8; 32] = match position < 2 {
+        true -> parent(@pair, @proof.opposite_pair),
+        false -> parent(@proof.opposite_pair, @pair)
+    };
+    equal(@candidate[..], @root[..])
+}
+
+public machine audit(
+    block: @[u8; 64]
+) -> bool {
+    let first: [u8; 32] = leaf(@block[0..16]);
+    let second: [u8; 32] = leaf(@block[16..32]);
+    let third: [u8; 32] = leaf(@block[32..48]);
+    let fourth: [u8; 32] = leaf(@block[48..64]);
+    let left: [u8; 32] = parent(@first, @second);
+    let right: [u8; 32] = parent(@third, @fourth);
+    let root: [u8; 32] = parent(@left, @right);
+    let expected: [u8; 32] = [
+        63,
+        126,
+        42,
+        172,
+        147,
+        227,
+        107,
+        38,
+        209,
+        93,
+        124,
+        218,
+        146,
+        84,
+        26,
+        22,
+        172,
+        77,
+        161,
+        217,
+        20,
+        214,
+        161,
+        164,
+        21,
+        101,
+        196,
+        77,
+        70,
+        248,
+        177,
+        213
+    ];
+    let second_proof: Proof = Proof { sibling: first, opposite_pair: right };
+    mutable third_proof: Proof = Proof { sibling: fourth, opposite_pair: left };
+    let second_ok: bool = verify(@block[16..32], 1, @second_proof, @root);
+    let third_ok: bool = verify(@block[32..48], 2, @third_proof, @root);
+    let misplaced: bool = verify(@block[32..48], 3, @third_proof, @root);
+    mutable changed: [u8; 16];
+    copy_into(@mutable changed[..], 0, @block[32..48]);
+    changed[0] = changed[0] ^ 1;
+    let altered_record: bool = verify(@changed[..], 2, @third_proof, @root);
+    third_proof.opposite_pair[31] = third_proof.opposite_pair[31] ^ 1;
+    let altered_path: bool = verify(@block[32..48], 2, @third_proof, @root);
+    equal(@root[..], @expected[..]) && second_ok && third_ok && !misplaced && !altered_record && !altered_path
+}

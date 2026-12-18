@@ -1,0 +1,106 @@
+use {omega}/language/core/numeric/numeric_policy.omg as policy;
+use {omega}/language/core/collections/byte_observation.omg as endian;
+
+machine quarter(
+    words: @mutable [u32; 16],
+    first: u64,
+    second: u64,
+    third: u64,
+    fourth: u64
+)
+    requires first < 16, second < 16, third < 16, fourth < 16
+{
+    let top: u32 in |policy|::Wrapping = words[first] as + |policy|::Wrapping;
+    let upper: u32 in |policy|::Wrapping = words[second] as + |policy|::Wrapping;
+    let lower: u32 in |policy|::Wrapping = words[third] as + |policy|::Wrapping;
+    let bottom: u32 in |policy|::Wrapping = words[fourth] as + |policy|::Wrapping;
+
+    let top_sum: u32 in |policy|::Wrapping = top + upper;
+    let mix16: u32 in |policy|::Wrapping = bottom ^ top_sum;
+    let bottom_half: u32 in |policy|::Wrapping = (mix16 << 16) | (mix16 >> 16);
+    let lower_sum: u32 in |policy|::Wrapping = lower + bottom_half;
+    let mix12: u32 in |policy|::Wrapping = upper ^ lower_sum;
+    let upper_half: u32 in |policy|::Wrapping = (mix12 << 12) | (mix12 >> 20);
+
+    let top_final: u32 in |policy|::Wrapping = top_sum + upper_half;
+    let mix8: u32 in |policy|::Wrapping = bottom_half ^ top_final;
+    let bottom_final: u32 in |policy|::Wrapping = (mix8 << 8) | (mix8 >> 24);
+    let lower_final: u32 in |policy|::Wrapping = lower_sum + bottom_final;
+    let mix7: u32 in |policy|::Wrapping = upper_half ^ lower_final;
+    let upper_final: u32 in |policy|::Wrapping = (mix7 << 7) | (mix7 >> 25);
+    words[first] = top_final as - |policy|::Wrapping;
+    words[second] = upper_final as - |policy|::Wrapping;
+    words[third] = lower_final as - |policy|::Wrapping;
+    words[fourth] = bottom_final as - |policy|::Wrapping;
+}
+
+machine double_rounds(
+    words: @mutable [u32; 16],
+    remaining: u64
+)
+    terminates by remaining
+{
+    transition remaining > 0 {
+        true -> {
+            quarter(words, 0, 4, 8, 12);
+            quarter(words, 1, 5, 9, 13);
+            quarter(words, 2, 6, 10, 14);
+            quarter(words, 3, 7, 11, 15);
+            quarter(words, 0, 5, 10, 15);
+            quarter(words, 1, 6, 11, 12);
+            quarter(words, 2, 7, 8, 13);
+            quarter(words, 3, 4, 9, 14);
+            double_rounds(words, remaining - 1)
+        },
+        _ -> {}
+    }
+}
+
+machine combine(
+    bytes: @mutable [u8; 64],
+    initial: @[u32; 16],
+    words: @[u32; 16],
+    index: u64
+)
+    requires index <= 16
+    terminates by 16u64 - index
+{
+    transition index < 16 {
+        true -> {
+            let word: u32 in |policy|::Wrapping = (initial[index] as + |policy|::Wrapping) + (words[index] as + |policy|::Wrapping);
+            let offset: u64 = index * 4;
+            let input: u32 = |endian|::load_u32_le(@bytes[..], offset);
+            let output: u32 = input ^ (word as - |policy|::Wrapping);
+            |endian|::store_u32_le(@mutable bytes[..], offset, output);
+            combine(bytes, initial, words, index + 1)
+        },
+        _ -> {}
+    }
+}
+
+// RFC 8439 section 2.4.2, counter 1. XOR applies in both directions.
+public machine apply(
+    bytes: @mutable [u8; 64]
+) {
+    let initial: [u32; 16] = [
+        0x61707865,
+        0x3320646e,
+        0x79622d32,
+        0x6b206574,
+        0x03020100,
+        0x07060504,
+        0x0b0a0908,
+        0x0f0e0d0c,
+        0x13121110,
+        0x17161514,
+        0x1b1a1918,
+        0x1f1e1d1c,
+        1,
+        0,
+        0x4a000000,
+        0
+    ];
+    mutable words: [u32; 16] = initial;
+    double_rounds(@mutable words, 10);
+    combine(bytes, @initial, @words, 0);
+}

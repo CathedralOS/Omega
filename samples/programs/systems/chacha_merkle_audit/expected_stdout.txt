@@ -1,0 +1,2 @@
+ChaCha20 verified 64 bytes and recovered the plaintext
+SHA-256 verified two proofs and rejected record, position and path changes
