@@ -15,6 +15,8 @@ use binary/memory_arena_and_validator.omg as mav;
 use lowering/memory_layout.omg as mlay;
 use lowering/reductions.omg as red;
 use lowering/rotate.omg as rot;
+use lowering/vectorize_diff.omg as vdiff;
+use {operation_operands}/integer_arithmetic.omg as int_op;
 use binary/module_codec.omg as mc;
 use simd/simd_v128.omg as simd;
 use binary/validator_binary.omg as vb;
@@ -3186,4 +3188,156 @@ public machine test_wasm_arithmetic_exposure(
         ins_wrap.next_pool_len,
         @mutable expr_buf[..]
     ).ok);
+}
+
+public machine test_wasm_vectorize_diff_diamond(
+    _bufs: @mutable WasmTestBufs
+)
+    satisfies WasmTests::run
+    crashes? Trap
+{
+    mutable blocks: [|ir|::AbstractBlockEntry; 4] = zero_value::<[|ir|::AbstractBlockEntry; 4]>();
+    mutable terminators: [|ir|::AbstractTerminatorEntry; 4] = zero_value::<[|ir|::AbstractTerminatorEntry; 4]>();
+    mutable operations: [|ir|::AbstractOperationEntry; 8] = zero_value::<[|ir|::AbstractOperationEntry; 8]>();
+    mutable bindings: [|ir|::ScalarBinding; 4] = zero_value::<[|ir|::ScalarBinding; 4]>();
+
+    // 1. Ordered absolute difference: `if !(a < b) { a - b } else { b - a }` on u16.
+    blocks[0u64].row.block_id = 1u64;
+    blocks[0u64].operations_start = 0u64;
+    blocks[0u64].operations_len = 2u64;
+    operations[0u64].operation_kind = |ir|::ADMIT_OP_COMPARE;
+    operations[0u64].result_value_id = 100u64;
+    operations[0u64].left_value_id = 1u64;
+    operations[0u64].right_value_id = 2u64;
+    operations[0u64].comparison.predicate = |ir|::COMPARE_LESS_THAN;
+    operations[0u64].comparison.left_type = |ir|::SCALAR_TYPE_U16;
+    operations[0u64].comparison.right_type = |ir|::SCALAR_TYPE_U16;
+    operations[1u64].operation_kind = |ir|::ADMIT_OP_NOT;
+    operations[1u64].result_value_id = 101u64;
+    operations[1u64].left_value_id = 100u64;
+    terminators[0u64].terminator_kind = |ir|::ADMIT_TERM_BRANCH;
+    terminators[0u64].value_id = 101u64;
+    terminators[0u64].true_target_block = 2u64;
+    terminators[0u64].false_target_block = 3u64;
+
+    // Block 1 (id=2, ge arm): op 2 = sub_exact(200, 1, 2), jump -> 4 with binding(param=300, arg=200)
+    blocks[1u64].row.block_id = 2u64;
+    blocks[1u64].operations_start = 2u64;
+    blocks[1u64].operations_len = 1u64;
+    operations[2u64].operation_kind = |ir|::ABSTRACT_OP_INTEGER_ARITHMETIC;
+    operations[2u64].result_value_id = 200u64;
+    operations[2u64].result_scalar_type = |ir|::SCALAR_TYPE_U16;
+    operations[2u64].left_value_id = 1u64;
+    operations[2u64].right_value_id = 2u64;
+    operations[2u64].arithmetic.operator = |int_op|::OP_SUBTRACT;
+    operations[2u64].arithmetic.policy = |int_op|::OVERFLOW_EXACT;
+    bindings[0u64] = |ir|::ScalarBinding {
+        argument: 200u64,
+        parameter: 300u64,
+        scalar_type: |ir|::SCALAR_TYPE_U16
+    };
+    terminators[1u64].terminator_kind = |ir|::ADMIT_TERM_JUMP;
+    terminators[1u64].true_target_block = 4u64;
+    terminators[1u64].scalar_edges.taken = |ir|::ScalarEdge { start: 0u64, count: 1u64 };
+
+    // Block 2 (id=3, lt arm): op 3 = sub_exact(201, 2, 1), jump -> 4 with binding(param=300, arg=201)
+    blocks[2u64].row.block_id = 3u64;
+    blocks[2u64].operations_start = 3u64;
+    blocks[2u64].operations_len = 1u64;
+    operations[3u64].operation_kind = |ir|::ABSTRACT_OP_INTEGER_ARITHMETIC;
+    operations[3u64].result_value_id = 201u64;
+    operations[3u64].result_scalar_type = |ir|::SCALAR_TYPE_U16;
+    operations[3u64].left_value_id = 2u64;
+    operations[3u64].right_value_id = 1u64;
+    operations[3u64].arithmetic.operator = |int_op|::OP_SUBTRACT;
+    operations[3u64].arithmetic.policy = |int_op|::OVERFLOW_EXACT;
+    bindings[1u64] = |ir|::ScalarBinding {
+        argument: 201u64,
+        parameter: 300u64,
+        scalar_type: |ir|::SCALAR_TYPE_U16
+    };
+    terminators[2u64].terminator_kind = |ir|::ADMIT_TERM_JUMP;
+    terminators[2u64].true_target_block = 4u64;
+    terminators[2u64].scalar_edges.taken = |ir|::ScalarEdge { start: 1u64, count: 1u64 };
+
+    // Block 3 (id=4, merge): 1 scalar param
+    blocks[3u64].row.block_id = 4u64;
+    blocks[3u64].scalar_param_count = 1u64;
+
+    let m_ord: |vdiff|::DiamondMatchResult = |entry|::wasm_match_vectorize_diff_diamond(
+        @blocks[..],
+        @terminators[..],
+        4u64,
+        @operations[..],
+        4u64,
+        @bindings[..],
+        2u64,
+        0u64
+    );
+    require_ok(m_ord.found && m_ord.pattern_kind == |vdiff|::DIFF_PATTERN_ORDERED);
+    require_ok(m_ord.prefix_len == 0u64 && m_ord.result_value_id == 300u64);
+    require_ok(m_ord.left_value_id == 1u64 && m_ord.right_value_id == 2u64);
+    require_ok(m_ord.scalar_type == |ir|::SCALAR_TYPE_U16 && m_ord.merge_block_index == 3u64);
+
+    // 2. Wrapped signed abs: `if x < 0 { 0 -% x } else { x }` on i16 with arm-local zero.
+    blocks[0u64].operations_start = 0u64;
+    blocks[0u64].operations_len = 2u64;
+    operations[0u64] = zero_value::<|ir|::AbstractOperationEntry>();
+    operations[0u64].operation_kind = |ir|::ADMIT_OP_CONST_INT;
+    operations[0u64].result_value_id = 10u64;
+    operations[0u64].result_scalar_type = |ir|::SCALAR_TYPE_I16;
+    operations[0u64].immediate_magnitude = 0u64;
+    operations[1u64] = zero_value::<|ir|::AbstractOperationEntry>();
+    operations[1u64].operation_kind = |ir|::ADMIT_OP_COMPARE;
+    operations[1u64].result_value_id = 11u64;
+    operations[1u64].left_value_id = 1u64;
+    operations[1u64].right_value_id = 10u64;
+    operations[1u64].comparison.predicate = |ir|::COMPARE_LESS_THAN;
+    operations[1u64].comparison.left_type = |ir|::SCALAR_TYPE_I16;
+    operations[1u64].comparison.right_type = |ir|::SCALAR_TYPE_I16;
+    terminators[0u64].value_id = 11u64;
+
+    // True arm (id=2, lt arm): local zero 12 + wrapping sub(200, 12, 1)
+    blocks[1u64].operations_start = 2u64;
+    blocks[1u64].operations_len = 2u64;
+    operations[2u64] = zero_value::<|ir|::AbstractOperationEntry>();
+    operations[2u64].operation_kind = |ir|::ADMIT_OP_CONST_INT;
+    operations[2u64].result_value_id = 12u64;
+    operations[2u64].result_scalar_type = |ir|::SCALAR_TYPE_I16;
+    operations[2u64].immediate_magnitude = 0u64;
+    operations[3u64] = zero_value::<|ir|::AbstractOperationEntry>();
+    operations[3u64].operation_kind = |ir|::ABSTRACT_OP_INTEGER_ARITHMETIC;
+    operations[3u64].result_value_id = 200u64;
+    operations[3u64].result_scalar_type = |ir|::SCALAR_TYPE_I16;
+    operations[3u64].left_value_id = 12u64;
+    operations[3u64].right_value_id = 1u64;
+    operations[3u64].arithmetic.operator = |int_op|::OP_SUBTRACT;
+    operations[3u64].arithmetic.policy = |int_op|::OVERFLOW_WRAPPING;
+
+    // False arm (id=3, ge arm): identity jump binding x=1 -> 300
+    blocks[2u64].operations_start = 4u64;
+    blocks[2u64].operations_len = 0u64;
+    bindings[1u64] = |ir|::ScalarBinding {
+        argument: 1u64,
+        parameter: 300u64,
+        scalar_type: |ir|::SCALAR_TYPE_I16
+    };
+
+    let m_abs: |vdiff|::DiamondMatchResult = |entry|::wasm_match_vectorize_diff_diamond(
+        @blocks[..],
+        @terminators[..],
+        4u64,
+        @operations[..],
+        4u64,
+        @bindings[..],
+        2u64,
+        0u64
+    );
+    require_ok(m_abs.found && m_abs.pattern_kind == |vdiff|::DIFF_PATTERN_WRAPPED_ABS);
+    require_ok(m_abs.prefix_len == 1u64 && m_abs.result_value_id == 300u64);
+    require_ok(m_abs.left_value_id == 1u64 && m_abs.scalar_type == |ir|::SCALAR_TYPE_I16);
+
+    // Negative twin: exact overflow policy on wrapped abs must be rejected.
+    operations[3u64].arithmetic.policy = |int_op|::OVERFLOW_EXACT;
+    require_ok(!|entry|::wasm_match_vectorize_diff_diamond(@blocks[..], @terminators[..], 4u64, @operations[..], 4u64, @bindings[..], 2u64, 0u64).found);
 }

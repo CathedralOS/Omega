@@ -56,14 +56,15 @@ fn resolve_comparison(operations: &[Operation], condition: ValueId) -> Option<(u
                 right,
                 ..
             } if *result == target => {
-                if let Some(value) = boolean_constant(operations, *right) {
+                let preceding = &operations[..index];
+                if let Some(value) = boolean_constant(preceding, *right) {
                     target = *left;
                     if !value {
                         inverted = !inverted;
                     }
                     consumed_end = index;
                 } else {
-                    let value = boolean_constant(operations, *left)?;
+                    let value = boolean_constant(preceding, *left)?;
                     target = *right;
                     if !value {
                         inverted = !inverted;
@@ -121,8 +122,7 @@ fn match_subtract_arm(
     block: &AbstractBlock,
     expected_target: semantic_vocabulary::BlockId,
     expected_param: ValueId,
-    zero_values: &[ValueId],
-) -> Option<(ValueId, ValueId, IntegerType, Overflow)> {
+) -> Option<(ValueId, ValueId, IntegerType, Overflow, bool)> {
     let [
         prefix @ ..,
         Operation::IntegerArithmetic {
@@ -172,12 +172,14 @@ fn match_subtract_arm(
             return None;
         }
     }
-    let left_resolved = if local_zero == Some(*left) {
-        zero_values.first().copied().unwrap_or(*left)
-    } else {
-        *left
-    };
-    Some((left_resolved, *right, *scalar_type, arithmetic.policy()))
+    let left_is_local_zero = local_zero == Some(*left);
+    Some((
+        *left,
+        *right,
+        *scalar_type,
+        arithmetic.policy(),
+        left_is_local_zero,
+    ))
 }
 
 fn match_identity_arm(
@@ -215,6 +217,20 @@ fn is_zero_constant(operations: &[Operation], id: ValueId) -> bool {
                 result,
                 observed: None,
                 value: IntegerValue::Signed(0) | IntegerValue::Unsigned(0),
+                ..
+            } if *result == id
+        )
+    })
+}
+
+fn is_signed_zero_constant(operations: &[Operation], id: ValueId) -> bool {
+    operations.iter().any(|op| {
+        matches!(
+            op,
+            Operation::IntegerConstant {
+                result,
+                observed: None,
+                value: IntegerValue::Signed(0),
                 ..
             } if *result == id
         )
@@ -272,9 +288,9 @@ pub(super) fn match_diamond<'a>(
     };
 
     // Pattern 1: Ordered absolute difference `if a >= b { a - b } else { b - a }`.
-    if let (Some((ge_left, ge_right, ge_ty, _)), Some((lt_left, lt_right, lt_ty, _))) = (
-        match_subtract_arm(ge_block, merge_id, merge_param.value, &[]),
-        match_subtract_arm(lt_block, merge_id, merge_param.value, &[]),
+    if let (Some((ge_left, ge_right, ge_ty, _, _)), Some((lt_left, lt_right, lt_ty, _, _))) = (
+        match_subtract_arm(ge_block, merge_id, merge_param.value),
+        match_subtract_arm(lt_block, merge_id, merge_param.value),
     ) && ge_ty == lt_ty
         && matches!(ge_ty.bits(), Some(8 | 16 | 32))
         && ge_left == cmp.left
@@ -297,27 +313,17 @@ pub(super) fn match_diamond<'a>(
     }
 
     // Pattern 2: Wrapped signed abs `if diff < 0 { 0 -% diff } else { diff }`.
-    let zero_candidates: Vec<ValueId> = body_ops
-        .iter()
-        .filter_map(|op| match op {
-            Operation::IntegerConstant {
-                result,
-                observed: None,
-                value: IntegerValue::Signed(0),
-                ..
-            } => Some(*result),
-            _ => None,
-        })
-        .collect();
     if is_zero_constant(body_ops, cmp.right)
-        && let Some((sub_left, sub_right, sub_ty, Overflow::Wrapping)) =
-            match_subtract_arm(lt_block, merge_id, merge_param.value, &zero_candidates)
+        && let Some((sub_left, sub_right, sub_ty, Overflow::Wrapping, left_is_local_zero)) =
+            match_subtract_arm(lt_block, merge_id, merge_param.value)
         && let Some(ident) = match_identity_arm(ge_block, merge_id, merge_param.value)
         && sub_ty.sign() == IntegerSign::Signed
         && matches!(sub_ty.bits(), Some(8 | 16 | 32))
         && sub_right == cmp.left
         && ident == cmp.left
-        && (sub_left == cmp.right || zero_candidates.contains(&sub_left))
+        && (sub_left == cmp.right
+            || left_is_local_zero
+            || is_signed_zero_constant(body_ops, sub_left))
     {
         return Some((
             prefix,
@@ -332,14 +338,16 @@ pub(super) fn match_diamond<'a>(
         ));
     }
     if is_zero_constant(body_ops, cmp.left)
-        && let Some((sub_left, sub_right, sub_ty, Overflow::Wrapping)) =
-            match_subtract_arm(ge_block, merge_id, merge_param.value, &zero_candidates)
+        && let Some((sub_left, sub_right, sub_ty, Overflow::Wrapping, left_is_local_zero)) =
+            match_subtract_arm(ge_block, merge_id, merge_param.value)
         && let Some(ident) = match_identity_arm(lt_block, merge_id, merge_param.value)
         && sub_ty.sign() == IntegerSign::Signed
         && matches!(sub_ty.bits(), Some(8 | 16 | 32))
         && sub_right == cmp.right
         && ident == cmp.right
-        && (sub_left == cmp.left || zero_candidates.contains(&sub_left))
+        && (sub_left == cmp.left
+            || left_is_local_zero
+            || is_signed_zero_constant(body_ops, sub_left))
     {
         return Some((
             prefix,
@@ -355,4 +363,159 @@ pub(super) fn match_diamond<'a>(
     }
 
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use abstract_operations::{
+        AbstractFunctionResult, AbstractParameter, AbstractSuccessor, IntegerArithmetic,
+    };
+    use semantic_vocabulary::{BlockId, EdgeId, MachineId, OperationId, ScalarType};
+    use target_vocabulary::ValueBinding;
+
+    fn val(id: u64) -> ValueId {
+        ValueId::new(id).unwrap()
+    }
+
+    fn blk(id: u64) -> BlockId {
+        BlockId::new(id).unwrap()
+    }
+
+    fn op_id(id: u64) -> OperationId {
+        OperationId::new(id).unwrap()
+    }
+
+    fn edge_id(id: u64) -> EdgeId {
+        EdgeId::new(id).unwrap()
+    }
+
+    fn empty_edge(id: u64, target: BlockId) -> AbstractSuccessor {
+        AbstractSuccessor {
+            psi_edge: edge_id(id),
+            target,
+            bindings: Vec::new(),
+            structural_bindings: Vec::new(),
+            cleanup_actions: Vec::new(),
+        }
+    }
+
+    fn build_fn(blocks: Vec<AbstractBlock>) -> AbstractFunction {
+        AbstractFunction {
+            machine: MachineId::new(1).unwrap(),
+            attachment: None,
+            entry: blk(1),
+            parameters: Vec::new(),
+            structural_parameters: Vec::new(),
+            result: AbstractFunctionResult::Unit,
+            entry_claims: Vec::new(),
+            block_entry_claims: Vec::new(),
+            published_service_ceiling: Vec::new(),
+            blocks,
+        }
+    }
+
+    #[test]
+    fn matches_ordered_abs_diff_and_wrapped_abs_without_allocating_zero_table() {
+        let ty = IntegerType::new(IntegerSign::Signed, 16).unwrap();
+        let body = AbstractBlock {
+            block: blk(1),
+            parameters: Vec::new(),
+            structural_parameters: Vec::new(),
+            operations: vec![
+                Operation::IntegerConstant {
+                    psi_operation: op_id(1),
+                    result: val(10),
+                    scalar_type: ScalarType::Integer(ty),
+                    value: IntegerValue::Signed(0),
+                    observed: None,
+                },
+                Operation::IntegerLessThan {
+                    psi_operation: op_id(2),
+                    result: val(11),
+                    left: val(1),
+                    right: val(10),
+                },
+                Operation::Conditional {
+                    condition: val(11),
+                    when_true: empty_edge(1, blk(2)),
+                    when_false: empty_edge(2, blk(3)),
+                },
+            ],
+        };
+        let neg_arm = AbstractBlock {
+            block: blk(2),
+            parameters: Vec::new(),
+            structural_parameters: Vec::new(),
+            operations: vec![
+                Operation::IntegerConstant {
+                    psi_operation: op_id(3),
+                    result: val(12),
+                    scalar_type: ScalarType::Integer(ty),
+                    value: IntegerValue::Signed(0),
+                    observed: None,
+                },
+                Operation::IntegerArithmetic {
+                    psi_operation: op_id(4),
+                    result: val(13),
+                    scalar_type: ty,
+                    arithmetic: IntegerArithmetic::new(
+                        Overflow::Wrapping,
+                        Arithmetic::Subtract,
+                        None,
+                    )
+                    .unwrap(),
+                    left: val(12),
+                    right: val(1),
+                },
+                Operation::Jump {
+                    psi_edge: edge_id(3),
+                    target: blk(4),
+                    bindings: vec![ValueBinding {
+                        parameter: val(20),
+                        argument: val(13),
+                        scalar_type: ScalarType::Integer(ty),
+                    }],
+                    structural_bindings: Vec::new(),
+                    cleanup_actions: Vec::new(),
+                },
+            ],
+        };
+        let id_arm = AbstractBlock {
+            block: blk(3),
+            parameters: Vec::new(),
+            structural_parameters: Vec::new(),
+            operations: vec![Operation::Jump {
+                psi_edge: edge_id(4),
+                target: blk(4),
+                bindings: vec![ValueBinding {
+                    parameter: val(20),
+                    argument: val(1),
+                    scalar_type: ScalarType::Integer(ty),
+                }],
+                structural_bindings: Vec::new(),
+                cleanup_actions: Vec::new(),
+            }],
+        };
+        let merge = AbstractBlock {
+            block: blk(4),
+            parameters: vec![AbstractParameter {
+                value: val(20),
+                scalar_type: ScalarType::Integer(ty),
+            }],
+            structural_parameters: Vec::new(),
+            operations: Vec::new(),
+        };
+        let func = build_fn(vec![body, neg_arm, id_arm, merge]);
+        let (prefix, matched) = match_diamond(&func, &func.blocks[0]).expect("should match");
+        assert_eq!(prefix.len(), 1);
+        assert_eq!(matched.result, val(20));
+        assert_eq!(
+            matched.pattern,
+            DifferencePattern::WrappedAbs {
+                value: val(1),
+                scalar_type: ty,
+            }
+        );
+    }
 }
