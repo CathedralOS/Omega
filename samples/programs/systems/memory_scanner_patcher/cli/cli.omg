@@ -1,0 +1,38 @@
+use {virtual_memory}/memory.omg;
+use scanner/scanner.omg;
+use journal/journal.omg;
+
+// The scripted client passes the verb and already decoded numeric operands.
+public machine scan(
+    image: @|memory|::Image,
+    verb: @[u8],
+    needle: u64,
+    prior: @|scanner|::Response
+) -> |scanner|::Response
+    terminates?
+{
+    transition {
+        verb == "u8" -> |scanner|::first(image, 1, needle),
+        verb == "u16" -> |scanner|::first(image, 2, needle),
+        verb == "aob" -> |scanner|::first(image, 3, needle),
+        _ -> |scanner|::next(image, prior, verb)
+    }
+}
+
+public machine edit(
+    image: @mutable |memory|::Image,
+    history: @mutable |journal|::History,
+    verb: @[u8],
+    address: u64,
+    value: u64
+) -> bool
+    terminates?
+{
+    transition {
+        verb == "patch" -> |journal|::patch(image, history, address, value),
+        verb == "freeze" -> |journal|::freeze(image, history, address, value),
+        verb == "undo" -> |journal|::travel(image, history, false),
+        verb == "redo" -> |journal|::travel(image, history, true),
+        _ -> false
+    }
+}

@@ -1,0 +1,199 @@
+use {virtual_memory}/memory.omg;
+
+public data Hit [copy] {
+    address: u64;
+    previous: u64;
+    current: u64;
+}
+public data Response [copy] {
+    rows: [Hit; 96];
+    count: u64;
+    width: u64;
+}
+
+machine append(
+    result: @mutable Response,
+    address: u64,
+    previous: u64,
+    current: u64
+) {
+    let index: u64 = result.count;
+    transition index < 96 {
+        true -> save(result, index, address, previous, current),
+        false -> {}
+    }
+    machine save(
+        result: @mutable Response,
+        index: u64,
+        address: u64,
+        previous: u64,
+        current: u64
+    )
+        requires index < 96
+    {
+        result.rows[index] = Hit { address: address, previous: previous, current: current };
+        result.count = index + 1;
+    }
+}
+
+// Width three is a low-byte, wildcard, high-byte signature. Include unaligned starts.
+public machine first(
+    image: @|memory|::Image,
+    width: u64,
+    needle: u64
+) -> Response
+    terminates?
+{
+    transition {
+        _ -> collect(image, width, needle)
+    }
+    machine collect(
+        image: @|memory|::Image,
+        width: u64,
+        needle: u64
+    ) -> Response
+        terminates?
+    {
+        mutable result: Response;
+        result.width = width;
+        visit(image, @mutable result, needle, 0);
+        result
+    }
+
+    machine visit(
+        image: @|memory|::Image,
+        result: @mutable Response,
+        needle: u64,
+        index: u64
+    )
+        terminates?
+    {
+        transition index < 96 {
+            true -> probe(image, result, needle, index),
+            false -> {}
+        }
+    }
+    machine probe(
+        image: @|memory|::Image,
+        result: @mutable Response,
+        needle: u64,
+        index: u64
+    )
+        terminates?
+        requires index < 96
+    {
+        let base: u64 = image.bases[index / 32];
+        transition base < 65536 {
+            true -> compare(image, result, needle, index, base + index % 32),
+            false -> visit(image, result, needle, index + 1)
+        }
+    }
+    machine compare(
+        image: @|memory|::Image,
+        result: @mutable Response,
+        needle: u64,
+        index: u64,
+        address: u64
+    )
+        terminates?
+        requires index < 96
+    {
+        let value: u64 = |memory|::read(image, address, result.width);
+        let signature: bool = result.width == 3 && value % 256 == needle % 256 && value / 65536 == needle / 65536;
+        transition value < 16777216 && (value == needle || signature) {
+            true -> record(image, result, needle, index, address, value),
+            false -> visit(image, result, needle, index + 1)
+        }
+    }
+    machine record(
+        image: @|memory|::Image,
+        result: @mutable Response,
+        needle: u64,
+        index: u64,
+        address: u64,
+        value: u64
+    )
+        terminates?
+        requires index < 96
+    {
+        append(result, address, value, value);
+        transition {
+            _ -> visit(image, result, needle, index + 1)
+        }
+    }
+}
+
+public machine next(
+    image: @|memory|::Image,
+    prior: @Response,
+    filter: @[u8]
+) -> Response
+    terminates?
+{
+    transition {
+        _ -> collect(image, prior, filter)
+    }
+    machine collect(
+        image: @|memory|::Image,
+        prior: @Response,
+        filter: @[u8]
+    ) -> Response
+        terminates?
+    {
+        mutable result: Response;
+        result.width = prior.width;
+        visit(image, prior, filter, @mutable result, 0);
+        result
+    }
+
+    machine visit(
+        image: @|memory|::Image,
+        prior: @Response,
+        filter: @[u8],
+        result: @mutable Response,
+        index: u64
+    )
+        terminates?
+    {
+        transition index < prior.count && index < 96 {
+            true -> probe(image, prior, filter, result, index),
+            false -> {}
+        }
+    }
+    machine probe(
+        image: @|memory|::Image,
+        prior: @Response,
+        filter: @[u8],
+        result: @mutable Response,
+        index: u64
+    )
+        terminates?
+        requires index < 96
+    {
+        let hit: Hit = prior.rows[index];
+        let value: u64 = |memory|::read(image, hit.address, prior.width);
+        let keep: bool = (filter == "changed" && value != hit.current) || (filter == "unchanged" && value == hit.current) || (filter == "increased"
+            && value > hit.current) || (filter == "decreased" && value < hit.current);
+        transition keep && value < 16777216 {
+            true -> record(image, prior, filter, result, index, hit, value),
+            false -> visit(image, prior, filter, result, index + 1)
+        }
+    }
+    machine record(
+        image: @|memory|::Image,
+        prior: @Response,
+        filter: @[u8],
+        result: @mutable Response,
+        index: u64,
+        hit: Hit,
+        value: u64
+    )
+        terminates?
+        requires index < 96
+    {
+        append(result, hit.address, hit.current, value);
+        transition {
+            _ -> visit(image, prior, filter, result, index + 1)
+        }
+    }
+}

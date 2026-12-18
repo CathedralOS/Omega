@@ -1,0 +1,176 @@
+// Expected exit: 0.
+use {virtual_memory}/memory.omg;
+use scanner/scanner.omg;
+use journal/journal.omg;
+use cli/cli.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
+use {omega}/language/core/numeric/numeric_conversion.omg as convert;
+use {system}/console.omg;
+
+machine mix(
+    seed: u64,
+    value: u64
+) -> u64 {
+    ((seed % 1000000007) * 131 + value % 1000000007) % 1000000007
+}
+
+machine digest(
+    seed: u64,
+    response: @|scanner|::Response
+) -> u64
+    terminates?
+{
+    transition {
+        _ -> fold(mix(seed, response.count), response, 0)
+    }
+    machine fold(
+        seed: u64,
+        response: @|scanner|::Response,
+        index: u64
+    ) -> u64
+        terminates?
+    {
+        transition index < response.count && index < 96 {
+            true -> row(seed, response, index),
+            false -> seed
+        }
+    }
+    machine row(
+        seed: u64,
+        response: @|scanner|::Response,
+        index: u64
+    ) -> u64
+        terminates?
+        requires index < 96
+    {
+        let hit: |scanner|::Hit = response.rows[index];
+        transition {
+            _ -> fold(mix(mix(mix(seed, hit.address), hit.previous), hit.current), response, index + 1)
+        }
+    }
+}
+
+machine entry_start()
+    terminates?
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput
+{
+    mutable image: |memory|::Image;
+    image.bases = [256, 1024, 4096];
+    image.writable = [false, true, true];
+    let empty: |scanner|::Response;
+    let full: |scanner|::Response = |cli|::scan(@image, "u8", 0, @empty);
+    // Read-only root and constant. Other links are writable words.
+    image.bytes[1] = 4;
+    image.bytes[10] = 52;
+    image.bytes[11] = 18;
+    let link: bool = |memory|::write(@mutable image, 1028, 4096);
+    let leaf: bool = |memory|::write(@mutable image, 4102, 1024);
+    let first: bool = |memory|::write(@mutable image, 1034, 4660);
+    let second: bool = |memory|::write(@mutable image, 4106, 4660);
+    let edge: bool = |memory|::write(@mutable image, 4126, 4660);
+    image.bytes[44] = 171;
+    image.bytes[76] = 171;
+    // A wildcard match with a different middle byte at an odd address.
+    image.bytes[49] = 53;
+    image.bytes[50] = 99;
+    image.bytes[51] = 171;
+    let offsets: [u8; 3] = [4, 6, 10];
+    let address: u64 = |memory|::resolve(@image, 256, @offsets);
+    let missing: u64 = |memory|::resolve(@image, 512, @offsets);
+    let split: bool = |memory|::write(@mutable image, 1055, 33);
+    let protected: bool = |memory|::write(@mutable image, 266, 33);
+    let bytes: |scanner|::Response = |cli|::scan(@image, "u8", 52, @empty);
+    let words: |scanner|::Response = |cli|::scan(@image, "u16", 4660, @empty);
+    let pattern: |scanner|::Response = |cli|::scan(@image, "aob", 11206708, @empty);
+    let odd: |scanner|::Response = |cli|::scan(@image, "aob", 11206709, @empty);
+    let initial: u64 = digest(digest(digest(17, @bytes), @words), @pattern);
+    let rise: bool = |memory|::write(@mutable image, address, 5000);
+    let fall: bool = |memory|::write(@mutable image, 4106, 4000);
+    let changed: |scanner|::Response = |cli|::scan(@image, "changed", 0, @words);
+    let stable: |scanner|::Response = |cli|::scan(@image, "unchanged", 0, @words);
+    let increased: |scanner|::Response = |cli|::scan(@image, "increased", 0, @words);
+    let decreased: |scanner|::Response = |cli|::scan(@image, "decreased", 0, @words);
+    let move: bool = |memory|::write(@mutable image, address, 4900);
+    let narrowed: |scanner|::Response = |cli|::scan(@image, "decreased", 0, @changed);
+    let filtered: u64 = digest(digest(digest(digest(digest(initial, @changed), @stable), @increased), @decreased), @narrowed);
+    transition full.count == 96 && full.rows[95].address == 4127 && link && leaf && first && second && edge && address == 1034 && missing == 0
+            && !split && !protected && |memory|::read(@image, 1055, 1) == 0 && |memory|::read(@image, 4096, 1) == 0 && bytes.count == 4 && words.count == 4
+            && pattern.count == 2 && odd.count == 1 && odd.rows[0].address == 1041 && rise && fall && move && changed.count == 2 && stable.count == 2
+            && increased.count == 1 && decreased.count == 1 && narrowed.count == 1 && narrowed.rows[0].previous == 5000 && narrowed.rows[0].current == 4900
+            && filtered == 80649648 {
+        true -> exercise(@mutable image, address, filtered),
+        false -> fail(1)
+    }
+    machine exercise(
+        image: @mutable |memory|::Image,
+        address: u64,
+        seed: u64
+    )
+        terminates?
+    {
+        mutable history: |journal|::History;
+        let denied: bool = |cli|::edit(image, @mutable history, "patch", 266, 100);
+        let frozen: bool = |cli|::edit(image, @mutable history, "freeze", address, 6000);
+        let overlap: bool = |cli|::edit(image, @mutable history, "freeze", 1035, 1);
+        let other: bool = |cli|::edit(image, @mutable history, "freeze", 4106, 7000);
+        let drift: bool = |memory|::write(image, address, 123);
+        let drift_again: bool = |memory|::write(image, 4106, 456);
+        let conflict: bool = |cli|::edit(image, @mutable history, "undo", 0, 0);
+        let repaired: u64 = |journal|::tick(image, @mutable history);
+        let quiet: u64 = |journal|::tick(image, @mutable history);
+        let undo: bool = |cli|::edit(image, @mutable history, "undo", 0, 0);
+        let restored: u64 = |memory|::read(image, 4106, 2);
+        let undo_again: bool = |cli|::edit(image, @mutable history, "undo", 0, 0);
+        let original: u64 = |memory|::read(image, address, 2);
+        let redo: bool = |cli|::edit(image, @mutable history, "redo", 0, 0);
+        let redo_again: bool = |cli|::edit(image, @mutable history, "redo", 0, 0);
+        let patched: bool = |cli|::edit(image, @mutable history, "patch", 4126, 8000);
+        let reverted: bool = |cli|::edit(image, @mutable history, "undo", 0, 0);
+        let replacement: bool = |cli|::edit(image, @mutable history, "patch", 4126, 8123);
+        let stale: bool = |cli|::edit(image, @mutable history, "redo", 0, 0);
+        let primary: u64 = |memory|::read(image, address, 2);
+        let secondary: u64 = |memory|::read(image, 4106, 2);
+        let last: u64 = |memory|::read(image, 4126, 2);
+        let checksum: u64 = mix(mix(mix(mix(mix(seed, address), primary), secondary), last), history.cursor);
+        transition !denied && frozen && !overlap && other && history.count == 2 && drift && drift_again && !conflict && repaired == 2 && quiet == 0
+                && undo && restored == 456 && undo_again && original == 123 && redo && redo_again && patched && reverted && replacement && !stale
+                && history.length == 5 && history.cursor == 5 && primary == 6000 && secondary == 7000 && last == 8123 && checksum == 715490388 {
+            true -> report(checksum),
+            false -> fail(2)
+        }
+    }
+    machine fail(
+        code: i32
+    ) {
+        |process_exit|::ProcessExit::exit_process(code);
+    }
+    machine report(
+        checksum: u64
+    )
+        terminates?
+    {
+        |console|::Console::write("memory_scanner_patcher checksum=");
+        transition {
+            _ -> digits(checksum, 100000000)
+        }
+    }
+    machine digits(
+        value: u64,
+        place: u64
+    )
+        terminates?
+        requires place > 0
+    {
+        let digit: u64 = (value / place) % 10;
+        |console|::Console::write_byte(|convert|::narrow_u64_to_i32_saturating(digit + 48));
+        transition place >= 10 {
+            true -> digits(value, place / 10),
+            false -> finish()
+        }
+    }
+    machine finish() {
+        |console|::Console::write_line("");
+        |process_exit|::ProcessExit::exit_process(0);
+    }
+}

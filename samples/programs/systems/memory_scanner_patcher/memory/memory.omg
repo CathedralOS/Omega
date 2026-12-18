@@ -1,0 +1,178 @@
+use {omega}/language/core/numeric/numeric_conversion.omg as convert;
+
+// Three discontiguous virtual pages backed by consecutive 32-byte frames.
+// Translation returns 96 for a hole, a protection fault or a split access.
+public data Image {
+    bases: [u64; 3];
+    writable: [bool; 3];
+    bytes: [u8; 96];
+}
+
+machine translate(
+    image: @Image,
+    address: u64,
+    width: u64,
+    writing: bool
+) -> u64
+    terminates?
+{
+    transition width >= 1 && width <= 3 {
+        true -> search(image, address, width, writing, 0),
+        false -> 96
+    }
+    machine search(
+        image: @Image,
+        address: u64,
+        width: u64,
+        writing: bool,
+        page: u64
+    ) -> u64
+        terminates?
+    {
+        transition page < 3 {
+            true -> inspect(image, address, width, writing, page),
+            false -> 96
+        }
+    }
+    machine inspect(
+        image: @Image,
+        address: u64,
+        width: u64,
+        writing: bool,
+        page: u64
+    ) -> u64
+        terminates?
+        requires page < 3
+    {
+        let base: u64 = image.bases[page];
+        transition address >= base && (!writing || image.writable[page]) {
+            true -> offset(image, address, width, writing, page, address - base),
+            false -> search(image, address, width, writing, page + 1)
+        }
+    }
+    machine offset(
+        image: @Image,
+        address: u64,
+        width: u64,
+        writing: bool,
+        page: u64,
+        position: u64
+    ) -> u64
+        terminates?
+        requires page < 3
+    {
+        transition position < 32 && width <= 32 - position {
+            true -> page * 32 + position,
+            false -> search(image, address, width, writing, page + 1)
+        }
+    }
+}
+
+// The fault sentinel is outside all three little-endian value ranges.
+public machine read(
+    image: @Image,
+    address: u64,
+    width: u64
+) -> u64
+    terminates?
+{
+    let slot: u64 = translate(image, address, width, false);
+    transition {
+        width == 1 && slot < 96 -> byte(image, slot),
+        width == 2 && slot < 95 -> word(image, slot),
+        width == 3 && slot < 94 -> triple(image, slot),
+        _ -> 16777216
+    }
+    machine byte(
+        image: @Image,
+        slot: u64
+    ) -> u64
+        requires slot < 96
+        ensures result <= 255
+    {
+        |convert|::widen_u8_to_u64(image.bytes[slot])
+    }
+    machine word(
+        image: @Image,
+        slot: u64
+    ) -> u64
+        requires slot < 95
+        ensures result <= 65535
+    {
+        byte(image, slot) + 256 * byte(image, slot + 1)
+    }
+    machine triple(
+        image: @Image,
+        slot: u64
+    ) -> u64
+        requires slot < 94
+    {
+        word(image, slot) + 65536 * byte(image, slot + 2)
+    }
+}
+
+public machine write(
+    image: @mutable Image,
+    address: u64,
+    value: u64
+) -> bool
+    terminates?
+{
+    let slot: u64 = translate(image, address, 2, true);
+    transition slot < 95 && value < 65536 {
+        true -> store(image, slot, value),
+        false -> false
+    }
+    machine store(
+        image: @mutable Image,
+        slot: u64,
+        value: u64
+    ) -> bool
+        requires slot < 95, value < 65536
+    {
+        image.bytes[slot] = |convert|::narrow_u64_to_u8_exact(value % 256);
+        image.bytes[slot + 1] = |convert|::narrow_u64_to_u8_exact(value / 256);
+        true
+    }
+}
+
+// Dereference a word at each level, then apply the corresponding field offset.
+public machine resolve(
+    image: @Image,
+    root: u64,
+    offsets: @[u8; 3]
+) -> u64
+    terminates?
+{
+    transition {
+        _ -> follow(image, root, offsets, 0)
+    }
+    machine follow(
+        image: @Image,
+        address: u64,
+        offsets: @[u8; 3],
+        level: u64
+    ) -> u64
+        terminates?
+    {
+        let pointer: u64 = read(image, address, 2);
+        transition {
+            pointer >= 65536 -> 0,
+            level < 3 -> step(image, pointer, offsets, level),
+            _ -> address
+        }
+    }
+    machine step(
+        image: @Image,
+        pointer: u64,
+        offsets: @[u8; 3],
+        level: u64
+    ) -> u64
+        terminates?
+        requires pointer < 65536, level < 3
+    {
+        transition {
+            _ -> follow(image, pointer + (|convert|::widen_u8_to_u64(offsets[level])), offsets, level + 1)
+        }
+    }
+}
