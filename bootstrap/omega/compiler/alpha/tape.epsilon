@@ -433,6 +433,9 @@ machine AlphaTapeBuffer::append_instruction(@mutable self, opcode: i32, shape: i
 machine AlphaTapeBuffer::emit_r(@mutable self, opcode: i32, register: i32) -> i32 {
     return self.append_instruction(opcode, 2, register, 0, 0, 0);
 }
+machine AlphaTapeBuffer::emit_write_byte(@mutable self, register: i32) -> i32 {
+    return self.emit_r(18, register);
+}
 machine AlphaTapeBuffer::emit_rr(@mutable self, opcode: i32, left: i32, right: i32) -> i32 {
     return self.append_instruction(opcode, 3, left, right, 0, 0);
 }

@@ -30,7 +30,15 @@ machine OmegaScalarCompiler::check_service_declarations(@mutable self, source: @
         }
     }
     machine finished(blocked: i32) {
-        transition blocked < 0 { true -> 1 _ -> rejected(self.service_boundary_start(blocked)) }
+        transition blocked < 0 { true -> streams() _ -> rejected(self.service_boundary_start(blocked)) }
+    }
+    // Console may precede the core unit. Its signatures resolve names, but
+    // only checked marker declarations can seed the service reach graph.
+    machine streams() {
+        transition (self.console_service < 0) || ((self.stdin_service >= 0) && (self.stdout_service >= 0)) {
+            true -> 1
+            _ -> unsupported(self.service_boundary_start(self.console_service))
+        }
     }
     machine item_mode(index: i32) {
         transition self.construction.active {
@@ -405,7 +413,7 @@ machine OmegaScalarCompiler::declares_console_service(
 ) -> i32 {
     let row: OmegaBoundaryTraitSyntax = self.parser.boundary_traits[service];
     transition (row.is_public == 1) && (row.requirement_count > 0) &&
-        (self.span_equals(source, row.name.start, row.name.end, "Console") == 1) {
+        (self.package_root_name(source, row.name, 2, "Console") == 1) {
         true -> req(row.first_requirement, row.first_requirement + row.requirement_count, 0, -1)
         _ -> 0
     }
@@ -508,7 +516,8 @@ machine OmegaScalarCompiler::declares_console_service(
     }
     machine read_byte_reach_name(cursor: i32, limit: i32, seen: i32, data_idx: i32, c: i32, c_end: i32, bits: i32, name: OmegaRelativeSpan) {
         let svc: i32 = self.resolve_declaration(source, name.start, name.end, OmegaDeclarationKind::Service);
-        transition (svc >= 0) && (self.core_file_name(source, self.declaration_name(OmegaDeclarationKind::Service, svc), "authority/process_authority.omg", "StandardInput") == 1) {
+        transition (svc >= 0) && (self.declaration_public(OmegaDeclarationKind::Service, svc) == 1) &&
+            (self.core_file_name(source, self.declaration_name(OmegaDeclarationKind::Service, svc), "authority/process_authority.omg", "StandardInput") == 1) {
             true -> read_byte_clauses(cursor, limit, seen, data_idx, c + 1, c_end, bits | 1)
             _ -> 0
         }
@@ -566,7 +575,8 @@ machine OmegaScalarCompiler::declares_console_service(
     }
     machine write_byte_reach_name(cursor: i32, limit: i32, seen: i32, byte_read: i32, c: i32, c_end: i32, bits: i32, name: OmegaRelativeSpan) {
         let svc: i32 = self.resolve_declaration(source, name.start, name.end, OmegaDeclarationKind::Service);
-        transition (svc >= 0) && (self.core_file_name(source, self.declaration_name(OmegaDeclarationKind::Service, svc), "authority/process_authority.omg", "StandardOutput") == 1) {
+        transition (svc >= 0) && (self.declaration_public(OmegaDeclarationKind::Service, svc) == 1) &&
+            (self.core_file_name(source, self.declaration_name(OmegaDeclarationKind::Service, svc), "authority/process_authority.omg", "StandardOutput") == 1) {
             true -> write_byte_clauses(cursor, limit, seen, byte_read, c + 1, c_end, bits | 1)
             _ -> 0
         }
