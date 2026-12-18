@@ -11,6 +11,31 @@ use source_compiler::{
 };
 use syntax_trees::item::{ConformanceItem, Item};
 
+pub(super) fn is_representation_conformance(
+    declarations: &PackageDeclarations,
+    files: &SourceMap,
+    witness: &ConformanceItem,
+) -> bool {
+    let syntax = &declarations.syntax;
+    let ast = &syntax.ast;
+    let Some((_, trait_symbol)) = syntax
+        .resolved
+        .static_conformance_argument(witness.trait_name.source_span())
+    else {
+        return false;
+    };
+    let mut matches = ast.root_item_handles().iter().copied().filter(|&handle| {
+        syntax.resolved.item_symbol(&syntax.dense_index, handle) == Some(trait_symbol)
+    });
+    let (Some(handle), None) = (matches.next(), matches.next()) else {
+        return false;
+    };
+    matches!(
+        ast.root_item(handle),
+        Item::Trait(schema) if declarations.is_representation_trait(files, schema)
+    )
+}
+
 pub(super) fn candidate(
     declarations: &PackageDeclarations,
     files: &SourceMap,

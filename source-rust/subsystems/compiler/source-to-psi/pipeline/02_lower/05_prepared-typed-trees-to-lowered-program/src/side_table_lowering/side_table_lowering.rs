@@ -1205,7 +1205,7 @@ fn indexed_helpers(context: &SideTableContext<'_>) -> Vec<IndexedHelper> {
                     instances,
                 });
             }
-            syntax_trees::item::Item::Conformance(witness) if !witness.is_public => {
+            syntax_trees::item::Item::Conformance(_) => {
                 let Some(symbol) = context.resolved.item_symbol(context.dense_index, handle) else {
                     continue;
                 };

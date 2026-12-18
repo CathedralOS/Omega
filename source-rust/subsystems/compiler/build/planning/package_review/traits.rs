@@ -1,0 +1,333 @@
+//! Fail-closed review shapes for public traits and non-opaque public conformances.
+use super::{
+    callables,
+    declarations::{nominal_identity_from_parts, unavailable},
+};
+use application_identity::type_identity::{
+    encoding::{atom, compound},
+    vocabulary::{Label, TypeForm},
+};
+use diagnostics::Diagnostic;
+use review_evidence::record::*;
+use source_compiler::{
+    compile_product::PackageDeclarations, representations::source_inputs::SourceMap,
+};
+use syntax_trees::{
+    item::{
+        ConformanceItem, ConformanceMember, Item, StateSignature, TraitDefinition, TypeParameter,
+        TypeParameterKind,
+    },
+    types::{TypeReferenceHandle, TypeReferenceNode},
+};
+
+pub(super) fn trait_shape(
+    declarations: &PackageDeclarations,
+    files: &SourceMap,
+    identity: PackageReviewNominalIdentity,
+    definition: &TraitDefinition,
+) -> Result<PackagePolicyTraitShape, Vec<Diagnostic>> {
+    let syntax = &declarations.syntax.ast;
+    let incomplete = || unavailable(format!("the complete public trait of {}", identity.path));
+    if !definition.is_public
+        || !definition.lifetime_parameters.is_empty()
+        || !definition.conformance_bounds.is_empty()
+        || !definition.parents.is_empty()
+        || !definition.requires.is_empty()
+        || !definition.fields.is_empty()
+        || !definition.requires_facts.is_empty()
+        || definition.refines.is_some()
+        || !definition.refinement_clauses.is_empty()
+    {
+        return Err(incomplete());
+    }
+    let raw_parameters = syntax.items.type_parameters(definition.type_parameters);
+    let mut type_parameters = Vec::with_capacity(raw_parameters.len());
+    for parameter in raw_parameters {
+        let TypeParameterKind::Type = parameter.kind else {
+            return Err(incomplete());
+        };
+        type_parameters.push(PackagePolicyTypeParameter {
+            kind: PackagePolicyTypeParameterKind::Type,
+            bounds: PackageReviewDataProperties {
+                multiplicity: parameter.bounds.multiplicity,
+            },
+        });
+    }
+    let mut requirements = Vec::new();
+    for &signature_handle in syntax.items.state_signatures(definition.machines) {
+        let signature = syntax.items.state_signature(signature_handle);
+        requirements.push(trait_requirement(
+            declarations,
+            files,
+            &identity,
+            definition.is_boundary,
+            raw_parameters,
+            signature,
+        )?);
+    }
+    requirements.sort_by(|left, right| left.identity.cmp(&right.identity));
+    if requirements
+        .windows(2)
+        .any(|pair| pair[0].identity == pair[1].identity)
+    {
+        return Err(unavailable(format!(
+            "unique requirements on public trait {}",
+            identity.path
+        )));
+    }
+    Ok(PackagePolicyTraitShape {
+        identity,
+        is_boundary: definition.is_boundary,
+        lifetime_parameter_count: 0,
+        type_parameters,
+        conformance_bounds: Vec::new(),
+        parents: Vec::new(),
+        requirements,
+    })
+}
+
+fn trait_requirement(
+    declarations: &PackageDeclarations,
+    files: &SourceMap,
+    owner: &PackageReviewNominalIdentity,
+    is_boundary: bool,
+    owner_parameters: &[TypeParameter],
+    signature: &StateSignature,
+) -> Result<PackagePolicyTraitRequirement, Vec<Diagnostic>> {
+    let syntax = &declarations.syntax.ast;
+    let mut identity = owner.clone();
+    identity.path.push_str("::");
+    identity.path.push_str(signature.name.as_str(syntax));
+    let incomplete = || {
+        unavailable(format!(
+            "the complete requirement signature of {}",
+            identity.path
+        ))
+    };
+    if signature.spelling.is_some()
+        || !signature.lifetime_parameters.is_empty()
+        || !signature.type_parameters.is_empty()
+        || !signature.conformance_bounds.is_empty()
+        || !signature.native_callback_parameters.is_empty()
+        || !signature.service_reaches.is_empty()
+        || !signature.invokes.is_empty()
+        || signature.service_reach_is_installation_bound
+        || signature.suspends
+        || signature.blocks
+        || signature.default_body.is_some()
+        || !signature.contracts.is_empty()
+        || (signature.admitted_same_stack_bytes != 0 && !is_boundary)
+    {
+        return Err(incomplete());
+    }
+    let parameters = syntax
+        .items
+        .state_parameters(signature.parameters)
+        .iter()
+        .map(|&handle| {
+            let parameter = syntax.items.state_parameter(handle);
+            let canonical = trait_member_type(
+                declarations,
+                files,
+                owner_parameters,
+                parameter.type_reference,
+                &owner.path,
+            )?;
+            Ok(PackageReviewSignatureParameter {
+                name: parameter.name.as_str(syntax).to_owned(),
+                type_identity: PackageReviewTypeIdentity { canonical },
+                is_const: parameter.is_const,
+                is_mutable: parameter.is_mutable,
+            })
+        })
+        .collect::<Result<Vec<_>, Vec<Diagnostic>>>()?;
+    let return_type = signature
+        .return_type
+        .is_valid()
+        .then(|| {
+            let canonical = trait_member_type(
+                declarations,
+                files,
+                owner_parameters,
+                signature.return_type,
+                &owner.path,
+            )?;
+            Ok::<_, Vec<Diagnostic>>(PackageReviewTypeIdentity { canonical })
+        })
+        .transpose()?;
+    let service_reach = (!signature.contract_axes.reaches.is_open()).then(Vec::new);
+    let published_crash = (!signature.contract_axes.crashes.is_open()).then(Vec::new);
+    let termination = if signature.terminates_guarantee {
+        PackagePolicyTermination::Terminates {
+            premises: Vec::new(),
+        }
+    } else {
+        PackagePolicyTermination::NoGuarantee
+    };
+    Ok(PackagePolicyTraitRequirement {
+        identity,
+        spelling: None,
+        has_default_realization: false,
+        lifetime_parameter_count: 0,
+        type_parameters: Vec::new(),
+        conformance_bounds: Vec::new(),
+        parameters,
+        native_callback_parameters: Vec::new(),
+        structural_parameter_positions: Vec::new(),
+        return_type,
+        contracts: Vec::new(),
+        published_crash,
+        service_reach,
+        service_reach_is_installation_bound: false,
+        synchronous_invocations: Vec::new(),
+        suspends: false,
+        blocks: false,
+        admitted_same_stack_bytes: signature.admitted_same_stack_bytes,
+        termination,
+        returned_borrow_origins: Vec::new(),
+        parameter_qualification_preconditions: Vec::new(),
+    })
+}
+
+fn trait_member_type(
+    declarations: &PackageDeclarations,
+    files: &SourceMap,
+    owner_parameters: &[TypeParameter],
+    reference: TypeReferenceHandle,
+    owner_path: &str,
+) -> Result<String, Vec<Diagnostic>> {
+    let syntax = &declarations.syntax.ast;
+    match syntax.type_references.type_reference(reference) {
+        TypeReferenceNode::Named(name)
+            if owner_parameters
+                .iter()
+                .any(|parameter| parameter.name.as_str(syntax) == name.as_str(syntax)) =>
+        {
+            Ok(compound(
+                TypeForm::Named,
+                [atom(Label::Name, name.as_str(syntax))],
+            ))
+        }
+        _ => callables::declared_type(declarations, files, reference, Some(owner_path)),
+    }
+}
+
+/// Retain a public non-boundary, non-opaque conformance (such as `FixedLayout`
+/// or a public ordinary trait conformance). Boundary providers require provider
+/// review and remain fail-closed here.
+pub(super) fn public_conformance_shape(
+    declarations: &PackageDeclarations,
+    files: &SourceMap,
+    module: &terminal_psi::TerminalModule,
+    handle: syntax_trees::item::ItemHandle,
+    identity: PackageReviewNominalIdentity,
+    witness: &ConformanceItem,
+    check_helper: impl Fn(
+        &terminal_psi::TerminalModule,
+        semantic_vocabulary::MachineId,
+    ) -> Result<(), Vec<Diagnostic>>,
+) -> Result<PackagePolicyConformanceShape, Vec<Diagnostic>> {
+    let syntax = &declarations.syntax;
+    let ast = &syntax.ast;
+    let incomplete = || unavailable(format!("the complete conformance of {}", identity.path));
+    if !witness.is_public
+        || witness.alias.is_none()
+        || !witness.lifetime_parameters.is_empty()
+        || !witness.type_parameters.is_empty()
+        || !witness.trait_lifetime_arguments.is_empty()
+    {
+        return Err(incomplete());
+    }
+    let (witness_symbol, trait_symbol) = syntax
+        .resolved
+        .static_conformance_argument(witness.trait_name.source_span())
+        .ok_or_else(|| unavailable("the checked conformance target"))?;
+    if syntax.resolved.item_symbol(&syntax.dense_index, handle) != Some(witness_symbol) {
+        return Err(incomplete());
+    }
+    let mut matches = ast
+        .root_item_handles()
+        .iter()
+        .copied()
+        .filter(|&candidate| {
+            syntax.resolved.item_symbol(&syntax.dense_index, candidate) == Some(trait_symbol)
+        });
+    let (Some(trait_handle), None) = (matches.next(), matches.next()) else {
+        return Err(unavailable("one resolved conformance trait"));
+    };
+    let Item::Trait(schema) = ast.root_item(trait_handle) else {
+        return Err(unavailable("the conformance trait"));
+    };
+    let trait_file = files
+        .file_at(schema.name.source_span())
+        .filter(|file| files.source_is_selected(file.source_id))
+        .ok_or_else(|| unavailable("the checked conformance trait source"))?;
+    if schema.is_boundary || (!schema.is_public && !trait_file.origin.is_toolchain()) {
+        return Err(incomplete());
+    }
+    let members = ast.items.conformance_members(witness.members);
+    if !members.is_empty() {
+        if !members
+            .iter()
+            .all(|member| matches!(member, ConformanceMember::Machine(_)))
+        {
+            return Err(incomplete());
+        }
+        let helper = declarations
+            .indexed_helpers
+            .iter()
+            .find(|helper| helper.symbol == witness_symbol.raw())
+            .ok_or_else(incomplete)?;
+        for &instance in &helper.instances {
+            check_helper(module, instance)?;
+        }
+    }
+    let trait_path = format!(
+        "{}::{}",
+        trait_file.logical_filename().map_err(unavailable)?,
+        schema.name.as_str(ast)
+    );
+    let trait_identity = nominal_identity_from_parts(
+        trait_file,
+        &trait_path,
+        files.toolchain_source_identities().map_err(unavailable)?,
+    )?;
+    let arguments = ast
+        .type_references
+        .type_reference_handles(witness.trait_arguments)
+        .iter()
+        .map(|&reference| {
+            let canonical =
+                callables::declared_type(declarations, files, reference, Some(&identity.path))?;
+            Ok(PackageReviewTypeIdentity { canonical })
+        })
+        .collect::<Result<Vec<_>, Vec<Diagnostic>>>()?;
+    if arguments.len() != ast.items.type_parameters(schema.type_parameters).len() {
+        return Err(incomplete());
+    }
+    let mut requirements = Vec::new();
+    for &signature_handle in ast.items.state_signatures(schema.machines) {
+        let signature = ast.items.state_signature(signature_handle);
+        let mut req_identity = trait_identity.clone();
+        req_identity.path.push_str("::");
+        req_identity.path.push_str(signature.name.as_str(ast));
+        requirements.push(PackageReviewEvidenceRequirement {
+            declaring_trait: trait_identity.clone(),
+            declaring_trait_lifetime_arguments: Vec::new(),
+            declaring_trait_arguments: arguments.clone(),
+            requirement: req_identity,
+        });
+    }
+    requirements.sort();
+    Ok(PackagePolicyConformanceShape {
+        identity,
+        lifetime_parameter_count: 0,
+        type_parameters: Vec::new(),
+        interface: PackageReviewEvidenceInterface {
+            trait_identity,
+            lifetime_arguments: Vec::new(),
+            arguments,
+            requirements,
+        },
+    })
+}

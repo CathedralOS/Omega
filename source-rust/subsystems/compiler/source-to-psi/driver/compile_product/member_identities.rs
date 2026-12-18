@@ -48,10 +48,19 @@ fn source_path<'map>(
     Ok((source, path))
 }
 
-fn nominal_name(files: &SourceMap, declared_at: SourceSpan, local: &str) -> Result<String, String> {
+fn nominal_name(
+    files: &SourceMap,
+    declared_at: SourceSpan,
+    local: &str,
+    exact_toolchain: bool,
+) -> Result<String, String> {
     let (source, path) = source_path(files, declared_at, local)?;
     let owner = match source.package_identity {
         Some(package) => byte_atom(OwnerForm::Package, &package.digest()),
+        None if source.origin.is_toolchain() && exact_toolchain => {
+            let digest = files.toolchain_source_identity_digest(source.source_id)?;
+            byte_atom(OwnerForm::ToolchainSource, &digest)
+        }
         None if source.origin.is_toolchain() => bare(OwnerForm::Toolchain),
         None => return Err("selected type has no package identity".into()),
     };
@@ -101,7 +110,7 @@ pub(super) fn parameter_identities(
             TypeReferenceNode::Named(_) | TypeReferenceNode::Generic { .. } => {
                 // An alias can hide a constrained return. Only encode an empty
                 // result dispatch when the expansion also has no qualifiers.
-                member_type(program, files, result, Qualification::Ordinary)?;
+                member_type(program, files, result, Qualification::Ordinary, false)?;
                 break;
             }
             _ => break,
@@ -133,6 +142,7 @@ pub(super) fn parameter_identities(
                     files,
                     formal.type_reference,
                     Qualification::Ordinary,
+                    false,
                 )?,
             ],
         ));
@@ -140,7 +150,10 @@ pub(super) fn parameter_identities(
     let application = compound(
         CoordinateTag::NamedCallable,
         [
-            atom(CoordinateTag::Path, &nominal_name(files, span, &local)?),
+            atom(
+                CoordinateTag::Path,
+                &nominal_name(files, span, &local, false)?,
+            ),
             atom(CoordinateTag::Parameters, &parts.join(",")),
             atom(CoordinateTag::ResultDispatch, ""),
         ],
@@ -156,6 +169,7 @@ pub(super) fn parameter_identities(
             files,
             selected.type_reference,
             Qualification::PackageQualified,
+            false,
         )?
         .into_bytes(),
     })
@@ -177,7 +191,7 @@ pub(super) fn field_identities(
     let name = owner.name.as_str(&program.ast);
     let span = owner.name.source_span();
     let (source, path) = source_path(files, span, name)?;
-    let nominal = nominal_name(files, span, name)?;
+    let nominal = nominal_name(files, span, name, false)?;
     let member = format!("{path}::{}", field.name.as_str(&program.ast));
     Ok(FieldIdentities {
         owner_identity: declaration_identity(source, &path)?.into_bytes(),
@@ -188,6 +202,7 @@ pub(super) fn field_identities(
             files,
             field.type_reference,
             Qualification::PackageQualified,
+            false,
         )?
         .into_bytes(),
     })
@@ -198,7 +213,13 @@ pub(super) fn review_type(
     files: &SourceMap,
     reference: syntax_trees::types::TypeReferenceHandle,
 ) -> Result<String, String> {
-    member_type(program, files, reference, Qualification::PackageQualified)
+    member_type(
+        program,
+        files,
+        reference,
+        Qualification::PackageQualified,
+        true,
+    )
 }
 
 fn opaque_declaration_identity(

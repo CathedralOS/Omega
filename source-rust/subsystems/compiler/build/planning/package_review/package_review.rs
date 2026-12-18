@@ -9,6 +9,7 @@ mod opaque;
 mod policy;
 mod preparations;
 mod provider_review;
+mod traits;
 
 use declaration_review::{carried_types, declarations, services};
 use provider_review::providers;

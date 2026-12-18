@@ -330,3 +330,64 @@ fn review_retains_signature_domains_and_machine_premises() {
         false,
     );
 }
+
+#[test]
+fn review_retains_public_domains_traits_and_conformances() {
+    // Public scalar domain with predicate, bodyless domain, and record-field domain.
+    review_signature(
+        "public domain u64::Delivered requires self >= 42u64 && self <= 42u64;
+         public domain u64::Tagged;
+         public data Box [copy] { value: u64; }
+         public domain Box::NonZero requires self.value > 0u64;
+         public data Pair [copy] { lo: u64 in Delivered; hi: u64 in Tagged; }",
+        true,
+    );
+    // Negative twin: a public domain cannot target a private data type.
+    review_signature(
+        "data Secret [copy] { value: u64; }
+         public domain Secret::NonZero requires self.value > 0u64;",
+        false,
+    );
+    // Public ordinary trait with a type parameter and pure requirement.
+    review_signature(
+        "public trait Meter<Value> {
+             machine measure(value: Value) -> u64 reaches none;
+         }",
+        true,
+    );
+    // Negative twin: a public trait cannot expose a private data type.
+    review_signature(
+        "data Secret {}
+         public trait Leak {
+             machine peek(value: Secret) -> u64 reaches none;
+         }",
+        false,
+    );
+    // Public FixedLayout conformance and LayoutStorage with exact toolchain source identity.
+    review_signature(
+        "use {omega}/language/core/memory/layout.omg;
+         public domain u64::Delivered requires self >= 42u64 && self <= 42u64;
+         public data Pair [copy] { lo: u64 in Delivered; hi: u64; }
+         public PairLayout satisfies |layout|::FixedLayout<Pair> {
+             machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {
+                 mutable entries: [|layout|::FieldEntry; 64];
+                 entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 8 } };
+                 entries[1] = |layout|::FieldEntry { key: schema.fields[1].key, representation: |layout|::FieldPlan::At { offset: 0 } };
+                 |layout|::LayoutPlan { entries: entries, entry_count: 2, size_fixed: 16, size_is_dynamic: false, align: 8 }
+             }
+         }
+         public machine make() -> |layout|::LayoutStorage<Pair, PairLayout> {
+             mutable value: |layout|::LayoutStorage<Pair, PairLayout>;
+             value.lo = 42u64 as +Delivered;
+             value.hi = 9u64;
+             value
+         }",
+        true,
+    );
+    // Negative twin: a public conformance cannot implement a private trait.
+    review_signature(
+        "trait Hidden {}
+         public Bad satisfies Hidden {}",
+        false,
+    );
+}
