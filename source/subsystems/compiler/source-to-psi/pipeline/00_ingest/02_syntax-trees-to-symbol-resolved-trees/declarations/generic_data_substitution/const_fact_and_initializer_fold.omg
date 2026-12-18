@@ -311,8 +311,10 @@ public machine is_integer_carrier(
     c: ConstCarrier
 ) -> bool {
     match c {
-        ConstCarrier::Boolean -> false,
-        _ -> true
+        ConstCarrier::FixedI64 -> true,
+        ConstCarrier::FixedU64 -> true,
+        ConstCarrier::UnboundedInt -> true,
+        ConstCarrier::Boolean -> false
     }
 }
 
@@ -439,7 +441,9 @@ machine eval_const_loop(
                                                 true -> {
                                                     let ok_val: bool = match dest_carrier {
                                                         ConstCarrier::FixedU64 -> node.int_val >= 0i64,
-                                                        _ -> true
+                                                        ConstCarrier::FixedI64 -> true,
+                                                        ConstCarrier::UnboundedInt -> true,
+                                                        ConstCarrier::Boolean -> false
                                                     };
                                                     match ok_val && op_len < op_val.length {
                                                         false -> EvalConstResult {
@@ -477,7 +481,9 @@ machine eval_const_loop(
                                                 true -> {
                                                     let ok_val: bool = match dest_carrier {
                                                         ConstCarrier::FixedU64 -> node.int_val >= 0i64,
-                                                        _ -> true
+                                                        ConstCarrier::FixedI64 -> true,
+                                                        ConstCarrier::UnboundedInt -> true,
+                                                        ConstCarrier::Boolean -> false
                                                     };
                                                     match ok_val && op_len < op_val.length {
                                                         false -> EvalConstResult {

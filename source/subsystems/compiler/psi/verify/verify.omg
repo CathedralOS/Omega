@@ -505,8 +505,16 @@ machine operation_is_admitted(
         |scalar_body|::direct_call(kind) || |scalar_body|::local_record_operation(kind) -> true,
         _ ->
             match |scalar_body|::leaf_operands(kind) {
-                |scalar_body|::ScalarLeafOperands::Unsupported -> false,
-                _ -> true
+                |scalar_body|::ScalarLeafOperands::IntegerLiteral -> true,
+                |scalar_body|::ScalarLeafOperands::BooleanLiteral -> true,
+                |scalar_body|::ScalarLeafOperands::UnaryBoolean -> true,
+                |scalar_body|::ScalarLeafOperands::BinaryBoolean -> true,
+                |scalar_body|::ScalarLeafOperands::UnaryInteger -> true,
+                |scalar_body|::ScalarLeafOperands::BinaryInteger -> true,
+                |scalar_body|::ScalarLeafOperands::IntegerComparison -> true,
+                |scalar_body|::ScalarLeafOperands::WideningInteger -> true,
+                |scalar_body|::ScalarLeafOperands::IntegerShift -> true,
+                |scalar_body|::ScalarLeafOperands::Unsupported -> false
             }
     }
 }
@@ -658,7 +666,11 @@ machine audit_machine_cfg(
                             when_false.target,
                             body.block_count
                         ) < |scalar_body|::MAX_BLOCKS,
-                    _ -> true
+                    |scalar_body|::ScalarExit::Return { .. } -> true,
+                    |scalar_body|::ScalarExit::ReturnUnit { .. } -> true,
+                    |scalar_body|::ScalarExit::ReturnStructural { .. } -> true,
+                    |scalar_body|::ScalarExit::StructuralCase { .. } -> true,
+                    |scalar_body|::ScalarExit::Crash { .. } -> true
                 };
                 transition valid {
                     true -> known_targets(blocks, body, rows, i + 1),

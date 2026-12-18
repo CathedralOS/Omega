@@ -182,7 +182,8 @@ public machine lower_with_source(
         Target::Machine { machine_index, postcondition } ->
             !postcondition || (scalar_owner != |rside|::SYMBOL_NONE && machine_index < program.machines.length && scalar_owner == program.machines[machine_index].sym_id),
         Target::Boundary { member,.. } -> scalar_owner == member,
-        _ -> true
+        Target::Record { .. } -> true,
+        Target::Domain { .. } -> true
     };
     transition {
         !valid || first == 0 || count == 0 || facts.start.generation != tables.text.sources[0].generation || (page.fact_count as u64) > page.facts.length || first - 1 + count >(page.fact_count as u64) ->

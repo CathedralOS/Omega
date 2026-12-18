@@ -519,9 +519,10 @@ public machine wrapper_closure_only_views_input_extent_graph(
             true -> {
                 let step_status: u8 = step_call_edges(reachable_machines, machine_count, call_edges, 0u64, false);
                 match step_status {
-                    2u8 -> false,
+                    0u8 -> true,
                     1u8 -> expand_call_closure(reachable_machines, machine_count, call_edges, round_index + 1u64),
-                    _ -> true
+                    2u8 -> false,
+                    _ -> false
                 }
             },
             _ -> true

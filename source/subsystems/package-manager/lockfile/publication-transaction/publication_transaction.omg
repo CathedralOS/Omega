@@ -203,6 +203,10 @@ public machine package_change_error_has_source(
     match kind {
         PackageChangeErrorKind::CompilerIdentity -> false,
         PackageChangeErrorKind::RejectedChanges -> false,
-        _ -> true
+        PackageChangeErrorKind::Compilation -> true,
+        PackageChangeErrorKind::Comparison -> true,
+        PackageChangeErrorKind::SourceSubject -> true,
+        PackageChangeErrorKind::Decisions -> true,
+        PackageChangeErrorKind::Lock -> true
     }
 }

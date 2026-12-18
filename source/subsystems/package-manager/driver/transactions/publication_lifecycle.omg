@@ -290,12 +290,16 @@ public machine verify_publication_apply_and_replace(
         _ -> false
     };
     let build_ok: bool = match build_replace_action {
-        |publication_txn|::ReplaceAction::ConcurrentEdit -> false,
-        _ -> true
+        |publication_txn|::ReplaceAction::AlreadyUpdated -> true,
+        |publication_txn|::ReplaceAction::ReplaceExisting -> true,
+        |publication_txn|::ReplaceAction::WriteNew -> true,
+        |publication_txn|::ReplaceAction::ConcurrentEdit -> false
     };
     let lock_ok: bool = match lock_replace_action {
-        |publication_txn|::ReplaceAction::ConcurrentEdit -> false,
-        _ -> true
+        |publication_txn|::ReplaceAction::AlreadyUpdated -> true,
+        |publication_txn|::ReplaceAction::ReplaceExisting -> true,
+        |publication_txn|::ReplaceAction::WriteNew -> true,
+        |publication_txn|::ReplaceAction::ConcurrentEdit -> false
     };
     let verify_ok: bool = match read_only_verify {
         |publication_txn|::ReadOnlyVerifyStatus::Valid -> true,

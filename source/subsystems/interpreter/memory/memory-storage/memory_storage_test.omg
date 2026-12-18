@@ -1438,6 +1438,7 @@ public machine test_structural_storage_contents_and_retained_tracker()
     assert_true(|sstor|::include_atomic_storage_leaf(true, true, |bsb|::BSB_ACCESS_SHARED_BORROW));
     assert_true(|sstor|::admit_capture_leaf(true, |sstor|::SS_LEAF_CASE, true, true, true, true) == |sstor|::SS_ERR_UNSUPPORTED_VARIANT);
     assert_true(|sstor|::admit_capture_leaf(false, |sstor|::SS_LEAF_EMPTY_SCALAR_ARRAY, true, true, true, false) == |sstor|::SS_ERR_MALFORMED);
+    assert_true(|sstor|::admit_capture_leaf(false, 99u32, true, true, true, true) == |sstor|::SS_ERR_UNSUPPORTED_VARIANT);
 
     // 2. Mirrors `retirement.rs::whole_identity_subsumes_subpaths_and_projections_in_both_orders`
     // and `whole_identity_table_handles_zero_and_growth_and_subsumption`.

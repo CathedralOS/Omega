@@ -105,7 +105,8 @@ public machine reference_can_see_stratum_at(
     match declaration_stratum {
         0u8 -> true,
         1u8 -> reference_scope == SCOPE_PRODUCT,
-        _ -> true
+        2u8 -> true,
+        _ -> false
     }
 }
 

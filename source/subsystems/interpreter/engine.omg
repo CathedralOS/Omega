@@ -852,7 +852,8 @@ machine index_one_structural_type(
                         _ -> INIT_ERR_CAPACITY
                     }
                 },
-                _ -> INIT_OK
+                ext_tag.value == |stype|::EXTENT_APPLICATION || ext_tag.value == |stype|::EXTENT_PARAMETER -> INIT_OK,
+                _ -> INIT_ERR_MALFORMED
             }
         },
         tag == |stype|::TAG_RECORD_AUTHORED || tag == |stype|::TAG_RECORD_ACCESS_VIEW || tag == |stype|::TAG_RECORD_ACCESSOR -> {
@@ -885,7 +886,9 @@ machine index_one_structural_type(
                 }
             }
         },
-        _ -> INIT_OK
+        tag == |stype|::TAG_PRIMITIVE_SCALAR || tag == |stype|::TAG_REFERENCE || tag == |stype|::TAG_ELEMENT_VIEW || tag == |stype|::TAG_PRIMITIVE_RESTRICTED || tag == |stype|::TAG_ATOMIC_CELL || tag == |stype|::TAG_RECORD_WITH_REQUIRES || tag == |stype|::TAG_OPAQUE || tag == |stype|::TAG_BORROWING_OPAQUE || tag == |stype|::TAG_TYPE_PARAMETER ->
+            INIT_OK,
+        _ -> INIT_ERR_MALFORMED
     }
 }
 
