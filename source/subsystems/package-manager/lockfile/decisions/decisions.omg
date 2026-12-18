@@ -1,3 +1,9 @@
+// Package entry point for `package-manager/lockfile/decisions`.
+//
+// Directory map:
+// - `historical_decisions.omg` — canonical policy decision capture, length checks, and framing recovery
+// - `text_codec.omg`           — decision status error formatting
+
 use historical_decisions.omg as hd;
 use text_codec.omg as tc;
 

@@ -1,5 +1,5 @@
 use acceptance_wire.omg as aw;
-use text_and_framing_entrypoints.omg as entry;
+use text_and_framing.omg as entry;
 use text_framing.omg as tf;
 use lock_acceptance_and_budget.omg as lab;
 

@@ -1,6 +1,6 @@
 use occurrence_and_acceptance.omg as oa;
 use lockfile_target_validation.omg as ltv;
-use target_and_acceptance_entrypoints.omg as ep;
+use target_and_acceptance.omg as ep;
 
 public trait LockfileTargetAndAcceptanceTests {
     machine run()

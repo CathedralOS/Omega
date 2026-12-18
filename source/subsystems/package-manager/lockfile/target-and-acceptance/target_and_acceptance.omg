@@ -1,3 +1,9 @@
+// Package entry point for `package-manager/lockfile/target-and-acceptance`.
+//
+// Directory map:
+// - `lockfile_target_validation.omg` — lock target lookup and package-lock validation
+// - `occurrence_and_acceptance.omg`  — acceptance row projection and policy occurrence validation
+
 use lockfile_target_validation.omg as ltv;
 use occurrence_and_acceptance.omg as oa;
 
