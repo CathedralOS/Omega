@@ -262,7 +262,6 @@ pub(crate) fn checked_declaration(
 
 /// A bodyless callable commits to its complete retained operational ceiling.
 /// Service identities are portable declaration identities, never module slots.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn provider_declaration(
     _typed: Option<()>,
     domain_sources: &arena::IdTable<

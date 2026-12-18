@@ -2553,7 +2553,6 @@ fn expand_result_domain_predicates(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 fn inherit_satisfies_trait_contracts(
     context: &SideTableContext<'_>,
     machine_id: MachineId,
@@ -3383,7 +3382,6 @@ fn lookup_const_item_scalar(
     lower_scalar_term(context, scope, const_def.value(), expected).ok()
 }
 
-#[allow(clippy::too_many_arguments)]
 fn inherit_enclosing_conformance_trait_contracts(
     context: &SideTableContext<'_>,
     machine_id: MachineId,

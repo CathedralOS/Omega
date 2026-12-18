@@ -139,7 +139,6 @@ fn evaluated_case_from_vocabulary(
 /// Side-table counterpart of [`admit`]: validates and retains service and enum
 /// behavior exclusions directly over frozen `SyntaxTrees` + `ResolvedSideTable`
 /// + `SourceMap`, with zero `TypedTrees` dependency.
-#[allow(clippy::too_many_arguments)]
 pub fn admit_from_side_tables(
     syntax: &SyntaxTrees,
     dense_index: &DenseSyntaxIndex,

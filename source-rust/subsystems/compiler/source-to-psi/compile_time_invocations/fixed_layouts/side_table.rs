@@ -1100,7 +1100,6 @@ pub fn settle_layout_storage_plans_from_side_tables(
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
 fn settle_one_layout_storage_type(
     syntax: &SyntaxTrees,
     dense_index: &DenseSyntaxIndex,

@@ -170,7 +170,6 @@ pub(crate) fn machine(
     Ok(lowered)
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn machine_with_read_only_qualifications(
     id: MachineId,
     contract: ContractId,
@@ -1575,7 +1574,6 @@ impl<'a> Lowering<'a> {
 
     /// Records a core collection contract and creates one `CollectionRequirement`
     /// check per `requires` clause, returning the first check ID if any.
-    #[allow(clippy::too_many_arguments)]
     fn collection_requirement(
         &mut self,
         contract: crate::body::CollectionContract,

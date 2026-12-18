@@ -10092,7 +10092,6 @@ impl<'input> SideTableTyper<'input> {
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn check_signature_call(
         &mut self,
         _handle: ExpressionHandle,

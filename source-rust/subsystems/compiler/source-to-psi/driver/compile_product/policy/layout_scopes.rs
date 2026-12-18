@@ -163,7 +163,6 @@ fn collect_layout_target_scopes<Symbol: Copy + PartialEq>(
 /// Side-table counterpart of [`layout_target_scopes`]: computes per-target layout
 /// scopes directly from frozen `SyntaxTrees` + `ResolvedSideTable` + `SourceMap`,
 /// with zero `TypedTrees` dependency.
-#[allow(clippy::too_many_arguments)]
 pub fn layout_target_scopes_from_side_tables(
     syntax: &SyntaxTrees,
     dense_index: &DenseSyntaxIndex,

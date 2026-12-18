@@ -653,7 +653,6 @@ fn project_imports(
 }
 
 impl ParsedSourceSummary {
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn project_unit(
         source_id: SourceId,
         path: &std::path::Path,

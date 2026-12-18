@@ -193,7 +193,6 @@ fn rejoin_in_scope_from_side_tables(
 /// [`SideTableProviderSelection`] (and optional static operand application
 /// graphs) into a [`RetainedProviderSelection`] directly over frozen
 /// `SyntaxTrees` + `ResolvedSideTable` + `SourceMap`, with zero `TypedTrees`.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn capture_provider_selection_from_side_tables(
     syntax: &SyntaxTrees,
     dense_index: &DenseSyntaxIndex,

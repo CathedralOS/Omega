@@ -907,7 +907,6 @@ fn declare_carrier_function<'syntax>(
     declared
 }
 
-#[allow(clippy::too_many_arguments)]
 fn lower_carrier_function_body<'syntax>(
     context: &SideTableContext<'syntax>,
     carrier: &Inductive<'syntax>,
@@ -1229,7 +1228,6 @@ fn lower_carrier_function_body<'syntax>(
     Some(position)
 }
 
-#[allow(clippy::too_many_arguments)]
 fn lower_function_expr<'syntax>(
     context: &SideTableContext<'syntax>,
     carrier: &Inductive<'syntax>,
@@ -1760,7 +1758,6 @@ fn lower_proof_law_machine<'syntax>(
     first_statement
 }
 
-#[allow(clippy::too_many_arguments)]
 fn lower_law_proof<'syntax>(
     context: &SideTableContext<'syntax>,
     carrier: &Inductive<'syntax>,
@@ -1908,7 +1905,6 @@ fn lower_law_proof<'syntax>(
     }))
 }
 
-#[allow(clippy::too_many_arguments)]
 fn collect_citations_from_statement<'syntax>(
     context: &SideTableContext<'syntax>,
     carrier: &Inductive<'syntax>,
@@ -2044,7 +2040,6 @@ fn collect_citations_from_statement<'syntax>(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn collect_citations_from_expr<'syntax>(
     context: &SideTableContext<'syntax>,
     carrier: &Inductive<'syntax>,

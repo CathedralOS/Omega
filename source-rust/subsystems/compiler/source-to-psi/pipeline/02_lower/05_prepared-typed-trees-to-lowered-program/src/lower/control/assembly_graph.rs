@@ -179,7 +179,6 @@ fn mark_cyclic_reachable_blocks_scc(
     on_cycle
 }
 
-#[allow(clippy::too_many_arguments)]
 fn solve_assembly_must_init_worklist(
     block_count: usize,
     word_count: usize,
@@ -263,7 +262,6 @@ fn solve_assembly_must_init_worklist(
 }
 
 impl Lowering<'_> {
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn lower_assembly_graph(
         &mut self,
         hardware_entry: Option<terminal_psi::AssemblyHardwareEntry>,

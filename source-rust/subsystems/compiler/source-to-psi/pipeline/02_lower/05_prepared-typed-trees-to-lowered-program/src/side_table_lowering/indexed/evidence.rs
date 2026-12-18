@@ -207,7 +207,6 @@ impl EvidenceScope {
         Ok(slot)
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(in super::super) fn argument(
         &self,
         context: &SideTableContext<'_>,

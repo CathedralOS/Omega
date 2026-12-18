@@ -222,7 +222,6 @@ impl DeclarationUsageAdvisories {
     /// without touching legacy `TypedTrees`.
     // Pending wiring into the side-table product driver for boundary-claim advisories.
     #[allow(dead_code)]
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn observe_claims_side_tables(
         &mut self,
         syntax: &syntax_trees::SyntaxTrees,

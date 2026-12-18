@@ -74,7 +74,6 @@ pub(crate) fn resolve_provider_operand_in_scope(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 fn resolve_provider(
     syntax: &SyntaxTrees,
     dense_index: &DenseSyntaxIndex,

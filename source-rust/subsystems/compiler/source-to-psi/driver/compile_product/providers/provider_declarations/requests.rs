@@ -18,7 +18,6 @@ use syntax_trees::{DenseSyntaxIndex, SyntaxTrees};
 /// executed Build provider selections to their authored requests and resolves
 /// slot/provider operands directly over frozen `SyntaxTrees` + `ResolvedSideTable`
 /// + `SourceMap`, with zero `TypedTrees` dependency.
-#[allow(clippy::too_many_arguments)]
 pub fn collect_product_provider_selections_from_side_tables(
     syntax: &SyntaxTrees,
     dense_index: &DenseSyntaxIndex,

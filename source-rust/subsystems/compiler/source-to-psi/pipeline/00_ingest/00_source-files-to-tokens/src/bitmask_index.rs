@@ -899,7 +899,6 @@ fn fixup_colon_runs(mut col: u64, starts: &mut u64) {
 
 #[cold]
 #[inline(never)]
-#[allow(clippy::too_many_arguments)]
 fn process_masked_chunk(
     source: &str,
     chunk_start: usize,
@@ -1293,7 +1292,6 @@ fn clear_range_in_chunk(
 
 #[cold]
 #[inline(never)]
-#[allow(clippy::too_many_arguments)]
 fn scan_tail_chunk(
     source: &str,
     chunk_start: usize,

@@ -1626,7 +1626,6 @@ fn resolve_side_table_numeric_intrinsic(
     validate_signature(meaning)
 }
 
-#[allow(clippy::too_many_arguments)]
 fn lower_from_side_tables_internal(
     input: SideTableLoweringInput<'_>,
     sources: Option<&source_symbol_table::source_inputs::SourceMap>,

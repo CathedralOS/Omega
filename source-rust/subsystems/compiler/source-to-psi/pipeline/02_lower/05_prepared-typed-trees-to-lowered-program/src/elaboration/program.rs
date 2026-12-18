@@ -52,7 +52,6 @@ fn foreign(machine: MachineId, detail: impl Into<String>) -> terminal_check_tabl
 
 /// Lowers side-table-produced bodies, signatures, records, callable contracts/descriptors,
 /// and boundary declarations into canonical Terminal Psi (`Elaboration`).
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn lower_side_table_program(
     entry: Option<MachineId>,
     declarations: &mut [crate::side_table_lowering::PlannedDeclaration<'_>],

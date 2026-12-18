@@ -497,7 +497,6 @@ fn install_storage_plan_detail(
 /// on the following edge (where `sum_disposal::expand_unmatched_sums` expands
 /// runtime-selected sum cleanup). Un-droppable linear values are not expanded
 /// so `validate_structural_store_values` still rejects them.
-#[allow(clippy::too_many_arguments)]
 fn expand_displaced_stores(
     module: &mut terminal_psi::TerminalModule,
     nominal_calls: &[terminal_psi::generic_calls::NominalCallType],
