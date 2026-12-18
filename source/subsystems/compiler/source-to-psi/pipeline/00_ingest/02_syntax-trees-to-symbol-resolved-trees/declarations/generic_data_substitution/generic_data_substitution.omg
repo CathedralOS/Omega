@@ -1,868 +1,95 @@
-public data VariantFactVerdict [copy] {
-    case Holds;
-    case Refuted;
-    case Undecided;
-}
+// Entry point for generic data substitution (`stage02_generic_data_substitution`).
+//
+// Directory map:
+// - `substitution/`: generic environment and verdict model (`substitution_model.omg`)
+//   and synthesis/argument checks (`synthesis_and_arguments.omg`).
+// - `lowering/`: constant fact/initializer folding (`const_fact_and_initializer_fold.omg`)
+//   and constructor/pattern relabeling (`constructor_and_pattern_uses.omg`).
+// - `generic_data_substitution.omg`: unified package entrypoints.
 
-public data FactExprKind [copy] {
-    case BoolLit;
-    case SelfMembership;
-    case And;
-    case Or;
-    case Not;
-    case Other;
-}
+use lowering/const_fact_and_initializer_fold.omg as gdc;
+use lowering/constructor_and_pattern_uses.omg as constructors;
+use substitution/substitution_model.omg as gds;
+use substitution/synthesis_and_arguments.omg as gdsa;
 
-public data FactExprNode [copy] {
-    kind: FactExprKind;
-    bool_value: bool;
-    type_id: u32;
-    case_id: u32;
-    left: u64;
-    right: u64;
-}
-
-public data BoolOperandState [copy] {
-    case KnownFalse;
-    case KnownTrue;
-    case Symbolic;
-}
-
-public data BooleanFoldAction [copy] {
-    case Keep;
-    case ReplaceFalse;
-    case ReplaceTrue;
-    case ReplaceWithLeft;
-    case ReplaceWithRight;
-}
-
-public data GenericArgKind [copy] {
-    case Named;
-    case ConstExpression;
-    case Composite;
-}
-
-public machine verdict_not(
-    verdict: VariantFactVerdict
-) -> VariantFactVerdict {
-    match verdict {
-        VariantFactVerdict::Holds -> VariantFactVerdict::Refuted,
-        VariantFactVerdict::Refuted -> VariantFactVerdict::Holds,
-        VariantFactVerdict::Undecided -> VariantFactVerdict::Undecided
-    }
-}
-
-public machine verdict_and_short_circuits(
-    left: VariantFactVerdict
+// 1. const_fact_and_initializer_fold.omg
+public machine gds_is_integer_carrier(
+    c: |gdc|::ConstCarrier
 ) -> bool {
-    match left {
-        VariantFactVerdict::Refuted -> true,
-        _ -> false
-    }
+    |gdc|::is_integer_carrier(c)
 }
 
-public machine verdict_or_short_circuits(
-    left: VariantFactVerdict
+// 2. constructor_and_pattern_uses.omg
+public machine gds_classify_constructor_relabel_action(
+    expr_kind: u8,
+    has_path_application: bool,
+    captured_by_frontier: bool,
+    expected_is_fixed_array: bool,
+    has_instance: bool,
+    has_alias: bool,
+    has_case: bool,
+    struct_field_count: u32
+) -> u8 {
+    |constructors|::classify_constructor_relabel_action(
+        expr_kind,
+        has_path_application,
+        captured_by_frontier,
+        expected_is_fixed_array,
+        has_instance,
+        has_alias,
+        has_case,
+        struct_field_count
+    )
+}
+
+// 3. generic_data_substitution.omg
+public machine gds_verdict_not(
+    verdict: |gds|::VariantFactVerdict
+) -> |gds|::VariantFactVerdict {
+    |gds|::verdict_not(verdict)
+}
+
+public machine gds_verdict_and_short_circuits(
+    left: |gds|::VariantFactVerdict
 ) -> bool {
-    match left {
-        VariantFactVerdict::Holds -> true,
-        _ -> false
-    }
+    |gds|::verdict_and_short_circuits(left)
 }
 
-public machine verdict_and_combine(
-    left: VariantFactVerdict,
-    right: VariantFactVerdict
-) -> VariantFactVerdict {
-    match left {
-        VariantFactVerdict::Refuted -> VariantFactVerdict::Refuted,
-        VariantFactVerdict::Holds -> right,
-        VariantFactVerdict::Undecided -> {
-            match right {
-                VariantFactVerdict::Refuted -> VariantFactVerdict::Refuted,
-                _ -> VariantFactVerdict::Undecided
-            }
-        }
-    }
-}
-
-public machine verdict_or_combine(
-    left: VariantFactVerdict,
-    right: VariantFactVerdict
-) -> VariantFactVerdict {
-    match left {
-        VariantFactVerdict::Holds -> VariantFactVerdict::Holds,
-        VariantFactVerdict::Refuted -> right,
-        VariantFactVerdict::Undecided -> {
-            match right {
-                VariantFactVerdict::Holds -> VariantFactVerdict::Holds,
-                _ -> VariantFactVerdict::Undecided
-            }
-        }
-    }
-}
-
-machine read_verdict(
-    verdicts: @[VariantFactVerdict],
-    idx: u64
-) -> VariantFactVerdict {
-    match idx < verdicts.length {
-        true -> verdicts[idx],
-        false -> VariantFactVerdict::Undecided
-    }
-}
-
-machine eval_variant_fact_step(
-    nodes: @[FactExprNode],
-    verdicts: @mutable [VariantFactVerdict],
-    type_id: u32,
-    variant_id: u32,
-    idx: u64
-)
-    requires nodes.length <= verdicts.length && idx <= nodes.length
-    terminates by nodes.length - idx
-{
-    match idx >= nodes.length {
-        true -> {},
-        false -> {
-            let node: FactExprNode = nodes[idx];
-            let verdict: VariantFactVerdict = match node.kind {
-                FactExprKind::BoolLit -> {
-                    match node.bool_value {
-                        true -> VariantFactVerdict::Holds,
-                        false -> VariantFactVerdict::Refuted
-                    }
-                },
-                FactExprKind::SelfMembership -> {
-                    match node.type_id == type_id {
-                        false -> VariantFactVerdict::Undecided,
-                        true -> {
-                            match node.case_id == variant_id {
-                                true -> VariantFactVerdict::Holds,
-                                false -> VariantFactVerdict::Refuted
-                            }
-                        }
-                    }
-                },
-                FactExprKind::And -> {
-                    let left: VariantFactVerdict = read_verdict(verdicts, node.left);
-                    match verdict_and_short_circuits(left) {
-                        true -> VariantFactVerdict::Refuted,
-                        false -> verdict_and_combine(left, read_verdict(verdicts, node.right))
-                    }
-                },
-                FactExprKind::Or -> {
-                    let left: VariantFactVerdict = read_verdict(verdicts, node.left);
-                    match verdict_or_short_circuits(left) {
-                        true -> VariantFactVerdict::Holds,
-                        false -> verdict_or_combine(left, read_verdict(verdicts, node.right))
-                    }
-                },
-                FactExprKind::Not -> verdict_not(read_verdict(verdicts, node.left)),
-                FactExprKind::Other -> VariantFactVerdict::Undecided
-            };
-            verdicts[idx] = verdict;
-            eval_variant_fact_step(nodes, verdicts, type_id, variant_id, idx + 1u64)
-        }
-    }
-}
-
-public machine eval_variant_fact_verdict(
-    nodes: @[FactExprNode],
-    verdicts: @mutable [VariantFactVerdict],
-    root: u64,
-    type_id: u32,
-    variant_id: u32
-) -> VariantFactVerdict
-    requires nodes.length <= verdicts.length
-{
-    eval_variant_fact_step(nodes, verdicts, type_id, variant_id, 0u64);
-    read_verdict(verdicts, root)
-}
-
-public machine fold_boolean_and(
-    left: BoolOperandState,
-    right: BoolOperandState
-) -> BooleanFoldAction {
-    match left {
-        BoolOperandState::KnownFalse -> BooleanFoldAction::ReplaceFalse,
-        BoolOperandState::KnownTrue -> {
-            match right {
-                BoolOperandState::KnownFalse -> BooleanFoldAction::ReplaceFalse,
-                _ -> BooleanFoldAction::ReplaceWithRight
-            }
-        },
-        BoolOperandState::Symbolic -> {
-            match right {
-                BoolOperandState::KnownFalse -> BooleanFoldAction::ReplaceFalse,
-                BoolOperandState::KnownTrue -> BooleanFoldAction::ReplaceWithLeft,
-                BoolOperandState::Symbolic -> BooleanFoldAction::Keep
-            }
-        }
-    }
-}
-
-public machine fold_boolean_or(
-    left: BoolOperandState,
-    right: BoolOperandState
-) -> BooleanFoldAction {
-    match left {
-        BoolOperandState::KnownTrue -> BooleanFoldAction::ReplaceTrue,
-        BoolOperandState::KnownFalse -> {
-            match right {
-                BoolOperandState::KnownTrue -> BooleanFoldAction::ReplaceTrue,
-                _ -> BooleanFoldAction::ReplaceWithRight
-            }
-        },
-        BoolOperandState::Symbolic -> {
-            match right {
-                BoolOperandState::KnownTrue -> BooleanFoldAction::ReplaceTrue,
-                BoolOperandState::KnownFalse -> BooleanFoldAction::ReplaceWithLeft,
-                BoolOperandState::Symbolic -> BooleanFoldAction::Keep
-            }
-        }
-    }
-}
-
-public machine fold_boolean_not(
-    operand: BoolOperandState
-) -> BooleanFoldAction {
-    match operand {
-        BoolOperandState::KnownFalse -> BooleanFoldAction::ReplaceTrue,
-        BoolOperandState::KnownTrue -> BooleanFoldAction::ReplaceFalse,
-        BoolOperandState::Symbolic -> BooleanFoldAction::Keep
-    }
-}
-
-machine has_const_arg_step(
-    args: @[GenericArgKind],
-    idx: u64,
-    found: bool
-) -> bool
-    requires idx <= args.length
-    terminates by args.length - idx
-{
-    match idx >= args.length {
-        true -> found,
-        false -> {
-            let kind: GenericArgKind = args[idx];
-            let is_const: bool = match kind {
-                GenericArgKind::ConstExpression -> true,
-                GenericArgKind::Named -> false,
-                GenericArgKind::Composite -> false
-            };
-            let next_found: bool = match found {
-                true -> true,
-                false -> is_const
-            };
-            has_const_arg_step(args, idx + 1u64, next_found)
-        }
-    }
-}
-
-public machine generic_needs_const_bindings(
-    args: @[GenericArgKind]
-) -> bool {
-    has_const_arg_step(args, 0u64, false)
-}
-
-public machine needs_impossible_variant_fold(
-    impossible_count: u64
-) -> bool {
-    impossible_count > 0u64
-}
-
-public machine needs_binder_shadow_clone(
-    has_binder: bool,
-    binder_in_substitution: bool
-) -> bool {
-    has_binder && binder_in_substitution
-}
-
-public data ConstrainedRewritePlan [copy] {
-    case KeepUnchanged;
-    case ReuseConstraintSpan;
-    case ScanDomainArguments;
-}
-
-machine any_nonzero_u32_step(
-    values: @[u32],
-    idx: u64
-) -> bool
-    requires idx <= values.length
-    terminates by values.length - idx
-{
-    match idx >= values.length {
-        true -> false,
-        false ->
-            match values[idx] > 0u32 {
-                true -> true,
-                false -> any_nonzero_u32_step(values, idx + 1u64)
-            }
-    }
-}
-
-/*
-    Prechecks whether a constrained type needs to clone and scan its constraint
-    span: when no domain constraint carries arguments, unchanged bases return
-    immediately and changed bases reuse the existing `constraints` span.
-*/
-public machine plan_constrained_type_rewrite(
-    base_changed: bool,
-    domain_arg_counts: @[u32]
-) -> ConstrainedRewritePlan {
-    match any_nonzero_u32_step(domain_arg_counts, 0u64) {
-        true -> ConstrainedRewritePlan::ScanDomainArguments,
-        false ->
-            match base_changed {
-                true -> ConstrainedRewritePlan::ReuseConstraintSpan,
-                false -> ConstrainedRewritePlan::KeepUnchanged
-            }
-    }
-}
-
-machine any_handle_differs_step(
-    original: @[u32],
-    substituted: @[u32],
-    idx: u64
-) -> bool
-    requires original.length == substituted.length && idx <= original.length
-    terminates by original.length - idx
-{
-    match idx >= original.length {
-        true -> false,
-        false ->
-            match original[idx] != substituted[idx] {
-                true -> true,
-                false -> any_handle_differs_step(original, substituted, idx + 1u64)
-            }
-    }
-}
-
-/*
-    Returns whether a composite type/expression substitution modified any child
-    handle or side payload; when false, the caller preserves the original handle
-    without cloning metadata or inserting a duplicate arena node.
-*/
-public machine composite_substitution_needs_insert(
-    original_handles: @[u32],
-    substituted_handles: @[u32],
-    extra_changed: bool
-) -> bool
-    requires original_handles.length == substituted_handles.length
-{
-    match extra_changed {
-        true -> true,
-        false -> any_handle_differs_step(original_handles, substituted_handles, 0u64)
-    }
-}
-
-// 1:1 mirror of Stage 02 `declarations/generic_data/generic_data.rs` (`SortedMap`):
-// hash-prefiltered inline-16-to-open-addressed environment map with O(1) lookup,
-// insertion, and Knuth backward-shift deletion + `swap_remove` slot relocation.
-public const ENV_INLINE_LIMIT: u64 = 16u64;
-public const ENV_MAX_ROWS: u64 = 64u64;
-public const ENV_SLOT_COUNT: u64 = 128u64;
-const ENV_EMPTY_SLOT: u64 = 18446744073709551615u64;
-
-public data GenericEnvEntry [copy] {
-    key_hash: u64;
-    key_id: u64;
-    value: u64;
-}
-
-public data GenericEnvLookup [copy] {
-    found: bool;
-    value: u64;
-}
-
-public data GenericEnvMap {
-    len: u64;
-    using_open_slots: bool;
-    rows: [GenericEnvEntry; 64];
-    slots: [u64; 128];
-}
-
-data GenericEnvMatch [copy] {
-    found: bool;
-    row_position: u64;
-    slot_position: u64;
-}
-
-public machine generic_env_init(
-    env: @mutable GenericEnvMap
-) {
-    env.len = 0u64;
-    env.using_open_slots = false;
-}
-
-machine generic_env_hash(
-    key_id: u64
-) -> u64 {
-    let step_one: u64 = key_id ^ (key_id >> 30u64);
-    let step_two: u64 = step_one ^ ((step_one & 4294967295u64) << 27u64);
-    step_two ^ (step_two >> 31u64)
-}
-
-public data GenericEnvSliceState [copy] {
-    len: u64;
-    using_open_slots: bool;
-}
-
-public data GenericEnvSliceInsertResult [copy] {
-    ok: bool;
-    state: GenericEnvSliceState;
-}
-
-public data GenericEnvSliceRemoveResult [copy] {
-    found: bool;
-    value: u64;
-    state: GenericEnvSliceState;
-}
-
-machine env_next_slot(
-    slot_index: u64,
-    cap: u64
-) -> u64
-    requires cap > 0u64 && slot_index < cap
-    ensures result < cap
-{
-    match slot_index + 1u64 < cap {
-        true -> slot_index + 1u64,
-        false -> 0u64
-    }
-}
-
-machine env_cyclic_distance_cap(
-    origin_slot: u64,
-    target_slot: u64,
-    cap: u64
-) -> u64
-    requires cap > 0u64 && origin_slot < cap && target_slot < cap
-{
-    match target_slot >= origin_slot {
-        true -> target_slot - origin_slot,
-        false -> cap - (origin_slot - target_slot)
-    }
-}
-
-machine env_clear_slots_slice(
-    slots: @mutable [u64],
-    slot_index: u64
-)
-    requires slot_index <= slots.length
-    terminates by slots.length - slot_index
-{
-    transition slot_index == slots.length {
-        true -> {},
-        false -> {
-            slots[slot_index] = ENV_EMPTY_SLOT;
-            env_clear_slots_slice(slots, slot_index + 1u64)
-        }
-    }
-}
-
-machine env_place_slot_slice(
-    slots: @mutable [u64],
-    probe_step: u64,
-    slot_index: u64,
-    row_position: u64
-) -> bool
-    requires slots.length > 0u64 && slot_index < slots.length && probe_step <= slots.length
-    terminates by slots.length - probe_step
-{
-    transition probe_step == slots.length {
-        true -> false,
-        false ->
-            match slots[slot_index] == ENV_EMPTY_SLOT {
-                true -> {
-                    slots[slot_index] = row_position;
-                    true
-                },
-                false -> env_place_slot_slice(slots, probe_step + 1u64, env_next_slot(slot_index, slots.length), row_position)
-            }
-    }
-}
-
-machine env_rebuild_slots_slice_step(
-    rows: @[GenericEnvEntry],
-    slots: @mutable [u64],
-    row_position: u64,
-    row_count: u64
-) -> bool
-    requires row_count <= rows.length && row_position <= row_count && slots.length > 0u64
-    terminates by row_count - row_position
-{
-    transition row_position == row_count {
-        true -> true,
-        false -> {
-            let start_slot: u64 = rows[row_position].key_hash % slots.length;
-            match env_place_slot_slice(slots, 0u64, start_slot, row_position) {
-                true -> env_rebuild_slots_slice_step(rows, slots, row_position + 1u64, row_count),
-                false -> false
-            }
-        }
-    }
-}
-
-machine env_rebuild_slots_slice(
-    rows: @[GenericEnvEntry],
-    slots: @mutable [u64],
-    row_count: u64
-) -> bool
-    requires row_count <= rows.length
-{
-    match slots.length == 0u64 || slots.length < row_count {
-        true -> false,
-        false -> {
-            env_clear_slots_slice(slots, 0u64);
-            env_rebuild_slots_slice_step(rows, slots, 0u64, row_count)
-        }
-    }
-}
-
-machine env_find_linear_slice(
-    rows: @[GenericEnvEntry],
-    row_position: u64,
-    row_count: u64,
-    key_hash: u64,
-    key_id: u64
-) -> GenericEnvMatch
-    requires row_count <= rows.length && row_position <= row_count
-    ensures result.row_position <= row_count
-    terminates by row_count - row_position
-{
-    transition row_position == row_count {
-        true -> GenericEnvMatch { found: false, row_position: row_count, slot_position: 0u64 },
-        false ->
-            match rows[row_position].key_hash == key_hash && rows[row_position].key_id == key_id {
-                true -> GenericEnvMatch { found: true, row_position: row_position, slot_position: 0u64 },
-                false -> env_find_linear_slice(rows, row_position + 1u64, row_count, key_hash, key_id)
-            }
-    }
-}
-
-machine env_find_open_slice(
-    rows: @[GenericEnvEntry],
-    slots: @[u64],
-    probe_step: u64,
-    slot_index: u64,
-    row_count: u64,
-    key_hash: u64,
-    key_id: u64
-) -> GenericEnvMatch
-    requires row_count <= rows.length && slots.length > 0u64
-    requires slot_index < slots.length && probe_step <= slots.length
-    ensures result.row_position <= row_count
-    ensures result.slot_position < slots.length
-    terminates by slots.length - probe_step
-{
-    transition probe_step == slots.length {
-        true -> GenericEnvMatch { found: false, row_position: row_count, slot_position: 0u64 },
-        false -> {
-            let candidate_row: u64 = slots[slot_index];
-            match candidate_row == ENV_EMPTY_SLOT {
-                true -> GenericEnvMatch { found: false, row_position: row_count, slot_position: 0u64 },
-                false ->
-                    match candidate_row < row_count && rows[candidate_row].key_hash == key_hash && rows[candidate_row].key_id == key_id {
-                        true -> GenericEnvMatch {
-                                found: true,
-                                row_position: candidate_row,
-                                slot_position: slot_index
-                            },
-                        false -> env_find_open_slice(rows, slots, probe_step + 1u64, env_next_slot(slot_index, slots.length), row_count, key_hash, key_id)
-                    }
-            }
-        }
-    }
-}
-
-machine env_find_match_slices(
-    rows: @[GenericEnvEntry],
-    state: GenericEnvSliceState,
-    slots: @[u64],
-    key_hash: u64,
-    key_id: u64
-) -> GenericEnvMatch
-    requires state.len <= rows.length
-    ensures result.row_position <= state.len
-    ensures !state.using_open_slots || slots.length == 0u64 || result.slot_position < slots.length
-{
-    match state.using_open_slots {
-        true ->
-            match slots.length > 0u64 {
-                true -> {
-                    let start_slot: u64 = key_hash % slots.length;
-                    env_find_open_slice(rows, slots, 0u64, start_slot, state.len, key_hash, key_id)
-                },
-                false -> GenericEnvMatch { found: false, row_position: state.len, slot_position: 0u64 }
-            },
-        false -> env_find_linear_slice(rows, 0u64, state.len, key_hash, key_id)
-    }
-}
-
-// Unbounded caller-owned lookup supporting arbitrary/prime and 100%-load open tables.
-public machine generic_env_get_slices(
-    rows: @[GenericEnvEntry],
-    state: GenericEnvSliceState,
+public machine gds_generic_env_get_slices(
+    rows: @[|gds|::GenericEnvEntry],
+    state: |gds|::GenericEnvSliceState,
     slots: @[u64],
     key_id: u64
-) -> GenericEnvLookup {
-    match state.len <= rows.length {
-        false -> GenericEnvLookup { found: false, value: 0u64 },
-        true -> {
-            let found_match: GenericEnvMatch = env_find_match_slices(rows, state, slots, generic_env_hash(key_id), key_id);
-            match found_match.found && found_match.row_position < state.len {
-                true -> GenericEnvLookup { found: true, value: rows[found_match.row_position].value },
-                false -> GenericEnvLookup { found: false, value: 0u64 }
-            }
-        }
-    }
+) -> |gds|::GenericEnvLookup {
+    |gds|::generic_env_get_slices(rows, state, slots, key_id)
 }
 
-// Unbounded caller-owned insert/update with automatic inline-16-to-open-addressed
-// promotion, dirty-slot clearing, and fail-closed capacity checks.
-public machine generic_env_insert_slices(
-    rows: @mutable [GenericEnvEntry],
-    state: GenericEnvSliceState,
+public machine gds_generic_env_insert_slices(
+    rows: @mutable [|gds|::GenericEnvEntry],
+    state: |gds|::GenericEnvSliceState,
     slots: @mutable [u64],
     key_id: u64,
     value: u64
-) -> GenericEnvSliceInsertResult
+) -> |gds|::GenericEnvSliceInsertResult
     ensures result.state.len <= rows.length || !result.ok
 {
-    match state.len <= rows.length {
-        false -> GenericEnvSliceInsertResult { ok: false, state: state },
-        true ->
-            match state.using_open_slots && slots.length == 0u64 {
-                true -> GenericEnvSliceInsertResult { ok: false, state: state },
-                false -> {
-                    let row_count: u64 = state.len;
-                    let key_hash: u64 = generic_env_hash(key_id);
-                    let found_match: GenericEnvMatch = env_find_match_slices(@rows[..], state, @slots[..], key_hash, key_id);
-                    match found_match.found && found_match.row_position < row_count {
-                        true -> {
-                            rows[found_match.row_position].value = value;
-                            GenericEnvSliceInsertResult { ok: true, state: state }
-                        },
-                        false ->
-                            match row_count < rows.length {
-                                false -> GenericEnvSliceInsertResult { ok: false, state: state },
-                                true -> {
-                                    let next_count: u64 = row_count + 1u64;
-                                    match state.using_open_slots {
-                                        true -> {
-                                            let start_slot: u64 = key_hash % slots.length;
-                                            match env_place_slot_slice(slots, 0u64, start_slot, row_count) {
-                                                true -> {
-                                                    rows[row_count] = GenericEnvEntry { key_hash: key_hash, key_id: key_id, value: value };
-                                                    GenericEnvSliceInsertResult {
-                                                        ok: true,
-                                                        state: GenericEnvSliceState { len: next_count, using_open_slots: true }
-                                                    }
-                                                },
-                                                false -> GenericEnvSliceInsertResult { ok: false, state: state }
-                                            }
-                                        },
-                                        false ->
-                                            match next_count > ENV_INLINE_LIMIT {
-                                                true ->
-                                                    match slots.length < next_count {
-                                                        true -> GenericEnvSliceInsertResult { ok: false, state: state },
-                                                        false -> {
-                                                            rows[row_count] = GenericEnvEntry { key_hash: key_hash, key_id: key_id, value: value };
-                                                            match env_rebuild_slots_slice(@rows[..], slots, next_count) {
-                                                                true ->
-                                                                    GenericEnvSliceInsertResult {
-                                                                        ok: true,
-                                                                        state: GenericEnvSliceState { len: next_count, using_open_slots: true }
-                                                                    },
-                                                                false -> GenericEnvSliceInsertResult { ok: false, state: state }
-                                                            }
-                                                        }
-                                                    },
-                                                false -> {
-                                                    rows[row_count] = GenericEnvEntry { key_hash: key_hash, key_id: key_id, value: value };
-                                                    GenericEnvSliceInsertResult {
-                                                        ok: true,
-                                                        state: GenericEnvSliceState { len: next_count, using_open_slots: false }
-                                                    }
-                                                }
-                                            }
-                                    }
-                                }
-                            }
-                    }
-                }
-            }
-    }
+    |gds|::generic_env_insert_slices(rows, state, slots, key_id, value)
 }
 
-// Knuth backward-shift delete safe even at 100% load: caller clears the initial
-// `hole_slot` to `ENV_EMPTY_SLOT` before scanning at most `slots.length - 1` steps,
-// and every backward move clears its vacated `scan_slot`.
-machine env_backward_shift_delete_slice(
-    rows: @[GenericEnvEntry],
-    slots: @mutable [u64],
-    steps_left: u64,
-    hole_slot: u64,
-    scan_slot: u64,
-    row_count: u64
-)
-    requires row_count <= rows.length && slots.length > 0u64
-    requires hole_slot < slots.length && scan_slot < slots.length
-    terminates by steps_left
-{
-    transition steps_left == 0u64 {
-        true -> {},
-        false -> {
-            let candidate_row: u64 = slots[scan_slot];
-            match candidate_row == ENV_EMPTY_SLOT {
-                true -> {},
-                false ->
-                    match candidate_row < row_count {
-                        false -> {},
-                        true -> {
-                            let home_slot: u64 = rows[candidate_row].key_hash % slots.length;
-                            let dist_home: u64 = env_cyclic_distance_cap(home_slot, scan_slot, slots.length);
-                            let dist_hole: u64 = env_cyclic_distance_cap(hole_slot, scan_slot, slots.length);
-                            let next_scan: u64 = env_next_slot(scan_slot, slots.length);
-                            match dist_home >= dist_hole {
-                                true -> {
-                                    slots[hole_slot] = candidate_row;
-                                    slots[scan_slot] = ENV_EMPTY_SLOT;
-                                    env_backward_shift_delete_slice(rows, slots, steps_left - 1u64, scan_slot, next_scan, row_count)
-                                },
-                                false -> env_backward_shift_delete_slice(rows, slots, steps_left - 1u64, hole_slot, next_scan, row_count)
-                            }
-                        }
-                    }
-            }
-        }
-    }
-}
-
-machine env_relocate_slot_slice(
-    slots: @mutable [u64],
-    probe_step: u64,
-    slot_index: u64,
-    old_row_index: u64,
-    new_row_index: u64
-)
-    requires slots.length > 0u64 && slot_index < slots.length && probe_step <= slots.length
-    terminates by slots.length - probe_step
-{
-    transition probe_step == slots.length {
-        true -> {},
-        false -> {
-            let candidate_row: u64 = slots[slot_index];
-            match candidate_row == ENV_EMPTY_SLOT {
-                true -> {},
-                false ->
-                    match candidate_row == old_row_index {
-                        true -> {
-                            slots[slot_index] = new_row_index;
-                        },
-                        false -> env_relocate_slot_slice(slots, probe_step + 1u64, env_next_slot(slot_index, slots.length), old_row_index, new_row_index)
-                    }
-            }
-        }
-    }
-}
-
-// Unbounded caller-owned remove with Knuth backward-shift deletion and `swap_remove`
-// row relocation, supporting arbitrary/prime and 100%-load open tables.
-public machine generic_env_remove_slices(
-    rows: @mutable [GenericEnvEntry],
-    state: GenericEnvSliceState,
+public machine gds_generic_env_remove_slices(
+    rows: @mutable [|gds|::GenericEnvEntry],
+    state: |gds|::GenericEnvSliceState,
     slots: @mutable [u64],
     key_id: u64
-) -> GenericEnvSliceRemoveResult {
-    let row_count: u64 = state.len;
-    match row_count == 0u64 || row_count > rows.length || (state.using_open_slots && slots.length == 0u64) {
-        true -> GenericEnvSliceRemoveResult { found: false, value: 0u64, state: state },
-        false -> {
-            let found_match: GenericEnvMatch = env_find_match_slices(@rows[..], state, @slots[..], generic_env_hash(key_id), key_id);
-            match found_match.found && found_match.row_position < row_count {
-                false -> GenericEnvSliceRemoveResult { found: false, value: 0u64, state: state },
-                true -> {
-                    let removed_row: u64 = found_match.row_position;
-                    let removed_value: u64 = rows[removed_row].value;
-                    let last_row: u64 = row_count - 1u64;
-                    match state.using_open_slots {
-                        true -> {
-                            slots[found_match.slot_position] = ENV_EMPTY_SLOT;
-                            let first_scan: u64 = env_next_slot(found_match.slot_position, slots.length);
-                            env_backward_shift_delete_slice(@rows[..], slots, slots.length - 1u64, found_match.slot_position, first_scan, row_count);
-                        },
-                        false -> {}
-                    };
-                    match removed_row != last_row {
-                        true -> {
-                            let moved_entry: GenericEnvEntry = rows[last_row];
-                            rows[removed_row] = moved_entry;
-                            match state.using_open_slots {
-                                true -> {
-                                    let start_slot: u64 = moved_entry.key_hash % slots.length;
-                                    env_relocate_slot_slice(slots, 0u64, start_slot, last_row, removed_row);
-                                },
-                                false -> {}
-                            };
-                        },
-                        false -> {}
-                    };
-                    GenericEnvSliceRemoveResult {
-                        found: true,
-                        value: removed_value,
-                        state: GenericEnvSliceState { len: last_row, using_open_slots: state.using_open_slots }
-                    }
-                }
-            }
-        }
-    }
+) -> |gds|::GenericEnvSliceRemoveResult {
+    |gds|::generic_env_remove_slices(rows, state, slots, key_id)
 }
 
-public machine generic_env_get(
-    env: @GenericEnvMap,
-    key_id: u64
-) -> GenericEnvLookup {
-    let row_count: u64 = match env.len <= ENV_MAX_ROWS {
-        true -> env.len,
-        false -> ENV_MAX_ROWS
-    };
-    let state: GenericEnvSliceState = GenericEnvSliceState { len: row_count, using_open_slots: env.using_open_slots };
-    generic_env_get_slices(@env.rows[..], state, @env.slots[..], key_id)
-}
-
-public machine generic_env_insert(
-    env: @mutable GenericEnvMap,
-    key_id: u64,
-    value: u64
+// 4. synthesis_and_arguments.omg
+public machine gds_is_synthesizable_generic_data(
+    params: @[|gdsa|::DataParamKind],
+    has_conformance_bounds: bool,
+    is_core_content_builtin_algebra: bool
 ) -> bool {
-    let state: GenericEnvSliceState = GenericEnvSliceState { len: env.len, using_open_slots: env.using_open_slots };
-    let res: GenericEnvSliceInsertResult = generic_env_insert_slices(@mutable env.rows[..], state, @mutable env.slots[..], key_id, value);
-    match res.ok {
-        true -> {
-            env.len = res.state.len;
-            env.using_open_slots = res.state.using_open_slots;
-        },
-        false -> {}
-    };
-    res.ok
-}
-
-public machine generic_env_remove(
-    env: @mutable GenericEnvMap,
-    key_id: u64
-) -> GenericEnvLookup {
-    let state: GenericEnvSliceState = GenericEnvSliceState { len: env.len, using_open_slots: env.using_open_slots };
-    let res: GenericEnvSliceRemoveResult = generic_env_remove_slices(@mutable env.rows[..], state, @mutable env.slots[..], key_id);
-    match res.found {
-        true -> {
-            env.len = res.state.len;
-            env.using_open_slots = res.state.using_open_slots;
-        },
-        false -> {}
-    };
-    GenericEnvLookup { found: res.found, value: res.value }
+    |gdsa|::is_synthesizable_generic_data(params, has_conformance_bounds, is_core_content_builtin_algebra)
 }
