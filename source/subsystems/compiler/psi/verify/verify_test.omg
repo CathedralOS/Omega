@@ -30,6 +30,7 @@ use {control_graph}/control_graph.omg;
 use refusals.omg;
 use aspects.omg;
 use verify.omg;
+use verify_entrypoints.omg as ep;
 
 public data VerifyTestBuffers {
     publish_input: |canonical_publish|::CanonicalPublishInput;
@@ -1663,4 +1664,52 @@ public machine test_wired_publication_records_aspect_twins(
         @known_machines[..],
         303u64
     )) == |refusals|::REFUSAL_MACHINE_PROVENANCE);
+}
+
+public machine test_wired_all_verify_entrypoints(
+    buffers: @mutable VerifyTestBuffers
+)
+    satisfies PsiVerifyTests::run
+    crashes? Trap
+{
+    // refusals.omg through facade
+    require_true(|ep|::refusal_code(|refusals|::VerifyRefusal::PublicationSectionRequired) == |refusals|::REFUSAL_PUBLICATION_REQUIRED);
+    require_true(|ep|::refusal_code(|refusals|::VerifyRefusal::PortableScopeRequired) == |refusals|::REFUSAL_PORTABLE_SCOPE);
+
+    // verify.omg through facade (positive CFG + fail-closed invalid entry)
+    let blocks: [u64; 1] = [0u64];
+    let succs: [u64; 1] = [0u64];
+    let ok_cfg: |refusals|::AspectVerifyOutcome = |ep|::verify_machine_control_graph(@blocks[..], 0u64, @succs[..], 1u64, 1u64);
+    let bad_cfg: |refusals|::AspectVerifyOutcome = |ep|::verify_machine_control_graph(@blocks[..], 9u64, @succs[..], 1u64, 1u64);
+    require_true(aspect_refusal_code(ok_cfg) == 0u8);
+    require_true(aspect_refusal_code(bad_cfg) == |refusals|::REFUSAL_CONTROL_GRAPH);
+
+    // verify.omg policy + empty artifact fail-closed
+    let host_policy: |verify|::PsiVerifyPolicy = |ep|::default_host_verify_policy();
+    let empty_artifact: [u8; 0] = [];
+    let empty_res: |refusals|::ArtifactVerifyOutcome = |ep|::verify_psiart_v4_module(@empty_artifact[..], @host_policy, @mutable buffers.workspace);
+    let empty_refused: bool = match empty_res {
+        |refusals|::ArtifactVerifyOutcome::Verified { .. } -> false,
+        |refusals|::ArtifactVerifyOutcome::Refused { .. } -> true
+    };
+    require_true(empty_refused);
+
+    // aspects.omg through facade (fail-closed empty proof evidence bundle)
+    let bad_env: |proof_evidence|::ProofEvidenceEnvelope = |proof_evidence|::ProofEvidenceEnvelope { .. };
+    let empty_type_params: [u32; 0] = [];
+    let empty_nodes: [|proof_evidence|::ProofNode; 0] = [];
+    let empty_children: [u64; 0] = [];
+    let aspect_res: |refusals|::AspectVerifyOutcome = |ep|::verify_proof_evidence_bundle(
+        bad_env,
+        0u64,
+        1u32,
+        0u64,
+        @empty_type_params[..],
+        0u8,
+        0u32,
+        @empty_nodes[..],
+        @empty_children[..],
+        0u64
+    );
+    require_true(aspect_refusal_code(aspect_res) != 0u8);
 }

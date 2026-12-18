@@ -1,0 +1,162 @@
+// Package facade wiring all sibling `service_schema_wire` modules.
+use entry_contract.omg as ec;
+use method_body.omg as mb;
+use receiver.omg as rcv;
+use schema.omg as sch;
+use schema_header.omg as sh;
+use service_method.omg as sm;
+use service_schema_wire.omg as ssw;
+
+// service_schema_wire.omg
+
+public machine strict_carry_policy(
+) -> |ssw|::CarryPolicy {
+    |ssw|::strict_carry_policy()
+}
+
+public machine carry_policy_tags_valid(
+    p: |ssw|::CarryPolicy
+) -> bool {
+    |ssw|::carry_policy_tags_valid(p)
+}
+
+public machine encode_carry_policy(
+    buf: @mutable [u8],
+    offset: u64,
+    policy: |ssw|::CarryPolicy
+) -> |ssw|::WireCursor {
+    |ssw|::encode_carry_policy(buf, offset, policy)
+}
+
+public machine decode_carry_policy(
+    buf: @[u8],
+    offset: u64
+) -> |ssw|::DecodeCarryPolicy {
+    |ssw|::decode_carry_policy(buf, offset)
+}
+
+// entry_contract.omg
+
+public machine encode_entry_contract(
+    output: @mutable [u8],
+    offset: u64,
+    text: @[u8],
+    contract: @|ec|::ProgramEntryContract
+) -> |ssw|::WireCursor {
+    |ec|::encode(output, offset, text, contract)
+}
+
+public machine decode_entry_contract(
+    input: @[u8],
+    offset: u64
+) -> |ec|::Decoded {
+    |ec|::decode(input, offset)
+}
+
+// receiver.omg
+
+public machine encode_receiver(
+    output: @mutable [u8],
+    offset: u64,
+    row: @|rcv|::Receiver,
+    arguments: @[u32],
+    lifetimes: @[u32],
+    requirements: @[u32]
+) -> |ssw|::WireCursor {
+    |rcv|::encode(output, offset, row, arguments, lifetimes, requirements)
+}
+
+public machine decode_receiver(
+    input: @[u8],
+    offset: u64
+) -> |rcv|::Decoded {
+    |rcv|::decode(input, offset)
+}
+
+// schema_header.omg
+
+public machine encode_schema_header(
+    output: @mutable [u8],
+    offset: u64,
+    header: @|sh|::Header,
+    text: @[u8],
+    identities: @[|ssw|::ByteSpan]
+) -> |ssw|::WireCursor {
+    |sh|::encode(output, offset, header, text, identities)
+}
+
+public machine decode_schema_header(
+    input: @[u8],
+    offset: u64,
+    identities: @mutable [|ssw|::ByteSpan]
+) -> |sh|::Decoded {
+    |sh|::decode(input, offset, identities)
+}
+
+// service_method.omg
+
+public machine encode_service_method_header(
+    output: @mutable [u8],
+    offset: u64,
+    row: @|sm|::Header,
+    name: @[u8],
+    owner: @[u8],
+    parameter_types: @[u32]
+) -> |ssw|::WireCursor {
+    |sm|::encode_header(output, offset, row, name, owner, parameter_types)
+}
+
+public machine decode_service_method_header(
+    input: @[u8],
+    offset: u64
+) -> |sm|::DecodedHeader {
+    |sm|::decode_header(input, offset)
+}
+
+// method_body.omg
+
+public machine service_wire_status(
+    code: u32
+) -> u8 {
+    |mb|::service_wire_status(code)
+}
+
+public machine decode_method_body(
+    input: @[u8],
+    offset: u64
+) -> |mb|::Decoded {
+    |mb|::decode(input, offset)
+}
+
+public machine encode_closed_method_fields(
+    output: @mutable [u8],
+    offset: u64,
+    result_type: u32,
+    may_suspend: bool,
+    may_block: bool,
+    admitted_same_stack_bytes: u64,
+    terminates_guarantee: bool
+) -> |ssw|::WireCursor {
+    |mb|::encode_closed_fields(output, offset, result_type, may_suspend, may_block, admitted_same_stack_bytes, terminates_guarantee)
+}
+
+// schema.omg
+
+public machine decode_service_schema(
+    input: @[u8],
+    offset: u64,
+    identities: @mutable [|ssw|::ByteSpan]
+) -> |sch|::Decoded {
+    |sch|::decode(input, offset, identities)
+}
+
+public machine reencode_service_schema(
+    output: @mutable [u8],
+    destination: u64,
+    input: @[u8],
+    source: u64,
+    identities: @mutable [|ssw|::ByteSpan],
+    indices: @mutable [u32]
+) -> |mb|::Written {
+    |sch|::reencode(output, destination, input, source, identities, indices)
+}

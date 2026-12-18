@@ -1,3 +1,5 @@
+use context.omg as ctx;
+use expressions_entrypoints.omg as ep;
 use operators/postfix.omg;
 use parse.omg;
 use primary/struct_literals.omg as constructors;
@@ -678,4 +680,18 @@ public machine test_plain_and_qualified_member_reads_do_not_need_free_path_slots
         _ -> check(false)
     };
     check(table.path_count == limit);
+}
+
+public machine test_wired_all_expressions_entrypoints()
+    satisfies ExpressionListTests::run
+    crashes? Trap
+{
+    // context.omg through facade
+    check(|ep|::ctx_allows_struct_literal(|ctx|::CTX_DEFAULT));
+    check(!|ep|::ctx_allows_struct_literal(|ctx|::CTX_NO_STRUCT_LITERAL));
+    check(|ep|::ctx_boolean(|ctx|::CTX_LOGICAL_VALUE) == |ctx|::CTX_GROUPED_LOGICAL_PROOF_FACT);
+
+    // parse.omg through facade
+    check(|ep|::type_message(|parse|::TypeIssue::LateLifetime).length > 0u64);
+    check(|ep|::error_message(|parse|::ExpressionError::ExpectedExpression).length > 0u64);
 }
