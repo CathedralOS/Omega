@@ -3,6 +3,7 @@ use binding.omg as bnd;
 use program.omg as prog;
 use float_selection.omg as fsel;
 use call_selection.omg as csel;
+use integer_selection.omg as isel;
 use isa_riscv64_entrypoints.omg as entry;
 
 public trait IsaRiscv64Tests {
@@ -685,4 +686,96 @@ public machine test_rv64_call_selection_abi_and_chunks()
     let pi: u64 = |entry|::riscv64_select_scalar_parameter_into(@mutable sel[..], 0u64, 10u64, false, 0u8, 16u8, true, loc_stk);
     // Load double from FP+16 into TEMP, then slli 48 + srai 48 into value 10.
     require_true(pi == 3u64 && sel[0u64].op == |bnd|::OP_LOAD && sel[0u64].imm == 16i64 && sel[1u64].op == |prog|::OP_SHIFT_LEFT && sel[2u64].dest.value_id == 10u64);
+}
+
+public machine test_rv64_integer_selection_and_trapping_convert()
+    satisfies IsaRiscv64Tests::run
+    crashes? Trap
+{
+    // 1. ALU, shift, and comparison branch tables.
+    require_true(|entry|::riscv64_integer_alu_op(|isel|::INTOP_DIV, true) == |enc|::ALU_DIV);
+    require_true(|entry|::riscv64_integer_alu_op(|isel|::INTOP_DIV, false) == |enc|::ALU_DIVU);
+    require_true(|entry|::riscv64_integer_alu_op(|isel|::INTOP_REM, true) == |enc|::ALU_REM);
+    require_true(|entry|::riscv64_integer_alu_op(|isel|::INTOP_REM, false) == |enc|::ALU_REMU);
+    require_true(|entry|::riscv64_shift_alu_op(true, true) == |enc|::ALU_SLL);
+    require_true(|entry|::riscv64_shift_alu_op(false, true) == |enc|::ALU_SRA);
+    require_true(|entry|::riscv64_shift_alu_op(false, false) == |enc|::ALU_SRL);
+
+    let le_u: |isel|::RvCompareReject = |entry|::riscv64_compare_reject_branch(|isel|::ICMP_LE, false);
+    require_true(le_u.condition == |enc|::COND_LTU && le_u.swap_operands);
+
+    // 2. Trapping conversion check planning (widening elides redundant checks).
+    let w_ii: |isel|::RvTrappingConvertChecks = |entry|::riscv64_trapping_convert_checks(|prog|::CARRIER_I8, |prog|::CARRIER_I16);
+    require_true(w_ii.valid && !w_ii.check_signed_narrow && !w_ii.check_non_negative && !w_ii.check_unsigned_max);
+    let w_ui: |isel|::RvTrappingConvertChecks = |entry|::riscv64_trapping_convert_checks(|prog|::CARRIER_U8, |prog|::CARRIER_I16);
+    require_true(w_ui.valid && !w_ui.check_signed_narrow && !w_ui.check_non_negative && !w_ui.check_unsigned_max);
+    let w_iu: |isel|::RvTrappingConvertChecks = |entry|::riscv64_trapping_convert_checks(|prog|::CARRIER_I8, |prog|::CARRIER_U16);
+    require_true(w_iu.valid && !w_iu.check_signed_narrow && w_iu.check_non_negative && !w_iu.check_unsigned_max);
+    let n_iu: |isel|::RvTrappingConvertChecks = |entry|::riscv64_trapping_convert_checks(|prog|::CARRIER_I32, |prog|::CARRIER_U8);
+    require_true(n_iu.valid && !n_iu.check_signed_narrow && n_iu.check_non_negative && n_iu.check_unsigned_max);
+    let n_ii: |isel|::RvTrappingConvertChecks = |entry|::riscv64_trapping_convert_checks(|prog|::CARRIER_I32, |prog|::CARRIER_I16);
+    require_true(n_ii.valid && n_ii.check_signed_narrow && !n_ii.check_non_negative && !n_ii.check_unsigned_max);
+
+    let zero: |bnd|::RvRegSpec = |bnd|::RvRegSpec {
+        value_id: 0u64,
+        kind: |bnd|::REG_FIXED_INT,
+        reg_num: |enc|::RV_ZERO
+    };
+    let v1: |bnd|::RvRegSpec = |bnd|::RvRegSpec { value_id: 1u64, kind: |bnd|::REG_VALUE, reg_num: 0u8 };
+    let v2: |bnd|::RvRegSpec = |bnd|::RvRegSpec { value_id: 2u64, kind: |bnd|::REG_VALUE, reg_num: 0u8 };
+    let v3: |bnd|::RvRegSpec = |bnd|::RvRegSpec { value_id: 3u64, kind: |bnd|::REG_VALUE, reg_num: 0u8 };
+    let blank: |bnd|::RvSelectedInst = |bnd|::RvSelectedInst {
+        imm: 0i64,
+        slot_index: 0u64,
+        dest: zero,
+        left: zero,
+        right: zero,
+        third: zero,
+        op: 0u8,
+        aux0: 0u8,
+        aux1: 0u8,
+        aux2: 0u8
+    };
+    mutable sel: [|bnd|::RvSelectedInst; 16] = [
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank
+    ];
+
+    // 3. Direct-destination 64-bit ALU (1 inst) vs narrow 16-bit ALU + normalize (3 insts).
+    let bin64: u64 = |entry|::riscv64_select_binary_integer_into(@mutable sel[..], 0u64, |enc|::ALU_ADD, v3, v1, v2, 64u8, true);
+    require_true(bin64 == 1u64 && sel[0u64].op == |isel|::OP_BINARY && sel[0u64].dest.value_id == 3u64);
+    let bin16: u64 = |entry|::riscv64_select_binary_integer_into(@mutable sel[..], 0u64, |enc|::ALU_ADD, v3, v1, v2, 16u8, true);
+    require_true(bin16 == 3u64 && sel[0u64].dest.reg_num == |prog|::RV_SELECT_TEMP && sel[2u64].dest.value_id == 3u64);
+
+    // 4. Mixed-sign integer comparison (7 insts: neg const + blt + const 0 + reject branch + const 1 + label + copy).
+    let cmp_len: u64 = |entry|::riscv64_select_integer_compare_into(@mutable sel[..], 0u64, v3, |isel|::ICMP_LT, true, false, v1, v2, 77u64);
+    require_true(cmp_len == 7u64 && sel[0u64].imm == 1i64 && sel[1u64].op == |fsel|::OP_BRANCH && sel[1u64].aux0 == |enc|::COND_LT);
+    require_true(sel[3u64].aux0 == |enc|::COND_GEU && sel[5u64].op == |fsel|::OP_LABEL && sel[5u64].slot_index == 77u64);
+
+    // 5. Optimized SwapBytes (8-bit = 1 copy; 16-bit = 8 insts with direct byte-0 mask).
+    let sw8: u64 = |entry|::riscv64_select_swap_bytes_into(@mutable sel[..], 0u64, v2, v1, 8u8, false);
+    require_true(sw8 == 1u64 && sel[0u64].op == |bnd|::OP_ADD_IMM && sel[0u64].dest.value_id == 2u64);
+    let sw16: u64 = |entry|::riscv64_select_swap_bytes_into(@mutable sel[..], 0u64, v2, v1, 16u8, false);
+    // copy temp + andi 0xff + srli 8 + slli 8 + andi 0xff + or + 2-inst normalize = 8 insts.
+    require_true(sw16 == 8u64 && sel[1u64].op == |fsel|::OP_AND_IMM && sel[1u64].dest.reg_num == |csel|::RV_SELECT_SECOND);
+
+    // 6. Trapping convert emission: i8->i16 emits 1 copy (0 traps), i32->u8 emits non-neg + max checks + copy (8 insts).
+    let tc_widen: u64 = |entry|::riscv64_select_trapping_convert_into(@mutable sel[..], 0u64, v2, v1, |prog|::CARRIER_I8, |prog|::CARRIER_I16, 100u64);
+    require_true(tc_widen == 1u64 && sel[0u64].op == |bnd|::OP_ADD_IMM);
+    let tc_narrow: u64 = |entry|::riscv64_select_trapping_convert_into(@mutable sel[..], 0u64, v2, v1, |prog|::CARRIER_I32, |prog|::CARRIER_U8, 100u64);
+    require_true(tc_narrow == 8u64 && sel[1u64].op == |csel|::OP_TRAP && sel[3u64].imm == 255i64 && sel[5u64].op == |csel|::OP_TRAP);
 }

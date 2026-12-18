@@ -10,6 +10,59 @@ const fn signed(ty: ClosedScalarType) -> bool {
     matches!(ty, ClosedScalarType::Integer(integer) if matches!(integer.sign(), IntegerSign::Signed))
 }
 
+fn needs_narrow_normalization(ty: ClosedScalarType) -> bool {
+    matches!(ty, ClosedScalarType::Integer(integer) if integer.bits() < 64)
+}
+
+const fn integer_alu_op(operator: Operator, is_signed: bool) -> Alu {
+    match operator {
+        Operator::Add => Alu::Add,
+        Operator::Subtract => Alu::Sub,
+        Operator::Multiply => Alu::Mul,
+        Operator::Divide if is_signed => Alu::Div,
+        Operator::Divide => Alu::Divu,
+        Operator::Remainder if is_signed => Alu::Rem,
+        Operator::Remainder => Alu::Remu,
+    }
+}
+
+const fn shift_alu_op(is_left: bool, is_signed: bool) -> Alu {
+    if is_left {
+        Alu::Sll
+    } else if is_signed {
+        Alu::Sra
+    } else {
+        Alu::Srl
+    }
+}
+
+/// Returns `(reject_condition, swap_operands)` for `compare`.
+const fn compare_reject_branch(predicate: Comparison, both_signed: bool) -> (Condition, bool) {
+    match predicate {
+        Comparison::Equal => (Condition::NotEqual, false),
+        Comparison::LessThan if both_signed => (Condition::GreaterEqual, false),
+        Comparison::LessThan => (Condition::GreaterEqualUnsigned, false),
+        Comparison::LessOrEqual if both_signed => (Condition::Less, true),
+        Comparison::LessOrEqual => (Condition::LessUnsigned, true),
+    }
+}
+
+/// Returns `(check_signed_narrow_range, check_non_negative, check_unsigned_max)`
+/// for trapping integer conversions from `source` to `target`.
+const fn trapping_convert_checks(
+    source: SaturatingCarrier,
+    target: SaturatingCarrier,
+) -> (bool, bool, bool) {
+    let (src_signed, src_bits, _, _) = carrier_bounds(source);
+    let (dst_signed, dst_bits, _, _) = carrier_bounds(target);
+    match (src_signed, dst_signed) {
+        (true, true) => (src_bits > dst_bits, false, false),
+        (true, false) => (false, true, src_bits > dst_bits),
+        (false, true) => (false, false, src_bits >= dst_bits),
+        (false, false) => (false, false, src_bits > dst_bits),
+    }
+}
+
 const fn carrier_bounds(carrier: SaturatingCarrier) -> (bool, u8, i64, i64) {
     match carrier {
         SaturatingCarrier::I8 => (true, 8, i8::MIN as i64, i8::MAX as i64),
@@ -48,15 +101,7 @@ impl Selector<'_> {
     ) -> Result<(), String> {
         let ty = result.scalar_type;
         let destination = Value(result.value);
-        let arithmetic = |operator| match operator {
-            Operator::Add => Alu::Add,
-            Operator::Subtract => Alu::Sub,
-            Operator::Multiply => Alu::Mul,
-            Operator::Divide if signed(ty) => Alu::Div,
-            Operator::Divide => Alu::Divu,
-            Operator::Remainder if signed(ty) => Alu::Rem,
-            Operator::Remainder => Alu::Remu,
-        };
+        let is_signed = signed(ty);
         let (operator, left, right) = match kind {
             Kind::Constant(value) => {
                 let bits = match *value {
@@ -77,8 +122,12 @@ impl Selector<'_> {
                 return Ok(());
             }
             Kind::BitwiseNot { operand } => {
-                self.unary(Operation::XorImmediate(-1), TEMP, Value(*operand));
-                self.normalize(destination, TEMP, ty);
+                if needs_narrow_normalization(ty) {
+                    self.unary(Operation::XorImmediate(-1), TEMP, Value(*operand));
+                    self.normalize(destination, TEMP, ty);
+                } else {
+                    self.unary(Operation::XorImmediate(-1), destination, Value(*operand));
+                }
                 return Ok(());
             }
             Kind::IntegerWiden { operand, .. } | Kind::IntegerExactCast { operand, .. } => {
@@ -107,8 +156,12 @@ impl Selector<'_> {
                             IeeeFloatFormat::Binary32 => FloatMoveOp::IntFromSingle,
                             IeeeFloatFormat::Binary64 => FloatMoveOp::IntFromDouble,
                         };
-                        self.unary(Operation::FloatMove(move_op), TEMP, Value(*operand));
-                        self.normalize(destination, TEMP, ty);
+                        if needs_narrow_normalization(ty) {
+                            self.unary(Operation::FloatMove(move_op), TEMP, Value(*operand));
+                            self.normalize(destination, TEMP, ty);
+                        } else {
+                            self.unary(Operation::FloatMove(move_op), destination, Value(*operand));
+                        }
                     }
                     (_, ClosedScalarType::IeeeFloat(format)) => {
                         let move_op = match format {
@@ -168,13 +221,15 @@ impl Selector<'_> {
                 left,
                 right,
                 ..
-            } => (arithmetic(*operator), left, right),
+            } => (integer_alu_op(*operator, is_signed), left, right),
             Kind::WrappingAdd { left, right } => (Alu::Add, left, right),
             Kind::WrappingSubtract { left, right } => (Alu::Sub, left, right),
             Kind::WrappingMultiply { left, right } => (Alu::Mul, left, right),
-            Kind::WrappingDivide { left, right, .. } => (arithmetic(Operator::Divide), left, right),
+            Kind::WrappingDivide { left, right, .. } => {
+                (integer_alu_op(Operator::Divide, is_signed), left, right)
+            }
             Kind::WrappingRemainder { left, right, .. } => {
-                (arithmetic(Operator::Remainder), left, right)
+                (integer_alu_op(Operator::Remainder, is_signed), left, right)
             }
             Kind::BitwiseAnd { left, right } => (Alu::And, left, right),
             Kind::BitwiseOr { left, right } => (Alu::Or, left, right),
@@ -186,16 +241,13 @@ impl Selector<'_> {
                 let ClosedScalarType::Integer(integer) = ty else {
                     return Err("RISC-V shift requires an integer".into());
                 };
-                let shift = if matches!(
-                    kind,
-                    Kind::ExactShiftLeft { .. } | Kind::WrappingShiftLeft { .. }
-                ) {
-                    Alu::Sll
-                } else if signed(ty) {
-                    Alu::Sra
-                } else {
-                    Alu::Srl
-                };
+                let shift = shift_alu_op(
+                    matches!(
+                        kind,
+                        Kind::ExactShiftLeft { .. } | Kind::WrappingShiftLeft { .. }
+                    ),
+                    is_signed,
+                );
                 if matches!(
                     kind,
                     Kind::WrappingShiftLeft { .. } | Kind::WrappingShiftRight { .. }
@@ -210,8 +262,12 @@ impl Selector<'_> {
                         SECOND,
                         Value(*count),
                     );
-                    self.emit(Operation::Binary(shift), TEMP, Value(*value), SECOND);
-                    self.normalize(destination, TEMP, ty);
+                    if needs_narrow_normalization(ty) {
+                        self.emit(Operation::Binary(shift), TEMP, Value(*value), SECOND);
+                        self.normalize(destination, TEMP, ty);
+                    } else {
+                        self.emit(Operation::Binary(shift), destination, Value(*value), SECOND);
+                    }
                     return Ok(());
                 }
                 (shift, value, count)
@@ -222,13 +278,22 @@ impl Selector<'_> {
                 ));
             }
         };
-        self.emit(
-            Operation::Binary(operator),
-            TEMP,
-            Value(*left),
-            Value(*right),
-        );
-        self.normalize(destination, TEMP, ty);
+        if needs_narrow_normalization(ty) {
+            self.emit(
+                Operation::Binary(operator),
+                TEMP,
+                Value(*left),
+                Value(*right),
+            );
+            self.normalize(destination, TEMP, ty);
+        } else {
+            self.emit(
+                Operation::Binary(operator),
+                destination,
+                Value(*left),
+                Value(*right),
+            );
+        }
         Ok(())
     }
 
@@ -373,9 +438,11 @@ impl Selector<'_> {
                     self.normalize(THIRD, TEMP, ty);
                     self.simple(Operation::Label(done));
                     self.copy(destination, THIRD);
-                } else {
+                } else if needs_narrow_normalization(ty) {
                     self.emit(Operation::Binary(Alu::Divu), TEMP, left, right);
                     self.normalize(destination, TEMP, ty);
+                } else {
+                    self.emit(Operation::Binary(Alu::Divu), destination, left, right);
                 }
             }
             SaturatingOp::Remainder { .. } => {
@@ -404,9 +471,11 @@ impl Selector<'_> {
                     self.normalize(THIRD, TEMP, ty);
                     self.simple(Operation::Label(done));
                     self.copy(destination, THIRD);
-                } else {
+                } else if needs_narrow_normalization(ty) {
                     self.emit(Operation::Binary(Alu::Remu), TEMP, left, right);
                     self.normalize(destination, TEMP, ty);
+                } else {
+                    self.emit(Operation::Binary(Alu::Remu), destination, left, right);
                 }
             }
         }
@@ -639,24 +708,22 @@ impl Selector<'_> {
                 );
                 self.simple(Operation::Trap);
                 self.simple(Operation::Label(ok));
-                let op = if form.operation == TrappingOperation::ShiftLeft {
-                    Alu::Sll
-                } else if is_signed {
-                    Alu::Sra
+                let op = shift_alu_op(form.operation == TrappingOperation::ShiftLeft, is_signed);
+                if bits < 64 {
+                    self.emit(Operation::Binary(op), TEMP, left, right);
+                    self.normalize(
+                        destination,
+                        TEMP,
+                        ClosedScalarType::Integer(
+                            semantic_vocabulary::ClosedIntegerType::try_from(
+                                form.carrier.integer_type(),
+                            )
+                            .expect("fixed carrier"),
+                        ),
+                    );
                 } else {
-                    Alu::Srl
-                };
-                self.emit(Operation::Binary(op), TEMP, left, right);
-                self.normalize(
-                    destination,
-                    TEMP,
-                    ClosedScalarType::Integer(
-                        semantic_vocabulary::ClosedIntegerType::try_from(
-                            form.carrier.integer_type(),
-                        )
-                        .expect("fixed carrier"),
-                    ),
-                );
+                    self.emit(Operation::Binary(op), destination, left, right);
+                }
             }
             TrappingOperation::Convert { .. } => {
                 return Err("RISC-V TrappingBinary received Convert form".into());
@@ -672,61 +739,34 @@ impl Selector<'_> {
         source: SaturatingCarrier,
         operand: Register,
     ) -> Result<(), String> {
-        let (src_signed, _, _, _) = carrier_bounds(source);
-        let (dst_signed, dst_bits, dst_min, dst_max) = carrier_bounds(form.carrier);
-        let ok = self.label();
-        match (src_signed, dst_signed) {
-            (true, true) => {
-                if dst_bits < 64 {
-                    self.trap_if_out_of_narrow(operand, true, dst_min, dst_max);
-                }
-            }
-            (true, false) => {
-                let non_neg = self.label();
-                self.emit(
-                    Operation::Branch(Condition::GreaterEqual, non_neg),
-                    NONE,
-                    operand,
-                    NONE,
-                );
-                self.simple(Operation::Trap);
-                self.simple(Operation::Label(non_neg));
-                if dst_bits < 64 {
-                    self.constant(SECOND, dst_max);
-                    self.emit(
-                        Operation::Branch(Condition::GreaterEqualUnsigned, ok),
-                        NONE,
-                        SECOND,
-                        operand,
-                    );
-                    self.simple(Operation::Trap);
-                    self.simple(Operation::Label(ok));
-                }
-            }
-            (false, true) => {
-                self.constant(SECOND, dst_max);
-                self.emit(
-                    Operation::Branch(Condition::GreaterEqualUnsigned, ok),
-                    NONE,
-                    SECOND,
-                    operand,
-                );
-                self.simple(Operation::Trap);
-                self.simple(Operation::Label(ok));
-            }
-            (false, false) => {
-                if dst_bits < 64 {
-                    self.constant(SECOND, dst_max);
-                    self.emit(
-                        Operation::Branch(Condition::GreaterEqualUnsigned, ok),
-                        NONE,
-                        SECOND,
-                        operand,
-                    );
-                    self.simple(Operation::Trap);
-                    self.simple(Operation::Label(ok));
-                }
-            }
+        let (_, _, dst_min, dst_max) = carrier_bounds(form.carrier);
+        let (check_signed_narrow, check_non_neg, check_unsigned_max) =
+            trapping_convert_checks(source, form.carrier);
+        if check_signed_narrow {
+            self.trap_if_out_of_narrow(operand, true, dst_min, dst_max);
+        }
+        if check_non_neg {
+            let non_neg = self.label();
+            self.emit(
+                Operation::Branch(Condition::GreaterEqual, non_neg),
+                NONE,
+                operand,
+                NONE,
+            );
+            self.simple(Operation::Trap);
+            self.simple(Operation::Label(non_neg));
+        }
+        if check_unsigned_max {
+            let ok = self.label();
+            self.constant(SECOND, dst_max);
+            self.emit(
+                Operation::Branch(Condition::GreaterEqualUnsigned, ok),
+                NONE,
+                SECOND,
+                operand,
+            );
+            self.simple(Operation::Trap);
+            self.simple(Operation::Label(ok));
         }
         self.copy(destination, operand);
         Ok(())
@@ -802,15 +842,20 @@ impl Selector<'_> {
                 if !matches!(bits, 8 | 16 | 32 | 64) {
                     return Err("RISC-V SwapBytes requires 8/16/32/64-bit carrier".into());
                 }
+                if bits == 8 {
+                    self.copy(destination, operand);
+                    return Ok(());
+                }
                 let byte_count = (bits / 8) as usize;
                 self.copy(TEMP, operand);
-                self.constant(SECOND, 0);
                 for index in 0..byte_count {
-                    if index > 0 {
+                    if index == 0 {
+                        self.unary(Operation::AndImmediate(0xff), SECOND, TEMP);
+                    } else {
                         self.unary(Operation::ShiftLeft(8), SECOND, SECOND);
+                        self.unary(Operation::AndImmediate(0xff), THIRD, TEMP);
+                        self.emit(Operation::Binary(Alu::Or), SECOND, SECOND, THIRD);
                     }
-                    self.unary(Operation::AndImmediate(0xff), THIRD, TEMP);
-                    self.emit(Operation::Binary(Alu::Or), SECOND, SECOND, THIRD);
                     if index + 1 < byte_count {
                         self.unary(Operation::ShiftRight(8, false), TEMP, TEMP);
                     }
@@ -846,17 +891,80 @@ impl Selector<'_> {
             );
         }
         let both_signed = left_signed && right_signed;
-        let (reject, first, second) = match predicate {
-            Comparison::Equal => (Condition::NotEqual, left, right),
-            Comparison::LessThan if both_signed => (Condition::GreaterEqual, left, right),
-            Comparison::LessThan => (Condition::GreaterEqualUnsigned, left, right),
-            Comparison::LessOrEqual if both_signed => (Condition::Less, right, left),
-            Comparison::LessOrEqual => (Condition::LessUnsigned, right, left),
+        let (reject, swap_operands) = compare_reject_branch(predicate, both_signed);
+        let (first, second) = if swap_operands {
+            (right, left)
+        } else {
+            (left, right)
         };
         self.constant(TEMP, 0);
         self.emit(Operation::Branch(reject, done), NONE, first, second);
         self.constant(TEMP, 1);
         self.simple(Operation::Label(done));
         self.copy(destination, TEMP);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn integer_selection_tables_and_trapping_convert_checks_match_rv64() {
+        assert_eq!(integer_alu_op(Operator::Divide, true), Alu::Div);
+        assert_eq!(integer_alu_op(Operator::Divide, false), Alu::Divu);
+        assert_eq!(integer_alu_op(Operator::Remainder, true), Alu::Rem);
+        assert_eq!(integer_alu_op(Operator::Remainder, false), Alu::Remu);
+        assert_eq!(shift_alu_op(true, true), Alu::Sll);
+        assert_eq!(shift_alu_op(false, true), Alu::Sra);
+        assert_eq!(shift_alu_op(false, false), Alu::Srl);
+
+        assert_eq!(
+            compare_reject_branch(Comparison::Equal, false),
+            (Condition::NotEqual, false)
+        );
+        assert_eq!(
+            compare_reject_branch(Comparison::LessThan, true),
+            (Condition::GreaterEqual, false)
+        );
+        assert_eq!(
+            compare_reject_branch(Comparison::LessOrEqual, false),
+            (Condition::LessUnsigned, true)
+        );
+
+        // Widening conversions require no range checks (except signed->unsigned non-negative).
+        assert_eq!(
+            trapping_convert_checks(SaturatingCarrier::I8, SaturatingCarrier::I16),
+            (false, false, false)
+        );
+        assert_eq!(
+            trapping_convert_checks(SaturatingCarrier::U8, SaturatingCarrier::U32),
+            (false, false, false)
+        );
+        assert_eq!(
+            trapping_convert_checks(SaturatingCarrier::U8, SaturatingCarrier::I16),
+            (false, false, false)
+        );
+        assert_eq!(
+            trapping_convert_checks(SaturatingCarrier::I8, SaturatingCarrier::U16),
+            (false, true, false)
+        );
+        // Narrowing and same-width unsigned->signed conversions require exact checks.
+        assert_eq!(
+            trapping_convert_checks(SaturatingCarrier::I32, SaturatingCarrier::I16),
+            (true, false, false)
+        );
+        assert_eq!(
+            trapping_convert_checks(SaturatingCarrier::I32, SaturatingCarrier::U8),
+            (false, true, true)
+        );
+        assert_eq!(
+            trapping_convert_checks(SaturatingCarrier::U16, SaturatingCarrier::I16),
+            (false, false, true)
+        );
+        assert_eq!(
+            trapping_convert_checks(SaturatingCarrier::U32, SaturatingCarrier::U16),
+            (false, false, true)
+        );
     }
 }

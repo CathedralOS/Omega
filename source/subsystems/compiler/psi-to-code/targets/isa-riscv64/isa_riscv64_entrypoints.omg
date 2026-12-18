@@ -1,12 +1,13 @@
 // Unified public facade for the `backend_isa_riscv64` package wiring
-// `encoding.omg`, `binding.omg`, `program.omg`, `float_selection.omg`, and
-// `call_selection.omg`.
+// `encoding.omg`, `binding.omg`, `program.omg`, `float_selection.omg`,
+// `call_selection.omg`, and `integer_selection.omg`.
 
 use encoding.omg as enc;
 use binding.omg as bnd;
 use program.omg as prog;
 use float_selection.omg as fsel;
 use call_selection.omg as csel;
+use integer_selection.omg as isel;
 
 public machine riscv64_binary_word(
     operator: u8,
@@ -355,4 +356,94 @@ public machine riscv64_select_scalar_parameter_into(
     ensures result <= out.length
 {
     |csel|::rv_select_scalar_parameter_into(out, count, dest_value_id, is_float, precision, int_bits, is_signed, loc)
+}
+
+public machine riscv64_integer_alu_op(
+    op_kind: u8,
+    is_signed: bool
+) -> u8 {
+    |isel|::rv_integer_alu_op(op_kind, is_signed)
+}
+
+public machine riscv64_shift_alu_op(
+    is_left: bool,
+    is_signed: bool
+) -> u8 {
+    |isel|::rv_shift_alu_op(is_left, is_signed)
+}
+
+public machine riscv64_compare_reject_branch(
+    predicate: u8,
+    both_signed: bool
+) -> |isel|::RvCompareReject {
+    |isel|::rv_compare_reject_branch(predicate, both_signed)
+}
+
+public machine riscv64_trapping_convert_checks(
+    src_carrier: u8,
+    dst_carrier: u8
+) -> |isel|::RvTrappingConvertChecks {
+    |isel|::rv_trapping_convert_checks(src_carrier, dst_carrier)
+}
+
+public machine riscv64_select_binary_integer_into(
+    out: @mutable [|bnd|::RvSelectedInst],
+    count: u64,
+    alu_op: u8,
+    dest: |bnd|::RvRegSpec,
+    left: |bnd|::RvRegSpec,
+    right: |bnd|::RvRegSpec,
+    bits: u8,
+    is_signed: bool
+) -> u64
+    requires count <= out.length
+    ensures result <= out.length
+{
+    |isel|::rv_select_binary_integer_into(out, count, alu_op, dest, left, right, bits, is_signed)
+}
+
+public machine riscv64_select_integer_compare_into(
+    out: @mutable [|bnd|::RvSelectedInst],
+    count: u64,
+    dest: |bnd|::RvRegSpec,
+    predicate: u8,
+    left_signed: bool,
+    right_signed: bool,
+    left: |bnd|::RvRegSpec,
+    right: |bnd|::RvRegSpec,
+    done_label_id: u64
+) -> u64
+    requires count <= out.length
+    ensures result <= out.length
+{
+    |isel|::rv_select_integer_compare_into(out, count, dest, predicate, left_signed, right_signed, left, right, done_label_id)
+}
+
+public machine riscv64_select_swap_bytes_into(
+    out: @mutable [|bnd|::RvSelectedInst],
+    count: u64,
+    dest: |bnd|::RvRegSpec,
+    operand: |bnd|::RvRegSpec,
+    bits: u8,
+    is_signed: bool
+) -> u64
+    requires count <= out.length
+    ensures result <= out.length
+{
+    |isel|::rv_select_swap_bytes_into(out, count, dest, operand, bits, is_signed)
+}
+
+public machine riscv64_select_trapping_convert_into(
+    out: @mutable [|bnd|::RvSelectedInst],
+    count: u64,
+    dest: |bnd|::RvRegSpec,
+    operand: |bnd|::RvRegSpec,
+    src_carrier: u8,
+    dst_carrier: u8,
+    label_base: u64
+) -> u64
+    requires count <= out.length && label_base <= 18446744073709551610u64
+    ensures result <= out.length
+{
+    |isel|::rv_select_trapping_convert_into(out, count, dest, operand, src_carrier, dst_carrier, label_base)
 }
