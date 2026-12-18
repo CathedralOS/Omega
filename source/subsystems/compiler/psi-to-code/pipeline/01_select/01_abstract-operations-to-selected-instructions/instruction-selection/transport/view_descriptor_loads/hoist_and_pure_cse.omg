@@ -577,6 +577,394 @@ public machine is_descriptor_function_immutable(
     }
 }
 
+// O(log N) binary search over a sorted `u32` prefix `values[0..count]`.
+public machine binary_search_sorted_u32(
+    values: @[u32],
+    count: u64,
+    target: u32
+) -> bool
+    requires count <= values.length
+{
+    search_loop(values, count, target, 0u64, count)
+
+    machine search_loop(
+        values: @[u32],
+        count: u64,
+        target: u32,
+        low_index: u64,
+        span_length: u64
+    ) -> bool
+        requires count <= values.length
+        requires low_index <= count
+        requires span_length <= count - low_index
+        terminates by span_length
+    {
+        transition (span_length == 0u64) {
+            true -> false,
+            false -> {
+                let half_span: u64 = span_length / 2u64;
+                match half_span < span_length && half_span <= count - low_index {
+                    false -> false,
+                    true -> {
+                        let mid_index: u64 = low_index + half_span;
+                        let mid_val: u32 = values[mid_index];
+                        match mid_val == target {
+                            true -> true,
+                            false ->
+                                match mid_val < target {
+                                    true -> {
+                                        let next_low: u64 = mid_index + 1u64;
+                                        let remaining: u64 = span_length - half_span - 1u64;
+                                        match next_low <= count && remaining <= count - next_low {
+                                            true -> search_loop(values, count, target, next_low, remaining),
+                                            false -> false
+                                        }
+                                    },
+                                    false -> search_loop(values, count, target, low_index, half_span)
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine is_sorted_u32_loop(
+    values: @[u32],
+    count: u64,
+    idx: u64
+) -> bool
+    requires count <= values.length
+    requires idx <= count
+    terminates by count - idx
+{
+    transition (idx < count) {
+        false -> true,
+        true ->
+            match idx == 0u64 {
+                true -> is_sorted_u32_loop(values, count, idx + 1u64),
+                false ->
+                    match values[idx - 1u64] <= values[idx] {
+                        false -> false,
+                        true -> is_sorted_u32_loop(values, count, idx + 1u64)
+                    }
+            }
+    }
+}
+
+machine insertion_shift_u32_loop(
+    values: @mutable [u32],
+    key: u32,
+    pos: u64
+) -> u64
+    requires pos < values.length
+    ensures result <= pos
+    terminates by pos
+{
+    transition (pos > 0u64) {
+        false -> 0u64,
+        true -> {
+            let prev: u32 = values[pos - 1u64];
+            match prev > key {
+                false -> pos,
+                true -> {
+                    values[pos] = prev;
+                    insertion_shift_u32_loop(values, key, pos - 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine insertion_sort_u32_loop(
+    values: @mutable [u32],
+    count: u64,
+    idx: u64
+)
+    requires count <= values.length
+    requires idx <= count
+    terminates by count - idx
+{
+    transition (idx < count) {
+        false -> {},
+        true -> {
+            let key: u32 = values[idx];
+            let insert_pos: u64 = insertion_shift_u32_loop(values, key, idx);
+            values[insert_pos] = key;
+            insertion_sort_u32_loop(values, count, idx + 1u64)
+        }
+    }
+}
+
+machine sift_down_max_heap_u32(
+    values: @mutable [u32],
+    heap_len: u64,
+    root: u64,
+    fuel: u64
+)
+    requires heap_len <= values.length
+    requires root < heap_len
+    terminates by fuel
+{
+    transition fuel > 0u64 && root <= 4611686018427387903u64 {
+        false -> {},
+        true -> {
+            let doubled: u64 = root + root;
+            let left: u64 = doubled + 1u64;
+            transition left < heap_len {
+                false -> {},
+                true -> {
+                    let right: u64 = left + 1u64;
+                    let largest: u64 = match right < heap_len {
+                        true ->
+                            match values[right] > values[left] {
+                                true -> right,
+                                false -> left
+                            },
+                        false -> left
+                    };
+                    transition values[largest] > values[root] {
+                        false -> {},
+                        true -> {
+                            let tmp: u32 = values[root];
+                            values[root] = values[largest];
+                            values[largest] = tmp;
+                            sift_down_max_heap_u32(values, heap_len, largest, fuel - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine build_max_heap_u32_loop(
+    values: @mutable [u32],
+    count: u64,
+    remaining: u64
+)
+    requires count <= values.length
+    requires remaining <= count
+    terminates by remaining
+{
+    transition remaining == 0u64 {
+        true -> {},
+        false -> {
+            let root: u64 = remaining - 1u64;
+            sift_down_max_heap_u32(values, count, root, count);
+            build_max_heap_u32_loop(values, count, remaining - 1u64)
+        }
+    }
+}
+
+machine drain_max_heap_u32_loop(
+    values: @mutable [u32],
+    heap_len: u64
+)
+    requires heap_len <= values.length
+    terminates by heap_len
+{
+    transition (heap_len > 1u64) {
+        false -> {},
+        true -> {
+            let last: u64 = heap_len - 1u64;
+            let top: u32 = values[0u64];
+            values[0u64] = values[last];
+            values[last] = top;
+            sift_down_max_heap_u32(values, last, 0u64, last);
+            drain_max_heap_u32_loop(values, last)
+        }
+    }
+}
+
+machine dedup_sorted_u32_loop(
+    values: @mutable [u32],
+    count: u64,
+    read_idx: u64,
+    write_idx: u64
+) -> u64
+    requires count <= values.length
+    requires read_idx <= count
+    requires write_idx > 0u64 && write_idx <= read_idx
+    ensures result <= count
+    terminates by count - read_idx
+{
+    transition (read_idx < count) {
+        false -> write_idx,
+        true -> {
+            let cur: u32 = values[read_idx];
+            let prev: u32 = values[write_idx - 1u64];
+            match cur == prev {
+                true -> dedup_sorted_u32_loop(values, count, read_idx + 1u64, write_idx),
+                false -> {
+                    values[write_idx] = cur;
+                    dedup_sorted_u32_loop(values, count, read_idx + 1u64, write_idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// Hybrid O(N log N) sort + in-place dedup for `values[0..count]` with O(N) sorted fast path,
+// insertion sort for small counts (`<= 24`), and max-heap heapsort for larger counts (`> 24`).
+public machine sort_and_dedup_u32(
+    values: @mutable [u32],
+    count: u64
+) -> u64
+    requires count <= values.length
+    ensures result <= count
+{
+    match count <= 1u64 {
+        true -> count,
+        false -> {
+            match is_sorted_u32_loop(@values[..], count, 0u64) {
+                true -> {},
+                false ->
+                    match count <= 24u64 {
+                        true -> insertion_sort_u32_loop(values, count, 1u64),
+                        false -> {
+                            build_max_heap_u32_loop(values, count, count / 2u64);
+                            drain_max_heap_u32_loop(values, count)
+                        }
+                    }
+            };
+            dedup_sorted_u32_loop(values, count, 1u64, 1u64)
+        }
+    }
+}
+
+// 1:1 port of Rust `expand_aliased_written_places`: maintains a sorted, deduplicated
+// `written_places[0..result]` prefix and checks alias membership in O(log W) per edge
+// across transitive fixpoint rounds.
+public machine expand_aliased_written_places_sorted(
+    aliases: @[DescriptorAlias],
+    written_places: @mutable [u32],
+    written_count: u64,
+    has_opaque_write: bool
+) -> u64
+    requires written_count <= written_places.length
+    ensures result <= written_places.length
+{
+    let initial_unique: u64 = sort_and_dedup_u32(written_places, written_count);
+    match has_opaque_write || aliases.length == 0u64 || initial_unique == 0u64 {
+        true -> initial_unique,
+        false -> {
+            let max_capacity: u64 = written_places.length;
+            expand_sorted_fixpoint(aliases, written_places, initial_unique, max_capacity, aliases.length)
+        }
+    }
+
+    machine append_if_room(
+        written_places: @mutable [u32],
+        current_count: u64,
+        max_capacity: u64,
+        place_id: u32
+    ) -> u64
+        requires max_capacity == written_places.length
+        requires current_count <= max_capacity
+        ensures result >= current_count && result <= max_capacity
+    {
+        match current_count < max_capacity {
+            true -> {
+                written_places[current_count] = place_id;
+                current_count + 1u64
+            },
+            false -> current_count
+        }
+    }
+
+    machine collect_round(
+        aliases: @[DescriptorAlias],
+        written_places: @mutable [u32],
+        sorted_count: u64,
+        current_count: u64,
+        max_capacity: u64,
+        alias_index: u64
+    ) -> u64
+        requires max_capacity == written_places.length
+        requires sorted_count <= current_count && current_count <= max_capacity
+        requires alias_index <= aliases.length
+        ensures result >= sorted_count && result <= max_capacity
+        terminates by aliases.length - alias_index
+    {
+        transition (alias_index < aliases.length) {
+            false -> current_count,
+            true -> {
+                let alias: DescriptorAlias = aliases[alias_index];
+                let access_written: bool = binary_search_sorted_u32(@written_places[..], sorted_count, alias.access_place);
+                let root_written: bool = binary_search_sorted_u32(@written_places[..], sorted_count, alias.root_place);
+                let next_count: u64 = match access_written && !root_written {
+                    true -> append_if_room(written_places, current_count, max_capacity, alias.root_place),
+                    false ->
+                        match root_written && !access_written {
+                            true -> append_if_room(written_places, current_count, max_capacity, alias.access_place),
+                            false -> current_count
+                        }
+                };
+                collect_round(aliases, written_places, sorted_count, next_count, max_capacity, alias_index + 1u64)
+            }
+        }
+    }
+
+    machine expand_sorted_fixpoint(
+        aliases: @[DescriptorAlias],
+        written_places: @mutable [u32],
+        sorted_count: u64,
+        max_capacity: u64,
+        remaining_rounds: u64
+    ) -> u64
+        requires max_capacity == written_places.length
+        requires sorted_count <= max_capacity
+        ensures result <= max_capacity
+        terminates by remaining_rounds
+    {
+        transition (remaining_rounds == 0u64) {
+            true -> sorted_count,
+            false -> {
+                let appended_count: u64 = collect_round(aliases, written_places, sorted_count, sorted_count, max_capacity, 0u64);
+                match appended_count == sorted_count {
+                    true -> sorted_count,
+                    false -> {
+                        let next_sorted: u64 = sort_and_dedup_u32(written_places, appended_count);
+                        match next_sorted == sorted_count {
+                            true -> next_sorted,
+                            false -> expand_sorted_fixpoint(aliases, written_places, next_sorted, max_capacity, remaining_rounds - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of Rust `DescriptorMutability::is_function_immutable` over sorted
+// `written_places[0..written_place_count]` and `written_slots[0..written_slot_count]`
+// using O(log N) binary search.
+public machine is_descriptor_function_immutable_sorted(
+    place_id: u32,
+    has_local_slot: bool,
+    local_slot: u32,
+    has_opaque_write: bool,
+    has_any_call: bool,
+    written_places: @[u32],
+    written_place_count: u64,
+    written_slots: @[u32],
+    written_slot_count: u64
+) -> bool
+    requires written_place_count <= written_places.length
+    requires written_slot_count <= written_slots.length
+{
+    match has_opaque_write || binary_search_sorted_u32(written_places, written_place_count, place_id) {
+        true -> false,
+        false ->
+            match has_local_slot {
+                false -> true,
+                true -> !has_any_call && !binary_search_sorted_u32(written_slots, written_slot_count, local_slot)
+            }
+    }
+}
+
 // 1:1 port of `resolve_substitution` bounded path compression.
 public machine resolve_substitution_chain(
     substitutions: @[u32],

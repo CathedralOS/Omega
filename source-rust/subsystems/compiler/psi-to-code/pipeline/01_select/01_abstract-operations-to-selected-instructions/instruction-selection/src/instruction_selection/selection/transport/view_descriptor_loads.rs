@@ -865,24 +865,8 @@ impl DescriptorMutability {
             result.written_places.sort_unstable();
         }
         result.written_places.dedup();
-        if !result.has_opaque_write
-            && !result.aliases.is_empty()
-            && !result.written_places.is_empty()
-        {
-            let mut extra = Vec::new();
-            for &(access_place, root_place) in &result.aliases {
-                if result.written_places.binary_search(&access_place).is_ok() {
-                    extra.push(root_place);
-                }
-                if result.written_places.binary_search(&root_place).is_ok() {
-                    extra.push(access_place);
-                }
-            }
-            if !extra.is_empty() {
-                result.written_places.extend(extra);
-                result.written_places.sort_unstable();
-                result.written_places.dedup();
-            }
+        if !result.has_opaque_write {
+            expand_aliased_written_places(&result.aliases, &mut result.written_places);
         }
         if !result.written_slots.is_sorted() {
             result.written_slots.sort_unstable();
@@ -894,7 +878,37 @@ impl DescriptorMutability {
     fn aliases_place(&self, written: PlaceId, root: PlaceId) -> bool {
         self.aliases.binary_search(&(written, root)).is_ok()
     }
+}
 
+fn expand_aliased_written_places(
+    aliases: &[(PlaceId, PlaceId)],
+    written_places: &mut Vec<PlaceId>,
+) {
+    if aliases.is_empty() || written_places.is_empty() {
+        return;
+    }
+    let mut extra = Vec::new();
+    loop {
+        extra.clear();
+        for &(access_place, root_place) in aliases {
+            let access_written = written_places.binary_search(&access_place).is_ok();
+            let root_written = written_places.binary_search(&root_place).is_ok();
+            if access_written && !root_written {
+                extra.push(root_place);
+            } else if root_written && !access_written {
+                extra.push(access_place);
+            }
+        }
+        if extra.is_empty() {
+            break;
+        }
+        written_places.extend(extra.iter().copied());
+        written_places.sort_unstable();
+        written_places.dedup();
+    }
+}
+
+impl DescriptorMutability {
     fn record_instruction(
         &mut self,
         inst: &SelectedInstruction,
@@ -1814,6 +1828,7 @@ fn compute_base_views(
     let mut base_view: Vec<Option<(PlaceId, Option<LocalStorageSlotId>)>> = vec![None; vreg_count];
 
     // Seed entry structural parameters pointing to borrowed view descriptors.
+    let mut any_seeded = false;
     for vreg in &function.virtual_registers {
         if let VirtualRegisterOrigin::StructuralParameter { place, .. } = vreg.origin
             && view_places.binary_search(&place).is_ok()
@@ -1821,6 +1836,7 @@ fn compute_base_views(
             && let Some(slot) = base_view.get_mut(vreg.id.0 as usize)
         {
             *slot = Some((place, None));
+            any_seeded = true;
         }
     }
 
@@ -1848,6 +1864,7 @@ fn compute_base_views(
                         && let Some(entry) = base_view.get_mut(dst.0 as usize)
                     {
                         *entry = Some((place, Some(slot)));
+                        any_seeded = true;
                     }
                 }
                 SelectedInstructionKind::CopyI64
@@ -1882,7 +1899,7 @@ fn compute_base_views(
             }
         }
     }
-    if copy_edges.is_empty() && edge_bindings.is_empty() {
+    if !any_seeded || (copy_edges.is_empty() && edge_bindings.is_empty()) {
         return base_view;
     }
     let vreg_count = base_view.len();
@@ -1893,123 +1910,153 @@ fn compute_base_views(
         return base_view;
     }
 
-    // Outgoing CSR over SSA `CopyI64` edges keyed by `src`.
-    let mut copy_offsets = vec![0u32; vreg_count + 1];
-    for &(src, dst) in &copy_edges {
-        let src_idx = src.0 as usize;
-        let dst_idx = dst.0 as usize;
-        if src_idx < vreg_count && dst_idx < vreg_count {
-            copy_offsets[src_idx + 1] += 1;
-        }
-    }
-    for vreg_index in 0..vreg_count {
-        copy_offsets[vreg_index + 1] += copy_offsets[vreg_index];
-    }
-    let mut copy_cursor = copy_offsets[..vreg_count].to_vec();
-    let mut copy_targets = vec![0u32; copy_offsets[vreg_count] as usize];
-    for &(src, dst) in &copy_edges {
-        let src_idx = src.0 as usize;
-        let dst_idx = dst.0 as usize;
-        if src_idx < vreg_count && dst_idx < vreg_count {
-            let slot = copy_cursor[src_idx] as usize;
-            copy_targets[slot] = dst.0;
-            copy_cursor[src_idx] += 1;
-        }
-    }
-
-    // Argument-to-parameter readiness CSR over distinct non-self `(param, arg)` bindings.
-    edge_bindings.retain(|&(param, arg)| param != arg);
-    edge_bindings.sort_unstable();
-    edge_bindings.dedup();
-    let mut param_vregs: Vec<u32> = Vec::new();
-    let mut param_remaining: Vec<u32> = Vec::new();
-    let mut arg_offsets = vec![0u32; vreg_count + 1];
-    let mut arg_watch_pairs: Vec<(u32, u32)> = Vec::with_capacity(edge_bindings.len());
-    for chunk in edge_bindings.chunk_by(|a, b| a.0 == b.0) {
-        let param_u32 = chunk[0].0.0;
-        let param_idx = param_u32 as usize;
-        if param_idx >= vreg_count || base_view[param_idx].is_some() {
-            continue;
-        }
-        let param_slot = param_vregs.len() as u32;
-        param_vregs.push(param_u32);
-        param_remaining.push(chunk.len() as u32);
-        for &(_, arg) in chunk {
-            let arg_idx = arg.0 as usize;
-            if arg_idx < vreg_count {
-                arg_offsets[arg_idx + 1] += 1;
-                arg_watch_pairs.push((arg.0, param_slot));
+    // Outgoing CSR over SSA `CopyI64` edges keyed by `src` (built in place without a cursor Vec).
+    let (copy_offsets, copy_targets) = if copy_edges.is_empty() {
+        (Vec::new(), Vec::new())
+    } else {
+        let mut copy_offsets = vec![0u32; vreg_count + 1];
+        for &(src, dst) in &copy_edges {
+            let src_idx = src.0 as usize;
+            let dst_idx = dst.0 as usize;
+            if src_idx < vreg_count && dst_idx < vreg_count {
+                copy_offsets[src_idx + 1] += 1;
             }
         }
-    }
-    let param_count = param_vregs.len();
-    for vreg_index in 0..vreg_count {
-        arg_offsets[vreg_index + 1] += arg_offsets[vreg_index];
-    }
-    let mut arg_cursor = arg_offsets[..vreg_count].to_vec();
-    let mut arg_watchers = vec![0u32; arg_offsets[vreg_count] as usize];
-    for (arg_u32, param_slot) in arg_watch_pairs {
-        let arg_idx = arg_u32 as usize;
-        let slot = arg_cursor[arg_idx] as usize;
-        arg_watchers[slot] = param_slot;
-        arg_cursor[arg_idx] += 1;
+        for vreg_index in 0..vreg_count {
+            copy_offsets[vreg_index + 1] += copy_offsets[vreg_index];
+        }
+        let mut copy_targets = vec![0u32; copy_offsets[vreg_count] as usize];
+        for &(src, dst) in &copy_edges {
+            let src_idx = src.0 as usize;
+            let dst_idx = dst.0 as usize;
+            if src_idx < vreg_count && dst_idx < vreg_count {
+                let slot = copy_offsets[src_idx] as usize;
+                copy_targets[slot] = dst.0;
+                copy_offsets[src_idx] += 1;
+            }
+        }
+        copy_offsets.copy_within(0..vreg_count, 1);
+        copy_offsets[0] = 0;
+        (copy_offsets, copy_targets)
+    };
+
+    // Argument-to-parameter readiness CSR over distinct non-self `(param, arg)` bindings
+    // (built in place without an auxiliary cursor Vec).
+    let mut param_vregs: Vec<u32> = Vec::new();
+    let mut param_remaining: Vec<u32> = Vec::new();
+    let (arg_offsets, arg_watchers) = if edge_bindings.is_empty() {
+        (Vec::new(), Vec::new())
+    } else {
+        edge_bindings.retain(|&(param, arg)| param != arg);
+        if edge_bindings.is_empty() {
+            (Vec::new(), Vec::new())
+        } else {
+            if !edge_bindings.is_sorted() {
+                edge_bindings.sort_unstable();
+            }
+            edge_bindings.dedup();
+            let mut arg_offsets = vec![0u32; vreg_count + 1];
+            let mut arg_watch_pairs: Vec<(u32, u32)> = Vec::with_capacity(edge_bindings.len());
+            for chunk in edge_bindings.chunk_by(|a, b| a.0 == b.0) {
+                let param_u32 = chunk[0].0.0;
+                let param_idx = param_u32 as usize;
+                if param_idx >= vreg_count || base_view[param_idx].is_some() {
+                    continue;
+                }
+                let param_slot = param_vregs.len() as u32;
+                param_vregs.push(param_u32);
+                param_remaining.push(chunk.len() as u32);
+                for &(_, arg) in chunk {
+                    let arg_idx = arg.0 as usize;
+                    if arg_idx < vreg_count {
+                        arg_offsets[arg_idx + 1] += 1;
+                        arg_watch_pairs.push((arg.0, param_slot));
+                    }
+                }
+            }
+            if arg_watch_pairs.is_empty() {
+                (Vec::new(), Vec::new())
+            } else {
+                for vreg_index in 0..vreg_count {
+                    arg_offsets[vreg_index + 1] += arg_offsets[vreg_index];
+                }
+                let mut arg_watchers = vec![0u32; arg_offsets[vreg_count] as usize];
+                for (arg_u32, param_slot) in arg_watch_pairs {
+                    let arg_idx = arg_u32 as usize;
+                    let slot = arg_offsets[arg_idx] as usize;
+                    arg_watchers[slot] = param_slot;
+                    arg_offsets[arg_idx] += 1;
+                }
+                arg_offsets.copy_within(0..vreg_count, 1);
+                arg_offsets[0] = 0;
+                (arg_offsets, arg_watchers)
+            }
+        }
+    };
+    if copy_targets.is_empty() && arg_watchers.is_empty() {
+        return base_view;
     }
 
     // Propagate immutable view bases through SSA copies and uniform block parameters in O(V + C + B).
+    let param_count = param_vregs.len();
     let mut param_agreed: Vec<Option<(PlaceId, Option<LocalStorageSlotId>)>> =
         vec![None; param_count];
     let mut param_conflicted = vec![false; param_count];
-    let mut worklist: std::collections::VecDeque<u32> = std::collections::VecDeque::new();
+    let has_outgoing = |idx: usize| -> bool {
+        (!copy_offsets.is_empty() && copy_offsets[idx] < copy_offsets[idx + 1])
+            || (!arg_offsets.is_empty() && arg_offsets[idx] < arg_offsets[idx + 1])
+    };
+    let mut worklist: Vec<u32> = Vec::new();
     for (vreg_index, entry) in base_view.iter().enumerate() {
-        if entry.is_some()
-            && (copy_offsets[vreg_index] < copy_offsets[vreg_index + 1]
-                || arg_offsets[vreg_index] < arg_offsets[vreg_index + 1])
-        {
-            worklist.push_back(vreg_index as u32);
+        if entry.is_some() && has_outgoing(vreg_index) {
+            worklist.push(vreg_index as u32);
         }
     }
-    while let Some(src_u32) = worklist.pop_front() {
+    let mut head = 0usize;
+    while head < worklist.len() {
+        let src_u32 = worklist[head];
+        head += 1;
         let src_index = src_u32 as usize;
         let Some(view) = base_view[src_index] else {
             continue;
         };
-        let copy_start = copy_offsets[src_index] as usize;
-        let copy_end = copy_offsets[src_index + 1] as usize;
-        for &dst_u32 in &copy_targets[copy_start..copy_end] {
-            let dst_index = dst_u32 as usize;
-            if base_view[dst_index].is_none() {
-                base_view[dst_index] = Some(view);
-                if copy_offsets[dst_index] < copy_offsets[dst_index + 1]
-                    || arg_offsets[dst_index] < arg_offsets[dst_index + 1]
-                {
-                    worklist.push_back(dst_u32);
+        if !copy_offsets.is_empty() {
+            let copy_start = copy_offsets[src_index] as usize;
+            let copy_end = copy_offsets[src_index + 1] as usize;
+            for &dst_u32 in &copy_targets[copy_start..copy_end] {
+                let dst_index = dst_u32 as usize;
+                if base_view[dst_index].is_none() {
+                    base_view[dst_index] = Some(view);
+                    if has_outgoing(dst_index) {
+                        worklist.push(dst_u32);
+                    }
                 }
             }
         }
-        let arg_start = arg_offsets[src_index] as usize;
-        let arg_end = arg_offsets[src_index + 1] as usize;
-        for &param_slot_u32 in &arg_watchers[arg_start..arg_end] {
-            let param_slot = param_slot_u32 as usize;
-            let param_u32 = param_vregs[param_slot];
-            let param_idx = param_u32 as usize;
-            if param_conflicted[param_slot] || base_view[param_idx].is_some() {
-                continue;
-            }
-            match param_agreed[param_slot] {
-                None => param_agreed[param_slot] = Some(view),
-                Some(prev) if prev == view => {}
-                Some(_) => {
-                    param_conflicted[param_slot] = true;
+        if !arg_offsets.is_empty() {
+            let arg_start = arg_offsets[src_index] as usize;
+            let arg_end = arg_offsets[src_index + 1] as usize;
+            for &param_slot_u32 in &arg_watchers[arg_start..arg_end] {
+                let param_slot = param_slot_u32 as usize;
+                let param_u32 = param_vregs[param_slot];
+                let param_idx = param_u32 as usize;
+                if param_conflicted[param_slot] || base_view[param_idx].is_some() {
                     continue;
                 }
-            }
-            param_remaining[param_slot] -= 1;
-            if param_remaining[param_slot] == 0 {
-                base_view[param_idx] = Some(view);
-                if copy_offsets[param_idx] < copy_offsets[param_idx + 1]
-                    || arg_offsets[param_idx] < arg_offsets[param_idx + 1]
-                {
-                    worklist.push_back(param_u32);
+                match param_agreed[param_slot] {
+                    None => param_agreed[param_slot] = Some(view),
+                    Some(prev) if prev == view => {}
+                    Some(_) => {
+                        param_conflicted[param_slot] = true;
+                        continue;
+                    }
+                }
+                param_remaining[param_slot] -= 1;
+                if param_remaining[param_slot] == 0 {
+                    base_view[param_idx] = Some(view);
+                    if has_outgoing(param_idx) {
+                        worklist.push(param_u32);
+                    }
                 }
             }
         }
@@ -3827,6 +3874,17 @@ mod euler_dominator_tests {
         assert!(dup_lookup.unique(id7).is_none());
         assert_eq!(dup_lookup.find_declaration(id7).map(|r| r.id), Some(id7));
         assert_eq!(dup_lookup.unique(id5).map(|r| r.id), Some(id5));
+    }
+
+    #[test]
+    fn expand_aliased_written_places_propagates_sibling_chains_to_fixpoint() {
+        let p = |raw: u64| semantic_vocabulary::PlaceId::new(raw).unwrap();
+        // Reverse-ordered sibling alias chain: (203, 202), (202, 200), (201, 200).
+        // Writing 201 must transitively mark 200, 202, and 203.
+        let aliases = [(p(203), p(202)), (p(202), p(200)), (p(201), p(200))];
+        let mut written = vec![p(201)];
+        super::expand_aliased_written_places(&aliases, &mut written);
+        assert_eq!(written, vec![p(200), p(201), p(202), p(203)]);
     }
 }
 
