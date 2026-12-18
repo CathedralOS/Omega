@@ -313,32 +313,32 @@ public machine close_native_parameter_telescope(
     machine sift_down_ordinals(
         arr: @mutable [NativeParamGeometry],
         root: u64,
-        heap_len: u64,
-        fuel: u64
+        heap_len: u64
     )
         requires heap_len <= arr.length && root < heap_len
-        terminates by fuel
+        terminates by heap_len - root
     {
-        match fuel > 0u64 && root <= 4611686018427387903u64 {
+        let tail_count: u64 = heap_len - root;
+        transition tail_count > root + 1u64 {
             true -> {
-                let doubled: u64 = root + root;
-                let left: u64 = doubled + 1u64;
-                match left < heap_len {
+                let rem_after_left: u64 = tail_count - (root + 1u64);
+                let left: u64 = heap_len - rem_after_left;
+                let largest: u64 = match rem_after_left > 1u64 {
                     true -> {
-                        let right: u64 = left + 1u64;
-                        let largest: u64 = match right < heap_len && arr[right].native_ordinal > arr[left].native_ordinal {
+                        let right: u64 = heap_len - (rem_after_left - 1u64);
+                        match arr[right].native_ordinal > arr[left].native_ordinal {
                             true -> right,
                             _ -> left
-                        };
-                        match arr[largest].native_ordinal > arr[root].native_ordinal {
-                            true -> {
-                                let tmp: NativeParamGeometry = arr[root];
-                                arr[root] = arr[largest];
-                                arr[largest] = tmp;
-                                sift_down_ordinals(arr, largest, heap_len, fuel - 1u64)
-                            },
-                            _ -> {}
                         }
+                    },
+                    _ -> left
+                };
+                match largest > root && heap_len - largest < heap_len - root && arr[largest].native_ordinal > arr[root].native_ordinal {
+                    true -> {
+                        let tmp: NativeParamGeometry = arr[root];
+                        arr[root] = arr[largest];
+                        arr[largest] = tmp;
+                        sift_down_ordinals(arr, largest, heap_len)
                     },
                     _ -> {}
                 }
@@ -359,7 +359,7 @@ public machine close_native_parameter_telescope(
             true -> {},
             _ -> {
                 let root: u64 = remaining - 1u64;
-                sift_down_ordinals(arr, root, len, 64u64);
+                sift_down_ordinals(arr, root, len);
                 heapify_ordinals(arr, len, root)
             }
         }
@@ -379,7 +379,7 @@ public machine close_native_parameter_telescope(
                 let max_elem: NativeParamGeometry = arr[0u64];
                 arr[0u64] = arr[last];
                 arr[last] = max_elem;
-                sift_down_ordinals(arr, 0u64, last, 64u64);
+                sift_down_ordinals(arr, 0u64, last);
                 drain_heap_ordinals(arr, last)
             }
         }

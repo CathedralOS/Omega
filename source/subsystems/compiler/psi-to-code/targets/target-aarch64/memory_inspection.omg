@@ -260,8 +260,6 @@ machine classify_transfer(
     }
 }
 
-const HEAPSORT_MAX_ROOT: u64 = 4611686018427387903u64;
-
 machine range_less_than(
     left: StoreByteRange,
     right: StoreByteRange
@@ -341,36 +339,32 @@ machine sort_store_byte_ranges(
     machine sift_down_ranges(
         entries: @mutable [StoreByteRange],
         root: u64,
-        heap_len: u64,
-        fuel: u64
+        heap_len: u64
     )
         requires heap_len <= entries.length && root < heap_len
-        terminates by fuel
+        terminates by heap_len - root
     {
-        transition fuel > 0u64 && root <= HEAPSORT_MAX_ROOT {
+        let tail_count: u64 = heap_len - root;
+        transition tail_count > root + 1u64 {
             true -> {
-                let doubled: u64 = root + root;
-                let left: u64 = doubled + 1u64;
-                transition left < heap_len {
+                let rem_after_left: u64 = tail_count - (root + 1u64);
+                let left: u64 = heap_len - rem_after_left;
+                let largest: u64 = match rem_after_left > 1u64 {
                     true -> {
-                        let right: u64 = left + 1u64;
-                        let largest: u64 = match right < heap_len {
-                            true ->
-                                match range_greater_than(entries[right], entries[left]) {
-                                    true -> right,
-                                    false -> left
-                                },
+                        let right: u64 = heap_len - (rem_after_left - 1u64);
+                        match range_greater_than(entries[right], entries[left]) {
+                            true -> right,
                             false -> left
-                        };
-                        transition range_greater_than(entries[largest], entries[root]) {
-                            true -> {
-                                let saved: StoreByteRange = entries[root];
-                                entries[root] = entries[largest];
-                                entries[largest] = saved;
-                                sift_down_ranges(entries, largest, heap_len, fuel - 1u64)
-                            },
-                            false -> {}
                         }
+                    },
+                    false -> left
+                };
+                match largest > root && heap_len - largest < heap_len - root && range_greater_than(entries[largest], entries[root]) {
+                    true -> {
+                        let saved: StoreByteRange = entries[root];
+                        entries[root] = entries[largest];
+                        entries[largest] = saved;
+                        sift_down_ranges(entries, largest, heap_len)
                     },
                     false -> {}
                 }
@@ -390,7 +384,7 @@ machine sort_store_byte_ranges(
         transition remaining > 0u64 {
             true -> {
                 let idx: u64 = remaining - 1u64;
-                sift_down_ranges(entries, idx, count, 64u64);
+                sift_down_ranges(entries, idx, count);
                 heapify_ranges(entries, count, idx)
             },
             false -> {}
@@ -410,7 +404,7 @@ machine sort_store_byte_ranges(
                 let max_entry: StoreByteRange = entries[0u64];
                 entries[0u64] = entries[last];
                 entries[last] = max_entry;
-                sift_down_ranges(entries, 0u64, last, 64u64);
+                sift_down_ranges(entries, 0u64, last);
                 extract_ranges(entries, last)
             },
             false -> {}

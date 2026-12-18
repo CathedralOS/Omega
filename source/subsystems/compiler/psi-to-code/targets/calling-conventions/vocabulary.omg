@@ -217,8 +217,6 @@ public machine machine_state_for_register(
     }
 }
 
-const HEAPSORT_MAX_ROOT: u64 = 4611686018427387903u64;
-
 // Canonicalizes `regs[0..len]` by `register_code` ascending and deduplicates in place.
 public machine canonicalize_register_set(
     regs: @mutable [|na|::MachineRegister],
@@ -260,32 +258,32 @@ public machine canonicalize_register_set(
     machine sift_down_regs(
         regs: @mutable [|na|::MachineRegister],
         root: u64,
-        heap_len: u64,
-        fuel: u64
+        heap_len: u64
     )
         requires heap_len <= regs.length && root < heap_len
-        terminates by fuel
+        terminates by heap_len - root
     {
-        match fuel > 0u64 && root <= HEAPSORT_MAX_ROOT {
+        let tail_count: u64 = heap_len - root;
+        transition tail_count > root + 1u64 {
             true -> {
-                let doubled: u64 = root + root;
-                let left: u64 = doubled + 1u64;
-                match left < heap_len {
+                let rem_after_left: u64 = tail_count - (root + 1u64);
+                let left: u64 = heap_len - rem_after_left;
+                let largest: u64 = match rem_after_left > 1u64 {
                     true -> {
-                        let right: u64 = left + 1u64;
-                        let largest: u64 = match right < heap_len && register_code(regs[right]) > register_code(regs[left]) {
+                        let right: u64 = heap_len - (rem_after_left - 1u64);
+                        match register_code(regs[right]) > register_code(regs[left]) {
                             true -> right,
                             _ -> left
-                        };
-                        match register_code(regs[largest]) > register_code(regs[root]) {
-                            true -> {
-                                let tmp: |na|::MachineRegister = regs[root];
-                                regs[root] = regs[largest];
-                                regs[largest] = tmp;
-                                sift_down_regs(regs, largest, heap_len, fuel - 1u64)
-                            },
-                            _ -> {}
                         }
+                    },
+                    _ -> left
+                };
+                match largest > root && heap_len - largest < heap_len - root && register_code(regs[largest]) > register_code(regs[root]) {
+                    true -> {
+                        let tmp: |na|::MachineRegister = regs[root];
+                        regs[root] = regs[largest];
+                        regs[largest] = tmp;
+                        sift_down_regs(regs, largest, heap_len)
                     },
                     _ -> {}
                 }
@@ -306,7 +304,7 @@ public machine canonicalize_register_set(
             true -> {},
             _ -> {
                 let root: u64 = remaining - 1u64;
-                sift_down_regs(regs, root, len, 64u64);
+                sift_down_regs(regs, root, len);
                 heapify_regs(regs, len, root)
             }
         }
@@ -326,7 +324,7 @@ public machine canonicalize_register_set(
                 let max_elem: |na|::MachineRegister = regs[0u64];
                 regs[0u64] = regs[last];
                 regs[last] = max_elem;
-                sift_down_regs(regs, 0u64, last, 64u64);
+                sift_down_regs(regs, 0u64, last);
                 drain_heap_regs(regs, last)
             }
         }

@@ -378,36 +378,32 @@ machine scope_opens_is_sorted_loop(
 machine scope_opens_sift_down(
     entries: @mutable [ScopeOpenEntry],
     root: u64,
-    heap_len: u64,
-    steps_remaining: u64
+    heap_len: u64
 )
     requires heap_len <= entries.length && root < heap_len
-    terminates by steps_remaining
+    terminates by heap_len - root
 {
-    transition steps_remaining > 0u64 && root < 4611686018427387903u64 {
+    let tail_count: u64 = heap_len - root;
+    transition tail_count > root + 1u64 {
         true -> {
-            let left: u64 = root * 2u64 + 1u64;
-            let right: u64 = left + 1u64;
-            let best_left: u64 = match left < heap_len {
-                true -> match scope_open_comes_after(entries[left], entries[root]) {
-                    true -> left,
-                    false -> root
+            let rem_after_left: u64 = tail_count - (root + 1u64);
+            let left: u64 = heap_len - rem_after_left;
+            let best: u64 = match rem_after_left > 1u64 {
+                true -> {
+                    let right: u64 = heap_len - (rem_after_left - 1u64);
+                    match scope_open_comes_after(entries[right], entries[left]) {
+                        true -> right,
+                        false -> left
+                    }
                 },
-                false -> root
+                false -> left
             };
-            let best: u64 = match right < heap_len {
-                true -> match scope_open_comes_after(entries[right], entries[best_left]) {
-                    true -> right,
-                    false -> best_left
-                },
-                false -> best_left
-            };
-            match best != root {
+            match best > root && heap_len - best < heap_len - root && scope_open_comes_after(entries[best], entries[root]) {
                 true -> {
                     let tmp: ScopeOpenEntry = entries[root];
                     entries[root] = entries[best];
                     entries[best] = tmp;
-                    scope_opens_sift_down(entries, best, heap_len, steps_remaining - 1u64)
+                    scope_opens_sift_down(entries, best, heap_len)
                 },
                 false -> {}
             }
@@ -427,7 +423,7 @@ machine scope_opens_heapify_loop(
     transition idx > 0u64 {
         true -> {
             let parent: u64 = idx - 1u64;
-            scope_opens_sift_down(entries, parent, entry_count, 64u64);
+            scope_opens_sift_down(entries, parent, entry_count);
             scope_opens_heapify_loop(entries, parent, entry_count)
         },
         false -> {}
@@ -447,7 +443,7 @@ machine scope_opens_extract_loop(
             let tmp: ScopeOpenEntry = entries[0u64];
             entries[0u64] = entries[last];
             entries[last] = tmp;
-            scope_opens_sift_down(entries, 0u64, last, 64u64);
+            scope_opens_sift_down(entries, 0u64, last);
             scope_opens_extract_loop(entries, last)
         },
         false -> {}
