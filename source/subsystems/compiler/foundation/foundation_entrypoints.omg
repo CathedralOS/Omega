@@ -1560,3 +1560,657 @@ public machine fe_dependency_reach_resolve_deferred_into(
 {
     |dreach|::dependency_reach_resolve_deferred_into(input_entries, pool, mappings, resolved_spans, out_entries, out_count)
 }
+
+// 71. Unbounded expression_ops & value_operations slice/into entrypoints
+public machine fe_scalar_term_arity_slice(
+    nodes: @[|sterms|::FullScalarNode],
+    projections: @[|sterms|::ScalarReadProjectionEntry],
+    node_index: u64
+) -> u64 {
+    |eops|::scalar_term_arity_slice(nodes, projections, node_index)
+}
+
+public machine fe_cmp_path_slice_ranges_slice(
+    left_segments: @[|sterms|::CanonicalPathSegment],
+    left_start: u64,
+    left_len: u64,
+    right_segments: @[|sterms|::CanonicalPathSegment],
+    right_start: u64,
+    right_len: u64
+) -> u8 {
+    |eops|::cmp_path_slice_ranges_slice(left_segments, left_start, left_len, right_segments, right_start, right_len)
+}
+
+public machine fe_hash_path_slice_range_slice(
+    state: u64,
+    segments: @[|sterms|::CanonicalPathSegment],
+    start: u64,
+    count: u64
+) -> u64 {
+    |eops|::hash_path_slice_range_slice(state, segments, start, count)
+}
+
+public machine fe_scalar_term_cmp_into(
+    left_nodes: @[|sterms|::FullScalarNode],
+    left_projections: @[|sterms|::ScalarReadProjectionEntry],
+    left_path_segments: @[|sterms|::CanonicalPathSegment],
+    left_arguments: @[u16],
+    left_limbs: @[u64],
+    left_root: u16,
+    right_nodes: @[|sterms|::FullScalarNode],
+    right_projections: @[|sterms|::ScalarReadProjectionEntry],
+    right_path_segments: @[|sterms|::CanonicalPathSegment],
+    right_arguments: @[u16],
+    right_limbs: @[u64],
+    right_root: u16,
+    step_budget: u64,
+    steps: @mutable [|eops|::ExprPairStep],
+    overflowed: @mutable bool
+) -> u8 {
+    |eops|::scalar_term_cmp_into(
+        left_nodes,
+        left_projections,
+        left_path_segments,
+        left_arguments,
+        left_limbs,
+        left_root,
+        right_nodes,
+        right_projections,
+        right_path_segments,
+        right_arguments,
+        right_limbs,
+        right_root,
+        step_budget,
+        steps,
+        overflowed
+    )
+}
+
+public machine fe_scalar_term_eq_into(
+    left_nodes: @[|sterms|::FullScalarNode],
+    left_projections: @[|sterms|::ScalarReadProjectionEntry],
+    left_path_segments: @[|sterms|::CanonicalPathSegment],
+    left_arguments: @[u16],
+    left_limbs: @[u64],
+    left_root: u16,
+    right_nodes: @[|sterms|::FullScalarNode],
+    right_projections: @[|sterms|::ScalarReadProjectionEntry],
+    right_path_segments: @[|sterms|::CanonicalPathSegment],
+    right_arguments: @[u16],
+    right_limbs: @[u64],
+    right_root: u16,
+    step_budget: u64,
+    steps: @mutable [|eops|::ExprPairStep],
+    overflowed: @mutable bool
+) -> bool {
+    |eops|::scalar_term_eq_into(
+        left_nodes,
+        left_projections,
+        left_path_segments,
+        left_arguments,
+        left_limbs,
+        left_root,
+        right_nodes,
+        right_projections,
+        right_path_segments,
+        right_arguments,
+        right_limbs,
+        right_root,
+        step_budget,
+        steps,
+        overflowed
+    )
+}
+
+public machine fe_scalar_term_hash_into_slice(
+    seed: u64,
+    nodes: @[|sterms|::FullScalarNode],
+    projections: @[|sterms|::ScalarReadProjectionEntry],
+    path_segments: @[|sterms|::CanonicalPathSegment],
+    arguments: @[u16],
+    limbs: @[u64],
+    root: u16,
+    step_budget: u64,
+    hash_stack: @mutable [u16],
+    overflowed: @mutable bool
+) -> u64 {
+    |eops|::scalar_term_hash_into_slice(seed, nodes, projections, path_segments, arguments, limbs, root, step_budget, hash_stack, overflowed)
+}
+
+public machine fe_scalar_term_hash_slice(
+    nodes: @[|sterms|::FullScalarNode],
+    projections: @[|sterms|::ScalarReadProjectionEntry],
+    path_segments: @[|sterms|::CanonicalPathSegment],
+    arguments: @[u16],
+    limbs: @[u64],
+    root: u16,
+    step_budget: u64,
+    hash_stack: @mutable [u16],
+    overflowed: @mutable bool
+) -> u64 {
+    |eops|::scalar_term_hash_slice(nodes, projections, path_segments, arguments, limbs, root, step_budget, hash_stack, overflowed)
+}
+
+public machine fe_integer_math_cmp_into(
+    left_math_nodes: @[|sterms|::MathNode],
+    left_scalar_nodes: @[|sterms|::FullScalarNode],
+    left_scalar_projections: @[|sterms|::ScalarReadProjectionEntry],
+    left_scalar_path_segments: @[|sterms|::CanonicalPathSegment],
+    left_scalar_arguments: @[u16],
+    left_scalar_limbs: @[u64],
+    left_root: u16,
+    right_math_nodes: @[|sterms|::MathNode],
+    right_scalar_nodes: @[|sterms|::FullScalarNode],
+    right_scalar_projections: @[|sterms|::ScalarReadProjectionEntry],
+    right_scalar_path_segments: @[|sterms|::CanonicalPathSegment],
+    right_scalar_arguments: @[u16],
+    right_scalar_limbs: @[u64],
+    right_root: u16,
+    step_budget: u64,
+    math_steps: @mutable [|eops|::ExprPairStep],
+    scalar_steps: @mutable [|eops|::ExprPairStep],
+    overflowed: @mutable bool
+) -> u8 {
+    |eops|::integer_math_cmp_into(
+        left_math_nodes,
+        left_scalar_nodes,
+        left_scalar_projections,
+        left_scalar_path_segments,
+        left_scalar_arguments,
+        left_scalar_limbs,
+        left_root,
+        right_math_nodes,
+        right_scalar_nodes,
+        right_scalar_projections,
+        right_scalar_path_segments,
+        right_scalar_arguments,
+        right_scalar_limbs,
+        right_root,
+        step_budget,
+        math_steps,
+        scalar_steps,
+        overflowed
+    )
+}
+
+public machine fe_integer_math_eq_into(
+    left_math_nodes: @[|sterms|::MathNode],
+    left_scalar_nodes: @[|sterms|::FullScalarNode],
+    left_scalar_projections: @[|sterms|::ScalarReadProjectionEntry],
+    left_scalar_path_segments: @[|sterms|::CanonicalPathSegment],
+    left_scalar_arguments: @[u16],
+    left_scalar_limbs: @[u64],
+    left_root: u16,
+    right_math_nodes: @[|sterms|::MathNode],
+    right_scalar_nodes: @[|sterms|::FullScalarNode],
+    right_scalar_projections: @[|sterms|::ScalarReadProjectionEntry],
+    right_scalar_path_segments: @[|sterms|::CanonicalPathSegment],
+    right_scalar_arguments: @[u16],
+    right_scalar_limbs: @[u64],
+    right_root: u16,
+    step_budget: u64,
+    math_steps: @mutable [|eops|::ExprPairStep],
+    scalar_steps: @mutable [|eops|::ExprPairStep],
+    overflowed: @mutable bool
+) -> bool {
+    |eops|::integer_math_eq_into(
+        left_math_nodes,
+        left_scalar_nodes,
+        left_scalar_projections,
+        left_scalar_path_segments,
+        left_scalar_arguments,
+        left_scalar_limbs,
+        left_root,
+        right_math_nodes,
+        right_scalar_nodes,
+        right_scalar_projections,
+        right_scalar_path_segments,
+        right_scalar_arguments,
+        right_scalar_limbs,
+        right_root,
+        step_budget,
+        math_steps,
+        scalar_steps,
+        overflowed
+    )
+}
+
+public machine fe_integer_math_hash_into_slice(
+    seed: u64,
+    math_nodes: @[|sterms|::MathNode],
+    scalar_nodes: @[|sterms|::FullScalarNode],
+    scalar_projections: @[|sterms|::ScalarReadProjectionEntry],
+    scalar_path_segments: @[|sterms|::CanonicalPathSegment],
+    scalar_arguments: @[u16],
+    scalar_limbs: @[u64],
+    root: u16,
+    step_budget: u64,
+    math_hash_stack: @mutable [u16],
+    scalar_hash_stack: @mutable [u16],
+    overflowed: @mutable bool
+) -> u64 {
+    |eops|::integer_math_hash_into_slice(
+        seed,
+        math_nodes,
+        scalar_nodes,
+        scalar_projections,
+        scalar_path_segments,
+        scalar_arguments,
+        scalar_limbs,
+        root,
+        step_budget,
+        math_hash_stack,
+        scalar_hash_stack,
+        overflowed
+    )
+}
+
+public machine fe_integer_math_hash_slice(
+    math_nodes: @[|sterms|::MathNode],
+    scalar_nodes: @[|sterms|::FullScalarNode],
+    scalar_projections: @[|sterms|::ScalarReadProjectionEntry],
+    scalar_path_segments: @[|sterms|::CanonicalPathSegment],
+    scalar_arguments: @[u16],
+    scalar_limbs: @[u64],
+    root: u16,
+    step_budget: u64,
+    math_hash_stack: @mutable [u16],
+    scalar_hash_stack: @mutable [u16],
+    overflowed: @mutable bool
+) -> u64 {
+    |eops|::integer_math_hash_slice(
+        math_nodes,
+        scalar_nodes,
+        scalar_projections,
+        scalar_path_segments,
+        scalar_arguments,
+        scalar_limbs,
+        root,
+        step_budget,
+        math_hash_stack,
+        scalar_hash_stack,
+        overflowed
+    )
+}
+
+public machine fe_clone_or_substitute_scalar_arena_into(
+    src_nodes: @[|sterms|::FullScalarNode],
+    src_projections: @[|sterms|::ScalarReadProjectionEntry],
+    src_path_segments: @[|sterms|::CanonicalPathSegment],
+    src_arguments: @[u16],
+    src_limbs: @[u64],
+    dst_nodes: @mutable [|sterms|::FullScalarNode],
+    dst_node_len: @mutable u64,
+    dst_projections: @mutable [|sterms|::ScalarReadProjectionEntry],
+    dst_projection_len: @mutable u64,
+    dst_path_segments: @mutable [|sterms|::CanonicalPathSegment],
+    dst_path_segment_len: @mutable u64,
+    dst_arguments: @mutable [u16],
+    dst_argument_len: @mutable u64,
+    dst_limbs: @mutable [u64],
+    dst_limb_len: @mutable u64,
+    remap_nodes: @mutable [u16],
+    mapped_flags: @mutable [bool],
+    enable_substitute: bool,
+    replace_value_id: u64,
+    replacement_dest_node: u16
+) -> u8 {
+    |eops|::clone_or_substitute_scalar_arena_into(
+        src_nodes,
+        src_projections,
+        src_path_segments,
+        src_arguments,
+        src_limbs,
+        dst_nodes,
+        dst_node_len,
+        dst_projections,
+        dst_projection_len,
+        dst_path_segments,
+        dst_path_segment_len,
+        dst_arguments,
+        dst_argument_len,
+        dst_limbs,
+        dst_limb_len,
+        remap_nodes,
+        mapped_flags,
+        enable_substitute,
+        replace_value_id,
+        replacement_dest_node
+    )
+}
+
+public machine fe_normalize_scalar_arena_into(
+    nodes: @mutable [|sterms|::FullScalarNode],
+    node_len: u64,
+    projections: @[|sterms|::ScalarReadProjectionEntry],
+    path_segments: @[|sterms|::CanonicalPathSegment],
+    arguments: @[u16],
+    limbs: @mutable [u64],
+    limb_len: @mutable u64,
+    eval_integers: @mutable [|sterms|::ScalarOptTypedInt],
+    eval_booleans: @mutable [|sterms|::ScalarOptBool],
+    eval_magnitudes: @mutable [|sterms|::EvaluatedMagnitude],
+    eval_limbs: @mutable [u64],
+    eval_limb_len: @mutable u64,
+    tmp_limbs: @mutable [u64],
+    tmp_scratch: @mutable [u64],
+    step_budget: u64,
+    steps: @mutable [|eops|::ExprPairStep],
+    overflowed: @mutable bool
+) -> u64 {
+    |eops|::normalize_scalar_arena_into(
+        nodes,
+        node_len,
+        projections,
+        path_segments,
+        arguments,
+        limbs,
+        limb_len,
+        eval_integers,
+        eval_booleans,
+        eval_magnitudes,
+        eval_limbs,
+        eval_limb_len,
+        tmp_limbs,
+        tmp_scratch,
+        step_budget,
+        steps,
+        overflowed
+    )
+}
+
+public machine fe_full_prop_cmp_into(
+    left_prop_nodes: @[|vids|::FullPropNode],
+    left_prop_children: @[u16],
+    left_math_nodes: @[|sterms|::MathNode],
+    left_scalar_nodes: @[|sterms|::FullScalarNode],
+    left_scalar_projections: @[|sterms|::ScalarReadProjectionEntry],
+    left_scalar_path_segments: @[|sterms|::CanonicalPathSegment],
+    left_scalar_arguments: @[u16],
+    left_scalar_limbs: @[u64],
+    left_root: u16,
+    right_prop_nodes: @[|vids|::FullPropNode],
+    right_prop_children: @[u16],
+    right_math_nodes: @[|sterms|::MathNode],
+    right_scalar_nodes: @[|sterms|::FullScalarNode],
+    right_scalar_projections: @[|sterms|::ScalarReadProjectionEntry],
+    right_scalar_path_segments: @[|sterms|::CanonicalPathSegment],
+    right_scalar_arguments: @[u16],
+    right_scalar_limbs: @[u64],
+    right_root: u16,
+    step_budget: u64,
+    steps: @mutable [|vo|::PropWorkStep],
+    math_steps: @mutable [|eops|::ExprPairStep],
+    scalar_steps: @mutable [|eops|::ExprPairStep],
+    overflowed: @mutable bool
+) -> u8 {
+    |vo|::full_prop_cmp_into(
+        left_prop_nodes,
+        left_prop_children,
+        left_math_nodes,
+        left_scalar_nodes,
+        left_scalar_projections,
+        left_scalar_path_segments,
+        left_scalar_arguments,
+        left_scalar_limbs,
+        left_root,
+        right_prop_nodes,
+        right_prop_children,
+        right_math_nodes,
+        right_scalar_nodes,
+        right_scalar_projections,
+        right_scalar_path_segments,
+        right_scalar_arguments,
+        right_scalar_limbs,
+        right_root,
+        step_budget,
+        steps,
+        math_steps,
+        scalar_steps,
+        overflowed
+    )
+}
+
+public machine fe_full_prop_eq_into(
+    left_prop_nodes: @[|vids|::FullPropNode],
+    left_prop_children: @[u16],
+    left_math_nodes: @[|sterms|::MathNode],
+    left_scalar_nodes: @[|sterms|::FullScalarNode],
+    left_scalar_projections: @[|sterms|::ScalarReadProjectionEntry],
+    left_scalar_path_segments: @[|sterms|::CanonicalPathSegment],
+    left_scalar_arguments: @[u16],
+    left_scalar_limbs: @[u64],
+    left_root: u16,
+    right_prop_nodes: @[|vids|::FullPropNode],
+    right_prop_children: @[u16],
+    right_math_nodes: @[|sterms|::MathNode],
+    right_scalar_nodes: @[|sterms|::FullScalarNode],
+    right_scalar_projections: @[|sterms|::ScalarReadProjectionEntry],
+    right_scalar_path_segments: @[|sterms|::CanonicalPathSegment],
+    right_scalar_arguments: @[u16],
+    right_scalar_limbs: @[u64],
+    right_root: u16,
+    step_budget: u64,
+    steps: @mutable [|vo|::PropWorkStep],
+    math_steps: @mutable [|eops|::ExprPairStep],
+    scalar_steps: @mutable [|eops|::ExprPairStep],
+    overflowed: @mutable bool
+) -> bool {
+    |vo|::full_prop_eq_into(
+        left_prop_nodes,
+        left_prop_children,
+        left_math_nodes,
+        left_scalar_nodes,
+        left_scalar_projections,
+        left_scalar_path_segments,
+        left_scalar_arguments,
+        left_scalar_limbs,
+        left_root,
+        right_prop_nodes,
+        right_prop_children,
+        right_math_nodes,
+        right_scalar_nodes,
+        right_scalar_projections,
+        right_scalar_path_segments,
+        right_scalar_arguments,
+        right_scalar_limbs,
+        right_root,
+        step_budget,
+        steps,
+        math_steps,
+        scalar_steps,
+        overflowed
+    )
+}
+
+public machine fe_full_prop_hash_into_slice(
+    seed: u64,
+    prop_nodes: @[|vids|::FullPropNode],
+    prop_children: @[u16],
+    math_nodes: @[|sterms|::MathNode],
+    scalar_nodes: @[|sterms|::FullScalarNode],
+    scalar_projections: @[|sterms|::ScalarReadProjectionEntry],
+    scalar_path_segments: @[|sterms|::CanonicalPathSegment],
+    scalar_arguments: @[u16],
+    scalar_limbs: @[u64],
+    root: u16,
+    step_budget: u64,
+    hash_stack: @mutable [u16],
+    math_hash_stack: @mutable [u16],
+    scalar_hash_stack: @mutable [u16],
+    overflowed: @mutable bool
+) -> u64 {
+    |vo|::full_prop_hash_into_slice(
+        seed,
+        prop_nodes,
+        prop_children,
+        math_nodes,
+        scalar_nodes,
+        scalar_projections,
+        scalar_path_segments,
+        scalar_arguments,
+        scalar_limbs,
+        root,
+        step_budget,
+        hash_stack,
+        math_hash_stack,
+        scalar_hash_stack,
+        overflowed
+    )
+}
+
+public machine fe_full_prop_hash_slice(
+    prop_nodes: @[|vids|::FullPropNode],
+    prop_children: @[u16],
+    math_nodes: @[|sterms|::MathNode],
+    scalar_nodes: @[|sterms|::FullScalarNode],
+    scalar_projections: @[|sterms|::ScalarReadProjectionEntry],
+    scalar_path_segments: @[|sterms|::CanonicalPathSegment],
+    scalar_arguments: @[u16],
+    scalar_limbs: @[u64],
+    root: u16,
+    step_budget: u64,
+    hash_stack: @mutable [u16],
+    math_hash_stack: @mutable [u16],
+    scalar_hash_stack: @mutable [u16],
+    overflowed: @mutable bool
+) -> u64 {
+    |vo|::full_prop_hash_slice(
+        prop_nodes,
+        prop_children,
+        math_nodes,
+        scalar_nodes,
+        scalar_projections,
+        scalar_path_segments,
+        scalar_arguments,
+        scalar_limbs,
+        root,
+        step_budget,
+        hash_stack,
+        math_hash_stack,
+        scalar_hash_stack,
+        overflowed
+    )
+}
+
+public machine fe_full_prop_clone_into(
+    src_nodes: @[|vids|::FullPropNode],
+    src_children: @[u16],
+    src_scalar_refs: @[u16],
+    dst_nodes: @mutable [|vids|::FullPropNode],
+    dst_node_len: @mutable u64,
+    dst_children: @mutable [u16],
+    dst_child_len: @mutable u64,
+    dst_scalar_refs: @mutable [u16],
+    dst_scalar_ref_len: @mutable u64
+) -> u8 {
+    |vo|::full_prop_clone_into(
+        src_nodes,
+        src_children,
+        src_scalar_refs,
+        dst_nodes,
+        dst_node_len,
+        dst_children,
+        dst_child_len,
+        dst_scalar_refs,
+        dst_scalar_ref_len
+    )
+}
+
+public machine fe_full_prop_validate_node_slice(
+    prop_nodes: @[|vids|::FullPropNode],
+    prop_children: @[u16],
+    math_nodes: @[|sterms|::MathNode],
+    scalar_nodes: @[|sterms|::FullScalarNode],
+    scalar_projections: @[|sterms|::ScalarReadProjectionEntry],
+    scalar_path_segments: @[|sterms|::CanonicalPathSegment],
+    scalar_arguments: @[u16],
+    scalar_limbs: @[u64],
+    prop_index: u64,
+    step_budget: u64,
+    math_steps: @mutable [|eops|::ExprPairStep],
+    scalar_steps: @mutable [|eops|::ExprPairStep]
+) -> u8
+    requires prop_index < prop_nodes.length
+{
+    |vo|::full_prop_validate_node_slice(
+        prop_nodes,
+        prop_children,
+        math_nodes,
+        scalar_nodes,
+        scalar_projections,
+        scalar_path_segments,
+        scalar_arguments,
+        scalar_limbs,
+        prop_index,
+        step_budget,
+        math_steps,
+        scalar_steps
+    )
+}
+
+public machine fe_full_prop_validate_slice(
+    prop_nodes: @[|vids|::FullPropNode],
+    prop_children: @[u16],
+    math_nodes: @[|sterms|::MathNode],
+    scalar_nodes: @[|sterms|::FullScalarNode],
+    scalar_projections: @[|sterms|::ScalarReadProjectionEntry],
+    scalar_path_segments: @[|sterms|::CanonicalPathSegment],
+    scalar_arguments: @[u16],
+    scalar_limbs: @[u64],
+    limit: u64,
+    step_budget: u64,
+    math_steps: @mutable [|eops|::ExprPairStep],
+    scalar_steps: @mutable [|eops|::ExprPairStep]
+) -> u8 {
+    |vo|::full_prop_validate_slice(
+        prop_nodes,
+        prop_children,
+        math_nodes,
+        scalar_nodes,
+        scalar_projections,
+        scalar_path_segments,
+        scalar_arguments,
+        scalar_limbs,
+        limit,
+        step_budget,
+        math_steps,
+        scalar_steps
+    )
+}
+
+public machine fe_full_prop_same_commutative_into(
+    prop_nodes: @[|vids|::FullPropNode],
+    prop_children: @[u16],
+    math_nodes: @[|sterms|::MathNode],
+    scalar_nodes: @[|sterms|::FullScalarNode],
+    scalar_projections: @[|sterms|::ScalarReadProjectionEntry],
+    scalar_path_segments: @[|sterms|::CanonicalPathSegment],
+    scalar_arguments: @[u16],
+    scalar_limbs: @[u64],
+    left_root: u16,
+    right_root: u16,
+    step_budget: u64,
+    comm_frames: @mutable [|vo|::CommutativeFrame],
+    steps: @mutable [|vo|::PropWorkStep],
+    math_steps: @mutable [|eops|::ExprPairStep],
+    scalar_steps: @mutable [|eops|::ExprPairStep]
+) -> bool {
+    |vo|::full_prop_same_commutative_into(
+        prop_nodes,
+        prop_children,
+        math_nodes,
+        scalar_nodes,
+        scalar_projections,
+        scalar_path_segments,
+        scalar_arguments,
+        scalar_limbs,
+        left_root,
+        right_root,
+        step_budget,
+        comm_frames,
+        steps,
+        math_steps,
+        scalar_steps
+    )
+}
