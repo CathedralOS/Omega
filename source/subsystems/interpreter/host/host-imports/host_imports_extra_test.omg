@@ -305,7 +305,7 @@ public machine test_builtin_routing_and_priority_dispatch_table()
     require_true(!|hid|::validate_buffered_output_signature(|hid|::OUTPUT_KIND_BYTE, true, true, 1u64, 0u64, false));
 
     // Priority dispatch table checks.
-    mutable probes: [u8; 27];
+    mutable probes: [u8; 29];
 
     // 1. ProgramLauncher wins BEFORE provision lookup.
     let launcher_win: |hid|::ForeignDispatchOutcome = |hid|::dispatch_foreign_host_import_slot(
@@ -326,7 +326,7 @@ public machine test_builtin_routing_and_priority_dispatch_table()
 
     // 3. Earlier adapter wins over later adapter; earlier error halts search.
     probes[13u64] = |hid|::PROBE_ADMITTED; // Clock (adapter 15)
-    probes[26u64] = |hid|::PROBE_ADMITTED; // NativeProvider fallback (adapter 28)
+    probes[28u64] = |hid|::PROBE_ADMITTED; // NativeProvider fallback (adapter 30)
     let clock_wins: |hid|::ForeignDispatchOutcome = |hid|::dispatch_foreign_host_import_slot(
         true,
         |hid|::PROBE_NONE,
@@ -378,10 +378,38 @@ public machine test_builtin_routing_and_priority_dispatch_table()
     );
     require_true(desc_io_ok.status == |hid|::DISPATCH_STATUS_ADMITTED && desc_io_ok.selected_adapter == |hid|::ADAPTER_NATIVE_PROVIDER_DESCRIPTOR_IO);
 
-    // 5. Unmatched slot reports mapped qualification when filesystem is mapped.
+    // 5. HostedProcessIdentity (24) and MacosGui (25) dispatch priority before WindowsGui (26) & NativeProvider fallback (30).
     probes[9u64] = |hid|::PROBE_NONE;
     probes[13u64] = |hid|::PROBE_NONE;
-    probes[26u64] = |hid|::PROBE_NONE;
+    probes[23u64] = |hid|::PROBE_ADMITTED; // MacosGui (adapter 25)
+    let macos_gui_wins: |hid|::ForeignDispatchOutcome = |hid|::dispatch_foreign_host_import_slot(
+        true,
+        |hid|::PROBE_NONE,
+        true,
+        true,
+        false,
+        false,
+        false,
+        @probes[..]
+    );
+    require_true(macos_gui_wins.status == |hid|::DISPATCH_STATUS_ADMITTED && macos_gui_wins.selected_adapter == |hid|::ADAPTER_MACOS_GUI);
+    probes[22u64] = |hid|::PROBE_ADMITTED; // HostedProcessIdentity (adapter 24)
+    let hosted_pid_wins: |hid|::ForeignDispatchOutcome = |hid|::dispatch_foreign_host_import_slot(
+        true,
+        |hid|::PROBE_NONE,
+        true,
+        true,
+        false,
+        false,
+        false,
+        @probes[..]
+    );
+    require_true(hosted_pid_wins.status == |hid|::DISPATCH_STATUS_ADMITTED && hosted_pid_wins.selected_adapter == |hid|::ADAPTER_HOSTED_PROCESS_IDENTITY);
+
+    // 6. Unmatched slot reports mapped qualification when filesystem is mapped.
+    probes[22u64] = |hid|::PROBE_NONE;
+    probes[23u64] = |hid|::PROBE_NONE;
+    probes[28u64] = |hid|::PROBE_NONE;
     require_true(|hid|::dispatch_foreign_host_import_slot(true, |hid|::PROBE_NONE, true, true, false, false, false, @probes[..]).status == |hid|::DISPATCH_STATUS_ERR_UNMATCHED);
     require_true(|hid|::dispatch_foreign_host_import_slot(true, |hid|::PROBE_NONE, true, true, false, false, true, @probes[..]).status == |hid|::DISPATCH_STATUS_ERR_UNMATCHED_MAPPED);
 }
@@ -501,7 +529,7 @@ public machine test_host_imports_dispatch_fail_closed()
     require_true(bad_ctx.status == |hid|::HOST_CONTEXT_ERR_INVALID_FILESYSTEM_KIND);
 
     // Unknown program_launcher_probe and adapter_probes entries fail closed as adapter errors.
-    mutable probes: [u8; 27];
+    mutable probes: [u8; 29];
     let bad_launcher: |hid|::ForeignDispatchOutcome = |hid|::dispatch_foreign_host_import_slot(true, 99u8, true, true, false, false, false, @probes[..]);
     require_true(bad_launcher.status == |hid|::DISPATCH_STATUS_ERR_ADAPTER_FAILED && bad_launcher.failed_adapter == |hid|::ADAPTER_PROGRAM_LAUNCHER);
 
@@ -705,21 +733,27 @@ public machine test_windows_stdio_and_adapter_synchronization_classification()
     //    - Streamed Windows WriteFile / ReadFile -> DESCRIPTORS
     //    - MSVCRT _setmode (ADAPTER_DESCRIPTOR_MODE) -> SYNCHRONOUS
     //    - Mapped Windows filesystem has priority over stdio fallback for GetLastError -> DESCRIPTORS
-    //    - Unclassified adapters (e.g. WindowsGui / NativeProvider) -> UNCLASSIFIED
+    //    - Reviewed synchronous adapters (`#21404`): MacosCommandLine, WindowsCommandLine, NativeProvider fallback -> SYNCHRONOUS
+    //    - Unclassified adapters (e.g. WindowsGui / MacosGui / HostedProcessIdentity / NativeProviderDescriptorIo) -> UNCLASSIFIED
     let captured_write_desc: bool = |fs_stdio|::windows_stdio_uses_host_descriptor(|fs_stdio|::WINDOWS_STDIO_OP_WRITE_FILE, false);
     let streamed_write_desc: bool = |fs_stdio|::windows_stdio_uses_host_descriptor(|fs_stdio|::WINDOWS_STDIO_OP_WRITE_FILE, true);
     require_true(|hid|::classify_bound_adapter_synchronization(|hid|::ADAPTER_WINDOWS_STDIO_PRIMARY, captured_write_desc, false, |hid|::SYNC_CLASS_UNCLASSIFIED) == |hid|::SYNC_CLASS_SYNCHRONOUS);
     require_true(|hid|::classify_bound_adapter_synchronization(|hid|::ADAPTER_WINDOWS_STDIO_PRIMARY, streamed_write_desc, false, |hid|::SYNC_CLASS_UNCLASSIFIED) == |hid|::SYNC_CLASS_DESCRIPTORS);
     require_true(|hid|::classify_bound_adapter_synchronization(|hid|::ADAPTER_WINDOWS_STDIO_FALLBACK, false, false, |hid|::SYNC_CLASS_UNCLASSIFIED) == |hid|::SYNC_CLASS_SYNCHRONOUS);
     require_true(|hid|::classify_bound_adapter_synchronization(|hid|::ADAPTER_DESCRIPTOR_MODE, false, false, |hid|::SYNC_CLASS_UNCLASSIFIED) == |hid|::SYNC_CLASS_SYNCHRONOUS);
+    require_true(|hid|::classify_bound_adapter_synchronization(|hid|::ADAPTER_MACOS_COMMAND_LINE, false, false, |hid|::SYNC_CLASS_UNCLASSIFIED) == |hid|::SYNC_CLASS_SYNCHRONOUS);
+    require_true(|hid|::classify_bound_adapter_synchronization(|hid|::ADAPTER_WINDOWS_COMMAND_LINE, false, false, |hid|::SYNC_CLASS_UNCLASSIFIED) == |hid|::SYNC_CLASS_SYNCHRONOUS);
+    require_true(|hid|::classify_bound_adapter_synchronization(|hid|::ADAPTER_NATIVE_PROVIDER_FALLBACK, false, false, |hid|::SYNC_CLASS_UNCLASSIFIED) == |hid|::SYNC_CLASS_SYNCHRONOUS);
     require_true(|hid|::classify_bound_adapter_synchronization(|hid|::ADAPTER_WINDOWS_FILESYSTEM_MAPPED, false, false, |hid|::SYNC_CLASS_UNCLASSIFIED) == |hid|::SYNC_CLASS_DESCRIPTORS);
     require_true(|hid|::classify_bound_adapter_synchronization(|hid|::ADAPTER_CLOCK, false, true, |hid|::SYNC_CLASS_UNCLASSIFIED) == |hid|::SYNC_CLASS_TIMERS);
     require_true(|hid|::classify_bound_adapter_synchronization(|hid|::ADAPTER_CLOCK, false, false, |hid|::SYNC_CLASS_UNCLASSIFIED) == |hid|::SYNC_CLASS_UNCLASSIFIED);
     require_true(|hid|::classify_bound_adapter_synchronization(|hid|::ADAPTER_WINDOWS_GUI, false, false, |hid|::SYNC_CLASS_UNCLASSIFIED) == |hid|::SYNC_CLASS_UNCLASSIFIED);
-    require_true(|hid|::classify_bound_adapter_synchronization(|hid|::ADAPTER_NATIVE_PROVIDER_FALLBACK, false, false, |hid|::SYNC_CLASS_UNCLASSIFIED) == |hid|::SYNC_CLASS_UNCLASSIFIED);
+    require_true(|hid|::classify_bound_adapter_synchronization(|hid|::ADAPTER_MACOS_GUI, false, false, |hid|::SYNC_CLASS_UNCLASSIFIED) == |hid|::SYNC_CLASS_UNCLASSIFIED);
+    require_true(|hid|::classify_bound_adapter_synchronization(|hid|::ADAPTER_HOSTED_PROCESS_IDENTITY, false, false, |hid|::SYNC_CLASS_UNCLASSIFIED) == |hid|::SYNC_CLASS_UNCLASSIFIED);
+    require_true(|hid|::classify_bound_adapter_synchronization(|hid|::ADAPTER_NATIVE_PROVIDER_DESCRIPTOR_IO, false, false, |hid|::SYNC_CLASS_UNCLASSIFIED) == |hid|::SYNC_CLASS_UNCLASSIFIED);
 
     // 3. Priority check: mapped Windows filesystem (index 6 -> adapter 8) wins over stdio GetLastError fallback (index 7 -> adapter 9).
-    mutable probes: [u8; 27];
+    mutable probes: [u8; 29];
     probes[6u64] = |hid|::PROBE_ADMITTED; // ADAPTER_WINDOWS_FILESYSTEM_MAPPED (8)
     probes[7u64] = |hid|::PROBE_ADMITTED; // ADAPTER_WINDOWS_STDIO_FALLBACK (9)
     let win_fs: |hid|::ForeignDispatchOutcome = |hid|::dispatch_foreign_host_import_slot(true, |hid|::PROBE_NONE, true, true, false, false, true, @probes[..]);
