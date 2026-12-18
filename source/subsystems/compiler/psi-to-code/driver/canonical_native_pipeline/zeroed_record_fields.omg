@@ -544,10 +544,23 @@ public machine bind_result(
         place == 0 -> true,
         result.reference -> result.count == 1 && bind_reference(locals, place, reg),
         result.count > locals.layout.fields.length || !bind_record(locals, place, reg, result.count) -> false,
+        _ -> materialize(locals, place, result.count, operations, cursor)
+    }
+}
+
+machine materialize(
+    locals: @mutable LocalFields,
+    place: u64,
+    count: u64,
+    operations: @mutable [|ir|::AdmittedOpInput],
+    cursor: @mutable u64
+) -> bool {
+    transition {
+        place == 0 || count > locals.layout.fields.length -> false,
         place > locals.layout.array_elements.length || place > locals.layout.array_storage.length || place > locals.arrays.length -> false,
         locals.layout.array_elements[place - 1].tag == 0 -> true,
         _ -> {
-            locals.arrays[place - 1] = ArrayHome { live: true, extent: result.count as u32, .. };
+            locals.arrays[place - 1] = ArrayHome { live: true, extent: count as u32, .. };
             // Admission verified that this definition dominates every
             // use. Install the frame address here, before the next use.
             !locals.layout.array_storage[place - 1] || record_address(locals, place, true, operations, cursor) != 0
@@ -1652,19 +1665,19 @@ public machine lower(
                 ok: unit && establish(locals, op.left, op.constant *| op.right) && initialize_elements(locals, op.left, op.right, op.constant, 0),
                 next_dest: dest
             },
-        op.kind == |structural|::OP_STRUCTURAL_LEAF_COPY ->
-            FieldStep {
-                ok: unit && op.right != 0 && op.left != op.right && establish(locals, op.left, op.constant) && copy_record(
-                    locals,
-                    op.left,
-                    op.right,
-                    0,
-                    op.constant_high,
-                    op.constant,
-                    0
-                ),
-                next_dest: dest
-            },
+        op.kind == |structural|::OP_STRUCTURAL_LEAF_COPY -> {
+            mutable cursor: u64 = dest;
+            let ok: bool = unit && op.right != 0 && op.left != op.right && establish(locals, op.left, op.constant) && copy_record(
+                locals,
+                op.left,
+                op.right,
+                0,
+                op.constant_high,
+                op.constant,
+                0
+            ) && materialize(locals, op.left, op.constant, @mutable out_input.operations[..], @mutable cursor);
+            FieldStep { ok: ok, next_dest: cursor }
+        },
         op.kind == |structural|::OP_ESTABLISH_RECORD || |body|::case_constructor(op.kind) -> {
             let base: u64 = op.argument_start;
             let count: u64 = op.argument_count;
