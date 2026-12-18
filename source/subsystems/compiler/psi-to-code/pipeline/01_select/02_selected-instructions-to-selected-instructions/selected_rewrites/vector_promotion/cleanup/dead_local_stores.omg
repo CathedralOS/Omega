@@ -1131,3 +1131,795 @@ public machine eliminate_dead_local_stores_cfg(
         }
     }
 }
+
+// ============================================================================
+// Flat CSR unbounded dead local store liveness & elimination
+// (lifts MAX_CFG_BLOCKS=8, MAX_BLOCK_INSTRUCTIONS=8, MAX_SLOTS=8, and 64-bit
+// block/instruction bitmask caps)
+// ============================================================================
+
+public data StoreCleanBlockCsr [copy] {
+    inst_start: u64;
+    inst_count: u64;
+    succ_start: u64;
+    succ_count: u64;
+    structural_edge_read_mask: u64;
+    is_edge_transfer_origin: bool;
+    terminator_kind: u8;
+    terminator_provenance_ops_mask: u64;
+    terminator_provenance_work_units: u64;
+}
+
+public data DeadStoreCsrPassSummary [copy] {
+    valid: bool;
+    any_removed: bool;
+    removed_count: u64;
+}
+
+machine tracked_slots_disjoint_slice(
+    slots: @[SlotLayout],
+    slot_index: u64,
+    seen_mask: u64
+) -> bool
+    requires slot_index <= slots.length
+    terminates by slots.length - slot_index
+{
+    match slot_index < slots.length {
+        false -> true,
+        true -> {
+            let slot: SlotLayout = slots[slot_index];
+            match slot_fits_tracked(slot) {
+                false -> false,
+                true -> {
+                    let slot_mask: u64 = byte_range_mask(slot.base_byte, slot.size_bytes);
+                    match (seen_mask & slot_mask) != 0u64 {
+                        true -> false,
+                        false -> tracked_slots_disjoint_slice(slots, slot_index + 1u64, seen_mask | slot_mask)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine zero_u64_slice_dls(
+    buf: @mutable [u64],
+    limit: u64,
+    idx: u64
+)
+    requires limit <= buf.length && idx <= limit
+    terminates by limit - idx
+{
+    match idx < limit {
+        false -> {},
+        true -> {
+            buf[idx] = 0u64;
+            zero_u64_slice_dls(buf, limit, idx + 1u64)
+        }
+    }
+}
+
+machine validate_csr_succs_and_count_preds(
+    blocks: @[StoreCleanBlockCsr],
+    succ_targets: @[u64],
+    block_idx: u64,
+    pred_offsets: @mutable [u64],
+    total_edges: @mutable u64
+) -> bool
+    requires block_idx <=
+    blocks.length &&
+    blocks.length < pred_offsets.length &&
+    blocks.length <= 1073741824u64
+    terminates by
+    blocks.length - block_idx
+{
+    match block_idx < blocks.length {
+        false -> true,
+        true -> {
+            let b: StoreCleanBlockCsr = blocks[block_idx];
+            match b.succ_start <= succ_targets.length && b.succ_count <= succ_targets.length - b.succ_start {
+                false -> false,
+                true -> {
+                    let ok_edges: bool = count_block_succs(succ_targets, b.succ_start, b.succ_count, 0u64, blocks.length, pred_offsets, total_edges);
+                    match ok_edges {
+                        false -> false,
+                        true -> validate_csr_succs_and_count_preds(blocks, succ_targets, block_idx + 1u64, pred_offsets, total_edges)
+                    }
+                }
+            }
+        }
+    }
+
+    machine count_block_succs(
+        targets: @[u64],
+        start: u64,
+        count: u64,
+        offset: u64,
+        block_count: u64,
+        offsets: @mutable [u64],
+        edge_acc: @mutable u64
+    ) -> bool
+        requires start <= targets.length && count <= targets.length - start && offset <= count
+        requires block_count < offsets.length && block_count <= 1073741824u64
+        terminates by count - offset
+    {
+        match offset < count {
+            false -> true,
+            true -> {
+                let dst: u64 = targets[start + offset];
+                match dst < block_count && $edge_acc < 1073741824u64 {
+                    false -> false,
+                    true -> {
+                        let slot: u64 = dst + 1u64;
+                        match slot < offsets.length {
+                            false -> false,
+                            true -> {
+                                let cur: u64 = offsets[slot];
+                                match cur < 1073741824u64 {
+                                    false -> false,
+                                    true -> {
+                                        offsets[slot] = cur + 1u64;
+                                        $edge_acc = $edge_acc + 1u64;
+                                        count_block_succs(targets, start, count, offset + 1u64, block_count, offsets, edge_acc)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine prefix_sum_pred_offsets(
+    pred_offsets: @mutable [u64],
+    pred_cursor: @mutable [u64],
+    block_count: u64,
+    idx: u64,
+    running: u64
+) -> bool
+    requires block_count < pred_offsets.length && block_count <= pred_cursor.length && idx <= block_count && running <= 1073741824u64
+    terminates by block_count - idx
+{
+    match idx < block_count {
+        false -> {
+            pred_offsets[block_count] = running;
+            true
+        },
+        true -> {
+            let deg: u64 = pred_offsets[idx + 1u64];
+            pred_offsets[idx] = running;
+            pred_cursor[idx] = running;
+            match deg <= 1073741824u64 - running {
+                false -> false,
+                true -> prefix_sum_pred_offsets(pred_offsets, pred_cursor, block_count, idx + 1u64, running + deg)
+            }
+        }
+    }
+}
+
+machine scatter_csr_preds(
+    blocks: @[StoreCleanBlockCsr],
+    succ_targets: @[u64],
+    block_idx: u64,
+    pred_cursor: @mutable [u64],
+    pred_sources: @mutable [u64]
+) -> bool
+    requires block_idx <=
+    blocks.length &&
+    blocks.length <= pred_cursor.length
+    terminates by
+    blocks.length - block_idx
+{
+    match block_idx < blocks.length {
+        false -> true,
+        true -> {
+            let b: StoreCleanBlockCsr = blocks[block_idx];
+            match b.succ_start <= succ_targets.length && b.succ_count <= succ_targets.length - b.succ_start {
+                false -> false,
+                true -> {
+                    let ok: bool = scatter_block(succ_targets, b.succ_start, b.succ_count, 0u64, block_idx, blocks.length, pred_cursor, pred_sources);
+                    match ok {
+                        false -> false,
+                        true -> scatter_csr_preds(blocks, succ_targets, block_idx + 1u64, pred_cursor, pred_sources)
+                    }
+                }
+            }
+        }
+    }
+
+    machine scatter_block(
+        targets: @[u64],
+        start: u64,
+        count: u64,
+        offset: u64,
+        src_block: u64,
+        block_count: u64,
+        cursor: @mutable [u64],
+        sources: @mutable [u64]
+    ) -> bool
+        requires start <= targets.length && count <= targets.length - start && offset <= count && block_count <= cursor.length
+        terminates by count - offset
+    {
+        match offset < count {
+            false -> true,
+            true -> {
+                let dst: u64 = targets[start + offset];
+                match dst < block_count {
+                    false -> false,
+                    true -> {
+                        let pos: u64 = cursor[dst];
+                        match pos < sources.length {
+                            false -> false,
+                            true -> {
+                                sources[pos] = src_block;
+                                cursor[dst] = pos + 1u64;
+                                scatter_block(targets, start, count, offset + 1u64, src_block, block_count, cursor, sources)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine union_csr_succ_live_in(
+    succ_targets: @[u64],
+    start: u64,
+    count: u64,
+    offset: u64,
+    block_count: u64,
+    live_in: @[u64],
+    acc: u64
+) -> u64
+    requires start <= succ_targets.length && count <= succ_targets.length - start && offset <= count && block_count <= live_in.length
+    terminates by count - offset
+{
+    match offset < count {
+        false -> acc,
+        true -> {
+            let dst: u64 = succ_targets[start + offset];
+            match dst < block_count {
+                false -> 18446744073709551615u64,
+                true -> union_csr_succ_live_in(succ_targets, start, count, offset + 1u64, block_count, live_in, acc | live_in[dst])
+            }
+        }
+    }
+}
+
+machine enqueue_csr_preds(
+    pred_sources: @[u64],
+    start: u64,
+    end: u64,
+    pos: u64,
+    block_count: u64,
+    worklist: @mutable [u64],
+    in_worklist: @mutable [bool],
+    worklist_len: u64
+) -> u64
+    requires start <= end && end <= pred_sources.length && pos >= start && pos <= end
+    requires block_count <= worklist.length && block_count <= in_worklist.length && worklist_len <= worklist.length
+    ensures result <= worklist.length
+    terminates by end - pos
+{
+    match pos < end {
+        false -> worklist_len,
+        true -> {
+            let pred: u64 = pred_sources[pos];
+            let next_len: u64 = match pred < block_count && !in_worklist[pred] && worklist_len < worklist.length {
+                true -> {
+                    in_worklist[pred] = true;
+                    worklist[worklist_len] = pred;
+                    worklist_len + 1u64
+                },
+                false -> worklist_len
+            };
+            enqueue_csr_preds(pred_sources, start, end, pos + 1u64, block_count, worklist, in_worklist, next_len)
+        }
+    }
+}
+
+machine drain_dead_store_liveness_csr(
+    blocks: @[StoreCleanBlockCsr],
+    succ_targets: @[u64],
+    summaries: @[BlockGenKill],
+    pred_offsets: @[u64],
+    pred_sources: @[u64],
+    worklist: @mutable [u64],
+    in_worklist: @mutable [bool],
+    worklist_len: u64,
+    remaining_steps: u64,
+    live_in: @mutable [u64],
+    live_out: @mutable [u64]
+)
+    requires
+    blocks.length <= summaries.length &&
+    blocks.length < pred_offsets.length
+    requires
+    blocks.length <= worklist.length &&
+    blocks.length <= in_worklist.length
+    requires
+    blocks.length <= live_in.length &&
+    blocks.length <= live_out.length && worklist_len <= worklist.length
+    terminates by remaining_steps
+{
+    match remaining_steps > 0u64 && worklist_len > 0u64 {
+        false -> {
+            match worklist_len > 0u64 {
+                true -> fill_live_masks(blocks.length, 0u64, 18446744073709551615u64, live_in, live_out),
+                false -> {}
+            };
+        },
+        true -> {
+            let popped_len: u64 = worklist_len - 1u64;
+            let b_idx: u64 = worklist[popped_len];
+            let next_len: u64 = match b_idx < blocks.length {
+                false -> popped_len,
+                true -> {
+                    in_worklist[b_idx] = false;
+                    let b: StoreCleanBlockCsr = blocks[b_idx];
+                    let succ_union: u64 = match b.succ_start <= succ_targets.length && b.succ_count <= succ_targets.length - b.succ_start {
+                        true -> union_csr_succ_live_in(succ_targets, b.succ_start, b.succ_count, 0u64, blocks.length, @live_in[..], 0u64),
+                        false -> 18446744073709551615u64
+                    };
+                    let out_mask: u64 = succ_union | b.structural_edge_read_mask;
+                    live_out[b_idx] = out_mask;
+                    let summary: BlockGenKill = summaries[b_idx];
+                    let new_in: u64 = (out_mask & summary.not_kill_mask) | summary.gen_mask;
+                    match new_in != live_in[b_idx] {
+                        false -> popped_len,
+                        true -> {
+                            live_in[b_idx] = new_in;
+                            let ps: u64 = pred_offsets[b_idx];
+                            let pe: u64 = pred_offsets[b_idx + 1u64];
+                            match ps <= pe && pe <= pred_sources.length {
+                                true -> enqueue_csr_preds(pred_sources, ps, pe, ps, blocks.length, worklist, in_worklist, popped_len),
+                                false -> popped_len
+                            }
+                        }
+                    }
+                }
+            };
+            drain_dead_store_liveness_csr(
+                blocks,
+                succ_targets,
+                summaries,
+                pred_offsets,
+                pred_sources,
+                worklist,
+                in_worklist,
+                next_len,
+                remaining_steps - 1u64,
+                live_in,
+                live_out
+            )
+        }
+    }
+}
+
+public machine solve_dead_local_store_liveness_csr(
+    blocks: @[StoreCleanBlockCsr],
+    succ_targets: @[u64],
+    summaries: @[BlockGenKill],
+    pred_offsets: @mutable [u64],
+    pred_cursor: @mutable [u64],
+    pred_sources: @mutable [u64],
+    worklist: @mutable [u64],
+    in_worklist: @mutable [bool],
+    live_in: @mutable [u64],
+    live_out: @mutable [u64]
+) -> bool {
+    let n: u64 = blocks.length;
+    match n == 0u64 || n > 1073741824u64 || n > summaries.length || n >= pred_offsets.length || n > pred_cursor.length || n > worklist.length
+            || n > in_worklist.length || n > live_in.length || n > live_out.length {
+        true -> false,
+        false -> {
+            zero_u64_slice_dls(pred_offsets, n + 1u64, 0u64);
+            mutable total_edges: u64 = 0u64;
+            let edges_ok: bool = validate_csr_succs_and_count_preds(blocks, succ_targets, 0u64, pred_offsets, @mutable total_edges);
+            match !edges_ok || total_edges > pred_sources.length {
+                true -> false,
+                false ->
+                    match !prefix_sum_pred_offsets(pred_offsets, pred_cursor, n, 0u64, 0u64) {
+                        true -> false,
+                        false ->
+                            match !scatter_csr_preds(blocks, succ_targets, 0u64, pred_cursor, pred_sources) {
+                                true -> false,
+                                false -> {
+                                    fill_live_masks(n, 0u64, 0u64, live_in, live_out);
+                                    seed_liveness_worklist(n, 0u64, worklist, in_worklist);
+                                    let budget_cap: u64 = 1073741824u64;
+                                    let step_budget: u64 = match n <= 4096u64 {
+                                        true -> n + n * n * 64u64,
+                                        false -> budget_cap
+                                    };
+                                    drain_dead_store_liveness_csr(
+                                        blocks,
+                                        succ_targets,
+                                        summaries,
+                                        @pred_offsets[..],
+                                        @pred_sources[..],
+                                        worklist,
+                                        in_worklist,
+                                        n,
+                                        step_budget,
+                                        live_in,
+                                        live_out
+                                    );
+                                    true
+                                }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+machine summarize_inst_slice_gen_and_not_kill(
+    insts: @[StoreCleanInstruction],
+    slots: @[SlotLayout],
+    remaining: u64,
+    state: BlockGenKill
+) -> BlockGenKill
+    requires remaining <= insts.length
+    terminates by remaining
+{
+    match remaining > 0u64 {
+        false -> state,
+        true -> {
+            let idx: u64 = remaining - 1u64;
+            let next_state: BlockGenKill = apply_inst_to_gen_kill(insts[idx], slots, state);
+            summarize_inst_slice_gen_and_not_kill(insts, slots, idx, next_state)
+        }
+    }
+}
+
+machine validate_and_summarize_csr_blocks(
+    blocks: @[StoreCleanBlockCsr],
+    insts: @[StoreCleanInstruction],
+    slots: @[SlotLayout],
+    summaries: @mutable [BlockGenKill],
+    b_idx: u64
+) -> bool
+    requires b_idx <=
+    blocks.length &&
+    blocks.length <= summaries.length
+    terminates by
+    blocks.length - b_idx
+{
+    match b_idx < blocks.length {
+        false -> true,
+        true -> {
+            let b: StoreCleanBlockCsr = blocks[b_idx];
+            match b.inst_start <= insts.length && b.inst_count <= insts.length - b.inst_start {
+                false -> false,
+                true -> {
+                    summaries[b_idx] = summarize_inst_slice_gen_and_not_kill(
+                        @insts[b.inst_start..b.inst_start + b.inst_count],
+                        slots,
+                        b.inst_count,
+                        BlockGenKill { gen_mask: 0u64, not_kill_mask: 18446744073709551615u64 }
+                    );
+                    validate_and_summarize_csr_blocks(blocks, insts, slots, summaries, b_idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine block_slice_has_non_store_transfer_host(
+    insts: @[StoreCleanInstruction],
+    start: u64,
+    count: u64,
+    offset: u64
+) -> bool
+    requires start <= insts.length && count <= insts.length - start && offset <= count
+    terminates by count - offset
+{
+    match offset < count {
+        false -> false,
+        true -> {
+            let inst: StoreCleanInstruction = insts[start + offset];
+            match inst.is_transfer_host && inst.kind_tag != INST_STORE_RANGE {
+                true -> true,
+                false -> block_slice_has_non_store_transfer_host(insts, start, count, offset + 1u64)
+            }
+        }
+    }
+}
+
+data MarkDeadStoresCsrResult [copy] {
+    removed_count: u64;
+    transferred_ops_mask: u64;
+    transferred_work_units: u64;
+}
+
+machine mark_dead_stores_csr_rev(
+    insts: @[StoreCleanInstruction],
+    inst_start: u64,
+    remaining: u64,
+    slots: @[SlotLayout],
+    live_mask: u64,
+    can_transfer_work: bool,
+    can_transfer_edges_to_term: bool,
+    removed_flags: @mutable [bool],
+    removed_count: u64,
+    transferred_ops_mask: u64,
+    transferred_work_units: u64
+) -> MarkDeadStoresCsrResult
+    requires inst_start <= insts.length && remaining <= insts.length - inst_start
+    requires inst_start <= removed_flags.length && remaining <= removed_flags.length - inst_start
+    terminates by remaining
+{
+    match remaining > 0u64 {
+        false ->
+            MarkDeadStoresCsrResult {
+                removed_count: removed_count,
+                transferred_ops_mask: transferred_ops_mask,
+                transferred_work_units: transferred_work_units
+            },
+        true -> {
+            let local_idx: u64 = remaining - 1u64;
+            let abs_idx: u64 = inst_start + local_idx;
+            match abs_idx < insts.length && abs_idx < removed_flags.length {
+                false ->
+                    MarkDeadStoresCsrResult {
+                        removed_count: removed_count,
+                        transferred_ops_mask: transferred_ops_mask,
+                        transferred_work_units: transferred_work_units
+                    },
+                true -> {
+                    let inst: StoreCleanInstruction = insts[abs_idx];
+                    let can_drop: bool = match inst.kind_tag == INST_STORE_RANGE && inst.slot_index < slots.length && !inst.is_protected {
+                        false -> false,
+                        true -> {
+                            let slot: SlotLayout = slots[inst.slot_index];
+                            match slot.base_byte <= MAX_TRACKED_BYTES && inst.byte_offset <= slot.size_bytes && inst.byte_width > 0u64 && inst.byte_width <= slot.size_bytes - inst.byte_offset
+                                    && inst.byte_offset <= MAX_TRACKED_BYTES - slot.base_byte && inst.byte_width <= MAX_TRACKED_BYTES - (slot.base_byte + inst.byte_offset) {
+                                false -> false,
+                                true -> {
+                                    let wmask: u64 = slot_byte_range_mask(slot.base_byte, inst.byte_offset, inst.byte_width);
+                                    let prov_ok: bool = is_pure_provenance_inst(inst) || (can_transfer_work && !inst.has_obligations && (!inst.has_edges
+                                        || can_transfer_edges_to_term));
+                                    wmask != 0u64 && (live_mask & wmask) == 0u64 && prov_ok
+                                }
+                            }
+                        }
+                    };
+                    match can_drop {
+                        true -> {
+                            removed_flags[abs_idx] = true;
+                            let next_ops: u64 = transferred_ops_mask | inst.provenance_ops_mask;
+                            let next_work: u64 = match transferred_work_units <= 18446744073709551615u64 - inst.provenance_work_units {
+                                true -> transferred_work_units + inst.provenance_work_units,
+                                false -> 18446744073709551615u64
+                            };
+                            let next_count: u64 = match removed_count < 18446744073709551615u64 {
+                                true -> removed_count + 1u64,
+                                false -> removed_count
+                            };
+                            mark_dead_stores_csr_rev(
+                                insts,
+                                inst_start,
+                                local_idx,
+                                slots,
+                                live_mask,
+                                can_transfer_work,
+                                can_transfer_edges_to_term,
+                                removed_flags,
+                                next_count,
+                                next_ops,
+                                next_work
+                            )
+                        },
+                        false -> {
+                            removed_flags[abs_idx] = false;
+                            let next_live: u64 = apply_inst_backward_live(inst, slots, live_mask);
+                            mark_dead_stores_csr_rev(
+                                insts,
+                                inst_start,
+                                local_idx,
+                                slots,
+                                next_live,
+                                can_transfer_work,
+                                can_transfer_edges_to_term,
+                                removed_flags,
+                                removed_count,
+                                transferred_ops_mask,
+                                transferred_work_units
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine compact_csr_block_insts_in_place(
+    insts: @mutable [StoreCleanInstruction],
+    removed_flags: @[bool],
+    inst_start: u64,
+    inst_count: u64,
+    read_offset: u64,
+    write_offset: u64
+) -> u64
+    requires inst_start <= insts.length && inst_count <= insts.length - inst_start
+    requires inst_start <= removed_flags.length && inst_count <= removed_flags.length - inst_start
+    requires write_offset <= read_offset && read_offset <= inst_count
+    ensures result <= inst_count
+    terminates by inst_count - read_offset
+{
+    match read_offset < inst_count {
+        false -> write_offset,
+        true ->
+            match removed_flags[inst_start + read_offset] {
+                true -> compact_csr_block_insts_in_place(insts, removed_flags, inst_start, inst_count, read_offset + 1u64, write_offset),
+                false -> {
+                    match write_offset != read_offset {
+                        true -> {
+                            insts[inst_start + write_offset] = insts[inst_start + read_offset];
+                        },
+                        false -> {}
+                    };
+                    compact_csr_block_insts_in_place(insts, removed_flags, inst_start, inst_count, read_offset + 1u64, write_offset + 1u64)
+                }
+            }
+    }
+}
+
+machine rewrite_csr_blocks_dead_stores_loop(
+    blocks: @mutable [StoreCleanBlockCsr],
+    insts: @mutable [StoreCleanInstruction],
+    slots: @[SlotLayout],
+    live_out: @[u64],
+    removed_flags: @mutable [bool],
+    b_idx: u64,
+    total_removed: u64
+) -> u64
+    requires
+    blocks.length <= live_out.length && b_idx <=
+    blocks.length && insts.length <= removed_flags.length
+    terminates by
+    blocks.length - b_idx
+{
+    match b_idx < blocks.length {
+        false -> total_removed,
+        true -> {
+            let b: StoreCleanBlockCsr = blocks[b_idx];
+            match b.inst_start <= insts.length && b.inst_count <= insts.length - b.inst_start && b.inst_start <= removed_flags.length && b.inst_count <= removed_flags.length - b.inst_start {
+                false -> rewrite_csr_blocks_dead_stores_loop(blocks, insts, slots, live_out, removed_flags, b_idx + 1u64, total_removed),
+                true -> {
+                    let can_transfer_to_term: bool = b.terminator_kind == TERM_NORMAL_JUMP || b.terminator_kind == TERM_NORMAL_BRANCH_OR_RET;
+                    let can_transfer_edges_to_term: bool = can_transfer_to_term && b.is_edge_transfer_origin && b.terminator_kind == TERM_NORMAL_JUMP;
+                    let has_transfer_host: bool = !can_transfer_to_term && block_slice_has_non_store_transfer_host(@insts[..], b.inst_start, b.inst_count, 0u64);
+                    let can_transfer_work: bool = can_transfer_to_term || has_transfer_host;
+                    let marked: MarkDeadStoresCsrResult = mark_dead_stores_csr_rev(
+                        @insts[..],
+                        b.inst_start,
+                        b.inst_count,
+                        slots,
+                        live_out[b_idx],
+                        can_transfer_work,
+                        can_transfer_edges_to_term,
+                        removed_flags,
+                        0u64,
+                        0u64,
+                        0u64
+                    );
+                    let next_removed: u64 = match marked.removed_count > 0u64 {
+                        false -> total_removed,
+                        true -> {
+                            let kept_count: u64 = compact_csr_block_insts_in_place(insts, @removed_flags[..], b.inst_start, b.inst_count, 0u64, 0u64);
+                            blocks[b_idx].inst_count = kept_count;
+                            match marked.transferred_ops_mask != 0u64 || marked.transferred_work_units != 0u64 {
+                                false -> {},
+                                true ->
+                                    match can_transfer_to_term {
+                                        true -> {
+                                            blocks[b_idx].terminator_provenance_ops_mask = b.terminator_provenance_ops_mask | marked.transferred_ops_mask;
+                                            let old_w: u64 = b.terminator_provenance_work_units;
+                                            blocks[b_idx].terminator_provenance_work_units = match old_w <= 18446744073709551615u64 - marked.transferred_work_units {
+                                                true -> old_w + marked.transferred_work_units,
+                                                false -> 18446744073709551615u64
+                                            };
+                                        },
+                                        false -> {
+                                            let end_idx: u64 = b.inst_start + kept_count;
+                                            match b.inst_start <= end_idx && end_idx <= insts.length {
+                                                false -> {},
+                                                true -> {
+                                                    let host_rel: u64 = find_last_transfer_host_rev(@insts[b.inst_start..end_idx], kept_count);
+                                                    match host_rel < kept_count {
+                                                        false -> {},
+                                                        true -> {
+                                                            let h_abs: u64 = b.inst_start + host_rel;
+                                                            insts[h_abs].provenance_ops_mask = insts[h_abs].provenance_ops_mask | marked.transferred_ops_mask;
+                                                            let old_hw: u64 = insts[h_abs].provenance_work_units;
+                                                            insts[h_abs].provenance_work_units = match old_hw <= 18446744073709551615u64 - marked.transferred_work_units {
+                                                                true -> old_hw + marked.transferred_work_units,
+                                                                false -> 18446744073709551615u64
+                                                            };
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                            };
+                            match total_removed <= 18446744073709551615u64 - marked.removed_count {
+                                true -> total_removed + marked.removed_count,
+                                false -> 18446744073709551615u64
+                            }
+                        }
+                    };
+                    rewrite_csr_blocks_dead_stores_loop(blocks, insts, slots, live_out, removed_flags, b_idx + 1u64, next_removed)
+                }
+            }
+        }
+    }
+}
+
+public machine eliminate_dead_local_stores_cfg_csr(
+    slots: @[SlotLayout],
+    blocks: @mutable [StoreCleanBlockCsr],
+    insts: @mutable [StoreCleanInstruction],
+    succ_targets: @[u64],
+    summaries_scratch: @mutable [BlockGenKill],
+    pred_offsets_scratch: @mutable [u64],
+    pred_cursor_scratch: @mutable [u64],
+    pred_sources_scratch: @mutable [u64],
+    worklist_scratch: @mutable [u64],
+    in_worklist_scratch: @mutable [bool],
+    live_in_out: @mutable [u64],
+    live_out_out: @mutable [u64],
+    removed_flags_scratch: @mutable [bool]
+) -> DeadStoreCsrPassSummary {
+    let invalid: DeadStoreCsrPassSummary = DeadStoreCsrPassSummary { valid: false, any_removed: false, removed_count: 0u64 };
+    match blocks.length == 0u64 || slots.length == 0u64 || blocks.length > summaries_scratch.length || blocks.length > live_out_out.length || insts.length > removed_flags_scratch.length {
+        true -> invalid,
+        false ->
+            match !tracked_slots_disjoint_slice(slots, 0u64, 0u64) {
+                true -> invalid,
+                false ->
+                    match !validate_and_summarize_csr_blocks(@blocks[..], @insts[..], slots, summaries_scratch, 0u64) {
+                        true -> invalid,
+                        false -> {
+                            let solved: bool = solve_dead_local_store_liveness_csr(
+                                @blocks[..],
+                                succ_targets,
+                                @summaries_scratch[..],
+                                pred_offsets_scratch,
+                                pred_cursor_scratch,
+                                pred_sources_scratch,
+                                worklist_scratch,
+                                in_worklist_scratch,
+                                live_in_out,
+                                live_out_out
+                            );
+                            match !solved {
+                                true -> invalid,
+                                false -> {
+                                    let removed: u64 = rewrite_csr_blocks_dead_stores_loop(
+                                        blocks,
+                                        insts,
+                                        slots,
+                                        @live_out_out[..],
+                                        removed_flags_scratch,
+                                        0u64,
+                                        0u64
+                                    );
+                                    DeadStoreCsrPassSummary {
+                                        valid: true,
+                                        any_removed: removed > 0u64,
+                                        removed_count: removed
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+    }
+}

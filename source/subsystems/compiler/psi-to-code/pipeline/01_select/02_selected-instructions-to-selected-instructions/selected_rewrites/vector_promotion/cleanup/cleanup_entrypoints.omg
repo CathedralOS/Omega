@@ -71,6 +71,38 @@ public machine cleanup_byte_range_mask(
     |dls|::byte_range_mask(start_byte, byte_width)
 }
 
+public machine cleanup_eliminate_dead_local_stores_cfg_csr(
+    slots: @[|dls|::SlotLayout],
+    blocks: @mutable [|dls|::StoreCleanBlockCsr],
+    insts: @mutable [|dls|::StoreCleanInstruction],
+    succ_targets: @[u64],
+    summaries_scratch: @mutable [|dls|::BlockGenKill],
+    pred_offsets_scratch: @mutable [u64],
+    pred_cursor_scratch: @mutable [u64],
+    pred_sources_scratch: @mutable [u64],
+    worklist_scratch: @mutable [u64],
+    in_worklist_scratch: @mutable [bool],
+    live_in_out: @mutable [u64],
+    live_out_out: @mutable [u64],
+    removed_flags_scratch: @mutable [bool]
+) -> |dls|::DeadStoreCsrPassSummary {
+    |dls|::eliminate_dead_local_stores_cfg_csr(
+        slots,
+        blocks,
+        insts,
+        succ_targets,
+        summaries_scratch,
+        pred_offsets_scratch,
+        pred_cursor_scratch,
+        pred_sources_scratch,
+        worklist_scratch,
+        in_worklist_scratch,
+        live_in_out,
+        live_out_out,
+        removed_flags_scratch
+    )
+}
+
 // Wires direct module `provenance`.
 public machine cleanup_work_settles_only_claimed_sites(
     ops: @[u64],
