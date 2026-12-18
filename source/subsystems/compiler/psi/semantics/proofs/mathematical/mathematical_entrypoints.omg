@@ -532,3 +532,57 @@ public machine math_it_scope_slice(
 {
     |it|::it_scope_slice(header, scope_edges, active_bindings, bindings, binding_len)
 }
+
+public machine math_rm_init_slice(
+    header: @mutable |rm|::RemapMemoHeader,
+    slots: @mutable [|rm|::RemapSlot]
+) {
+    |rm|::rm_init_slice(header, slots);
+}
+
+public machine math_rm_begin_slice(
+    header: @mutable |rm|::RemapMemoHeader,
+    slots: @mutable [|rm|::RemapSlot]
+) {
+    |rm|::rm_begin_slice(header, slots);
+}
+
+public machine math_rm_get_slice(
+    header: |rm|::RemapMemoHeader,
+    slots: @[|rm|::RemapSlot],
+    overflow: @[|rm|::RemapOverflowEntry],
+    term: |it|::GenHandle,
+    scope: u32
+) -> |rm|::RemapLookup {
+    |rm|::rm_get_slice(header, slots, overflow, term, scope)
+}
+
+public machine math_rm_put_slice(
+    header: @mutable |rm|::RemapMemoHeader,
+    slots: @mutable [|rm|::RemapSlot],
+    overflow: @mutable [|rm|::RemapOverflowEntry],
+    term: |it|::GenHandle,
+    scope: u32,
+    result: |it|::GenHandle,
+    dense_limit: u64
+) -> u8 {
+    |rm|::rm_put_slice(header, slots, overflow, term, scope, result, dense_limit)
+}
+
+public machine math_tst_init_slice(
+    header: @mutable |tst|::TermSyntaxHeader,
+    buckets: @mutable [u32]
+) {
+    |tst|::tst_init_slice(header, buckets);
+}
+
+public machine math_tst_intern_slice(
+    header: @mutable |tst|::TermSyntaxHeader,
+    entries: @mutable [|tst|::SyntaxEntry],
+    buckets: @mutable [u32],
+    nodes: @mutable [|tw|::TermNode],
+    term_len: u32,
+    node: |tw|::TermNode
+) -> |tst|::InternResult {
+    |tst|::tst_intern_slice(header, entries, buckets, nodes, term_len, node)
+}
