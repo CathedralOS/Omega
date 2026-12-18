@@ -3231,16 +3231,30 @@ fn refuses_signed_array_extents_bad_generic_arity_and_const_array_args_fail_clos
 }
 
 #[test]
-fn derived_const_extent_ignores_earlier_modules_same_named_constant() {
+fn derived_const_extent_respects_package_bindings() {
     use syntax_trees_to_symbol_resolved_trees::source_symbols::SourceScopedTopLevelBinding;
 
-    let type_three_files = |consumer_source: &str| -> TypedSyntaxProgram {
+    let resolve_packages = |consumer_source: &str| {
         // File 1 defines `LIMIT = 32` first so pass 1 records it before File 2 folds `LIMIT`.
-        let unrelated = SourceId(1);
-        let consumer = SourceId(2);
-        let provider = SourceId(3);
         let unrelated_src = "public const LIMIT: u64 = 32u64;";
         let provider_src = "public const MAX_BLOCKS: u64 = 2048u64;";
+        let mut sources = crate::source_inputs::SourceMap::default();
+        let mut package = |root: &str, text: &str, digest: u8| {
+            let key = semantic_vocabulary::PackageKeyIdentity::from_digest([digest; 32]).unwrap();
+            let source = sources.add_checked_instance(
+                format!("{root}/mod.omg").into(),
+                text,
+                root.into(),
+                Some(key),
+                source_admission::SourceOrigin::User,
+                source_admission::SourceResolutionStratum::Base,
+                source_provenance::DependencyScope::Product,
+            );
+            (source.source_id, key)
+        };
+        let (unrelated, wire_key) = package("wire", unrelated_src, 1);
+        let (consumer, _) = package("graph", consumer_source, 2);
+        let (provider, ir_key) = package("ir", provider_src, 3);
 
         let tokens = crate::frontend_fixture::Lexer::new(unrelated_src)
             .tokenize()
@@ -3259,12 +3273,32 @@ fn derived_const_extent_ignores_earlier_modules_same_named_constant() {
         let resolved = syntax_trees_to_symbol_resolved_trees::resolve_to_side_table(
             syntax_trees_to_symbol_resolved_trees::ResolutionRequest {
                 syntax,
-                sources: None,
-                top_level_bindings: vec![SourceScopedTopLevelBinding::file_import(
-                    consumer, provider, "ir",
-                )],
+                sources: Some(std::sync::Arc::new(sources)),
+                top_level_bindings: vec![
+                    SourceScopedTopLevelBinding::file_import(consumer, provider, "ir")
+                        .from_dependency(Some(("ir", ir_key))),
+                    SourceScopedTopLevelBinding::file_import(consumer, unrelated, "wire")
+                        .from_dependency(Some(("wire", wire_key))),
+                ],
             },
         );
+        resolved
+    };
+
+    // Even on a refused input, partial typing must not manufacture a length
+    // from a declaration visible only through the wire alias.
+    let missing = resolve_packages("public const EDGES: u64 = LIMIT * 2u64;");
+    assert!(!missing.side_table.is_ok());
+    let mut typer = super::new_typer(&missing.ast, &missing.dense_index, &missing.side_table);
+    typer.type_declarations();
+    let edges = missing
+        .side_table
+        .item_symbol(&missing.dense_index, missing.ast.roots.items[1])
+        .unwrap();
+    assert_eq!(typer.const_value_for_symbol(edges), None);
+
+    let type_three_files = |consumer_source: &str| {
+        let resolved = resolve_packages(consumer_source);
         assert!(
             resolved.side_table.is_ok(),
             "stage 02 refusals: {:?}",
@@ -3286,6 +3320,14 @@ fn derived_const_extent_ignores_earlier_modules_same_named_constant() {
         "derived cross-module array extent should fold to 4096, got {:?}",
         ok.refusals()
     );
+
+    // A signed binder cannot change the type of a qualified dependency constant.
+    let qualified = type_three_files(
+        "
+        machine accept<const LIMIT: i64>(bytes: [u8; |wire|::LIMIT * 2u64]) -> [u8; 64] { bytes }
+    ",
+    );
+    assert!(qualified.is_ok(), "{:?}", qualified.refusals());
 
     // Negative twin: `[u8; EDGES]` (4096) must refuse `[u8; 64]`.
     let wrong_consumer = "
