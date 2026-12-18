@@ -1331,3 +1331,160 @@ public machine test_wired_all_structural_and_progress_entrypoints(
     let step_no_progress: |pad|::StepAdmitResult = |spe|::sp_admit_applied_step(0u64, 5u64, 0u64, 10u64, 10u64, usage, delta, budget);
     require_true(step_no_progress.err == |pad|::PAD_ERR_MEASURE_MISMATCH);
 }
+
+machine fill_descending_u32(
+    values: @mutable [u32],
+    slot_index: u64
+)
+    requires slot_index <= values.length
+    terminates by values.length - slot_index
+{
+    transition slot_index < values.length {
+        false -> {},
+        true -> {
+            values[slot_index] = ((values.length - 1u64 - slot_index) % 40u64) as u32;
+            fill_descending_u32(values, slot_index + 1u64)
+        }
+    }
+}
+
+machine fill_rotated_u32(
+    values: @mutable [u32],
+    slot_index: u64
+)
+    requires values.length <= 1000u64 && slot_index <= values.length
+    terminates by values.length - slot_index
+{
+    transition slot_index < values.length {
+        false -> {},
+        true -> {
+            values[slot_index] = ((slot_index + 17u64) % 40u64) as u32;
+            fill_rotated_u32(values, slot_index + 1u64)
+        }
+    }
+}
+
+machine fill_ascending_machines(
+    machines: @mutable [u32],
+    slot_index: u64
+)
+    requires machines.length <= 1000u64 && slot_index <= machines.length
+    terminates by machines.length - slot_index
+{
+    transition slot_index < machines.length {
+        false -> {},
+        true -> {
+            machines[slot_index] = (slot_index + 1u64) as u32;
+            fill_ascending_machines(machines, slot_index + 1u64)
+        }
+    }
+}
+
+machine fill_descending_call_sites(
+    sites: @mutable [|sv|::AuthoredCallSiteInput],
+    expected_records: @mutable [|sv|::InlinedCalleeRecord],
+    slot_index: u64
+)
+    requires sites.length <= 1000u64 && slot_index <= sites.length && sites.length == expected_records.length
+    terminates by sites.length - slot_index
+{
+    transition slot_index < sites.length {
+        false -> {},
+        true -> {
+            let reverse_index: u64 = sites.length - 1u64 - slot_index;
+            let caller_id: u32 = ((reverse_index / 4u64) + 1u64) as u32;
+            let callee_id: u32 = ((reverse_index % 4u64) + 1u64) as u32;
+            let call_op: u64 = (reverse_index % 2u64) + 100u64;
+            sites[slot_index] = |sv|::AuthoredCallSiteInput {
+                function_machine: caller_id,
+                callee_machine: callee_id,
+                operation: call_op,
+                has_operation_owner: true,
+                is_machine_target: true,
+                is_authored_origin: true,
+                has_suspension_crossing: false,
+                has_inline_path: false,
+                last_inline_caller: 0u32,
+                last_inline_operation: 0u64
+            };
+            let forward_caller: u32 = ((slot_index / 4u64) + 1u64) as u32;
+            let forward_callee: u32 = ((slot_index % 4u64) + 1u64) as u32;
+            let forward_op: u64 = (slot_index % 2u64) + 100u64;
+            expected_records[slot_index] = |sv|::InlinedCalleeRecord {
+                caller: forward_caller,
+                callee: forward_callee,
+                call_operation: forward_op
+            };
+            fill_descending_call_sites(sites, expected_records, slot_index + 1u64)
+        }
+    }
+}
+
+public machine test_heapsort_large_calls_and_inlined_records(
+    bufs: @mutable TestBufs
+)
+    satisfies StructuralAndProgressTests::run
+    crashes? Trap
+{
+    mutable before_calls: [u32; 80];
+    mutable after_calls: [u32; 80];
+    mutable before_scratch: [u32; 80];
+    mutable after_scratch: [u32; 80];
+    fill_descending_u32(@mutable before_calls[..], 0u64);
+    fill_rotated_u32(@mutable after_calls[..], 0u64);
+
+    require_true(|sv|::calls_and_entry_unchanged_sorted(
+        7u32,
+        7u32,
+        @before_calls[..],
+        @after_calls[..],
+        @mutable before_scratch[..],
+        @mutable after_scratch[..]
+    ));
+    after_calls[39u64] = 999u32;
+    require_true(!|sv|::calls_and_entry_unchanged_sorted(
+        7u32,
+        7u32,
+        @before_calls[..],
+        @after_calls[..],
+        @mutable before_scratch[..],
+        @mutable after_scratch[..]
+    ));
+
+    mutable input_machines: [u32; 8];
+    mutable call_sites: [|sv|::AuthoredCallSiteInput; 80];
+    mutable expected_records: [|sv|::InlinedCalleeRecord; 80];
+    mutable sites_scratch: [|sv|::InlinedCalleeRecord; 80];
+    mutable merged_scratch: [|sv|::InlinedCalleeRecord; 96];
+    fill_ascending_machines(@mutable input_machines[..], 0u64);
+    fill_descending_call_sites(@mutable call_sites[..], @mutable expected_records[..], 0u64);
+
+    let collected: |sv|::CollectAuthoredCallSitesResult = |sv|::collect_authored_call_sites(@input_machines[..], @call_sites[..], @mutable sites_scratch[..]);
+    require_true(collected.ok && collected.site_count == 80u64);
+    require_true(sites_scratch[0u64].caller == 1u32 && sites_scratch[0u64].callee == 1u32 && sites_scratch[79u64].caller == 20u32 && sites_scratch[79u64].callee == 4u32);
+
+    let empty_in: [|sv|::InlinedCalleeRecord; 0] = [];
+    require_true(|sv|::validate_inlined_callees_postcondition(
+        true,
+        @input_machines[..],
+        @call_sites[..],
+        @empty_in[..],
+        @expected_records[0u64..80u64],
+        @expected_records[0u64..80u64],
+        @mutable sites_scratch[..],
+        @mutable merged_scratch[..]
+    ));
+    require_true(!|sv|::validate_inlined_callees_postcondition(
+        true,
+        @input_machines[..],
+        @call_sites[..],
+        @empty_in[..],
+        @expected_records[0u64..80u64],
+        @expected_records[0u64..79u64],
+        @mutable sites_scratch[..],
+        @mutable merged_scratch[..]
+    ));
+
+    bufs.stamps[0u64] = 0u64;
+    require_true(bufs.stamps[0u64] == 0u64);
+}
