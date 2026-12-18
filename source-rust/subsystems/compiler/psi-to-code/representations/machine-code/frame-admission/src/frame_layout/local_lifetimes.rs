@@ -41,21 +41,15 @@ struct LifetimeSolveScratch {
 }
 
 impl LifetimeSolveScratch {
-    fn for_blocks(block_count: usize) -> Self {
-        Self {
-            boundaries: Vec::new(),
-            block_state: vec![0u8; block_count],
-            pending: Vec::new(),
-            block_end: vec![NO_INDEX; block_count],
-            merged: Vec::new(),
-        }
-    }
-
     fn reset_for_segment(&mut self, block_count: usize) {
-        self.block_state.resize(block_count, 0);
-        self.block_state.fill(0);
+        if self.block_state.len() < block_count {
+            self.block_state.resize(block_count, 0);
+        }
+        self.block_state[..block_count].fill(0);
         self.pending.clear();
-        self.block_end.resize(block_count, NO_INDEX);
+        if self.block_end.len() < block_count {
+            self.block_end.resize(block_count, NO_INDEX);
+        }
     }
 }
 
@@ -107,20 +101,15 @@ impl Lifetime {
         }
         // Split at access boundaries. All bytes in one segment have the same
         // transfer function, including partially overlapping loads and stores.
-        scratch.boundaries.clear();
         let first_start = self.accesses[0].start;
         let first_end = self.accesses[0].end;
-        if self.accesses[1..]
+        let uniform_span = self.accesses[1..]
             .iter()
-            .all(|access| access.start == first_start && access.end == first_end)
-        {
-            if first_start < first_end {
-                scratch.boundaries.push(first_start);
-                scratch.boundaries.push(first_end);
-            } else {
-                scratch.boundaries.push(first_start);
-            }
+            .all(|access| access.start == first_start && access.end == first_end);
+        let boundary_count = if uniform_span {
+            if first_start < first_end { 2 } else { 1 }
         } else {
+            scratch.boundaries.clear();
             scratch.boundaries.extend(
                 self.accesses
                     .iter()
@@ -134,22 +123,66 @@ impl Lifetime {
                 }
                 scratch.boundaries.dedup();
             }
-        }
+            scratch.boundaries.len()
+        };
         let block_count = predecessors.block_count();
         // Bound compile-time scratch and work for unusually fragmented homes.
         // Retaining their original private storage preserves all semantics.
-        if scratch
-            .boundaries
-            .len()
-            .saturating_mul(self.accesses.len() + block_count)
-            > 1_000_000
-        {
+        if boundary_count.saturating_mul(self.accesses.len() + block_count) > 1_000_000 {
             self.pinned = true;
             return;
         }
-        let segment_count = scratch.boundaries.len().saturating_sub(1);
+        let segment_count = boundary_count.saturating_sub(1);
         for segment_index in 0..segment_count {
-            let byte = scratch.boundaries[segment_index];
+            let byte = if uniform_span {
+                first_start
+            } else {
+                scratch.boundaries[segment_index]
+            };
+            // `self.accesses` is sorted by `(block, point)`, so accesses in each
+            // block are contiguous. If every accessed block's first access to
+            // `byte` is a write, no block is live-in or live-out and occupied
+            // ranges can be emitted in O(|accesses|) without touching per-block
+            // CFG scratch tables.
+            let mut has_block_first_read = false;
+            let mut last_block = NO_INDEX;
+            for access in &self.accesses {
+                if access.start <= byte && byte < access.end && access.block != last_block {
+                    last_block = access.block;
+                    if !access.write {
+                        has_block_first_read = true;
+                        break;
+                    }
+                }
+            }
+            if !has_block_first_read {
+                let mut current_block = NO_INDEX;
+                let mut current_end = NO_INDEX;
+                for access in self.accesses.iter().rev() {
+                    if !(access.start <= byte && byte < access.end) {
+                        continue;
+                    }
+                    if access.block != current_block {
+                        current_block = access.block;
+                        current_end = NO_INDEX;
+                    }
+                    let point = offsets[access.block as usize] + access.point;
+                    if access.write {
+                        let end_point = std::mem::replace(&mut current_end, NO_INDEX);
+                        self.occupied.push((
+                            point,
+                            if end_point != NO_INDEX {
+                                end_point
+                            } else {
+                                point
+                            },
+                        ));
+                    } else if current_end == NO_INDEX {
+                        current_end = point;
+                    }
+                }
+                continue;
+            }
             scratch.reset_for_segment(block_count);
             for access in self
                 .accesses
@@ -212,7 +245,9 @@ impl Lifetime {
                     scratch.block_end[block] = point;
                 }
             }
-            for (block_index, end_point) in scratch.block_end.iter().copied().enumerate() {
+            for (block_index, end_point) in
+                scratch.block_end[..block_count].iter().copied().enumerate()
+            {
                 if end_point != NO_INDEX {
                     self.occupied.push((offsets[block_index], end_point));
                 }
@@ -434,7 +469,7 @@ pub fn local_storage_overlays(
             }
         }
     }
-    let mut solve_scratch = LifetimeSolveScratch::for_blocks(predecessors.block_count());
+    let mut solve_scratch = LifetimeSolveScratch::default();
     for span in &mut spans {
         span.solve(&predecessors, &offsets, entry, &mut solve_scratch);
     }
@@ -575,7 +610,7 @@ mod tests {
             blocks: pred_blocks,
         };
         let offsets: Vec<_> = (0..=predecessors.len()).map(|b| (b * 8) as u32).collect();
-        let mut solve_scratch = LifetimeSolveScratch::for_blocks(predecessors.len());
+        let mut solve_scratch = LifetimeSolveScratch::default();
         life.solve(&csr, &offsets, 0, &mut solve_scratch);
         life
     }
@@ -777,5 +812,74 @@ mod tests {
         for &owner in &backing[3..24] {
             assert!(owner < 3);
         }
+    }
+
+    #[test]
+    fn block_local_fast_path_matches_cfg_liveness_and_avoids_block_scratch() {
+        // 24-block chain with all accesses write-before-read inside their own blocks:
+        // must solve with zero per-block scratch or boundary vector allocations.
+        let mut pred_offsets = Vec::with_capacity(25);
+        let mut pred_blocks = Vec::new();
+        pred_offsets.push(0u32);
+        for b in 0..24u32 {
+            if b > 0 {
+                pred_blocks.push(b - 1);
+            }
+            pred_offsets.push(pred_blocks.len() as u32);
+        }
+        let csr = PredecessorCsr {
+            offsets: pred_offsets,
+            blocks: pred_blocks,
+        };
+        let offsets: Vec<u32> = (0..=24).map(|b| (b * 10) as u32).collect();
+        let mut scratch = LifetimeSolveScratch::default();
+
+        let mut life = Lifetime::default();
+        // Block 3: dead store at 1, then store at 4..read at 7
+        // Block 19: store at 2, read at 5, read at 8 (adjacent write at 2..8)
+        for &(block, point, write) in &[
+            (19u32, 8u32, false),
+            (3, 4, true),
+            (3, 1, true),
+            (19, 2, true),
+            (3, 7, false),
+            (19, 5, false),
+        ] {
+            life.accesses.push(Access {
+                block,
+                point,
+                start: 0,
+                end: 8,
+                write,
+            });
+        }
+        life.solve(&csr, &offsets, 0, &mut scratch);
+        assert!(!life.pinned);
+        assert_eq!(life.occupied, vec![(31, 31), (34, 37), (192, 198)]);
+        assert!(scratch.boundaries.is_empty());
+        assert!(scratch.block_state.is_empty());
+        assert!(scratch.block_end.is_empty());
+        assert!(scratch.pending.is_empty());
+
+        // Partial-byte cross-block read on [4..8) while [0..4) stays block-local
+        // must fall back to CFG liveness and allocate scratch lazily.
+        let mut mixed = Lifetime::default();
+        for &(block, point, start, end, write) in &[
+            (1u32, 2u32, 0u32, 8u32, true),
+            (5, 1, 0, 4, true),
+            (5, 3, 0, 8, false),
+        ] {
+            mixed.accesses.push(Access {
+                block,
+                point,
+                start,
+                end,
+                write,
+            });
+        }
+        mixed.solve(&csr, &offsets, 0, &mut scratch);
+        assert!(!mixed.pinned);
+        assert_eq!(mixed.occupied, vec![(12, 53)]);
+        assert!(!scratch.block_state.is_empty());
     }
 }
