@@ -674,6 +674,39 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             }
         }
 
+        if lowered_subjects.len() == 1
+            && arms.len() == 1
+            && default.is_some()
+            && matches!(
+                &arms[0].0,
+                Selector::Value(Expression {
+                    kind: ExpressionKind::Boolean(_),
+                    ..
+                })
+            )
+            && matches!(
+                lowered_subjects[0].value.kind,
+                ExpressionKind::ShortCircuit { .. }
+            )
+        {
+            let (selector, first_arm) = arms.remove(0);
+            let second_arm = *default.take().expect("exhaustive bool default");
+            let first_is_true = matches!(
+                selector,
+                Selector::Value(Expression {
+                    kind: ExpressionKind::Boolean(true),
+                    ..
+                })
+            );
+            let subject_value = lowered_subjects.remove(0).value;
+            if first_is_true {
+                arms.push((Selector::Guard(subject_value), first_arm));
+                default = Some(Box::new(second_arm));
+            } else {
+                arms.push((Selector::Guard(subject_value), second_arm));
+                default = Some(Box::new(first_arm));
+            }
+        }
         self.saved_subjects.truncate(saved_subjects_checkpoint);
         fn unwrap_slice_view_borrow(expr: Expression) -> Expression {
             if matches!(

@@ -830,6 +830,7 @@ pub(super) fn lower_program_with_parallel(
     }
     {}
     let mut program = Elaboration {
+        purpose: terminal_check_tables::program::PublicationPurpose::Program,
         installation_bound_refinement: None,
         module,
         tables,

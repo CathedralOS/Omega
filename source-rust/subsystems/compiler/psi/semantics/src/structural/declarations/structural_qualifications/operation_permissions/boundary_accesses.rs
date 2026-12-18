@@ -919,11 +919,14 @@ impl Permissions<'_, '_> {
     }
 }
 
+type ProviderBodies = Vec<(semantic_vocabulary::BoundaryMachineId, MachineId)>;
+
 /// Select a concrete checked body only for requirements that participate in a
 /// memory-access rule. The call must still delegate its actual arguments.
 pub(super) fn routed_provider_bodies(
     module: &TerminalModule,
-) -> Vec<(semantic_vocabulary::BoundaryMachineId, MachineId)> {
+    review_members: &[(semantic_vocabulary::BoundaryMachineId, MachineId)],
+) -> (ProviderBodies, ProviderBodies) {
     let mut authorized: Vec<_> = module
         .types
         .structural_domains
@@ -955,7 +958,7 @@ pub(super) fn routed_provider_bodies(
         })
         .collect();
     if authorized.is_empty() {
-        return Vec::new();
+        return (Vec::new(), Vec::new());
     }
     authorized.sort_unstable();
     authorized.dedup();
@@ -973,12 +976,37 @@ pub(super) fn routed_provider_bodies(
         }
     }
     let mut routed = Vec::new();
+    let mut reviewed = Vec::new();
     for header in &module.interfaces.boundary_machines {
         let Some(declaration) = &header.declaration else {
             continue;
         };
         if !super::sorted_contains(&authorized, &(&declaration.source.state, header.identity)) {
             continue;
+        }
+        let eligible = |body: MachineId| {
+            !separately_callable.contains(body)
+                && !module
+                    .interfaces
+                    .provider_candidates
+                    .iter()
+                    .any(|row| row.candidate == body && row.boundary != header.id)
+                && !module.interfaces.provider_exports.iter().any(|export| {
+                    export
+                        .members
+                        .iter()
+                        .any(|member| member.machine == body && member.boundary != header.id)
+                })
+        };
+        // An inventory has no dispatch decision. Only a unique, uncalled
+        // realization may receive its requirement's own formal inputs.
+        if module.entry.is_none() {
+            reviewed.extend(
+                review_members
+                    .iter()
+                    .copied()
+                    .filter(|&(boundary, body)| boundary == header.id && eligible(body)),
+            );
         }
         let Some(bodies) =
             crate::descriptor_results::boundary_calls::selected_checked_provider_bodies(
@@ -989,14 +1017,7 @@ pub(super) fn routed_provider_bodies(
         };
         // An unaccounted entry into even one selected body leaves the
         // requirement open. Check all targets before delegating its inputs.
-        if bodies.iter().any(|body| {
-            separately_callable.contains(*body)
-                || module
-                    .interfaces
-                    .provider_candidates
-                    .iter()
-                    .any(|row| row.candidate == *body && row.boundary != header.id)
-        }) {
+        if bodies.iter().any(|&body| !eligible(body)) {
             continue;
         }
         routed.extend(bodies.into_iter().map(|body| (header.id, body)));
@@ -1004,7 +1025,7 @@ pub(super) fn routed_provider_bodies(
     if routed.len() > 1 {
         routed.sort_unstable();
     }
-    routed
+    (routed, reviewed)
 }
 
 // Every target selected for this public requirement must satisfy the same

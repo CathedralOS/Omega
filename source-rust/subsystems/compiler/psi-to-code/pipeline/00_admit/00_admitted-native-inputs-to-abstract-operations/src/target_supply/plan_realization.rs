@@ -548,7 +548,13 @@ fn direct_leaves(
         };
         let signature =
             direct_boundary_bindings::DirectBoundaryLeaf::declared_calling_abi(module, id)?;
-        let declared_requirement = text(module, signature.requirement_identity)?;
+        let signature_requirement = text(module, signature.requirement_identity)?;
+        let declared_requirement = signature_requirement
+            .rsplit_once('#')
+            .filter(|(_, suffix)| {
+                !suffix.is_empty() && suffix.bytes().all(|byte| byte.is_ascii_digit())
+            })
+            .map_or(signature_requirement, |(base, _)| base);
         let mut methods = schema.surface.methods.iter().filter(|method| {
             schema.surface.identity_text(method.requirement_identity) == declared_requirement
         });

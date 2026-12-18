@@ -169,8 +169,9 @@ impl DirectBoundaryLeaf {
             .text(abi.requirement_identity)
             .filter(|identity| !identity.is_empty())
             .ok_or("direct foreign requirement lost its canonical identity")?;
+        let declared_requirement = base_requirement_identity(requirement);
         let mut methods = schema.surface.methods.iter().filter(|method| {
-            schema.surface.identity_text(method.requirement_identity) == requirement
+            schema.surface.identity_text(method.requirement_identity) == declared_requirement
         });
         let (Some(method), None) = (methods.next(), methods.next()) else {
             return Err("direct foreign requirement has no unique complete declared method".into());
@@ -336,8 +337,8 @@ impl DirectBoundaryLeaf {
                 return Err("direct ABI instance has no unique foreign Calling application".into());
             };
             if signature != application.abi.id()
-                || declared != application.abi.requirement_identity
-                || declared != self.satisfied_requirement_identity
+                || declared != base_requirement_identity(&application.abi.requirement_identity)
+                || declared != base_requirement_identity(&self.satisfied_requirement_identity)
             {
                 return Err("direct ABI instance changes its original declared method".into());
             }
@@ -411,8 +412,10 @@ impl DirectBoundaryLeaf {
                     "direct foreign execution repeats a declaration ABI application".into(),
                 );
             }
-            if application.requirement_identity != self.satisfied_requirement_identity
-                || application.abi.requirement_identity != self.satisfied_requirement_identity
+            if base_requirement_identity(&application.requirement_identity)
+                != base_requirement_identity(&self.satisfied_requirement_identity)
+                || base_requirement_identity(&application.abi.requirement_identity)
+                    != base_requirement_identity(&self.satisfied_requirement_identity)
                 || application.recomputed_commitment()? != application.commitment
             {
                 return Err("direct foreign execution changed its public declaration ABI".into());
@@ -602,8 +605,13 @@ impl DirectBoundaryLeaf {
         if let Some(signature) = self.plan.rows[0].calling_signature {
             let declaration = Self::declared_calling_abi(module, boundary.id)?;
             if signature != declaration.id
-                || module.identities.text(declaration.requirement_identity)
-                    != Some(self.satisfied_requirement_identity.as_str())
+                || module
+                    .identities
+                    .text(declaration.requirement_identity)
+                    .map(base_requirement_identity)
+                    != Some(base_requirement_identity(
+                        &self.satisfied_requirement_identity,
+                    ))
             {
                 return Err("direct selected ABI changes its bound original declaration".into());
             }
@@ -620,7 +628,8 @@ impl DirectBoundaryLeaf {
                 .text(declaration.requirement_identity)
                 .ok_or("direct foreign binding lost its declared template")?;
             if self.satisfied_schema.declaration.as_ref() != schema.surface.as_ref()
-                || self.satisfied_requirement_identity != requirement
+                || base_requirement_identity(&self.satisfied_requirement_identity)
+                    != base_requirement_identity(requirement)
                 || self.plan.rows[0].calling_signature != Some(declaration.id)
             {
                 return Err(
@@ -684,6 +693,14 @@ fn all_static_operands_covered(
         }
     }
     covered.into_iter().all(|seen| seen)
+}
+
+fn base_requirement_identity(name: &str) -> &str {
+    name.rsplit_once('#')
+        .filter(|(_, suffix)| {
+            !suffix.is_empty() && suffix.bytes().all(|byte| byte.is_ascii_digit())
+        })
+        .map_or(name, |(base, _)| base)
 }
 
 #[cfg(test)]

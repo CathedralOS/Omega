@@ -341,8 +341,15 @@ pub(crate) fn plan_inputs_and_review(
             .identities
             .text(boundary.identity)
             .ok_or_else(|| refuse("native binding lost its exact requirement identity".into()))?;
+        let declared_requirement = abi
+            .requirement_identity
+            .rsplit_once('#')
+            .filter(|(_, suffix)| {
+                !suffix.is_empty() && suffix.bytes().all(|byte| byte.is_ascii_digit())
+            })
+            .map_or(abi.requirement_identity.as_str(), |(base, _)| base);
         let mut methods = schema.surface.methods.iter().filter(|method| {
-            schema.surface.identity_text(method.requirement_identity) == abi.requirement_identity
+            schema.surface.identity_text(method.requirement_identity) == declared_requirement
         });
         let (Some(method), None) = (methods.next(), methods.next()) else {
             return Err(refuse(

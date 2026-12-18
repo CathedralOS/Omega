@@ -365,6 +365,7 @@ pub(super) fn add_contract_root_defaults<'types>(
     scope: &mut Scope<'types, '_>,
     ordered: &OnceCell<Vec<&'types StructuralTypeDeclaration>>,
     root_index: usize,
+    qualifications: &[semantic_vocabulary::StructuralDomainId],
     contract_clauses: &[Proposition],
 ) -> Checked<()> {
     let root = scope.roots[root_index];
@@ -391,12 +392,14 @@ pub(super) fn add_contract_root_defaults<'types>(
             clauses: contract_clauses,
         });
     }
-    if pending.is_empty() {
+    if pending.is_empty() && qualifications.is_empty() {
         return Ok(());
     }
     scope.subject_root = Some((default_subject, root_index));
     let seeded = (|| {
-        add_projected_defaults(scope, ordered, pending, default_subject)?;
+        if !pending.is_empty() {
+            add_projected_defaults(scope, ordered, pending, default_subject)?;
+        }
         if !carrier.requires.is_empty() {
             let root_subject = DataSubject {
                 carrier,
@@ -409,6 +412,22 @@ pub(super) fn add_contract_root_defaults<'types>(
                 .iter()
                 .filter(|clause| root_subject.inline_clause(clause));
             scope.clauses(clauses, "data domain")?;
+        }
+        for &domain_id in qualifications {
+            if let Some(domain) = scope
+                .module
+                .types
+                .structural_domains
+                .iter()
+                .find(|domain| domain.id == domain_id && domain.carrier == root.ty)
+                && let Some(predicate) = &domain.predicate
+            {
+                scope.subject_root = Some((predicate.subject, root_index));
+                scope.clauses(
+                    std::slice::from_ref(&predicate.proposition),
+                    "structural domain",
+                )?;
+            }
         }
         Ok(())
     })();

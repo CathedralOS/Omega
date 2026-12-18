@@ -737,6 +737,7 @@ pub fn validate_generic_shape_with_memberships(
         static_parameters,
         source_witnesses,
         private_helpers,
+        &[],
     )
     .map_err(|mut errors| errors.remove(0))
 }
@@ -749,6 +750,7 @@ pub fn validate_generic_shape_with_memberships_all(
     static_parameters: &[terminal_psi::static_reach::StaticReachParameter],
     source_witnesses: &[terminal_psi::ClosedConformanceApplication],
     private_helpers: &[MachineId],
+    review_members: &[(semantic_vocabulary::BoundaryMachineId, MachineId)],
 ) -> Result<(), Vec<StructuralQualificationError>> {
     let module = memberships.module();
     if let Err(error) = validate_access_policies(module) {
@@ -761,6 +763,7 @@ pub fn validate_generic_shape_with_memberships_all(
         static_parameters,
         source_witnesses,
         private_helpers,
+        review_members,
     )
 }
 
@@ -777,6 +780,7 @@ fn validate_shape_from_facts(
         static_parameters,
         source_witnesses,
         private_helpers,
+        &[],
     )
     .map_err(|mut errors| errors.remove(0))
 }
@@ -787,6 +791,7 @@ fn validate_shape_from_facts_all(
     static_parameters: &[terminal_psi::static_reach::StaticReachParameter],
     source_witnesses: &[terminal_psi::ClosedConformanceApplication],
     private_helpers: &[MachineId],
+    review_members: &[(semantic_vocabulary::BoundaryMachineId, MachineId)],
 ) -> Result<(), Vec<StructuralQualificationError>> {
     let module = rows.module();
     let mut errors = Vec::new();
@@ -820,6 +825,7 @@ fn validate_shape_from_facts_all(
         static_parameters,
         source_witnesses,
         private_helpers,
+        review_members,
     ) {
         errors.append(&mut permission_errors);
     }
