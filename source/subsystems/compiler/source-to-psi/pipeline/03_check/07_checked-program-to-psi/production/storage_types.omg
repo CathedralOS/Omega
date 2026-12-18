@@ -216,11 +216,11 @@ public machine push_declaration_path(
         transition {
             symbol == 0 || symbol > resolved.symbol_count || slot >= resolved.symbol_kind.length || slot >= resolved.symbol_parent.length || depth == path.length ->
                 Name { .. },
-            resolved.symbol_kind[slot] == |resolved_table|::KIND_STATE -> {
+            resolved.symbol_kind[slot] == |resolved_table|::KIND_STATE || (resolved.symbol_kind[slot] == |resolved_table|::KIND_MACHINE && named_conformance(resolved, resolved.symbol_parent[slot])) -> {
                 path[depth] = symbol;
                 collect(resolved, resolved.symbol_parent[slot], path, depth + 1, input)
             },
-            depth > 0 && resolved.symbol_kind[slot] != |resolved_table|::KIND_MACHINE -> Name { .. },
+            depth > 0 && resolved.symbol_kind[slot] != |resolved_table|::KIND_MACHINE && !named_conformance(resolved, symbol) -> Name { .. },
             _ -> {
                 let outer: Name = outer_name(resolved, symbol, resolved.symbol_parent[slot], input);
                 transition outer.len == 0 {
@@ -229,6 +229,17 @@ public machine push_declaration_path(
                 }
             }
         }
+    }
+
+    // Two providers of the same trait can both define the same method.
+    // Preserve the named conformance as the outer declaration.
+    machine named_conformance(
+        resolved: @|resolved_table|::ResolvedSyntaxSideTable,
+        owner: u32
+    ) -> bool {
+        let slot: u64 = (owner as u64) -| 1;
+        owner != 0 && owner <= resolved.symbol_count && slot < resolved.symbol_kind.length && slot < resolved.symbol_name.length && resolved.symbol_kind[slot] == |resolved_table|::KIND_CONFORMANCE
+            && resolved.symbol_name[slot] != 0
     }
 
     machine outer_name(

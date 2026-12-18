@@ -360,7 +360,7 @@ public machine stage07_choose_provider_supply(
 public machine stage07_choose_publication_provider_supply(
     candidates: @[|s7_pps_res|::ProviderSupplyCandidate]
 ) -> |s7_pps_res|::ChooseSupplyResult {
-    |s7_pps_res|::choose_supply(candidates)
+    |s7_pps_res|::choose_supply(candidates, candidates.length)
 }
 
 public machine stage07_retain_publication_once(

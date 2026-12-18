@@ -3,6 +3,7 @@ use checked_program_to_psi_test.omg as stage07_tests;
 use publish_canonical_psiart_test.omg as canonical_tests;
 use product_queries_test.omg as query_tests;
 use boundary_identity_test.omg as identity_tests;
+use production/provider_candidates_test.omg as candidate_tests;
 use cleanup_test.omg as cleanup_tests;
 use constant_storage_test.omg as constant_tests;
 
@@ -53,6 +54,7 @@ machine build(
     _ = builder.tests.group::<|canonical_tests|::PublishCanonicalPsiartTests::nested_arrays_and_borrows, |canonical_tests|::with_canonical_psiart_bufs>();
     _ = builder.tests.group::<|query_tests|::ProductQueryTests::run, |canonical_tests|::with_canonical_psiart_bufs>();
     _ = builder.tests.group::<|identity_tests|::BoundaryIdentityTests::run, |canonical_tests|::with_canonical_psiart_bufs>();
+    _ = builder.tests.group::<|candidate_tests|::StaticCandidateTests::run, |canonical_tests|::with_canonical_psiart_bufs>();
     _ = builder.tests.group::<|cleanup_tests|::CleanupTests::run, |canonical_tests|::with_canonical_psiart_bufs>();
     _ = builder.tests.group::<|constant_tests|::ConstantStorageTests::run, |canonical_tests|::with_canonical_psiart_bufs>();
 }

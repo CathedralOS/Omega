@@ -1,0 +1,136 @@
+use {psi_artifact_codec}/publication/closed_module.omg as closed;
+use {psi_artifact_codec}/inspection/module_psi_report.omg as report;
+use {psi_artifact_codec}/publication/provider_candidates.omg as candidates;
+use publish_canonical_psiart_test.omg as fixtures;
+use publish_canonical_psiart.omg as stage;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {checked_program}/checked_program_verdict.omg as checked;
+use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
+
+public trait StaticCandidateTests {
+    machine run(
+        bufs: @mutable |fixtures|::CanonicalPsiartTestBufs
+    )
+        crashes? Trap;
+}
+
+machine add_provider(
+    resolved: @mutable |symbols|::ResolvedSyntaxSideTable,
+    typed: @mutable |types|::TypedSyntaxSideTable,
+    program: @mutable |ir|::LoweredProgram,
+    member: u32,
+    name: @[u8]
+)
+    crashes? Trap
+{
+    let owner: u32 = |fixtures|::declare_symbol(resolved, |symbols|::KIND_CONFORMANCE, |symbols|::ROOT_SYMBOL, name);
+    let symbol: u32 = |fixtures|::declare_symbol(resolved, |symbols|::KIND_MACHINE, owner, "read");
+    |fixtures|::require_ok(symbol > 0 && (symbol as u64) <= typed.sym_types.length);
+    typed.sym_types[(symbol - 1) as u64] = |types|::boundary_signature(typed, member);
+    let before: u32 = program.machine_count;
+    let block: u32 = |ir|::append_block(program);
+    let value: u32 = |ir|::append_inst(program, block, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0, 0, 5);
+    |ir|::set_block_terminator(program, block, |ir|::TERM_RETURN, value, 0, 0, 0);
+    |fixtures|::require_ok(block != 0 && (before as u64) < program.machines.length);
+    program.machines[before as u64] = |ir|::LoweredMachine {
+        sym_id: symbol,
+        spec_id: before + 1,
+        entry_block: block,
+        block_start: block - 1,
+        block_count: 1,
+        return_type: |types|::TYPE_U64,
+        ..
+    };
+    program.machine_count = before + 1;
+    |ir|::record_machine_requirement(program, before, member);
+}
+
+machine matches(
+    bytes: @[u8],
+    start: u64,
+    length: u64,
+    expected: @[u8]
+) -> bool {
+    transition {
+        start > bytes.length || length > bytes.length - start -> false,
+        _ -> |fixtures|::slices_equal(@bytes[start..start + length], expected)
+    }
+}
+
+public machine test_publish_only_the_selected_provider_for_a_repeated_boundary(
+    bufs: @mutable |fixtures|::CanonicalPsiartTestBufs
+)
+    satisfies StaticCandidateTests::run
+    crashes? Trap
+{
+    mutable resolved: |symbols|::ResolvedSyntaxSideTable;
+    mutable typed: |types|::TypedSyntaxSideTable;
+    mutable program: |ir|::LoweredProgram;
+    |fixtures|::build_constant_add_program(@mutable resolved, @mutable typed, @mutable program);
+    let owner: u32 = |fixtures|::declare_symbol(@mutable resolved, |symbols|::KIND_TRAIT, |symbols|::ROOT_SYMBOL, "Console");
+    |fixtures|::require_ok(owner > 0 && (owner as u64) <= resolved.symbol_is_boundary_trait.length);
+    resolved.symbol_is_boundary_trait[(owner - 1) as u64] = true;
+    let first: u32 = typed.pool.args_count;
+    let app: u32 = |fixtures|::boundary_application(@mutable resolved, @mutable typed, owner, "read", first, |types|::TYPE_U64);
+    |fixtures|::require_ok(app == 1);
+    let member: u32 = typed.boundary_applications[0].symbol;
+    _ = |ir|::append_inst(@mutable program, 1, |ir|::OP_BOUNDARY_CALL, |types|::TYPE_U64, app, 0, 0);
+    let result: u32 = |ir|::append_inst(@mutable program, 1, |ir|::OP_BOUNDARY_CALL, |types|::TYPE_U64, app, 0, 0);
+    program.blocks[0].term_val_a = result;
+    add_provider(@mutable resolved, @mutable typed, @mutable program, member, "Other");
+    add_provider(@mutable resolved, @mutable typed, @mutable program, member, "Actual");
+    |ir|::record_boundary_provider_selection(@mutable program, member, 3);
+    mutable verdict: |checked|::CheckedProgramVerdict;
+    |checked|::init_checked_verdict(@mutable verdict);
+    verdict.admitted = true;
+    verdict.checked_machine_count = 3;
+    let custody: |stage|::CanonicalPublicationCustody = |stage|::default_portable_publication_custody();
+    let published: |stage|::CanonicalPsiCustodyPublishResult = |stage|::publish_canonical_psiart_with_custody(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        @custody,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    |fixtures|::require_semantic_round_trip(bufs, published.result);
+    |fixtures|::require_ok(bufs.workspace.input.candidate_count == 1 && bufs.workspace.input.boundary_machine_count == 1);
+    |fixtures|::require_ok(bufs.workspace.reopen.tables.provider_candidates[0].boundary == 1 && bufs.workspace.reopen.tables.provider_candidates[0].candidate == 3);
+    let input: @|codec|::CanonicalPublishInput = @bufs.workspace.input;
+    let row: |candidates|::Candidate = input.candidates[0];
+    |fixtures|::require_ok(matches(@input.name_pool[..], row.source_requirement.start, row.source_requirement.len, "Console::read"));
+    |fixtures|::require_ok(matches(@input.name_pool[..], row.source_candidate.start, row.source_candidate.len, "Actual::read"));
+    |fixtures|::require_ok(matches(@input.name_pool[..], row.declaration.start, row.declaration.len, "side_table::provider::Actual"));
+    |fixtures|::require_ok(matches(@input.name_pool[..], row.provider.start, row.provider.len, "Actual"));
+
+    |fixtures|::require_ok(|closed|::closed_requires_host_trust(@published.closed_module) && !published.closed_module.prep_ok);
+    let written: u64 = published.result.written;
+    |fixtures|::require_ok(written > 0 && written <= bufs.out_bytes.length);
+    let bytes: @[u8] = @bufs.out_bytes[..written];
+    |fixtures|::require_ok(!|fixtures|::local_admission(bytes, @published.closed_module.identity, published.result.entry_machine_id, 3));
+    |fixtures|::require_ok(|report|::reopen_publication_in(
+        bytes,
+        @published.closed_module.identity,
+        published.result.entry_machine_id,
+        3,
+        1,
+        1,
+        0,
+        @mutable bufs.workspace.reopen
+    ) in |report|::ReopenedPublication::Refused);
+
+    |ir|::record_boundary_provider_selection(@mutable program, member, 2);
+    let conflict: |stage|::CanonicalPsiCustodyPublishResult = |stage|::publish_canonical_psiart_with_custody(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        @custody,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    |fixtures|::require_ok(!conflict.result.ok);
+}
