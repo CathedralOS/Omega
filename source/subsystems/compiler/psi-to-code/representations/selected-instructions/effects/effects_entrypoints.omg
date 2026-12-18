@@ -17,3 +17,74 @@ public machine eff_validate_size_knowledge(
 ) -> u8 {
     |eff_cv|::validate_size_knowledge(semantic, size)
 }
+
+public machine eff_encode_machine_encoded_effects_identity_slices(
+    reads: @[u16],
+    writes: @[u16],
+    uses: @[u16],
+    defs: @[u16],
+    clobbers: @[u16],
+    memory: |eff_enc|::EncodedMemoryEffect,
+    stack: |eff_enc|::EncodedStackEffect,
+    trap: u8,
+    control: |eff_enc|::EncodedControlEffect,
+    out_bytes: @mutable [u8]
+) -> |eff_enc|::EncodedEffectSliceResult {
+    |eff_enc|::encode_machine_encoded_effects_identity_slices(reads, writes, uses, defs, clobbers, memory, stack, trap, control, out_bytes)
+}
+
+public machine eff_validate_applicability_slice(
+    operands: @[|eff_cv|::RegisterOperandConstraint],
+    applicability: |eff_cv|::MachineAlternativeApplicability
+) -> bool {
+    |eff_cv|::validate_applicability_slice(operands, applicability)
+}
+
+public machine eff_ordinary_call_constraints_slices(
+    call_unit: @[u32],
+    call_unit_mixed: @[u32],
+    call_scalar: @[u32],
+    call_aggregate: @[u32],
+    out_keys: @mutable [u32]
+) -> |eff_cv|::KeyListSliceResult {
+    |eff_cv|::ordinary_call_constraints_slices(call_unit, call_unit_mixed, call_scalar, call_aggregate, out_keys)
+}
+
+public machine eff_declaration_keys_for_semantic_slices(
+    semantic: u16,
+    return_i64: u32,
+    return_float: @[u32],
+    invoke_no_normal: @[u32],
+    call_aggregate: @[u32],
+    return_aggregate: @[u32],
+    call_unit: @[u32],
+    call_unit_mixed: @[u32],
+    call_normalized_foreign: @[u32],
+    call_scalar: @[u32],
+    out_keys: @mutable [u32]
+) -> |eff_cv|::KeyListSliceResult {
+    |eff_cv|::declaration_keys_for_semantic_slices(
+        semantic,
+        return_i64,
+        return_float,
+        invoke_no_normal,
+        call_aggregate,
+        return_aggregate,
+        call_unit,
+        call_unit_mixed,
+        call_normalized_foreign,
+        call_scalar,
+        out_keys
+    )
+}
+
+public machine eff_push_dedup_alias_key_slice(
+    out_keys: @mutable [u32],
+    count: u64,
+    has_primary: bool,
+    primary_key: u32,
+    has_alias: bool,
+    alias_key: u32
+) -> |eff_cv|::KeyListSliceResult {
+    |eff_cv|::push_dedup_alias_key_slice(out_keys, count, has_primary, primary_key, has_alias, alias_key)
+}

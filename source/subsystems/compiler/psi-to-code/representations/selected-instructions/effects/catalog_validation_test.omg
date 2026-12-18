@@ -2,6 +2,7 @@
 
 use catalog_validation.omg as cv;
 use encoded_effects.omg as ee;
+use effects_entrypoints.omg as eff_ep;
 
 public data CatalogValidationTestBufs {
     constraint: |cv|::RegisterInstructionConstraint;
@@ -329,4 +330,132 @@ public machine test_catalog_validation_fences_hosted_tail_call_and_constraint_ke
     |cv|::push_dedup_alias_key(@mutable bufs.key_list, true, 77u32, true, 77u32);
     |cv|::push_dedup_alias_key(@mutable bufs.key_list, true, 88u32, true, 89u32);
     require_true(bufs.key_list.count == 3u64 && bufs.key_list.keys[0u64] == 77u32 && bufs.key_list.keys[1u64] == 88u32 && bufs.key_list.keys[2u64] == 89u32);
+}
+
+public machine test_unbounded_catalog_validation_slices_above_caps(
+    bufs: @mutable CatalogValidationTestBufs
+)
+    satisfies CatalogValidationTests::run
+    crashes? Trap
+{
+    reset_cv_bufs(bufs);
+    // 1. validate_applicability_slice over 48 operands (> CAT_MAX_OPERANDS = 16).
+    mutable operands: [|cv|::RegisterOperandConstraint; 48];
+    fill_operands(@mutable operands[..], 0u64);
+    let app_ok: |cv|::MachineAlternativeApplicability = |cv|::MachineAlternativeApplicability {
+        tag: |cv|::APP_RESULT_ALIASES_OPERAND,
+        op0: 47u16,
+        op1: 46u16,
+        op2: 0u16,
+        opt_phase: 0u8
+    };
+    require_true(|eff_ep|::eff_validate_applicability_slice(@operands[..], app_ok));
+    operands[47u64].class = 2u8;
+    require_true(!|eff_ep|::eff_validate_applicability_slice(@operands[..], app_ok));
+
+    // 2. ordinary_call_constraints_slices over 48 unique keys (> 8 per group and > CAT_MAX_KEYS = 32).
+    mutable cu: [u32; 16];
+    mutable cum: [u32; 16];
+    mutable cs: [u32; 16];
+    mutable ca: [u32; 16];
+    fill_u32_seq(@mutable cu[..], 100u32, 0u64);
+    // Half of cum overlaps cu (108..115), half is new (116..123).
+    fill_u32_seq(@mutable cum[..], 108u32, 0u64);
+    fill_u32_seq(@mutable cs[..], 200u32, 0u64);
+    fill_u32_seq(@mutable ca[..], 300u32, 0u64);
+
+    mutable small_keys: [u32; 32];
+    let res_small: |cv|::KeyListSliceResult = |eff_ep|::eff_ordinary_call_constraints_slices(@cu[..], @cum[..], @cs[..], @ca[..], @mutable small_keys[..]);
+    require_true(res_small.overflowed && res_small.count == 32u64);
+
+    mutable wide_keys: [u32; 64];
+    let res_wide: |cv|::KeyListSliceResult = |eff_ep|::eff_ordinary_call_constraints_slices(@cu[..], @cum[..], @cs[..], @ca[..], @mutable wide_keys[..]);
+    require_true(!res_wide.overflowed && res_wide.count == 56u64);
+    require_true(wide_keys[0u64] == 100u32 && wide_keys[16u64] == 116u32 && wide_keys[24u64] == 200u32 && wide_keys[55u64] == 315u32);
+
+    // 3. declaration_keys_for_semantic_slices with >32 keys (SEM_RETURN_SCALAR: 1 + 40 = 41 keys).
+    mutable ret_float: [u32; 40];
+    fill_u32_seq(@mutable ret_float[..], 500u32, 0u64);
+    let empty_u32: [u32; 0] = [];
+    let res_decl_small: |cv|::KeyListSliceResult = |eff_ep|::eff_declaration_keys_for_semantic_slices(
+        |cv|::SEM_RETURN_SCALAR,
+        499u32,
+        @ret_float[..],
+        @empty_u32[..],
+        @empty_u32[..],
+        @empty_u32[..],
+        @empty_u32[..],
+        @empty_u32[..],
+        @empty_u32[..],
+        @empty_u32[..],
+        @mutable small_keys[..]
+    );
+    require_true(res_decl_small.overflowed && res_decl_small.count == 32u64);
+
+    let res_decl_ok: |cv|::KeyListSliceResult = |eff_ep|::eff_declaration_keys_for_semantic_slices(
+        |cv|::SEM_RETURN_SCALAR,
+        499u32,
+        @ret_float[..],
+        @empty_u32[..],
+        @empty_u32[..],
+        @empty_u32[..],
+        @empty_u32[..],
+        @empty_u32[..],
+        @empty_u32[..],
+        @empty_u32[..],
+        @mutable wide_keys[..]
+    );
+    require_true(!res_decl_ok.overflowed && res_decl_ok.count == 41u64);
+    require_true(wide_keys[0u64] == 499u32 && wide_keys[1u64] == 500u32 && wide_keys[40u64] == 539u32);
+
+    // 4. push_dedup_alias_key_slice above cap and overflow check.
+    let res_alias: |cv|::KeyListSliceResult = |eff_ep|::eff_push_dedup_alias_key_slice(@mutable wide_keys[..], 41u64, true, 700u32, true, 701u32);
+    require_true(!res_alias.overflowed && res_alias.count == 43u64 && wide_keys[41u64] == 700u32 && wide_keys[42u64] == 701u32);
+    let res_alias_ov: |cv|::KeyListSliceResult = |eff_ep|::eff_push_dedup_alias_key_slice(@mutable small_keys[..], 32u64, true, 700u32, false, 0u32);
+    require_true(res_alias_ov.overflowed && res_alias_ov.count == 32u64);
+
+    machine fill_operands(
+        ops: @mutable [|cv|::RegisterOperandConstraint],
+        i: u64
+    )
+        requires i <= ops.length && ops.length <= 1024u64
+        terminates by ops.length - i
+    {
+        transition i < ops.length {
+            true -> {
+                ops[i] = |cv|::RegisterOperandConstraint {
+                    operand: i as u16,
+                    access: match i == 47u64 {
+                        true -> |cv|::ACCESS_DEF,
+                        false -> |cv|::ACCESS_USE
+                    },
+                    class: 1u8,
+                    has_fixed_view: false,
+                    fixed_view: 0u16,
+                    has_tied_to: false,
+                    tied_to: 0u16,
+                    early_clobber: false
+                };
+                fill_operands(ops, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine fill_u32_seq(
+        dst: @mutable [u32],
+        base: u32,
+        i: u64
+    )
+        requires i <= dst.length && dst.length <= 1024u64 && base <= 100000u32
+        terminates by dst.length - i
+    {
+        transition i < dst.length {
+            true -> {
+                dst[i] = base + (i as u32);
+                fill_u32_seq(dst, base, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
 }
