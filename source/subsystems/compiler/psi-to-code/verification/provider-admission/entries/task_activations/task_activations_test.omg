@@ -249,3 +249,312 @@ public machine test_validate_task_activations()
     mutable dummy_args: [|ta|::ArgumentShape; 8];
     require_true(|ta|::pack_task_argument_layout(@dummy_args[..], 9).status == |ta|::TA_ERR_CAPACITY_EXCEEDED);
 }
+
+machine fill_unbounded_args(
+    args: @mutable [|ta|::ArgumentShape],
+    index: u64
+)
+    requires index <= 12 && args.length >= 12
+    terminates by 12 - index
+{
+    transition index < 12 {
+        true -> {
+            let align: u64 = match (index & 1u64) == 0u64 {
+                true -> 1u64,
+                _ -> 8u64
+            };
+            args[index] = |ta|::ArgumentShape { bytes: 1u64, alignment: align };
+            fill_unbounded_args(args, index + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine fill_unbounded_plans(
+    plans: @mutable [|ta|::FlatRuntimePlanRow],
+    methods: @mutable [|ta|::ProviderMethodRow],
+    index: u64
+)
+    requires index <= 12 && plans.length >= 12 && methods.length >= 12
+    terminates by 12 - index
+{
+    transition index < 12 {
+        true -> {
+            let owner: u64 = 100u64 + index;
+            plans[index] = |ta|::FlatRuntimePlanRow {
+                trait_name: owner,
+                trait_pkg: 20u64,
+                report_fingerprint: 700u64 + index,
+                method_start: index,
+                method_count: 1u64
+            };
+            methods[index] = |ta|::ProviderMethodRow {
+                requirement_owner: owner,
+                requirement_owner_pkg: 20u64,
+                requirement_identity: 30u64,
+                covering_row_count: 1u64
+            };
+            fill_unbounded_plans(plans, methods, index + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine fill_unbounded_claims(
+    claims: @mutable [u64],
+    index: u64
+)
+    requires index <= 8 && claims.length >= 8
+    terminates by 8 - index
+{
+    transition index < 8 {
+        true -> {
+            claims[index] = 100u64 + index;
+            fill_unbounded_claims(claims, index + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine fill_unbounded_carries(
+    carries: @mutable [|ta|::FlatLiveCarryRow],
+    index: u64
+)
+    requires index <= 12 && carries.length >= 12
+    terminates by 12 - index
+{
+    transition index < 12 {
+        true -> {
+            let claim_count: u64 = match index == 11u64 {
+                true -> 8u64,
+                _ -> 0u64
+            };
+            carries[index] = |ta|::FlatLiveCarryRow {
+                place: 1u64 + index,
+                value_type: 10u64 + index,
+                claim_start: 0u64,
+                claim_count: claim_count
+            };
+            fill_unbounded_carries(carries, index + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine fill_unbounded_crossings(
+    crossings: @mutable [|ta|::FlatSuspensionCrossingRow],
+    index: u64
+)
+    requires index <= 12 && crossings.length >= 12
+    terminates by 12 - index
+{
+    transition index < 12 {
+        true -> {
+            let carry_count: u64 = match index == 11u64 {
+                true -> 12u64,
+                _ -> 1u64
+            };
+            crossings[index] = |ta|::FlatSuspensionCrossingRow {
+                identity: 10u64 + index,
+                carry_start: 0u64,
+                carry_count: carry_count
+            };
+            fill_unbounded_crossings(crossings, index + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine fill_unbounded_demands(
+    demands: @mutable [|ta|::FlatTaskActivationDemand],
+    index: u64
+)
+    requires index <= 12 && demands.length >= 12
+    terminates by 12 - index
+{
+    transition index < 12 {
+        true -> {
+            mutable row: |ta|::FlatTaskActivationDemand;
+            match index == 11u64 {
+                true -> {
+                    row.origin = |ta|::ORIGIN_TASK_RUNTIME;
+                    row.storage = |ta|::STORAGE_FIXED;
+                    row.runtime = |ta|::TaskRuntimeSelection {
+                        requirement_in_scope: true,
+                        requirement_owner_path: 111u64,
+                        requirement_owner_pkg: 20u64,
+                        authored_requirement_identity: 30u64
+                    };
+                    row.root_frame = 50u64;
+                    row.contract_fingerprint = 500u64;
+                    row.entry_fingerprint = 600u64;
+                    row.arg_start = 0u64;
+                    row.arg_count = 12u64;
+                    row.may_suspend = true;
+                    row.crossing_start = 0u64;
+                    row.crossing_count = 12u64;
+                },
+                _ -> {
+                    row.origin = |ta|::ORIGIN_CALLER;
+                    row.storage = |ta|::STORAGE_SPLIT;
+                    row.caller_boundary_reached = true;
+                    row.caller_entry_id = 40u64 + index;
+                    row.prepared_worker_entry_id = 40u64 + index;
+                    row.has_prepared_worker = true;
+                    row.root_frame = 1u64 + index;
+                    row.contract_fingerprint = 100u64 + index;
+                    row.entry_fingerprint = 200u64 + index;
+                    row.arg_start = 0u64;
+                    row.arg_count = 2u64;
+                    row.may_suspend = false;
+                    row.crossing_start = 0u64;
+                    row.crossing_count = 0u64;
+                }
+            };
+            demands[index] = row;
+            fill_unbounded_demands(demands, index + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+public machine test_unbounded_task_activations_csr()
+    satisfies TaskActivationsTests::run
+    crashes? Trap
+    reaches none
+{
+    mutable args: [|ta|::ArgumentShape; 12];
+    mutable scratch: [|ta|::TaskArgumentExtent; 16];
+    mutable small_scratch: [|ta|::TaskArgumentExtent; 4];
+    mutable plans: [|ta|::FlatRuntimePlanRow; 12];
+    mutable methods: [|ta|::ProviderMethodRow; 12];
+    mutable claims: [u64; 8];
+    mutable carries: [|ta|::FlatLiveCarryRow; 12];
+    mutable crossings: [|ta|::FlatSuspensionCrossingRow; 12];
+    mutable demands: [|ta|::FlatTaskActivationDemand; 12];
+
+    fill_unbounded_args(@mutable args[..], 0u64);
+    fill_unbounded_plans(@mutable plans[..], @mutable methods[..], 0u64);
+    fill_unbounded_claims(@mutable claims[..], 0u64);
+    fill_unbounded_carries(@mutable carries[..], 0u64);
+    fill_unbounded_crossings(@mutable crossings[..], 0u64);
+    fill_unbounded_demands(@mutable demands[..], 0u64);
+
+    // 1. Packing 12 arguments (> MAX_ARGS = 8) succeeds into caller-owned scratch and verifies canonically.
+    let header: |ta|::TaskArgumentLayoutHeader = |ta|::pack_task_argument_layout_into(@args[..], 0u64, 12u64, @mutable scratch[..]);
+    require_true(header.status == |ta|::TA_OK && header.field_count == 12u64 && header.alignment == 8u64 && header.bytes == 56u64);
+    require_true(scratch[11].offset == 48u64);
+    require_true(|ta|::verify_canonical_argument_layout_slice(header.bytes, header.alignment, @scratch[..], header.field_count) == |ta|::TA_OK);
+
+    // Tampered 12th field offset fails canonical check; undersized scratch refuses fail-closed.
+    scratch[11].offset = 40u64;
+    require_true(|ta|::verify_canonical_argument_layout_slice(header.bytes, header.alignment, @scratch[..], header.field_count) == |ta|::TA_ERR_LAYOUT_NOT_CANONICAL);
+    require_true(|ta|::pack_task_argument_layout_into(@args[..], 0u64, 12u64, @mutable small_scratch[..]).status == |ta|::TA_ERR_CAPACITY_EXCEEDED);
+
+    // 2. Full 12-plan, 12-method, 12-demand, 12-crossing, 12-carry, 8-claim CSR batch passes.
+    require_true(|ta|::validate_task_activations_csr(
+        1u64,
+        1u64,
+        @plans[..],
+        12u64,
+        @methods[..],
+        @demands[..],
+        12u64,
+        @args[..],
+        @crossings[..],
+        @carries[..],
+        @claims[..],
+        @mutable scratch[..]
+    ) == |ta|::TA_OK);
+
+    // 3. Fail-closed negative twins beyond legacy fixed-8 / fixed-4 boundaries:
+    // Duplicate claim at index 7 (> MAX_CLAIMS = 4).
+    claims[7] = claims[0];
+    require_true(|ta|::validate_task_activations_csr(
+        1u64,
+        1u64,
+        @plans[..],
+        12u64,
+        @methods[..],
+        @demands[..],
+        12u64,
+        @args[..],
+        @crossings[..],
+        @carries[..],
+        @claims[..],
+        @mutable scratch[..]
+    ) == |ta|::TA_ERR_DUPLICATE_LIVE_CLAIM);
+    claims[7] = 107u64;
+
+    // Duplicate live place at index 11 (> MAX_CARRIES = 8).
+    carries[11].place = carries[0].place;
+    require_true(|ta|::validate_task_activations_csr(
+        1u64,
+        1u64,
+        @plans[..],
+        12u64,
+        @methods[..],
+        @demands[..],
+        12u64,
+        @args[..],
+        @crossings[..],
+        @carries[..],
+        @claims[..],
+        @mutable scratch[..]
+    ) == |ta|::TA_ERR_DUPLICATE_LIVE_PLACE);
+    carries[11].place = 12u64;
+
+    // Out-of-order crossing at index 11 (> MAX_CROSSINGS = 8).
+    crossings[11].identity = 19u64;
+    require_true(|ta|::validate_task_activations_csr(
+        1u64,
+        1u64,
+        @plans[..],
+        12u64,
+        @methods[..],
+        @demands[..],
+        12u64,
+        @args[..],
+        @crossings[..],
+        @carries[..],
+        @claims[..],
+        @mutable scratch[..]
+    ) == |ta|::TA_ERR_CROSSING_ORDER);
+    crossings[11].identity = 21u64;
+
+    // Out-of-bounds plan method span refuses fail-closed.
+    plans[11].method_count = 4u64;
+    require_true(|ta|::validate_task_activations_csr(
+        1u64,
+        1u64,
+        @plans[..],
+        12u64,
+        @methods[..],
+        @demands[..],
+        12u64,
+        @args[..],
+        @crossings[..],
+        @carries[..],
+        @claims[..],
+        @mutable scratch[..]
+    ) == |ta|::TA_ERR_CAPACITY_EXCEEDED);
+    plans[11].method_count = 1u64;
+
+    // Duplicate matching runtime plan beyond index 8 refuses fail-closed.
+    plans[0].trait_name = 111u64;
+    methods[0].requirement_owner = 111u64;
+    require_true(|ta|::validate_task_activations_csr(
+        1u64,
+        1u64,
+        @plans[..],
+        12u64,
+        @methods[..],
+        @demands[..],
+        12u64,
+        @args[..],
+        @crossings[..],
+        @carries[..],
+        @claims[..],
+        @mutable scratch[..]
+    ) == |ta|::TA_ERR_RUNTIME_MULTIPLE_PLANS);
+}
