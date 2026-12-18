@@ -1,7 +1,7 @@
 // Boundary application selection and selected declaration-policy admission.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/verification/provider-correspondence/src/boundary.rs` 1:1.
 
-use external_providers.omg as ep;
+use selection/external_providers.omg as ep;
 use bodies.omg as bd;
 
 public const BND_OK: u32 = 0u32;

@@ -2,7 +2,7 @@
 // and exact declaring Terminal boundary callables.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/verification/provider-correspondence/src/intrinsic_selection.rs` 1:1.
 
-use external_providers.omg as ep;
+use selection/external_providers.omg as ep;
 use boundary.omg as bnd;
 
 public const ISEL_OK: u32 = 0u32;

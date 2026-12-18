@@ -1,7 +1,7 @@
 // Selected execution bodies: Psi's checked bodies and external execution meaning.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/verification/provider-correspondence/src/bodies/bodies.rs` 1:1.
 
-use external_providers.omg as ep;
+use selection/external_providers.omg as ep;
 
 public const BODY_OK: u32 = 0u32;
 public const BODY_ERR_NOT_CHECKED_ADAPTER: u32 = 1u32;
