@@ -109,6 +109,21 @@ machine independent_result(
     }
 }
 
+// A Product requirement may live in a named file imported under any alias.
+// Its defining module must own a local filename. A Build or installed
+// module cannot borrow the application's declaration identity.
+machine declaration_scope(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    scope: u32
+) -> bool {
+    let slot: u64 = (scope as u64) -| 1;
+    transition {
+        scope == |symbols|::ROOT_SYMBOL -> true,
+        scope == 0 || scope > resolved.symbol_count || slot >= resolved.symbol_kind.length -> false,
+        _ -> resolved.symbol_kind[slot] == |symbols|::KIND_MODULE && !resolved.module_in_build_scope[slot] && resolved.module_filename[slot] != 0
+    }
+}
+
 // Only a closed, nonwaiting signature can use a plain trait declaration.
 // An invocation carrying designated operands also needs selection custody.
 machine owner_of(
@@ -132,7 +147,7 @@ machine owner_of(
             transition {
                 owner == 0 || owner > resolved.symbol_count || index >= resolved.symbol_kind.length -> 0,
                 resolved.type_parameters[index].count != 0 || resolved.generic_binders[index].lifetimes != 0 -> 0,
-                resolved.symbol_parent[id - 1] != owner || resolved.symbol_parent[index] != |symbols|::ROOT_SYMBOL -> 0,
+                resolved.symbol_parent[id - 1] != owner || !declaration_scope(resolved, resolved.symbol_parent[index]) -> 0,
                 resolved.symbol_kind[index] != |symbols|::KIND_TRAIT || !resolved.symbol_is_boundary_trait[index] -> 0,
                 _ -> owner
             }

@@ -1,4 +1,5 @@
 use {psi_artifact_codec}/publication/closed_module.omg as closed;
+use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
 use {psi_artifact_codec}/inspection/module_psi_report.omg as report;
 use {psi_artifact_codec}/envelope.omg as artifact;
 use publish_canonical_psiart_test.omg as fixtures;
@@ -21,11 +22,12 @@ machine add_provider(
     typed: @mutable |types|::TypedSyntaxSideTable,
     program: @mutable |ir|::LoweredProgram,
     member: u32,
+    scope: u32,
     name: @[u8]
 )
     crashes? Trap
 {
-    let owner: u32 = |fixtures|::declare_symbol(resolved, |symbols|::KIND_CONFORMANCE, |symbols|::ROOT_SYMBOL, name);
+    let owner: u32 = |fixtures|::declare_symbol(resolved, |symbols|::KIND_CONFORMANCE, scope, name);
     let symbol: u32 = |fixtures|::declare_symbol(resolved, |symbols|::KIND_MACHINE, owner, "read");
     |fixtures|::require_ok(symbol > 0 && (symbol as u64) <= typed.sym_types.length);
     typed.sym_types[(symbol - 1) as u64] = |types|::boundary_signature(typed, member);
@@ -69,11 +71,41 @@ public machine test_publish_only_the_selected_provider_for_a_repeated_boundary(
     satisfies StaticCandidateTests::run
     crashes? Trap
 {
+    check_selection(bufs, false);
+}
+
+public machine test_publish_provider_from_an_imported_product_file(
+    bufs: @mutable |fixtures|::CanonicalPsiartTestBufs
+)
+    satisfies StaticCandidateTests::run
+    crashes? Trap
+{
+    check_selection(bufs, true);
+}
+
+machine check_selection(
+    bufs: @mutable |fixtures|::CanonicalPsiartTestBufs,
+    imported: bool
+)
+    crashes? Trap
+{
     mutable resolved: |symbols|::ResolvedSyntaxSideTable;
     mutable typed: |types|::TypedSyntaxSideTable;
     mutable program: |ir|::LoweredProgram;
     |fixtures|::build_constant_add_program(@mutable resolved, @mutable typed, @mutable program);
-    let owner: u32 = |fixtures|::declare_symbol(@mutable resolved, |symbols|::KIND_TRAIT, |symbols|::ROOT_SYMBOL, "Console");
+    let scope: u32 = match imported {
+        false -> |symbols|::ROOT_SYMBOL,
+        true -> |fixtures|::declare_symbol(@mutable resolved, |symbols|::KIND_MODULE, |symbols|::SYMBOL_NONE, "selected")
+    };
+    let slot: u64 = (scope as u64) -| 1;
+    |fixtures|::require_ok(scope != 0 && slot < resolved.module_filename.length);
+    match imported {
+        true -> {
+            resolved.module_filename[slot] = |symbols|::intern_name(@mutable resolved.names, "backends/choices.omg");
+        },
+        false -> {}
+    };
+    let owner: u32 = |fixtures|::declare_symbol(@mutable resolved, |symbols|::KIND_TRAIT, scope, "Console");
     |fixtures|::require_ok(owner > 0 && (owner as u64) <= resolved.symbol_is_boundary_trait.length);
     resolved.symbol_is_boundary_trait[(owner - 1) as u64] = true;
     let first: u32 = typed.pool.args_count;
@@ -83,8 +115,8 @@ public machine test_publish_only_the_selected_provider_for_a_repeated_boundary(
     _ = |ir|::append_inst(@mutable program, 1, |ir|::OP_BOUNDARY_CALL, |types|::TYPE_U64, app, 0, 0);
     let result: u32 = |ir|::append_inst(@mutable program, 1, |ir|::OP_BOUNDARY_CALL, |types|::TYPE_U64, app, 0, 0);
     program.blocks[0].term_val_a = result;
-    add_provider(@mutable resolved, @mutable typed, @mutable program, member, "Other");
-    add_provider(@mutable resolved, @mutable typed, @mutable program, member, "Actual");
+    add_provider(@mutable resolved, @mutable typed, @mutable program, member, scope, "Other");
+    add_provider(@mutable resolved, @mutable typed, @mutable program, member, scope, "Actual");
     |ir|::record_boundary_provider_selection(@mutable program, member, 3);
     mutable verdict: |checked|::CheckedProgramVerdict;
     |checked|::init_checked_verdict(@mutable verdict);
@@ -153,6 +185,30 @@ public machine test_publish_only_the_selected_provider_for_a_repeated_boundary(
         @mutable bufs.workspace.reopen
     ) in |report|::ReopenedPublication::Refused);
 
+    match imported {
+        true -> {
+            let boundary: |codec|::PublishedBoundaryMachineSpec = bufs.workspace.input.boundary_machines[0];
+            let owner_end: u64 = boundary.owner_start +| boundary.owner_len;
+            |fixtures|::require_ok(boundary.owner_start < owner_end && owner_end <= bufs.workspace.input.name_pool.length);
+            |fixtures|::require_ok(|fixtures|::slices_equal(
+                @bufs.workspace.input.name_pool[boundary.owner_start..owner_end],
+                "nominal(package-owner(32:0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b),path(backends/choices.omg::Console))"
+            ));
+            resolved.module_in_build_scope[slot] = true;
+            let foreign: |stage|::CanonicalPsiCustodyPublishResult = |stage|::publish_canonical_psiart_with_custody(
+                @resolved,
+                @typed,
+                @program,
+                @verdict,
+                @custody,
+                @mutable bufs.workspace,
+                @mutable bufs.out_bytes[..]
+            );
+            |fixtures|::require_ok(!foreign.result.ok);
+            resolved.module_in_build_scope[slot] = false;
+        },
+        false -> {}
+    };
     |ir|::record_boundary_provider_selection(@mutable program, member, 2);
     let conflict: |stage|::CanonicalPsiCustodyPublishResult = |stage|::publish_canonical_psiart_with_custody(
         @resolved,
