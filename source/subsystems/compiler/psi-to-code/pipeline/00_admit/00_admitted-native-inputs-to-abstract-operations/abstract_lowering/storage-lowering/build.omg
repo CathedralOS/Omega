@@ -4,5 +4,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "admit_storage_lowering" };
-    _ = builder.tests.group::<|storage_lowering_test|::AdmitStorageLoweringTests::run>();
+    _ = builder.tests.group::<|storage_lowering_test|::AdmitStorageLoweringTests::run, |storage_lowering_test|::run_admit_storage_lowering_test>();
 }

@@ -29,6 +29,14 @@ public trait AdmitLoweringTests {
         crashes? Trap;
 }
 
+public data AdmitLoweringTestFn = machine() crashes? Trap;
+
+public machine run_admit_lowering_test<const Test: AdmitLoweringTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine require_ok(
     cond: bool
 )

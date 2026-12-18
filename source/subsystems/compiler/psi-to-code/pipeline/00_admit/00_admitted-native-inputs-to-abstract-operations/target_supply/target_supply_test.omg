@@ -5,6 +5,14 @@ public trait AdmitTargetSupplyTests {
         crashes? Trap;
 }
 
+public data AdmitTargetSupplyTestFn = machine() crashes? Trap;
+
+public machine run_admit_target_supply_test<const Test: AdmitTargetSupplyTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine assert_true(
     condition: bool
 )

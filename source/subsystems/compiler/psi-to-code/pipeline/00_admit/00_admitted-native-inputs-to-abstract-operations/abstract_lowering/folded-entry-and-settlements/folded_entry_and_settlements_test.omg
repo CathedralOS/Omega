@@ -11,6 +11,14 @@ public trait AdmitFoldedEntryAndSettlementsTests {
         crashes? Trap;
 }
 
+public data AdmitFoldedEntryAndSettlementsTestFn = machine() crashes? Trap;
+
+public machine run_admit_folded_entry_and_settlements_test<const Test: AdmitFoldedEntryAndSettlementsTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine assert_true(
     condition: bool
 )

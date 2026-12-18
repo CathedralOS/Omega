@@ -5,6 +5,14 @@ public trait AdmitStorageLoweringTests {
         crashes? Trap;
 }
 
+public data AdmitStorageLoweringTestFn = machine() crashes? Trap;
+
+public machine run_admit_storage_lowering_test<const Test: AdmitStorageLoweringTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine assert_true(
     condition: bool
 )

@@ -4,5 +4,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "admit_target_supply" };
-    _ = builder.tests.group::<|target_supply_test|::AdmitTargetSupplyTests::run>();
+    _ = builder.tests.group::<|target_supply_test|::AdmitTargetSupplyTests::run, |target_supply_test|::run_admit_target_supply_test>();
 }

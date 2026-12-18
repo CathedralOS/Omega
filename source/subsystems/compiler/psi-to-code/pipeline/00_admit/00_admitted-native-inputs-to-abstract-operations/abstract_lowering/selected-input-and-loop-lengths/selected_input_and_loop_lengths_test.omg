@@ -5,6 +5,14 @@ public trait AdmitSelectedInputAndLoopLengthsTests {
         crashes? Trap;
 }
 
+public data AdmitSelectedInputAndLoopLengthsTestFn = machine() crashes? Trap;
+
+public machine run_admit_selected_input_and_loop_lengths_test<const Test: AdmitSelectedInputAndLoopLengthsTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine assert_true(
     condition: bool
 )

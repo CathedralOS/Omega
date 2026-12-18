@@ -4,5 +4,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "admit_selected_input_and_loop_lengths" };
-    _ = builder.tests.group::<|selected_input_and_loop_lengths_test|::AdmitSelectedInputAndLoopLengthsTests::run>();
+    _ = builder.tests.group::<|selected_input_and_loop_lengths_test|::AdmitSelectedInputAndLoopLengthsTests::run, |selected_input_and_loop_lengths_test|::run_admit_selected_input_and_loop_lengths_test>();
 }
