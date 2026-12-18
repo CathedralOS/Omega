@@ -273,70 +273,52 @@ public machine module_view_init(
     m.pool_len = 0u64;
 }
 
-public machine packet_push_bytes(
-    p: @mutable SelectionPacket,
+public machine push_bytes_slice(
+    pool: @mutable [u8],
+    pool_len: @mutable u64,
     bytes: @[u8]
 ) -> TextSpan {
-    let pool_start: u64 = p.pool_len;
-    match pool_start <= SQ_MAX_POOL && bytes.length <= SQ_MAX_POOL - pool_start {
+    let pool_start: u64 = $pool_len;
+    match pool_start <= pool.length && bytes.length <= pool.length - pool_start && pool_start <= 4294967295u64 && bytes.length <= 4294967295u64 {
         true -> {
-            copy_b(p, pool_start, bytes, 0u64);
-            p.pool_len = pool_start + bytes.length;
+            copy_b(pool, pool_start, bytes, 0u64);
+            $pool_len = pool_start + bytes.length;
             TextSpan { start: pool_start as u32, len: bytes.length as u32 }
         },
         _ -> text_span_empty()
     }
 
     machine copy_b(
-        p: @mutable SelectionPacket,
+        pool: @mutable [u8],
         base: u64,
         bytes: @[u8],
         byte_index: u64
     )
-        requires byte_index <= bytes.length && base <= SQ_MAX_POOL && bytes.length <= SQ_MAX_POOL - base
+        requires byte_index <= bytes.length && base <= pool.length && bytes.length <= pool.length - base
         terminates by bytes.length - byte_index
     {
         transition byte_index < bytes.length {
             true -> {
-                p.pool[base + byte_index] = bytes[byte_index];
-                copy_b(p, base, bytes, byte_index + 1u64)
+                pool[base + byte_index] = bytes[byte_index];
+                copy_b(pool, base, bytes, byte_index + 1u64)
             },
             _ -> {}
         }
     }
 }
 
+public machine packet_push_bytes(
+    p: @mutable SelectionPacket,
+    bytes: @[u8]
+) -> TextSpan {
+    push_bytes_slice(@mutable p.pool[..], @mutable p.pool_len, bytes)
+}
+
 public machine module_push_bytes(
     m: @mutable SelectionModuleView,
     bytes: @[u8]
 ) -> TextSpan {
-    let pool_start: u64 = m.pool_len;
-    match pool_start <= SQ_MAX_POOL && bytes.length <= SQ_MAX_POOL - pool_start {
-        true -> {
-            copy_b(m, pool_start, bytes, 0u64);
-            m.pool_len = pool_start + bytes.length;
-            TextSpan { start: pool_start as u32, len: bytes.length as u32 }
-        },
-        _ -> text_span_empty()
-    }
-
-    machine copy_b(
-        m: @mutable SelectionModuleView,
-        base: u64,
-        bytes: @[u8],
-        byte_index: u64
-    )
-        requires byte_index <= bytes.length && base <= SQ_MAX_POOL && bytes.length <= SQ_MAX_POOL - base
-        terminates by bytes.length - byte_index
-    {
-        transition byte_index < bytes.length {
-            true -> {
-                m.pool[base + byte_index] = bytes[byte_index];
-                copy_b(m, base, bytes, byte_index + 1u64)
-            },
-            _ -> {}
-        }
-    }
+    push_bytes_slice(@mutable m.pool[..], @mutable m.pool_len, bytes)
 }
 
 machine pool_eq(
@@ -422,114 +404,153 @@ machine is_zero32(
     }
 }
 
-// Build `ProductSchemaCustody` by matching module calling-policy and entry requests
-// against Product declarations in `packet`, merging duplicate requests by schema name
-// and maintaining `out.rows[0..out.count]` sorted by `identity` for binary-search lookup.
-public machine product_schema_custody_build(
-    artifact: |auth|::TerminalArtifactIdentity,
-    m: @SelectionModuleView,
-    packet: @SelectionPacket,
-    out: @mutable ProductSchemaCustody
-) {
-    out.artifact = artifact;
-    out.count = 0u64;
-    let request_count: u64 = m.schema_req_count;
-    let declaration_count: u64 = packet.decl_count;
-    match request_count <= 32u64 && declaration_count <= SQ_MAX_DECLS {
-        true -> {
-            mutable row_texts: [TextSpan; 32];
-            build_rows(m, packet, request_count, declaration_count, 0u64, @mutable row_texts[..], out);
-        },
-        _ -> {}
-    };
+// Build sorted `SchemaDeclarationRow` entries into caller-owned slices by matching
+// module calling-policy and entry requests against Product declarations, merging
+// duplicate requests by schema name and failing closed with `SQ_ERR_CAPACITY` if
+// `out_rows` or `row_texts_scratch` cannot hold all distinct rows.
+public machine product_schema_custody_build_slice(
+    schema_reqs: @[SchemaRequestInfo],
+    schema_req_count: u64,
+    module_pool: @[u8],
+    decls: @[SelectionDeclaration],
+    decl_count: u64,
+    packet_pool: @[u8],
+    out_rows: @mutable [SchemaDeclarationRow],
+    row_texts_scratch: @mutable [TextSpan],
+    out_count: @mutable u64
+) -> u8 {
+    $out_count = 0u64;
+    match schema_req_count <= schema_reqs.length && decl_count <= decls.length && out_rows.length <= row_texts_scratch.length {
+        true -> build_rows(schema_reqs, module_pool, decls, packet_pool, schema_req_count, decl_count, 0u64, row_texts_scratch, out_rows, out_count),
+        _ -> SQ_ERR_CAPACITY
+    }
 
     machine find_existing_name(
-        m: @SelectionModuleView,
+        module_pool: @[u8],
         row_texts: @[TextSpan],
         row_count: u64,
         req_text: TextSpan,
         row_index: u64
     ) -> u64
         requires row_index <= row_count && row_count <= row_texts.length
-        ensures result <= row_texts.length
-        terminates by row_count - row_index
-    {
-        transition row_index < row_count {
-            true ->
-                match pool_eq(@m.pool[..], row_texts[row_index], @m.pool[..], req_text) {
-                    true -> row_index,
-                    _ -> find_existing_name(m, row_texts, row_count, req_text, row_index + 1u64)
-                },
-            _ -> row_texts.length
-        }
-    }
-
-    machine find_identity_insert_pos(
-        out: @ProductSchemaCustody,
-        row_count: u64,
-        identity: u32,
-        row_index: u64
-    ) -> u64
-        requires row_index <= row_count && row_count <= 32u64
         ensures result <= row_count
         terminates by row_count - row_index
     {
         transition row_index < row_count {
             true ->
-                match out.rows[row_index].identity < identity {
-                    true -> find_identity_insert_pos(out, row_count, identity, row_index + 1u64),
-                    _ -> row_index
+                match pool_eq(module_pool, row_texts[row_index], module_pool, req_text) {
+                    true -> row_index,
+                    _ -> find_existing_name(module_pool, row_texts, row_count, req_text, row_index + 1u64)
                 },
             _ -> row_count
         }
     }
 
+    machine find_identity_insert_pos(
+        out_rows: @[SchemaDeclarationRow],
+        row_count: u64,
+        identity: u32
+    ) -> u64
+        requires row_count <= out_rows.length
+        ensures result <= row_count
+    {
+        bsearch_insert(out_rows, row_count, identity, 0u64, row_count)
+
+        machine bsearch_insert(
+            rows: @[SchemaDeclarationRow],
+            row_count: u64,
+            identity: u32,
+            lo: u64,
+            span: u64
+        ) -> u64
+            requires row_count <= rows.length && lo <= row_count && span <= row_count - lo
+            ensures result <= row_count
+            terminates by span
+        {
+            transition span > 0u64 {
+                true -> {
+                    let half: u64 = span / 2u64;
+                    let tail: u64 = span - half;
+                    match half < span && half <= row_count - lo && tail >= 1u64 {
+                        true -> {
+                            let mid: u64 = lo + half;
+                            match rows[mid].identity < identity {
+                                true -> bsearch_insert(rows, row_count, identity, mid + 1u64, tail - 1u64),
+                                _ -> bsearch_insert(rows, row_count, identity, lo, half)
+                            }
+                        },
+                        _ -> lo
+                    }
+                },
+                _ -> lo
+            }
+        }
+    }
+
     machine shift_rows_right(
         row_texts: @mutable [TextSpan],
-        out: @mutable ProductSchemaCustody,
+        out_rows: @mutable [SchemaDeclarationRow],
         insert_at: u64,
         cursor: u64
     )
-        requires insert_at <= cursor && cursor < 32u64 && cursor < row_texts.length
+        requires insert_at <= cursor && cursor < out_rows.length && cursor < row_texts.length
         terminates by cursor - insert_at
     {
         transition cursor > insert_at {
             true -> {
                 let prev: u64 = cursor - 1u64;
-                out.rows[cursor] = out.rows[prev];
+                out_rows[cursor] = out_rows[prev];
                 row_texts[cursor] = row_texts[prev];
-                shift_rows_right(row_texts, out, insert_at, prev)
+                shift_rows_right(row_texts, out_rows, insert_at, prev)
             },
             _ -> {}
         }
     }
 
     machine build_rows(
-        m: @SelectionModuleView,
-        packet: @SelectionPacket,
+        schema_reqs: @[SchemaRequestInfo],
+        module_pool: @[u8],
+        decls: @[SelectionDeclaration],
+        packet_pool: @[u8],
         request_count: u64,
         declaration_count: u64,
         request_index: u64,
         row_texts: @mutable [TextSpan],
-        out: @mutable ProductSchemaCustody
-    )
-        requires request_index <= request_count && request_count <= 32u64 && row_texts.length >= 32u64 && declaration_count <= SQ_MAX_DECLS
+        out_rows: @mutable [SchemaDeclarationRow],
+        out_count: @mutable u64
+    ) -> u8
+        requires request_index <= request_count
+            && request_count <= schema_reqs.length
+            && declaration_count <= decls.length
+            && out_rows.length <= row_texts.length
         terminates by request_count - request_index
     {
         transition request_index < request_count {
             true -> {
-                let req: SchemaRequestInfo = m.schema_reqs[request_index];
-                let current_count: u64 = out.count;
-                match current_count <= 32u64 {
+                let req: SchemaRequestInfo = schema_reqs[request_index];
+                let current_count: u64 = $out_count;
+                match current_count <= out_rows.length {
                     true -> {
-                        let existing_idx: u64 = find_existing_name(m, @row_texts[..], current_count, req.identity_text, 0u64);
+                        let existing_idx: u64 = find_existing_name(module_pool, @row_texts[..], current_count, req.identity_text, 0u64);
                         match existing_idx < current_count {
                             true -> {
-                                out.rows[existing_idx].calling_policy = out.rows[existing_idx].calling_policy || req.is_calling_policy;
-                                out.rows[existing_idx].entry = out.rows[existing_idx].entry || req.is_entry;
+                                out_rows[existing_idx].calling_policy = out_rows[existing_idx].calling_policy || req.is_calling_policy;
+                                out_rows[existing_idx].entry = out_rows[existing_idx].entry || req.is_entry;
+                                build_rows(
+                                    schema_reqs,
+                                    module_pool,
+                                    decls,
+                                    packet_pool,
+                                    request_count,
+                                    declaration_count,
+                                    request_index + 1u64,
+                                    row_texts,
+                                    out_rows,
+                                    out_count
+                                )
                             },
                             _ ->
-                                match current_count < 32u64 {
+                                match current_count < out_rows.length {
                                     true -> {
                                         mutable row: SchemaDeclarationRow = SchemaDeclarationRow {
                                             identity: req.identity_index,
@@ -539,50 +560,62 @@ public machine product_schema_custody_build(
                                             owner: |ds|::custody_kind(|ds|::CUSTODY_MISSING),
                                             conflicting: false
                                         };
-                                        match_decls(m, packet, req.identity_text, declaration_count, 0u64, @mutable row);
-                                        let tail_append: bool = current_count == 0u64 || out.rows[current_count - 1u64].identity < row.identity;
+                                        match_decls(module_pool, decls, packet_pool, req.identity_text, declaration_count, 0u64, @mutable row);
+                                        let tail_append: bool = current_count == 0u64 || out_rows[current_count - 1u64].identity < row.identity;
                                         match tail_append {
                                             true -> {
-                                                out.rows[current_count] = row;
+                                                out_rows[current_count] = row;
                                                 row_texts[current_count] = req.identity_text;
-                                                out.count = current_count + 1u64;
+                                                $out_count = current_count + 1u64;
                                             },
                                             _ -> {
-                                                let insert_at: u64 = find_identity_insert_pos(out, current_count, row.identity, 0u64);
-                                                shift_rows_right(row_texts, out, insert_at, current_count);
-                                                out.rows[insert_at] = row;
+                                                let insert_at: u64 = find_identity_insert_pos(@out_rows[..], current_count, row.identity);
+                                                shift_rows_right(row_texts, out_rows, insert_at, current_count);
+                                                out_rows[insert_at] = row;
                                                 row_texts[insert_at] = req.identity_text;
-                                                out.count = current_count + 1u64;
+                                                $out_count = current_count + 1u64;
                                             }
                                         };
+                                        build_rows(
+                                            schema_reqs,
+                                            module_pool,
+                                            decls,
+                                            packet_pool,
+                                            request_count,
+                                            declaration_count,
+                                            request_index + 1u64,
+                                            row_texts,
+                                            out_rows,
+                                            out_count
+                                        )
                                     },
-                                    _ -> {}
+                                    _ -> SQ_ERR_CAPACITY
                                 }
-                        };
+                        }
                     },
-                    _ -> {}
-                };
-                build_rows(m, packet, request_count, declaration_count, request_index + 1u64, row_texts, out)
+                    _ -> SQ_ERR_CAPACITY
+                }
             },
-            _ -> {}
+            _ -> SQ_OK
         }
     }
 
     machine match_decls(
-        m: @SelectionModuleView,
-        packet: @SelectionPacket,
+        module_pool: @[u8],
+        decls: @[SelectionDeclaration],
+        packet_pool: @[u8],
         req_text: TextSpan,
         declaration_count: u64,
         declaration_index: u64,
         row: @mutable SchemaDeclarationRow
     )
-        requires declaration_index <= declaration_count && declaration_count <= SQ_MAX_DECLS
+        requires declaration_index <= declaration_count && declaration_count <= decls.length
         terminates by declaration_count - declaration_index
     {
         transition declaration_index < declaration_count {
             true -> {
-                let decl_row: SelectionDeclaration = packet.decls[declaration_index];
-                match decl_row.purpose == PURPOSE_PRODUCT && pool_eq(@m.pool[..], req_text, @packet.pool[..], decl_row.identity) {
+                let decl_row: SelectionDeclaration = decls[declaration_index];
+                match decl_row.purpose == PURPOSE_PRODUCT && pool_eq(module_pool, req_text, packet_pool, decl_row.identity) {
                     true ->
                         match row.has_owner {
                             true -> {
@@ -600,33 +633,59 @@ public machine product_schema_custody_build(
                         },
                     _ -> {}
                 };
-                match_decls(m, packet, req_text, declaration_count, declaration_index + 1u64, row)
+                match_decls(module_pool, decls, packet_pool, req_text, declaration_count, declaration_index + 1u64, row)
             },
             _ -> {}
         }
     }
 }
 
-public machine product_schema_custody_lookup(
-    cust: @ProductSchemaCustody,
+// Build `ProductSchemaCustody` by matching module calling-policy and entry requests
+// against Product declarations in `packet`, merging duplicate requests by schema name
+// and maintaining `out.rows[0..out.count]` sorted by `identity` for binary-search lookup.
+public machine product_schema_custody_build(
+    artifact: |auth|::TerminalArtifactIdentity,
+    m: @SelectionModuleView,
+    packet: @SelectionPacket,
+    out: @mutable ProductSchemaCustody
+) {
+    out.artifact = artifact;
+    out.count = 0u64;
+    mutable row_texts: [TextSpan; 32];
+    _ = product_schema_custody_build_slice(
+        @m.schema_reqs[..],
+        m.schema_req_count,
+        @m.pool[..],
+        @packet.decls[..],
+        packet.decl_count,
+        @packet.pool[..],
+        @mutable out.rows[..],
+        @mutable row_texts[..],
+        @mutable out.count
+    );
+}
+
+public machine product_schema_custody_lookup_slice(
+    stored_artifact: @|auth|::TerminalArtifactIdentity,
+    rows: @[SchemaDeclarationRow],
+    row_count: u64,
     artifact: @|auth|::TerminalArtifactIdentity,
     schema_identity: u32,
     want_entry: bool
 ) -> SchemaCustodyResult {
-    match !|auth|::artifact_identity_eq(@cust.artifact, artifact) {
+    match !|auth|::artifact_identity_eq(stored_artifact, artifact) {
         true -> SchemaCustodyResult {
                 status: SQ_ERR_ARTIFACT_MISMATCH,
                 custody: |ds|::custody_kind(|ds|::CUSTODY_MISSING)
             },
-        _ -> {
-            let row_count: u64 = cust.count;
-            match row_count == 0u64 || row_count > 32u64 {
+        _ ->
+            match row_count == 0u64 || row_count > rows.length {
                 true -> SchemaCustodyResult {
                         status: SQ_ERR_CUSTODY_REFUSED,
                         custody: |ds|::custody_kind(|ds|::CUSTODY_MISSING)
                     },
                 _ -> {
-                    let first_row: SchemaDeclarationRow = cust.rows[0u64];
+                    let first_row: SchemaDeclarationRow = rows[0u64];
                     match schema_identity < first_row.identity {
                         true -> SchemaCustodyResult {
                                 status: SQ_ERR_CUSTODY_REFUSED,
@@ -637,7 +696,7 @@ public machine product_schema_custody_lookup(
                                 true -> evaluate_row(first_row, want_entry),
                                 _ -> {
                                     let last_idx: u64 = row_count - 1u64;
-                                    let last_row: SchemaDeclarationRow = cust.rows[last_idx];
+                                    let last_row: SchemaDeclarationRow = rows[last_idx];
                                     match schema_identity > last_row.identity {
                                         true -> SchemaCustodyResult {
                                                 status: SQ_ERR_CUSTODY_REFUSED,
@@ -653,7 +712,7 @@ public machine product_schema_custody_lookup(
                                                                 status: SQ_ERR_CUSTODY_REFUSED,
                                                                 custody: |ds|::custody_kind(|ds|::CUSTODY_MISSING)
                                                             },
-                                                        _ -> bsearch(cust, row_count, schema_identity, want_entry, 1u64, last_idx - 1u64)
+                                                        _ -> bsearch(rows, row_count, schema_identity, want_entry, 1u64, last_idx - 1u64)
                                                     }
                                             }
                                     }
@@ -662,7 +721,6 @@ public machine product_schema_custody_lookup(
                     }
                 }
             }
-        }
     }
 
     machine evaluate_row(
@@ -697,14 +755,14 @@ public machine product_schema_custody_lookup(
     }
 
     machine bsearch(
-        cust: @ProductSchemaCustody,
+        rows: @[SchemaDeclarationRow],
         row_count: u64,
         schema_identity: u32,
         want_entry: bool,
         lo: u64,
         span: u64
     ) -> SchemaCustodyResult
-        requires row_count <= 32u64
+        requires row_count <= rows.length
         requires lo <= row_count
         requires span <= row_count - lo
         terminates by span
@@ -723,7 +781,7 @@ public machine product_schema_custody_lookup(
                         },
                     true -> {
                         let mid: u64 = lo + half;
-                        let row: SchemaDeclarationRow = cust.rows[mid];
+                        let row: SchemaDeclarationRow = rows[mid];
                         match row.identity == schema_identity {
                             true -> evaluate_row(row, want_entry),
                             false ->
@@ -732,14 +790,14 @@ public machine product_schema_custody_lookup(
                                         let next_lo: u64 = mid + 1u64;
                                         let rem_plus_one: u64 = span - half;
                                         transition rem_plus_one >= 1u64 && next_lo <= row_count && rem_plus_one - 1u64 <= row_count - next_lo {
-                                            true -> bsearch(cust, row_count, schema_identity, want_entry, next_lo, rem_plus_one - 1u64),
+                                            true -> bsearch(rows, row_count, schema_identity, want_entry, next_lo, rem_plus_one - 1u64),
                                             false -> SchemaCustodyResult {
                                                     status: SQ_ERR_CUSTODY_REFUSED,
                                                     custody: |ds|::custody_kind(|ds|::CUSTODY_MISSING)
                                                 }
                                         }
                                     },
-                                    false -> bsearch(cust, row_count, schema_identity, want_entry, lo, half)
+                                    false -> bsearch(rows, row_count, schema_identity, want_entry, lo, half)
                                 }
                         }
                     }
@@ -749,103 +807,222 @@ public machine product_schema_custody_lookup(
     }
 }
 
-machine find_decl_idx(
-    p: @SelectionPacket,
+public machine product_schema_custody_lookup(
+    cust: @ProductSchemaCustody,
+    artifact: @|auth|::TerminalArtifactIdentity,
+    schema_identity: u32,
+    want_entry: bool
+) -> SchemaCustodyResult {
+    product_schema_custody_lookup_slice(@cust.artifact, @cust.rows[..], cust.count, artifact, schema_identity, want_entry)
+}
+
+machine find_decl_idx_slice(
+    decls: @[SelectionDeclaration],
     declaration_count: u64,
     id: u64,
     declaration_index: u64
 ) -> u64
-    requires declaration_index <= declaration_count && declaration_count <= SQ_MAX_DECLS
+    requires declaration_index <= declaration_count && declaration_count <= decls.length
+    ensures result <= declaration_count
     terminates by declaration_count - declaration_index
 {
     transition declaration_index < declaration_count {
         true ->
-            match p.decls[declaration_index].id == id {
+            match decls[declaration_index].id == id {
                 true -> declaration_index,
-                _ -> find_decl_idx(p, declaration_count, id, declaration_index + 1u64)
+                _ -> find_decl_idx_slice(decls, declaration_count, id, declaration_index + 1u64)
             },
-        _ -> SQ_MAX_DECLS
+        _ -> declaration_count
     }
 }
 
-machine find_question_idx(
-    p: @SelectionPacket,
+machine find_question_idx_slice(
+    questions: @[SelectionQuestion],
     question_count: u64,
     id: u64,
     question_index: u64
 ) -> u64
-    requires question_index <= question_count && question_count <= SQ_MAX_QUESTIONS
+    requires question_index <= question_count && question_count <= questions.length
+    ensures result <= question_count
     terminates by question_count - question_index
 {
     transition question_index < question_count {
         true ->
-            match p.questions[question_index].id == id {
+            match questions[question_index].id == id {
                 true -> question_index,
-                _ -> find_question_idx(p, question_count, id, question_index + 1u64)
+                _ -> find_question_idx_slice(questions, question_count, id, question_index + 1u64)
             },
-        _ -> SQ_MAX_QUESTIONS
+        _ -> question_count
     }
 }
 
-// Validate selection packet data integrity and exact physical coverage of emitted module items.
-public machine validate_selection_questions(
-    m: @SelectionModuleView,
-    p: @SelectionPacket,
-    sc: @mutable ValidateScratch
+public data ValidateScratchCounts [copy] {
+    joined_q_count: u64;
+    origin_count: u64;
+    borigin_count: u64;
+    folded_count: u64;
+}
+
+// Validate selection packet data integrity and exact physical coverage of emitted module items
+// over caller-owned slices without fixed array caps.
+public machine validate_selection_questions_slice(
+    machines: @[EmittedMachineInfo],
+    machine_count: u64,
+    boundaries: @[EmittedBoundaryInfo],
+    boundary_count: u64,
+    calls: @[EmittedCallInfo],
+    call_count: u64,
+    descs: @[EmittedDescriptorInfo],
+    desc_count: u64,
+    edges: @[EmittedEdgeInfo],
+    edge_count: u64,
+    module_pool: @[u8],
+    decls: @[SelectionDeclaration],
+    decl_count: u64,
+    questions: @[SelectionQuestion],
+    question_count: u64,
+    joins: @[SelectionJoin],
+    join_count: u64,
+    packet_pool: @[u8],
+    counts: @mutable ValidateScratchCounts,
+    covered_calls: @mutable [bool],
+    covered_descs: @mutable [bool],
+    joined_questions: @mutable [u64],
+    origin_machine: @mutable [u64],
+    origin_decl: @mutable [u64],
+    origin_head: @mutable [u64],
+    borigin_boundary: @mutable [u64],
+    borigin_decl: @mutable [u64],
+    folded_machine: @mutable [u64],
+    folded_edge: @mutable [u64]
 ) -> u8 {
-    let dc: u64 = p.decl_count;
-    let qc: u64 = p.question_count;
-    let jc: u64 = p.join_count;
-    let mc: u64 = m.machine_count;
-    let bc: u64 = m.boundary_count;
-    let cc: u64 = m.call_count;
-    let desc_c: u64 = m.desc_count;
-    let ec: u64 = m.edge_count;
-    match dc <= SQ_MAX_DECLS && qc <= SQ_MAX_QUESTIONS && jc <= SQ_MAX_JOINS && mc <= SQ_MAX_MACHINES && bc <= SQ_MAX_BOUNDARIES && cc <= SQ_MAX_CALLS
-            && desc_c <= SQ_MAX_DESCS && ec <= SQ_MAX_EDGES {
+    counts.joined_q_count = 0u64;
+    counts.origin_count = 0u64;
+    counts.borigin_count = 0u64;
+    counts.folded_count = 0u64;
+    match decl_count <= decls.length && question_count <= questions.length && join_count <= joins.length && machine_count <= machines.length && boundary_count <= boundaries.length
+            && call_count <= calls.length && desc_count <= descs.length && edge_count <= edges.length && call_count <= covered_calls.length && desc_count <= covered_descs.length
+            && origin_machine.length == origin_decl.length && origin_machine.length == origin_head.length && borigin_boundary.length == borigin_decl.length
+            && folded_machine.length == folded_edge.length {
         true -> {
-            clear_scratch(sc, 0u64);
-            sc.joined_q_count = 0u64;
-            sc.origin_count = 0u64;
-            sc.borigin_count = 0u64;
-            sc.folded_count = 0u64;
-            let st_d: u8 = check_decls(p, dc, 0u64);
+            clear_bool_slice(covered_calls, call_count, 0u64);
+            clear_bool_slice(covered_descs, desc_count, 0u64);
+            let st_d: u8 = check_decls(decls, packet_pool, decl_count, 0u64);
             match st_d != SQ_OK {
                 true -> st_d,
                 _ -> {
-                    let st_q: u8 = check_questions(p, dc, qc, 0u64);
+                    let st_q: u8 = check_questions(decls, questions, decl_count, question_count, 0u64);
                     match st_q != SQ_OK {
                         true -> st_q,
                         _ -> {
-                            let st_orig: u8 = collect_origins(m, p, dc, jc, mc, bc, sc, 0u64);
+                            let st_orig: u8 = collect_origins(
+                                machines,
+                                machine_count,
+                                boundaries,
+                                boundary_count,
+                                module_pool,
+                                decls,
+                                decl_count,
+                                joins,
+                                join_count,
+                                packet_pool,
+                                counts,
+                                origin_machine,
+                                origin_decl,
+                                origin_head,
+                                borigin_boundary,
+                                borigin_decl,
+                                0u64
+                            );
                             match st_orig != SQ_OK {
                                 true -> st_orig,
-                                _ ->
-                                    match sc.origin_count <= SQ_MAX_JOINS && sc.borigin_count <= SQ_MAX_BOUNDARIES && sc.folded_count <= SQ_MAX_JOINS {
+                                _ -> {
+                                    let origin_count: u64 = counts.origin_count;
+                                    let borigin_count: u64 = counts.borigin_count;
+                                    match origin_count <= origin_machine.length && borigin_count <= borigin_boundary.length && counts.folded_count <= folded_machine.length {
                                         true -> {
-                                            let st_mo: u8 = check_machine_origins(m, p, dc, mc, sc, 0u64);
+                                            let st_mo: u8 = check_machine_origins(
+                                                machines,
+                                                machine_count,
+                                                module_pool,
+                                                decls,
+                                                decl_count,
+                                                packet_pool,
+                                                origin_machine,
+                                                origin_decl,
+                                                origin_head,
+                                                origin_count,
+                                                0u64
+                                            );
                                             match st_mo != SQ_OK {
                                                 true -> st_mo,
                                                 _ -> {
-                                                    let st_bo: u8 = check_boundary_origins(m, bc, sc, 0u64);
+                                                    let st_bo: u8 = check_boundary_origins(
+                                                        boundaries,
+                                                        boundary_count,
+                                                        borigin_boundary,
+                                                        borigin_decl,
+                                                        borigin_count,
+                                                        0u64
+                                                    );
                                                     match st_bo != SQ_OK {
                                                         true -> st_bo,
                                                         _ -> {
-                                                            let st_j: u8 = check_joins(m, p, dc, qc, jc, cc, desc_c, ec, sc, 0u64);
+                                                            let st_j: u8 = check_joins(
+                                                                calls,
+                                                                call_count,
+                                                                descs,
+                                                                desc_count,
+                                                                edges,
+                                                                edge_count,
+                                                                module_pool,
+                                                                decls,
+                                                                decl_count,
+                                                                questions,
+                                                                question_count,
+                                                                joins,
+                                                                join_count,
+                                                                packet_pool,
+                                                                origin_machine,
+                                                                origin_decl,
+                                                                origin_head,
+                                                                origin_count,
+                                                                borigin_boundary,
+                                                                borigin_decl,
+                                                                borigin_count,
+                                                                counts,
+                                                                covered_calls,
+                                                                covered_descs,
+                                                                joined_questions,
+                                                                folded_machine,
+                                                                folded_edge,
+                                                                0u64
+                                                            );
                                                             match st_j != SQ_OK {
                                                                 true -> st_j,
                                                                 _ ->
-                                                                    match !all_covered(@sc.covered_calls[..], cc, 0u64) || !all_covered(
-                                                                            @sc.covered_descs[..],
-                                                                            desc_c,
+                                                                    match !all_covered(covered_calls, call_count, 0u64) || !all_covered(
+                                                                            covered_descs,
+                                                                            desc_count,
                                                                             0u64
                                                                         ) {
                                                                         true -> SQ_ERR_UNCOVERED_EMITTED,
-                                                                        _ ->
-                                                                            match sc.joined_q_count <= SQ_MAX_JOINS {
-                                                                                true -> check_published_questions(m, p, qc, cc, sc, 0u64),
+                                                                        _ -> {
+                                                                            let joined_count: u64 = counts.joined_q_count;
+                                                                            match joined_count <= joined_questions.length {
+                                                                                true ->
+                                                                                    check_published_questions(
+                                                                                        calls,
+                                                                                        call_count,
+                                                                                        questions,
+                                                                                        question_count,
+                                                                                        joined_questions,
+                                                                                        joined_count,
+                                                                                        0u64
+                                                                                    ),
                                                                                 _ -> SQ_ERR_CAPACITY
                                                                             }
+                                                                        }
                                                                     }
                                                             }
                                                         }
@@ -855,6 +1032,7 @@ public machine validate_selection_questions(
                                         },
                                         _ -> SQ_ERR_CAPACITY
                                     }
+                                }
                             }
                         }
                     }
@@ -864,68 +1042,69 @@ public machine validate_selection_questions(
         _ -> SQ_ERR_CAPACITY
     }
 
-    machine clear_scratch(
-        sc: @mutable ValidateScratch,
+    machine clear_bool_slice(
+        flags: @mutable [bool],
+        count: u64,
         slot_index: u64
     )
-        requires slot_index <= 64u64
-        terminates by 64u64 - slot_index
+        requires slot_index <= count && count <= flags.length
+        terminates by count - slot_index
     {
-        transition slot_index < 64u64 {
+        transition slot_index < count {
             true -> {
-                sc.covered_calls[slot_index] = false;
-                sc.covered_descs[slot_index] = false;
-                clear_scratch(sc, slot_index + 1u64)
+                flags[slot_index] = false;
+                clear_bool_slice(flags, count, slot_index + 1u64)
             },
-            _ -> {
-                sc.joined_q_count = 0u64;
-                sc.origin_count = 0u64;
-                sc.borigin_count = 0u64;
-                sc.folded_count = 0u64;
-            }
+            _ -> {}
         }
     }
 
     machine has_dup_decl(
-        p: @SelectionPacket,
+        decls: @[SelectionDeclaration],
+        packet_pool: @[u8],
         declaration_count: u64,
         first_index: u64,
         candidate_index: u64
     ) -> bool
-        requires first_index < declaration_count && candidate_index <= declaration_count && declaration_count <= SQ_MAX_DECLS
+        requires first_index < declaration_count && candidate_index <= declaration_count && declaration_count <= decls.length
         terminates by declaration_count - candidate_index
     {
         transition candidate_index < declaration_count {
             true ->
-                match p.decls[first_index].id == p.decls[candidate_index].id || (p.decls[first_index].purpose == p.decls[candidate_index].purpose
-                        && pool_eq(@p.pool[..], p.decls[first_index].identity, @p.pool[..], p.decls[candidate_index].identity)) {
+                match decls[first_index].id == decls[candidate_index].id || (decls[first_index].purpose == decls[candidate_index].purpose && pool_eq(
+                        packet_pool,
+                        decls[first_index].identity,
+                        packet_pool,
+                        decls[candidate_index].identity
+                    )) {
                     true -> true,
-                    _ -> has_dup_decl(p, declaration_count, first_index, candidate_index + 1u64)
+                    _ -> has_dup_decl(decls, packet_pool, declaration_count, first_index, candidate_index + 1u64)
                 },
             _ -> false
         }
     }
 
     machine check_decls(
-        p: @SelectionPacket,
+        decls: @[SelectionDeclaration],
+        packet_pool: @[u8],
         declaration_count: u64,
         declaration_index: u64
     ) -> u8
-        requires declaration_index <= declaration_count && declaration_count <= SQ_MAX_DECLS
+        requires declaration_index <= declaration_count && declaration_count <= decls.length
         terminates by declaration_count - declaration_index
     {
         transition declaration_index < declaration_count {
             true -> {
-                let d: SelectionDeclaration = p.decls[declaration_index];
+                let d: SelectionDeclaration = decls[declaration_index];
                 match d.id == 0u64 || d.identity.len == 0u32 || (d.has_callable_identity && d.callable_identity.len == 0u32) {
                     true -> SQ_ERR_EMPTY_IDENTITY,
                     _ ->
                         match d.purpose > PURPOSE_PRODUCT {
                             true -> SQ_ERR_PURPOSE_MISMATCH,
                             _ ->
-                                match has_dup_decl(p, declaration_count, declaration_index, declaration_index + 1u64) {
+                                match has_dup_decl(decls, packet_pool, declaration_count, declaration_index, declaration_index + 1u64) {
                                     true -> SQ_ERR_DUP_DECL,
-                                    _ -> check_decls(p, declaration_count, declaration_index + 1u64)
+                                    _ -> check_decls(decls, packet_pool, declaration_count, declaration_index + 1u64)
                                 }
                         }
                 }
@@ -935,37 +1114,38 @@ public machine validate_selection_questions(
     }
 
     machine has_dup_question_id(
-        p: @SelectionPacket,
+        questions: @[SelectionQuestion],
         question_count: u64,
         first_index: u64,
         candidate_index: u64
     ) -> bool
-        requires first_index < question_count && candidate_index <= question_count && question_count <= SQ_MAX_QUESTIONS
+        requires first_index < question_count && candidate_index <= question_count && question_count <= questions.length
         terminates by question_count - candidate_index
     {
         transition candidate_index < question_count {
             true ->
-                match p.questions[first_index].id == p.questions[candidate_index].id {
+                match questions[first_index].id == questions[candidate_index].id {
                     true -> true,
-                    _ -> has_dup_question_id(p, question_count, first_index, candidate_index + 1u64)
+                    _ -> has_dup_question_id(questions, question_count, first_index, candidate_index + 1u64)
                 },
             _ -> false
         }
     }
 
     machine check_questions(
-        p: @SelectionPacket,
+        decls: @[SelectionDeclaration],
+        questions: @[SelectionQuestion],
         declaration_count: u64,
         question_count: u64,
         question_index: u64
     ) -> u8
-        requires question_index <= question_count && declaration_count <= SQ_MAX_DECLS && question_count <= SQ_MAX_QUESTIONS
+        requires question_index <= question_count && declaration_count <= decls.length && question_count <= questions.length
         terminates by question_count - question_index
     {
         transition question_index < question_count {
             true -> {
-                let q: SelectionQuestion = p.questions[question_index];
-                match has_dup_question_id(p, question_count, question_index, question_index + 1u64) {
+                let q: SelectionQuestion = questions[question_index];
+                match has_dup_question_id(questions, question_count, question_index, question_index + 1u64) {
                     true -> SQ_ERR_DUP_SITE,
                     _ ->
                         match q.purpose > PURPOSE_PRODUCT {
@@ -974,12 +1154,12 @@ public machine validate_selection_questions(
                                 match q.form > FORM_PUBLISHED || q.role > ROLE_TYPE {
                                     true -> SQ_ERR_BAD_REF,
                                     _ -> {
-                                        let own_index: u64 = find_decl_idx(p, declaration_count, q.lexical_owner, 0u64);
-                                        match own_index >= declaration_count || own_index >= SQ_MAX_DECLS {
+                                        let own_index: u64 = find_decl_idx_slice(decls, declaration_count, q.lexical_owner, 0u64);
+                                        match own_index >= declaration_count {
                                             true -> SQ_ERR_ABSENT_DECL,
                                             _ -> {
                                                 let ref_ok: bool = match q.ref_kind {
-                                                    0u8 -> find_decl_idx(p, declaration_count, q.ref_decl, 0u64) < declaration_count,
+                                                    0u8 -> find_decl_idx_slice(decls, declaration_count, q.ref_decl, 0u64) < declaration_count,
                                                     1u8 -> q.ref_text.len > 0u32 && (q.role == ROLE_CONTRACT || q.role == ROLE_EXECUTABLE),
                                                     2u8 -> q.role == ROLE_PRODUCT_DESIGNATION,
                                                     3u8 -> q.ref_text.len > 0u32,
@@ -1001,13 +1181,27 @@ public machine validate_selection_questions(
                                                                         let site_match: bool = q.has_designation_site == (q.form == FORM_PUBLISHED);
                                                                         match q.purpose != PURPOSE_PRODUCT || z_in || z_st || !site_match {
                                                                             true -> SQ_ERR_BAD_PRODUCT_DESIGNATION,
-                                                                            _ -> check_questions(p, declaration_count, question_count, question_index + 1u64)
+                                                                            _ ->
+                                                                                check_questions(
+                                                                                    decls,
+                                                                                    questions,
+                                                                                    declaration_count,
+                                                                                    question_count,
+                                                                                    question_index + 1u64
+                                                                                )
                                                                         }
                                                                     },
                                                                     _ ->
-                                                                        match p.decls[own_index].purpose != q.purpose {
+                                                                        match decls[own_index].purpose != q.purpose {
                                                                             true -> SQ_ERR_PURPOSE_MISMATCH,
-                                                                            _ -> check_questions(p, declaration_count, question_count, question_index + 1u64)
+                                                                            _ ->
+                                                                                check_questions(
+                                                                                    decls,
+                                                                                    questions,
+                                                                                    declaration_count,
+                                                                                    question_count,
+                                                                                    question_index + 1u64
+                                                                                )
                                                                         }
                                                                 }
                                                         }
@@ -1025,109 +1219,96 @@ public machine validate_selection_questions(
     }
 
     machine find_machine_idx(
-        m: @SelectionModuleView,
+        machines: @[EmittedMachineInfo],
         machine_count: u64,
         id: u64,
         machine_index: u64
     ) -> u64
-        requires machine_index <= machine_count && machine_count <= SQ_MAX_MACHINES
+        requires machine_index <= machine_count && machine_count <= machines.length
+        ensures result <= machine_count
         terminates by machine_count - machine_index
     {
         transition machine_index < machine_count {
             true ->
-                match m.machines[machine_index].id == id {
+                match machines[machine_index].id == id {
                     true -> machine_index,
-                    _ -> find_machine_idx(m, machine_count, id, machine_index + 1u64)
+                    _ -> find_machine_idx(machines, machine_count, id, machine_index + 1u64)
                 },
-            _ -> SQ_MAX_MACHINES
+            _ -> machine_count
         }
     }
 
     machine find_boundary_idx(
-        m: @SelectionModuleView,
+        boundaries: @[EmittedBoundaryInfo],
         boundary_count: u64,
         id: u64,
         boundary_index: u64
     ) -> u64
-        requires boundary_index <= boundary_count && boundary_count <= SQ_MAX_BOUNDARIES
+        requires boundary_index <= boundary_count && boundary_count <= boundaries.length
+        ensures result <= boundary_count
         terminates by boundary_count - boundary_index
     {
         transition boundary_index < boundary_count {
             true ->
-                match m.boundaries[boundary_index].id == id {
+                match boundaries[boundary_index].id == id {
                     true -> boundary_index,
-                    _ -> find_boundary_idx(m, boundary_count, id, boundary_index + 1u64)
+                    _ -> find_boundary_idx(boundaries, boundary_count, id, boundary_index + 1u64)
                 },
-            _ -> SQ_MAX_BOUNDARIES
+            _ -> boundary_count
         }
     }
 
     machine has_origin_step(
-        sc: @ValidateScratch,
+        origin_machine: @[u64],
+        origin_decl: @[u64],
         origin_count: u64,
         machine: u64,
         decl: u64,
         origin_index: u64
     ) -> bool
-        requires origin_index <= origin_count && origin_count <= SQ_MAX_JOINS
+        requires origin_index <= origin_count && origin_count <= origin_machine.length && origin_count <= origin_decl.length
         terminates by origin_count - origin_index
     {
         transition origin_index < origin_count {
             true ->
-                match sc.origin_machine[origin_index] == machine && sc.origin_decl[origin_index] == decl {
+                match origin_machine[origin_index] == machine && origin_decl[origin_index] == decl {
                     true -> true,
-                    _ -> has_origin_step(sc, origin_count, machine, decl, origin_index + 1u64)
+                    _ -> has_origin_step(origin_machine, origin_decl, origin_count, machine, decl, origin_index + 1u64)
                 },
             _ -> false
         }
-    }
-
-    machine has_origin(
-        sc: @ValidateScratch,
-        machine: u64,
-        decl: u64,
-        origin_index: u64
-    ) -> bool
-        requires origin_index <= sc.origin_count && sc.origin_count <= SQ_MAX_JOINS
-    {
-        has_origin_step(sc, sc.origin_count, machine, decl, origin_index)
     }
 
     machine has_origin_head_step(
-        sc: @ValidateScratch,
+        origin_machine: @[u64],
+        origin_decl: @[u64],
+        origin_head: @[u64],
         origin_count: u64,
         machine: u64,
         decl: u64,
         head: u64,
         origin_index: u64
     ) -> bool
-        requires origin_index <= origin_count && origin_count <= SQ_MAX_JOINS
+        requires origin_index <= origin_count
+            && origin_count <= origin_machine.length
+            && origin_count <= origin_decl.length
+            && origin_count <= origin_head.length
         terminates by origin_count - origin_index
     {
         transition origin_index < origin_count {
             true ->
-                match sc.origin_machine[origin_index] == machine && sc.origin_decl[origin_index] == decl && sc.origin_head[origin_index] == head {
+                match origin_machine[origin_index] == machine && origin_decl[origin_index] == decl && origin_head[origin_index] == head {
                     true -> true,
-                    _ -> has_origin_head_step(sc, origin_count, machine, decl, head, origin_index + 1u64)
+                    _ -> has_origin_head_step(origin_machine, origin_decl, origin_head, origin_count, machine, decl, head, origin_index + 1u64)
                 },
             _ -> false
         }
-    }
-
-    machine has_origin_head(
-        sc: @ValidateScratch,
-        machine: u64,
-        decl: u64,
-        head: u64,
-        origin_index: u64
-    ) -> bool
-        requires origin_index <= sc.origin_count && sc.origin_count <= SQ_MAX_JOINS
-    {
-        has_origin_head_step(sc, sc.origin_count, machine, decl, head, origin_index)
     }
 
     machine count_origin_dups_step(
-        sc: @ValidateScratch,
+        origin_machine: @[u64],
+        origin_decl: @[u64],
+        origin_head: @[u64],
         origin_count: u64,
         machine: u64,
         decl: u64,
@@ -1136,153 +1317,254 @@ public machine validate_selection_questions(
         origin_index: u64,
         seen: u64
     ) -> bool
-        requires origin_index <= origin_count && origin_count <= SQ_MAX_JOINS
+        requires origin_index <= origin_count
+            && origin_count <= origin_machine.length
+            && origin_count <= origin_decl.length
+            && origin_count <= origin_head.length
         terminates by origin_count - origin_index
     {
         transition origin_index < origin_count {
             true ->
-                match sc.origin_machine[origin_index] == machine && sc.origin_decl[origin_index] == decl {
+                match origin_machine[origin_index] == machine && origin_decl[origin_index] == decl {
                     true -> {
-                        let prev_head: u64 = sc.origin_head[origin_index];
+                        let prev_head: u64 = origin_head[origin_index];
                         match seen >= 1u64 || prev_head == new_head || (prev_head != entry && new_head != entry) {
                             true -> true,
-                            _ -> count_origin_dups_step(sc, origin_count, machine, decl, new_head, entry, origin_index + 1u64, seen + 1u64)
+                            _ ->
+                                count_origin_dups_step(
+                                    origin_machine,
+                                    origin_decl,
+                                    origin_head,
+                                    origin_count,
+                                    machine,
+                                    decl,
+                                    new_head,
+                                    entry,
+                                    origin_index + 1u64,
+                                    seen + 1u64
+                                )
                         }
                     },
-                    _ -> count_origin_dups_step(sc, origin_count, machine, decl, new_head, entry, origin_index + 1u64, seen)
+                    _ ->
+                        count_origin_dups_step(
+                            origin_machine,
+                            origin_decl,
+                            origin_head,
+                            origin_count,
+                            machine,
+                            decl,
+                            new_head,
+                            entry,
+                            origin_index + 1u64,
+                            seen
+                        )
                 },
             _ -> false
         }
     }
 
-    machine count_origin_dups(
-        sc: @ValidateScratch,
-        machine: u64,
-        decl: u64,
-        new_head: u64,
-        entry: u64,
-        origin_index: u64,
-        seen: u64
-    ) -> bool
-        requires origin_index <= sc.origin_count && sc.origin_count <= SQ_MAX_JOINS
-    {
-        count_origin_dups_step(sc, sc.origin_count, machine, decl, new_head, entry, origin_index, seen)
-    }
-
     machine find_borigin_decl_step(
-        sc: @ValidateScratch,
+        borigin_boundary: @[u64],
+        borigin_decl: @[u64],
         borigin_count: u64,
         boundary: u64,
         borigin_index: u64
     ) -> u64
-        requires borigin_index <= borigin_count && borigin_count <= SQ_MAX_BOUNDARIES
+        requires borigin_index <= borigin_count && borigin_count <= borigin_boundary.length && borigin_count <= borigin_decl.length
         terminates by borigin_count - borigin_index
     {
         transition borigin_index < borigin_count {
             true ->
-                match sc.borigin_boundary[borigin_index] == boundary {
-                    true -> sc.borigin_decl[borigin_index],
-                    _ -> find_borigin_decl_step(sc, borigin_count, boundary, borigin_index + 1u64)
+                match borigin_boundary[borigin_index] == boundary {
+                    true -> borigin_decl[borigin_index],
+                    _ -> find_borigin_decl_step(borigin_boundary, borigin_decl, borigin_count, boundary, borigin_index + 1u64)
                 },
             _ -> 0u64
         }
     }
 
-    machine find_borigin_decl(
-        sc: @ValidateScratch,
-        boundary: u64,
-        borigin_index: u64
-    ) -> u64
-        requires borigin_index <= sc.borigin_count && sc.borigin_count <= SQ_MAX_BOUNDARIES
-    {
-        find_borigin_decl_step(sc, sc.borigin_count, boundary, borigin_index)
-    }
-
     machine collect_origins(
-        m: @SelectionModuleView,
-        p: @SelectionPacket,
-        dc: u64,
-        join_count: u64,
+        machines: @[EmittedMachineInfo],
         mc: u64,
+        boundaries: @[EmittedBoundaryInfo],
         bc: u64,
-        sc: @mutable ValidateScratch,
+        module_pool: @[u8],
+        decls: @[SelectionDeclaration],
+        dc: u64,
+        joins: @[SelectionJoin],
+        join_count: u64,
+        packet_pool: @[u8],
+        counts: @mutable ValidateScratchCounts,
+        origin_machine: @mutable [u64],
+        origin_decl: @mutable [u64],
+        origin_head: @mutable [u64],
+        borigin_boundary: @mutable [u64],
+        borigin_decl: @mutable [u64],
         join_index: u64
     ) -> u8
         requires join_index <= join_count
-            && dc <= SQ_MAX_DECLS
-            && join_count <= SQ_MAX_JOINS
-            && mc <= SQ_MAX_MACHINES
-            && bc <= SQ_MAX_BOUNDARIES
-            && sc.origin_count <= SQ_MAX_JOINS
-            && sc.borigin_count <= SQ_MAX_BOUNDARIES
+            && dc <= decls.length
+            && join_count <= joins.length
+            && mc <= machines.length
+            && bc <= boundaries.length
+            && origin_machine.length == origin_decl.length
+            && origin_machine.length == origin_head.length
+            && borigin_boundary.length == borigin_decl.length
+            && counts.origin_count <= origin_machine.length
+            && counts.borigin_count <= borigin_boundary.length
         terminates by join_count - join_index
     {
         transition join_index < join_count {
             true -> {
-                let jn: SelectionJoin = p.joins[join_index];
+                let jn: SelectionJoin = joins[join_index];
                 match jn.kind == JOIN_MACHINE {
                     true -> {
-                        let di: u64 = find_decl_idx(p, dc, jn.declaration, 0u64);
-                        let mi: u64 = find_machine_idx(m, mc, jn.machine, 0u64);
-                        match di >= dc || mi >= mc || mi >= SQ_MAX_MACHINES || jn.block_or_head == 0u64 {
+                        let di: u64 = find_decl_idx_slice(decls, dc, jn.declaration, 0u64);
+                        let mi: u64 = find_machine_idx(machines, mc, jn.machine, 0u64);
+                        match di >= dc || mi >= mc || jn.block_or_head == 0u64 {
                             true -> SQ_ERR_BAD_ORIGIN,
-                            _ ->
-                                match count_origin_dups(sc, jn.machine, jn.declaration, jn.block_or_head, m.machines[mi].entry, 0u64, 0u64) {
+                            _ -> {
+                                let oc: u64 = counts.origin_count;
+                                match count_origin_dups_step(
+                                        origin_machine,
+                                        origin_decl,
+                                        origin_head,
+                                        oc,
+                                        jn.machine,
+                                        jn.declaration,
+                                        jn.block_or_head,
+                                        machines[mi].entry,
+                                        0u64,
+                                        0u64
+                                    ) {
                                     true -> SQ_ERR_DUP_ORIGIN,
-                                    _ -> {
-                                        let oc: u64 = sc.origin_count;
-                                        match oc < SQ_MAX_JOINS {
+                                    _ ->
+                                        match oc < origin_machine.length {
                                             true -> {
-                                                sc.origin_machine[oc] = jn.
+                                                origin_machine[oc] = jn.
                                                 machine;
-                                                sc.origin_decl[oc] = jn.declaration;
-                                                sc.origin_head[oc] = jn.block_or_head;
-                                                sc.origin_count = oc + 1u64;
-                                                collect_origins(m, p, dc, join_count, mc, bc, sc, join_index + 1u64)
+                                                origin_decl[oc] = jn.declaration;
+                                                origin_head[oc] = jn.block_or_head;
+                                                counts.origin_count = oc + 1u64;
+                                                collect_origins(
+                                                    machines,
+                                                    mc,
+                                                    boundaries,
+                                                    bc,
+                                                    module_pool,
+                                                    decls,
+                                                    dc,
+                                                    joins,
+                                                    join_count,
+                                                    packet_pool,
+                                                    counts,
+                                                    origin_machine,
+                                                    origin_decl,
+                                                    origin_head,
+                                                    borigin_boundary,
+                                                    borigin_decl,
+                                                    join_index + 1u64
+                                                )
                                             },
                                             _ -> SQ_ERR_CAPACITY
                                         }
-                                    }
                                 }
+                            }
                         }
                     },
                     _ ->
                         match jn.kind == JOIN_BOUNDARY {
                             true -> {
-                                let di: u64 = find_decl_idx(p, dc, jn.declaration, 0u64);
-                                let bi: u64 = find_boundary_idx(m, bc, jn.target_id, 0u64);
-                                match di >= dc || di >= SQ_MAX_DECLS || bi >= bc || bi >= SQ_MAX_BOUNDARIES {
+                                let di: u64 = find_decl_idx_slice(decls, dc, jn.declaration, 0u64);
+                                let bi: u64 = find_boundary_idx(boundaries, bc, jn.target_id, 0u64);
+                                match di >= dc || bi >= bc {
                                     true -> SQ_ERR_BAD_ORIGIN,
                                     _ ->
-                                        match !pool_eq(@m.pool[..], m.boundaries[bi].semantic_declaration, @p.pool[..], p.decls[di].identity) {
+                                        match !pool_eq(module_pool, boundaries[bi].semantic_declaration, packet_pool, decls[di].identity) {
                                             true -> SQ_ERR_BAD_ORIGIN,
-                                            _ ->
-                                                match find_borigin_decl(sc, jn.target_id, 0u64) != 0u64 {
+                                            _ -> {
+                                                let boc: u64 = counts.borigin_count;
+                                                match find_borigin_decl_step(borigin_boundary, borigin_decl, boc, jn.target_id, 0u64) != 0u64 {
                                                     true -> SQ_ERR_DUP_ORIGIN,
-                                                    _ -> {
-                                                        let boc: u64 = sc.borigin_count;
-                                                        match boc < SQ_MAX_BOUNDARIES {
+                                                    _ ->
+                                                        match boc < borigin_boundary.length {
                                                             true -> {
-                                                                sc.borigin_boundary[boc] = jn.target_id;
-                                                                sc.borigin_decl[boc] = jn.declaration;
-                                                                sc.borigin_count = boc + 1u64;
-                                                                collect_origins(m, p, dc, join_count, mc, bc, sc, join_index + 1u64)
+                                                                borigin_boundary[boc] = jn.target_id;
+                                                                borigin_decl[boc] = jn.declaration;
+                                                                counts.borigin_count = boc + 1u64;
+                                                                collect_origins(
+                                                                    machines,
+                                                                    mc,
+                                                                    boundaries,
+                                                                    bc,
+                                                                    module_pool,
+                                                                    decls,
+                                                                    dc,
+                                                                    joins,
+                                                                    join_count,
+                                                                    packet_pool,
+                                                                    counts,
+                                                                    origin_machine,
+                                                                    origin_decl,
+                                                                    origin_head,
+                                                                    borigin_boundary,
+                                                                    borigin_decl,
+                                                                    join_index + 1u64
+                                                                )
                                                             },
                                                             _ -> SQ_ERR_CAPACITY
                                                         }
-                                                    }
                                                 }
+                                            }
                                         }
                                 }
                             },
                             _ ->
                                 match jn.kind == JOIN_STRUCTURE {
                                     true ->
-                                        match find_decl_idx(p, dc, jn.declaration, 0u64) >= dc {
+                                        match find_decl_idx_slice(decls, dc, jn.declaration, 0u64) >= dc {
                                             true -> SQ_ERR_BAD_ORIGIN,
-                                            _ -> collect_origins(m, p, dc, join_count, mc, bc, sc, join_index + 1u64)
+                                            _ ->
+                                                collect_origins(
+                                                    machines,
+                                                    mc,
+                                                    boundaries,
+                                                    bc,
+                                                    module_pool,
+                                                    decls,
+                                                    dc,
+                                                    joins,
+                                                    join_count,
+                                                    packet_pool,
+                                                    counts,
+                                                    origin_machine,
+                                                    origin_decl,
+                                                    origin_head,
+                                                    borigin_boundary,
+                                                    borigin_decl,
+                                                    join_index + 1u64
+                                                )
                                         },
-                                    _ -> collect_origins(m, p, dc, join_count, mc, bc, sc, join_index + 1u64)
+                                    _ ->
+                                        collect_origins(
+                                            machines,
+                                            mc,
+                                            boundaries,
+                                            bc,
+                                            module_pool,
+                                            decls,
+                                            dc,
+                                            joins,
+                                            join_count,
+                                            packet_pool,
+                                            counts,
+                                            origin_machine,
+                                            origin_decl,
+                                            origin_head,
+                                            borigin_boundary,
+                                            borigin_decl,
+                                            join_index + 1u64
+                                        )
                                 }
                         }
                 }
@@ -1292,62 +1574,114 @@ public machine validate_selection_questions(
     }
 
     machine machine_has_entry_origin_step(
-        m: @SelectionModuleView,
-        p: @SelectionPacket,
+        module_pool: @[u8],
+        decls: @[SelectionDeclaration],
         dc: u64,
+        packet_pool: @[u8],
         mi: EmittedMachineInfo,
-        sc: @ValidateScratch,
+        origin_machine: @[u64],
+        origin_decl: @[u64],
+        origin_head: @[u64],
         origin_count: u64,
         origin_index: u64
     ) -> bool
-        requires origin_index <= origin_count && origin_count <= SQ_MAX_JOINS && dc <= SQ_MAX_DECLS
+        requires origin_index <= origin_count
+            && origin_count <= origin_machine.length
+            && origin_count <= origin_decl.length
+            && origin_count <= origin_head.length
+            && dc <= decls.length
         terminates by origin_count - origin_index
     {
         transition origin_index < origin_count {
             true -> {
-                match sc.origin_machine[origin_index] == mi.id && sc.origin_head[origin_index] == mi.entry {
+                match origin_machine[origin_index] == mi.id && origin_head[origin_index] == mi.entry {
                     true -> {
-                        let di: u64 = find_decl_idx(p, dc, sc.origin_decl[origin_index], 0u64);
-                        match di < dc && di < SQ_MAX_DECLS && pool_eq(@m.pool[..], mi.semantic_declaration, @p.pool[..], p.decls[di].identity) {
+                        let di: u64 = find_decl_idx_slice(decls, dc, origin_decl[origin_index], 0u64);
+                        match di < dc && pool_eq(module_pool, mi.semantic_declaration, packet_pool, decls[di].identity) {
                             true -> true,
-                            _ -> machine_has_entry_origin_step(m, p, dc, mi, sc, origin_count, origin_index + 1u64)
+                            _ ->
+                                machine_has_entry_origin_step(
+                                    module_pool,
+                                    decls,
+                                    dc,
+                                    packet_pool,
+                                    mi,
+                                    origin_machine,
+                                    origin_decl,
+                                    origin_head,
+                                    origin_count,
+                                    origin_index + 1u64
+                                )
                         }
                     },
-                    _ -> machine_has_entry_origin_step(m, p, dc, mi, sc, origin_count, origin_index + 1u64)
+                    _ ->
+                        machine_has_entry_origin_step(
+                            module_pool,
+                            decls,
+                            dc,
+                            packet_pool,
+                            mi,
+                            origin_machine,
+                            origin_decl,
+                            origin_head,
+                            origin_count,
+                            origin_index + 1u64
+                        )
                 }
             },
             _ -> false
         }
     }
 
-    machine machine_has_entry_origin(
-        m: @SelectionModuleView,
-        p: @SelectionPacket,
-        dc: u64,
-        mi: EmittedMachineInfo,
-        sc: @ValidateScratch,
-        origin_index: u64
-    ) -> bool
-        requires origin_index <= sc.origin_count && sc.origin_count <= SQ_MAX_JOINS && dc <= SQ_MAX_DECLS
-    {
-        machine_has_entry_origin_step(m, p, dc, mi, sc, sc.origin_count, origin_index)
-    }
-
     machine check_machine_origins(
-        m: @SelectionModuleView,
-        p: @SelectionPacket,
-        dc: u64,
+        machines: @[EmittedMachineInfo],
         machine_count: u64,
-        sc: @ValidateScratch,
+        module_pool: @[u8],
+        decls: @[SelectionDeclaration],
+        dc: u64,
+        packet_pool: @[u8],
+        origin_machine: @[u64],
+        origin_decl: @[u64],
+        origin_head: @[u64],
+        origin_count: u64,
         machine_index: u64
     ) -> u8
-        requires machine_index <= machine_count && machine_count <= SQ_MAX_MACHINES && dc <= SQ_MAX_DECLS && sc.origin_count <= SQ_MAX_JOINS
+        requires machine_index <= machine_count
+            && machine_count <= machines.length
+            && dc <= decls.length
+            && origin_count <= origin_machine.length
+            && origin_count <= origin_decl.length
+            && origin_count <= origin_head.length
         terminates by machine_count - machine_index
     {
         transition machine_index < machine_count {
             true ->
-                match machine_has_entry_origin(m, p, dc, m.machines[machine_index], sc, 0u64) {
-                    true -> check_machine_origins(m, p, dc, machine_count, sc, machine_index + 1u64),
+                match machine_has_entry_origin_step(
+                        module_pool,
+                        decls,
+                        dc,
+                        packet_pool,
+                        machines[machine_index],
+                        origin_machine,
+                        origin_decl,
+                        origin_head,
+                        origin_count,
+                        0u64
+                    ) {
+                    true ->
+                        check_machine_origins(
+                            machines,
+                            machine_count,
+                            module_pool,
+                            decls,
+                            dc,
+                            packet_pool,
+                            origin_machine,
+                            origin_decl,
+                            origin_head,
+                            origin_count,
+                            machine_index + 1u64
+                        ),
                     _ -> SQ_ERR_MISSING_ORIGIN
                 },
             _ -> SQ_OK
@@ -1355,20 +1689,25 @@ public machine validate_selection_questions(
     }
 
     machine check_boundary_origins(
-        m: @SelectionModuleView,
+        boundaries: @[EmittedBoundaryInfo],
         boundary_count: u64,
-        sc: @ValidateScratch,
+        borigin_boundary: @[u64],
+        borigin_decl: @[u64],
+        borigin_count: u64,
         boundary_index: u64
     ) -> u8
-        requires boundary_index <= boundary_count && boundary_count <= SQ_MAX_BOUNDARIES && sc.borigin_count <= SQ_MAX_BOUNDARIES
+        requires boundary_index <= boundary_count
+            && boundary_count <= boundaries.length
+            && borigin_count <= borigin_boundary.length
+            && borigin_count <= borigin_decl.length
         terminates by boundary_count - boundary_index
     {
         transition boundary_index < boundary_count {
             true -> {
-                let b: EmittedBoundaryInfo = m.boundaries[boundary_index];
-                match !b.is_generated_accessor && find_borigin_decl(sc, b.id, 0u64) == 0u64 {
+                let b: EmittedBoundaryInfo = boundaries[boundary_index];
+                match !b.is_generated_accessor && find_borigin_decl_step(borigin_boundary, borigin_decl, borigin_count, b.id, 0u64) == 0u64 {
                     true -> SQ_ERR_MISSING_ORIGIN,
-                    _ -> check_boundary_origins(m, boundary_count, sc, boundary_index + 1u64)
+                    _ -> check_boundary_origins(boundaries, boundary_count, borigin_boundary, borigin_decl, borigin_count, boundary_index + 1u64)
                 }
             },
             _ -> SQ_OK
@@ -1376,7 +1715,7 @@ public machine validate_selection_questions(
     }
 
     machine find_call_idx(
-        m: @SelectionModuleView,
+        calls: @[EmittedCallInfo],
         call_count: u64,
         machine: u64,
         site_kind: u8,
@@ -1384,60 +1723,62 @@ public machine validate_selection_questions(
         site_ordinal: u32,
         call_index: u64
     ) -> u64
-        requires call_index <= call_count && call_count <= SQ_MAX_CALLS
+        requires call_index <= call_count && call_count <= calls.length
+        ensures result <= call_count
         terminates by call_count - call_index
     {
         transition call_index < call_count {
             true -> {
-                let c: EmittedCallInfo = m.calls[call_index];
+                let c: EmittedCallInfo = calls[call_index];
                 match c.machine == machine && c.site_kind == site_kind && c.site_id == site_id && c.site_ordinal == site_ordinal {
                     true -> call_index,
-                    _ -> find_call_idx(m, call_count, machine, site_kind, site_id, site_ordinal, call_index + 1u64)
+                    _ -> find_call_idx(calls, call_count, machine, site_kind, site_id, site_ordinal, call_index + 1u64)
                 }
             },
-            _ -> SQ_MAX_CALLS
+            _ -> call_count
         }
     }
 
     machine find_desc_idx(
-        m: @SelectionModuleView,
+        descs: @[EmittedDescriptorInfo],
         descriptor_count: u64,
         machine: u64,
         op: u64,
         descriptor_index: u64
     ) -> u64
-        requires descriptor_index <= descriptor_count && descriptor_count <= SQ_MAX_DESCS
+        requires descriptor_index <= descriptor_count && descriptor_count <= descs.length
+        ensures result <= descriptor_count
         terminates by descriptor_count - descriptor_index
     {
         transition descriptor_index < descriptor_count {
             true -> {
-                let d: EmittedDescriptorInfo = m.descs[descriptor_index];
+                let d: EmittedDescriptorInfo = descs[descriptor_index];
                 match d.machine == machine && d.operation == op {
                     true -> descriptor_index,
-                    _ -> find_desc_idx(m, descriptor_count, machine, op, descriptor_index + 1u64)
+                    _ -> find_desc_idx(descs, descriptor_count, machine, op, descriptor_index + 1u64)
                 }
             },
-            _ -> SQ_MAX_DESCS
+            _ -> descriptor_count
         }
     }
 
     machine has_edge(
-        m: @SelectionModuleView,
+        edges: @[EmittedEdgeInfo],
         edge_count: u64,
         machine: u64,
         edge: u64,
         head: u64,
         edge_index: u64
     ) -> bool
-        requires edge_index <= edge_count && edge_count <= SQ_MAX_EDGES
+        requires edge_index <= edge_count && edge_count <= edges.length
         terminates by edge_count - edge_index
     {
         transition edge_index < edge_count {
             true -> {
-                let e: EmittedEdgeInfo = m.edges[edge_index];
+                let e: EmittedEdgeInfo = edges[edge_index];
                 match e.machine == machine && e.edge == edge && e.head == head {
                     true -> true,
-                    _ -> has_edge(m, edge_count, machine, edge, head, edge_index + 1u64)
+                    _ -> has_edge(edges, edge_count, machine, edge, head, edge_index + 1u64)
                 }
             },
             _ -> false
@@ -1445,45 +1786,36 @@ public machine validate_selection_questions(
     }
 
     machine has_folded_edge_step(
-        sc: @ValidateScratch,
+        folded_machine: @[u64],
+        folded_edge: @[u64],
         folded_count: u64,
         machine: u64,
         edge: u64,
         folded_index: u64
     ) -> bool
-        requires folded_index <= folded_count && folded_count <= SQ_MAX_JOINS
+        requires folded_index <= folded_count && folded_count <= folded_machine.length && folded_count <= folded_edge.length
         terminates by folded_count - folded_index
     {
         transition folded_index < folded_count {
             true ->
-                match sc.folded_machine[folded_index] == machine && sc.folded_edge[folded_index] == edge {
+                match folded_machine[folded_index] == machine && folded_edge[folded_index] == edge {
                     true -> true,
-                    _ -> has_folded_edge_step(sc, folded_count, machine, edge, folded_index + 1u64)
+                    _ -> has_folded_edge_step(folded_machine, folded_edge, folded_count, machine, edge, folded_index + 1u64)
                 },
             _ -> false
         }
     }
 
-    machine has_folded_edge(
-        sc: @ValidateScratch,
-        machine: u64,
-        edge: u64,
-        folded_index: u64
-    ) -> bool
-        requires folded_index <= sc.folded_count && sc.folded_count <= SQ_MAX_JOINS
-    {
-        has_folded_edge_step(sc, sc.folded_count, machine, edge, folded_index)
-    }
-
     machine push_joined_q(
-        sc: @mutable ValidateScratch,
+        counts: @mutable ValidateScratchCounts,
+        joined_questions: @mutable [u64],
         qid: u64
     ) -> bool {
-        let c: u64 = sc.joined_q_count;
-        match c < SQ_MAX_JOINS {
+        let c: u64 = counts.joined_q_count;
+        match c < joined_questions.length {
             true -> {
-                sc.joined_questions[c] = qid;
-                sc.joined_q_count = c + 1u64;
+                joined_questions[c] = qid;
+                counts.joined_q_count = c + 1u64;
                 true
             },
             _ -> false
@@ -1491,73 +1823,130 @@ public machine validate_selection_questions(
     }
 
     machine check_joins(
-        m: @SelectionModuleView,
-        p: @SelectionPacket,
-        dc: u64,
-        qc: u64,
-        join_count: u64,
+        calls: @[EmittedCallInfo],
         cc: u64,
+        descs: @[EmittedDescriptorInfo],
         desc_c: u64,
+        edges: @[EmittedEdgeInfo],
         ec: u64,
-        sc: @mutable ValidateScratch,
+        module_pool: @[u8],
+        decls: @[SelectionDeclaration],
+        dc: u64,
+        questions: @[SelectionQuestion],
+        qc: u64,
+        joins: @[SelectionJoin],
+        join_count: u64,
+        packet_pool: @[u8],
+        origin_machine: @[u64],
+        origin_decl: @[u64],
+        origin_head: @[u64],
+        origin_count: u64,
+        borigin_boundary: @[u64],
+        borigin_decl: @[u64],
+        borigin_count: u64,
+        counts: @mutable ValidateScratchCounts,
+        covered_calls: @mutable [bool],
+        covered_descs: @mutable [bool],
+        joined_questions: @mutable [u64],
+        folded_machine: @mutable [u64],
+        folded_edge: @mutable [u64],
         join_index: u64
     ) -> u8
         requires join_index <= join_count
-            && dc <= SQ_MAX_DECLS
-            && qc <= SQ_MAX_QUESTIONS
-            && join_count <= SQ_MAX_JOINS
-            && cc <= SQ_MAX_CALLS
-            && desc_c <= SQ_MAX_DESCS
-            && ec <= SQ_MAX_EDGES
-            && sc.origin_count <= SQ_MAX_JOINS
-            && sc.borigin_count <= SQ_MAX_BOUNDARIES
-            && sc.folded_count <= SQ_MAX_JOINS
+            && dc <= decls.length
+            && qc <= questions.length
+            && join_count <= joins.length
+            && cc <= calls.length
+            && cc <= covered_calls.length
+            && desc_c <= descs.length
+            && desc_c <= covered_descs.length
+            && ec <= edges.length
+            && origin_count <= origin_machine.length
+            && origin_count <= origin_decl.length
+            && origin_count <= origin_head.length
+            && borigin_count <= borigin_boundary.length
+            && borigin_count <= borigin_decl.length
+            && folded_machine.length == folded_edge.length
+            && counts.folded_count <= folded_machine.length
         terminates by join_count - join_index
     {
         transition join_index < join_count {
             true -> {
-                let jn: SelectionJoin = p.joins[join_index];
+                let jn: SelectionJoin = joins[join_index];
                 match jn.kind == JOIN_INVOCATION {
                     true -> {
-                        let qi: u64 = find_question_idx(p, qc, jn.question, 0u64);
-                        let ci: u64 = find_call_idx(m, cc, jn.machine, jn.site_kind, jn.site_id, jn.site_ordinal, 0u64);
-                        match qi >= qc || qi >= SQ_MAX_QUESTIONS || ci >= cc || ci >= SQ_MAX_CALLS {
+                        let qi: u64 = find_question_idx_slice(questions, qc, jn.question, 0u64);
+                        let ci: u64 = find_call_idx(calls, cc, jn.machine, jn.site_kind, jn.site_id, jn.site_ordinal, 0u64);
+                        match qi >= qc || ci >= cc {
                             true -> SQ_ERR_BAD_JOIN,
                             _ -> {
-                                let q: SelectionQuestion = p.questions[qi];
-                                let c: EmittedCallInfo = m.calls[ci];
+                                let q: SelectionQuestion = questions[qi];
+                                let c: EmittedCallInfo = calls[ci];
                                 let caller_ok: bool = q.form == FORM_PUBLISHED && q.lexical_owner == jn.declaration && (jn.site_kind == SITE_CLEANUP
-                                    || has_origin(sc, jn.machine, jn.declaration, 0u64));
+                                    || has_origin_step(origin_machine, origin_decl, origin_count, jn.machine, jn.declaration, 0u64));
                                 let tgt_ok: bool = c.target_kind == jn.target_kind && c.target_id == jn.target_id;
                                 let sel_ok: bool = match q.ref_kind {
                                     0u8 ->
                                         match jn.target_kind {
-                                            0u8 -> has_origin(sc, jn.target_id, q.ref_decl, 0u64),
-                                            1u8 -> find_borigin_decl(sc, jn.target_id, 0u64) == q.ref_decl,
+                                            0u8 -> has_origin_step(origin_machine, origin_decl, origin_count, jn.target_id, q.ref_decl, 0u64),
+                                            1u8 -> find_borigin_decl_step(borigin_boundary, borigin_decl, borigin_count, jn.target_id, 0u64) == q.ref_decl,
                                             2u8 -> {
-                                                let sdi: u64 = find_decl_idx(p, dc, q.ref_decl, 0u64);
-                                                sdi < dc && sdi < SQ_MAX_DECLS && p.decls[sdi].has_callable_identity && pool_eq(
-                                                    @m.pool[..],
+                                                let sdi: u64 = find_decl_idx_slice(decls, dc, q.ref_decl, 0u64);
+                                                sdi < dc && decls[sdi].has_callable_identity && pool_eq(
+                                                    module_pool,
                                                     c.contract_identity,
-                                                    @p.pool[..],
-                                                    p.decls[sdi].callable_identity
+                                                    packet_pool,
+                                                    decls[sdi].callable_identity
                                                 )
                                             },
                                             _ -> false
                                         },
-                                    1u8 -> jn.target_kind == CALL_TARGET_SELECTED && pool_eq(@m.pool[..], c.contract_identity, @p.pool[..], q.ref_text),
+                                    1u8 -> jn.target_kind == CALL_TARGET_SELECTED && pool_eq(module_pool, c.contract_identity, packet_pool, q.ref_text),
                                     4u8 -> true,
                                     _ -> false
                                 };
                                 match !caller_ok || !tgt_ok || !sel_ok {
                                     true -> SQ_ERR_BAD_JOIN,
                                     _ ->
-                                        match sc.covered_calls[ci] {
+                                        match covered_calls[ci] {
                                             true -> SQ_ERR_DUP_COVERAGE,
                                             _ -> {
-                                                sc.covered_calls[ci] = true;
-                                                _ = push_joined_q(sc, jn.question);
-                                                check_joins(m, p, dc, qc, join_count, cc, desc_c, ec, sc, join_index + 1u64)
+                                                covered_calls[ci] = true;
+                                                let fc_saved: u64 = counts.folded_count;
+                                                match push_joined_q(counts, joined_questions, jn.question) && counts.folded_count == fc_saved {
+                                                    true ->
+                                                        check_joins(
+                                                            calls,
+                                                            cc,
+                                                            descs,
+                                                            desc_c,
+                                                            edges,
+                                                            ec,
+                                                            module_pool,
+                                                            decls,
+                                                            dc,
+                                                            questions,
+                                                            qc,
+                                                            joins,
+                                                            join_count,
+                                                            packet_pool,
+                                                            origin_machine,
+                                                            origin_decl,
+                                                            origin_head,
+                                                            origin_count,
+                                                            borigin_boundary,
+                                                            borigin_decl,
+                                                            borigin_count,
+                                                            counts,
+                                                            covered_calls,
+                                                            covered_descs,
+                                                            joined_questions,
+                                                            folded_machine,
+                                                            folded_edge,
+                                                            join_index + 1u64
+                                                        ),
+                                                    _ -> SQ_ERR_CAPACITY
+                                                }
                                             }
                                         }
                                 }
@@ -1567,29 +1956,64 @@ public machine validate_selection_questions(
                     _ ->
                         match jn.kind == JOIN_DESCRIPTOR {
                             true -> {
-                                let qi: u64 = find_question_idx(p, qc, jn.question, 0u64);
-                                let di: u64 = find_desc_idx(m, desc_c, jn.machine, jn.site_id, 0u64);
-                                match qi >= qc || qi >= SQ_MAX_QUESTIONS || di >= desc_c || di >= SQ_MAX_DESCS {
+                                let qi: u64 = find_question_idx_slice(questions, qc, jn.question, 0u64);
+                                let di: u64 = find_desc_idx(descs, desc_c, jn.machine, jn.site_id, 0u64);
+                                match qi >= qc || di >= desc_c {
                                     true -> SQ_ERR_BAD_JOIN,
                                     _ -> {
-                                        let q: SelectionQuestion = p.questions[qi];
-                                        let ds_i: EmittedDescriptorInfo = m.descs[di];
+                                        let q: SelectionQuestion = questions[qi];
+                                        let ds_i: EmittedDescriptorInfo = descs[di];
                                         let ok: bool = q.form == FORM_PUBLISHED && q.ref_kind == REF_DECLARATION && q.ref_decl == jn.declaration
-                                            && ds_i.descriptor == jn.descriptor && has_origin(sc, jn.machine, q.lexical_owner, 0u64) && has_origin(
-                                            sc,
-                                            ds_i.target_machine,
-                                            jn.declaration,
+                                            && ds_i.descriptor == jn.descriptor && has_origin_step(
+                                            origin_machine,
+                                            origin_decl,
+                                            origin_count,
+                                            jn.machine,
+                                            q.lexical_owner,
                                             0u64
-                                        );
+                                        ) && has_origin_step(origin_machine, origin_decl, origin_count, ds_i.target_machine, jn.declaration, 0u64);
                                         match !ok {
                                             true -> SQ_ERR_BAD_JOIN,
                                             _ ->
-                                                match sc.covered_descs[di] {
+                                                match covered_descs[di] {
                                                     true -> SQ_ERR_DUP_COVERAGE,
                                                     _ -> {
-                                                        sc.covered_descs[di] = true;
-                                                        _ = push_joined_q(sc, jn.question);
-                                                        check_joins(m, p, dc, qc, join_count, cc, desc_c, ec, sc, join_index + 1u64)
+                                                        covered_descs[di] = true;
+                                                        let fc_saved: u64 = counts.folded_count;
+                                                        match push_joined_q(counts, joined_questions, jn.question) && counts.folded_count == fc_saved {
+                                                            true ->
+                                                                check_joins(
+                                                                    calls,
+                                                                    cc,
+                                                                    descs,
+                                                                    desc_c,
+                                                                    edges,
+                                                                    ec,
+                                                                    module_pool,
+                                                                    decls,
+                                                                    dc,
+                                                                    questions,
+                                                                    qc,
+                                                                    joins,
+                                                                    join_count,
+                                                                    packet_pool,
+                                                                    origin_machine,
+                                                                    origin_decl,
+                                                                    origin_head,
+                                                                    origin_count,
+                                                                    borigin_boundary,
+                                                                    borigin_decl,
+                                                                    borigin_count,
+                                                                    counts,
+                                                                    covered_calls,
+                                                                    covered_descs,
+                                                                    joined_questions,
+                                                                    folded_machine,
+                                                                    folded_edge,
+                                                                    join_index + 1u64
+                                                                ),
+                                                            _ -> SQ_ERR_CAPACITY
+                                                        }
                                                     }
                                                 }
                                         }
@@ -1599,52 +2023,118 @@ public machine validate_selection_questions(
                             _ ->
                                 match jn.kind == JOIN_FOLDED_CALL {
                                     true -> {
-                                        let qi: u64 = find_question_idx(p, qc, jn.question, 0u64);
-                                        match qi >= qc || qi >= SQ_MAX_QUESTIONS {
+                                        let qi: u64 = find_question_idx_slice(questions, qc, jn.question, 0u64);
+                                        match qi >= qc {
                                             true -> SQ_ERR_BAD_JOIN,
                                             _ -> {
-                                                let q: SelectionQuestion = p.questions[qi];
+                                                let q: SelectionQuestion = questions[qi];
                                                 let sel_ok: bool = (q.ref_kind == REF_DECLARATION && q.ref_decl == jn.original_target) || q.ref_kind == REF_LOCAL_BINDING;
-                                                let ok: bool = q.form == FORM_PUBLISHED && q.lexical_owner == jn.declaration && sel_ok && has_origin(
-                                                    sc,
+                                                let ok: bool = q.form == FORM_PUBLISHED && q.lexical_owner == jn.declaration && sel_ok && has_origin_step(
+                                                    origin_machine,
+                                                    origin_decl,
+                                                    origin_count,
                                                     jn.machine,
                                                     jn.declaration,
                                                     0u64
-                                                ) && has_origin_head(sc, jn.machine, jn.original_target, jn.block_or_head, 0u64) && has_edge(
-                                                    m,
-                                                    ec,
+                                                ) && has_origin_head_step(
+                                                    origin_machine,
+                                                    origin_decl,
+                                                    origin_head,
+                                                    origin_count,
                                                     jn.machine,
-                                                    jn.site_id,
+                                                    jn.original_target,
                                                     jn.block_or_head,
                                                     0u64
-                                                );
+                                                ) && has_edge(edges, ec, jn.machine, jn.site_id, jn.block_or_head, 0u64);
                                                 match !ok {
                                                     true -> SQ_ERR_BAD_JOIN,
-                                                    _ ->
-                                                        match has_folded_edge(sc, jn.machine, jn.site_id, 0u64) {
+                                                    _ -> {
+                                                        let fc: u64 = counts.folded_count;
+                                                        match has_folded_edge_step(folded_machine, folded_edge, fc, jn.machine, jn.site_id, 0u64) {
                                                             true -> SQ_ERR_DUP_COVERAGE,
-                                                            _ -> {
-                                                                let fc: u64 = sc.folded_count;
-                                                                match fc < SQ_MAX_JOINS {
+                                                            _ ->
+                                                                match fc < folded_machine.length {
                                                                     true -> {
-                                                                        sc.folded_machine[fc] = jn.
+                                                                        folded_machine[fc] = jn.
                                                                         machine;
-                                                                        sc.folded_edge[fc] = jn.site_id;
-                                                                        sc.folded_count = fc + 1u64;
-                                                                        _ = push_joined_q(sc, jn.question);
-                                                                        check_joins(m, p, dc, qc, join_count, cc, desc_c, ec, sc, join_index + 1u64)
+                                                                        folded_edge[fc] = jn.site_id;
+                                                                        counts.folded_count = fc + 1u64;
+                                                                        match push_joined_q(counts, joined_questions, jn.question) && counts.folded_count <= folded_machine.length {
+                                                                            true ->
+                                                                                check_joins(
+                                                                                    calls,
+                                                                                    cc,
+                                                                                    descs,
+                                                                                    desc_c,
+                                                                                    edges,
+                                                                                    ec,
+                                                                                    module_pool,
+                                                                                    decls,
+                                                                                    dc,
+                                                                                    questions,
+                                                                                    qc,
+                                                                                    joins,
+                                                                                    join_count,
+                                                                                    packet_pool,
+                                                                                    origin_machine,
+                                                                                    origin_decl,
+                                                                                    origin_head,
+                                                                                    origin_count,
+                                                                                    borigin_boundary,
+                                                                                    borigin_decl,
+                                                                                    borigin_count,
+                                                                                    counts,
+                                                                                    covered_calls,
+                                                                                    covered_descs,
+                                                                                    joined_questions,
+                                                                                    folded_machine,
+                                                                                    folded_edge,
+                                                                                    join_index + 1u64
+                                                                                ),
+                                                                            _ -> SQ_ERR_CAPACITY
+                                                                        }
                                                                     },
                                                                     _ -> SQ_ERR_CAPACITY
                                                                 }
-                                                            }
                                                         }
+                                                    }
                                                 }
                                             }
                                         }
                                     },
                                     _ ->
                                         match jn.kind == JOIN_MACHINE || jn.kind == JOIN_BOUNDARY || jn.kind == JOIN_STRUCTURE {
-                                            true -> check_joins(m, p, dc, qc, join_count, cc, desc_c, ec, sc, join_index + 1u64),
+                                            true ->
+                                                check_joins(
+                                                    calls,
+                                                    cc,
+                                                    descs,
+                                                    desc_c,
+                                                    edges,
+                                                    ec,
+                                                    module_pool,
+                                                    decls,
+                                                    dc,
+                                                    questions,
+                                                    qc,
+                                                    joins,
+                                                    join_count,
+                                                    packet_pool,
+                                                    origin_machine,
+                                                    origin_decl,
+                                                    origin_head,
+                                                    origin_count,
+                                                    borigin_boundary,
+                                                    borigin_decl,
+                                                    borigin_count,
+                                                    counts,
+                                                    covered_calls,
+                                                    covered_descs,
+                                                    joined_questions,
+                                                    folded_machine,
+                                                    folded_edge,
+                                                    join_index + 1u64
+                                                ),
                                             _ -> SQ_ERR_BAD_JOIN
                                         }
                                 }
@@ -1674,68 +2164,68 @@ public machine validate_selection_questions(
     }
 
     machine is_joined_step(
-        sc: @ValidateScratch,
+        joined_questions: @[u64],
         joined_count: u64,
         qid: u64,
         joined_index: u64
     ) -> bool
-        requires joined_index <= joined_count && joined_count <= SQ_MAX_JOINS
+        requires joined_index <= joined_count && joined_count <= joined_questions.length
         terminates by joined_count - joined_index
     {
         transition joined_index < joined_count {
             true ->
-                match sc.joined_questions[joined_index] == qid {
+                match joined_questions[joined_index] == qid {
                     true -> true,
-                    _ -> is_joined_step(sc, joined_count, qid, joined_index + 1u64)
+                    _ -> is_joined_step(joined_questions, joined_count, qid, joined_index + 1u64)
                 },
             _ -> false
         }
     }
 
-    machine is_joined(
-        sc: @ValidateScratch,
-        qid: u64,
-        joined_index: u64
-    ) -> bool
-        requires joined_index <= sc.joined_q_count && sc.joined_q_count <= SQ_MAX_JOINS
-    {
-        is_joined_step(sc, sc.joined_q_count, qid, joined_index)
-    }
-
     machine check_published_questions(
-        m: @SelectionModuleView,
-        p: @SelectionPacket,
-        question_count: u64,
+        calls: @[EmittedCallInfo],
         cc: u64,
-        sc: @ValidateScratch,
+        questions: @[SelectionQuestion],
+        question_count: u64,
+        joined_questions: @[u64],
+        joined_count: u64,
         question_index: u64
     ) -> u8
-        requires question_index <= question_count && question_count <= SQ_MAX_QUESTIONS && cc <= SQ_MAX_CALLS && sc.joined_q_count <= SQ_MAX_JOINS
+        requires question_index <= question_count && question_count <= questions.length && cc <= calls.length && joined_count <= joined_questions.length
         terminates by question_count - question_index
     {
         transition question_index < question_count {
             true -> {
-                let q: SelectionQuestion = p.questions[question_index];
+                let q: SelectionQuestion = questions[question_index];
                 match q.form != FORM_PUBLISHED {
-                    true -> check_published_questions(m, p, question_count, cc, sc, question_index + 1u64),
+                    true -> check_published_questions(calls, cc, questions, question_count, joined_questions, joined_count, question_index + 1u64),
                     _ ->
                         match q.role == ROLE_PRODUCT_DESIGNATION {
                             true ->
                                 match !q.has_designation_site {
                                     true -> SQ_ERR_BAD_PRODUCT_DESIGNATION,
                                     _ -> {
-                                        let ci: u64 = find_call_idx(m, cc, q.designation_machine, SITE_INVOCATION, q.designation_operation, 0u32, 0u64);
-                                        match ci < cc && ci < SQ_MAX_CALLS && m.calls[ci].target_kind == CALL_TARGET_BOUNDARY && m.calls[ci].target_id == q.designation_boundary {
-                                            true -> check_published_questions(m, p, question_count, cc, sc, question_index + 1u64),
+                                        let ci: u64 = find_call_idx(calls, cc, q.designation_machine, SITE_INVOCATION, q.designation_operation, 0u32, 0u64);
+                                        match ci < cc && calls[ci].target_kind == CALL_TARGET_BOUNDARY && calls[ci].target_id == q.designation_boundary {
+                                            true ->
+                                                check_published_questions(
+                                                    calls,
+                                                    cc,
+                                                    questions,
+                                                    question_count,
+                                                    joined_questions,
+                                                    joined_count,
+                                                    question_index + 1u64
+                                                ),
                                             _ -> SQ_ERR_BAD_PRODUCT_DESIGNATION
                                         }
                                     }
                                 },
                             _ ->
                                 match (q.ref_kind == REF_DECLARATION || q.ref_kind == REF_RUNTIME_CONTRACT) && (q.role == ROLE_EXECUTABLE || q.role == ROLE_MACHINE_VALUE)
-                                        && !is_joined(sc, q.id, 0u64) {
+                                        && !is_joined_step(joined_questions, joined_count, q.id, 0u64) {
                                     true -> SQ_ERR_UNJOINED_QUESTION,
-                                    _ -> check_published_questions(m, p, question_count, cc, sc, question_index + 1u64)
+                                    _ -> check_published_questions(calls, cc, questions, question_count, joined_questions, joined_count, question_index + 1u64)
                                 }
                         }
                 }
@@ -1745,30 +2235,149 @@ public machine validate_selection_questions(
     }
 }
 
-// Admit source selection questions against Build/Product package dependency scopes
-// and optional exact invocation consent.
-public machine admit_selection_questions_with_consent(
+// Validate selection packet data integrity and exact physical coverage of emitted module items.
+public machine validate_selection_questions(
     m: @SelectionModuleView,
     p: @SelectionPacket,
+    sc: @mutable ValidateScratch
+) -> u8 {
+    mutable counts: ValidateScratchCounts;
+    let status: u8 = validate_selection_questions_slice(
+        @m.machines[..],
+        m.machine_count,
+        @m.boundaries[..],
+        m.boundary_count,
+        @m.calls[..],
+        m.call_count,
+        @m.descs[..],
+        m.desc_count,
+        @m.edges[..],
+        m.edge_count,
+        @m.pool[..],
+        @p.decls[..],
+        p.decl_count,
+        @p.questions[..],
+        p.question_count,
+        @p.joins[..],
+        p.join_count,
+        @p.pool[..],
+        @mutable counts,
+        @mutable sc.covered_calls[..],
+        @mutable sc.covered_descs[..],
+        @mutable sc.joined_questions[..],
+        @mutable sc.origin_machine[..],
+        @mutable sc.origin_decl[..],
+        @mutable sc.origin_head[..],
+        @mutable sc.borigin_boundary[..],
+        @mutable sc.borigin_decl[..],
+        @mutable sc.folded_machine[..],
+        @mutable sc.folded_edge[..]
+    );
+    sc.joined_q_count = counts.joined_q_count;
+    sc.origin_count = counts.origin_count;
+    sc.borigin_count = counts.borigin_count;
+    sc.folded_count = counts.folded_count;
+    status
+}
+
+// Admit source selection questions against Build/Product package dependency scopes
+// and optional exact invocation consent over caller-owned slices.
+public machine admit_selection_questions_with_consent_slice(
+    has_invocation_scope: bool,
+    machines: @[EmittedMachineInfo],
+    machine_count: u64,
+    boundaries: @[EmittedBoundaryInfo],
+    boundary_count: u64,
+    calls: @[EmittedCallInfo],
+    call_count: u64,
+    descs: @[EmittedDescriptorInfo],
+    desc_count: u64,
+    edges: @[EmittedEdgeInfo],
+    edge_count: u64,
+    module_pool: @[u8],
+    decls: @[SelectionDeclaration],
+    decl_count: u64,
+    questions: @[SelectionQuestion],
+    question_count: u64,
+    joins: @[SelectionJoin],
+    join_count: u64,
+    packet_pool: @[u8],
     has_build_scope: bool,
     build_scope: @|ds|::PackageDeclarationScope,
     has_product_scope: bool,
     product_scope: @|ds|::PackageDeclarationScope,
     has_consent: bool,
-    consent: @InvocationConsentTable,
-    sc: @mutable ValidateScratch
+    allowed_questions: @[u64],
+    allowed_question_count: u64,
+    allowed_supplied: @[u64],
+    allowed_supplied_count: u64,
+    counts: @mutable ValidateScratchCounts,
+    covered_calls: @mutable [bool],
+    covered_descs: @mutable [bool],
+    joined_questions: @mutable [u64],
+    origin_machine: @mutable [u64],
+    origin_decl: @mutable [u64],
+    origin_head: @mutable [u64],
+    borigin_boundary: @mutable [u64],
+    borigin_decl: @mutable [u64],
+    folded_machine: @mutable [u64],
+    folded_edge: @mutable [u64]
 ) -> u8 {
-    let vst: u8 = validate_selection_questions(m, p, sc);
+    let vst: u8 = validate_selection_questions_slice(
+        machines,
+        machine_count,
+        boundaries,
+        boundary_count,
+        calls,
+        call_count,
+        descs,
+        desc_count,
+        edges,
+        edge_count,
+        module_pool,
+        decls,
+        decl_count,
+        questions,
+        question_count,
+        joins,
+        join_count,
+        packet_pool,
+        counts,
+        covered_calls,
+        covered_descs,
+        joined_questions,
+        origin_machine,
+        origin_decl,
+        origin_head,
+        borigin_boundary,
+        borigin_decl,
+        folded_machine,
+        folded_edge
+    );
     match vst != SQ_OK {
         true -> vst,
-        _ -> {
-            let dc: u64 = p.decl_count;
-            let qc: u64 = p.question_count;
-            match dc <= SQ_MAX_DECLS && qc <= SQ_MAX_QUESTIONS {
-                true -> check_all(m, p, dc, qc, has_build_scope, build_scope, has_product_scope, product_scope, has_consent, consent, 0u64),
+        _ ->
+            match decl_count <= decls.length && question_count <= questions.length {
+                true ->
+                    check_all(
+                        has_invocation_scope,
+                        decls,
+                        decl_count,
+                        questions,
+                        question_count,
+                        has_build_scope,
+                        build_scope,
+                        has_product_scope,
+                        product_scope,
+                        has_consent,
+                        allowed_questions,
+                        allowed_question_count,
+                        allowed_supplied,
+                        allowed_supplied_count,
+                        0u64
+                    ),
                 _ -> SQ_ERR_CAPACITY
             }
-        }
     }
 
     machine table_has(
@@ -1791,38 +2400,42 @@ public machine admit_selection_questions_with_consent(
     }
 
     machine check_all(
-        m: @SelectionModuleView,
-        p: @SelectionPacket,
+        has_invocation_scope: bool,
+        decls: @[SelectionDeclaration],
         dc: u64,
+        questions: @[SelectionQuestion],
         question_count: u64,
         has_build_scope: bool,
         build_scope: @|ds|::PackageDeclarationScope,
         has_product_scope: bool,
         product_scope: @|ds|::PackageDeclarationScope,
         has_consent: bool,
-        consent: @InvocationConsentTable,
+        allowed_questions: @[u64],
+        allowed_question_count: u64,
+        allowed_supplied: @[u64],
+        allowed_supplied_count: u64,
         question_index: u64
     ) -> u8
-        requires question_index <= question_count && dc <= SQ_MAX_DECLS && question_count <= SQ_MAX_QUESTIONS
+        requires question_index <= question_count && dc <= decls.length && question_count <= questions.length
         terminates by question_count - question_index
     {
         transition question_index < question_count {
             true -> {
-                let q: SelectionQuestion = p.questions[question_index];
-                let ri: u64 = find_decl_idx(p, dc, q.lexical_owner, 0u64);
-                match ri >= dc || ri >= SQ_MAX_DECLS {
+                let q: SelectionQuestion = questions[question_index];
+                let ri: u64 = find_decl_idx_slice(decls, dc, q.lexical_owner, 0u64);
+                match ri >= dc {
                     true -> SQ_ERR_ABSENT_DECL,
                     _ -> {
-                        let req: SelectionDeclaration = p.decls[ri];
+                        let req: SelectionDeclaration = decls[ri];
                         let build_q: bool = q.purpose == PURPOSE_BUILD && q.role != ROLE_PRODUCT_DESIGNATION;
                         let deferred_in: bool = q.purpose == PURPOSE_PRODUCT && q.role == ROLE_PRODUCT_DESIGNATION && q.ref_kind == REF_PRODUCT_INPUT;
-                        let consent_allows_q: bool = has_consent && consent.question_count <= 64u64 && table_has(
-                            @consent.allowed_questions[..],
-                            consent.question_count,
+                        let consent_allows_q: bool = has_consent && allowed_question_count <= allowed_questions.length && table_has(
+                            allowed_questions,
+                            allowed_question_count,
                             q.id,
                             0u64
                         );
-                        let req_consented: bool = req.custody.kind == |ds|::CUSTODY_UNOWNED_USER && req.purpose == PURPOSE_BUILD && m.has_invocation_scope
+                        let req_consented: bool = req.custody.kind == |ds|::CUSTODY_UNOWNED_USER && req.purpose == PURPOSE_BUILD && has_invocation_scope
                             && (build_q || deferred_in) && consent_allows_q;
                         let self_ok: bool = req_consented || |ds|::require_declaration_selection(req.custody, req.custody, false, build_scope) == |ds|::SEL_OK;
                         match !self_ok {
@@ -1843,16 +2456,20 @@ public machine admit_selection_questions_with_consent(
                                             true -> SQ_ERR_CUSTODY_REFUSED,
                                             _ ->
                                                 check_all(
-                                                    m,
-                                                    p,
+                                                    has_invocation_scope,
+                                                    decls,
                                                     dc,
+                                                    questions,
                                                     question_count,
                                                     has_build_scope,
                                                     build_scope,
                                                     has_product_scope,
                                                     product_scope,
                                                     has_consent,
-                                                    consent,
+                                                    allowed_questions,
+                                                    allowed_question_count,
+                                                    allowed_supplied,
+                                                    allowed_supplied_count,
                                                     question_index + 1u64
                                                 )
                                         }
@@ -1860,11 +2477,11 @@ public machine admit_selection_questions_with_consent(
                                     _ ->
                                         match q.ref_kind == REF_DECLARATION {
                                             true -> {
-                                                let oi: u64 = find_decl_idx(p, dc, q.ref_decl, 0u64);
-                                                match oi >= dc || oi >= SQ_MAX_DECLS {
+                                                let oi: u64 = find_decl_idx_slice(decls, dc, q.ref_decl, 0u64);
+                                                match oi >= dc {
                                                     true -> SQ_ERR_ABSENT_DECL,
                                                     _ -> {
-                                                        let own: SelectionDeclaration = p.decls[oi];
+                                                        let own: SelectionDeclaration = decls[oi];
                                                         let same_pkg: bool = req.custody.kind == |ds|::CUSTODY_PACKAGE && own.custody.kind == |ds|::CUSTODY_PACKAGE
                                                             && |prov|::package_key_eq(req.custody.package, own.custody.package);
                                                         let req_purpose: u8 = match same_pkg {
@@ -1874,8 +2491,8 @@ public machine admit_selection_questions_with_consent(
                                                         match own.custody.kind == |ds|::CUSTODY_PACKAGE && own.purpose != req_purpose {
                                                             true -> SQ_ERR_WRONG_SOURCE_CONTEXT,
                                                             _ -> {
-                                                                let consent_allows_lib: bool = has_consent && consent.supplied_count <= 64u64
-                                                                    && table_has(@consent.allowed_supplied[..], consent.supplied_count, q.id, 0u64);
+                                                                let consent_allows_lib: bool = has_consent && allowed_supplied_count <= allowed_supplied.length
+                                                                    && table_has(allowed_supplied, allowed_supplied_count, q.id, 0u64);
                                                                 let sel_consented: bool = req_consented && build_q && match own.custody.kind {
                                                                     2u8 -> own.purpose == PURPOSE_BUILD,
                                                                     1u8 -> true,
@@ -1906,16 +2523,20 @@ public machine admit_selection_questions_with_consent(
                                                                     true -> SQ_ERR_CUSTODY_REFUSED,
                                                                     _ ->
                                                                         check_all(
-                                                                            m,
-                                                                            p,
+                                                                            has_invocation_scope,
+                                                                            decls,
                                                                             dc,
+                                                                            questions,
                                                                             question_count,
                                                                             has_build_scope,
                                                                             build_scope,
                                                                             has_product_scope,
                                                                             product_scope,
                                                                             has_consent,
-                                                                            consent,
+                                                                            allowed_questions,
+                                                                            allowed_question_count,
+                                                                            allowed_supplied,
+                                                                            allowed_supplied_count,
                                                                             question_index + 1u64
                                                                         )
                                                                 }
@@ -1926,16 +2547,20 @@ public machine admit_selection_questions_with_consent(
                                             },
                                             _ ->
                                                 check_all(
-                                                    m,
-                                                    p,
+                                                    has_invocation_scope,
+                                                    decls,
                                                     dc,
+                                                    questions,
                                                     question_count,
                                                     has_build_scope,
                                                     build_scope,
                                                     has_product_scope,
                                                     product_scope,
                                                     has_consent,
-                                                    consent,
+                                                    allowed_questions,
+                                                    allowed_question_count,
+                                                    allowed_supplied,
+                                                    allowed_supplied_count,
                                                     question_index + 1u64
                                                 )
                                         }
@@ -1947,6 +2572,68 @@ public machine admit_selection_questions_with_consent(
             _ -> SQ_OK
         }
     }
+}
+
+// Admit source selection questions against Build/Product package dependency scopes
+// and optional exact invocation consent.
+public machine admit_selection_questions_with_consent(
+    m: @SelectionModuleView,
+    p: @SelectionPacket,
+    has_build_scope: bool,
+    build_scope: @|ds|::PackageDeclarationScope,
+    has_product_scope: bool,
+    product_scope: @|ds|::PackageDeclarationScope,
+    has_consent: bool,
+    consent: @InvocationConsentTable,
+    sc: @mutable ValidateScratch
+) -> u8 {
+    mutable counts: ValidateScratchCounts;
+    let status: u8 = admit_selection_questions_with_consent_slice(
+        m.has_invocation_scope,
+        @m.machines[..],
+        m.machine_count,
+        @m.boundaries[..],
+        m.boundary_count,
+        @m.calls[..],
+        m.call_count,
+        @m.descs[..],
+        m.desc_count,
+        @m.edges[..],
+        m.edge_count,
+        @m.pool[..],
+        @p.decls[..],
+        p.decl_count,
+        @p.questions[..],
+        p.question_count,
+        @p.joins[..],
+        p.join_count,
+        @p.pool[..],
+        has_build_scope,
+        build_scope,
+        has_product_scope,
+        product_scope,
+        has_consent,
+        @consent.allowed_questions[..],
+        consent.question_count,
+        @consent.allowed_supplied[..],
+        consent.supplied_count,
+        @mutable counts,
+        @mutable sc.covered_calls[..],
+        @mutable sc.covered_descs[..],
+        @mutable sc.joined_questions[..],
+        @mutable sc.origin_machine[..],
+        @mutable sc.origin_decl[..],
+        @mutable sc.origin_head[..],
+        @mutable sc.borigin_boundary[..],
+        @mutable sc.borigin_decl[..],
+        @mutable sc.folded_machine[..],
+        @mutable sc.folded_edge[..]
+    );
+    sc.joined_q_count = counts.joined_q_count;
+    sc.origin_count = counts.origin_count;
+    sc.borigin_count = counts.borigin_count;
+    sc.folded_count = counts.folded_count;
+    status
 }
 
 public data BoundaryOriginEntry [copy] {
