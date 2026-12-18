@@ -1775,7 +1775,7 @@ machine configure_arguments(
     );
     Build::select_provider::<|arguments|::CommandLine, |macos_arm64_arguments_impl|::MacosArm64CommandLine>(builder, macos_arm64);
     Build::select_provider::<|arguments|::ProcessArgumentReader, |macos_arm64_arguments_impl|::MacosArm64ArgumentReader>(builder, macos_arm64);
-    Build::select_provider::<|arguments|::ProcessEnvironmentReader, |arguments|::UnsupportedProcessEnvironment>(builder, macos_arm64);
+    Build::select_provider::<|arguments|::ProcessEnvironmentReader, |macos_arm64_arguments_impl|::MacosArm64ProcessEnvironment>(builder, macos_arm64);
     Build::bind_native::<|macos_arm64_arguments_impl|::MacosArm64CommandLineIo::getpid>(
         builder,
         macos_x86_64,
@@ -1798,7 +1798,7 @@ machine configure_arguments(
     );
     Build::select_provider::<|arguments|::CommandLine, |macos_arm64_arguments_impl|::MacosArm64CommandLine>(builder, macos_x86_64);
     Build::select_provider::<|arguments|::ProcessArgumentReader, |macos_arm64_arguments_impl|::MacosArm64ArgumentReader>(builder, macos_x86_64);
-    Build::select_provider::<|arguments|::ProcessEnvironmentReader, |arguments|::UnsupportedProcessEnvironment>(builder, macos_x86_64);
+    Build::select_provider::<|arguments|::ProcessEnvironmentReader, |macos_arm64_arguments_impl|::MacosArm64ProcessEnvironment>(builder, macos_x86_64);
     Build::select_provider::<|arguments|::CommandLine, |arguments|::EmptyCommandLine>(builder, alpha_bootstrap);
     Build::select_provider::<|arguments|::ProcessEnvironmentReader, |arguments|::UnsupportedProcessEnvironment>(builder, alpha_bootstrap);
 
