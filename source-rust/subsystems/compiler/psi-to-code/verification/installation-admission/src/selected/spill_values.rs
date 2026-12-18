@@ -378,7 +378,24 @@ impl<'a> SpillValues<'a> {
                             invalidate(&mut slots, LocalStorageSlotId::Spill { register: slot });
                         }
                     }
-                    _ => {}
+                    BlockSlotEvent::FrameAddress {
+                        slot:
+                            LocalStorageSlotId::InvocationResult { .. }
+                            | LocalStorageSlotId::InvocationArgument { .. }
+                            | LocalStorageSlotId::StructuralParameter { .. }
+                            | LocalStorageSlotId::StructuralBlockParameter { .. }
+                            | LocalStorageSlotId::Structural { .. }
+                            | LocalStorageSlotId::StructuralCallArgument { .. }
+                            | LocalStorageSlotId::EdgeSnapshot { .. }
+                            | LocalStorageSlotId::Boundary { .. }
+                            | LocalStorageSlotId::BoundaryResult { .. }
+                            | LocalStorageSlotId::Inlined { .. }
+                            | LocalStorageSlotId::WideScalar { .. }
+                            | LocalStorageSlotId::WideScratch { .. },
+                        ..
+                    }
+                    | BlockSlotEvent::Store { .. }
+                    | BlockSlotEvent::Load { .. } => {}
                 }
             }
         }

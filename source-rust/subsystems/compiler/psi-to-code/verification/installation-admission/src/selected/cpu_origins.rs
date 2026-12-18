@@ -63,7 +63,42 @@ pub fn capture(
                         RegisterOperation::ModelSpecificRead => ModelSpecificAccess::Read,
                         RegisterOperation::ModelSpecificWrite
                         | RegisterOperation::ModelSpecificEntryWrite => ModelSpecificAccess::Write,
-                        _ => continue,
+                        RegisterOperation::InterruptControl(
+                            terminal_psi::InterruptControlKind::Disable,
+                        )
+                        | RegisterOperation::SystemWrite(
+                            terminal_psi::SystemRegister::Control(_)
+                            | terminal_psi::SystemRegister::SctlrEl1
+                            | terminal_psi::SystemRegister::TcrEl1
+                            | terminal_psi::SystemRegister::Ttbr0El1
+                            | terminal_psi::SystemRegister::Ttbr1El1
+                            | terminal_psi::SystemRegister::MairEl1
+                            | terminal_psi::SystemRegister::VbarEl1
+                            | terminal_psi::SystemRegister::TpidrEl1
+                            | terminal_psi::SystemRegister::EsrEl1
+                            | terminal_psi::SystemRegister::FarEl1,
+                        )
+                        | RegisterOperation::CpuPause
+                        | RegisterOperation::PrefetchRead { .. }
+                        | RegisterOperation::ProcessorHalt
+                        | RegisterOperation::SwapGsBase
+                        | RegisterOperation::MemoryFence(_)
+                        | RegisterOperation::SystemRead(_)
+                        | RegisterOperation::PortRead
+                        | RegisterOperation::PortWrite
+                        | RegisterOperation::PortRead16
+                        | RegisterOperation::PortWrite16
+                        | RegisterOperation::PortRead32
+                        | RegisterOperation::PortWrite32
+                        | RegisterOperation::TimeStampCounterRead
+                        | RegisterOperation::CpuFeatureProbe(_)
+                        | RegisterOperation::GlobalDescriptorTable(_)
+                        | RegisterOperation::TaskRegisterActivate
+                        | RegisterOperation::TaskRegisterRead
+                        | RegisterOperation::SegmentReload(_)
+                        | RegisterOperation::SegmentRead(_)
+                        | RegisterOperation::FxState(_)
+                        | RegisterOperation::SoftwareInterrupt(_) => continue,
                     };
                     msr_sites.push((instruction.id, access));
                 }
@@ -83,7 +118,15 @@ pub fn capture(
                                             super::expressions::Word::Constant(value) => {
                                                 Some(*value)
                                             }
-                                            _ => None,
+                                            super::expressions::Word::Parameter(_)
+                                            | super::expressions::Word::Value(_)
+                                            | super::expressions::Word::Frame(_)
+                                            | super::expressions::Word::Image(_)
+                                            | super::expressions::Word::RootBoundary { .. }
+                                            | super::expressions::Word::Load { .. }
+                                            | super::expressions::Word::Binary(..)
+                                            | super::expressions::Word::Cpu { .. }
+                                            | super::expressions::Word::Call(_) => None,
                                         }
                                     }),
                                     Err(err) => Err(err.clone()),

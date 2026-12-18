@@ -1,3 +1,4 @@
+#![deny(clippy::wildcard_enum_match_arm)]
 // Fixed byte-array entry binding and byte-view loan resolution.
 //
 // We treat fixed-length arrays of non-address unsigned 8-bit integers (and
@@ -352,7 +353,9 @@ impl TerminalExecution<'_> {
                 || match collection.extent {
                     terminal_semantics::CollectionExtent::Fixed(capacity) => length != capacity,
                     terminal_semantics::CollectionExtent::StoredLength => false,
-                    _ => true,
+                    terminal_semantics::CollectionExtent::Parameter { .. }
+                    | terminal_semantics::CollectionExtent::Application(_)
+                    | terminal_semantics::CollectionExtent::LiveLength { .. } => true,
                 }
             {
                 return Err(

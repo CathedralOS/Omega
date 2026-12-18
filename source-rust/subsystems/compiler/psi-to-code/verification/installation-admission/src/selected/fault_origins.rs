@@ -137,6 +137,8 @@ pub fn classify(kind: &Kind) -> machine_code::fault_origins::FaultOperation {
     if memory {
         return FaultOperation::MemoryOrStack;
     }
+    // Only PrivilegedCrash, PortWrite, and RegisterAccess can be privileged.
+    #[allow(clippy::wildcard_enum_match_arm)]
     let privileged = match *kind {
         Kind::PrivilegedCrash | Kind::PortWrite { .. } => true,
         Kind::RegisterAccess { operation } => matches!(

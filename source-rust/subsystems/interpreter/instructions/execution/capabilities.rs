@@ -50,10 +50,27 @@ pub(crate) fn native_address_borrow_error(
             access: StructuralAccess::MutableBorrow,
             ..
         } => "borrow_mutable_at",
-        shape => match shape.native_slice_access() {
+        StructuralTypeShape::Reference {
+            access: StructuralAccess::Owned | StructuralAccess::WriteOnlyBorrow,
+            ..
+        }
+        | StructuralTypeShape::Opaque
+        | StructuralTypeShape::BorrowingOpaque { .. }
+        | StructuralTypeShape::PrimitiveScalar(_)
+        | StructuralTypeShape::ByteSequence(_)
+        | StructuralTypeShape::ElementView { .. }
+        | StructuralTypeShape::Record { .. }
+        | StructuralTypeShape::FixedArray { .. }
+        | StructuralTypeShape::Sum { .. }
+        | StructuralTypeShape::Mixed { .. }
+        | StructuralTypeShape::TargetSum { .. }
+        | StructuralTypeShape::AtomicCell(_)
+        | StructuralTypeShape::TypeParameter => match declaration.shape.native_slice_access() {
             Some(StructuralAccess::SharedBorrow) => "borrow_slice_at",
             Some(StructuralAccess::MutableBorrow) => "borrow_slice_mut_at",
-            _ => return malformed(),
+            Some(StructuralAccess::Owned | StructuralAccess::WriteOnlyBorrow) | None => {
+                return malformed();
+            }
         },
     };
     TerminalInterpretError::UnsupportedCapability(
@@ -1034,7 +1051,11 @@ fn check_reach(
                 Terminator::StructuralCase { cases, .. } => {
                     blocks.extend(cases.iter().map(|edge| edge.target))
                 }
-                _ => {}
+                Terminator::EliminateEmpty { .. }
+                | Terminator::Return { .. }
+                | Terminator::ReturnUnit { .. }
+                | Terminator::ReturnStructural { .. }
+                | Terminator::Crash { .. } => {}
             }
             pending.extend(
                 block
@@ -1065,7 +1086,10 @@ fn check_reach(
             .flat_map(|row| row.supplies.iter())
             .filter_map(|(&boundary, supply)| match supply {
                 AdmittedBoundarySupply::CheckedProvider(machine) => Some((boundary, *machine)),
-                _ => None,
+                AdmittedBoundarySupply::ComponentProvider { .. }
+                | AdmittedBoundarySupply::DeferredComponent
+                | AdmittedBoundarySupply::HostImport
+                | AdmittedBoundarySupply::ExternalCompletion => None,
             })
             .collect();
         let graph = terminal_access_origin_graph(&program.catalogs, &selected_calls);
@@ -1159,7 +1183,10 @@ fn check_reach(
             .flat_map(|installation| &installation.supplies)
             .filter_map(|(&boundary, supply)| match supply {
                 AdmittedBoundarySupply::CheckedProvider(machine) => Some((boundary, *machine)),
-                _ => None,
+                AdmittedBoundarySupply::ComponentProvider { .. }
+                | AdmittedBoundarySupply::DeferredComponent
+                | AdmittedBoundarySupply::HostImport
+                | AdmittedBoundarySupply::ExternalCompletion => None,
             });
         match analyses {
             CheckAnalyses::Borrowed(Ok(analyses)) => {

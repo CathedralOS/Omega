@@ -1,6 +1,8 @@
 // Validates and plans a post-definition live-range split for a fixed-defined
 // scalar register, building the fresh register and copy instruction.
 
+#![deny(clippy::wildcard_enum_match_arm)]
+
 use operation_evidence::provenance::ValueDefinitionSite;
 use optimization_core::OptimizationWorkBudget;
 use register_environment::ValidatedTargetRegisterEnvironment;
@@ -199,7 +201,15 @@ pub(crate) fn admit(
     )
     .map_err(|error| match error {
         crate::allocation::RuntimeSpillError::SourceMismatch => RuntimeSplitError::SourceMismatch,
-        _ => RuntimeSplitError::UnsupportedUse,
+        crate::allocation::RuntimeSpillError::UnsupportedValue
+        | crate::allocation::RuntimeSpillError::UnsupportedControlFlow
+        | crate::allocation::RuntimeSpillError::UnsupportedUse
+        | crate::allocation::RuntimeSpillError::ConstraintMismatch
+        | crate::allocation::RuntimeSpillError::WorkBudgetExceeded
+        | crate::allocation::RuntimeSpillError::IdentityOverflow
+        | crate::allocation::RuntimeSpillError::ClobberedSpillReload => {
+            RuntimeSplitError::UnsupportedUse
+        }
     })?;
     let instruction = SelectedInstructionId(next_instruction(function)?);
     let fresh = VirtualRegisterId(next_register(function)?);
@@ -331,8 +341,20 @@ pub(crate) fn names_structurally(
             | SelectedStructuralTransport::Address {
                 base: selected_instructions::SelectedAddressBase::Register(argument),
                 ..
-            } if argument == register => return true,
-            _ => {}
+            } => {
+                if argument == register {
+                    return true;
+                }
+            }
+            SelectedStructuralTransport::Unused
+            | SelectedStructuralTransport::ScalarReference {
+                base: selected_instructions::SelectedAddressBase::Local(_),
+                ..
+            }
+            | SelectedStructuralTransport::Address {
+                base: selected_instructions::SelectedAddressBase::Local(_),
+                ..
+            } => {}
         }
     }
     if let Some(case) = &successor.structural_case {
@@ -377,7 +399,15 @@ pub(crate) fn visit_structural_registers(
                 base: selected_instructions::SelectedAddressBase::Register(argument),
                 ..
             } => visit(argument),
-            _ => {}
+            SelectedStructuralTransport::Unused
+            | SelectedStructuralTransport::ScalarReference {
+                base: selected_instructions::SelectedAddressBase::Local(_),
+                ..
+            }
+            | SelectedStructuralTransport::Address {
+                base: selected_instructions::SelectedAddressBase::Local(_),
+                ..
+            } => {}
         }
     }
     if let Some(case) = &successor.structural_case {

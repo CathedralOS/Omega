@@ -185,7 +185,14 @@ impl<'types> AtomicStorageTypes<'types> {
             match field.field_type {
                 StructuralFieldType::Scalar(_) => true,
                 StructuralFieldType::Structural(child) => self.contains_only_scalars(child),
-                _ => false,
+                StructuralFieldType::Atomic(_)
+                | StructuralFieldType::AtomicBoundedInteger(_)
+                | StructuralFieldType::BoundedInteger(_)
+                | StructuralFieldType::RefinedScalar(_)
+                | StructuralFieldType::IeeeFloat(_)
+                | StructuralFieldType::ByteSequence(_)
+                | StructuralFieldType::PredicateByteSequence { .. }
+                | StructuralFieldType::Erased { .. } => false,
             }
         };
         match &declaration.shape {
@@ -202,7 +209,23 @@ impl<'types> AtomicStorageTypes<'types> {
                 .chain(cases.iter().flat_map(|case| &case.fields))
                 .all(field),
             StructuralTypeShape::FixedArray { element, .. } => self.contains_only_scalars(*element),
-            _ => false,
+            StructuralTypeShape::Opaque
+            | StructuralTypeShape::BorrowingOpaque { .. }
+            | StructuralTypeShape::Reference { .. }
+            | StructuralTypeShape::ByteSequence(_)
+            | StructuralTypeShape::ElementView { .. }
+            | StructuralTypeShape::Record {
+                storage:
+                    terminal_psi::StructuralRecordStorage::FiniteFamily
+                    | terminal_psi::StructuralRecordStorage::AccessView(_)
+                    | terminal_psi::StructuralRecordStorage::Accessor(_)
+                    | terminal_psi::StructuralRecordStorage::Authored(_)
+                    | terminal_psi::StructuralRecordStorage::TargetLayout(_),
+                ..
+            }
+            | StructuralTypeShape::TargetSum { .. }
+            | StructuralTypeShape::AtomicCell(_)
+            | StructuralTypeShape::TypeParameter => false,
         }
     }
 }
@@ -230,7 +253,12 @@ pub fn atomic_projections_may_alias<'parameters>(
                         StructuralPlaceKind::OperationResult {
                             structural_type, ..
                         } => types.contains_only_scalars(structural_type),
-                        _ => false,
+                        StructuralPlaceKind::Parameter { .. }
+                        | StructuralPlaceKind::BlockParameter { .. }
+                        | StructuralPlaceKind::Result
+                        | StructuralPlaceKind::ByteSequenceLiteral { .. }
+                        | StructuralPlaceKind::ProviderAttachment { .. }
+                        | StructuralPlaceKind::TrivialAffineLocal { .. } => false,
                     }
             })
     };
@@ -324,7 +352,7 @@ impl AbstractAtomicEvent {
             Self::Store { value, .. } | Self::Swap { value, .. } => Some(*value),
             Self::CompareExchange { replacement, .. }
             | Self::CompareExchangeOnce { replacement, .. } => Some(*replacement),
-            _ => None,
+            Self::Load { .. } | Self::ReadModifyWrite { .. } | Self::Fence { .. } => None,
         }
     }
 
@@ -374,7 +402,12 @@ impl AbstractAtomicEvent {
     pub const fn custody_is_consistent(&self) -> bool {
         match self {
             Self::CompareExchangeOnce { custody, .. } => custody.is_canonical(),
-            _ => true,
+            Self::Load { .. }
+            | Self::Store { .. }
+            | Self::ReadModifyWrite { .. }
+            | Self::Swap { .. }
+            | Self::CompareExchange { .. }
+            | Self::Fence { .. } => true,
         }
     }
 
@@ -1019,6 +1052,9 @@ fn invalidates_location(
                 &location.path,
             );
         }
+        // Conservative fail-closed alias fallback: any other AbstractOperation
+        // that mutates the same root is assumed to potentially overlap.
+        #[allow(clippy::wildcard_enum_match_arm)]
         match operation {
             AbstractOperation::StructuralScalarFieldStore { .. }
             | AbstractOperation::AtomicEvent { .. } => {

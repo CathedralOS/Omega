@@ -94,6 +94,8 @@ pub(super) fn verified_descriptor_length_load(
     allowed_inlined_place: Option<(OperationId, PlaceId)>,
 ) -> Option<(PlaceId, VirtualRegisterId)> {
     let load = &block.instructions[at];
+    // Only Load64/Load64Pair at the descriptor length offset carry a view length.
+    #[allow(clippy::wildcard_enum_match_arm)]
     let (length_operand, expected_outputs, paired_offset) = match load.kind {
         SelectedInstructionKind::Load64 { byte_offset: 8 } => (1usize, 1usize, None),
         SelectedInstructionKind::Load64Pair { byte_offset: 0 } => (2usize, 2usize, Some(0u32)),
@@ -231,7 +233,27 @@ pub(super) fn matching_length(
             access: None | Some(StructuralAccess::SharedBorrow),
             ..
         } => true,
-        _ => return None,
+        StructuralTypeShape::ByteSequence(_)
+        | StructuralTypeShape::ElementView {
+            access:
+                Some(
+                    StructuralAccess::MutableBorrow
+                    | StructuralAccess::Owned
+                    | StructuralAccess::WriteOnlyBorrow,
+                ),
+            ..
+        }
+        | StructuralTypeShape::Opaque
+        | StructuralTypeShape::BorrowingOpaque { .. }
+        | StructuralTypeShape::Reference { .. }
+        | StructuralTypeShape::PrimitiveScalar(_)
+        | StructuralTypeShape::Record { .. }
+        | StructuralTypeShape::FixedArray { .. }
+        | StructuralTypeShape::Sum { .. }
+        | StructuralTypeShape::Mixed { .. }
+        | StructuralTypeShape::TargetSum { .. }
+        | StructuralTypeShape::AtomicCell(_)
+        | StructuralTypeShape::TypeParameter => return None,
     };
     observed_length(instruction, elements)
 }

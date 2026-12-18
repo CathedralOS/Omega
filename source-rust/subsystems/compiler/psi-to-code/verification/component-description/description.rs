@@ -16,7 +16,7 @@
 // against its lock).
 
 #![forbid(unsafe_code)]
-
+#![deny(clippy::wildcard_enum_match_arm)]
 pub mod inventory;
 pub mod records;
 pub mod retained_plan;

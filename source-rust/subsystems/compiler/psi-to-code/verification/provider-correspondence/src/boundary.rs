@@ -200,7 +200,9 @@ pub fn select_boundary_applications(
                     },
                 }
             }
-            _ => {
+            ProviderBinding::FunctionField { .. }
+            | ProviderBinding::Import { .. }
+            | ProviderBinding::Syscall { .. } => {
                 return Err(error(
                     "Terminal boundary application has no checked-body or compiler-intrinsic realization",
                 ));

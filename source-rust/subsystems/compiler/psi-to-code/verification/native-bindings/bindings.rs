@@ -29,7 +29,7 @@
 // `AccessView` wrapper provenance).
 
 #![forbid(unsafe_code)]
-
+#![deny(clippy::wildcard_enum_match_arm)]
 #[path = "../../targets/layout/src/lib.rs"]
 pub mod layout;
 
@@ -773,7 +773,14 @@ fn validate_native_geometry(
         let class = match expected.class {
             calling_conventions::ValueClass::Integer => BoundaryValueClass::Integer,
             calling_conventions::ValueClass::Float => BoundaryValueClass::Float,
-            _ => return Err("native scalar has no scalar calling class".into()),
+            calling_conventions::ValueClass::IntegerAggregate
+            | calling_conventions::ValueClass::Vector128
+            | calling_conventions::ValueClass::BorrowedReference
+            | calling_conventions::ValueClass::BorrowedScalarReference
+            | calling_conventions::ValueClass::HomogeneousFloatAggregate { .. }
+            | calling_conventions::ValueClass::SystemVAggregate { .. } => {
+                return Err("native scalar has no scalar calling class".into());
+            }
         };
         if actual.class != class
             || u32::from(actual.byte_size) != expected.byte_size
@@ -876,7 +883,18 @@ fn validate_native_geometry(
             terminal_psi::StructuralTypeShape::Reference { referent, .. } => module
                 .structural_type(referent)
                 .map(|referent| &referent.shape),
-            _ => None,
+            terminal_psi::StructuralTypeShape::Opaque
+            | terminal_psi::StructuralTypeShape::BorrowingOpaque { .. }
+            | terminal_psi::StructuralTypeShape::PrimitiveScalar(_)
+            | terminal_psi::StructuralTypeShape::ByteSequence(_)
+            | terminal_psi::StructuralTypeShape::ElementView { .. }
+            | terminal_psi::StructuralTypeShape::Record { .. }
+            | terminal_psi::StructuralTypeShape::FixedArray { .. }
+            | terminal_psi::StructuralTypeShape::Sum { .. }
+            | terminal_psi::StructuralTypeShape::Mixed { .. }
+            | terminal_psi::StructuralTypeShape::TargetSum { .. }
+            | terminal_psi::StructuralTypeShape::AtomicCell(_)
+            | terminal_psi::StructuralTypeShape::TypeParameter => None,
         };
         let canonical = || {
             let geometry = match &cached_geometry {

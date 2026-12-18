@@ -954,7 +954,12 @@ fn for_each_child_structural_type(
             }
             false
         }
-        _ => false,
+        terminal_psi::StructuralTypeShape::Opaque
+        | terminal_psi::StructuralTypeShape::BorrowingOpaque { .. }
+        | terminal_psi::StructuralTypeShape::PrimitiveScalar(_)
+        | terminal_psi::StructuralTypeShape::ByteSequence(_)
+        | terminal_psi::StructuralTypeShape::AtomicCell(_)
+        | terminal_psi::StructuralTypeShape::TypeParameter => false,
     }
 }
 
@@ -1255,6 +1260,8 @@ fn wrapper_closure_only_views_input_extent(
         };
         for block in &machine.blocks {
             for op in &block.operations {
+                // Only invocation and structural-establishment operations affect reachability/construction.
+                #[allow(clippy::wildcard_enum_match_arm)]
                 match &op.kind {
                     terminal_psi::OperationKind::CallMachine { .. }
                     | terminal_psi::OperationKind::BorrowAt { .. } => {

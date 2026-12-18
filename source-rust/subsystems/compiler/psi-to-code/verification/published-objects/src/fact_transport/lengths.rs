@@ -1,4 +1,7 @@
 // Verifies that whole-view byte-sequence length reuse across blocks (including eliminated loop parameters) preserves the original descriptor identity.
+
+#![deny(clippy::wildcard_enum_match_arm)]
+
 use legalized_operations::{
     LegalizedScalarFunction, LegalizedScalarInstruction, LegalizedScalarTerminator as Exit,
 };
@@ -227,7 +230,13 @@ impl Descriptor<'_> {
                 Exit::StructuralCase { cases, .. } => {
                     cases.iter().any(|case| case.target == self.header)
                 }
-                _ => false,
+                Exit::EliminateEmpty { .. }
+                | Exit::InvokeNoNormal { .. }
+                | Exit::ExternalCompletion { .. }
+                | Exit::Crash { .. }
+                | Exit::PrivilegeExit { .. }
+                | Exit::Return(_)
+                | Exit::ReturnCleanup { .. } => false,
             };
             if incoming != selected_incoming {
                 return false;

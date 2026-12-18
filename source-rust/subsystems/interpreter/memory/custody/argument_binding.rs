@@ -1,3 +1,4 @@
+#![deny(clippy::wildcard_enum_match_arm)]
 // Scalar and structural argument binding, qualification checking, and pairwise aliasing enforcement for calls and machine entry.
 
 use super::*;
@@ -296,10 +297,13 @@ fn retains_source_lender(
                     {
                         StructuralAccess::Owned
                     }
-                    _ => continue,
+                    Some(_) | None => continue,
                 }
             }
-            _ => continue,
+            StructuralAccess::Owned
+            | StructuralAccess::SharedBorrow
+            | StructuralAccess::MutableBorrow
+            | StructuralAccess::WriteOnlyBorrow => continue,
         };
         if (!retained_mutable
             && (!lender_source.path.is_empty()
@@ -458,7 +462,18 @@ pub(crate) fn bind_structural_primitive_values(
         let declaration = structural_types.get(&parameter.structural_type)?;
         match &declaration.shape {
             StructuralTypeShape::PrimitiveScalar(scalar) => Some(*scalar),
-            _ => None,
+            StructuralTypeShape::Opaque
+            | StructuralTypeShape::BorrowingOpaque { .. }
+            | StructuralTypeShape::Reference { .. }
+            | StructuralTypeShape::ByteSequence(_)
+            | StructuralTypeShape::ElementView { .. }
+            | StructuralTypeShape::Record { .. }
+            | StructuralTypeShape::FixedArray { .. }
+            | StructuralTypeShape::Sum { .. }
+            | StructuralTypeShape::Mixed { .. }
+            | StructuralTypeShape::TargetSum { .. }
+            | StructuralTypeShape::AtomicCell(_)
+            | StructuralTypeShape::TypeParameter => None,
         }
     };
     let primitive_slots = parameters
