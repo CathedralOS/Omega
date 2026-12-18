@@ -718,7 +718,12 @@ fn vectorizes_positive_twins_on_macos_arm64_and_linux_x86_64() {
                             operation: SseIntegerOp::MulLowDoublewords,
                         },
                     ),
-                    TestLoopKind::F32Add => (4, expected_op),
+                    TestLoopKind::F32Add => (
+                        4,
+                        PackedSseBinary128Reg {
+                            operation: SseIntegerOp::AddFloat32,
+                        },
+                    ),
                     _ => unreachable!(),
                 }
             } else {
@@ -965,14 +970,14 @@ fn broadcast_is_guarded_and_preserves_operand_order_and_tail() {
 }
 
 #[test]
-fn avx_keeps_single_vector_float_maps_and_scalar_coefficients() {
+fn x86_unrolls_float_maps_and_broadcasts_scalar_coefficients() {
+    use selected_instructions::instructions::SseIntegerOp;
     for broadcast in [false, true] {
         let (mut function, structural, constraints, catalog) =
             build_loop_fixture(NativeTarget::linux_x64(), TestLoopKind::F32Add);
         if broadcast {
             set_uniform_operand(&mut function, 1, VirtualRegisterId(3));
         }
-        let original = function.clone();
         vectorize_scalar_loops_with_policy(
             &mut function,
             Some(&structural),
@@ -983,14 +988,29 @@ fn avx_keeps_single_vector_float_maps_and_scalar_coefficients() {
             &catalog,
         )
         .unwrap();
+        let mut scratch = SelectedInvariantScratch::new();
+        verify_selected_function_invariants_with_scratch(&function, &mut scratch).unwrap();
+        assert!(
+            function
+                .instructions()
+                .filter(|instruction| instruction.kind
+                    == SelectedInstructionKind::PackedSseBinary128Reg {
+                        operation: SseIntegerOp::AddFloat32,
+                    })
+                .count()
+                >= 2
+        );
         if broadcast {
-            assert_eq!(function, original);
-        } else {
             assert_eq!(
                 function
                     .instructions()
-                    .filter(|instruction| instruction.kind
-                        == SelectedInstructionKind::PackedAddF32x4Reg)
+                    .filter(|instruction| matches!(
+                        instruction.kind,
+                        SelectedInstructionKind::PackedBroadcastGpr {
+                            lane_bytes: 4,
+                            half_width: false,
+                        }
+                    ))
                     .count(),
                 1
             );

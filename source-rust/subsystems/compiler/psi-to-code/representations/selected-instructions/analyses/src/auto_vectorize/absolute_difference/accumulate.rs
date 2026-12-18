@@ -14,20 +14,27 @@ pub(super) fn plan(
     signed_lane: bool,
     normalize: Extension,
     constraints: &SelectedSelectionConstraints,
+    x86: bool,
 ) -> Option<reduction::Reduction> {
     let keys = &constraints.keys;
     keys.packed_materialize_zero?;
     keys.packed_reduce_int_reg?;
     keys.packed_add_u32x4_reg?;
-    if bytes < 4 {
-        keys.packed_difference_reg?;
-    }
-    if bytes == 1 {
-        if signed_lane {
+    if x86 {
+        if bytes == 2 || (bytes == 1 && signed_lane) {
             return None;
         }
-        keys.select_i64?;
-        keys.packed_add_i16x8_reg?;
+    } else {
+        if bytes < 4 {
+            keys.packed_difference_reg?;
+        }
+        if bytes == 1 {
+            if signed_lane {
+                return None;
+            }
+            keys.select_i64?;
+            keys.packed_add_i16x8_reg?;
+        }
     }
     let normalize = if normalize.signed {
         Kind::SignExtendI32

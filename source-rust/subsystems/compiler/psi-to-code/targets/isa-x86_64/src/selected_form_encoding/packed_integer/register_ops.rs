@@ -6,7 +6,7 @@ use super::{
     signed_word_distance, table_lookup_2_u8x16_seq, table_selectors, width_changes,
 };
 use calling_conventions::MachineRegister;
-use selected_instructions::instructions::SseIntegerOp;
+use selected_instructions::instructions::{SseIntegerOp, SseUnaryOp};
 
 fn sse_binary(operation: SseIntegerOp, destination_xmm: u8, source_xmm: u8) -> Insn {
     match operation {
@@ -51,6 +51,92 @@ fn sse_binary(operation: SseIntegerOp, destination_xmm: u8, source_xmm: u8) -> I
             source_xmm,
         },
         SseIntegerOp::Xor => Insn::XorPacked {
+            destination_xmm,
+            source_xmm,
+        },
+        SseIntegerOp::AddFloat32 => Insn::AddFloat32 {
+            destination_xmm,
+            source_xmm,
+        },
+        SseIntegerOp::SubFloat32 => Insn::SubFloat32 {
+            destination_xmm,
+            source_xmm,
+        },
+        SseIntegerOp::MulFloat32 => Insn::MulFloat32 {
+            destination_xmm,
+            source_xmm,
+        },
+        SseIntegerOp::SadUnsignedBytes => Insn::SadUnsignedBytes {
+            destination_xmm,
+            source_xmm,
+        },
+        SseIntegerOp::MinBytesUnsigned => Insn::MinBytesUnsigned {
+            destination_xmm,
+            source_xmm,
+        },
+        SseIntegerOp::MaxBytesUnsigned => Insn::MaxBytesUnsigned {
+            destination_xmm,
+            source_xmm,
+        },
+        SseIntegerOp::MinWordsSigned => Insn::MinWordsSigned {
+            destination_xmm,
+            source_xmm,
+        },
+        SseIntegerOp::MaxWordsSigned => Insn::MaxWordsSigned {
+            destination_xmm,
+            source_xmm,
+        },
+        SseIntegerOp::MinWordsUnsigned => Insn::MinWordsUnsigned {
+            destination_xmm,
+            source_xmm,
+        },
+        SseIntegerOp::MaxWordsUnsigned => Insn::MaxWordsUnsigned {
+            destination_xmm,
+            source_xmm,
+        },
+        SseIntegerOp::MinDoublewordsSigned => Insn::MinDoublewordsSigned {
+            destination_xmm,
+            source_xmm,
+        },
+        SseIntegerOp::MaxDoublewordsSigned => Insn::MaxDoublewordsSigned {
+            destination_xmm,
+            source_xmm,
+        },
+        SseIntegerOp::MinDoublewordsUnsigned => Insn::MinDoublewordsUnsigned {
+            destination_xmm,
+            source_xmm,
+        },
+        SseIntegerOp::MaxDoublewordsUnsigned => Insn::MaxDoublewordsUnsigned {
+            destination_xmm,
+            source_xmm,
+        },
+    }
+}
+
+fn sse_unary(operation: SseUnaryOp, destination_xmm: u8, source_xmm: u8) -> Insn {
+    match operation {
+        SseUnaryOp::SplatFloat32 => Insn::ShuffleDoublewords {
+            destination_xmm,
+            source_xmm,
+            control: 0,
+        },
+        SseUnaryOp::AbsWords => Insn::AbsWordsSigned {
+            destination_xmm,
+            source_xmm,
+        },
+        SseUnaryOp::AbsDoublewords => Insn::AbsDoublewordsSigned {
+            destination_xmm,
+            source_xmm,
+        },
+        SseUnaryOp::SignExtendWordsToDoublewords => Insn::SignExtendWordsToDoublewords {
+            destination_xmm,
+            source_xmm,
+        },
+        SseUnaryOp::ZeroExtendBytesToWords => Insn::ZeroExtendBytesToWords {
+            destination_xmm,
+            source_xmm,
+        },
+        SseUnaryOp::ZeroExtendBytesToDoublewords => Insn::ZeroExtendBytesToDoublewords {
             destination_xmm,
             source_xmm,
         },
@@ -2061,6 +2147,34 @@ pub(super) fn spec(
             ];
             Ok(spec)
         }
+        Kind::PackedSseMaterializeZero => {
+            check_alt(physical, alternative, Family::PackedSseMaterializeZero)?;
+            let &[dst_id] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let d = resolve_xmm(physical, dst_id)?;
+            Ok(pure_spec(
+                vec![Insn::XorPacked {
+                    destination_xmm: d,
+                    source_xmm: d,
+                }],
+                operands,
+                0,
+            ))
+        }
+        Kind::PackedSseUnary128Reg { operation } => {
+            check_alt(physical, alternative, Family::PackedSseUnary128Reg)?;
+            let &[source, destination] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let source_xmm = resolve_xmm(physical, source)?;
+            let destination_xmm = resolve_xmm(physical, destination)?;
+            Ok(pure_spec(
+                vec![sse_unary(operation, destination_xmm, source_xmm)],
+                operands,
+                1,
+            ))
+        }
         Kind::PackedSseBinary128Reg { .. } | Kind::PackedShiftLeftUniformI16x8Reg => {
             let family = if matches!(kind, Kind::PackedSseBinary128Reg { .. }) {
                 Family::PackedSseBinary128Reg
@@ -2414,8 +2528,48 @@ pub(super) fn spec(
                 R::AddI32x4 => 7,
                 R::MinI32x4 | R::MaxI32x4 => 13,
                 R::MinU32x4 | R::MaxU32x4 => 17,
+                R::SseAddI32x4 => 6,
                 R::WidenAddU16x8 => return Err(Error::EncodedFormMismatch),
             };
+            if op == R::SseAddI32x4 {
+                let mut insns = Vec::with_capacity(usize::from(s != 0) + 5);
+                if s != 0 {
+                    insns.push(Insn::CopyPacked {
+                        destination_xmm: 0,
+                        source_xmm: s,
+                    });
+                }
+                insns.push(Insn::ShuffleDoublewords {
+                    destination_xmm: 1,
+                    source_xmm: 0,
+                    control: 0x4e,
+                });
+                insns.push(Insn::AddDoublewords {
+                    destination_xmm: 0,
+                    source_xmm: 1,
+                });
+                insns.push(Insn::ShuffleDoublewords {
+                    destination_xmm: 1,
+                    source_xmm: 0,
+                    control: 0xb1,
+                });
+                insns.push(Insn::AddDoublewords {
+                    destination_xmm: 0,
+                    source_xmm: 1,
+                });
+                insns.push(Insn::MoveDwordToGpr {
+                    destination_gpr: d,
+                    source_xmm: 0,
+                });
+                let mut spec = pure_spec(insns, operands, 1);
+                spec.clobbers = &[
+                    MachineRegister::X86Xmm(0),
+                    MachineRegister::X86Xmm(1),
+                    MachineRegister::X86Xmm(2),
+                    MachineRegister::X86Xmm(3),
+                ];
+                return Ok(spec);
+            }
             let mut insns = Vec::with_capacity(usize::from(s != 0) + body_len);
             if s != 0 {
                 insns.push(Insn::VmovapsReg {
@@ -2424,7 +2578,7 @@ pub(super) fn spec(
                 });
             }
             match op {
-                R::WidenAddU16x8 => return Err(Error::EncodedFormMismatch),
+                R::WidenAddU16x8 | R::SseAddI32x4 => return Err(Error::EncodedFormMismatch),
                 R::AddU8x16 | R::MinU8x16 | R::MaxU8x16 => {
                     for shift in [8u8, 4, 2, 1] {
                         insns.push(Insn::VpsrldqImm {

@@ -1150,7 +1150,7 @@ macro_rules! row {
     };
 }
 
-const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 650] = [
+const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 660] = [
     (MachineAlternativeFamily::InterruptControl, 256),
     (MachineAlternativeFamily::MemoryFence, 257),
     (MachineAlternativeFamily::CpuPause, 1902),
@@ -1411,6 +1411,15 @@ const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 650] = [
         1962,
     ),
     (MachineAlternativeFamily::PackedSseBinary128Reg, 1964),
+    (MachineAlternativeFamily::PackedSseUnary128Reg, 1979),
+    (MachineAlternativeFamily::PackedSseMaterializeZero, 1980),
+    (MachineAlternativeFamily::PackedSadU8x32Reg, 1982),
+    (MachineAlternativeFamily::PackedAbsI16x16Reg, 1983),
+    (MachineAlternativeFamily::PackedAbsI32x8Reg, 1984),
+    (MachineAlternativeFamily::PackedMinU16x16Reg, 1985),
+    (MachineAlternativeFamily::PackedMaxU16x16Reg, 1986),
+    (MachineAlternativeFamily::PackedMinU32x8Reg, 1987),
+    (MachineAlternativeFamily::PackedMaxU32x8Reg, 1988),
     (MachineAlternativeFamily::PackedShiftLanesU16x8Reg, 677),
     (
         MachineAlternativeFamily::PackedRoundingShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg,
@@ -1742,6 +1751,7 @@ const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 650] = [
     (MachineAlternativeFamily::PackedBitSelectF32x4, 600),
     (MachineAlternativeFamily::PackedBitSelectF32x4Reg, 601),
     (MachineAlternativeFamily::PackedLoad32ZeroExtendIndexed, 602),
+    (MachineAlternativeFamily::PackedLoad32ScaledIndexed, 1981),
     (MachineAlternativeFamily::PackedStore32Indexed, 603),
     (MachineAlternativeFamily::PackedLoad128Indexed, 633),
     (MachineAlternativeFamily::PackedStore128Indexed, 634),

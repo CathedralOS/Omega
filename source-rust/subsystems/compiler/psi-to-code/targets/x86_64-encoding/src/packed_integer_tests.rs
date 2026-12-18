@@ -2109,3 +2109,89 @@ fn evex_zmm_forms_match_gnu_objdump() {
         assert_eq!(encode_check(instruction), expected);
     }
 }
+
+#[test]
+fn wave2_sse_and_avx2_instructions_round_trip() {
+    use Instruction::*;
+    for instruction in [
+        AddFloat32 {
+            destination_xmm: 2,
+            source_xmm: 5,
+        },
+        AddFloat32 {
+            destination_xmm: 9,
+            source_xmm: 14,
+        },
+        SubFloat32 {
+            destination_xmm: 3,
+            source_xmm: 11,
+        },
+        MulFloat32 {
+            destination_xmm: 12,
+            source_xmm: 4,
+        },
+        SadUnsignedBytes {
+            destination_xmm: 4,
+            source_xmm: 8,
+        },
+        AbsDoublewordsSigned {
+            destination_xmm: 6,
+            source_xmm: 10,
+        },
+        SignExtendWordsToDoublewords {
+            destination_xmm: 5,
+            source_xmm: 12,
+        },
+        ZeroExtendBytesToWords {
+            destination_xmm: 7,
+            source_xmm: 9,
+        },
+        ZeroExtendBytesToDoublewords {
+            destination_xmm: 11,
+            source_xmm: 3,
+        },
+        MoveDwordToGpr {
+            destination_gpr: 0,
+            source_xmm: 0,
+        },
+        MoveDwordToGpr {
+            destination_gpr: 11,
+            source_xmm: 9,
+        },
+        VpsadbwYmm {
+            destination_ymm: 4,
+            left_ymm: 5,
+            right_ymm: 10,
+        },
+        VpabswYmm {
+            destination_ymm: 3,
+            source_ymm: 11,
+        },
+        VpabsdYmm {
+            destination_ymm: 9,
+            source_ymm: 14,
+        },
+        VpminuwYmm {
+            destination_ymm: 2,
+            left_ymm: 3,
+            right_ymm: 4,
+        },
+        VpmaxuwYmm {
+            destination_ymm: 8,
+            left_ymm: 9,
+            right_ymm: 10,
+        },
+        VpminudYmm {
+            destination_ymm: 5,
+            left_ymm: 6,
+            right_ymm: 7,
+        },
+        VpmaxudYmm {
+            destination_ymm: 12,
+            left_ymm: 13,
+            right_ymm: 14,
+        },
+    ] {
+        let _ = encode_check(instruction);
+    }
+}

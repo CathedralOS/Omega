@@ -103,7 +103,59 @@ impl Instruction {
             }
             return Some((instruction_bytes, encoded_byte_count as u8));
         }
+        if let Self::AddFloat32 {
+            destination_xmm,
+            source_xmm,
+        }
+        | Self::SubFloat32 {
+            destination_xmm,
+            source_xmm,
+        }
+        | Self::MulFloat32 {
+            destination_xmm,
+            source_xmm,
+        } = self
+        {
+            if destination_xmm >= 16 || source_xmm >= 16 {
+                return None;
+            }
+            let opcode = match self {
+                Self::AddFloat32 { .. } => 0x58,
+                Self::MulFloat32 { .. } => 0x59,
+                Self::SubFloat32 { .. } => 0x5c,
+                _ => unreachable!(),
+            };
+            let mut instruction_bytes = [0_u8; 15];
+            let mut encoded_byte_count: usize = 0;
+            let rex = 0x40 | ((destination_xmm >> 3) << 2) | (source_xmm >> 3);
+            if rex != 0x40 {
+                instruction_bytes[encoded_byte_count] = rex;
+                encoded_byte_count += 1;
+            }
+            instruction_bytes[encoded_byte_count] = 0x0f;
+            instruction_bytes[encoded_byte_count + 1] = opcode;
+            instruction_bytes[encoded_byte_count + 2] =
+                0xc0 | ((destination_xmm & 7) << 3) | (source_xmm & 7);
+            encoded_byte_count += 3;
+            return Some((instruction_bytes, encoded_byte_count as u8));
+        }
         if let Self::AbsWordsSigned {
+            destination_xmm,
+            source_xmm,
+        }
+        | Self::AbsDoublewordsSigned {
+            destination_xmm,
+            source_xmm,
+        }
+        | Self::SignExtendWordsToDoublewords {
+            destination_xmm,
+            source_xmm,
+        }
+        | Self::ZeroExtendBytesToWords {
+            destination_xmm,
+            source_xmm,
+        }
+        | Self::ZeroExtendBytesToDoublewords {
             destination_xmm,
             source_xmm,
         }
@@ -161,6 +213,10 @@ impl Instruction {
             }
             let op3 = match self {
                 Self::AbsWordsSigned { .. } => 0x1d,
+                Self::AbsDoublewordsSigned { .. } => 0x1e,
+                Self::SignExtendWordsToDoublewords { .. } => 0x23,
+                Self::ZeroExtendBytesToWords { .. } => 0x30,
+                Self::ZeroExtendBytesToDoublewords { .. } => 0x31,
                 Self::MulHighRoundScaleWords { .. } => 0x0b,
                 Self::MulLowDoublewords { .. } => 0x40,
                 Self::CompareEqualQuadwords { .. } => 0x29,
@@ -406,6 +462,14 @@ impl Instruction {
                 destination_xmm,
                 count_xmm,
             } => (0x66, 0xf1, destination_xmm, count_xmm, true, None),
+            Self::SadUnsignedBytes {
+                destination_xmm,
+                source_xmm,
+            } => (0x66, 0xf6, destination_xmm, source_xmm, true, None),
+            Self::MoveDwordToGpr {
+                destination_gpr,
+                source_xmm,
+            } => (0x66, 0x7e, source_xmm, destination_gpr, true, None),
             Self::MoveQuadFromGpr {
                 destination_xmm,
                 source_gpr,
@@ -565,6 +629,34 @@ impl Instruction {
             }
             return None;
         }
+        if matches!(prefix, 0x0f | 0x41 | 0x44 | 0x45) {
+            let (reg_high, rm_high, rest) = match bytes {
+                [rex @ (0x41 | 0x44 | 0x45), rest @ ..] => ((rex & 4) << 1, (rex & 1) << 3, rest),
+                _ => (0, 0, bytes),
+            };
+            if let [0x0f, opcode @ (0x58 | 0x59 | 0x5c), modrm, tail @ ..] = rest
+                && (modrm >> 6) == 3
+            {
+                let destination_xmm = reg_high | ((modrm >> 3) & 7);
+                let source_xmm = rm_high | (modrm & 7);
+                let insn = match opcode {
+                    0x58 => Self::AddFloat32 {
+                        destination_xmm,
+                        source_xmm,
+                    },
+                    0x59 => Self::MulFloat32 {
+                        destination_xmm,
+                        source_xmm,
+                    },
+                    0x5c => Self::SubFloat32 {
+                        destination_xmm,
+                        source_xmm,
+                    },
+                    _ => unreachable!(),
+                };
+                return Some((insn, tail));
+            }
+        }
         if matches!(prefix, 0x41 | 0x44 | 0x45 | 0x89) {
             let (reg_high, rm_high, rest) = match bytes {
                 [rex @ (0x41 | 0x44 | 0x45), rest @ ..] => ((rex & 4) << 1, (rex & 1) << 3, rest),
@@ -625,8 +717,8 @@ impl Instruction {
         if let [
             0x0f,
             0x38,
-            op3 @ (0x1d | 0x0b | 0x29 | 0x37 | 0x38 | 0x39 | 0x3a | 0x3b | 0x3c | 0x3d | 0x3e
-            | 0x3f | 0x40),
+            op3 @ (0x1d | 0x1e | 0x23 | 0x30 | 0x31 | 0x0b | 0x29 | 0x37 | 0x38 | 0x39 | 0x3a
+            | 0x3b | 0x3c | 0x3d | 0x3e | 0x3f | 0x40),
             modrm,
             rest @ ..,
         ] = bytes
@@ -636,6 +728,22 @@ impl Instruction {
                 let source_xmm = rm_high | (modrm & 7);
                 let insn = match op3 {
                     0x1d => Self::AbsWordsSigned {
+                        destination_xmm,
+                        source_xmm,
+                    },
+                    0x1e => Self::AbsDoublewordsSigned {
+                        destination_xmm,
+                        source_xmm,
+                    },
+                    0x23 => Self::SignExtendWordsToDoublewords {
+                        destination_xmm,
+                        source_xmm,
+                    },
+                    0x30 => Self::ZeroExtendBytesToWords {
+                        destination_xmm,
+                        source_xmm,
+                    },
+                    0x31 => Self::ZeroExtendBytesToDoublewords {
                         destination_xmm,
                         source_xmm,
                     },
@@ -742,6 +850,20 @@ impl Instruction {
                     Self::ShiftLeftWordsUniform {
                         destination_xmm: reg,
                         count_xmm: rm,
+                    },
+                    rest,
+                )),
+                0xf6 => Some((
+                    Self::SadUnsignedBytes {
+                        destination_xmm: reg,
+                        source_xmm: rm,
+                    },
+                    rest,
+                )),
+                0x7e => Some((
+                    Self::MoveDwordToGpr {
+                        destination_gpr: rm,
+                        source_xmm: reg,
                     },
                     rest,
                 )),

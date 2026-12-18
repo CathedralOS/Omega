@@ -599,6 +599,9 @@ fn encoded_effects(
         | Semantic::PackedSllI32x8Reg
         | Semantic::PackedSrlI32x8Reg
         | Semantic::PackedSllI16x16Reg
+        | Semantic::PackedSseUnary128Reg
+        | Semantic::PackedAbsI16x16Reg
+        | Semantic::PackedAbsI32x8Reg
         | Semantic::PackedWidenU8x16ToI16x16Reg
         | Semantic::PackedWidenI16x8ToI32x8Reg
         | Semantic::PackedWidenU8x8ToI32x8Reg
@@ -668,6 +671,11 @@ fn encoded_effects(
         | Semantic::PackedMulF32x8Reg
         | Semantic::PackedAddI16x16Reg
         | Semantic::PackedMinI16x16Reg
+        | Semantic::PackedSadU8x32Reg
+        | Semantic::PackedMinU16x16Reg
+        | Semantic::PackedMaxU16x16Reg
+        | Semantic::PackedMinU32x8Reg
+        | Semantic::PackedMaxU32x8Reg
         | Semantic::PackedMaxI16x16Reg
         | Semantic::PackedCmpGtI16x16Reg
         | Semantic::PackedAndNotU8x32Reg
@@ -879,6 +887,7 @@ fn encoded_effects(
         Semantic::PackedShiftLeftUniformI16x8Reg | Semantic::PackedSseBinary128Reg => {
             plain(vec![0, 1], vec![2])
         }
+        Semantic::PackedSseMaterializeZero => plain(vec![], vec![0]),
         Semantic::PackedShiftLanesI16x8Reg | Semantic::PackedShiftLanesU16x8Reg => {
             let mut e = plain(vec![0, 1], vec![2]);
             e.implicit_unit_clobbers = cached.xmm0_5.clone();
@@ -1010,7 +1019,6 @@ fn encoded_effects(
         | Semantic::Store64Pair
         | Semantic::PackedLoad128Pair
         | Semantic::PackedStore128Pair
-        | Semantic::PackedLoad64ZeroExtendIndexed
         | Semantic::PackedWidenHighU8x16ToI16x8Reg
         | Semantic::PackedWidenMulHighU8x16ToU16x8Reg
         | Semantic::PackedWidenMulAddHighU8x16ToU16x8Reg
@@ -1126,6 +1134,11 @@ fn size(semantic: Semantic) -> Size {
         | Semantic::PackedMulF32x8Reg
         | Semantic::PackedAddI16x16Reg
         | Semantic::PackedMinI16x16Reg
+        | Semantic::PackedSadU8x32Reg
+        | Semantic::PackedMinU16x16Reg
+        | Semantic::PackedMaxU16x16Reg
+        | Semantic::PackedMinU32x8Reg
+        | Semantic::PackedMaxU32x8Reg
         | Semantic::PackedMaxI16x16Reg
         | Semantic::PackedCmpGtI16x16Reg
         | Semantic::PackedAndNotU8x32Reg
@@ -1227,7 +1240,9 @@ fn size(semantic: Semantic) -> Size {
         | Semantic::PackedCmpGtU16x8Reg
         | Semantic::PackedSubHalvingU16x8Reg => crate::encoder_resolved(12, Some(64)),
         Semantic::PackedShiftLeftUniformI16x8Reg => crate::encoder_resolved(4, Some(5)),
-        Semantic::PackedSseBinary128Reg => crate::encoder_resolved(4, Some(6)),
+        Semantic::PackedSseBinary128Reg => crate::encoder_resolved(3, Some(6)),
+        Semantic::PackedSseUnary128Reg => crate::encoder_resolved(4, Some(6)),
+        Semantic::PackedSseMaterializeZero => crate::encoder_resolved(4, Some(5)),
         Semantic::PackedNarrowI32x4ToI16x4WrappingReg => crate::encoder_resolved(19, Some(23)),
         Semantic::PackedShiftLanesI16x8Reg | Semantic::PackedShiftLanesU16x8Reg => {
             crate::encoder_resolved(64, Some(320))
@@ -1332,7 +1347,9 @@ fn size(semantic: Semantic) -> Size {
         | Semantic::PackedSraI32x8Reg
         | Semantic::PackedSllI32x8Reg
         | Semantic::PackedSrlI32x8Reg
-        | Semantic::PackedSllI16x16Reg => crate::encoder_resolved(5, Some(6)),
+        | Semantic::PackedSllI16x16Reg
+        | Semantic::PackedAbsI16x16Reg
+        | Semantic::PackedAbsI32x8Reg => crate::encoder_resolved(5, Some(6)),
         Semantic::PackedBlendHalvesI256Reg
         | Semantic::PackedInsertHigh128Of256Reg
         | Semantic::PackedExtractHigh128Of256Reg
@@ -1465,7 +1482,6 @@ fn size(semantic: Semantic) -> Size {
         | Semantic::Store64Pair
         | Semantic::PackedLoad128Pair
         | Semantic::PackedStore128Pair
-        | Semantic::PackedLoad64ZeroExtendIndexed
         | Semantic::PackedWidenHighU8x16ToI16x8Reg
         | Semantic::PackedWidenMulHighU8x16ToU16x8Reg
         | Semantic::PackedWidenMulAddHighU8x16ToU16x8Reg

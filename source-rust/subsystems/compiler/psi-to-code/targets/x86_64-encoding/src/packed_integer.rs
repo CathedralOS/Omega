@@ -311,6 +311,42 @@ pub enum Instruction {
         destination_xmm: u8,
         count_xmm: u8,
     },
+    SadUnsignedBytes {
+        destination_xmm: u8,
+        source_xmm: u8,
+    },
+    AbsDoublewordsSigned {
+        destination_xmm: u8,
+        source_xmm: u8,
+    },
+    SignExtendWordsToDoublewords {
+        destination_xmm: u8,
+        source_xmm: u8,
+    },
+    ZeroExtendBytesToWords {
+        destination_xmm: u8,
+        source_xmm: u8,
+    },
+    ZeroExtendBytesToDoublewords {
+        destination_xmm: u8,
+        source_xmm: u8,
+    },
+    AddFloat32 {
+        destination_xmm: u8,
+        source_xmm: u8,
+    },
+    SubFloat32 {
+        destination_xmm: u8,
+        source_xmm: u8,
+    },
+    MulFloat32 {
+        destination_xmm: u8,
+        source_xmm: u8,
+    },
+    MoveDwordToGpr {
+        destination_gpr: u8,
+        source_xmm: u8,
+    },
     MoveQuadFromGpr {
         destination_xmm: u8,
         source_gpr: u8,
@@ -1149,6 +1185,39 @@ pub enum Instruction {
         destination_ymm: u8,
         left_ymm: u8,
         right_ymm: u8,
+    },
+    VpminuwYmm {
+        destination_ymm: u8,
+        left_ymm: u8,
+        right_ymm: u8,
+    },
+    VpmaxuwYmm {
+        destination_ymm: u8,
+        left_ymm: u8,
+        right_ymm: u8,
+    },
+    VpminudYmm {
+        destination_ymm: u8,
+        left_ymm: u8,
+        right_ymm: u8,
+    },
+    VpmaxudYmm {
+        destination_ymm: u8,
+        left_ymm: u8,
+        right_ymm: u8,
+    },
+    VpsadbwYmm {
+        destination_ymm: u8,
+        left_ymm: u8,
+        right_ymm: u8,
+    },
+    VpabswYmm {
+        destination_ymm: u8,
+        source_ymm: u8,
+    },
+    VpabsdYmm {
+        destination_ymm: u8,
+        source_ymm: u8,
     },
     VpcmpgtwYmm {
         destination_ymm: u8,

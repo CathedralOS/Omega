@@ -308,3 +308,28 @@ fn baseline_supports_word_add_but_never_selects_sse41_multiply() {
             }));
     }
 }
+
+#[test]
+fn hosted_f32_maps_select_sse_addps_and_avx2_vaddps_across_targets() {
+    for profile in HOSTED {
+        for (feature, expected) in [
+            (
+                X86TargetFeature::Sse4_1,
+                Kind::PackedSseBinary128Reg {
+                    operation: SseIntegerOp::AddFloat32,
+                },
+            ),
+            (X86TargetFeature::Avx2, Kind::PackedAddF32x8Reg),
+        ] {
+            let function = select_map(profile, feature, TestLoopKind::F32Add, None, None);
+            assert!(
+                function
+                    .instructions()
+                    .filter(|inst| inst.kind == expected)
+                    .count()
+                    >= 2,
+                "expected unrolled {expected:?} on {profile:?} ({feature:?})"
+            );
+        }
+    }
+}

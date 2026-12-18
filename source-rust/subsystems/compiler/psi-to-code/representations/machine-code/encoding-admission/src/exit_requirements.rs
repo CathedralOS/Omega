@@ -1243,7 +1243,8 @@ fn validate_non_return_effects(
                 && effects.external_operand_writes == [1]
         }
         (
-            SelectedInstructionKind::PackedLoad32ZeroExtendIndexed,
+            SelectedInstructionKind::PackedLoad32ZeroExtendIndexed
+            | SelectedInstructionKind::PackedLoad32ScaledIndexed { .. },
             MachineEncodedMemoryEffect::PackedVectorLoadBytesV1 {
                 pointer_operand: 0,
                 byte_count: 4,

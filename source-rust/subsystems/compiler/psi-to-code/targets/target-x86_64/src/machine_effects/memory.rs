@@ -166,6 +166,8 @@ macro_rules! declared_semantics {
             | Semantic::PackedLoad32ZeroExtend
             | Semantic::PackedStore32
             | Semantic::PackedLoad32ZeroExtendIndexed
+            | Semantic::PackedLoad32ScaledIndexed
+            | Semantic::PackedLoad64ZeroExtendIndexed
             | Semantic::PackedStore32Indexed
             | Semantic::PackedLoad128Indexed
             | Semantic::PackedStore128Indexed
@@ -766,6 +768,28 @@ pub(super) fn declaration(
                 byte_count: 4,
             },
             crate::encoder_resolved(5, Some(7)),
+        ),
+        Semantic::PackedLoad32ScaledIndexed => (
+            MachineMemoryEffect::PackedVectorLoadBytesV1,
+            MachineTrapBehavior::MayArchitecturalFaultV1,
+            vec![0, 1],
+            vec![2],
+            MachineEncodedMemoryEffect::PackedVectorLoadBytesV1 {
+                pointer_operand: 0,
+                byte_count: 4,
+            },
+            crate::encoder_resolved(5, Some(11)),
+        ),
+        Semantic::PackedLoad64ZeroExtendIndexed => (
+            MachineMemoryEffect::PackedVectorLoadBytesV1,
+            MachineTrapBehavior::MayArchitecturalFaultV1,
+            vec![0, 1],
+            vec![2],
+            MachineEncodedMemoryEffect::PackedVectorLoadBytesV1 {
+                pointer_operand: 0,
+                byte_count: 8,
+            },
+            crate::encoder_resolved(5, Some(11)),
         ),
         Semantic::PackedStore32Indexed => (
             MachineMemoryEffect::PackedVectorStoreBytesV1,

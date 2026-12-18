@@ -389,6 +389,8 @@ const fn is_packed_simd(kind: SelectedInstructionKind) -> bool {
             | SelectedInstructionKind::PackedSanitizeTblIndicesU8x16Reg
             | SelectedInstructionKind::PackedTblU8x16RawReg
             | SelectedInstructionKind::PackedLoad32ZeroExtendIndexed
+            | SelectedInstructionKind::PackedLoad32ScaledIndexed { .. }
+            | SelectedInstructionKind::PackedLoad64ZeroExtendIndexed { .. }
             | SelectedInstructionKind::PackedStore32Indexed
             | SelectedInstructionKind::PackedLoad128Indexed { .. }
             | SelectedInstructionKind::PackedStore128Indexed { .. }
@@ -539,6 +541,15 @@ const fn is_packed_simd(kind: SelectedInstructionKind) -> bool {
             | SelectedInstructionKind::PackedShiftLanesI16x8Reg
             | SelectedInstructionKind::PackedShiftLeftUniformI16x8Reg
             | SelectedInstructionKind::PackedSseBinary128Reg { .. }
+            | SelectedInstructionKind::PackedSseUnary128Reg { .. }
+            | SelectedInstructionKind::PackedSseMaterializeZero
+            | SelectedInstructionKind::PackedSadU8x32Reg
+            | SelectedInstructionKind::PackedAbsI16x16Reg
+            | SelectedInstructionKind::PackedAbsI32x8Reg
+            | SelectedInstructionKind::PackedMinU16x16Reg
+            | SelectedInstructionKind::PackedMaxU16x16Reg
+            | SelectedInstructionKind::PackedMinU32x8Reg
+            | SelectedInstructionKind::PackedMaxU32x8Reg
             | SelectedInstructionKind::PackedShiftLanesU16x8Reg
             | SelectedInstructionKind::PackedRoundingShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg { .. }
             | SelectedInstructionKind::PackedAbsF32x4Reg

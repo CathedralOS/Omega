@@ -308,6 +308,7 @@ pub(super) fn recognize(
     blocks: &[SelectedBlockId],
     places: &MemoryPlaceIndex,
     constraints: &SelectedSelectionConstraints,
+    x86: bool,
 ) -> Option<VectorizableLoop> {
     let (index, limit, entry) = match_header_branch(header, 0)?;
     if !plain_edge(entry) || !entry.bindings.is_empty() {
@@ -428,7 +429,7 @@ pub(super) fn recognize(
                     return None;
                 }
                 signed_term = term.signed && term.bits == lane.bits;
-                let sum = accumulate::plan(used, bytes, signed_term, normalize, constraints)?;
+                let sum = accumulate::plan(used, bytes, signed_term, normalize, constraints, x86)?;
                 result = Some((LoopOutput::Reduce(sum), form));
                 carried = Some(used);
             }
@@ -504,9 +505,11 @@ pub(super) fn recognize(
         return None;
     }
     let operation = Operation::new(form, bytes)?;
-    operation.binary(constraints)?;
-    if form == Difference::Wrapped {
-        operation.absolute(constraints)?;
+    if !x86 {
+        operation.binary(constraints)?;
+        if form == Difference::Wrapped {
+            operation.absolute(constraints)?;
+        }
     }
     let owner_op = header
         .instructions

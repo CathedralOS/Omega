@@ -533,7 +533,8 @@ pub(super) fn validate_encoded_effects(
             true,
         )),
         MachineSemanticKind::PackedLoad32ZeroExtend
-        | MachineSemanticKind::PackedLoad32ZeroExtendIndexed => Some((
+        | MachineSemanticKind::PackedLoad32ZeroExtendIndexed
+        | MachineSemanticKind::PackedLoad32ScaledIndexed => Some((
             crate::MachineMemoryEffect::PackedVectorLoadBytesV1,
             true,
             4,

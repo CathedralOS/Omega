@@ -2073,6 +2073,16 @@ fn encoded_effects(
         | S::VZeroUpper
         | S::PackedShiftLeftUniformI16x8Reg
         | S::PackedSseBinary128Reg
+        | S::PackedSseUnary128Reg
+        | S::PackedSseMaterializeZero
+        | S::PackedLoad32ScaledIndexed
+        | S::PackedSadU8x32Reg
+        | S::PackedAbsI16x16Reg
+        | S::PackedAbsI32x8Reg
+        | S::PackedMinU16x16Reg
+        | S::PackedMaxU16x16Reg
+        | S::PackedMinU32x8Reg
+        | S::PackedMaxU32x8Reg
         | S::PackedLoad512
         | S::PackedLoad256
         | S::PackedStore512

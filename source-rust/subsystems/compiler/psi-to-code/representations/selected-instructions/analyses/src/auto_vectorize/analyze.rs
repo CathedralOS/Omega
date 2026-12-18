@@ -172,15 +172,26 @@ pub(super) fn analyze_loop_at_header(
                 .keys
                 .packed_narrow_i32x4_to_i16x4_saturating_reg
                 .is_some());
-    let neon = matches!(
+    let x86 = matches!(
         pass,
         LoopPass::Selection {
-            isa: LoopIsa::Neon,
+            isa: LoopIsa::X86(_),
             ..
-        } | LoopPass::PromotedConversions { isa: LoopIsa::Neon }
+        } | LoopPass::PromotedConversions {
+            isa: LoopIsa::X86(_)
+        }
+    );
+    let supports_extensions = matches!(
+        pass,
+        LoopPass::Selection {
+            isa: LoopIsa::Neon | LoopIsa::X86(_),
+            ..
+        } | LoopPass::PromotedConversions {
+            isa: LoopIsa::Neon | LoopIsa::X86(_)
+        }
     );
     if has_select
-        && neon
+        && supports_extensions
         && reloads == 0
         && largest_load != 0
         && let Some(candidate) = absolute_difference::recognize(
@@ -190,6 +201,7 @@ pub(super) fn analyze_loop_at_header(
             loop_blocks,
             place_index_opt.get_or_insert_with(|| MemoryPlaceIndex::build(function)),
             constraints,
+            x86,
         )
     {
         return Ok(candidate);
@@ -197,7 +209,7 @@ pub(super) fn analyze_loop_at_header(
     let widening = (smallest_load < destination_bytes && largest_load <= destination_bytes)
         .then_some(destination_bytes);
     if widening.is_some()
-        && (!neon
+        && (!supports_extensions
             || broadcast_classes.is_none()
             || constraints.keys.packed_load32_indexed.is_none()
             || constraints.keys.packed_store32_indexed.is_none())
@@ -219,7 +231,7 @@ pub(super) fn analyze_loop_at_header(
         if !matches!(
             pass,
             LoopPass::Selection {
-                isa: LoopIsa::Neon,
+                isa: LoopIsa::Neon | LoopIsa::X86(_),
                 ..
             }
         ) || matches!(limit, LoopLimit::Constant(end) if !(4..=(u64::MAX >> 2)).contains(&end))
@@ -1208,7 +1220,7 @@ pub(super) fn analyze_loop_at_header(
                             (None, None) => return None,
                             (left, right) => {
                                 broadcast_classes?;
-                                if (saw_float_op && !neon)
+                                if (saw_float_op && !supports_extensions)
                                     || !can_pack(inst)
                                     || !matches!(
                                         inst.kind,
@@ -1508,7 +1520,8 @@ pub(super) fn analyze_loop_at_header(
     // A single, disjoint load and store is an identity copy. Its promotion
     // requires the separate vector-copy policy at candidate selection.
     let store_root = if let Some(width) = widening {
-        widening::select(&mut dag, store_root, width, constraints).ok_or("unproved_widening")?
+        widening::select(&mut dag, store_root, width, constraints, !x86)
+            .ok_or("unproved_widening")?
     } else {
         store_root
     };
@@ -1518,9 +1531,11 @@ pub(super) fn analyze_loop_at_header(
     for node in &dag {
         match node {
             VecDagNode::Widening(operation) => {
-                operation
-                    .instruction(constraints)
-                    .ok_or("missing_widening_key")?;
+                if !x86 {
+                    operation
+                        .instruction(constraints)
+                        .ok_or("missing_widening_key")?;
+                }
             }
             VecDagNode::Load {
                 base,

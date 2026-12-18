@@ -159,6 +159,13 @@ pub(super) fn handles(kind: Kind) -> bool {
             | Kind::PackedPermuteVarI32x8Reg
             | Kind::PackedMinI16x16Reg
             | Kind::PackedMaxI16x16Reg
+            | Kind::PackedMinU16x16Reg
+            | Kind::PackedMaxU16x16Reg
+            | Kind::PackedMinU32x8Reg
+            | Kind::PackedMaxU32x8Reg
+            | Kind::PackedSadU8x32Reg
+            | Kind::PackedAbsI16x16Reg
+            | Kind::PackedAbsI32x8Reg
             | Kind::PackedSllI16x16Reg { .. }
             | Kind::PackedCmpGtI16x16Reg
             | Kind::PackedAndNotU8x32Reg
@@ -707,6 +714,11 @@ fn spec(
         | Kind::PackedPermuteVarI32x8Reg
         | Kind::PackedMinI16x16Reg
         | Kind::PackedMaxI16x16Reg
+        | Kind::PackedMinU16x16Reg
+        | Kind::PackedMaxU16x16Reg
+        | Kind::PackedMinU32x8Reg
+        | Kind::PackedMaxU32x8Reg
+        | Kind::PackedSadU8x32Reg
         | Kind::PackedCmpGtI16x16Reg
         | Kind::PackedAndNotU8x32Reg
         | Kind::PackedAddU8x32Reg
@@ -750,6 +762,11 @@ fn spec(
                 Kind::PackedPermuteVarI32x8Reg => Family::PackedPermuteVarI32x8Reg,
                 Kind::PackedMinI16x16Reg => Family::PackedMinI16x16Reg,
                 Kind::PackedMaxI16x16Reg => Family::PackedMaxI16x16Reg,
+                Kind::PackedMinU16x16Reg => Family::PackedMinU16x16Reg,
+                Kind::PackedMaxU16x16Reg => Family::PackedMaxU16x16Reg,
+                Kind::PackedMinU32x8Reg => Family::PackedMinU32x8Reg,
+                Kind::PackedMaxU32x8Reg => Family::PackedMaxU32x8Reg,
+                Kind::PackedSadU8x32Reg => Family::PackedSadU8x32Reg,
                 Kind::PackedCmpGtI16x16Reg => Family::PackedCmpGtI16x16Reg,
                 Kind::PackedAndNotU8x32Reg => Family::PackedAndNotU8x32Reg,
                 Kind::PackedAddU8x32Reg => Family::PackedAddU8x32Reg,
@@ -889,6 +906,31 @@ fn spec(
                     right_ymm,
                 },
                 Kind::PackedMaxI16x16Reg => Insn::VpmaxswYmm {
+                    destination_ymm,
+                    left_ymm,
+                    right_ymm,
+                },
+                Kind::PackedMinU16x16Reg => Insn::VpminuwYmm {
+                    destination_ymm,
+                    left_ymm,
+                    right_ymm,
+                },
+                Kind::PackedMaxU16x16Reg => Insn::VpmaxuwYmm {
+                    destination_ymm,
+                    left_ymm,
+                    right_ymm,
+                },
+                Kind::PackedMinU32x8Reg => Insn::VpminudYmm {
+                    destination_ymm,
+                    left_ymm,
+                    right_ymm,
+                },
+                Kind::PackedMaxU32x8Reg => Insn::VpmaxudYmm {
+                    destination_ymm,
+                    left_ymm,
+                    right_ymm,
+                },
+                Kind::PackedSadU8x32Reg => Insn::VpsadbwYmm {
                     destination_ymm,
                     left_ymm,
                     right_ymm,
@@ -1150,6 +1192,37 @@ fn spec(
                 vec![dst_id],
                 vec![0, 1],
                 vec![2],
+            ))
+        }
+        Kind::PackedAbsI16x16Reg | Kind::PackedAbsI32x8Reg => {
+            let family = if kind == Kind::PackedAbsI16x16Reg {
+                Family::PackedAbsI16x16Reg
+            } else {
+                Family::PackedAbsI32x8Reg
+            };
+            check_alt(physical, alternative, family)?;
+            let &[src_id, dst_id] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let source_ymm = resolve_ymm(physical, src_id)?;
+            let destination_ymm = resolve_ymm(physical, dst_id)?;
+            let insn = if kind == Kind::PackedAbsI16x16Reg {
+                Insn::VpabswYmm {
+                    destination_ymm,
+                    source_ymm,
+                }
+            } else {
+                Insn::VpabsdYmm {
+                    destination_ymm,
+                    source_ymm,
+                }
+            };
+            Ok(pure(
+                vec![insn],
+                vec![src_id],
+                vec![dst_id],
+                vec![0],
+                vec![1],
             ))
         }
         Kind::PackedSraI16x16Reg { count }
