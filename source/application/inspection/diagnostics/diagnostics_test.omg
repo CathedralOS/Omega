@@ -1,8 +1,8 @@
-use diagnostic_output.omg as diag_out;
-use diagnostics.omg as id;
-use inspection_entrypoints.omg as entrypoints;
-use measurements.omg as meas;
-use metrics.omg as met;
+use diagnostics/diagnostic_output.omg as diag_out;
+use diagnostics/diagnostics.omg as id;
+use inspection.omg as entrypoints;
+use metrics/measurements.omg as meas;
+use metrics/metrics.omg as met;
 use summary.omg as sum;
 
 public trait InspectionAndDiagnosticsTests {

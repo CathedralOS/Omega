@@ -15,7 +15,7 @@
 //   CSR tables and writes into a caller-owned byte slice, failing closed if the
 //   output buffer is too small or any CSR span is out of bounds.
 
-use diagnostics.omg as diag;
+use diagnostics/diagnostics.omg as diag;
 
 public data SummaryWriteResult [copy] {
     ok: bool;

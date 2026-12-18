@@ -1,4 +1,4 @@
-use diagnostics.omg as diag;
+use diagnostics/diagnostics.omg as diag;
 use summary.omg as sum;
 
 public trait TerminalSummaryTests {

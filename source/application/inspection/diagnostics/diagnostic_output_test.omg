@@ -1,4 +1,4 @@
-use diagnostic_output.omg as dout;
+use diagnostics/diagnostic_output.omg as dout;
 use summary.omg as sum;
 
 public trait DiagnosticOutputGroupingTests {

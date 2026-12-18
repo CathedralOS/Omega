@@ -16,11 +16,11 @@ use project_build/build_sources.omg;
 // default 8 MiB stack limit (`ulimit -s 8192`).
 
 use saved_program/input.omg as saved;
-use {cli_inspection}/metrics.omg as report_metrics;
+use {cli_inspection}/metrics/metrics.omg as report_metrics;
 use {cli_execution}/execution_entrypoints.omg as exec_entry;
 use {cli_execution}/observation_and_cases.omg as obs_fmt;
 use {cli_execution}/policy.omg as exec_policy;
-use {cli_inspection}/diagnostics.omg as diag_policy;
+use {cli_inspection}/diagnostics/diagnostics.omg as diag_policy;
 use {cli_execution}/host_cpu_features.omg as host_cpu;
 use {cli_execution}/run.omg as run_policy;
 use {omega}/language/core/authority/filesystem_authority.omg as fsauth;

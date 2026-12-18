@@ -1,8 +1,16 @@
-// Unified package entrypoints for application inspection and reporting.
-use diagnostic_output.omg;
-use diagnostics.omg;
-use measurements.omg;
-use metrics.omg;
+// Entry point and directory map for `cli_inspection` (CLI inspection and reporting):
+//
+// Root shared formatting:
+//   - `summary.omg` : terminal summary layout and formatting helpers
+//
+// Sub-rooms:
+//   - `diagnostics/` : diagnostic policy and grouped diagnostic output rendering
+//   - `metrics/`     : compile reporting metrics and complexity measurements
+
+use diagnostics/diagnostic_output.omg;
+use diagnostics/diagnostics.omg;
+use metrics/measurements.omg;
+use metrics/metrics.omg;
 use summary.omg;
 
 public machine write_cause_of(

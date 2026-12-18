@@ -1,4 +1,4 @@
-use measurements.omg as meas;
+use metrics/measurements.omg as meas;
 use summary.omg as sum;
 
 public trait ComplexityMeasurementsTests {

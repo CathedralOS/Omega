@@ -1,4 +1,4 @@
-use metrics.omg as crm;
+use metrics/metrics.omg as crm;
 
 public trait CompileReportingAndMetricsTests {
     machine run()

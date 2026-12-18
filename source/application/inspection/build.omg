@@ -1,8 +1,8 @@
-use metrics_test.omg as metrics_tests;
-use diagnostics_test.omg as diagnostics_tests;
+use metrics/metrics_test.omg as metrics_tests;
+use diagnostics/diagnostics_test.omg as diagnostics_tests;
 use summary_test.omg as summary_tests;
-use diagnostic_output_test.omg as diagnostic_output_tests;
-use measurements_test.omg as measurements_tests;
+use diagnostics/diagnostic_output_test.omg as diagnostic_output_tests;
+use metrics/measurements_test.omg as measurements_tests;
 
 machine build(
     builder: @mutable BuildPlan

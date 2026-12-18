@@ -22,7 +22,7 @@ use read_file.omg as pages;
 use {backend_target}/target_profile.omg as targets;
 use {checked_program}/checked_program_verdict.omg as verdict;
 use {checked_program_to_psi}/publish_canonical_psiart.omg as stage07_canonical;
-use {cli_inspection}/measurements.omg as measure;
+use {cli_inspection}/metrics/measurements.omg as measure;
 use {cli_inspection}/summary.omg as inspection_summary;
 use {cli_options}/compile.omg;
 use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
