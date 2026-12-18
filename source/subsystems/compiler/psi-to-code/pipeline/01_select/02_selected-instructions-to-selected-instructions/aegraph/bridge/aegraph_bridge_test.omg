@@ -8908,6 +8908,331 @@ public machine test_wired_all_aegraph_bridge_entrypoints(
     require_true(preg_bad == |prr|::PREG_STATUS_UNSUPPORTED);
 }
 
+machine init_flow_80_blocks_loop(
+    blocks: @mutable [|fd|::FlowBlockSpec],
+    guards: @mutable [|fd|::FlowUnsignedGuard],
+    block_starts: @mutable [u64],
+    idx: u64
+)
+    requires
+    blocks.length == 80u64
+    requires guards.length == 80u64
+    requires block_starts.length == 81u64
+    requires idx <= 80u64
+    terminates by 80u64 - idx
+{
+    transition idx < 80u64 {
+        false -> {
+            block_starts[80u64] = 162u64;
+        },
+        true -> {
+            let start: u64 = match idx == 0u64 {
+                true -> 0u64,
+                false -> 2u64 * idx + 2u64
+            };
+            block_starts[idx] = start;
+            guards[idx] = |fd|::FlowUnsignedGuard {
+                valid: false,
+                source: 0u64,
+                upper_inclusive: 0u64,
+                flags: 0u32,
+                taken_less: false,
+                unsigned: false
+            };
+            let succ_count: u8 = match idx < 78u64 {
+                true -> 1u8,
+                false -> 0u8
+            };
+            let succ0: u64 = match idx < 78u64 {
+                true -> idx + 1u64,
+                false -> 0u64
+            };
+            blocks[idx] = |fd|::FlowBlockSpec {
+                succ_count: succ_count,
+                succ0: succ0,
+                succ1: 0u64,
+                has_test: false,
+                test_source: 0u64,
+                test_limit: 0u16,
+                test_flags: 0u32,
+                test_taken_less: false,
+                test_unsigned: false
+            };
+            init_flow_80_blocks_loop(blocks, guards, block_starts, idx + 1u64)
+        }
+    }
+}
+
+machine init_flow_162_rows_loop(
+    rows: @mutable [|fd|::SumRowInfo],
+    idx: u64
+)
+    requires rows.length == 162u64
+    requires idx <= 162u64
+    terminates by 162u64 - idx
+{
+    transition idx < 162u64 {
+        false -> {},
+        true -> {
+            rows[idx] = |fd|::SumRowInfo {
+                op_kind: |fd|::SUM_OP_OTHER,
+                read_count: 0u8,
+                read0: 0u64,
+                read1: 0u64,
+                write_count: 0u8,
+                write0: 0u64,
+                imm_u64: 0u64
+            };
+            init_flow_162_rows_loop(rows, idx + 1u64)
+        }
+    }
+}
+
+public machine test_flow_dominance_unbounded_slices(
+    bufs: @mutable TestBufs
+)
+    crashes? Trap
+{
+    mutable blocks: [|fd|::FlowBlockSpec; 80];
+    mutable guards: [|fd|::FlowUnsignedGuard; 80];
+    mutable block_starts: [u64; 81];
+    mutable rows: [|fd|::SumRowInfo; 162];
+    init_flow_80_blocks_loop(@mutable blocks[..], @mutable guards[..], @mutable block_starts[..], 0u64);
+    init_flow_162_rows_loop(@mutable rows[..], 0u64);
+
+    // Block 0: signed guard `v0 < 100` on taken edge 0 -> 1, bypass 0 -> 79;
+    // plus unsigned guard `v0 <= 500` on taken edge 0 -> 1.
+    blocks[0u64] = |fd|::FlowBlockSpec {
+        succ_count: 2u8,
+        succ0: 1u64,
+        succ1: 79u64,
+        has_test: true,
+        test_source: 0u64,
+        test_limit: 100u16,
+        test_flags: |fd|::FLOW_FLAGS_X86,
+        test_taken_less: true,
+        test_unsigned: false
+    };
+    guards[0u64] = |fd|::FlowUnsignedGuard {
+        valid: true,
+        source: 0u64,
+        upper_inclusive: 500u64,
+        flags: |fd|::FLOW_FLAGS_X86,
+        taken_less: true,
+        unsigned: true
+    };
+    // Block 1: unsigned guard `v1 <= 300` on taken edge 1 -> 2, bypass 1 -> 79.
+    blocks[1u64] = |fd|::FlowBlockSpec {
+        succ_count: 2u8,
+        succ0: 2u64,
+        succ1: 79u64,
+        has_test: false,
+        test_source: 0u64,
+        test_limit: 0u16,
+        test_flags: 0u32,
+        test_taken_less: false,
+        test_unsigned: false
+    };
+    guards[1u64] = |fd|::FlowUnsignedGuard {
+        valid: true,
+        source: 1u64,
+        upper_inclusive: 300u64,
+        flags: |fd|::FLOW_FLAGS_X86,
+        taken_less: true,
+        unsigned: true
+    };
+    // Block 77: signed guard `v0 < 10` on taken edge 77 -> 79; fallthrough 77 -> 78 gives `v0 >= 10`.
+    blocks[77u64] = |fd|::FlowBlockSpec {
+        succ_count: 2u8,
+        succ0: 79u64,
+        succ1: 78u64,
+        has_test: true,
+        test_source: 0u64,
+        test_limit: 10u16,
+        test_flags: |fd|::FLOW_FLAGS_X86,
+        test_taken_less: true,
+        test_unsigned: false
+    };
+
+    mutable reached: [bool; 80];
+    mutable pred_valid: [bool; 80];
+    mutable pred_block: [u64; 80];
+    mutable pred_ordinal: [u8; 80];
+    mutable seen: [bool; 80];
+    mutable dfs_stack: [u64; 160];
+    mutable eval_tasks: [|fd|::SumEvalTask; 16];
+    mutable eval_vals: [u64; 16];
+
+    // Positive: 80-block (> FLOW_MAX_BLOCKS = 64) predecessor build succeeds.
+    require_true(|abe|::ab_flow_build_predecessors_into(
+        0u64,
+        80u64,
+        @blocks[..],
+        @mutable reached[..],
+        @mutable pred_valid[..],
+        @mutable pred_block[..],
+        @mutable pred_ordinal[..]
+    ));
+    require_true(pred_valid[78u64] && pred_block[78u64] == 77u64 && pred_ordinal[78u64] == 1u8);
+    require_true(!pred_valid[79u64]);
+
+    // Negative twin: undersized slice and legacy 64-block workspace both fail closed.
+    require_true(!|abe|::ab_flow_build_predecessors_into(
+        0u64,
+        80u64,
+        @blocks[..],
+        @mutable reached[0u64..64u64],
+        @mutable pred_valid[..],
+        @mutable pred_block[..],
+        @mutable pred_ordinal[..]
+    ));
+    require_true(!|fd|::flow_build_predecessors(0u64, 80u64, @blocks[..], @mutable bufs.flow_ws));
+
+    // Positive & negative twin: dominance across 80 blocks and undersized DFS stack.
+    require_true(|abe|::ab_flow_dominates_into(0u64, 80u64, @blocks[..], 1u64, 78u64, @mutable seen[..], @mutable dfs_stack[..]));
+    require_true(|abe|::ab_flow_dominates_into(0u64, 80u64, @blocks[..], 77u64, 78u64, @mutable seen[..], @mutable dfs_stack[..]));
+    require_true(!|abe|::ab_flow_dominates_into(0u64, 80u64, @blocks[..], 77u64, 79u64, @mutable seen[..], @mutable dfs_stack[..]));
+    require_true(!|abe|::ab_flow_dominates_into(0u64, 80u64, @blocks[..], 1u64, 78u64, @mutable seen[..], @mutable dfs_stack[0u64..159u64]));
+
+    // Positive: bounds walk across all 78 blocks combines block 0 (`< 100`) and block 77 (`>= 10`).
+    let bounds78: |fd|::FlowBoundsResult = |abe|::ab_flow_derive_bounds_into(
+        0u64,
+        80u64,
+        @blocks[..],
+        @block_starts[..],
+        78u64,
+        0u64,
+        |fd|::FLOW_FLAGS_X86,
+        true,
+        0u64,
+        @pred_valid[..],
+        @pred_block[..],
+        @pred_ordinal[..]
+    );
+    require_true(bounds78.valid && bounds78.low == 10i64 && bounds78.high == 99i64);
+
+    // Block 78 row 158: decrement `v2 = v0 - 7`; row 159 (not terminator -> wait: 158 is non-terminator in [158..160)).
+    // Also test `ExactAddI64` at row 158 (`v3 = v0 + v1`) in block 78.
+    let regs: [|fd|::SumRegInfo; 4] = [
+        |fd|::SumRegInfo {
+            integer: true,
+            unsigned_word: true,
+            class_id: 0u16,
+            definitions: 1u32,
+            has_producer: true,
+            producer: 0u64,
+            has_literal: false,
+            literal: 0u64
+        },
+        |fd|::SumRegInfo {
+            integer: true,
+            unsigned_word: true,
+            class_id: 0u16,
+            definitions: 1u32,
+            has_producer: true,
+            producer: 1u64,
+            has_literal: false,
+            literal: 0u64
+        },
+        |fd|::SumRegInfo {
+            integer: true,
+            unsigned_word: true,
+            class_id: 0u16,
+            definitions: 1u32,
+            has_producer: true,
+            producer: 158u64,
+            has_literal: false,
+            literal: 0u64
+        },
+        |fd|::SumRegInfo {
+            integer: true,
+            unsigned_word: true,
+            class_id: 0u16,
+            definitions: 1u32,
+            has_producer: true,
+            producer: 158u64,
+            has_literal: false,
+            literal: 0u64
+        }
+    ];
+    rows[158u64] = |fd|::SumRowInfo {
+        op_kind: |fd|::SUM_OP_EXACT_SUB_IMM,
+        read_count: 1u8,
+        read0: 0u64,
+        read1: 0u64,
+        write_count: 1u8,
+        write0: 2u64,
+        imm_u64: 7u64
+    };
+    let dec80: u64 = |abe|::ab_flow_check_kept_decrement_into(
+        0u64,
+        80u64,
+        @blocks[..],
+        @block_starts[..],
+        @rows[..],
+        @regs[..],
+        78u64,
+        0u64,
+        1u64,
+        @mutable seen[..],
+        @mutable dfs_stack[..]
+    );
+    require_true(dec80 == 7u64);
+
+    let add_site: |fd|::SumRowInfo = |fd|::SumRowInfo {
+        op_kind: |fd|::SUM_OP_EXACT_ADD_I64,
+        read_count: 2u8,
+        read0: 0u64,
+        read1: 1u64,
+        write_count: 1u8,
+        write0: 3u64,
+        imm_u64: 0u64
+    };
+    let empty_kept: [|fd|::KeptDecrementEntry; 0] = [];
+    let sum80: |fd|::SumBoundResult = |abe|::ab_flow_prove_erased_unsigned_add_into(
+        0u64,
+        80u64,
+        @blocks[..],
+        @guards[..],
+        @block_starts[..],
+        @rows[..],
+        @regs[..],
+        @empty_kept[..],
+        add_site,
+        |fd|::FLOW_FLAGS_X86,
+        @pred_valid[..],
+        @pred_block[..],
+        @pred_ordinal[..],
+        @mutable seen[..],
+        @mutable dfs_stack[..],
+        @mutable eval_tasks[..],
+        @mutable eval_vals[..]
+    );
+    require_true(sum80.carrier_kind == |fd|::SUM_CARRIER_UNSIGNED_SUM && sum80.left_or_headroom == 500u64 && sum80.right == 300u64 && sum80.discharged);
+
+    // Negative twin: empty eval_tasks fails closed.
+    let sum_empty: |fd|::SumBoundResult = |abe|::ab_flow_prove_erased_unsigned_add_into(
+        0u64,
+        80u64,
+        @blocks[..],
+        @guards[..],
+        @block_starts[..],
+        @rows[..],
+        @regs[..],
+        @empty_kept[..],
+        add_site,
+        |fd|::FLOW_FLAGS_X86,
+        @pred_valid[..],
+        @pred_block[..],
+        @pred_ordinal[..],
+        @mutable seen[..],
+        @mutable dfs_stack[..],
+        @mutable eval_tasks[0u64..0u64],
+        @mutable eval_vals[..]
+    );
+    require_true(sum_empty.carrier_kind == |fd|::SUM_CARRIER_NONE && !sum_empty.discharged);
+}
+
 // Compile the group once. Each case still starts with fresh local storage.
 public machine test_aegraph_bridge_cases(
     bufs: @mutable TestBufs
@@ -8945,5 +9270,6 @@ public machine test_aegraph_bridge_cases(
     with_bufs::<test_foreign_pointer_exports_and_masked_array_direct_stores>();
     with_bufs::<test_known_bits_contradictory_masks_fail_closed>();
     with_bufs::<test_known_bits_projection_width_contract_parity>();
+    with_bufs::<test_flow_dominance_unbounded_slices>();
     with_bufs::<test_wired_all_aegraph_bridge_entrypoints>();
 }

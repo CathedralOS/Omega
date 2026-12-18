@@ -70,6 +70,103 @@ public machine ab_flow_classify_comparison(
     |fd|::flow_classify_comparison(inp)
 }
 
+public machine ab_flow_build_predecessors_into(
+    entry: u64,
+    block_count: u64,
+    blocks: @[|fd|::FlowBlockSpec],
+    reached: @mutable [bool],
+    pred_valid: @mutable [bool],
+    pred_block: @mutable [u64],
+    pred_ordinal: @mutable [u8]
+) -> bool {
+    |fd|::flow_build_predecessors_into(entry, block_count, blocks, reached, pred_valid, pred_block, pred_ordinal)
+}
+
+public machine ab_flow_dominates_into(
+    entry: u64,
+    block_count: u64,
+    blocks: @[|fd|::FlowBlockSpec],
+    writer: u64,
+    consumer: u64,
+    seen: @mutable [bool],
+    dfs_stack: @mutable [u64]
+) -> bool {
+    |fd|::flow_dominates_into(entry, block_count, blocks, writer, consumer, seen, dfs_stack)
+}
+
+public machine ab_flow_derive_bounds_into(
+    entry: u64,
+    block_count: u64,
+    blocks: @[|fd|::FlowBlockSpec],
+    block_starts: @[u64],
+    target_block: u64,
+    source: u64,
+    flags: u32,
+    has_def: bool,
+    def_pos: u64,
+    pred_valid: @[bool],
+    pred_block: @[u64],
+    pred_ordinal: @[u8]
+) -> |fd|::FlowBoundsResult {
+    |fd|::flow_derive_bounds_into(entry, block_count, blocks, block_starts, target_block, source, flags, has_def, def_pos, pred_valid, pred_block, pred_ordinal)
+}
+
+public machine ab_flow_check_kept_decrement_into(
+    entry: u64,
+    block_count: u64,
+    blocks: @[|fd|::FlowBlockSpec],
+    block_starts: @[u64],
+    rows: @[|fd|::SumRowInfo],
+    regs: @[|fd|::SumRegInfo],
+    span_block: u64,
+    span_start: u64,
+    span_width: u64,
+    seen: @mutable [bool],
+    dfs_stack: @mutable [u64]
+) -> u64 {
+    |fd|::flow_check_kept_decrement_into(entry, block_count, blocks, block_starts, rows, regs, span_block, span_start, span_width, seen, dfs_stack)
+}
+
+public machine ab_flow_prove_erased_unsigned_add_into(
+    entry: u64,
+    block_count: u64,
+    blocks: @[|fd|::FlowBlockSpec],
+    guards: @[|fd|::FlowUnsignedGuard],
+    block_starts: @[u64],
+    rows: @[|fd|::SumRowInfo],
+    regs: @[|fd|::SumRegInfo],
+    kept_decrements: @[|fd|::KeptDecrementEntry],
+    site: |fd|::SumRowInfo,
+    flags: u32,
+    pred_valid: @[bool],
+    pred_block: @[u64],
+    pred_ordinal: @[u8],
+    seen: @mutable [bool],
+    dfs_stack: @mutable [u64],
+    eval_tasks: @mutable [|fd|::SumEvalTask],
+    eval_vals: @mutable [u64]
+) -> |fd|::SumBoundResult {
+    |fd|::flow_prove_erased_unsigned_add_into(
+        entry,
+        block_count,
+        blocks,
+        guards,
+        block_starts,
+        rows,
+        regs,
+        kept_decrements,
+        site,
+        flags,
+        pred_valid,
+        pred_block,
+        pred_ordinal,
+        seen,
+        dfs_stack,
+        eval_tasks,
+        eval_vals
+    )
+}
+
 public machine ab_known_bits_unknown(
 ) -> |kb|::KnownBits {
     |kb|::known_bits_unknown()
