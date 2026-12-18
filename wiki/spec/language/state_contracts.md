@@ -342,7 +342,7 @@ reaches ProcessExit
     ProcessExit::exit_process(code);
 }
 
-public machine checked_value(value: u32, fatal: bool) -> u32
+public machine checked_value(value: u32, fatal: bool8) -> u32
 reaches ProcessExit
 ensures result == value
 {

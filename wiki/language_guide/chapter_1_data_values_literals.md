@@ -93,7 +93,7 @@ alternatives, hold a sum in a field:
 
 ```omega
 data RoomEvent {
-    consumed: bool;
+    consumed: bool8;
 
     found: data Found {
         case Nothing;
@@ -117,9 +117,9 @@ first ([Chapter 6](chapter_6_pattern_matching_dispatch.md#data-and-case-patterns
 [domain](chapter_8_domains.md):
 
 ```omega
-let quit: bool = command == Command::Quit;
-let moving: bool = command in Command::Move;
-let interactive: bool = command in Command::Move | Command::Say;
+let quit: bool8 = command == Command::Quit;
+let moving: bool8 = command in Command::Move;
+let interactive: bool8 = command in Command::Move | Command::Say;
 ```
 
 Use `in` for payload-carrying cases because `Command::Move` names a set of
@@ -160,6 +160,19 @@ an in-scope parameter or local is rejected
 Built-in integers have explicit widths (`u8`, `i32`, `u64`, or any `u<WIDTH>`/`i<WIDTH>`),
 while bare `u` and `i` are unbounded integers. See
 [integer widths](../spec/language/numeric_values.md#width-indexed-integers).
+
+Booleans also have explicit widths. Use `bool8` for a byte or `bool1` for
+a single bit in a packed layout. An array does not pack itself.
+
+```omega
+let enabled: bool8 = next_health > 5;
+let visible: bool1 = enabled && next_health < 100;
+```
+
+The local tells the comparison or logical expression which width to produce.
+The same comparison used directly as a guard needs no stored result.
+In generic code, write `bool<Width>` for a positive static width.
+See [Boolean widths](../spec/language/numeric_values.md#width-indexed-booleans).
 
 ## Constants and byte strings
 

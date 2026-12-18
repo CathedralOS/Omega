@@ -39,7 +39,7 @@ public machine + add(left: Vec2, right: Vec2) -> Vec2 {
     add_vectors(left, right)
 }
 
-machine == equals(left: @Vec2, right: @Vec2) -> bool {
+machine == equals(left: @Vec2, right: @Vec2) -> bool8 {
     equal_vectors(left, right)
 }
 ```

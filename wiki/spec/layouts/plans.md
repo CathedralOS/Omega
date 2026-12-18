@@ -251,8 +251,9 @@ ordinary checked conversion. Wire formats encode and decode under their
 | `LengthPrefixed(tag)` | Length-prefixed wire placement under a schema tag. |
 
 In an explicit fixed layout, `Bits` fragments must cover every source bit of
-the declared field exactly once. A `bool` contributes one bit, and an `i<WIDTH>` or
-`u<WIDTH>` contributes `WIDTH` bits. Thus a `u8` field constrained to at most 7 still has
+the declared field exactly once. A `bool<WIDTH>`, `i<WIDTH>` or `u<WIDTH>`
+contributes `WIDTH` bits. Only `bool1` fits a single Boolean bit slot; the two
+truth values do not shrink `bool8` to one bit. A `u8` field constrained to at most 7 still has
 eight source bits: a three-bit placement rejects for that field and fits a `u3`
 field instead.
 
@@ -340,7 +341,8 @@ ordinary source projection or serialization cannot expose their contents.
 
 ## Derived consumers
 
-[Width-indexed integers](../language/numeric_values.md#width-indexed-integers)
+[Width-indexed Booleans](../language/numeric_values.md#width-indexed-booleans)
+and [integers](../language/numeric_values.md#width-indexed-integers)
 separate semantic width from storage geometry. Home storage for `u13` need not
 be a packed 13-bit field, and arrays use their selected element stride rather
 than implicit bit packing. Multiword values have fixed storage and acquire no

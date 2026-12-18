@@ -44,7 +44,7 @@ data ByteReader = machine(offset: u32) -> u8
     requires offset < 256
     reaches none;
 
-machine open_reader(ready: bool, reader: ByteReader) -> ByteReader
+machine open_reader(ready: bool8, reader: ByteReader) -> ByteReader
 requires ready
 {
     reader
@@ -65,7 +65,7 @@ Omitted `crashes`, `suspends`, `blocks`, and `terminates` take their uniform
 safe defaults everywhere (never crashes, never suspends, never blocks, and
 terminates).
 
-For example, `data Predicate<Value> = machine(value: Value) -> bool;` names an open
+For example, `data Predicate<Value> = machine(value: Value) -> bool8;` names an open
 contract. `const Accept: Predicate<u8>` accepts a statically selected machine
 and keeps its effects when called. The compiler rejects a runtime parameter
 `accept: Predicate<u8>` because the contract leaves its reach ceiling open.

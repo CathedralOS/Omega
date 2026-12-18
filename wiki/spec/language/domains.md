@@ -735,7 +735,7 @@ operand needs either a declared operator for its exact type under
 explicit cast:
 
 ```omega
-machine farther(left: i32 in Km, right: i32 in Km) -> bool {
+machine farther(left: i32 in Km, right: i32 in Km) -> bool8 {
     (left as -Km) > (right as -Km)
 }
 ```
@@ -912,7 +912,7 @@ unrelated operators. Operands may have different types, so a domain can declare
 an operator taking one qualified operand and one plain operand:
 
 ```omega
-machine > Small::greater(left: u16 in Small, right: u16) -> bool
+machine > Small::greater(left: u16 in Small, right: u16) -> bool8
 ensures result == ((left as -Small) > right)
 {
     (left as -Small) > right

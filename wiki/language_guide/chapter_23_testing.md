@@ -13,7 +13,7 @@ trait Tests {
         crashes? Trap;
 }
 
-machine assert(condition: bool) crashes? Trap {
+machine assert(condition: bool8) crashes? Trap {
     transition condition {
         true -> {},
         false -> fail()

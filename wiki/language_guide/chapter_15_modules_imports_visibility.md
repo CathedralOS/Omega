@@ -41,7 +41,7 @@ use {geometry}/scalar/math.omg;
 data Clamp = machine(value: u32, low: u32, high: u32) -> u32 reaches none;
 data Policy { clamp: Clamp; }
 
-machine agrees(math: Policy, value: u32, low: u32, high: u32) -> bool
+machine agrees(math: Policy, value: u32, low: u32, high: u32) -> bool8
 requires low <= high
 {
     let standard: u32 = |math|::clamp(value, low, high);

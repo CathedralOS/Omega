@@ -295,7 +295,7 @@ public data Feature [copy] {
     case Pclmulqdq;
 }
 
-public machine cpu_supports(feature: Feature) -> bool;
+public machine cpu_supports(feature: Feature) -> bool8;
 ```
 
 An instruction requiring `|<isa>|::Feature::<Extension>` has site guard
@@ -334,7 +334,7 @@ crashes? Trap !|x86_64|::cpu_supports(|x86_64|::Feature::Avx2)
 - **Fail-closed checking:** An unguarded caller omitting `crashes? Trap` rejects
   unless `|<isa>|::cpu_supports(...)` is proved on the active path or guaranteed
   by the target's [Build CPU feature policy](../build/configuration.md#target-cpu-feature-policies).
-  An unrelated `bool` never discharges the obligation, and a narrow `crashes? Trap`
+  An unrelated `bool8` never discharges the obligation, and a narrow `crashes? Trap`
   guard for another condition (such as `divisor == 0`) does not cover
   `!|<isa>|::cpu_supports(...)`.
 - **Implication closure:** The ISA catalog's feature implication graph applies
