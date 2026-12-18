@@ -7,6 +7,14 @@ public trait PgoLayoutTests {
         crashes? Trap;
 }
 
+public data PgoLayoutTestFn = machine() crashes? Trap;
+
+public machine run_pgo_layout_test<const Test: PgoLayoutTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine require_ok(
     cond: bool
 )
@@ -1662,4 +1670,185 @@ public machine test_wired_all_pgo_layout_entrypoints()
     require_ok(|entrypoints|::pgo_layout_is_cold_control(|pgo|::CONTROL_CRASH));
     require_ok(!|entrypoints|::pgo_layout_is_cold_control(|pgo|::CONTROL_RETURN));
     require_ok(|entrypoints|::pgo_layout_is_exiting_control(|pgo|::CONTROL_RETURN));
+}
+
+public machine test_kahn_in_place_csr_and_no_cold_fast_path()
+    satisfies PgoLayoutTests::run
+    crashes? Trap
+{
+    // 1. All-warm CFG: `propagate_cold_blocks_kahn_in_place` must exit early with 0
+    //    without touching sentinel `pred_targets[0]`.
+    let warm_blocks: [|pgo|::BlockSummary; 3] = [
+        |pgo|::BlockSummary {
+            block_id: 0u32,
+            directly_cold: false,
+            has_call: false,
+            has_return: false,
+            term_kind: |pgo|::TERM_COND,
+            taken_or_jump: 2u64,
+            fallthrough: 1u64,
+            can_flip: true
+        },
+        |pgo|::BlockSummary {
+            block_id: 1u32,
+            directly_cold: false,
+            has_call: false,
+            has_return: true,
+            term_kind: |pgo|::TERM_NONE,
+            taken_or_jump: 0u64,
+            fallthrough: 0u64,
+            can_flip: false
+        },
+        |pgo|::BlockSummary {
+            block_id: 2u32,
+            directly_cold: false,
+            has_call: false,
+            has_return: true,
+            term_kind: |pgo|::TERM_NONE,
+            taken_or_jump: 0u64,
+            fallthrough: 0u64,
+            can_flip: false
+        }
+    ];
+    mutable is_cold: [bool; 6];
+    mutable rem_warm: [u64; 6];
+    mutable pred_offsets: [u64; 7];
+    mutable pred_targets: [u64; 12];
+    mutable worklist: [u64; 6];
+    pred_targets[0u64] = 777u64;
+
+    let warm_cold_count: u64 = |pgo|::propagate_cold_blocks_kahn_in_place(
+        @warm_blocks[..],
+        3u64,
+        @mutable is_cold[0u64..3u64],
+        @mutable rem_warm[0u64..3u64],
+        @mutable pred_offsets[0u64..4u64],
+        @mutable pred_targets[0u64..6u64],
+        @mutable worklist[0u64..3u64]
+    );
+    require_ok(warm_cold_count == 0u64 && pred_targets[0u64] == 777u64);
+
+    // 2. 6-block diamond + chain mirroring Rust `cold_worklist_propagates_through_chains_and_diamonds_preserving_entry`:
+    //    B0 -> {B1, B2}, B1 -> {B3, B4}, B2 -> {B4, B5}, B3 -> B4, B4 (cold trap), B5 (warm return).
+    //    Reverse in-place scatter must also leave `pred_offsets` and ascending `pred_targets` exact.
+    let diamond_blocks: [|pgo|::BlockSummary; 6] = [
+        |pgo|::BlockSummary {
+            block_id: 0u32,
+            directly_cold: false,
+            has_call: false,
+            has_return: false,
+            term_kind: |pgo|::TERM_COND,
+            taken_or_jump: 1u64,
+            fallthrough: 2u64,
+            can_flip: true
+        },
+        |pgo|::BlockSummary {
+            block_id: 1u32,
+            directly_cold: false,
+            has_call: false,
+            has_return: false,
+            term_kind: |pgo|::TERM_COND,
+            taken_or_jump: 3u64,
+            fallthrough: 4u64,
+            can_flip: true
+        },
+        |pgo|::BlockSummary {
+            block_id: 2u32,
+            directly_cold: false,
+            has_call: false,
+            has_return: false,
+            term_kind: |pgo|::TERM_COND,
+            taken_or_jump: 4u64,
+            fallthrough: 5u64,
+            can_flip: true
+        },
+        |pgo|::BlockSummary {
+            block_id: 3u32,
+            directly_cold: false,
+            has_call: false,
+            has_return: false,
+            term_kind: |pgo|::TERM_JUMP,
+            taken_or_jump: 4u64,
+            fallthrough: 0u64,
+            can_flip: false
+        },
+        |pgo|::BlockSummary {
+            block_id: 4u32,
+            directly_cold: true,
+            has_call: false,
+            has_return: false,
+            term_kind: |pgo|::TERM_NONE,
+            taken_or_jump: 0u64,
+            fallthrough: 0u64,
+            can_flip: false
+        },
+        |pgo|::BlockSummary {
+            block_id: 5u32,
+            directly_cold: false,
+            has_call: false,
+            has_return: true,
+            term_kind: |pgo|::TERM_NONE,
+            taken_or_jump: 0u64,
+            fallthrough: 0u64,
+            can_flip: false
+        }
+    ];
+    let diamond_cold_count: u64 = |pgo|::propagate_cold_blocks_kahn_in_place(
+        @diamond_blocks[..],
+        6u64,
+        @mutable is_cold[0u64..6u64],
+        @mutable rem_warm[0u64..6u64],
+        @mutable pred_offsets[0u64..7u64],
+        @mutable pred_targets[0u64..12u64],
+        @mutable worklist[0u64..6u64]
+    );
+    require_ok(diamond_cold_count == 3u64);
+    require_ok(!is_cold[0u64] && is_cold[1u64] && !is_cold[2u64] && is_cold[3u64] && is_cold[4u64] && !is_cold[5u64]);
+    // Verify exact CSR for B4: predecessors [1, 2, 3] in ascending order.
+    require_ok(pred_offsets[4u64] == 3u64 && pred_offsets[5u64] == 6u64 && pred_offsets[6u64] == 7u64);
+    require_ok(pred_targets[3u64] == 1u64 && pred_targets[4u64] == 2u64 && pred_targets[5u64] == 3u64);
+
+    // 3. Entry preservation: even when every successor of B0 is cold, B0 stays warm.
+    let all_cold_succs: [|pgo|::BlockSummary; 3] = [
+        |pgo|::BlockSummary {
+            block_id: 0u32,
+            directly_cold: true,
+            has_call: false,
+            has_return: false,
+            term_kind: |pgo|::TERM_FALLTHROUGH,
+            taken_or_jump: 0u64,
+            fallthrough: 1u64,
+            can_flip: false
+        },
+        |pgo|::BlockSummary {
+            block_id: 1u32,
+            directly_cold: false,
+            has_call: false,
+            has_return: false,
+            term_kind: |pgo|::TERM_JUMP,
+            taken_or_jump: 2u64,
+            fallthrough: 0u64,
+            can_flip: false
+        },
+        |pgo|::BlockSummary {
+            block_id: 2u32,
+            directly_cold: true,
+            has_call: false,
+            has_return: false,
+            term_kind: |pgo|::TERM_NONE,
+            taken_or_jump: 0u64,
+            fallthrough: 0u64,
+            can_flip: false
+        }
+    ];
+    let entry_cold_count: u64 = |pgo|::propagate_cold_blocks_kahn_in_place(
+        @all_cold_succs[..],
+        3u64,
+        @mutable is_cold[0u64..3u64],
+        @mutable rem_warm[0u64..3u64],
+        @mutable pred_offsets[0u64..4u64],
+        @mutable pred_targets[0u64..6u64],
+        @mutable worklist[0u64..3u64]
+    );
+    require_ok(entry_cold_count == 2u64 && !is_cold[0u64] && is_cold[1u64] && is_cold[2u64]);
 }
