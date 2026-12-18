@@ -2580,3 +2580,216 @@ public machine test_caller_ranges_forwarding_heapsort_large_inputs()
     assert_true(uniq_callers == 32u64);
     assert_true(out_machines[0u64] == 100u64 && out_machines[31u64] == 131u64);
 }
+
+machine fill_large_caller_range_sites(
+    vregs: @mutable [|cr|::VirtualRegisterRow],
+    call_args: @mutable [|cr|::LegalizedScalarArgRow],
+    reached_scalars: @mutable [u64],
+    operands: @mutable [|cr|::SelectedOperandRow],
+    call_insts: @mutable [|cr|::SelectedCallInstRow],
+    call_contracts: @mutable [|cr|::SelectedCallContractRow],
+    reached: @mutable [|cr|::ReachedInvocationRow],
+    reg_ranges: @mutable [|cr|::RegisterRangeEntry],
+    count: u64,
+    index: u64
+)
+    requires count <= 64u64
+    requires count < vregs.length
+    requires count <= call_args.length
+    requires count <= reached_scalars.length
+    requires count <= operands.length
+    requires count <= call_insts.length
+    requires count <= call_contracts.length
+    requires count <= reached.length
+    requires count < reg_ranges.length
+    requires index <= count
+    terminates by count - index
+{
+    match index == count {
+        true -> {},
+        false -> {
+            let reverse_slot: u64 = (count - 1u64) - index;
+            let src_val: u64 = 1000u64 + index;
+            let vreg_id: u64 = 100u64 + index;
+            let op_id: u64 = 500u64 + index;
+            let inst_id: u64 = 700u64 + index;
+            let rev_inst_id: u64 = 700u64 + reverse_slot;
+
+            vregs[index] = |cr|::VirtualRegisterRow {
+                machine_id: 1u64,
+                vreg_id: vreg_id,
+                origin_kind: |cr|::VREG_ORIGIN_INST_RESULT,
+                parameter_index: 0u64,
+                source_value: src_val,
+                scalar_type: 1u64,
+                class_id: 0u64,
+                has_entry_fixed_view: false,
+                entry_fixed_view: 0u64
+            };
+            call_args[index] = |cr|::LegalizedScalarArgRow {
+                is_scalar: true,
+                source_value: src_val,
+                source_scalar_type: 1u64,
+                location_count: 1u64,
+                is_register_location: true,
+                value_byte_offset: 0u64,
+                location_byte_size: 8u64,
+                shape_byte_size: 8u64,
+                register_id: 1u64
+            };
+            reached_scalars[index] = src_val;
+            operands[index] = |cr|::SelectedOperandRow {
+                access: |cr|::OP_ACCESS_USE,
+                vreg_id: vreg_id,
+                class_id: 0u64,
+                has_fixed_view: true,
+                fixed_view: 10u64
+            };
+            // Reverse order in call_insts so sort_site_inputs exercises full heapsort.
+            call_insts[index] = |cr|::SelectedCallInstRow {
+                caller_machine: 1u64,
+                instruction_id: rev_inst_id,
+                callee_machine: 2u64,
+                operands_start: reverse_slot,
+                operands_len: 1u64
+            };
+            call_contracts[index] = |cr|::SelectedCallContractRow {
+                caller_machine: 1u64,
+                instruction_id: inst_id,
+                owner_is_operation: true,
+                operation_id: op_id,
+                call_target_is_machine: true,
+                call_target_machine: 2u64,
+                call_origin_is_authored: true,
+                inline_path_len: 0u64,
+                args_start: index,
+                args_len: 1u64
+            };
+            reached[index] = |cr|::ReachedInvocationRow {
+                caller_machine: 1u64,
+                operation_id: op_id,
+                targets_resolved: true,
+                target_is_declaration: true,
+                target_machine: 2u64,
+                selected_machine_count: 1u64,
+                selected_machine_0: 2u64,
+                invocation_target_is_machine: true,
+                invocation_target_machine: 2u64,
+                scalar_args_start: index,
+                scalar_args_len: 1u64
+            };
+            reg_ranges[index] = |cr|::RegisterRangeEntry {
+                machine_id: 1u64,
+                vreg_id: vreg_id,
+                has_range: true,
+                range: |cr|::CallerRange {
+                    min_v: |cr|::s128_from_u64(10u64 + index),
+                    max_v: |cr|::s128_from_u64(20u64 + index)
+                }
+            };
+            fill_large_caller_range_sites(vregs, call_args, reached_scalars, operands, call_insts, call_contracts, reached, reg_ranges, count, index + 1u64)
+        }
+    }
+}
+
+public machine test_caller_ranges_large_reverse_sites_heapsort()
+    satisfies SelectionConstraintsAndInputsTests::run
+    crashes? Trap
+{
+    let full_u64: |cr|::CallerRange = |cr|::CallerRange {
+        min_v: |cr|::s128_from_u64(0u64),
+        max_v: |cr|::s128_from_u64(18446744073709551615u64)
+    };
+    let expected_narrow: |cr|::CallerRange = |cr|::CallerRange {
+        min_v: |cr|::s128_from_u64(10u64),
+        max_v: |cr|::s128_from_u64(67u64)
+    };
+    let reg_env: [|cr|::RegViewMapRow; 1] = [|cr|::RegViewMapRow { register_id: 1u64, fixed_view: 10u64 }];
+    let callee_contracts: [|cr|::CalleeContractRow; 2] = [
+        |cr|::CalleeContractRow { machine_id: 1u64, requires_entry_integer_normalization: true },
+        |cr|::CalleeContractRow {
+            machine_id: 2u64,
+            requires_entry_integer_normalization: false
+        }
+    ];
+
+    mutable vregs: [|cr|::VirtualRegisterRow; 49];
+    mutable call_args: [|cr|::LegalizedScalarArgRow; 48];
+    mutable reached_scalars: [u64; 48];
+    mutable operands: [|cr|::SelectedOperandRow; 48];
+    mutable call_insts: [|cr|::SelectedCallInstRow; 48];
+    mutable call_contracts: [|cr|::SelectedCallContractRow; 48];
+    mutable reached: [|cr|::ReachedInvocationRow; 48];
+    mutable reg_ranges: [|cr|::RegisterRangeEntry; 49];
+
+    fill_large_caller_range_sites(
+        @mutable vregs[..],
+        @mutable call_args[..],
+        @mutable reached_scalars[..],
+        @mutable operands[..],
+        @mutable call_insts[..],
+        @mutable call_contracts[..],
+        @mutable reached[..],
+        @mutable reg_ranges[..],
+        48u64,
+        0u64
+    );
+    vregs[48u64] = |cr|::VirtualRegisterRow {
+        machine_id: 2u64,
+        vreg_id: 0u64,
+        origin_kind: |cr|::VREG_ORIGIN_ENTRY_PARAM,
+        parameter_index: 0u64,
+        source_value: 9999u64,
+        scalar_type: 1u64,
+        class_id: 0u64,
+        has_entry_fixed_view: true,
+        entry_fixed_view: 10u64
+    };
+    reg_ranges[48u64] = |cr|::RegisterRangeEntry {
+        machine_id: 2u64,
+        vreg_id: 0u64,
+        has_range: true,
+        range: full_u64
+    };
+
+    mutable site_scratch: [|cr|::JoinSiteInput; 48];
+    mutable updates_scratch: [|cr|::RangeUpdate; 8];
+
+    // Positive: 48 reverse-ordered incoming call sites narrow [0, u64::MAX] to [10, 67].
+    let ok_res: |cr|::RefineResult = |cr|::refine_private_caller_ranges(
+        @mutable reg_ranges[..],
+        @callee_contracts[..],
+        @call_insts[..],
+        @call_contracts[..],
+        @call_args[..],
+        @reached[..],
+        @reached_scalars[..],
+        @operands[..],
+        @reg_env[..],
+        @vregs[..],
+        @mutable site_scratch[..],
+        @mutable updates_scratch[..]
+    );
+    assert_true(ok_res.ok && ok_res.updates_applied == 1u64);
+    assert_true(|cr|::caller_range_eq(reg_ranges[48u64].range, expected_narrow));
+
+    // Negative twin: duplicate call site operation_id rejects refinement (no update applied).
+    reg_ranges[48u64].range = full_u64;
+    call_contracts[47u64].operation_id = call_contracts[12u64].operation_id;
+    let dup_res: |cr|::RefineResult = |cr|::refine_private_caller_ranges(
+        @mutable reg_ranges[..],
+        @callee_contracts[..],
+        @call_insts[..],
+        @call_contracts[..],
+        @call_args[..],
+        @reached[..],
+        @reached_scalars[..],
+        @operands[..],
+        @reg_env[..],
+        @vregs[..],
+        @mutable site_scratch[..],
+        @mutable updates_scratch[..]
+    );
+    assert_true(dup_res.ok && dup_res.updates_applied == 0u64);
+    assert_true(|cr|::caller_range_eq(reg_ranges[48u64].range, full_u64));
+}
