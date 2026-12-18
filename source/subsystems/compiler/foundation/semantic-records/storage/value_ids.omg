@@ -110,6 +110,14 @@ public data WalkPendingItem [copy] {
     list_end: u16;
 }
 
+public data WalkScratchCounts [copy] {
+    visited_value_len: u64;
+    visited_scalar_len: u64;
+    visited_math_len: u64;
+    synthetic_math_value_count: u64;
+    overflowed: bool;
+}
+
 public data WalkScratch {
     pending: [WalkPendingItem; 64];
     visited_values: [u64; 32];
@@ -174,17 +182,75 @@ public machine zero_full_prop_node(
     }
 }
 
+public machine full_prop_push_into(
+    nodes: @mutable [FullPropNode],
+    node_len: @mutable u64,
+    node: FullPropNode
+) -> PropBuildResult {
+    let slot: u64 = $node_len;
+    match slot >= nodes.length || slot > 65535u64 {
+        true -> PropBuildResult { some: false, node_index: 0u16 },
+        false -> {
+            nodes[slot] = node;
+            $node_len = slot + 1u64;
+            PropBuildResult { some: true, node_index: slot as u16 }
+        }
+    }
+}
+
 public machine full_prop_push(
     arena: @mutable FullPropArena,
     node: FullPropNode
 ) -> PropBuildResult {
-    match arena.node_len >= MAX_FULL_PROP_NODES {
+    full_prop_push_into(@mutable arena.nodes[..], @mutable arena.node_len, node)
+}
+
+public machine full_prop_push_nary_into(
+    nodes: @mutable [FullPropNode],
+    node_len: @mutable u64,
+    children: @mutable [u16],
+    child_len: @mutable u64,
+    kind: u8,
+    members: @[u16]
+) -> PropBuildResult {
+    let start: u64 = $child_len;
+    match start > children.length || members.length > children.length - start || start > 65535u64 || members.length > 65535u64 || start + members.length > 65535u64 {
         true -> PropBuildResult { some: false, node_index: 0u16 },
         false -> {
-            let slot: u64 = arena.node_len;
-            arena.nodes[slot] = node;
-            arena.node_len = slot + 1u64;
-            PropBuildResult { some: true, node_index: slot as u16 }
+            copy_members(children, members, start, 0u64);
+            $child_len = start + members.length;
+            mutable node: FullPropNode = zero_full_prop_node();
+            node.kind = kind;
+            node.child_start = start as u16;
+            node.child_len = members.length as u16;
+            let result: PropBuildResult = full_prop_push_into(nodes, node_len, node);
+            match result.some {
+                true -> result,
+                false -> {
+                    $child_len = start;
+                    result
+                }
+            }
+        }
+    }
+
+    machine copy_members(
+        out: @mutable [u16],
+        source: @[u16],
+        base: u64,
+        offset: u64
+    )
+        requires base <= out.length && offset <= source.length && source.length <= out.length - base
+        terminates by source.length - offset
+    {
+        match offset < source.length {
+            false -> done(),
+            true -> {
+                out[base + offset] = source[offset];
+                copy_members(out, source, base, offset + 1u64)
+            }
+        }
+        machine done() {
         }
     }
 }
@@ -194,44 +260,56 @@ public machine full_prop_push_nary(
     kind: u8,
     members: @[u16]
 ) -> PropBuildResult {
-    match arena.child_len > MAX_FULL_PROP_CHILDREN || members.length > MAX_FULL_PROP_CHILDREN || members.length > MAX_FULL_PROP_CHILDREN - arena.child_len {
+    full_prop_push_nary_into(@mutable arena.nodes[..], @mutable arena.node_len, @mutable arena.children[..], @mutable arena.child_len, kind, members)
+}
+
+public machine full_prop_push_decl_identity_into(
+    nodes: @mutable [FullPropNode],
+    node_len: @mutable u64,
+    scalar_refs: @mutable [u16],
+    scalar_ref_len: @mutable u64,
+    clause_digest_id: u64,
+    has_opaque_operand: bool,
+    scalar_inputs: @[u16]
+) -> PropBuildResult {
+    let start: u64 = $scalar_ref_len;
+    match start > scalar_refs.length || scalar_inputs.length > scalar_refs.length - start || start > 65535u64 || scalar_inputs.length > 65535u64
+            || start + scalar_inputs.length > 65535u64 {
         true -> PropBuildResult { some: false, node_index: 0u16 },
         false -> {
-            let start: u64 = arena.child_len;
-            copy_members(arena, members, start, 0u64);
-            arena.child_len = start + members.length;
+            copy_refs(scalar_refs, scalar_inputs, start, 0u64);
+            $scalar_ref_len = start + scalar_inputs.length;
             mutable node: FullPropNode = zero_full_prop_node();
-            node.kind = kind;
+            node.kind = FULL_PROP_DECLARATION_IDENTITY;
+            node.identifier = clause_digest_id;
+            node.has_opaque_operand = has_opaque_operand;
             node.child_start = start as u16;
-            node.child_len = members.length as u16;
-            let result: PropBuildResult = full_prop_push(arena, node);
+            node.child_len = scalar_inputs.length as u16;
+            let result: PropBuildResult = full_prop_push_into(nodes, node_len, node);
             match result.some {
                 true -> result,
                 false -> {
-                    arena.child_len = start;
+                    $scalar_ref_len = start;
                     result
                 }
             }
         }
     }
 
-    machine copy_members(
-        arena: @mutable FullPropArena,
+    machine copy_refs(
+        out: @mutable [u16],
         source: @[u16],
         base: u64,
         offset: u64
     )
-        requires base <= MAX_FULL_PROP_CHILDREN
-            && source.length <= MAX_FULL_PROP_CHILDREN
-            && offset <= source.length
-            && base <= MAX_FULL_PROP_CHILDREN - source.length
+        requires base <= out.length && offset <= source.length && source.length <= out.length - base
         terminates by source.length - offset
     {
         match offset < source.length {
             false -> done(),
             true -> {
-                arena.children[base + offset] = source[offset];
-                copy_members(arena, source, base, offset + 1u64)
+                out[base + offset] = source[offset];
+                copy_refs(out, source, base, offset + 1u64)
             }
         }
         machine done() {
@@ -245,102 +323,75 @@ public machine full_prop_push_decl_identity(
     has_opaque_operand: bool,
     scalar_inputs: @[u16]
 ) -> PropBuildResult {
-    match arena.scalar_ref_len > MAX_FULL_PROP_SCALAR_REFS || scalar_inputs.length > MAX_FULL_PROP_SCALAR_REFS || scalar_inputs.length > MAX_FULL_PROP_SCALAR_REFS - arena.scalar_ref_len {
-        true -> PropBuildResult { some: false, node_index: 0u16 },
-        false -> {
-            let start: u64 = arena.scalar_ref_len;
-            copy_refs(arena, scalar_inputs, start, 0u64);
-            arena.scalar_ref_len = start + scalar_inputs.length;
-            mutable node: FullPropNode = zero_full_prop_node();
-            node.kind = FULL_PROP_DECLARATION_IDENTITY;
-            node.identifier = clause_digest_id;
-            node.has_opaque_operand = has_opaque_operand;
-            node.child_start = start as u16;
-            node.child_len = scalar_inputs.length as u16;
-            let result: PropBuildResult = full_prop_push(arena, node);
-            match result.some {
-                true -> result,
-                false -> {
-                    arena.scalar_ref_len = start;
-                    result
-                }
-            }
-        }
-    }
-
-    machine copy_refs(
-        arena: @mutable FullPropArena,
-        source: @[u16],
-        base: u64,
-        offset: u64
+    full_prop_push_decl_identity_into(
+        @mutable arena.nodes[..],
+        @mutable arena.node_len,
+        @mutable arena.scalar_refs[..],
+        @mutable arena.scalar_ref_len,
+        clause_digest_id,
+        has_opaque_operand,
+        scalar_inputs
     )
-        requires base <= MAX_FULL_PROP_SCALAR_REFS
-            && source.length <= MAX_FULL_PROP_SCALAR_REFS
-            && offset <= source.length
-            && base <= MAX_FULL_PROP_SCALAR_REFS - source.length
-        terminates by source.length - offset
-    {
-        match offset < source.length {
-            false -> done(),
-            true -> {
-                arena.scalar_refs[base + offset] = source[offset];
-                copy_refs(arena, source, base, offset + 1u64)
-            }
-        }
-        machine done() {
-        }
-    }
 }
 
 // ---------------------------------------------------------------------------
 // ValueId occurrence set & remap table operations
 // ---------------------------------------------------------------------------
 
-public machine value_set_contains(
-    set: @ValueIdOccurrenceSet,
+public machine value_set_contains_slice(
+    ids: @[u64],
+    len: u64,
     value_id: u64
 ) -> bool {
-    match set.len > MAX_VALUE_ID_ENTRIES {
+    match len > ids.length {
         true -> false,
-        false -> scan(set, value_id, 0u64, set.len)
+        false -> scan(ids, value_id, 0u64, len)
     }
 
     machine scan(
-        set: @ValueIdOccurrenceSet,
+        ids: @[u64],
         value_id: u64,
         entry_index: u64,
         limit: u64
     ) -> bool
-        requires entry_index <= limit && limit <= MAX_VALUE_ID_ENTRIES
+        requires entry_index <= limit && limit <= ids.length
         terminates by limit - entry_index
     {
         match entry_index < limit {
             false -> false,
             true ->
-                match set.ids[entry_index] == value_id {
+                match ids[entry_index] == value_id {
                     true -> true,
-                    false -> scan(set, value_id, entry_index + 1u64, limit)
+                    false -> scan(ids, value_id, entry_index + 1u64, limit)
                 }
         }
     }
 }
 
-public machine value_set_insert(
-    set: @mutable ValueIdOccurrenceSet,
+public machine value_set_contains(
+    set: @ValueIdOccurrenceSet,
     value_id: u64
 ) -> bool {
-    match set.len > MAX_VALUE_ID_ENTRIES {
+    value_set_contains_slice(@set.ids[..], set.len, value_id)
+}
+
+public machine value_set_insert_into(
+    ids: @mutable [u64],
+    len: @mutable u64,
+    value_id: u64
+) -> bool {
+    let cur: u64 = $len;
+    match cur > ids.length {
         true -> false,
         false ->
-            match value_set_contains(set, value_id) {
+            match value_set_contains_slice(@ids[..], cur, value_id) {
                 true -> true,
                 false ->
-                    match set.len >= MAX_VALUE_ID_ENTRIES {
+                    match cur >= ids.length {
                         true -> false,
                         false -> {
-                            let slot: u64 = set.len;
-                            set.ids[slot] = value_id;
-                            set.len = slot + 1u64;
+                            ids[cur] = value_id;
+                            $len = cur + 1u64;
                             true
                         }
                     }
@@ -348,30 +399,93 @@ public machine value_set_insert(
     }
 }
 
-public machine value_set_union_into(
-    target: @mutable ValueIdOccurrenceSet,
-    other: @ValueIdOccurrenceSet
+public machine value_set_insert(
+    set: @mutable ValueIdOccurrenceSet,
+    value_id: u64
 ) -> bool {
-    match other.len > MAX_VALUE_ID_ENTRIES || target.len > MAX_VALUE_ID_ENTRIES {
+    value_set_insert_into(@mutable set.ids[..], @mutable set.len, value_id)
+}
+
+public machine value_set_union_slice_into(
+    target_ids: @mutable [u64],
+    target_len: @mutable u64,
+    other_ids: @[u64],
+    other_len: u64
+) -> bool {
+    match other_len > other_ids.length || $target_len > target_ids.length {
         true -> false,
-        false -> scan(target, other, 0u64, other.len)
+        false -> scan(target_ids, target_len, other_ids, 0u64, other_len)
     }
 
     machine scan(
-        target: @mutable ValueIdOccurrenceSet,
-        other: @ValueIdOccurrenceSet,
+        target_ids: @mutable [u64],
+        target_len: @mutable u64,
+        other_ids: @[u64],
         entry_index: u64,
         limit: u64
     ) -> bool
-        requires entry_index <= limit && limit <= MAX_VALUE_ID_ENTRIES
+        requires entry_index <= limit && limit <= other_ids.length
         terminates by limit - entry_index
     {
         match entry_index < limit {
             false -> true,
             true ->
-                match value_set_insert(target, other.ids[entry_index]) {
-                    true -> scan(target, other, entry_index + 1u64, limit),
+                match value_set_insert_into(target_ids, target_len, other_ids[entry_index]) {
+                    true -> scan(target_ids, target_len, other_ids, entry_index + 1u64, limit),
                     false -> false
+                }
+        }
+    }
+}
+
+public machine value_set_union_into(
+    target: @mutable ValueIdOccurrenceSet,
+    other: @ValueIdOccurrenceSet
+) -> bool {
+    value_set_union_slice_into(@mutable target.ids[..], @mutable target.len, @other.ids[..], other.len)
+}
+
+public machine remap_table_insert_into(
+    entries: @mutable [ValueIdRemapEntry],
+    len: @mutable u64,
+    old_id: u64,
+    new_id: u64
+) -> bool {
+    let limit: u64 = $len;
+    match limit > entries.length {
+        true -> false,
+        false -> scan(entries, len, old_id, new_id, 0u64, limit)
+    }
+
+    machine scan(
+        entries: @mutable [ValueIdRemapEntry],
+        len: @mutable u64,
+        old_id: u64,
+        new_id: u64,
+        entry_index: u64,
+        limit: u64
+    ) -> bool
+        requires entry_index <= limit && limit <= entries.length
+        terminates by limit - entry_index
+    {
+        match entry_index < limit {
+            true ->
+                match entries[entry_index].old_id == old_id {
+                    true -> {
+                        entries[entry_index].new_id = new_id;
+                        true
+                    },
+                    false -> scan(entries, len, old_id, new_id, entry_index + 1u64, limit)
+                },
+            false ->
+                match $len >= entries.length {
+                    true -> false,
+                    false -> {
+                        let slot: u64 = $len;
+                        entries[slot] = ValueIdRemapEntry { old_id: old_id, new_id: new_id };
+                        $len = slot + 1u64;
+                        true
+                    }
                 }
         }
     }
@@ -382,43 +496,7 @@ public machine remap_table_insert(
     old_id: u64,
     new_id: u64
 ) -> bool {
-    let limit: u64 = table.len;
-    match limit > MAX_REMAP_ENTRIES {
-        true -> false,
-        false -> scan(table, old_id, new_id, 0u64, limit)
-    }
-
-    machine scan(
-        table: @mutable ValueIdRemapTable,
-        old_id: u64,
-        new_id: u64,
-        entry_index: u64,
-        limit: u64
-    ) -> bool
-        requires entry_index <= limit && limit <= MAX_REMAP_ENTRIES
-        terminates by limit - entry_index
-    {
-        match entry_index < limit {
-            true ->
-                match table.entries[entry_index].old_id == old_id {
-                    true -> {
-                        table.entries[entry_index].new_id = new_id;
-                        true
-                    },
-                    false -> scan(table, old_id, new_id, entry_index + 1u64, limit)
-                },
-            false ->
-                match table.len >= MAX_REMAP_ENTRIES {
-                    true -> false,
-                    false -> {
-                        let slot: u64 = table.len;
-                        table.entries[slot] = ValueIdRemapEntry { old_id: old_id, new_id: new_id };
-                        table.len = slot + 1u64;
-                        true
-                    }
-                }
-        }
-    }
+    remap_table_insert_into(@mutable table.entries[..], @mutable table.len, old_id, new_id)
 }
 
 public data RemapApplyResult [copy] {
@@ -426,40 +504,68 @@ public data RemapApplyResult [copy] {
     value: u64;
 }
 
-public machine remap_table_try_apply(
-    table: @ValueIdRemapTable,
+public machine remap_table_try_apply_slice(
+    entries: @[ValueIdRemapEntry],
+    len: u64,
+    use_offset: bool,
+    add_offset: u64,
     value_id: u64
 ) -> RemapApplyResult {
-    match table.use_offset {
+    match use_offset {
         true ->
-            match table.add_offset <= 18446744073709551615u64 - value_id {
-                true -> RemapApplyResult { ok: true, value: value_id + table.add_offset },
+            match add_offset <= 18446744073709551615u64 - value_id {
+                true -> RemapApplyResult { ok: true, value: value_id + add_offset },
                 false -> RemapApplyResult { ok: false, value: 0u64 }
             },
         false ->
-            match table.len > MAX_REMAP_ENTRIES {
+            match len > entries.length {
                 true -> RemapApplyResult { ok: false, value: 0u64 },
-                false -> RemapApplyResult { ok: true, value: lookup(table, value_id, 0u64, table.len) }
+                false -> RemapApplyResult { ok: true, value: lookup(entries, value_id, 0u64, len) }
             }
     }
 
     machine lookup(
-        table: @ValueIdRemapTable,
+        entries: @[ValueIdRemapEntry],
         value_id: u64,
         entry_index: u64,
         limit: u64
     ) -> u64
-        requires entry_index <= limit && limit <= MAX_REMAP_ENTRIES
+        requires entry_index <= limit && limit <= entries.length
         terminates by limit - entry_index
     {
         match entry_index < limit {
             false -> value_id,
             true ->
-                match table.entries[entry_index].old_id == value_id {
-                    true -> table.entries[entry_index].new_id,
-                    false -> lookup(table, value_id, entry_index + 1u64, limit)
+                match entries[entry_index].old_id == value_id {
+                    true -> entries[entry_index].new_id,
+                    false -> lookup(entries, value_id, entry_index + 1u64, limit)
                 }
         }
+    }
+}
+
+public machine remap_table_try_apply(
+    table: @ValueIdRemapTable,
+    value_id: u64
+) -> RemapApplyResult {
+    remap_table_try_apply_slice(@table.entries[..], table.len, table.use_offset, table.add_offset, value_id)
+}
+
+public machine remap_table_apply_slice(
+    entries: @[ValueIdRemapEntry],
+    len: u64,
+    use_offset: bool,
+    add_offset: u64,
+    value_id: u64
+) -> u64 {
+    let applied: RemapApplyResult = remap_table_try_apply_slice(entries, len, use_offset, add_offset, value_id);
+    match applied.ok {
+        true -> applied.value,
+        false ->
+            match use_offset {
+                true -> 18446744073709551615u64,
+                false -> value_id
+            }
     }
 }
 
@@ -467,15 +573,7 @@ public machine remap_table_apply(
     table: @ValueIdRemapTable,
     value_id: u64
 ) -> u64 {
-    let applied: RemapApplyResult = remap_table_try_apply(table, value_id);
-    match applied.ok {
-        true -> applied.value,
-        false ->
-            match table.use_offset {
-                true -> 18446744073709551615u64,
-                false -> value_id
-            }
-    }
+    remap_table_apply_slice(@table.entries[..], table.len, table.use_offset, table.add_offset, value_id)
 }
 
 data PropChildSpan [copy] {
@@ -484,20 +582,21 @@ data PropChildSpan [copy] {
     end: u16;
 }
 
-machine prop_child_span_valid(
-    props: @FullPropArena,
+machine prop_child_span_valid_slice(
+    prop_nodes: @[FullPropNode],
+    prop_children_len: u64,
     prop_idx: u64
 ) -> PropChildSpan
-    requires prop_idx < MAX_FULL_PROP_NODES
+    requires prop_idx < prop_nodes.length
 {
-    let start: u16 = props.nodes[prop_idx].child_start;
-    let len: u16 = props.nodes[prop_idx].child_len;
+    let start: u16 = prop_nodes[prop_idx].child_start;
+    let len: u16 = prop_nodes[prop_idx].child_len;
     let start_u64: u64 = start as u64;
     let len_u64: u64 = len as u64;
-    match props.child_len <= MAX_FULL_PROP_CHILDREN && start_u64 <= props.child_len && len_u64 <= props.child_len - start_u64 && start <= 32u16
-            && len <= 32u16 {
+    let end_u64: u64 = start_u64 + len_u64;
+    match start_u64 <= prop_children_len && len_u64 <= prop_children_len - start_u64 && end_u64 <= 65535u64 {
         false -> PropChildSpan { ok: false, start: 0u16, end: 0u16 },
-        true -> PropChildSpan { ok: true, start: start, end: start + len }
+        true -> PropChildSpan { ok: true, start: start, end: end_u64 as u16 }
     }
 }
 
@@ -505,123 +604,160 @@ machine prop_child_span_valid(
 // Occurrence-order walk (`value_ids.rs` 1:1)
 // ---------------------------------------------------------------------------
 
-machine push_pending(
-    scratch: @mutable WalkScratch,
+machine push_pending_slice(
+    pending: @mutable [WalkPendingItem],
+    counts: @mutable WalkScratchCounts,
     stack_len: u64,
     item: WalkPendingItem
 ) -> u64
-    ensures result <= MAX_WALK_STACK
+    ensures result <= pending.length
 {
-    match stack_len < MAX_WALK_STACK {
+    match stack_len < pending.length {
         true -> {
-            scratch.pending[stack_len] = item;
+            pending[stack_len] = item;
             stack_len + 1u64
         },
         false -> {
-            scratch.overflowed = true;
-            MAX_WALK_STACK
+            counts.overflowed = true;
+            pending.length
         }
     }
 }
 
-machine record_value_id(
-    scratch: @mutable WalkScratch,
+machine record_value_id_slice(
+    visited_values: @mutable [u64],
+    counts: @mutable WalkScratchCounts,
     value_id: u64
 ) {
-    match scratch.visited_value_len < MAX_VALUE_ID_ENTRIES {
+    let slot: u64 = counts.visited_value_len;
+    match slot < visited_values.length {
         true -> {
-            let slot: u64 = scratch.visited_value_len;
-            scratch.visited_values[slot] = value_id;
-            scratch.visited_value_len = slot + 1u64;
+            visited_values[slot] = value_id;
+            counts.visited_value_len = slot + 1u64;
         },
         false -> {
-            scratch.overflowed = true;
+            counts.overflowed = true;
         }
     };
 }
 
-machine record_scalar_node(
-    scratch: @mutable WalkScratch,
+machine record_scalar_node_slice(
+    visited_scalars: @mutable [u16],
+    counts: @mutable WalkScratchCounts,
     scalar_node: u16
 ) {
-    match scratch.visited_scalar_len < MAX_VALUE_ID_ENTRIES {
+    let slot: u64 = counts.visited_scalar_len;
+    match slot < visited_scalars.length {
         true -> {
-            let slot: u64 = scratch.visited_scalar_len;
-            scratch.visited_scalars[slot] = scalar_node;
-            scratch.visited_scalar_len = slot + 1u64;
+            visited_scalars[slot] = scalar_node;
+            counts.visited_scalar_len = slot + 1u64;
         },
         false -> {
-            scratch.overflowed = true;
+            counts.overflowed = true;
         }
     };
 }
 
-machine record_math_node(
-    scratch: @mutable WalkScratch,
+machine record_math_node_slice(
+    visited_maths: @mutable [u16],
+    counts: @mutable WalkScratchCounts,
     math_node: u16
 ) {
-    match scratch.visited_math_len < MAX_VALUE_ID_ENTRIES {
+    let slot: u64 = counts.visited_math_len;
+    match slot < visited_maths.length {
         true -> {
-            let slot: u64 = scratch.visited_math_len;
-            scratch.visited_maths[slot] = math_node;
-            scratch.visited_math_len = slot + 1u64;
+            visited_maths[slot] = math_node;
+            counts.visited_math_len = slot + 1u64;
         },
         false -> {
-            scratch.overflowed = true;
+            counts.overflowed = true;
         }
     };
 }
 
-// Shared core walk mirroring `walk_iterative` in `value_ids.rs`:
+// Shared core walk mirroring `walk_iterative` in `value_ids.rs` over caller-owned slices:
 // - `start_kind`: PENDING_PROP, PENDING_SCALAR, or PENDING_MATH
 // - `bounded`: if true, decrements `budget` on every non-list node visit and returns WALK_STATUS_EXHAUSTED on 0
 // - `stop_on_match`: if true, stops immediately when a visited `ValueId == match_target_id`
-machine run_occurrence_walk(
-    props: @FullPropArena,
-    maths: @|scalar_terms|::MathArena,
-    scalars: @|scalar_terms|::FullScalarArena,
+machine run_occurrence_walk_into(
+    prop_nodes: @[FullPropNode],
+    prop_children: @[u16],
+    prop_scalar_refs: @[u16],
+    math_nodes: @[|scalar_terms|::MathNode],
+    scalar_nodes: @[|scalar_terms|::FullScalarNode],
+    scalar_projections: @[|scalar_terms|::ScalarReadProjectionEntry],
+    scalar_arguments: @[u16],
     start_kind: u8,
     start_index: u16,
     bounded: bool,
     initial_budget: u64,
     stop_on_match: bool,
     match_target_id: u64,
-    scratch: @mutable WalkScratch
+    step_budget: u64,
+    pending: @mutable [WalkPendingItem],
+    visited_values: @mutable [u64],
+    visited_scalars: @mutable [u16],
+    visited_maths: @mutable [u16],
+    counts: @mutable WalkScratchCounts
 ) -> WalkResult {
-    scratch.visited_value_len = 0u64;
-    scratch.visited_scalar_len = 0u64;
-    scratch.visited_math_len = 0u64;
-    scratch.synthetic_math_value_count = 0u64;
-    scratch.overflowed = false;
-    scratch.pending[0u64] = WalkPendingItem {
-        kind: start_kind,
-        node_index: start_index,
-        list_cursor: 0u16,
-        list_end: 0u16
-    };
-    let step_cap: u64 = match bounded && initial_budget < MAX_WALK_STEPS_UNBOUNDED {
-        true -> initial_budget + MAX_WALK_STACK + 1u64,
-        false -> MAX_WALK_STEPS_UNBOUNDED
-    };
-    walk_loop(props, maths, scalars, bounded, initial_budget, stop_on_match, match_target_id, true, scratch, 1u64, step_cap)
+    counts.visited_value_len = 0u64;
+    counts.visited_scalar_len = 0u64;
+    counts.visited_math_len = 0u64;
+    counts.synthetic_math_value_count = 0u64;
+    counts.overflowed = false;
+    match pending.length == 0u64 {
+        true -> {
+            counts.overflowed = true;
+            finish(WALK_STATUS_EXHAUSTED, false, false, 0u64, counts)
+        },
+        false -> {
+            pending[0u64] = WalkPendingItem {
+                kind: start_kind,
+                node_index: start_index,
+                list_cursor: 0u16,
+                list_end: 0u16
+            };
+            walk_loop(
+                prop_nodes,
+                prop_children,
+                prop_scalar_refs,
+                math_nodes,
+                scalar_nodes,
+                scalar_projections,
+                scalar_arguments,
+                bounded,
+                initial_budget,
+                stop_on_match,
+                match_target_id,
+                true,
+                pending,
+                visited_values,
+                visited_scalars,
+                visited_maths,
+                counts,
+                1u64,
+                step_budget
+            )
+        }
+    }
 
     machine finish(
         status: u8,
         complete: bool,
         matched: bool,
         budget: u64,
-        scratch: @WalkScratch
+        counts: @WalkScratchCounts
     ) -> WalkResult {
-        match scratch.overflowed && status != WALK_STATUS_STOPPED {
+        match counts.overflowed && status != WALK_STATUS_STOPPED {
             true ->
                 WalkResult {
                     status: WALK_STATUS_EXHAUSTED,
                     complete: false,
                     matched: false,
                     remaining_budget: 0u64,
-                    visited_value_count: scratch.visited_value_len,
-                    visited_scalar_count: scratch.visited_scalar_len,
-                    visited_math_count: scratch.visited_math_len
+                    visited_value_count: counts.visited_value_len,
+                    visited_scalar_count: counts.visited_scalar_len,
+                    visited_math_count: counts.visited_math_len
                 },
             false ->
                 WalkResult {
@@ -629,75 +765,99 @@ machine run_occurrence_walk(
                     complete: complete,
                     matched: matched,
                     remaining_budget: budget,
-                    visited_value_count: scratch.visited_value_len,
-                    visited_scalar_count: scratch.visited_scalar_len,
-                    visited_math_count: scratch.visited_math_len
+                    visited_value_count: counts.visited_value_len,
+                    visited_scalar_count: counts.visited_scalar_len,
+                    visited_math_count: counts.visited_math_len
                 }
         }
     }
 
     machine walk_loop(
-        props: @FullPropArena,
-        maths: @|scalar_terms|::MathArena,
-        scalars: @|scalar_terms|::FullScalarArena,
+        prop_nodes: @[FullPropNode],
+        prop_children: @[u16],
+        prop_scalar_refs: @[u16],
+        math_nodes: @[|scalar_terms|::MathNode],
+        scalar_nodes: @[|scalar_terms|::FullScalarNode],
+        scalar_projections: @[|scalar_terms|::ScalarReadProjectionEntry],
+        scalar_arguments: @[u16],
         bounded: bool,
         budget: u64,
         stop_on_match: bool,
         match_target_id: u64,
         complete: bool,
-        scratch: @mutable WalkScratch,
+        pending: @mutable [WalkPendingItem],
+        visited_values: @mutable [u64],
+        visited_scalars: @mutable [u16],
+        visited_maths: @mutable [u16],
+        counts: @mutable WalkScratchCounts,
         stack_len: u64,
         remaining_steps: u64
     ) -> WalkResult
-        requires stack_len <= MAX_WALK_STACK
+        requires stack_len <= pending.length
         terminates by remaining_steps
     {
-        match scratch.overflowed {
-            true -> finish(WALK_STATUS_EXHAUSTED, false, false, 0u64, scratch),
+        match counts.overflowed {
+            true -> finish(WALK_STATUS_EXHAUSTED, false, false, 0u64, counts),
             false ->
                 match stack_len == 0u64 {
-                    true -> finish(WALK_STATUS_COMPLETE, complete, false, budget, scratch),
+                    true -> finish(WALK_STATUS_COMPLETE, complete, false, budget, counts),
                     false ->
                         match remaining_steps == 0u64 {
-                            true -> finish(WALK_STATUS_EXHAUSTED, false, false, 0u64, scratch),
+                            true -> finish(WALK_STATUS_EXHAUSTED, false, false, 0u64, counts),
                             false -> {
                                 let top_index: u64 = stack_len - 1u64;
-                                let item: WalkPendingItem = scratch.pending[top_index];
+                                let item: WalkPendingItem = pending[top_index];
                                 match item.kind == PENDING_PROP_LIST {
                                     true ->
                                         step_prop_list(
-                                            props,
-                                            maths,
-                                            scalars,
+                                            prop_nodes,
+                                            prop_children,
+                                            prop_scalar_refs,
+                                            math_nodes,
+                                            scalar_nodes,
+                                            scalar_projections,
+                                            scalar_arguments,
                                             bounded,
                                             budget,
                                             stop_on_match,
                                             match_target_id,
                                             complete,
                                             item,
-                                            scratch,
+                                            pending,
+                                            visited_values,
+                                            visited_scalars,
+                                            visited_maths,
+                                            counts,
                                             top_index,
                                             remaining_steps - 1u64
                                         ),
                                     false ->
                                         match bounded && budget == 0u64 {
-                                            true -> finish(WALK_STATUS_EXHAUSTED, false, false, 0u64, scratch),
+                                            true -> finish(WALK_STATUS_EXHAUSTED, false, false, 0u64, counts),
                                             false -> {
                                                 let next_budget: u64 = match bounded {
                                                     true -> budget - 1u64,
                                                     false -> budget
                                                 };
                                                 dispatch_item(
-                                                    props,
-                                                    maths,
-                                                    scalars,
+                                                    prop_nodes,
+                                                    prop_children,
+                                                    prop_scalar_refs,
+                                                    math_nodes,
+                                                    scalar_nodes,
+                                                    scalar_projections,
+                                                    scalar_arguments,
                                                     bounded,
                                                     next_budget,
                                                     stop_on_match,
                                                     match_target_id,
                                                     complete,
                                                     item,
-                                                    scratch,
+                                                    pending,
+                                                    visited_values,
+                                                    visited_scalars,
+                                                    visited_maths,
+                                                    counts,
                                                     top_index,
                                                     remaining_steps - 1u64
                                                 )
@@ -711,34 +871,64 @@ machine run_occurrence_walk(
     }
 
     machine step_prop_list(
-        props: @FullPropArena,
-        maths: @|scalar_terms|::MathArena,
-        scalars: @|scalar_terms|::FullScalarArena,
+        prop_nodes: @[FullPropNode],
+        prop_children: @[u16],
+        prop_scalar_refs: @[u16],
+        math_nodes: @[|scalar_terms|::MathNode],
+        scalar_nodes: @[|scalar_terms|::FullScalarNode],
+        scalar_projections: @[|scalar_terms|::ScalarReadProjectionEntry],
+        scalar_arguments: @[u16],
         bounded: bool,
         budget: u64,
         stop_on_match: bool,
         match_target_id: u64,
         complete: bool,
         item: WalkPendingItem,
-        scratch: @mutable WalkScratch,
+        pending: @mutable [WalkPendingItem],
+        visited_values: @mutable [u64],
+        visited_scalars: @mutable [u16],
+        visited_maths: @mutable [u16],
+        counts: @mutable WalkScratchCounts,
         stack_len: u64,
         next_steps: u64
     ) -> WalkResult
-        requires stack_len < MAX_WALK_STACK
+        requires stack_len < pending.length
     {
         let cursor: u64 = item.list_cursor as u64;
         let end: u64 = item.list_end as u64;
         match cursor < end {
-            false -> walk_loop(props, maths, scalars, bounded, budget, stop_on_match, match_target_id, complete, scratch, stack_len, next_steps),
+            false ->
+                walk_loop(
+                    prop_nodes,
+                    prop_children,
+                    prop_scalar_refs,
+                    math_nodes,
+                    scalar_nodes,
+                    scalar_projections,
+                    scalar_arguments,
+                    bounded,
+                    budget,
+                    stop_on_match,
+                    match_target_id,
+                    complete,
+                    pending,
+                    visited_values,
+                    visited_scalars,
+                    visited_maths,
+                    counts,
+                    stack_len,
+                    next_steps
+                ),
             true ->
-                match cursor < props.child_len && cursor < MAX_FULL_PROP_CHILDREN {
+                match cursor < prop_children.length {
                     false -> {
-                        scratch.overflowed = true;
-                        finish(WALK_STATUS_EXHAUSTED, false, false, 0u64, scratch)
+                        counts.overflowed = true;
+                        finish(WALK_STATUS_EXHAUSTED, false, false, 0u64, counts)
                     },
                     true -> {
-                        let after_rest: u64 = push_pending(
-                            scratch,
+                        let after_rest: u64 = push_pending_slice(
+                            pending,
+                            counts,
                             stack_len,
                             WalkPendingItem {
                                 kind: PENDING_PROP_LIST,
@@ -747,81 +937,134 @@ machine run_occurrence_walk(
                                 list_end: item.list_end
                             }
                         );
-                        let after_head: u64 = push_pending(
-                            scratch,
+                        let after_head: u64 = push_pending_slice(
+                            pending,
+                            counts,
                             after_rest,
                             WalkPendingItem {
                                 kind: PENDING_PROP,
-                                node_index: props.children[cursor],
+                                node_index: prop_children[cursor],
                                 list_cursor: 0u16,
                                 list_end: 0u16
                             }
                         );
-                        walk_loop(props, maths, scalars, bounded, budget, stop_on_match, match_target_id, complete, scratch, after_head, next_steps)
+                        walk_loop(
+                            prop_nodes,
+                            prop_children,
+                            prop_scalar_refs,
+                            math_nodes,
+                            scalar_nodes,
+                            scalar_projections,
+                            scalar_arguments,
+                            bounded,
+                            budget,
+                            stop_on_match,
+                            match_target_id,
+                            complete,
+                            pending,
+                            visited_values,
+                            visited_scalars,
+                            visited_maths,
+                            counts,
+                            after_head,
+                            next_steps
+                        )
                     }
                 }
         }
     }
 
     machine dispatch_item(
-        props: @FullPropArena,
-        maths: @|scalar_terms|::MathArena,
-        scalars: @|scalar_terms|::FullScalarArena,
+        prop_nodes: @[FullPropNode],
+        prop_children: @[u16],
+        prop_scalar_refs: @[u16],
+        math_nodes: @[|scalar_terms|::MathNode],
+        scalar_nodes: @[|scalar_terms|::FullScalarNode],
+        scalar_projections: @[|scalar_terms|::ScalarReadProjectionEntry],
+        scalar_arguments: @[u16],
         bounded: bool,
         budget: u64,
         stop_on_match: bool,
         match_target_id: u64,
         complete: bool,
         item: WalkPendingItem,
-        scratch: @mutable WalkScratch,
+        pending: @mutable [WalkPendingItem],
+        visited_values: @mutable [u64],
+        visited_scalars: @mutable [u16],
+        visited_maths: @mutable [u16],
+        counts: @mutable WalkScratchCounts,
         stack_len: u64,
         next_steps: u64
     ) -> WalkResult
-        requires stack_len < MAX_WALK_STACK
+        requires stack_len < pending.length
     {
         match item.kind {
             0u8 ->
                 step_prop(
-                    props,
-                    maths,
-                    scalars,
+                    prop_nodes,
+                    prop_children,
+                    prop_scalar_refs,
+                    math_nodes,
+                    scalar_nodes,
+                    scalar_projections,
+                    scalar_arguments,
                     bounded,
                     budget,
                     stop_on_match,
                     match_target_id,
                     complete,
                     item.node_index as u64,
-                    scratch,
+                    pending,
+                    visited_values,
+                    visited_scalars,
+                    visited_maths,
+                    counts,
                     stack_len,
                     next_steps
                 ),
             2u8 ->
                 step_scalar(
-                    props,
-                    maths,
-                    scalars,
+                    prop_nodes,
+                    prop_children,
+                    prop_scalar_refs,
+                    math_nodes,
+                    scalar_nodes,
+                    scalar_projections,
+                    scalar_arguments,
                     bounded,
                     budget,
                     stop_on_match,
                     match_target_id,
                     complete,
                     item.node_index as u64,
-                    scratch,
+                    pending,
+                    visited_values,
+                    visited_scalars,
+                    visited_maths,
+                    counts,
                     stack_len,
                     next_steps
                 ),
             _ ->
                 step_math(
-                    props,
-                    maths,
-                    scalars,
+                    prop_nodes,
+                    prop_children,
+                    prop_scalar_refs,
+                    math_nodes,
+                    scalar_nodes,
+                    scalar_projections,
+                    scalar_arguments,
                     bounded,
                     budget,
                     stop_on_match,
                     match_target_id,
                     complete,
                     item.node_index as u64,
-                    scratch,
+                    pending,
+                    visited_values,
+                    visited_scalars,
+                    visited_maths,
+                    counts,
                     stack_len,
                     next_steps
                 )
@@ -829,61 +1072,310 @@ machine run_occurrence_walk(
     }
 
     machine step_prop(
-        props: @FullPropArena,
-        maths: @|scalar_terms|::MathArena,
-        scalars: @|scalar_terms|::FullScalarArena,
+        prop_nodes: @[FullPropNode],
+        prop_children: @[u16],
+        prop_scalar_refs: @[u16],
+        math_nodes: @[|scalar_terms|::MathNode],
+        scalar_nodes: @[|scalar_terms|::FullScalarNode],
+        scalar_projections: @[|scalar_terms|::ScalarReadProjectionEntry],
+        scalar_arguments: @[u16],
         bounded: bool,
         budget: u64,
         stop_on_match: bool,
         match_target_id: u64,
         complete: bool,
         prop_idx: u64,
-        scratch: @mutable WalkScratch,
+        pending: @mutable [WalkPendingItem],
+        visited_values: @mutable [u64],
+        visited_scalars: @mutable [u16],
+        visited_maths: @mutable [u16],
+        counts: @mutable WalkScratchCounts,
         stack_len: u64,
         next_steps: u64
     ) -> WalkResult
-        requires stack_len < MAX_WALK_STACK
+        requires stack_len < pending.length
     {
-        match prop_idx >= props.node_len || prop_idx >= MAX_FULL_PROP_NODES {
-            true -> walk_loop(props, maths, scalars, bounded, budget, stop_on_match, match_target_id, false, scratch, stack_len, next_steps),
-            false -> step_prop_valid(props, maths, scalars, bounded, budget, stop_on_match, match_target_id, complete, prop_idx, scratch, stack_len, next_steps)
+        match prop_idx >= prop_nodes.length {
+            true ->
+                walk_loop(
+                    prop_nodes,
+                    prop_children,
+                    prop_scalar_refs,
+                    math_nodes,
+                    scalar_nodes,
+                    scalar_projections,
+                    scalar_arguments,
+                    bounded,
+                    budget,
+                    stop_on_match,
+                    match_target_id,
+                    false,
+                    pending,
+                    visited_values,
+                    visited_scalars,
+                    visited_maths,
+                    counts,
+                    stack_len,
+                    next_steps
+                ),
+            false ->
+                step_prop_valid(
+                    prop_nodes,
+                    prop_children,
+                    prop_scalar_refs,
+                    math_nodes,
+                    scalar_nodes,
+                    scalar_projections,
+                    scalar_arguments,
+                    bounded,
+                    budget,
+                    stop_on_match,
+                    match_target_id,
+                    complete,
+                    prop_idx,
+                    pending,
+                    visited_values,
+                    visited_scalars,
+                    visited_maths,
+                    counts,
+                    stack_len,
+                    next_steps
+                )
         }
     }
 
     machine step_prop_valid(
-        props: @FullPropArena,
-        maths: @|scalar_terms|::MathArena,
-        scalars: @|scalar_terms|::FullScalarArena,
+        prop_nodes: @[FullPropNode],
+        prop_children: @[u16],
+        prop_scalar_refs: @[u16],
+        math_nodes: @[|scalar_terms|::MathNode],
+        scalar_nodes: @[|scalar_terms|::FullScalarNode],
+        scalar_projections: @[|scalar_terms|::ScalarReadProjectionEntry],
+        scalar_arguments: @[u16],
         bounded: bool,
         budget: u64,
         stop_on_match: bool,
         match_target_id: u64,
         complete: bool,
         prop_idx: u64,
-        scratch: @mutable WalkScratch,
+        pending: @mutable [WalkPendingItem],
+        visited_values: @mutable [u64],
+        visited_scalars: @mutable [u16],
+        visited_maths: @mutable [u16],
+        counts: @mutable WalkScratchCounts,
         stack_len: u64,
         next_steps: u64
     ) -> WalkResult
-        requires prop_idx < MAX_FULL_PROP_NODES && stack_len < MAX_WALK_STACK
+        requires prop_idx < prop_nodes.length && stack_len < pending.length
     {
-        let kind: u8 = props.nodes[prop_idx].kind;
-        let left_node: u16 = props.nodes[prop_idx].left_node;
-        let right_node: u16 = props.nodes[prop_idx].right_node;
+        let kind: u8 = prop_nodes[prop_idx].kind;
+        let left_node: u16 = prop_nodes[prop_idx].left_node;
+        let right_node: u16 = prop_nodes[prop_idx].right_node;
         match kind {
-            0u8 -> walk_loop(props, maths, scalars, bounded, budget, stop_on_match, match_target_id, complete, scratch, stack_len, next_steps),
-            1u8 -> walk_loop(props, maths, scalars, bounded, budget, stop_on_match, match_target_id, complete, scratch, stack_len, next_steps),
-            2u8 -> walk_loop(props, maths, scalars, bounded, budget, stop_on_match, match_target_id, false, scratch, stack_len, next_steps),
-            26u8 -> walk_loop(props, maths, scalars, bounded, budget, stop_on_match, match_target_id, false, scratch, stack_len, next_steps),
-            9u8 -> walk_loop(props, maths, scalars, bounded, budget, stop_on_match, match_target_id, false, scratch, stack_len, next_steps),
-            11u8 -> walk_loop(props, maths, scalars, bounded, budget, stop_on_match, match_target_id, false, scratch, stack_len, next_steps),
-            15u8 -> walk_loop(props, maths, scalars, bounded, budget, stop_on_match, match_target_id, false, scratch, stack_len, next_steps),
+            0u8 ->
+                walk_loop(
+                    prop_nodes,
+                    prop_children,
+                    prop_scalar_refs,
+                    math_nodes,
+                    scalar_nodes,
+                    scalar_projections,
+                    scalar_arguments,
+                    bounded,
+                    budget,
+                    stop_on_match,
+                    match_target_id,
+                    complete,
+                    pending,
+                    visited_values,
+                    visited_scalars,
+                    visited_maths,
+                    counts,
+                    stack_len,
+                    next_steps
+                ),
+            1u8 ->
+                walk_loop(
+                    prop_nodes,
+                    prop_children,
+                    prop_scalar_refs,
+                    math_nodes,
+                    scalar_nodes,
+                    scalar_projections,
+                    scalar_arguments,
+                    bounded,
+                    budget,
+                    stop_on_match,
+                    match_target_id,
+                    complete,
+                    pending,
+                    visited_values,
+                    visited_scalars,
+                    visited_maths,
+                    counts,
+                    stack_len,
+                    next_steps
+                ),
+            2u8 ->
+                walk_loop(
+                    prop_nodes,
+                    prop_children,
+                    prop_scalar_refs,
+                    math_nodes,
+                    scalar_nodes,
+                    scalar_projections,
+                    scalar_arguments,
+                    bounded,
+                    budget,
+                    stop_on_match,
+                    match_target_id,
+                    false,
+                    pending,
+                    visited_values,
+                    visited_scalars,
+                    visited_maths,
+                    counts,
+                    stack_len,
+                    next_steps
+                ),
+            26u8 ->
+                walk_loop(
+                    prop_nodes,
+                    prop_children,
+                    prop_scalar_refs,
+                    math_nodes,
+                    scalar_nodes,
+                    scalar_projections,
+                    scalar_arguments,
+                    bounded,
+                    budget,
+                    stop_on_match,
+                    match_target_id,
+                    false,
+                    pending,
+                    visited_values,
+                    visited_scalars,
+                    visited_maths,
+                    counts,
+                    stack_len,
+                    next_steps
+                ),
+            9u8 ->
+                walk_loop(
+                    prop_nodes,
+                    prop_children,
+                    prop_scalar_refs,
+                    math_nodes,
+                    scalar_nodes,
+                    scalar_projections,
+                    scalar_arguments,
+                    bounded,
+                    budget,
+                    stop_on_match,
+                    match_target_id,
+                    false,
+                    pending,
+                    visited_values,
+                    visited_scalars,
+                    visited_maths,
+                    counts,
+                    stack_len,
+                    next_steps
+                ),
+            11u8 ->
+                walk_loop(
+                    prop_nodes,
+                    prop_children,
+                    prop_scalar_refs,
+                    math_nodes,
+                    scalar_nodes,
+                    scalar_projections,
+                    scalar_arguments,
+                    bounded,
+                    budget,
+                    stop_on_match,
+                    match_target_id,
+                    false,
+                    pending,
+                    visited_values,
+                    visited_scalars,
+                    visited_maths,
+                    counts,
+                    stack_len,
+                    next_steps
+                ),
+            15u8 ->
+                walk_loop(
+                    prop_nodes,
+                    prop_children,
+                    prop_scalar_refs,
+                    math_nodes,
+                    scalar_nodes,
+                    scalar_projections,
+                    scalar_arguments,
+                    bounded,
+                    budget,
+                    stop_on_match,
+                    match_target_id,
+                    false,
+                    pending,
+                    visited_values,
+                    visited_scalars,
+                    visited_maths,
+                    counts,
+                    stack_len,
+                    next_steps
+                ),
             12u8 ->
-                push_prop_children(props, maths, scalars, bounded, budget, stop_on_match, match_target_id, complete, prop_idx, scratch, stack_len, next_steps),
+                push_prop_children(
+                    prop_nodes,
+                    prop_children,
+                    prop_scalar_refs,
+                    math_nodes,
+                    scalar_nodes,
+                    scalar_projections,
+                    scalar_arguments,
+                    bounded,
+                    budget,
+                    stop_on_match,
+                    match_target_id,
+                    complete,
+                    prop_idx,
+                    pending,
+                    visited_values,
+                    visited_scalars,
+                    visited_maths,
+                    counts,
+                    stack_len,
+                    next_steps
+                ),
             13u8 ->
-                push_prop_children(props, maths, scalars, bounded, budget, stop_on_match, match_target_id, complete, prop_idx, scratch, stack_len, next_steps),
+                push_prop_children(
+                    prop_nodes,
+                    prop_children,
+                    prop_scalar_refs,
+                    math_nodes,
+                    scalar_nodes,
+                    scalar_projections,
+                    scalar_arguments,
+                    bounded,
+                    budget,
+                    stop_on_match,
+                    match_target_id,
+                    complete,
+                    prop_idx,
+                    pending,
+                    visited_values,
+                    visited_scalars,
+                    visited_maths,
+                    counts,
+                    stack_len,
+                    next_steps
+                ),
             14u8 -> {
-                let after_conc: u64 = push_pending(
-                    scratch,
+                let after_conc: u64 = push_pending_slice(
+                    pending,
+                    counts,
                     stack_len,
                     WalkPendingItem {
                         kind: PENDING_PROP,
@@ -892,8 +1384,9 @@ machine run_occurrence_walk(
                         list_end: 0u16
                     }
                 );
-                let after_prem: u64 = push_pending(
-                    scratch,
+                let after_prem: u64 = push_pending_slice(
+                    pending,
+                    counts,
                     after_conc,
                     WalkPendingItem {
                         kind: PENDING_PROP,
@@ -902,17 +1395,129 @@ machine run_occurrence_walk(
                         list_end: 0u16
                     }
                 );
-                walk_loop(props, maths, scalars, bounded, budget, stop_on_match, match_target_id, complete, scratch, after_prem, next_steps)
+                walk_loop(
+                    prop_nodes,
+                    prop_children,
+                    prop_scalar_refs,
+                    math_nodes,
+                    scalar_nodes,
+                    scalar_projections,
+                    scalar_arguments,
+                    bounded,
+                    budget,
+                    stop_on_match,
+                    match_target_id,
+                    complete,
+                    pending,
+                    visited_values,
+                    visited_scalars,
+                    visited_maths,
+                    counts,
+                    after_prem,
+                    next_steps
+                )
             },
-            20u8 -> push_unary_prop(props, maths, scalars, bounded, budget, stop_on_match, match_target_id, complete, left_node, scratch, stack_len, next_steps),
-            21u8 -> push_unary_prop(props, maths, scalars, bounded, budget, stop_on_match, match_target_id, complete, left_node, scratch, stack_len, next_steps),
-            22u8 -> push_unary_prop(props, maths, scalars, bounded, budget, stop_on_match, match_target_id, complete, left_node, scratch, stack_len, next_steps),
-            23u8 -> push_unary_prop(props, maths, scalars, bounded, budget, stop_on_match, match_target_id, complete, left_node, scratch, stack_len, next_steps),
+            20u8 ->
+                push_unary_prop(
+                    prop_nodes,
+                    prop_children,
+                    prop_scalar_refs,
+                    math_nodes,
+                    scalar_nodes,
+                    scalar_projections,
+                    scalar_arguments,
+                    bounded,
+                    budget,
+                    stop_on_match,
+                    match_target_id,
+                    complete,
+                    left_node,
+                    pending,
+                    visited_values,
+                    visited_scalars,
+                    visited_maths,
+                    counts,
+                    stack_len,
+                    next_steps
+                ),
+            21u8 ->
+                push_unary_prop(
+                    prop_nodes,
+                    prop_children,
+                    prop_scalar_refs,
+                    math_nodes,
+                    scalar_nodes,
+                    scalar_projections,
+                    scalar_arguments,
+                    bounded,
+                    budget,
+                    stop_on_match,
+                    match_target_id,
+                    complete,
+                    left_node,
+                    pending,
+                    visited_values,
+                    visited_scalars,
+                    visited_maths,
+                    counts,
+                    stack_len,
+                    next_steps
+                ),
+            22u8 ->
+                push_unary_prop(
+                    prop_nodes,
+                    prop_children,
+                    prop_scalar_refs,
+                    math_nodes,
+                    scalar_nodes,
+                    scalar_projections,
+                    scalar_arguments,
+                    bounded,
+                    budget,
+                    stop_on_match,
+                    match_target_id,
+                    complete,
+                    left_node,
+                    pending,
+                    visited_values,
+                    visited_scalars,
+                    visited_maths,
+                    counts,
+                    stack_len,
+                    next_steps
+                ),
+            23u8 ->
+                push_unary_prop(
+                    prop_nodes,
+                    prop_children,
+                    prop_scalar_refs,
+                    math_nodes,
+                    scalar_nodes,
+                    scalar_projections,
+                    scalar_arguments,
+                    bounded,
+                    budget,
+                    stop_on_match,
+                    match_target_id,
+                    complete,
+                    left_node,
+                    pending,
+                    visited_values,
+                    visited_scalars,
+                    visited_maths,
+                    counts,
+                    stack_len,
+                    next_steps
+                ),
             6u8 ->
                 push_math_pair(
-                    props,
-                    maths,
-                    scalars,
+                    prop_nodes,
+                    prop_children,
+                    prop_scalar_refs,
+                    math_nodes,
+                    scalar_nodes,
+                    scalar_projections,
+                    scalar_arguments,
                     bounded,
                     budget,
                     stop_on_match,
@@ -920,15 +1525,23 @@ machine run_occurrence_walk(
                     complete,
                     left_node,
                     right_node,
-                    scratch,
+                    pending,
+                    visited_values,
+                    visited_scalars,
+                    visited_maths,
+                    counts,
                     stack_len,
                     next_steps
                 ),
             7u8 ->
                 push_math_pair(
-                    props,
-                    maths,
-                    scalars,
+                    prop_nodes,
+                    prop_children,
+                    prop_scalar_refs,
+                    math_nodes,
+                    scalar_nodes,
+                    scalar_projections,
+                    scalar_arguments,
                     bounded,
                     budget,
                     stop_on_match,
@@ -936,15 +1549,23 @@ machine run_occurrence_walk(
                     complete,
                     left_node,
                     right_node,
-                    scratch,
+                    pending,
+                    visited_values,
+                    visited_scalars,
+                    visited_maths,
+                    counts,
                     stack_len,
                     next_steps
                 ),
             8u8 ->
                 push_math_pair(
-                    props,
-                    maths,
-                    scalars,
+                    prop_nodes,
+                    prop_children,
+                    prop_scalar_refs,
+                    math_nodes,
+                    scalar_nodes,
+                    scalar_projections,
+                    scalar_arguments,
                     bounded,
                     budget,
                     stop_on_match,
@@ -952,21 +1573,92 @@ machine run_occurrence_walk(
                     complete,
                     left_node,
                     right_node,
-                    scratch,
+                    pending,
+                    visited_values,
+                    visited_scalars,
+                    visited_maths,
+                    counts,
                     stack_len,
                     next_steps
                 ),
             17u8 ->
-                push_unary_scalar(props, maths, scalars, bounded, budget, stop_on_match, match_target_id, complete, left_node, scratch, stack_len, next_steps),
+                push_unary_scalar(
+                    prop_nodes,
+                    prop_children,
+                    prop_scalar_refs,
+                    math_nodes,
+                    scalar_nodes,
+                    scalar_projections,
+                    scalar_arguments,
+                    bounded,
+                    budget,
+                    stop_on_match,
+                    match_target_id,
+                    complete,
+                    left_node,
+                    pending,
+                    visited_values,
+                    visited_scalars,
+                    visited_maths,
+                    counts,
+                    stack_len,
+                    next_steps
+                ),
             18u8 ->
-                push_unary_scalar(props, maths, scalars, bounded, budget, stop_on_match, match_target_id, complete, left_node, scratch, stack_len, next_steps),
+                push_unary_scalar(
+                    prop_nodes,
+                    prop_children,
+                    prop_scalar_refs,
+                    math_nodes,
+                    scalar_nodes,
+                    scalar_projections,
+                    scalar_arguments,
+                    bounded,
+                    budget,
+                    stop_on_match,
+                    match_target_id,
+                    complete,
+                    left_node,
+                    pending,
+                    visited_values,
+                    visited_scalars,
+                    visited_maths,
+                    counts,
+                    stack_len,
+                    next_steps
+                ),
             19u8 ->
-                push_decl_id_scalars(props, maths, scalars, bounded, budget, stop_on_match, match_target_id, complete, prop_idx, scratch, stack_len, next_steps),
+                push_decl_id_scalars(
+                    prop_nodes,
+                    prop_children,
+                    prop_scalar_refs,
+                    math_nodes,
+                    scalar_nodes,
+                    scalar_projections,
+                    scalar_arguments,
+                    bounded,
+                    budget,
+                    stop_on_match,
+                    match_target_id,
+                    complete,
+                    prop_idx,
+                    pending,
+                    visited_values,
+                    visited_scalars,
+                    visited_maths,
+                    counts,
+                    stack_len,
+                    next_steps
+                ),
             _ ->
                 push_scalar_pair(
-                    props,
-                    maths,
-                    scalars,
+                    prop_nodes,
+                    prop_children,
+                    prop_scalar_refs,
+                    math_nodes,
+                    scalar_nodes,
+                    scalar_projections,
+                    scalar_arguments,
                     bounded,
                     budget,
                     stop_on_match,
@@ -974,7 +1666,11 @@ machine run_occurrence_walk(
                     complete,
                     left_node,
                     right_node,
-                    scratch,
+                    pending,
+                    visited_values,
+                    visited_scalars,
+                    visited_maths,
+                    counts,
                     stack_len,
                     next_steps
                 )
@@ -982,30 +1678,39 @@ machine run_occurrence_walk(
     }
 
     machine push_prop_children(
-        props: @FullPropArena,
-        maths: @|scalar_terms|::MathArena,
-        scalars: @|scalar_terms|::FullScalarArena,
+        prop_nodes: @[FullPropNode],
+        prop_children: @[u16],
+        prop_scalar_refs: @[u16],
+        math_nodes: @[|scalar_terms|::MathNode],
+        scalar_nodes: @[|scalar_terms|::FullScalarNode],
+        scalar_projections: @[|scalar_terms|::ScalarReadProjectionEntry],
+        scalar_arguments: @[u16],
         bounded: bool,
         budget: u64,
         stop_on_match: bool,
         match_target_id: u64,
         complete: bool,
         prop_idx: u64,
-        scratch: @mutable WalkScratch,
+        pending: @mutable [WalkPendingItem],
+        visited_values: @mutable [u64],
+        visited_scalars: @mutable [u16],
+        visited_maths: @mutable [u16],
+        counts: @mutable WalkScratchCounts,
         stack_len: u64,
         next_steps: u64
     ) -> WalkResult
-        requires prop_idx < MAX_FULL_PROP_NODES && stack_len < MAX_WALK_STACK
+        requires prop_idx < prop_nodes.length && stack_len < pending.length
     {
-        let span: PropChildSpan = prop_child_span_valid(props, prop_idx);
+        let span: PropChildSpan = prop_child_span_valid_slice(prop_nodes, prop_children.length, prop_idx);
         match span.ok {
             false -> {
-                scratch.overflowed = true;
-                finish(WALK_STATUS_EXHAUSTED, false, false, 0u64, scratch)
+                counts.overflowed = true;
+                finish(WALK_STATUS_EXHAUSTED, false, false, 0u64, counts)
             },
             true -> {
-                let next_len: u64 = push_pending(
-                    scratch,
+                let next_len: u64 = push_pending_slice(
+                    pending,
+                    counts,
                     stack_len,
                     WalkPendingItem {
                         kind: PENDING_PROP_LIST,
@@ -1014,49 +1719,116 @@ machine run_occurrence_walk(
                         list_end: span.end
                     }
                 );
-                walk_loop(props, maths, scalars, bounded, budget, stop_on_match, match_target_id, complete, scratch, next_len, next_steps)
+                walk_loop(
+                    prop_nodes,
+                    prop_children,
+                    prop_scalar_refs,
+                    math_nodes,
+                    scalar_nodes,
+                    scalar_projections,
+                    scalar_arguments,
+                    bounded,
+                    budget,
+                    stop_on_match,
+                    match_target_id,
+                    complete,
+                    pending,
+                    visited_values,
+                    visited_scalars,
+                    visited_maths,
+                    counts,
+                    next_len,
+                    next_steps
+                )
             }
         }
     }
 
     machine push_unary_prop(
-        props: @FullPropArena,
-        maths: @|scalar_terms|::MathArena,
-        scalars: @|scalar_terms|::FullScalarArena,
+        prop_nodes: @[FullPropNode],
+        prop_children: @[u16],
+        prop_scalar_refs: @[u16],
+        math_nodes: @[|scalar_terms|::MathNode],
+        scalar_nodes: @[|scalar_terms|::FullScalarNode],
+        scalar_projections: @[|scalar_terms|::ScalarReadProjectionEntry],
+        scalar_arguments: @[u16],
         bounded: bool,
         budget: u64,
         stop_on_match: bool,
         match_target_id: u64,
         complete: bool,
         inner: u16,
-        scratch: @mutable WalkScratch,
+        pending: @mutable [WalkPendingItem],
+        visited_values: @mutable [u64],
+        visited_scalars: @mutable [u16],
+        visited_maths: @mutable [u16],
+        counts: @mutable WalkScratchCounts,
         stack_len: u64,
         next_steps: u64
     ) -> WalkResult
-        requires stack_len < MAX_WALK_STACK
+        requires stack_len < pending.length
     {
-        let next_len: u64 = push_pending(scratch, stack_len, WalkPendingItem { kind: PENDING_PROP, node_index: inner, list_cursor: 0u16, list_end: 0u16 });
-        walk_loop(props, maths, scalars, bounded, budget, stop_on_match, match_target_id, complete, scratch, next_len, next_steps)
+        let next_len: u64 = push_pending_slice(
+            pending,
+            counts,
+            stack_len,
+            WalkPendingItem {
+                kind: PENDING_PROP,
+                node_index: inner,
+                list_cursor: 0u16,
+                list_end: 0u16
+            }
+        );
+        walk_loop(
+            prop_nodes,
+            prop_children,
+            prop_scalar_refs,
+            math_nodes,
+            scalar_nodes,
+            scalar_projections,
+            scalar_arguments,
+            bounded,
+            budget,
+            stop_on_match,
+            match_target_id,
+            complete,
+            pending,
+            visited_values,
+            visited_scalars,
+            visited_maths,
+            counts,
+            next_len,
+            next_steps
+        )
     }
 
     machine push_unary_scalar(
-        props: @FullPropArena,
-        maths: @|scalar_terms|::MathArena,
-        scalars: @|scalar_terms|::FullScalarArena,
+        prop_nodes: @[FullPropNode],
+        prop_children: @[u16],
+        prop_scalar_refs: @[u16],
+        math_nodes: @[|scalar_terms|::MathNode],
+        scalar_nodes: @[|scalar_terms|::FullScalarNode],
+        scalar_projections: @[|scalar_terms|::ScalarReadProjectionEntry],
+        scalar_arguments: @[u16],
         bounded: bool,
         budget: u64,
         stop_on_match: bool,
         match_target_id: u64,
         complete: bool,
         scalar_node: u16,
-        scratch: @mutable WalkScratch,
+        pending: @mutable [WalkPendingItem],
+        visited_values: @mutable [u64],
+        visited_scalars: @mutable [u16],
+        visited_maths: @mutable [u16],
+        counts: @mutable WalkScratchCounts,
         stack_len: u64,
         next_steps: u64
     ) -> WalkResult
-        requires stack_len < MAX_WALK_STACK
+        requires stack_len < pending.length
     {
-        let next_len: u64 = push_pending(
-            scratch,
+        let next_len: u64 = push_pending_slice(
+            pending,
+            counts,
             stack_len,
             WalkPendingItem {
                 kind: PENDING_SCALAR,
@@ -1065,13 +1837,37 @@ machine run_occurrence_walk(
                 list_end: 0u16
             }
         );
-        walk_loop(props, maths, scalars, bounded, budget, stop_on_match, match_target_id, complete, scratch, next_len, next_steps)
+        walk_loop(
+            prop_nodes,
+            prop_children,
+            prop_scalar_refs,
+            math_nodes,
+            scalar_nodes,
+            scalar_projections,
+            scalar_arguments,
+            bounded,
+            budget,
+            stop_on_match,
+            match_target_id,
+            complete,
+            pending,
+            visited_values,
+            visited_scalars,
+            visited_maths,
+            counts,
+            next_len,
+            next_steps
+        )
     }
 
     machine push_scalar_pair(
-        props: @FullPropArena,
-        maths: @|scalar_terms|::MathArena,
-        scalars: @|scalar_terms|::FullScalarArena,
+        prop_nodes: @[FullPropNode],
+        prop_children: @[u16],
+        prop_scalar_refs: @[u16],
+        math_nodes: @[|scalar_terms|::MathNode],
+        scalar_nodes: @[|scalar_terms|::FullScalarNode],
+        scalar_projections: @[|scalar_terms|::ScalarReadProjectionEntry],
+        scalar_arguments: @[u16],
         bounded: bool,
         budget: u64,
         stop_on_match: bool,
@@ -1079,14 +1875,19 @@ machine run_occurrence_walk(
         complete: bool,
         left_node: u16,
         right_node: u16,
-        scratch: @mutable WalkScratch,
+        pending: @mutable [WalkPendingItem],
+        visited_values: @mutable [u64],
+        visited_scalars: @mutable [u16],
+        visited_maths: @mutable [u16],
+        counts: @mutable WalkScratchCounts,
         stack_len: u64,
         next_steps: u64
     ) -> WalkResult
-        requires stack_len < MAX_WALK_STACK
+        requires stack_len < pending.length
     {
-        let after_right: u64 = push_pending(
-            scratch,
+        let after_right: u64 = push_pending_slice(
+            pending,
+            counts,
             stack_len,
             WalkPendingItem {
                 kind: PENDING_SCALAR,
@@ -1095,8 +1896,9 @@ machine run_occurrence_walk(
                 list_end: 0u16
             }
         );
-        let after_left: u64 = push_pending(
-            scratch,
+        let after_left: u64 = push_pending_slice(
+            pending,
+            counts,
             after_right,
             WalkPendingItem {
                 kind: PENDING_SCALAR,
@@ -1105,13 +1907,37 @@ machine run_occurrence_walk(
                 list_end: 0u16
             }
         );
-        walk_loop(props, maths, scalars, bounded, budget, stop_on_match, match_target_id, complete, scratch, after_left, next_steps)
+        walk_loop(
+            prop_nodes,
+            prop_children,
+            prop_scalar_refs,
+            math_nodes,
+            scalar_nodes,
+            scalar_projections,
+            scalar_arguments,
+            bounded,
+            budget,
+            stop_on_match,
+            match_target_id,
+            complete,
+            pending,
+            visited_values,
+            visited_scalars,
+            visited_maths,
+            counts,
+            after_left,
+            next_steps
+        )
     }
 
     machine push_math_pair(
-        props: @FullPropArena,
-        maths: @|scalar_terms|::MathArena,
-        scalars: @|scalar_terms|::FullScalarArena,
+        prop_nodes: @[FullPropNode],
+        prop_children: @[u16],
+        prop_scalar_refs: @[u16],
+        math_nodes: @[|scalar_terms|::MathNode],
+        scalar_nodes: @[|scalar_terms|::FullScalarNode],
+        scalar_projections: @[|scalar_terms|::ScalarReadProjectionEntry],
+        scalar_arguments: @[u16],
         bounded: bool,
         budget: u64,
         stop_on_match: bool,
@@ -1119,14 +1945,19 @@ machine run_occurrence_walk(
         complete: bool,
         left_node: u16,
         right_node: u16,
-        scratch: @mutable WalkScratch,
+        pending: @mutable [WalkPendingItem],
+        visited_values: @mutable [u64],
+        visited_scalars: @mutable [u16],
+        visited_maths: @mutable [u16],
+        counts: @mutable WalkScratchCounts,
         stack_len: u64,
         next_steps: u64
     ) -> WalkResult
-        requires stack_len < MAX_WALK_STACK
+        requires stack_len < pending.length
     {
-        let after_right: u64 = push_pending(
-            scratch,
+        let after_right: u64 = push_pending_slice(
+            pending,
+            counts,
             stack_len,
             WalkPendingItem {
                 kind: PENDING_MATH,
@@ -1135,8 +1966,9 @@ machine run_occurrence_walk(
                 list_end: 0u16
             }
         );
-        let after_left: u64 = push_pending(
-            scratch,
+        let after_left: u64 = push_pending_slice(
+            pending,
+            counts,
             after_right,
             WalkPendingItem {
                 kind: PENDING_MATH,
@@ -1145,67 +1977,112 @@ machine run_occurrence_walk(
                 list_end: 0u16
             }
         );
-        walk_loop(props, maths, scalars, bounded, budget, stop_on_match, match_target_id, complete, scratch, after_left, next_steps)
+        walk_loop(
+            prop_nodes,
+            prop_children,
+            prop_scalar_refs,
+            math_nodes,
+            scalar_nodes,
+            scalar_projections,
+            scalar_arguments,
+            bounded,
+            budget,
+            stop_on_match,
+            match_target_id,
+            complete,
+            pending,
+            visited_values,
+            visited_scalars,
+            visited_maths,
+            counts,
+            after_left,
+            next_steps
+        )
     }
 
     machine push_decl_id_scalars(
-        props: @FullPropArena,
-        maths: @|scalar_terms|::MathArena,
-        scalars: @|scalar_terms|::FullScalarArena,
+        prop_nodes: @[FullPropNode],
+        prop_children: @[u16],
+        prop_scalar_refs: @[u16],
+        math_nodes: @[|scalar_terms|::MathNode],
+        scalar_nodes: @[|scalar_terms|::FullScalarNode],
+        scalar_projections: @[|scalar_terms|::ScalarReadProjectionEntry],
+        scalar_arguments: @[u16],
         bounded: bool,
         budget: u64,
         stop_on_match: bool,
         match_target_id: u64,
         complete: bool,
         prop_idx: u64,
-        scratch: @mutable WalkScratch,
+        pending: @mutable [WalkPendingItem],
+        visited_values: @mutable [u64],
+        visited_scalars: @mutable [u16],
+        visited_maths: @mutable [u16],
+        counts: @mutable WalkScratchCounts,
         stack_len: u64,
         next_steps: u64
     ) -> WalkResult
-        requires prop_idx < MAX_FULL_PROP_NODES && stack_len < MAX_WALK_STACK
+        requires prop_idx < prop_nodes.length && stack_len < pending.length
     {
-        let next_complete: bool = complete && !props.nodes[prop_idx].has_opaque_operand;
-        let start: u64 = props.nodes[prop_idx].child_start as u64;
-        let count: u64 = props.nodes[prop_idx].child_len as u64;
-        let pushed_len: u64 = push_refs_rev(props, start, count, scratch, stack_len);
-        walk_loop(props, maths, scalars, bounded, budget, stop_on_match, match_target_id, next_complete, scratch, pushed_len, next_steps)
+        let next_complete: bool = complete && !prop_nodes[prop_idx].has_opaque_operand;
+        let start: u64 = prop_nodes[prop_idx].child_start as u64;
+        let count: u64 = prop_nodes[prop_idx].child_len as u64;
+        let pushed_len: u64 = push_refs_rev(prop_scalar_refs, start, count, pending, counts, stack_len);
+        walk_loop(
+            prop_nodes,
+            prop_children,
+            prop_scalar_refs,
+            math_nodes,
+            scalar_nodes,
+            scalar_projections,
+            scalar_arguments,
+            bounded,
+            budget,
+            stop_on_match,
+            match_target_id,
+            next_complete,
+            pending,
+            visited_values,
+            visited_scalars,
+            visited_maths,
+            counts,
+            pushed_len,
+            next_steps
+        )
     }
 
     machine push_refs_rev(
-        props: @FullPropArena,
+        prop_scalar_refs: @[u16],
         start: u64,
         remaining: u64,
-        scratch: @mutable WalkScratch,
+        pending: @mutable [WalkPendingItem],
+        counts: @mutable WalkScratchCounts,
         stack_len: u64
     ) -> u64
-        requires stack_len <= MAX_WALK_STACK
-        ensures result <= MAX_WALK_STACK
+        requires start <= 65535u64 && remaining <= 65535u64 && stack_len <= pending.length
+        ensures result <= pending.length
         terminates by remaining
     {
         match remaining == 0u64 {
             true -> stack_len,
             false -> {
                 let offset: u64 = remaining - 1u64;
-                match start < MAX_FULL_PROP_SCALAR_REFS && offset < MAX_FULL_PROP_SCALAR_REFS {
+                let pos: u64 = start + offset;
+                match pos < prop_scalar_refs.length {
                     false -> stack_len,
                     true -> {
-                        let pos: u64 = start + offset;
-                        match pos < props.scalar_ref_len && pos < MAX_FULL_PROP_SCALAR_REFS {
-                            false -> stack_len,
-                            true -> {
-                                let next_len: u64 = push_pending(
-                                    scratch,
-                                    stack_len,
-                                    WalkPendingItem {
-                                        kind: PENDING_SCALAR,
-                                        node_index: props.scalar_refs[pos],
-                                        list_cursor: 0u16,
-                                        list_end: 0u16
-                                    }
-                                );
-                                push_refs_rev(props, start, offset, scratch, next_len)
+                        let next_len: u64 = push_pending_slice(
+                            pending,
+                            counts,
+                            stack_len,
+                            WalkPendingItem {
+                                kind: PENDING_SCALAR,
+                                node_index: prop_scalar_refs[pos],
+                                list_cursor: 0u16,
+                                list_end: 0u16
                             }
-                        }
+                        );
+                        push_refs_rev(prop_scalar_refs, start, offset, pending, counts, next_len)
                     }
                 }
             }
@@ -1213,184 +2090,457 @@ machine run_occurrence_walk(
     }
 
     machine step_math(
-        props: @FullPropArena,
-        maths: @|scalar_terms|::MathArena,
-        scalars: @|scalar_terms|::FullScalarArena,
+        prop_nodes: @[FullPropNode],
+        prop_children: @[u16],
+        prop_scalar_refs: @[u16],
+        math_nodes: @[|scalar_terms|::MathNode],
+        scalar_nodes: @[|scalar_terms|::FullScalarNode],
+        scalar_projections: @[|scalar_terms|::ScalarReadProjectionEntry],
+        scalar_arguments: @[u16],
         bounded: bool,
         budget: u64,
         stop_on_match: bool,
         match_target_id: u64,
         complete: bool,
         math_idx: u64,
-        scratch: @mutable WalkScratch,
+        pending: @mutable [WalkPendingItem],
+        visited_values: @mutable [u64],
+        visited_scalars: @mutable [u16],
+        visited_maths: @mutable [u16],
+        counts: @mutable WalkScratchCounts,
         stack_len: u64,
         next_steps: u64
     ) -> WalkResult
-        requires stack_len < MAX_WALK_STACK
+        requires math_idx <= 65535u64 && stack_len < pending.length
     {
-        match math_idx >= maths.node_len || math_idx >= |scalar_terms|::MAX_MATH_NODES {
-            true -> walk_loop(props, maths, scalars, bounded, budget, stop_on_match, match_target_id, false, scratch, stack_len, next_steps),
-            false -> step_math_valid(props, maths, scalars, bounded, budget, stop_on_match, match_target_id, complete, math_idx, scratch, stack_len, next_steps)
+        match math_idx >= math_nodes.length {
+            true ->
+                walk_loop(
+                    prop_nodes,
+                    prop_children,
+                    prop_scalar_refs,
+                    math_nodes,
+                    scalar_nodes,
+                    scalar_projections,
+                    scalar_arguments,
+                    bounded,
+                    budget,
+                    stop_on_match,
+                    match_target_id,
+                    false,
+                    pending,
+                    visited_values,
+                    visited_scalars,
+                    visited_maths,
+                    counts,
+                    stack_len,
+                    next_steps
+                ),
+            false ->
+                step_math_valid(
+                    prop_nodes,
+                    prop_children,
+                    prop_scalar_refs,
+                    math_nodes,
+                    scalar_nodes,
+                    scalar_projections,
+                    scalar_arguments,
+                    bounded,
+                    budget,
+                    stop_on_match,
+                    match_target_id,
+                    complete,
+                    math_idx,
+                    pending,
+                    visited_values,
+                    visited_scalars,
+                    visited_maths,
+                    counts,
+                    stack_len,
+                    next_steps
+                )
         }
     }
 
     machine step_math_valid(
-        props: @FullPropArena,
-        maths: @|scalar_terms|::MathArena,
-        scalars: @|scalar_terms|::FullScalarArena,
+        prop_nodes: @[FullPropNode],
+        prop_children: @[u16],
+        prop_scalar_refs: @[u16],
+        math_nodes: @[|scalar_terms|::MathNode],
+        scalar_nodes: @[|scalar_terms|::FullScalarNode],
+        scalar_projections: @[|scalar_terms|::ScalarReadProjectionEntry],
+        scalar_arguments: @[u16],
         bounded: bool,
         budget: u64,
         stop_on_match: bool,
         match_target_id: u64,
         complete: bool,
         math_idx: u64,
-        scratch: @mutable WalkScratch,
+        pending: @mutable [WalkPendingItem],
+        visited_values: @mutable [u64],
+        visited_scalars: @mutable [u16],
+        visited_maths: @mutable [u16],
+        counts: @mutable WalkScratchCounts,
         stack_len: u64,
         next_steps: u64
     ) -> WalkResult
-        requires math_idx < |scalar_terms|::MAX_MATH_NODES && stack_len < MAX_WALK_STACK
+        requires math_idx < math_nodes.length && math_idx <= 65535u64 && stack_len < pending.length
     {
-        record_math_node(scratch, math_idx as u16);
-        let kind: u8 = maths.nodes[math_idx].kind;
+        record_math_node_slice(visited_maths, counts, math_idx as u16);
+        let kind: u8 = math_nodes[math_idx].kind;
         match kind {
-            0u8 -> walk_loop(props, maths, scalars, bounded, budget, stop_on_match, match_target_id, complete, scratch, stack_len, next_steps),
+            0u8 ->
+                walk_loop(
+                    prop_nodes,
+                    prop_children,
+                    prop_scalar_refs,
+                    math_nodes,
+                    scalar_nodes,
+                    scalar_projections,
+                    scalar_arguments,
+                    bounded,
+                    budget,
+                    stop_on_match,
+                    match_target_id,
+                    complete,
+                    pending,
+                    visited_values,
+                    visited_scalars,
+                    visited_maths,
+                    counts,
+                    stack_len,
+                    next_steps
+                ),
             1u8 -> {
-                let value_id: u64 = maths.nodes[math_idx].value_id;
-                match scratch.synthetic_math_value_count < MAX_WALK_STEPS_UNBOUNDED {
+                let value_id: u64 = math_nodes[math_idx].value_id;
+                match counts.synthetic_math_value_count < 18446744073709551615u64 {
                     true -> {
-                        scratch.synthetic_math_value_count = scratch.synthetic_math_value_count + 1u64;
+                        counts.synthetic_math_value_count = counts.synthetic_math_value_count + 1u64;
                     },
                     false -> {}
                 };
-                record_value_id(scratch, value_id);
+                record_value_id_slice(visited_values, counts, value_id);
                 match stop_on_match && value_id == match_target_id {
-                    true -> finish(WALK_STATUS_STOPPED, complete, true, budget, scratch),
-                    false -> walk_loop(props, maths, scalars, bounded, budget, stop_on_match, match_target_id, complete, scratch, stack_len, next_steps)
+                    true -> finish(WALK_STATUS_STOPPED, complete, true, budget, counts),
+                    false ->
+                        walk_loop(
+                            prop_nodes,
+                            prop_children,
+                            prop_scalar_refs,
+                            math_nodes,
+                            scalar_nodes,
+                            scalar_projections,
+                            scalar_arguments,
+                            bounded,
+                            budget,
+                            stop_on_match,
+                            match_target_id,
+                            complete,
+                            pending,
+                            visited_values,
+                            visited_scalars,
+                            visited_maths,
+                            counts,
+                            stack_len,
+                            next_steps
+                        )
                 }
             },
             2u8 -> {
-                let next_len: u64 = push_pending(
-                    scratch,
+                let next_len: u64 = push_pending_slice(
+                    pending,
+                    counts,
                     stack_len,
                     WalkPendingItem {
                         kind: PENDING_SCALAR,
-                        node_index: maths.nodes[math_idx].embedded_scalar_node,
+                        node_index: math_nodes[math_idx].embedded_scalar_node,
                         list_cursor: 0u16,
                         list_end: 0u16
                     }
                 );
-                walk_loop(props, maths, scalars, bounded, budget, stop_on_match, match_target_id, complete, scratch, next_len, next_steps)
+                walk_loop(
+                    prop_nodes,
+                    prop_children,
+                    prop_scalar_refs,
+                    math_nodes,
+                    scalar_nodes,
+                    scalar_projections,
+                    scalar_arguments,
+                    bounded,
+                    budget,
+                    stop_on_match,
+                    match_target_id,
+                    complete,
+                    pending,
+                    visited_values,
+                    visited_scalars,
+                    visited_maths,
+                    counts,
+                    next_len,
+                    next_steps
+                )
             },
             _ -> {
-                let after_right: u64 = push_pending(
-                    scratch,
+                let after_right: u64 = push_pending_slice(
+                    pending,
+                    counts,
                     stack_len,
                     WalkPendingItem {
                         kind: PENDING_MATH,
-                        node_index: maths.nodes[math_idx].right_node,
+                        node_index: math_nodes[math_idx].right_node,
                         list_cursor: 0u16,
                         list_end: 0u16
                     }
                 );
-                let after_left: u64 = push_pending(
-                    scratch,
+                let after_left: u64 = push_pending_slice(
+                    pending,
+                    counts,
                     after_right,
                     WalkPendingItem {
                         kind: PENDING_MATH,
-                        node_index: maths.nodes[math_idx].left_node,
+                        node_index: math_nodes[math_idx].left_node,
                         list_cursor: 0u16,
                         list_end: 0u16
                     }
                 );
-                walk_loop(props, maths, scalars, bounded, budget, stop_on_match, match_target_id, complete, scratch, after_left, next_steps)
+                walk_loop(
+                    prop_nodes,
+                    prop_children,
+                    prop_scalar_refs,
+                    math_nodes,
+                    scalar_nodes,
+                    scalar_projections,
+                    scalar_arguments,
+                    bounded,
+                    budget,
+                    stop_on_match,
+                    match_target_id,
+                    complete,
+                    pending,
+                    visited_values,
+                    visited_scalars,
+                    visited_maths,
+                    counts,
+                    after_left,
+                    next_steps
+                )
             }
         }
     }
 
     machine step_scalar(
-        props: @FullPropArena,
-        maths: @|scalar_terms|::MathArena,
-        scalars: @|scalar_terms|::FullScalarArena,
+        prop_nodes: @[FullPropNode],
+        prop_children: @[u16],
+        prop_scalar_refs: @[u16],
+        math_nodes: @[|scalar_terms|::MathNode],
+        scalar_nodes: @[|scalar_terms|::FullScalarNode],
+        scalar_projections: @[|scalar_terms|::ScalarReadProjectionEntry],
+        scalar_arguments: @[u16],
         bounded: bool,
         budget: u64,
         stop_on_match: bool,
         match_target_id: u64,
         complete: bool,
         scalar_idx: u64,
-        scratch: @mutable WalkScratch,
+        pending: @mutable [WalkPendingItem],
+        visited_values: @mutable [u64],
+        visited_scalars: @mutable [u16],
+        visited_maths: @mutable [u16],
+        counts: @mutable WalkScratchCounts,
         stack_len: u64,
         next_steps: u64
     ) -> WalkResult
-        requires stack_len < MAX_WALK_STACK
+        requires scalar_idx <= 65535u64 && stack_len < pending.length
     {
-        match scalar_idx >= scalars.node_len || scalar_idx >= |scalar_terms|::MAX_FULL_SCALAR_NODES {
-            true -> walk_loop(props, maths, scalars, bounded, budget, stop_on_match, match_target_id, false, scratch, stack_len, next_steps),
+        match scalar_idx >= scalar_nodes.length {
+            true ->
+                walk_loop(
+                    prop_nodes,
+                    prop_children,
+                    prop_scalar_refs,
+                    math_nodes,
+                    scalar_nodes,
+                    scalar_projections,
+                    scalar_arguments,
+                    bounded,
+                    budget,
+                    stop_on_match,
+                    match_target_id,
+                    false,
+                    pending,
+                    visited_values,
+                    visited_scalars,
+                    visited_maths,
+                    counts,
+                    stack_len,
+                    next_steps
+                ),
             false ->
-                step_scalar_valid(props, maths, scalars, bounded, budget, stop_on_match, match_target_id, complete, scalar_idx, scratch, stack_len, next_steps)
+                step_scalar_valid(
+                    prop_nodes,
+                    prop_children,
+                    prop_scalar_refs,
+                    math_nodes,
+                    scalar_nodes,
+                    scalar_projections,
+                    scalar_arguments,
+                    bounded,
+                    budget,
+                    stop_on_match,
+                    match_target_id,
+                    complete,
+                    scalar_idx,
+                    pending,
+                    visited_values,
+                    visited_scalars,
+                    visited_maths,
+                    counts,
+                    stack_len,
+                    next_steps
+                )
         }
     }
 
     machine step_scalar_valid(
-        props: @FullPropArena,
-        maths: @|scalar_terms|::MathArena,
-        scalars: @|scalar_terms|::FullScalarArena,
+        prop_nodes: @[FullPropNode],
+        prop_children: @[u16],
+        prop_scalar_refs: @[u16],
+        math_nodes: @[|scalar_terms|::MathNode],
+        scalar_nodes: @[|scalar_terms|::FullScalarNode],
+        scalar_projections: @[|scalar_terms|::ScalarReadProjectionEntry],
+        scalar_arguments: @[u16],
         bounded: bool,
         budget: u64,
         stop_on_match: bool,
         match_target_id: u64,
         complete: bool,
         scalar_idx: u64,
-        scratch: @mutable WalkScratch,
+        pending: @mutable [WalkPendingItem],
+        visited_values: @mutable [u64],
+        visited_scalars: @mutable [u16],
+        visited_maths: @mutable [u16],
+        counts: @mutable WalkScratchCounts,
         stack_len: u64,
         next_steps: u64
     ) -> WalkResult
-        requires scalar_idx < |scalar_terms|::MAX_FULL_SCALAR_NODES && stack_len < MAX_WALK_STACK
+        requires scalar_idx < scalar_nodes.length && scalar_idx <= 65535u64 && stack_len < pending.length
     {
-        record_scalar_node(scratch, scalar_idx as u16);
-        let kind: u8 = scalars.nodes[scalar_idx].kind;
+        record_scalar_node_slice(visited_scalars, counts, scalar_idx as u16);
+        let kind: u8 = scalar_nodes[scalar_idx].kind;
         match kind == |scalar_terms|::SCALAR_KIND_VALUE {
             true -> {
-                let value_id: u64 = scalars.nodes[scalar_idx].identifier;
-                record_value_id(scratch, value_id);
+                let value_id: u64 = scalar_nodes[scalar_idx].identifier;
+                record_value_id_slice(visited_values, counts, value_id);
                 match stop_on_match && value_id == match_target_id {
-                    true -> finish(WALK_STATUS_STOPPED, complete, true, budget, scratch),
-                    false -> walk_loop(props, maths, scalars, bounded, budget, stop_on_match, match_target_id, complete, scratch, stack_len, next_steps)
+                    true -> finish(WALK_STATUS_STOPPED, complete, true, budget, counts),
+                    false ->
+                        walk_loop(
+                            prop_nodes,
+                            prop_children,
+                            prop_scalar_refs,
+                            math_nodes,
+                            scalar_nodes,
+                            scalar_projections,
+                            scalar_arguments,
+                            bounded,
+                            budget,
+                            stop_on_match,
+                            match_target_id,
+                            complete,
+                            pending,
+                            visited_values,
+                            visited_scalars,
+                            visited_maths,
+                            counts,
+                            stack_len,
+                            next_steps
+                        )
                 }
             },
             false ->
                 match kind == |scalar_terms|::SCALAR_KIND_STRUCTURAL_READ {
                     true -> {
-                        let start: u64 = scalars.nodes[scalar_idx].child_start as u64;
-                        let count: u64 = scalars.nodes[scalar_idx].child_len as u64;
-                        let pushed_len: u64 = push_proj_indices_rev(scalars, start, count, scratch, stack_len);
-                        walk_loop(props, maths, scalars, bounded, budget, stop_on_match, match_target_id, false, scratch, pushed_len, next_steps)
+                        let start: u64 = scalar_nodes[scalar_idx].child_start as u64;
+                        let count: u64 = scalar_nodes[scalar_idx].child_len as u64;
+                        let pushed_len: u64 = push_proj_indices_rev(scalar_projections, start, count, pending, counts, stack_len);
+                        walk_loop(
+                            prop_nodes,
+                            prop_children,
+                            prop_scalar_refs,
+                            math_nodes,
+                            scalar_nodes,
+                            scalar_projections,
+                            scalar_arguments,
+                            bounded,
+                            budget,
+                            stop_on_match,
+                            match_target_id,
+                            false,
+                            pending,
+                            visited_values,
+                            visited_scalars,
+                            visited_maths,
+                            counts,
+                            pushed_len,
+                            next_steps
+                        )
                     },
                     false ->
                         match |expression_ops|::scalar_term_is_field_observation(kind) {
-                            true -> walk_loop(props, maths, scalars, bounded, budget, stop_on_match, match_target_id, false, scratch, stack_len, next_steps),
+                            true ->
+                                walk_loop(
+                                    prop_nodes,
+                                    prop_children,
+                                    prop_scalar_refs,
+                                    math_nodes,
+                                    scalar_nodes,
+                                    scalar_projections,
+                                    scalar_arguments,
+                                    bounded,
+                                    budget,
+                                    stop_on_match,
+                                    match_target_id,
+                                    false,
+                                    pending,
+                                    visited_values,
+                                    visited_scalars,
+                                    visited_maths,
+                                    counts,
+                                    stack_len,
+                                    next_steps
+                                ),
                             false ->
                                 match |scalar_terms|::full_scalar_is_unary_kind(kind) {
                                     true -> {
-                                        let next_len: u64 = push_pending(
-                                            scratch,
+                                        let next_len: u64 = push_pending_slice(
+                                            pending,
+                                            counts,
                                             stack_len,
                                             WalkPendingItem {
                                                 kind: PENDING_SCALAR,
-                                                node_index: scalars.nodes[scalar_idx].left_node,
+                                                node_index: scalar_nodes[scalar_idx].left_node,
                                                 list_cursor: 0u16,
                                                 list_end: 0u16
                                             }
                                         );
                                         walk_loop(
-                                            props,
-                                            maths,
-                                            scalars,
+                                            prop_nodes,
+                                            prop_children,
+                                            prop_scalar_refs,
+                                            math_nodes,
+                                            scalar_nodes,
+                                            scalar_projections,
+                                            scalar_arguments,
                                             bounded,
                                             budget,
                                             stop_on_match,
                                             match_target_id,
                                             complete,
-                                            scratch,
+                                            pending,
+                                            visited_values,
+                                            visited_scalars,
+                                            visited_maths,
+                                            counts,
                                             next_len,
                                             next_steps
                                         )
@@ -1398,36 +2548,46 @@ machine run_occurrence_walk(
                                     false ->
                                         match |scalar_terms|::full_scalar_is_binary_kind(kind) {
                                             true -> {
-                                                let after_right: u64 = push_pending(
-                                                    scratch,
+                                                let after_right: u64 = push_pending_slice(
+                                                    pending,
+                                                    counts,
                                                     stack_len,
                                                     WalkPendingItem {
                                                         kind: PENDING_SCALAR,
-                                                        node_index: scalars.nodes[scalar_idx].right_node,
+                                                        node_index: scalar_nodes[scalar_idx].right_node,
                                                         list_cursor: 0u16,
                                                         list_end: 0u16
                                                     }
                                                 );
-                                                let after_left: u64 = push_pending(
-                                                    scratch,
+                                                let after_left: u64 = push_pending_slice(
+                                                    pending,
+                                                    counts,
                                                     after_right,
                                                     WalkPendingItem {
                                                         kind: PENDING_SCALAR,
-                                                        node_index: scalars.nodes[scalar_idx].left_node,
+                                                        node_index: scalar_nodes[scalar_idx].left_node,
                                                         list_cursor: 0u16,
                                                         list_end: 0u16
                                                     }
                                                 );
                                                 walk_loop(
-                                                    props,
-                                                    maths,
-                                                    scalars,
+                                                    prop_nodes,
+                                                    prop_children,
+                                                    prop_scalar_refs,
+                                                    math_nodes,
+                                                    scalar_nodes,
+                                                    scalar_projections,
+                                                    scalar_arguments,
                                                     bounded,
                                                     budget,
                                                     stop_on_match,
                                                     match_target_id,
                                                     complete,
-                                                    scratch,
+                                                    pending,
+                                                    visited_values,
+                                                    visited_scalars,
+                                                    visited_maths,
+                                                    counts,
                                                     after_left,
                                                     next_steps
                                                 )
@@ -1435,34 +2595,50 @@ machine run_occurrence_walk(
                                             false ->
                                                 match kind == |scalar_terms|::SCALAR_KIND_DECL_APP {
                                                     true -> {
-                                                        let start: u64 = scalars.nodes[scalar_idx].child_start as u64;
-                                                        let count: u64 = scalars.nodes[scalar_idx].child_len as u64;
-                                                        let pushed_len: u64 = push_decl_args_rev(scalars, start, count, scratch, stack_len);
+                                                        let start: u64 = scalar_nodes[scalar_idx].child_start as u64;
+                                                        let count: u64 = scalar_nodes[scalar_idx].child_len as u64;
+                                                        let pushed_len: u64 = push_decl_args_rev(scalar_arguments, start, count, pending, counts, stack_len);
                                                         walk_loop(
-                                                            props,
-                                                            maths,
-                                                            scalars,
+                                                            prop_nodes,
+                                                            prop_children,
+                                                            prop_scalar_refs,
+                                                            math_nodes,
+                                                            scalar_nodes,
+                                                            scalar_projections,
+                                                            scalar_arguments,
                                                             bounded,
                                                             budget,
                                                             stop_on_match,
                                                             match_target_id,
                                                             complete,
-                                                            scratch,
+                                                            pending,
+                                                            visited_values,
+                                                            visited_scalars,
+                                                            visited_maths,
+                                                            counts,
                                                             pushed_len,
                                                             next_steps
                                                         )
                                                     },
                                                     false ->
                                                         walk_loop(
-                                                            props,
-                                                            maths,
-                                                            scalars,
+                                                            prop_nodes,
+                                                            prop_children,
+                                                            prop_scalar_refs,
+                                                            math_nodes,
+                                                            scalar_nodes,
+                                                            scalar_projections,
+                                                            scalar_arguments,
                                                             bounded,
                                                             budget,
                                                             stop_on_match,
                                                             match_target_id,
                                                             complete,
-                                                            scratch,
+                                                            pending,
+                                                            visited_values,
+                                                            visited_scalars,
+                                                            visited_maths,
+                                                            counts,
                                                             stack_len,
                                                             next_steps
                                                         )
@@ -1475,40 +2651,37 @@ machine run_occurrence_walk(
     }
 
     machine push_decl_args_rev(
-        scalars: @|scalar_terms|::FullScalarArena,
+        scalar_arguments: @[u16],
         start: u64,
         remaining: u64,
-        scratch: @mutable WalkScratch,
+        pending: @mutable [WalkPendingItem],
+        counts: @mutable WalkScratchCounts,
         stack_len: u64
     ) -> u64
-        requires stack_len <= MAX_WALK_STACK
-        ensures result <= MAX_WALK_STACK
+        requires start <= 65535u64 && remaining <= 65535u64 && stack_len <= pending.length
+        ensures result <= pending.length
         terminates by remaining
     {
         match remaining == 0u64 {
             true -> stack_len,
             false -> {
                 let offset: u64 = remaining - 1u64;
-                match start < |scalar_terms|::MAX_FULL_SCALAR_ARGUMENTS && offset < |scalar_terms|::MAX_FULL_SCALAR_ARGUMENTS {
+                let pos: u64 = start + offset;
+                match pos < scalar_arguments.length {
                     false -> stack_len,
                     true -> {
-                        let pos: u64 = start + offset;
-                        match pos < scalars.argument_len && pos < |scalar_terms|::MAX_FULL_SCALAR_ARGUMENTS {
-                            false -> stack_len,
-                            true -> {
-                                let next_len: u64 = push_pending(
-                                    scratch,
-                                    stack_len,
-                                    WalkPendingItem {
-                                        kind: PENDING_SCALAR,
-                                        node_index: scalars.arguments[pos],
-                                        list_cursor: 0u16,
-                                        list_end: 0u16
-                                    }
-                                );
-                                push_decl_args_rev(scalars, start, offset, scratch, next_len)
+                        let next_len: u64 = push_pending_slice(
+                            pending,
+                            counts,
+                            stack_len,
+                            WalkPendingItem {
+                                kind: PENDING_SCALAR,
+                                node_index: scalar_arguments[pos],
+                                list_cursor: 0u16,
+                                list_end: 0u16
                             }
-                        }
+                        );
+                        push_decl_args_rev(scalar_arguments, start, offset, pending, counts, next_len)
                     }
                 }
             }
@@ -1516,49 +2689,157 @@ machine run_occurrence_walk(
     }
 
     machine push_proj_indices_rev(
-        scalars: @|scalar_terms|::FullScalarArena,
+        scalar_projections: @[|scalar_terms|::ScalarReadProjectionEntry],
         start: u64,
         remaining: u64,
-        scratch: @mutable WalkScratch,
+        pending: @mutable [WalkPendingItem],
+        counts: @mutable WalkScratchCounts,
         stack_len: u64
     ) -> u64
-        requires stack_len <= MAX_WALK_STACK
-        ensures result <= MAX_WALK_STACK
+        requires start <= 65535u64 && remaining <= 65535u64 && stack_len <= pending.length
+        ensures result <= pending.length
         terminates by remaining
     {
         match remaining == 0u64 {
             true -> stack_len,
             false -> {
                 let offset: u64 = remaining - 1u64;
-                match start < |scalar_terms|::MAX_FULL_SCALAR_PROJECTIONS && offset < |scalar_terms|::MAX_FULL_SCALAR_PROJECTIONS {
+                let pos: u64 = start + offset;
+                match pos < scalar_projections.length {
                     false -> stack_len,
-                    true -> {
-                        let pos: u64 = start + offset;
-                        match pos < scalars.projection_len && pos < |scalar_terms|::MAX_FULL_SCALAR_PROJECTIONS {
-                            false -> stack_len,
-                            true ->
-                                match scalars.projections[pos].kind == |scalar_terms|::PROJ_INDEX {
-                                    true -> {
-                                        let next_len: u64 = push_pending(
-                                            scratch,
-                                            stack_len,
-                                            WalkPendingItem {
-                                                kind: PENDING_SCALAR,
-                                                node_index: scalars.projections[pos].index_node,
-                                                list_cursor: 0u16,
-                                                list_end: 0u16
-                                            }
-                                        );
-                                        push_proj_indices_rev(scalars, start, offset, scratch, next_len)
-                                    },
-                                    false -> push_proj_indices_rev(scalars, start, offset, scratch, stack_len)
-                                }
+                    true ->
+                        match scalar_projections[pos].kind == |scalar_terms|::PROJ_INDEX {
+                            true -> {
+                                let next_len: u64 = push_pending_slice(
+                                    pending,
+                                    counts,
+                                    stack_len,
+                                    WalkPendingItem {
+                                        kind: PENDING_SCALAR,
+                                        node_index: scalar_projections[pos].index_node,
+                                        list_cursor: 0u16,
+                                        list_end: 0u16
+                                    }
+                                );
+                                push_proj_indices_rev(scalar_projections, start, offset, pending, counts, next_len)
+                            },
+                            false -> push_proj_indices_rev(scalar_projections, start, offset, pending, counts, stack_len)
                         }
-                    }
                 }
             }
         }
     }
+}
+
+machine clamp_u64(
+    v: u64,
+    cap: u64
+) -> u64
+    ensures result <= cap
+{
+    match v <= cap {
+        true -> v,
+        false -> cap
+    }
+}
+
+machine run_occurrence_walk(
+    props: @FullPropArena,
+    maths: @|scalar_terms|::MathArena,
+    scalars: @|scalar_terms|::FullScalarArena,
+    start_kind: u8,
+    start_index: u16,
+    bounded: bool,
+    initial_budget: u64,
+    stop_on_match: bool,
+    match_target_id: u64,
+    scratch: @mutable WalkScratch
+) -> WalkResult {
+    let pnode_len: u64 = clamp_u64(props.node_len, MAX_FULL_PROP_NODES);
+    let pchild_len: u64 = clamp_u64(props.child_len, MAX_FULL_PROP_CHILDREN);
+    let psref_len: u64 = clamp_u64(props.scalar_ref_len, MAX_FULL_PROP_SCALAR_REFS);
+    let mnode_len: u64 = clamp_u64(maths.node_len, |scalar_terms|::MAX_MATH_NODES);
+    let snode_len: u64 = clamp_u64(scalars.node_len, |scalar_terms|::MAX_FULL_SCALAR_NODES);
+    let sproj_len: u64 = clamp_u64(scalars.projection_len, |scalar_terms|::MAX_FULL_SCALAR_PROJECTIONS);
+    let sarg_len: u64 = clamp_u64(scalars.argument_len, |scalar_terms|::MAX_FULL_SCALAR_ARGUMENTS);
+    let step_cap: u64 = match bounded && initial_budget < MAX_WALK_STEPS_UNBOUNDED {
+        true -> initial_budget + MAX_WALK_STACK + 1u64,
+        false -> MAX_WALK_STEPS_UNBOUNDED
+    };
+    mutable counts: WalkScratchCounts = WalkScratchCounts {
+        visited_value_len: 0u64,
+        visited_scalar_len: 0u64,
+        visited_math_len: 0u64,
+        synthetic_math_value_count: 0u64,
+        overflowed: false
+    };
+    let result: WalkResult = run_occurrence_walk_into(
+        @props.nodes[0u64..pnode_len],
+        @props.children[0u64..pchild_len],
+        @props.scalar_refs[0u64..psref_len],
+        @maths.nodes[0u64..mnode_len],
+        @scalars.nodes[0u64..snode_len],
+        @scalars.projections[0u64..sproj_len],
+        @scalars.arguments[0u64..sarg_len],
+        start_kind,
+        start_index,
+        bounded,
+        initial_budget,
+        stop_on_match,
+        match_target_id,
+        step_cap,
+        @mutable scratch.pending[..],
+        @mutable scratch.visited_values[..],
+        @mutable scratch.visited_scalars[..],
+        @mutable scratch.visited_maths[..],
+        @mutable counts
+    );
+    scratch.visited_value_len = counts.visited_value_len;
+    scratch.visited_scalar_len = counts.visited_scalar_len;
+    scratch.visited_math_len = counts.visited_math_len;
+    scratch.synthetic_math_value_count = counts.synthetic_math_value_count;
+    scratch.overflowed = counts.overflowed;
+    result
+}
+
+// Mirrors `Proposition::visit_value_ids`, `visit_scalar_terms`, and `visit_integer_math_terms` over caller slices.
+public machine prop_visit_value_ids_into(
+    prop_nodes: @[FullPropNode],
+    prop_children: @[u16],
+    prop_scalar_refs: @[u16],
+    math_nodes: @[|scalar_terms|::MathNode],
+    scalar_nodes: @[|scalar_terms|::FullScalarNode],
+    scalar_projections: @[|scalar_terms|::ScalarReadProjectionEntry],
+    scalar_arguments: @[u16],
+    root_prop: u16,
+    step_budget: u64,
+    pending: @mutable [WalkPendingItem],
+    visited_values: @mutable [u64],
+    visited_scalars: @mutable [u16],
+    visited_maths: @mutable [u16],
+    counts: @mutable WalkScratchCounts
+) -> WalkResult {
+    run_occurrence_walk_into(
+        prop_nodes,
+        prop_children,
+        prop_scalar_refs,
+        math_nodes,
+        scalar_nodes,
+        scalar_projections,
+        scalar_arguments,
+        PENDING_PROP,
+        root_prop,
+        false,
+        0u64,
+        false,
+        0u64,
+        step_budget,
+        pending,
+        visited_values,
+        visited_scalars,
+        visited_maths,
+        counts
+    )
 }
 
 // Mirrors `Proposition::visit_value_ids`, `visit_scalar_terms`, and `visit_integer_math_terms`.
@@ -1570,6 +2851,47 @@ public machine prop_visit_value_ids(
     scratch: @mutable WalkScratch
 ) -> WalkResult {
     run_occurrence_walk(props, maths, scalars, PENDING_PROP, root_prop, false, 0u64, false, 0u64, scratch)
+}
+
+// Mirrors `Proposition::visit_value_ids_bounded` with exact per-node budget accounting over caller slices.
+public machine prop_visit_value_ids_bounded_into(
+    prop_nodes: @[FullPropNode],
+    prop_children: @[u16],
+    prop_scalar_refs: @[u16],
+    math_nodes: @[|scalar_terms|::MathNode],
+    scalar_nodes: @[|scalar_terms|::FullScalarNode],
+    scalar_projections: @[|scalar_terms|::ScalarReadProjectionEntry],
+    scalar_arguments: @[u16],
+    root_prop: u16,
+    budget: u64,
+    step_budget: u64,
+    pending: @mutable [WalkPendingItem],
+    visited_values: @mutable [u64],
+    visited_scalars: @mutable [u16],
+    visited_maths: @mutable [u16],
+    counts: @mutable WalkScratchCounts
+) -> WalkResult {
+    run_occurrence_walk_into(
+        prop_nodes,
+        prop_children,
+        prop_scalar_refs,
+        math_nodes,
+        scalar_nodes,
+        scalar_projections,
+        scalar_arguments,
+        PENDING_PROP,
+        root_prop,
+        true,
+        budget,
+        false,
+        0u64,
+        step_budget,
+        pending,
+        visited_values,
+        visited_scalars,
+        visited_maths,
+        counts
+    )
 }
 
 // Mirrors `Proposition::visit_value_ids_bounded` with exact per-node budget accounting.
@@ -1584,6 +2906,47 @@ public machine prop_visit_value_ids_bounded(
     run_occurrence_walk(props, maths, scalars, PENDING_PROP, root_prop, true, budget, false, 0u64, scratch)
 }
 
+// Mirrors `Proposition::any_value_id` stopping at the first matching ValueId in occurrence order over caller slices.
+public machine prop_any_value_id_into(
+    prop_nodes: @[FullPropNode],
+    prop_children: @[u16],
+    prop_scalar_refs: @[u16],
+    math_nodes: @[|scalar_terms|::MathNode],
+    scalar_nodes: @[|scalar_terms|::FullScalarNode],
+    scalar_projections: @[|scalar_terms|::ScalarReadProjectionEntry],
+    scalar_arguments: @[u16],
+    root_prop: u16,
+    target_value_id: u64,
+    step_budget: u64,
+    pending: @mutable [WalkPendingItem],
+    visited_values: @mutable [u64],
+    visited_scalars: @mutable [u16],
+    visited_maths: @mutable [u16],
+    counts: @mutable WalkScratchCounts
+) -> WalkResult {
+    run_occurrence_walk_into(
+        prop_nodes,
+        prop_children,
+        prop_scalar_refs,
+        math_nodes,
+        scalar_nodes,
+        scalar_projections,
+        scalar_arguments,
+        PENDING_PROP,
+        root_prop,
+        false,
+        0u64,
+        true,
+        target_value_id,
+        step_budget,
+        pending,
+        visited_values,
+        visited_scalars,
+        visited_maths,
+        counts
+    )
+}
+
 // Mirrors `Proposition::any_value_id` stopping at the first matching ValueId in occurrence order.
 public machine prop_any_value_id(
     props: @FullPropArena,
@@ -1594,6 +2957,46 @@ public machine prop_any_value_id(
     scratch: @mutable WalkScratch
 ) -> WalkResult {
     run_occurrence_walk(props, maths, scalars, PENDING_PROP, root_prop, false, 0u64, true, target_value_id, scratch)
+}
+
+// Mirrors `ScalarTerm::visit_terms` (occurrence order over a scalar term and its operands) over caller slices.
+public machine scalar_visit_terms_into(
+    prop_nodes: @[FullPropNode],
+    prop_children: @[u16],
+    prop_scalar_refs: @[u16],
+    math_nodes: @[|scalar_terms|::MathNode],
+    scalar_nodes: @[|scalar_terms|::FullScalarNode],
+    scalar_projections: @[|scalar_terms|::ScalarReadProjectionEntry],
+    scalar_arguments: @[u16],
+    root_scalar: u16,
+    step_budget: u64,
+    pending: @mutable [WalkPendingItem],
+    visited_values: @mutable [u64],
+    visited_scalars: @mutable [u16],
+    visited_maths: @mutable [u16],
+    counts: @mutable WalkScratchCounts
+) -> WalkResult {
+    run_occurrence_walk_into(
+        prop_nodes,
+        prop_children,
+        prop_scalar_refs,
+        math_nodes,
+        scalar_nodes,
+        scalar_projections,
+        scalar_arguments,
+        PENDING_SCALAR,
+        root_scalar,
+        false,
+        0u64,
+        false,
+        0u64,
+        step_budget,
+        pending,
+        visited_values,
+        visited_scalars,
+        visited_maths,
+        counts
+    )
 }
 
 // Mirrors `ScalarTerm::visit_terms` (occurrence order over a scalar term and its operands).
@@ -1607,42 +3010,93 @@ public machine scalar_visit_terms(
     run_occurrence_walk(props, maths, scalars, PENDING_SCALAR, root_scalar, false, 0u64, false, 0u64, scratch)
 }
 
+// Collects all visited ValueIds from `visited_values[0..visited_value_len]` into a deduplicated caller slice.
+// Returns `false` if `visited_value_len > visited_values.length` or `out_ids` overflows.
+public machine collect_visited_value_set_into(
+    visited_values: @[u64],
+    visited_value_len: u64,
+    out_ids: @mutable [u64],
+    out_len: @mutable u64
+) -> bool {
+    $out_len = 0u64;
+    match visited_value_len > visited_values.length {
+        true -> false,
+        false -> scan(visited_values, out_ids, out_len, 0u64, visited_value_len)
+    }
+
+    machine scan(
+        visited_values: @[u64],
+        out_ids: @mutable [u64],
+        out_len: @mutable u64,
+        entry_index: u64,
+        limit: u64
+    ) -> bool
+        requires entry_index <= limit && limit <= visited_values.length
+        terminates by limit - entry_index
+    {
+        match entry_index < limit {
+            false -> true,
+            true ->
+                match value_set_insert_into(out_ids, out_len, visited_values[entry_index]) {
+                    true -> scan(visited_values, out_ids, out_len, entry_index + 1u64, limit),
+                    false -> false
+                }
+        }
+    }
+}
+
 // Collects all visited ValueIds from `scratch` into a deduplicated `ValueIdOccurrenceSet`.
 public machine collect_visited_value_set(
     scratch: @WalkScratch,
     output: @mutable ValueIdOccurrenceSet
 ) {
-    output.len = 0u64;
-    let limit: u64 = match scratch.visited_value_len <= MAX_VALUE_ID_ENTRIES {
-        true -> scratch.visited_value_len,
-        false -> MAX_VALUE_ID_ENTRIES
-    };
-    scan(scratch, output, 0u64, limit)
-
-    machine scan(
-        scratch: @WalkScratch,
-        output: @mutable ValueIdOccurrenceSet,
-        entry_index: u64,
-        limit: u64
-    )
-        requires entry_index <= limit && limit <= MAX_VALUE_ID_ENTRIES
-        terminates by limit - entry_index
-    {
-        match entry_index < limit {
-            false -> done(),
-            true -> {
-                _ = value_set_insert(output, scratch.visited_values[entry_index]);
-                scan(scratch, output, entry_index + 1u64, limit)
-            }
-        }
-        machine done() {
-        }
-    }
+    let limit: u64 = clamp_u64(scratch.visited_value_len, MAX_VALUE_ID_ENTRIES);
+    _ = collect_visited_value_set_into(@scratch.visited_values[..], limit, @mutable output.ids[..], @mutable output.len);
 }
 
 // ---------------------------------------------------------------------------
 // Value ID remapping (`value_ids/remap.rs` 1:1)
 // ---------------------------------------------------------------------------
+
+// Remaps every `SCALAR_KIND_VALUE` in `nodes` via a caller-owned remap table slice. Returns remapped count.
+public machine remap_scalar_nodes_value_ids_into(
+    nodes: @mutable [|scalar_terms|::FullScalarNode],
+    entries: @[ValueIdRemapEntry],
+    entry_len: u64,
+    use_offset: bool,
+    add_offset: u64
+) -> u64
+    ensures result <= nodes.length
+{
+    scan(nodes, entries, entry_len, use_offset, add_offset, 0u64, 0u64)
+
+    machine scan(
+        nodes: @mutable [|scalar_terms|::FullScalarNode],
+        entries: @[ValueIdRemapEntry],
+        entry_len: u64,
+        use_offset: bool,
+        add_offset: u64,
+        node_index: u64,
+        count: u64
+    ) -> u64
+        requires node_index <= nodes.length && count <= node_index
+        ensures result <= nodes.length
+        terminates by nodes.length - node_index
+    {
+        match node_index < nodes.length {
+            false -> count,
+            true ->
+                match nodes[node_index].kind == |scalar_terms|::SCALAR_KIND_VALUE {
+                    true -> {
+                        let mapped: u64 = remap_table_apply_slice(entries, entry_len, use_offset, add_offset, nodes[node_index].identifier);
+                        nodes[node_index].identifier = mapped;
+                        scan(nodes, entries, entry_len, use_offset, add_offset, node_index + 1u64, count + 1u64)
+                    },
+                    false -> scan(nodes, entries, entry_len, use_offset, add_offset, node_index + 1u64, count)
+                }
+        }
+    }
+}
 
 // Remaps every `SCALAR_KIND_VALUE` in `scalars` via `table`. Returns remapped count.
 public machine remap_scalar_arena_value_ids(
@@ -1651,33 +3105,45 @@ public machine remap_scalar_arena_value_ids(
 ) -> u64
     ensures result <= |scalar_terms|::MAX_FULL_SCALAR_NODES
 {
-    let limit: u64 = match scalars.node_len <= |scalar_terms|::MAX_FULL_SCALAR_NODES {
-        true -> scalars.node_len,
-        false -> |scalar_terms|::MAX_FULL_SCALAR_NODES
-    };
-    scan(scalars, table, 0u64, limit, 0u64)
+    let limit: u64 = clamp_u64(scalars.node_len, |scalar_terms|::MAX_FULL_SCALAR_NODES);
+    remap_scalar_nodes_value_ids_into(@mutable scalars.nodes[0u64..limit], @table.entries[..], table.len, table.use_offset, table.add_offset)
+}
+
+// Remaps every `MATH_KIND_VALUE` in `nodes` via a caller-owned remap table slice. Returns remapped count.
+public machine remap_math_nodes_value_ids_into(
+    nodes: @mutable [|scalar_terms|::MathNode],
+    entries: @[ValueIdRemapEntry],
+    entry_len: u64,
+    use_offset: bool,
+    add_offset: u64
+) -> u64
+    ensures result <= nodes.length
+{
+    scan(nodes, entries, entry_len, use_offset, add_offset, 0u64, 0u64)
 
     machine scan(
-        scalars: @mutable |scalar_terms|::FullScalarArena,
-        table: @ValueIdRemapTable,
+        nodes: @mutable [|scalar_terms|::MathNode],
+        entries: @[ValueIdRemapEntry],
+        entry_len: u64,
+        use_offset: bool,
+        add_offset: u64,
         node_index: u64,
-        limit: u64,
         count: u64
     ) -> u64
-        requires node_index <= limit && count <= node_index && limit <= |scalar_terms|::MAX_FULL_SCALAR_NODES
-        ensures result <= limit
-        terminates by limit - node_index
+        requires node_index <= nodes.length && count <= node_index
+        ensures result <= nodes.length
+        terminates by nodes.length - node_index
     {
-        match node_index < limit {
+        match node_index < nodes.length {
             false -> count,
             true ->
-                match scalars.nodes[node_index].kind == |scalar_terms|::SCALAR_KIND_VALUE {
+                match nodes[node_index].kind == |scalar_terms|::MATH_KIND_VALUE {
                     true -> {
-                        let mapped: u64 = remap_table_apply(table, scalars.nodes[node_index].identifier);
-                        scalars.nodes[node_index].identifier = mapped;
-                        scan(scalars, table, node_index + 1u64, limit, count + 1u64)
+                        let mapped: u64 = remap_table_apply_slice(entries, entry_len, use_offset, add_offset, nodes[node_index].value_id);
+                        nodes[node_index].value_id = mapped;
+                        scan(nodes, entries, entry_len, use_offset, add_offset, node_index + 1u64, count + 1u64)
                     },
-                    false -> scan(scalars, table, node_index + 1u64, limit, count)
+                    false -> scan(nodes, entries, entry_len, use_offset, add_offset, node_index + 1u64, count)
                 }
         }
     }
@@ -1690,36 +3156,8 @@ public machine remap_math_arena_value_ids(
 ) -> u64
     ensures result <= |scalar_terms|::MAX_MATH_NODES
 {
-    let limit: u64 = match maths.node_len <= |scalar_terms|::MAX_MATH_NODES {
-        true -> maths.node_len,
-        false -> |scalar_terms|::MAX_MATH_NODES
-    };
-    scan(maths, table, 0u64, limit, 0u64)
-
-    machine scan(
-        maths: @mutable |scalar_terms|::MathArena,
-        table: @ValueIdRemapTable,
-        node_index: u64,
-        limit: u64,
-        count: u64
-    ) -> u64
-        requires node_index <= limit && count <= node_index && limit <= |scalar_terms|::MAX_MATH_NODES
-        ensures result <= limit
-        terminates by limit - node_index
-    {
-        match node_index < limit {
-            false -> count,
-            true ->
-                match maths.nodes[node_index].kind == |scalar_terms|::MATH_KIND_VALUE {
-                    true -> {
-                        let mapped: u64 = remap_table_apply(table, maths.nodes[node_index].value_id);
-                        maths.nodes[node_index].value_id = mapped;
-                        scan(maths, table, node_index + 1u64, limit, count + 1u64)
-                    },
-                    false -> scan(maths, table, node_index + 1u64, limit, count)
-                }
-        }
-    }
+    let limit: u64 = clamp_u64(maths.node_len, |scalar_terms|::MAX_MATH_NODES);
+    remap_math_nodes_value_ids_into(@mutable maths.nodes[0u64..limit], @table.entries[..], table.len, table.use_offset, table.add_offset)
 }
 
 // Mirrors `Proposition::remap_value_ids`: remaps all scalar and math ValueIds

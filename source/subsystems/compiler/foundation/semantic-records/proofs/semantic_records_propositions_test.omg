@@ -2514,3 +2514,226 @@ public machine test_propositions_unbounded_slices(
         }
     }
 }
+
+public machine test_value_ids_unbounded_slices(
+    _bufs: @mutable PropositionsTestBufs
+)
+    satisfies SemanticRecordsPropositionsTests::run
+    crashes? Trap
+{
+    // 1. 72 FullPropNodes (> 32 MAX_FULL_PROP_NODES), 70-member Conjunction (> 32 MAX_FULL_PROP_CHILDREN),
+    //    and 40-input DeclarationIdentity (> 32 MAX_FULL_PROP_SCALAR_REFS) over caller-owned slices:
+    mutable pnodes: [|value_ids|::FullPropNode; 72] = zero_value::<[|value_ids|::FullPropNode; 72]>();
+    mutable pnode_len: u64 = 0u64;
+    mutable pchildren: [u16; 70] = zero_value::<[u16; 70]>();
+    mutable pchild_len: u64 = 0u64;
+    mutable psrefs: [u16; 40] = zero_value::<[u16; 40]>();
+    mutable psref_len: u64 = 0u64;
+
+    mutable snodes: [|scalar_terms|::FullScalarNode; 70] = zero_value::<[|scalar_terms|::FullScalarNode; 70]>();
+    mutable sproj: [|scalar_terms|::ScalarReadProjectionEntry; 1] = zero_value::<[|scalar_terms|::ScalarReadProjectionEntry; 1]>();
+    mutable sargs: [u16; 1] = zero_value::<[u16; 1]>();
+    mutable mnodes: [|scalar_terms|::MathNode; 40] = zero_value::<[|scalar_terms|::MathNode; 40]>();
+
+    mutable members_70: [u16; 70] = zero_value::<[u16; 70]>();
+    mutable refs_40: [u16; 40] = zero_value::<[u16; 40]>();
+    init_70_scalar_and_prop_nodes(@mutable snodes[..], @mutable pnodes[..], @mutable pnode_len, @mutable members_70[..], 0u64);
+    init_40_math_and_refs(@mutable mnodes[..], @mutable refs_40[..], 0u64);
+    require_true(pnode_len == 70u64);
+
+    let conj_res: |value_ids|::PropBuildResult = |value_ids|::full_prop_push_nary_into(
+        @mutable pnodes[..],
+        @mutable pnode_len,
+        @mutable pchildren[..],
+        @mutable pchild_len,
+        |value_ids|::FULL_PROP_CONJUNCTION,
+        @members_70[..]
+    );
+    require_true(conj_res.some && conj_res.node_index == 70u16 && pnode_len == 71u64 && pchild_len == 70u64);
+
+    let decl_res: |value_ids|::PropBuildResult = |value_ids|::full_prop_push_decl_identity_into(
+        @mutable pnodes[..],
+        @mutable pnode_len,
+        @mutable psrefs[..],
+        @mutable psref_len,
+        777u64,
+        false,
+        @refs_40[..]
+    );
+    require_true(decl_res.some && decl_res.node_index == 71u16 && pnode_len == 72u64 && psref_len == 40u64);
+
+    // 73rd node fails closed (and nary rollback restores child_len if nodes is full):
+    let ovf_node: |value_ids|::PropBuildResult = |value_ids|::full_prop_push_into(@mutable pnodes[..], @mutable pnode_len, |value_ids|::zero_full_prop_node());
+    require_true(!ovf_node.some && pnode_len == 72u64);
+
+    // 2. Occurrence-order walk over 70-member Conjunction (> 32 visited values, > 32 visited scalars):
+    mutable pending: [|value_ids|::WalkPendingItem; 80] = zero_value::<[|value_ids|::WalkPendingItem; 80]>();
+    mutable visited_vals: [u64; 80] = zero_value::<[u64; 80]>();
+    mutable visited_sc: [u16; 80] = zero_value::<[u16; 80]>();
+    mutable visited_m: [u16; 80] = zero_value::<[u16; 80]>();
+    mutable counts: |value_ids|::WalkScratchCounts = zero_value::<|value_ids|::WalkScratchCounts>();
+
+    let walk_res: |value_ids|::WalkResult = |value_ids|::prop_visit_value_ids_into(
+        @pnodes[0u64..72u64],
+        @pchildren[0u64..70u64],
+        @psrefs[0u64..40u64],
+        @mnodes[0u64..40u64],
+        @snodes[0u64..70u64],
+        @sproj[0u64..0u64],
+        @sargs[0u64..0u64],
+        70u16,
+        512u64,
+        @mutable pending[..],
+        @mutable visited_vals[..],
+        @mutable visited_sc[..],
+        @mutable visited_m[..],
+        @mutable counts
+    );
+    require_true(walk_res.status == |value_ids|::WALK_STATUS_COMPLETE && walk_res.complete);
+    require_true(walk_res.visited_value_count == 70u64 && walk_res.visited_scalar_count == 70u64);
+    require_true(visited_vals[0u64] == 1000u64 && visited_vals[69u64] == 1069u64);
+
+    // Walk over 40-input DeclarationIdentity visits 40 scalar values in occurrence order:
+    let decl_walk: |value_ids|::WalkResult = |value_ids|::prop_visit_value_ids_into(
+        @pnodes[0u64..72u64],
+        @pchildren[0u64..70u64],
+        @psrefs[0u64..40u64],
+        @mnodes[0u64..40u64],
+        @snodes[0u64..70u64],
+        @sproj[0u64..0u64],
+        @sargs[0u64..0u64],
+        71u16,
+        512u64,
+        @mutable pending[..],
+        @mutable visited_vals[..],
+        @mutable visited_sc[..],
+        @mutable visited_m[..],
+        @mutable counts
+    );
+    require_true(decl_walk.status == |value_ids|::WALK_STATUS_COMPLETE && decl_walk.complete);
+    require_true(decl_walk.visited_value_count == 40u64 && visited_vals[39u64] == 1039u64);
+
+    // prop_any_value_id_into stops on the 70th value (id 1069):
+    let any_hit: |value_ids|::WalkResult = |value_ids|::prop_any_value_id_into(
+        @pnodes[0u64..72u64],
+        @pchildren[0u64..70u64],
+        @psrefs[0u64..40u64],
+        @mnodes[0u64..40u64],
+        @snodes[0u64..70u64],
+        @sproj[0u64..0u64],
+        @sargs[0u64..0u64],
+        70u16,
+        1069u64,
+        512u64,
+        @mutable pending[..],
+        @mutable visited_vals[..],
+        @mutable visited_sc[..],
+        @mutable visited_m[..],
+        @mutable counts
+    );
+    require_true(any_hit.status == |value_ids|::WALK_STATUS_STOPPED && any_hit.matched && any_hit.visited_value_count == 70u64);
+
+    // Undersized visited_values slice (16 < 70) fails closed with WALK_STATUS_EXHAUSTED:
+    mutable tiny_vals: [u64; 16] = zero_value::<[u64; 16]>();
+    let ovf_walk: |value_ids|::WalkResult = |value_ids|::prop_visit_value_ids_into(
+        @pnodes[0u64..72u64],
+        @pchildren[0u64..70u64],
+        @psrefs[0u64..40u64],
+        @mnodes[0u64..40u64],
+        @snodes[0u64..70u64],
+        @sproj[0u64..0u64],
+        @sargs[0u64..0u64],
+        70u16,
+        512u64,
+        @mutable pending[..],
+        @mutable tiny_vals[..],
+        @mutable visited_sc[..],
+        @mutable visited_m[..],
+        @mutable counts
+    );
+    require_true(ovf_walk.status == |value_ids|::WALK_STATUS_EXHAUSTED && !ovf_walk.complete && counts.overflowed);
+
+    // 3. collect_visited_value_set_into (> 32 entries) positive & undersized fail-closed:
+    mutable dedup_ids: [u64; 70] = zero_value::<[u64; 70]>();
+    mutable dedup_len: u64 = 0u64;
+    require_true(|value_ids|::collect_visited_value_set_into(@visited_vals[..], 70u64, @mutable dedup_ids[..], @mutable dedup_len));
+    require_true(dedup_len == 70u64 && |value_ids|::value_set_contains_slice(@dedup_ids[..], dedup_len, 1069u64));
+    mutable short_dedup: [u64; 16] = zero_value::<[u64; 16]>();
+    mutable short_len: u64 = 0u64;
+    require_true(!|value_ids|::collect_visited_value_set_into(@visited_vals[..], 70u64, @mutable short_dedup[..], @mutable short_len));
+
+    // 4. 40-entry remap table (> 32 MAX_REMAP_ENTRIES) remapping 70 scalar nodes and 40 math nodes:
+    mutable rentries: [|value_ids|::ValueIdRemapEntry; 40] = zero_value::<[|value_ids|::ValueIdRemapEntry; 40]>();
+    mutable rlen: u64 = 0u64;
+    fill_remap_40(@mutable rentries[..], @mutable rlen, 0u64);
+    require_true(rlen == 40u64);
+    require_true(!|value_ids|::remap_table_insert_into(@mutable rentries[..], @mutable rlen, 9999u64, 1u64));
+    let remapped_sc: u64 = |value_ids|::remap_scalar_nodes_value_ids_into(@mutable snodes[..], @rentries[..], rlen, false, 0u64);
+    require_true(remapped_sc == 70u64 && snodes[0u64].identifier == 5000u64 && snodes[39u64].identifier == 5039u64 && snodes[69u64].identifier == 1069u64);
+    let remapped_m: u64 = |value_ids|::remap_math_nodes_value_ids_into(@mutable mnodes[..], @rentries[..], rlen, false, 0u64);
+    require_true(remapped_m == 40u64 && mnodes[0u64].value_id == 5000u64 && mnodes[39u64].value_id == 5039u64);
+
+    machine init_70_scalar_and_prop_nodes(
+        snodes: @mutable [|scalar_terms|::FullScalarNode],
+        pnodes: @mutable [|value_ids|::FullPropNode],
+        pnode_len: @mutable u64,
+        members: @mutable [u16],
+        i: u64
+    )
+        requires snodes.length >= 70u64 && pnodes.length >= 70u64 && members.length >= 70u64 && i <= 70u64
+        crashes? Trap
+        terminates by 70u64 - i
+    {
+        transition i < 70u64 {
+            true -> {
+                snodes[i].kind = |scalar_terms|::SCALAR_KIND_VALUE;
+                snodes[i].identifier = 1000u64 + i;
+                mutable p: |value_ids|::FullPropNode = |value_ids|::zero_full_prop_node();
+                p.kind = |value_ids|::FULL_PROP_IEEE_FLOAT_INT_EXACT;
+                p.left_node = i as u16;
+                let res: |value_ids|::PropBuildResult = |value_ids|::full_prop_push_into(pnodes, pnode_len, p);
+                require_true(res.some);
+                members[i] = res.node_index;
+                init_70_scalar_and_prop_nodes(snodes, pnodes, pnode_len, members, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine init_40_math_and_refs(
+        mnodes: @mutable [|scalar_terms|::MathNode],
+        refs: @mutable [u16],
+        i: u64
+    )
+        requires mnodes.length >= 40u64 && refs.length >= 40u64 && i <= 40u64
+        terminates by 40u64 - i
+    {
+        transition i < 40u64 {
+            true -> {
+                mnodes[i].kind = |scalar_terms|::MATH_KIND_VALUE;
+                mnodes[i].value_id = 1000u64 + i;
+                refs[i] = i as u16;
+                init_40_math_and_refs(mnodes, refs, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine fill_remap_40(
+        entries: @mutable [|value_ids|::ValueIdRemapEntry],
+        rlen: @mutable u64,
+        i: u64
+    )
+        requires entries.length >= 40u64 && i <= 40u64
+        crashes? Trap
+        terminates by 40u64 - i
+    {
+        transition i < 40u64 {
+            true -> {
+                require_true(|value_ids|::remap_table_insert_into(entries, rlen, 1000u64 + i, 5000u64 + i));
+                fill_remap_40(entries, rlen, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+}
