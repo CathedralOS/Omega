@@ -145,9 +145,7 @@ data EdScratch [copy] {
 machine ed_madd_inplace(
     acc: @mutable EdPoint,
     sc: @mutable EdScratch
-)
-    terminates?
-{
+) {
     |field|::fe_add(@acc.y, @acc.x, @mutable sc.ypx);
     |field|::fe_sub(@acc.y, @acc.x, @mutable sc.ymx);
     |field|::fe_mul_shared(@sc.ypx, @sc.t.ypx, @mutable sc.a);
@@ -196,7 +194,6 @@ public machine select_niels(
     out: @mutable |table|::PackedNiels
 )
     requires row < 43u64
-    terminates?
 {
     let ab: i64 = bounded_magnitude(abs_b);
     pniels_masked_identity(out, ct_eq_i64_mask(ab, 0i64));
@@ -254,7 +251,7 @@ machine scan_row(
     col: u64
 )
     requires ab >= 0i64 && ab <= 32i64 && col <= 32u64
-    terminates?
+    terminates by 32u64 - col
 {
     transition (col <= 28u64) {
         true -> {
@@ -279,9 +276,7 @@ machine bounded_magnitude(
 public machine ed_scalarmult_base_comb(
     s: @[u8; 32],
     out: @mutable EdPoint
-)
-    terminates?
-{
+) {
     mutable digits: [u8; 33];
     pad_scalar(s, @mutable digits, 0u64);
     ed_identity(out);
@@ -293,7 +288,8 @@ public machine ed_scalarmult_base_comb(
         dst: @mutable [u8; 33],
         i: u64
     )
-        terminates?
+        requires i <= 32u64
+        terminates by 32u64 - i
     {
         transition (i < 32u64) {
             true -> {
@@ -314,14 +310,17 @@ public machine ed_scalarmult_base_comb(
         carry: i64
     )
         requires i <= 43u64 && carry >= 0i64 && carry <= 1i64
-        terminates?
+        terminates by 43u64 - i
     {
         transition (i < 43u64) {
             true -> {
                 let off: u64 = i * 6u64 / 8u64;
                 let word: u64 = (e[off] as u64) | ((e[off + 1u64] as u64) << 8u64);
                 let digit: i64 = (((word >>((i * 6u64) % 8u64)) & 63u64) as i64) + carry;
-                let next: i64 = (digit + 32i64) >> 6i64;
+                let next: i64 = match digit >= 32i64 {
+                    true -> 1i64,
+                    false -> 0i64
+                };
                 let b: i64 in |np|::Wrapping = (digit - next * 64i64) as + |np|::Wrapping;
                 let neg_mask: i64 in |np|::Wrapping = b >>(63i64 as + |np|::Wrapping);
                 let abs_b: i64 = (((b ^ neg_mask) - neg_mask) as - |np|::Wrapping);
@@ -339,9 +338,7 @@ public machine ed_scalarmult_base_comb(
 machine ed_encode(
     p: @EdPoint,
     out: @mutable [u8; 32]
-)
-    terminates?
-{
+) {
     mutable inv_z: [i64; 10];
     |field|::fe_inv(@p.z, @mutable inv_z);
     encode_inv(p, @inv_z, out);
@@ -351,9 +348,7 @@ public machine encode_inv(
     p: @EdPoint,
     inv_z: @[i64; 10],
     out: @mutable [u8; 32]
-)
-    terminates?
-{
+) {
     mutable x: [i64; 10];
     mutable y: [i64; 10];
     |field|::fe_mul_shared(@p.x, inv_z, @mutable x);
@@ -386,9 +381,7 @@ machine sc_load4(
 machine sc_reduce_26(
     s: @mutable [i64; 26],
     out: @mutable [u8; 32]
-)
-    terminates?
-{
+) {
     let c: [i64; 6] = [
         -666643i64,
         -470296i64,
@@ -436,7 +429,7 @@ machine sc_reduce_26(
         end: u64
     )
         requires end <= 25u64 && i <= end
-        terminates?
+        terminates by end - i
     {
         transition (i < end) {
             true -> {
@@ -458,7 +451,7 @@ machine sc_reduce_26(
         k: u64
     )
         requires base <= 20u64 && k <= 6u64
-        terminates?
+        terminates by 6u64 - k
     {
         transition (k < 6u64) {
             true -> {
@@ -476,7 +469,7 @@ machine sc_reduce_26(
         hi: u64
     )
         requires hi <= 24u64
-        terminates?
+        terminates by hi
     {
         transition (hi >= 12u64) {
             true -> {
@@ -494,7 +487,7 @@ machine sc_reduce_26(
         i: u64
     )
         requires i <= 12u64
-        terminates?
+        terminates by 12u64 - i
     {
         transition (i < 12u64) {
             true -> {
@@ -511,9 +504,7 @@ machine sc_reduce_26(
     machine floor_fold(
         s: @mutable [i64; 26],
         c: @[i64; 6]
-    )
-        terminates?
-    {
+    ) {
         floor_carry12(s, 0u64);
         let v: i64 in |np|::Wrapping = s[12] as + |np|::Wrapping;
         s[12] = 0i64;
@@ -526,7 +517,7 @@ machine sc_reduce_26(
         i: u64
     )
         requires i <= 13u64
-        terminates?
+        terminates by 13u64 - i
     {
         transition (i < 13u64) {
             true -> {
@@ -543,7 +534,7 @@ machine sc_reduce_26(
         k: u64
     )
         requires k <= 6u64
-        terminates?
+        terminates by 6u64 - k
     {
         transition (k < 6u64) {
             true -> {
@@ -559,7 +550,7 @@ machine sc_reduce_26(
         i: u64
     )
         requires i <= 12u64
-        terminates?
+        terminates by 12u64 - i
     {
         transition (i < 12u64) {
             true -> {
@@ -580,7 +571,7 @@ machine sc_reduce_26(
         i: u64
     )
         requires i <= 13u64
-        terminates?
+        terminates by 13u64 - i
     {
         transition (i < 13u64) {
             true -> {
@@ -654,9 +645,7 @@ machine sc_reduce_26(
 public machine sc_reduce_words(
     words: @[u64; 8],
     out: @mutable [u8; 32]
-)
-    terminates?
-{
+) {
     mutable raw: [u8; 64];
     |sha|::words_to_bytes(words, @mutable raw);
     mutable s: [i64; 26];
@@ -710,9 +699,7 @@ public machine sc_muladd_32(
     a: @[u8; 32],
     r: @[u8; 32],
     out: @mutable [u8; 32]
-)
-    terminates?
-{
+) {
     mutable ka: [i64; 12];
     mutable aa: [i64; 12];
     mutable ra: [i64; 12];
@@ -721,7 +708,7 @@ public machine sc_muladd_32(
     sc_unpack12(r, @mutable ra);
     mutable s: [i64; 26];
     init_r(@ra, @mutable s, 0u64);
-    mul_loop(@ka, @aa, @mutable s, 0u64, 0u64);
+    mul_outer(@ka, @aa, @mutable s, 0u64);
     sc_reduce_26(@mutable s, out);
 
     machine init_r(
@@ -730,7 +717,7 @@ public machine sc_muladd_32(
         i: u64
     )
         requires i <= 12u64
-        terminates?
+        terminates by 12u64 - i
     {
         transition (i < 12u64) {
             true -> {
@@ -741,23 +728,40 @@ public machine sc_muladd_32(
         }
     }
 
-    machine mul_loop(
+    machine mul_outer(
         ka: @[i64; 12],
+        aa: @[i64; 12],
+        s: @mutable [i64; 26],
+        i: u64
+    )
+        requires i <= 12u64
+        terminates by 12u64 - i
+    {
+        transition (i < 12u64) {
+            true -> {
+                mul_inner(ka[i] as + |np|::Wrapping, aa, s, i, 0u64);
+                mul_outer(ka, aa, s, i + 1u64)
+            },
+            _ -> ed25519_done()
+        }
+    }
+
+    machine mul_inner(
+        ki: i64 in |np|::Wrapping,
         aa: @[i64; 12],
         s: @mutable [i64; 26],
         i: u64,
         j: u64
     )
-        requires i <= 12u64 && j <= 12u64
-        terminates?
+        requires i < 12u64 && j <= 12u64
+        terminates by 12u64 - j
     {
-        transition {
-            i < 12u64 && j < 12u64 -> {
-                let prod: i64 in |np|::Wrapping = (ka[i] as + |np|::Wrapping) * (aa[j] as + |np|::Wrapping);
+        transition (j < 12u64) {
+            true -> {
+                let prod: i64 in |np|::Wrapping = ki * (aa[j] as + |np|::Wrapping);
                 s[i + j] = (((s[i + j] as + |np|::Wrapping) + prod) as - |np|::Wrapping);
-                mul_loop(ka, aa, s, i, j + 1u64)
+                mul_inner(ki, aa, s, i, j + 1u64)
             },
-            i < 12u64 -> mul_loop(ka, aa, s, i + 1u64, 0u64),
             _ -> ed25519_done()
         }
     }
@@ -778,9 +782,7 @@ public data Ed25519Keypair [copy] {
 public machine ed_encode_base(
     s: @[u8; 32],
     out: @mutable [u8; 32]
-)
-    terminates?
-{
+) {
     mutable point: EdPoint;
     ed_scalarmult_base_comb(s, @mutable point);
     ed_encode(@point, out);
@@ -790,9 +792,7 @@ public machine ed_encode_base(
 public machine ed25519_init_lazy(
     seed: @[u8; 32],
     out: @mutable Ed25519Keypair
-)
-    terminates?
-{
+) {
     out.ready = false;
     copy_seed(seed, @mutable out.seed, 0u64);
 
@@ -802,7 +802,7 @@ public machine ed25519_init_lazy(
         i: u64
     )
         requires i <= 32u64
-        terminates?
+        terminates by 32u64 - i
     {
         transition (i < 32u64) {
             true -> {
@@ -819,7 +819,6 @@ public machine ed25519_expand_seed(
     out: @mutable Ed25519Keypair
 )
     ensures out.ready
-    terminates?
 {
     ed25519_expand_key(seed, @mutable out.key);
     out.ready = true;
@@ -828,9 +827,7 @@ public machine ed25519_expand_seed(
 public machine ed25519_expand_key(
     seed: @[u8; 32],
     out: @mutable Ed25519ExpandedKey
-)
-    terminates?
-{
+) {
     mutable h_bytes: [u8; 64];
     |sha|::digest(@seed[..], @mutable h_bytes);
 
@@ -853,7 +850,7 @@ public machine ed25519_expand_key(
         i: u64
     )
         requires i <= 12u64
-        terminates?
+        terminates by 12u64 - i
     {
         transition (i < 12u64) {
             true -> {
@@ -870,8 +867,8 @@ public machine ed25519_expand_key(
         dst: @mutable [u8; 32],
         i: u64
     )
-        requires off <= 32u64
-        terminates?
+        requires off <= 32u64 && i <= 32u64
+        terminates by 32u64 - i
     {
         transition (i < 32u64) {
             true -> {
@@ -887,7 +884,6 @@ public machine ed25519_ensure_ready(
     kp: @mutable Ed25519Keypair
 )
     ensures kp.ready
-    terminates?
 {
     transition (kp.ready) {
         true -> ed25519_done(),
@@ -904,7 +900,6 @@ public machine ed25519_sign_expanded(
     sig_out: @mutable [u8; 64]
 )
     requires msg.length <= 1048576u64
-    terminates?
 {
     ed25519_ensure_ready(kp);
     ed25519_sign_with_key(@kp.key, msg, sig_out);
@@ -916,7 +911,6 @@ public machine ed25519_sign_with_key(
     sig_out: @mutable [u8; 64]
 )
     requires msg.length <= 1048576u64
-    terminates?
 {
     let empty: [u8; 0] = [];
 
@@ -939,7 +933,6 @@ machine finish_sign(
     sig_out: @mutable [u8; 64]
 )
     requires msg.length <= 1048576u64
-    terminates?
 {
     // k = SHA512(R || A || msg) mod L
     let k_words: [u64; 8] = |sha|::sha512_3(@r_enc[..], @kp.pub_key[..], msg);
@@ -958,7 +951,8 @@ machine finish_sign(
         out: @mutable [u8; 64],
         i: u64
     )
-        terminates?
+        requires i <= 32u64
+        terminates by 32u64 - i
     {
         transition (i < 32u64) {
             true -> {
@@ -974,9 +968,7 @@ machine finish_sign(
 public machine ed25519_pubkey(
     seed: @[u8; 32],
     pub_out: @mutable [u8; 32]
-)
-    terminates?
-{
+) {
     mutable kp: Ed25519Keypair;
     ed25519_expand_seed(seed, @mutable kp);
     copy_pub(@kp.key.pub_key, pub_out, 0u64);
@@ -986,7 +978,8 @@ public machine ed25519_pubkey(
         dst: @mutable [u8; 32],
         i: u64
     )
-        terminates?
+        requires i <= 32u64
+        terminates by 32u64 - i
     {
         transition (i < 32u64) {
             true -> {
@@ -1004,7 +997,6 @@ public machine ed25519_sign(
     sig_out: @mutable [u8; 64]
 )
     requires msg.length <= 1048576u64
-    terminates?
 {
     mutable kp: Ed25519Keypair;
     ed25519_expand_seed(seed, @mutable kp);

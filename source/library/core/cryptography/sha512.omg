@@ -121,7 +121,7 @@ machine sha512_words(
         && total == a.length + b.length + c.length
         && block <= 1048576u64
         && slot <= 16u64
-    terminates?
+    terminates by 16u64 - slot
 {
     transition (slot < 16u64) {
         true -> {
@@ -136,7 +136,8 @@ machine sha512_expand(
     w: @mutable [u64; 80],
     i: u64
 )
-    terminates?
+    requires i <= 80u64
+    terminates by 80u64 - i
 {
     transition (i >= 16u64 && i < 80u64) {
         true -> {
@@ -159,7 +160,7 @@ machine sha512_rounds(
     i: u64
 )
     requires i <= 80u64
-    terminates?
+    terminates by 80u64 - i
 {
     transition (i + 8u64 <= 80u64) {
         true -> {
@@ -243,8 +244,8 @@ machine sha512_blocks(
     block: u64,
     blocks: u64
 )
-    requires a.length <= 1048576u64 && b.length <= 1048576u64 && c.length <= 1048576u64 && total == a.length + b.length + c.length
-    terminates?
+    requires a.length <= 1048576u64 && b.length <= 1048576u64 && c.length <= 1048576u64 && total == a.length + b.length + c.length && block <= 1048577u64
+    terminates by 1048577u64 - block
 {
     transition (block < blocks && block <= 1048576u64) {
         true -> {
@@ -273,7 +274,6 @@ public machine sha512_3(
     c: @[u8]
 ) -> [u64; 8]
     requires a.length <= 1048576u64 && b.length <= 1048576u64 && c.length <= 1048576u64
-    terminates?
 {
     let k: [u64; 80] = [
         0x428a2f98d728ae22u64,
@@ -376,9 +376,7 @@ public machine sha512_3(
 public machine words_to_bytes(
     words: @[u64; 8],
     output: @mutable [u8; 64]
-)
-    terminates?
-{
+) {
     sha512_words_to_bytes(words, output, 0u64);
 }
 
@@ -387,7 +385,8 @@ machine sha512_words_to_bytes(
     out: @mutable [u8; 64],
     idx: u64
 )
-    terminates?
+    requires idx <= 64u64
+    terminates by 64u64 - idx
 {
     transition (idx < 64u64) {
         true -> {
@@ -405,7 +404,6 @@ public machine digest(
     output: @mutable [u8; 64]
 )
     requires message.length <= 1048576u64
-    terminates?
 {
     let empty: [u8; 0] = [];
     let words: [u64; 8] = sha512_3(message, @empty[..], @empty[..]);

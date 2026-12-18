@@ -10,7 +10,6 @@ public machine encode(
 ) -> u64
     requires src.length <= 1024u64
     ensures result <= 2048u64
-    terminates?
 {
     b64_encode(src, dst, 0u64, url_safe, pad)
 }
@@ -24,7 +23,6 @@ public machine b64_encode(
 ) -> u64
     requires pos <= 2048u64 && src.length <= 1024u64
     ensures result <= 2048u64
-    terminates?
 {
     let std_tbl: [u8; 64] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let url_tbl: [u8; 64] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
@@ -43,62 +41,49 @@ public machine b64_encode(
     ) -> u64
         requires pos <= 2048u64 && i <= src.length && src.length <= 1024u64
         ensures result <= 2048u64
-        terminates?
+        terminates by src.length - i
     {
         transition (i < src.length && pos + 4u64 <= 2048u64) {
-            true -> enc_chunk(tbl, src, dst, pos, i, pad),
+            true -> {
+                let b0: u64 = src[i] as u64;
+                transition {
+                    i + 2u64 < src.length -> {
+                        let b1: u64 = src[i + 1u64] as u64;
+                        let b2: u64 = src[i + 2u64] as u64;
+                        dst[pos] = tbl[(b0 >> 2u64) & 63u64];
+                        dst[pos + 1u64] = tbl[(((b0 & 3u64) << 4u64) | (b1 >> 4u64)) & 63u64];
+                        dst[pos + 2u64] = tbl[(((b1 & 15u64) << 2u64) | (b2 >> 6u64)) & 63u64];
+                        dst[pos + 3u64] = tbl[b2 & 63u64];
+                        enc_loop(tbl, src, dst, pos + 4u64, i + 3u64, pad)
+                    },
+                    i + 1u64 < src.length -> {
+                        let b1: u64 = src[i + 1u64] as u64;
+                        dst[pos] = tbl[(b0 >> 2u64) & 63u64];
+                        dst[pos + 1u64] = tbl[(((b0 & 3u64) << 4u64) | (b1 >> 4u64)) & 63u64];
+                        dst[pos + 2u64] = tbl[((b1 & 15u64) << 2u64) & 63u64];
+                        transition (pad) {
+                            true -> {
+                                dst[pos + 3u64] = 61u8;
+                                pos + 4u64
+                            },
+                            false -> (pos + 3u64)
+                        }
+                    },
+                    _ -> {
+                        dst[pos] = tbl[(b0 >> 2u64) & 63u64];
+                        dst[pos + 1u64] = tbl[((b0 & 3u64) << 4u64) & 63u64];
+                        transition (pad) {
+                            true -> {
+                                dst[pos + 2u64] = 61u8;
+                                dst[pos + 3u64] = 61u8;
+                                pos + 4u64
+                            },
+                            false -> (pos + 2u64)
+                        }
+                    }
+                }
+            },
             false -> pos
-        }
-    }
-
-    machine enc_chunk(
-        tbl: @[u8; 64],
-        src: @[u8],
-        dst: @mutable [u8; 2048],
-        pos: u64,
-        i: u64,
-        pad: bool
-    ) -> u64
-        requires pos <= 2044u64 && i < src.length && src.length <= 1024u64
-        ensures result <= 2048u64
-        terminates?
-    {
-        let b0: u64 = src[i] as u64;
-        transition {
-            i + 2u64 < src.length -> {
-                let b1: u64 = src[i + 1u64] as u64;
-                let b2: u64 = src[i + 2u64] as u64;
-                dst[pos] = tbl[(b0 >> 2u64) & 63u64];
-                dst[pos + 1u64] = tbl[(((b0 & 3u64) << 4u64) | (b1 >> 4u64)) & 63u64];
-                dst[pos + 2u64] = tbl[(((b1 & 15u64) << 2u64) | (b2 >> 6u64)) & 63u64];
-                dst[pos + 3u64] = tbl[b2 & 63u64];
-                enc_loop(tbl, src, dst, pos + 4u64, i + 3u64, pad)
-            },
-            i + 1u64 < src.length -> {
-                let b1: u64 = src[i + 1u64] as u64;
-                dst[pos] = tbl[(b0 >> 2u64) & 63u64];
-                dst[pos + 1u64] = tbl[(((b0 & 3u64) << 4u64) | (b1 >> 4u64)) & 63u64];
-                dst[pos + 2u64] = tbl[((b1 & 15u64) << 2u64) & 63u64];
-                transition (pad) {
-                    true -> {
-                        dst[pos + 3u64] = 61u8;
-                        pos + 4u64
-                    },
-                    false -> (pos + 3u64)
-                }
-            },
-            _ -> {
-                dst[pos] = tbl[(b0 >> 2u64) & 63u64];
-                dst[pos + 1u64] = tbl[((b0 & 3u64) << 4u64) & 63u64];
-                transition (pad) {
-                    true -> {
-                        dst[pos + 2u64] = 61u8;
-                        dst[pos + 3u64] = 61u8;
-                        pos + 4u64
-                    },
-                    false -> (pos + 2u64)
-                }
-            }
         }
     }
 }
