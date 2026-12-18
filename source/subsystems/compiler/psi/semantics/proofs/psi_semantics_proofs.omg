@@ -118,7 +118,7 @@ machine check_phase1_affine_and_arithmetic(
     let pow07: |pf_07|::Pow2Plan = |pf_07|::plan_pow2_binary_steps(8u64);
     let ok07: bool = pow07.squarings == 3u64 && pow07.odd_doubles == 0u64;
     let set08: |pf_08|::FlatU64Set = |pf_08|::flat_u64_set_new();
-    let ok08: bool = set08.inline_len == 0u64 && !set08.spilled;
+    let ok08: bool = set08.table_len == 0u64 && !set08.spilled;
     let ok09: bool = |pf_09|::step_supports_strict(|pf_09|::OP_ADD);
     ok00 && ok01 && ok02 && ok03 && ok04 && ok05 && ok06 && ok07 && ok08 && ok09
 }
