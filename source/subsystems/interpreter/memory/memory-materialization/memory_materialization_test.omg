@@ -4,7 +4,7 @@
 use field_codec.omg as fc;
 use fragment_writes.omg as fw;
 use materialization.omg as mat;
-use memory_materialization_entrypoints.omg as entrypoints;
+use memory_materialization.omg as entrypoints;
 
 public trait InterpreterMemoryMaterializationTests {
     machine run()

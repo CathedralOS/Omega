@@ -1,6 +1,9 @@
-// Unified package entrypoint for `interpreter/memory/memory-extents`:
-// wires split-path/extent carriers, activation-claim ledgers, and address-space
-// mapping lifecycle transitions behind one surface.
+// Package entry point for `interpreter_memory_extents`.
+//
+// Directory map:
+// - `extent.omg`: split-path and extent carrier representations.
+// - `loans_and_claims.omg`: activation claims, external loans, and ordering events.
+// - `mapping.omg`: address-space mapping lifecycle transitions.
 
 use extent.omg as ext;
 use loans_and_claims.omg as lc;

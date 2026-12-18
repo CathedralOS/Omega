@@ -1,6 +1,11 @@
-// Resource profile grant admission, loan restriction, and initialization base
-// congruence validation.
+// Package entry point for `interpreter_storage_access`: resource profile grant
+// admission, loan restriction, and initialization base congruence validation.
 // Mirrors `source-rust/subsystems/interpreter/memory/storage_access/storage_access.rs`.
+//
+// Directory map:
+// - `storage_access.omg`: package entry point, profile grants, loan restriction,
+//   and initialization congruence checks.
+// - `authorization.omg`: field authorization and atomic ordering validation.
 
 use authorization.omg as auth;
 
@@ -234,4 +239,10 @@ public machine check_initialization_compatibility(
             }
         }
     }
+}
+
+public machine ordering_valid_for_load(
+    ordering: u8
+) -> bool {
+    |auth|::ordering_valid_for_load(ordering)
 }

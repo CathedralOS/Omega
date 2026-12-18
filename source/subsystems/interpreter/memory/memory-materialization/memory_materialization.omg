@@ -1,4 +1,9 @@
-// Unified package entrypoints for interpreter memory materialization.
+// Package entry point for `interpreter_memory_materialization`.
+//
+// Directory map:
+// - `field_codec.omg`: scalar field staging and byte-order encoding.
+// - `fragment_writes.omg`: layout entries and fragment write planning.
+// - `materialization.omg`: bit-masking and aggregate materialization.
 use field_codec.omg;
 use fragment_writes.omg;
 use materialization.omg;

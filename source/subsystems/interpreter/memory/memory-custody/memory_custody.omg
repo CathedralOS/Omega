@@ -1,6 +1,11 @@
-// Unified entrypoints for all 5 `interpreter_memory_custody` modules:
-// `affine_frontier`, `argument_binding`, `complete_values`, `custody`,
-// and `field_stores`.
+// Package entry point for `interpreter_memory_custody`.
+//
+// Directory map:
+// - `affine_frontier.omg`: path keys and affine frontier custody tables.
+// - `argument_binding.omg`: argument custody binding across calls.
+// - `complete_values.omg`: complete-value component prefix resolution.
+// - `custody.omg`: core custody ownership and transition checks.
+// - `field_stores.omg`: store frontier restoration and sibling collapse.
 
 use affine_frontier.omg as af;
 use argument_binding.omg as ab;
