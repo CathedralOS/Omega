@@ -1,0 +1,1176 @@
+//! Data and trait record declaration, materialization, storage shape lowering, and parameter borrow metadata.
+
+use super::*;
+
+impl<'a> SideTableContext<'a> {
+    /// Both eager declarations and on-demand instantiations use the resolved
+    /// owner. The spelling alone can denote unrelated data in different files.
+    pub(crate) fn declare_data_record(
+        &mut self,
+        machine_id: MachineId,
+        owner_symbol: u32,
+        definition: &DataDefinition,
+        type_args: &[u32],
+        spec_type_args: &[u32],
+    ) -> Checked<StructuralTypeId> {
+        let base_name = format!("{}@{owner_symbol}", definition.name.as_str(self.syntax));
+        let multiplicity = if self
+            .resolved
+            .layout_storage_symbols
+            .iter()
+            .any(|symbol| symbol.raw() == owner_symbol)
+        {
+            self.layout_storage_multiplicity(machine_id, type_args, spec_type_args)?
+        } else {
+            source_multiplicity(definition.properties.multiplicity)
+        };
+        let record_name = if type_args.is_empty() {
+            base_name
+        } else {
+            let formatted_args: Vec<String> = type_args
+                .iter()
+                .map(|&raw_arg| {
+                    if let Some(const_val) = self.resolve_raw_const_arg_u64(raw_arg) {
+                        const_val.to_string()
+                    } else {
+                        format!("#{raw_arg}")
+                    }
+                })
+                .collect();
+            format!("{base_name}<{}>", formatted_args.join(", "))
+        };
+        if self
+            .resolved
+            .layout_storage_symbols
+            .iter()
+            .any(|symbol| symbol.raw() == owner_symbol)
+            && let &[value_raw, policy_raw] = type_args
+            && let Some(value_ty) = TypeId::new(value_raw)
+            && let Some(ValueType::Record(schema_record_id, _, _)) =
+                self.lower_type(machine_id, value_ty, spec_type_args)?
+            && let (Some(schema_record), Some(schema_meta)) = (
+                self.records.get(schema_record_id).cloned(),
+                self.record_metadata_for(schema_record_id).cloned(),
+            )
+        {
+            let mut field_pairs = Vec::new();
+            let shape = match schema_record.shape {
+                StorageShape::Record(fields) => {
+                    let mut new_fields = Vec::with_capacity(fields.len());
+                    for mut field in fields {
+                        let old_id = field.id;
+                        let new_id = self.allocate_field_id();
+                        field.id = new_id;
+                        field_pairs.push((new_id, old_id));
+                        new_fields.push(field);
+                    }
+                    StorageShape::Record(new_fields)
+                }
+                StorageShape::Sum(cases) => {
+                    let mut new_cases = Vec::with_capacity(cases.len());
+                    for mut case_ty in cases {
+                        case_ty.id = self.allocate_case_id();
+                        for field in &mut case_ty.fields {
+                            let old_id = field.id;
+                            let new_id = self.allocate_field_id();
+                            field.id = new_id;
+                            field_pairs.push((new_id, old_id));
+                        }
+                        new_cases.push(case_ty);
+                    }
+                    StorageShape::Sum(new_cases)
+                }
+                other => other,
+            };
+            let mut erased = Vec::with_capacity(schema_record.erased.len());
+            for mut ef in schema_record.erased {
+                ef.id = self.allocate_field_id();
+                erased.push(ef);
+            }
+            let value_symbol_id = self
+                .typed
+                .type_pool
+                .row(value_ty)
+                .map_or(0, |row| row.data_first);
+            let (policy_symbol_id, policy_const_args) = TypeId::new(policy_raw)
+                .and_then(|pt| self.typed.type_pool.row(pt))
+                .map(|prow| {
+                    let consts = if prow.kind == TypeKind::GenericInstance {
+                        self.typed
+                            .type_pool
+                            .arguments_slice(prow.data_second, prow.data_third)
+                            .iter()
+                            .filter_map(|&raw| self.resolve_raw_const_arg_u64(raw))
+                            .collect()
+                    } else {
+                        Vec::new()
+                    };
+                    (prow.data_first, consts)
+                })
+                .unwrap_or((0, Vec::new()));
+            let is_overlay = self.prepared.fixed_layouts.iter().any(|entry| {
+                entry.value_symbol_id == value_symbol_id
+                    && entry.policy_symbol_id == policy_symbol_id
+                    && entry.policy_const_args == policy_const_args
+                    && entry.is_overlay
+            });
+            let record_id = self.records.push(RecordType {
+                multiplicity,
+                cleanup: None,
+                identity: record_name,
+                shape,
+                requires: Vec::new(),
+                authored_layout: Some(if is_overlay {
+                    crate::body::AuthoredLayout::Overlay
+                } else {
+                    crate::body::AuthoredLayout::SeparateFields
+                }),
+                has_erased_lifetimes: schema_record.has_erased_lifetimes,
+                erased,
+            });
+            self.record_metadata.push(LoweredRecordMetadata {
+                owner: SymbolId::new(owner_symbol),
+                field_names: schema_meta.field_names,
+                case_names: schema_meta.case_names,
+                case_field_names: schema_meta.case_field_names,
+            });
+            self.layout_storage_records
+                .push(LoweredLayoutStorageRecord {
+                    record_id,
+                    schema_record_id,
+                    value_symbol_id,
+                    policy_symbol_id,
+                    policy_const_args,
+                    field_pairs,
+                });
+            return Ok(record_id);
+        }
+        let prev_witnesses_len = self.active_some_witnesses.len();
+        let type_params: Vec<syntax_trees::item::TypeParameter> = self
+            .syntax
+            .items
+            .type_parameters(definition.type_parameters)
+            .to_vec();
+        for (param_index, param) in type_params.iter().enumerate() {
+            if matches!(param.kind, syntax_trees::item::TypeParameterKind::SomeType) {
+                let witness_identity = format!("{record_name}::{}", param.name.as_str(self.syntax));
+                let witness_id = self.records.push(RecordType {
+                    multiplicity: StructuralMultiplicity::Linear,
+                    cleanup: None,
+                    identity: witness_identity,
+                    shape: StorageShape::Opaque,
+                    requires: Vec::new(),
+                    authored_layout: None,
+                    has_erased_lifetimes: false,
+                    erased: Vec::new(),
+                });
+                self.record_metadata.push(LoweredRecordMetadata {
+                    owner: None,
+                    field_names: Vec::new(),
+                    case_names: Vec::new(),
+                    case_field_names: CaseFieldNames::new(),
+                });
+                self.active_some_witnesses.push((param_index, witness_id));
+                self.some_witnesses_by_owner
+                    .push((owner_symbol, param_index, witness_id));
+            }
+        }
+        let prev_active_tparams = self.active_type_parameters;
+        if !definition.type_parameters.is_empty() {
+            self.active_type_parameters = Some(definition.type_parameters);
+        }
+        let mut erased = Vec::new();
+        let mut selected_opaque_carrier: Option<(
+            StructuralTypeId,
+            application_identity::opaque_representations::SelectedOpaqueApplication,
+        )> = None;
+        let is_core_activation_claim = definition.supply_mode
+            == language_core::DataSupplyMode::BoundaryOpaque
+            && definition.name.as_str(self.syntax) == "ActivationClaim"
+            && self
+                .sources
+                .and_then(|sources| sources.get(definition.name.source_span().source_id))
+                .is_some_and(|file| {
+                    file.origin == source_admission::SourceOrigin::Toolchain
+                        && file
+                            .path
+                            .to_string_lossy()
+                            .replace('\\', "/")
+                            .ends_with("concurrency/activation.omg")
+                });
+        let shape_result = if is_core_activation_claim {
+            Ok((
+                StorageShape::ByteSequence(ByteSequenceCarrier::BorrowedView {
+                    access: Some(StructuralAccess::MutableBorrow),
+                }),
+                Vec::new(),
+                Vec::new(),
+                CaseFieldNames::new(),
+            ))
+        } else if definition.supply_mode == language_core::DataSupplyMode::BoundaryOpaque {
+            self.lower_opaque_data_shape(
+                machine_id,
+                owner_symbol,
+                type_args,
+                &mut erased,
+                &mut selected_opaque_carrier,
+            )
+        } else {
+            self.lower_data_shape(machine_id, definition, type_args, &mut erased)
+        };
+        self.active_type_parameters = prev_active_tparams;
+        let witnesses: Vec<_> = self
+            .active_some_witnesses
+            .drain(prev_witnesses_len..)
+            .map(|(_, witness)| witness)
+            .collect();
+        let (shape, field_names, case_names, case_field_names) = shape_result?;
+        if let StorageShape::Record(fields) = &shape {
+            for (ordinal, parameter) in type_params.iter().enumerate() {
+                let syntax_trees::item::TypeParameterKind::Value { type_reference } =
+                    parameter.kind
+                else {
+                    continue;
+                };
+                let name = parameter.name.as_str(self.syntax);
+                let mut field = self.erased_scalar_field(
+                    machine_id,
+                    format!("value_index::{name}"),
+                    type_reference,
+                    type_args,
+                    None,
+                    fields.len() + erased.len(),
+                )?;
+                field.value_parameter = Some(ordinal);
+                erased.push(field);
+            }
+        }
+        let record_id = self.records.push(RecordType {
+            multiplicity,
+            cleanup: None,
+            identity: record_name,
+            shape,
+            requires: Vec::new(),
+            authored_layout: None,
+            has_erased_lifetimes: self.data_has_erased_lifetimes(definition),
+            erased,
+        });
+        if let Some((carrier_id, application)) = selected_opaque_carrier {
+            self.opaque_representations
+                .push((record_id, carrier_id, application));
+        }
+        if !witnesses.is_empty() {
+            self.package_schemas
+                .push(terminal_psi::TerminalPackageSchema {
+                    record: record_id,
+                    witnesses,
+                });
+        }
+        self.record_metadata.push(LoweredRecordMetadata {
+            owner: SymbolId::new(owner_symbol),
+            field_names,
+            case_names,
+            case_field_names,
+        });
+        if let Some(selection) = definition.cleanup_selection.as_deref() {
+            let span = selection
+                .path
+                .last()
+                .map_or(definition.name.source_span(), |member| member.source_span());
+            let symbol = self.resolved.static_machine_argument(span).ok_or_else(|| {
+                crate::reject(
+                    machine_id,
+                    crate::SourceOrigin::of(span),
+                    "cleanup must resolve to a machine declaration",
+                )
+            })?;
+            self.pending_cleanups.push((record_id, symbol, span));
+        }
+        Ok(record_id)
+    }
+
+    /// A literal inferred at an unapplied declaration can acquire its contextual
+    /// application. Two closed applications never coerce by matching field layout.
+    pub(in super::super) fn specializes_literal(
+        &self,
+        source: StructuralTypeId,
+        destination: StructuralTypeId,
+    ) -> bool {
+        if self
+            .data_instances
+            .iter_owner_records()
+            .any(|(owner, record)| {
+                record == destination && self.record_for_symbol(owner) == Some(source)
+            })
+        {
+            return true;
+        }
+        if let Some(owner) = self
+            .record_metadata_for(destination)
+            .and_then(|meta| meta.owner)
+            && self.record_for_symbol(owner.raw()) == Some(source)
+        {
+            return true;
+        }
+        self.layout_storage_records.iter().any(|row| {
+            row.record_id == destination
+                && (row.schema_record_id == source
+                    || self
+                        .data_instances
+                        .iter_owner_records()
+                        .any(|(owner, record)| {
+                            record == row.schema_record_id
+                                && self.record_for_symbol(owner) == Some(source)
+                        }))
+        })
+    }
+
+    pub(in super::super) fn conflicting_applications(
+        &self,
+        actual: StructuralTypeId,
+        expected: StructuralTypeId,
+    ) -> bool {
+        matches!(
+            (
+                self.data_instances.find_by_record(actual),
+                self.data_instances.find_by_record(expected),
+            ),
+            (Some((left, arguments)), Some((right, parameters)))
+                if left == right && arguments != parameters
+        )
+    }
+
+    pub(in super::super) fn const_argument_mismatch(
+        &self,
+        expected: ValueType,
+        actual: ValueType,
+    ) -> Option<String> {
+        let (ValueType::Record(required, ..), ValueType::Record(supplied, ..)) = (expected, actual)
+        else {
+            return None;
+        };
+        let (owner, parameters) = self.data_instances.find_by_record(required)?;
+        let (other, arguments) = self.data_instances.find_by_record(supplied)?;
+        if owner != other {
+            return None;
+        }
+        let Item::Data(definition) = self.syntax.items.item(self.item_for_symbol(owner)?) else {
+            return None;
+        };
+        let name = definition.name.as_str(self.syntax);
+        let declarations = self
+            .syntax
+            .items
+            .type_parameters(definition.type_parameters);
+        for ((parameter, required), supplied) in declarations.iter().zip(parameters).zip(arguments)
+        {
+            if let (
+                CanonicalGenericArg::ConstU64(required),
+                CanonicalGenericArg::ConstU64(supplied),
+            ) = (required, supplied)
+                && required != supplied
+            {
+                let parameter = parameter.name.as_str(self.syntax);
+                return Some(format!(
+                    "the parameter requires `{name}` with `{parameter} = {required}` but this value supplies {supplied}"
+                ));
+            }
+        }
+        None
+    }
+
+    pub(in super::super) fn materialize_data_record(
+        &mut self,
+        machine_id: MachineId,
+        owner_symbol: u32,
+        definition: &DataDefinition,
+        type_args: &[u32],
+        spec_type_args: &[u32],
+        cache_type_id: Option<TypeId>,
+    ) -> Checked<StructuralTypeId> {
+        let (mut canonical_args, _) = self.canonicalize_generic_args(type_args, spec_type_args);
+        // Value indices travel as erased witnesses. The names of the caller and
+        // callee slots that carry them do not distinguish the storage layout.
+        for (argument, parameter) in canonical_args.iter_mut().zip(
+            self.syntax
+                .items
+                .type_parameters(definition.type_parameters),
+        ) {
+            if matches!(
+                parameter.kind,
+                syntax_trees::item::TypeParameterKind::Value { .. }
+            ) {
+                *argument = CanonicalGenericArg::ValueIndex;
+            }
+        }
+        if !canonical_args.is_empty()
+            && let Some(id) = self
+                .data_instances
+                .find_by_owner_args(owner_symbol, &canonical_args)
+        {
+            if let Some(type_id) = cache_type_id {
+                self.bind_type_record(type_id, id);
+            }
+            return Ok(id);
+        }
+        // A field of T can use the same wrapper with an unrelated argument.
+        // Only a return to the same unfinished layout closes a cycle.
+        if self.active_layouts.contains(owner_symbol, &canonical_args) {
+            let reason = if canonical_args.is_empty() {
+                "recursive data declaration cannot be lowered to RecordType"
+            } else {
+                "recursive generic data declaration cannot be lowered to RecordType"
+            };
+            return Err(refuse(
+                machine_id,
+                Construct::Machine,
+                Unserved::Type(reason),
+            ));
+        }
+        self.active_layouts.push(owner_symbol, canonical_args);
+        self.outer_spec_type_args.push(spec_type_args);
+        let result: Checked<_> = (|| {
+            let record_id = self.declare_data_record(
+                machine_id,
+                owner_symbol,
+                definition,
+                type_args,
+                spec_type_args,
+            )?;
+            if let Some(type_id) = cache_type_id {
+                self.bind_type_record(type_id, record_id);
+            }
+            let data_requires = if self
+                .resolved
+                .layout_storage_symbols
+                .iter()
+                .any(|symbol| symbol.raw() == owner_symbol)
+                && let Some(&value_raw) = type_args.first()
+                && let Some(value_ty) = TypeId::new(value_raw)
+                && let Some(value_row) = self.typed.type_pool.row(value_ty)
+                && let Some(value_item) = self.item_for_symbol(value_row.data_first)
+                && let syntax_trees::item::Item::Data(value_def) =
+                    self.syntax.items.item(value_item)
+            {
+                let value_args: Vec<u32> = if value_row.kind == TypeKind::GenericInstance {
+                    self.typed
+                        .type_pool
+                        .arguments_slice(value_row.data_second, value_row.data_third)
+                        .to_vec()
+                } else {
+                    Vec::new()
+                };
+                super::super::contracts::lower_data_requires(
+                    self,
+                    machine_id,
+                    record_id,
+                    value_def,
+                    &value_args,
+                )?
+            } else {
+                super::super::contracts::lower_data_requires(
+                    self, machine_id, record_id, definition, type_args,
+                )?
+            };
+            if let Some(record_row) = self.records.get_mut(record_id) {
+                record_row.requires = data_requires;
+            }
+            Ok(record_id)
+        })();
+        self.outer_spec_type_args.pop();
+        match result {
+            Ok(record_id) => {
+                self.active_layouts
+                    .pop_into(&mut self.data_instances, Some(record_id));
+                Ok(record_id)
+            }
+            Err(error) => {
+                self.active_layouts.pop_into(&mut self.data_instances, None);
+                Err(error)
+            }
+        }
+    }
+
+    pub(crate) fn materialize_trait_record(
+        &mut self,
+        machine_id: MachineId,
+        trait_def: &syntax_trees::item::TraitDefinition,
+        cache_type_id: Option<TypeId>,
+    ) -> Checked<StructuralTypeId> {
+        let trait_name = trait_def.name.as_str(self.syntax).to_owned();
+        let sig_handles: Vec<StateSignatureHandle> = self
+            .syntax
+            .items
+            .state_signatures(trait_def.machines)
+            .to_vec();
+        let mut fields = Vec::with_capacity(sig_handles.len());
+        let mut field_names = Vec::with_capacity(sig_handles.len());
+
+        for sig_handle in sig_handles {
+            let state_sig = self.syntax.items.state_signature(sig_handle);
+            let method_name = state_sig.name.as_str(self.syntax).to_owned();
+            if !state_sig.type_parameters.is_empty() {
+                return Err(refuse(
+                    machine_id,
+                    Construct::Machine,
+                    Unserved::Type("generic trait machine field cannot be lowered to RecordType"),
+                ));
+            }
+            let param_handles: Vec<syntax_trees::item::StateParameterHandle> = self
+                .syntax
+                .items
+                .state_parameters(state_sig.parameters)
+                .to_vec();
+            let mut parameters = Vec::with_capacity(param_handles.len());
+            let mut borrowed = Vec::new();
+            for param_handle in param_handles {
+                let param = self.syntax.items.state_parameter(param_handle);
+                if param.relevance == language_core::BindingRelevance::Erased {
+                    continue;
+                }
+                let param_type_id =
+                    self.type_reference_type(param.type_reference)
+                        .ok_or_else(|| {
+                            refuse(
+                                machine_id,
+                                Construct::Machine,
+                                Unserved::Type("trait machine parameter missing TypeId"),
+                            )
+                        })?;
+                let carrier_type_id = self.parameter_carrier_type(param_type_id);
+                if let Some(value_type) = self.lower_type_for_reference(
+                    machine_id,
+                    param.type_reference,
+                    carrier_type_id,
+                    &[],
+                )? {
+                    let position = parameters.len();
+                    if let Some((access, referent)) = self.borrowed_parameter_info(param_type_id) {
+                        let home = if referent == BorrowedReferent::Slice {
+                            None
+                        } else {
+                            match value_type {
+                                ValueType::Scalar(scalar, qualification) => {
+                                    if qualification.policy.is_some() {
+                                        self.intern_scalar_element_record(scalar, qualification);
+                                    }
+                                    Some(self.scalar_home_identity(scalar, qualification))
+                                }
+                                ValueType::Record(..) | ValueType::Rigid(_) => None,
+                            }
+                        };
+                        borrowed.push(Borrowed {
+                            position,
+                            proof_fields: Vec::new(),
+                            access,
+                            referent,
+                            regions: Regions::NONE,
+                            home,
+                        });
+                    }
+                    parameters.push(value_type);
+                }
+            }
+            let result = if state_sig.return_type.is_valid() {
+                let ret_type_id =
+                    self.type_reference_type(state_sig.return_type)
+                        .ok_or_else(|| {
+                            refuse(
+                                machine_id,
+                                Construct::Machine,
+                                Unserved::Type("trait machine return type missing TypeId"),
+                            )
+                        })?;
+                self.lower_type_for_reference(machine_id, state_sig.return_type, ret_type_id, &[])?
+            } else {
+                None
+            };
+            let reaches_span = self
+                .syntax
+                .items
+                .state_signature(sig_handle)
+                .service_reaches;
+            let reaches = if !reaches_span.is_empty() {
+                Ceiling::Authored(self.lower_service_reaches(reaches_span))
+            } else {
+                Ceiling::Authored(Vec::new())
+            };
+            let mut contract_sig = Signature {
+                operational: OperationalCeilings {
+                    suspension: Some(state_sig.suspends),
+                    blocking: Some(state_sig.blocks),
+                    must_suspend: false,
+                    must_block: false,
+                    must_crash: false,
+                },
+                parameters,
+                erased: Vec::new(),
+                borrowed,
+                result,
+                membership_requires: Vec::new(),
+                membership_ensures: Vec::new(),
+                termination_premises: Vec::new(),
+                content_ensures: Vec::new(),
+                requires: Vec::new(),
+                ensures: Vec::new(),
+                crashes: CrashCeiling::Authored(Vec::new()),
+                reaches,
+                invokes: Ceiling::Authored(Vec::new()),
+                termination: Termination::Promised,
+                ranking: None,
+            };
+            let requires_origins = super::super::contracts::lower_state_signature_contracts(
+                self,
+                machine_id,
+                &[],
+                sig_handle,
+                &mut contract_sig,
+            )?;
+            let contract_id = self.intern_callable_contract(
+                format!("{trait_name}::{method_name}"),
+                contract_sig,
+                requires_origins,
+            );
+            let field_id = self.allocate_field_id();
+            fields.push(RecordField {
+                id: field_id,
+                identity: method_name.clone(),
+                value_type: ValueType::plain(ScalarType::Callable(contract_id)),
+                byte_predicates: ByteSequencePredicateSet::EMPTY,
+            });
+            field_names.push(method_name);
+        }
+
+        let record_id = self.records.push(RecordType {
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            cleanup: None,
+            identity: trait_name.clone(),
+            shape: StorageShape::Record(fields),
+            requires: Vec::new(),
+            authored_layout: None,
+            has_erased_lifetimes: !trait_def.lifetime_parameters.is_empty(),
+            erased: Vec::new(),
+        });
+        self.record_metadata.push(LoweredRecordMetadata {
+            owner: None,
+            field_names,
+            case_names: Vec::new(),
+            case_field_names: CaseFieldNames::new(),
+        });
+        self.trait_records.push((record_id, trait_name));
+        if let Some(type_id) = cache_type_id {
+            self.bind_type_record(type_id, record_id);
+        }
+        Ok(record_id)
+    }
+
+    /// Regions of nested implementation arguments are independent of the
+    /// enclosing record's storage and of its caller's other lifetime binders.
+    pub(in super::super) fn implementation_regions(
+        &self,
+        reference: TypeReferenceHandle,
+    ) -> Vec<String> {
+        let mut regions = Vec::new();
+        if reference.is_valid()
+            && let syntax_trees::types::TypeReferenceNode::Generic { arguments, .. } =
+                self.syntax.type_references.type_reference(reference)
+        {
+            for &argument in self
+                .syntax
+                .type_references
+                .type_reference_handles(*arguments)
+            {
+                if let Some(symbol) = self.resolved.type_symbol(self.dense_index, argument)
+                    && let Some(handle) = self.item_for_symbol(symbol.raw())
+                    && matches!(self.syntax.items.item(handle), Item::Conformance(_))
+                {
+                    Self::collect_type_reference_lifetimes(self.syntax, argument, &mut regions);
+                }
+            }
+        }
+        regions
+    }
+
+    pub(super) fn collect_type_reference_lifetimes(
+        syntax: &SyntaxTrees,
+        reference: TypeReferenceHandle,
+        out: &mut Vec<String>,
+    ) {
+        match syntax.type_references.type_reference(reference) {
+            syntax_trees::types::TypeReferenceNode::Reference {
+                referee, lifetime, ..
+            } => {
+                if let Some(lt) = lifetime {
+                    out.push(lt.as_str(syntax).to_owned());
+                }
+                Self::collect_type_reference_lifetimes(syntax, *referee, out);
+            }
+            syntax_trees::types::TypeReferenceNode::Constrained { base_type, .. } => {
+                Self::collect_type_reference_lifetimes(syntax, *base_type, out);
+            }
+            syntax_trees::types::TypeReferenceNode::FixedArray { element_type, .. }
+            | syntax_trees::types::TypeReferenceNode::Slice { element_type } => {
+                Self::collect_type_reference_lifetimes(syntax, *element_type, out);
+            }
+            syntax_trees::types::TypeReferenceNode::Generic {
+                lifetime_arguments,
+                arguments,
+                ..
+            } => {
+                for lt in lifetime_arguments {
+                    out.push(lt.as_str(syntax).to_owned());
+                }
+                for &arg in syntax.type_references.type_reference_handles(*arguments) {
+                    Self::collect_type_reference_lifetimes(syntax, arg, out);
+                }
+            }
+            syntax_trees::types::TypeReferenceNode::StaticSelection(path)
+            | syntax_trees::types::TypeReferenceNode::ConstructorCarrier(path) => {
+                if let Some(app) = path.application.as_deref() {
+                    for lt in &app.lifetime_arguments {
+                        out.push(lt.as_str(syntax).to_owned());
+                    }
+                    for arg in &app.arguments {
+                        if arg.type_reference != TypeReferenceHandle::default() {
+                            Self::collect_type_reference_lifetimes(syntax, arg.type_reference, out);
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    pub(super) fn data_has_erased_lifetimes(&self, definition: &DataDefinition) -> bool {
+        if definition.lifetime_parameters.is_empty() {
+            return false;
+        }
+        let mut used_lifetimes = Vec::new();
+        for member in self.syntax.items.data_members(definition.members) {
+            match member {
+                DataMember::Field(field) => {
+                    if field.relevance != language_core::BindingRelevance::Erased {
+                        Self::collect_type_reference_lifetimes(
+                            self.syntax,
+                            field.type_reference,
+                            &mut used_lifetimes,
+                        );
+                    }
+                }
+                DataMember::Variant(variant) => {
+                    for field in self.syntax.items.data_payload_fields(variant.payload) {
+                        if field.relevance != language_core::BindingRelevance::Erased {
+                            Self::collect_type_reference_lifetimes(
+                                self.syntax,
+                                field.type_reference,
+                                &mut used_lifetimes,
+                            );
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        definition.lifetime_parameters.iter().any(|param| {
+            let name = param.as_str(self.syntax);
+            !used_lifetimes.iter().any(|used| used == name)
+        })
+    }
+
+    pub(super) fn erased_scalar_field(
+        &mut self,
+        machine_id: MachineId,
+        identity: String,
+        reference: TypeReferenceHandle,
+        type_args: &[u32],
+        case: Option<usize>,
+        position: usize,
+    ) -> Checked<crate::body::ErasedField> {
+        let unsupported = || {
+            refuse(
+                machine_id,
+                Construct::Machine,
+                Unserved::Type("erased field requires a plain scalar carrier"),
+            )
+        };
+        let type_id = self
+            .type_reference_type(reference)
+            .ok_or_else(unsupported)?;
+        let value_type = self
+            .lower_type_for_reference(machine_id, reference, type_id, type_args)?
+            .ok_or_else(unsupported)?;
+        if !matches!(
+            value_type,
+            ValueType::Scalar(
+                ScalarType::Integer(_) | ScalarType::Boolean,
+                Qualification::NONE
+            )
+        ) {
+            return Err(unsupported());
+        }
+        Ok(crate::body::ErasedField {
+            id: self.allocate_field_id(),
+            identity,
+            type_identity: super::super::scalar_identity(value_type).ok_or_else(unsupported)?,
+            value_type,
+            evidence: false,
+            value_parameter: None,
+            case,
+            position,
+        })
+    }
+
+    pub(super) fn lower_opaque_data_shape(
+        &mut self,
+        machine_id: MachineId,
+        owner_symbol: u32,
+        type_args: &[u32],
+        _erased: &mut Vec<crate::body::ErasedField>,
+        selected_carrier: &mut Option<(
+            StructuralTypeId,
+            application_identity::opaque_representations::SelectedOpaqueApplication,
+        )>,
+    ) -> Checked<(StorageShape, Vec<String>, Vec<String>, CaseFieldNames)> {
+        let Some(selection) = type_args
+            .is_empty()
+            .then(|| {
+                self.target
+                    .opaque_representations
+                    .iter()
+                    .find(|row| row.opaque_symbol_id == owner_symbol)
+            })
+            .flatten()
+            .cloned()
+        else {
+            return Ok((
+                StorageShape::Opaque,
+                Vec::new(),
+                Vec::new(),
+                CaseFieldNames::new(),
+            ));
+        };
+        let carrier_id = if let Some(carrier_reference) = selection.carrier_type_reference {
+            let carrier_type_id = self.type_reference_type(carrier_reference).ok_or_else(|| {
+                refuse(
+                    machine_id,
+                    Construct::Machine,
+                    Unserved::Type("opaque carrier missing TypeId in TypedSideTable"),
+                )
+            })?;
+            match self.lower_type_for_reference(
+                machine_id,
+                carrier_reference,
+                carrier_type_id,
+                &[],
+            )? {
+                Some(ValueType::Record(record, ..)) => record,
+                _ => {
+                    return Err(refuse(
+                        machine_id,
+                        Construct::Machine,
+                        Unserved::Type("opaque carrier did not lower to a structural storage type"),
+                    ));
+                }
+            }
+        } else if let Some(existing) = self.record_for_symbol(selection.carrier_symbol_id) {
+            existing
+        } else {
+            let carrier_handle = self
+                .item_for_symbol(selection.carrier_symbol_id)
+                .ok_or_else(|| {
+                    refuse(
+                        machine_id,
+                        Construct::Machine,
+                        Unserved::Declaration("opaque carrier symbol lost its data declaration"),
+                    )
+                })?;
+            let syntax_trees::item::Item::Data(carrier_def) = self.syntax.root_item(carrier_handle)
+            else {
+                return Err(refuse(
+                    machine_id,
+                    Construct::Machine,
+                    Unserved::Declaration("opaque carrier symbol is not a data declaration"),
+                ));
+            };
+            let record = self.declare_data_record(
+                machine_id,
+                selection.carrier_symbol_id,
+                carrier_def,
+                &[],
+                &[],
+            )?;
+            self.bind_symbol_record(selection.carrier_symbol_id, record);
+            record
+        };
+        // Keep `StorageShape::Opaque` during body lowering so guest operations
+        // never project or split into carrier fields. The physical carrier shape
+        // is attached to `TerminalModule` after `lower_side_table_program`.
+        *selected_carrier = Some((carrier_id, selection.application));
+        Ok((
+            StorageShape::Opaque,
+            Vec::new(),
+            Vec::new(),
+            CaseFieldNames::new(),
+        ))
+    }
+
+    pub(super) fn lower_data_shape(
+        &mut self,
+        machine_id: MachineId,
+        definition: &DataDefinition,
+        type_args: &[u32],
+        erased: &mut Vec<crate::body::ErasedField>,
+    ) -> Checked<(StorageShape, Vec<String>, Vec<String>, CaseFieldNames)> {
+        let members = self.syntax.items.data_members(definition.members);
+        let has_variants = members
+            .iter()
+            .any(|member| matches!(member, DataMember::Variant(_)));
+
+        if has_variants {
+            let mut cases = Vec::new();
+            let mut case_names = Vec::new();
+            let mut case_field_names = CaseFieldNames::new();
+
+            for member in members {
+                let DataMember::Variant(variant) = member else {
+                    continue;
+                };
+                let case_id = self.allocate_case_id();
+                let case_name = variant.name.as_str(self.syntax).to_owned();
+                let mut payload_fields = Vec::new();
+
+                for (position, field) in self
+                    .syntax
+                    .items
+                    .data_payload_fields(variant.payload)
+                    .iter()
+                    .enumerate()
+                {
+                    if field.relevance == language_core::BindingRelevance::Erased {
+                        erased.push(self.erased_scalar_field(
+                            machine_id,
+                            field.name.as_str(self.syntax).to_owned(),
+                            field.type_reference,
+                            type_args,
+                            Some(cases.len()),
+                            position,
+                        )?);
+                        continue;
+                    }
+                    let field_type_id =
+                        self.type_reference_type(field.type_reference)
+                            .ok_or_else(|| {
+                                refuse(
+                                    machine_id,
+                                    Construct::Machine,
+                                    Unserved::Type(
+                                        "sum variant field missing TypeId in TypedSideTable",
+                                    ),
+                                )
+                            })?;
+                    let lowered_value = self
+                        .lower_type_for_reference(
+                            machine_id,
+                            field.type_reference,
+                            field_type_id,
+                            type_args,
+                        )?
+                        .ok_or_else(|| {
+                            refuse(
+                                machine_id,
+                                Construct::Machine,
+                                Unserved::Type("unit payload field in sum variant"),
+                            )
+                        })?;
+                    let value_type = self.stored_field_type(
+                        machine_id,
+                        field.type_reference,
+                        field_type_id,
+                        lowered_value,
+                    )?;
+                    let field_id = self.allocate_field_id();
+                    let field_name = field.name.as_str(self.syntax).to_owned();
+                    case_field_names.push_field(field_name.clone());
+                    payload_fields.push(RecordField {
+                        id: field_id,
+                        identity: field_name,
+                        value_type,
+                        byte_predicates: ByteSequencePredicateSet::EMPTY,
+                    });
+                }
+
+                case_names.push(case_name.clone());
+                case_field_names.finish_case();
+                cases.push(CaseType {
+                    id: case_id,
+                    identity: case_name,
+                    fields: payload_fields,
+                });
+            }
+
+            Ok((
+                StorageShape::Sum(cases),
+                Vec::new(),
+                case_names,
+                case_field_names,
+            ))
+        } else {
+            let mut fields = Vec::new();
+            let mut field_names = Vec::new();
+
+            for member in members {
+                let DataMember::Field(field) = member else {
+                    continue;
+                };
+                if field.relevance == language_core::BindingRelevance::Erased {
+                    erased.push(self.erased_scalar_field(
+                        machine_id,
+                        field.name.as_str(self.syntax).to_owned(),
+                        field.type_reference,
+                        type_args,
+                        None,
+                        fields.len() + erased.len(),
+                    )?);
+                    continue;
+                }
+                let field_type_id =
+                    self.type_reference_type(field.type_reference)
+                        .ok_or_else(|| {
+                            refuse(
+                                machine_id,
+                                Construct::Machine,
+                                Unserved::Type("record field missing TypeId in TypedSideTable"),
+                            )
+                        })?;
+                let lowered_value = self
+                    .lower_type_for_reference(
+                        machine_id,
+                        field.type_reference,
+                        field_type_id,
+                        type_args,
+                    )?
+                    .ok_or_else(|| {
+                        refuse(
+                            machine_id,
+                            Construct::Machine,
+                            Unserved::Type("unit field in data record"),
+                        )
+                    })?;
+                let value_type = self.stored_field_type(
+                    machine_id,
+                    field.type_reference,
+                    field_type_id,
+                    lowered_value,
+                )?;
+                let field_id = self.allocate_field_id();
+                let field_name = field.name.as_str(self.syntax).to_owned();
+                field_names.push(field_name.clone());
+                fields.push(RecordField {
+                    id: field_id,
+                    identity: field_name,
+                    value_type,
+                    byte_predicates: ByteSequencePredicateSet::EMPTY,
+                });
+            }
+
+            Ok((
+                StorageShape::Record(fields),
+                field_names,
+                Vec::new(),
+                CaseFieldNames::new(),
+            ))
+        }
+    }
+
+    pub(super) fn stored_field_type(
+        &mut self,
+        machine: MachineId,
+        reference: TypeReferenceHandle,
+        field_type: TypeId,
+        lowered: ValueType,
+    ) -> Checked<ValueType> {
+        let Some(access) = self.reference_access(field_type) else {
+            return Ok(lowered);
+        };
+        // The type pool groups both exclusive modes together. Keep the
+        // declared permission when materializing a reference descriptor.
+        let access = match self.syntax.type_references.type_reference(reference) {
+            syntax_trees::types::TypeReferenceNode::Reference { access, .. } => *access,
+            _ => access,
+        };
+        let descriptor = self.intern_reference_record(
+            machine,
+            lowered,
+            crate::lower::places::borrowed_access(access),
+        )?;
+        Ok(ValueType::record(descriptor))
+    }
+
+    /// Returns reference access if `type_id` is a `TypeKind::Reference` (and not a slice
+    /// view whose access is carried directly on `StorageShape::ByteSequence`/`ElementView`).
+    pub(crate) fn reference_access(
+        &self,
+        type_id: TypeId,
+    ) -> Option<language_core::ReferenceAccess> {
+        let row = self.typed.type_pool.row(type_id)?;
+        if row.kind != TypeKind::Reference {
+            return None;
+        }
+        if let Some(inner_type_id) = TypeId::new(row.data_first)
+            && let Some(inner_row) = self.typed.type_pool.row(inner_type_id)
+            && inner_row.kind == TypeKind::Slice
+        {
+            return None;
+        }
+        if row.data_second == typed_trees::side_table::REFERENCE_ACCESS_MUTABLE {
+            Some(language_core::ReferenceAccess::Mutable)
+        } else {
+            Some(language_core::ReferenceAccess::Shared)
+        }
+    }
+
+    /// Returns reference access if `type_id` is a `TypeKind::Reference` to a `TypeKind::Slice`.
+    pub(crate) fn slice_reference_access(
+        &self,
+        type_id: TypeId,
+    ) -> Option<language_core::ReferenceAccess> {
+        let row = self.typed.type_pool.row(type_id)?;
+        if row.kind != TypeKind::Reference {
+            return None;
+        }
+        let inner_type_id = TypeId::new(row.data_first)?;
+        let inner_row = self.typed.type_pool.row(inner_type_id)?;
+        if inner_row.kind != TypeKind::Slice {
+            return None;
+        }
+        if row.data_second == typed_trees::side_table::REFERENCE_ACCESS_MUTABLE {
+            Some(language_core::ReferenceAccess::Mutable)
+        } else {
+            Some(language_core::ReferenceAccess::Shared)
+        }
+    }
+
+    pub(crate) fn parameter_carrier_type(&self, concrete_type_id: TypeId) -> TypeId {
+        if self.slice_reference_access(concrete_type_id)
+            == Some(language_core::ReferenceAccess::Mutable)
+            && let Some(ref_row) = self.typed.type_pool.row(concrete_type_id)
+            && let Some(inner_slice_id) = TypeId::new(ref_row.data_first)
+        {
+            inner_slice_id
+        } else {
+            concrete_type_id
+        }
+    }
+
+    pub(crate) fn borrowed_parameter_info(
+        &self,
+        type_id: TypeId,
+    ) -> Option<(language_core::ReferenceAccess, BorrowedReferent)> {
+        self.reference_access(type_id)
+            .map(|access| (access, BorrowedReferent::Value))
+            .or_else(|| {
+                self.slice_reference_access(type_id)
+                    .map(|access| (access, BorrowedReferent::Slice))
+            })
+    }
+}
