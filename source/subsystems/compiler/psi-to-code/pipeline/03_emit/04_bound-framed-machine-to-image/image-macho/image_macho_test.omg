@@ -2520,7 +2520,7 @@ public machine test_macho_export_trie_unbounded_slices(
     let legacy_enc: |mexp|::ExportEncodeResult = |mexp|::encode_export_trie(@st.pool[..], @st.entries[..], @mutable bufs.trie_scratch, @mutable st.trie_out[..]);
     assert_true(legacy_enc.status == |mexp|::EXPORT_ERR_CAPACITY && legacy_enc.bytes_written == 0u64);
 
-    let slice_enc: |mexp|::ExportEncodeResult = |mexp|::encode_export_trie_slice(
+    let slice_enc: |mexp|::ExportEncodeResult = |m_ep|::macho_encode_export_trie_slice(
         @st.pool[..],
         @st.entries[..],
         @mutable st.nodes[..],
@@ -2537,7 +2537,7 @@ public machine test_macho_export_trie_unbounded_slices(
     let legacy_val: |mexp|::ExportValidateResult = |mexp|::validate_export_trie_structure(@st.trie_out[0u64..trie_len], @mutable bufs.val_scratch);
     assert_true(legacy_val.status == |mexp|::EXPORT_ERR_CAPACITY);
 
-    let slice_val: |mexp|::ExportValidateResult = |mexp|::validate_export_trie_structure_slice(
+    let slice_val: |mexp|::ExportValidateResult = |m_ep|::macho_validate_export_trie_structure_slice(
         @st.trie_out[0u64..trie_len],
         @mutable st.visited[..],
         @mutable st.stack_off[..],
@@ -2548,7 +2548,7 @@ public machine test_macho_export_trie_unbounded_slices(
     assert_true(slice_val.status == |mexp|::EXPORT_OK && slice_val.terminal_count == 220u64);
 
     // Fail-closed undersized scratch checks for both encoder and validator.
-    assert_true(|mexp|::encode_export_trie_slice(
+    assert_true(|m_ep|::macho_encode_export_trie_slice(
         @st.pool[..],
         @st.entries[..],
         @mutable st.nodes[0u64..1109u64],
@@ -2558,7 +2558,7 @@ public machine test_macho_export_trie_unbounded_slices(
         @mutable st.sorted_edges[..],
         @mutable st.trie_out[..]
     ).status == |mexp|::EXPORT_ERR_CAPACITY);
-    assert_true(|mexp|::encode_export_trie_slice(
+    assert_true(|m_ep|::macho_encode_export_trie_slice(
         @st.pool[..],
         @st.entries[..],
         @mutable st.nodes[..],
@@ -2568,7 +2568,7 @@ public machine test_macho_export_trie_unbounded_slices(
         @mutable st.sorted_edges[..],
         @mutable st.trie_out[..]
     ).status == |mexp|::EXPORT_ERR_CAPACITY);
-    assert_true(|mexp|::encode_export_trie_slice(
+    assert_true(|m_ep|::macho_encode_export_trie_slice(
         @st.pool[..],
         @st.entries[..],
         @mutable st.nodes[..],
@@ -2579,7 +2579,7 @@ public machine test_macho_export_trie_unbounded_slices(
         @mutable st.trie_out[..]
     ).status == |mexp|::EXPORT_ERR_CAPACITY);
 
-    assert_true(|mexp|::validate_export_trie_structure_slice(
+    assert_true(|m_ep|::macho_validate_export_trie_structure_slice(
         @st.trie_out[0u64..trie_len],
         @mutable st.visited[0u64..(trie_len - 1u64)],
         @mutable st.stack_off[..],
@@ -2587,7 +2587,7 @@ public machine test_macho_export_trie_unbounded_slices(
         @mutable st.extents[..],
         @mutable st.first_bytes[..]
     ).status == |mexp|::EXPORT_ERR_CAPACITY);
-    assert_true(|mexp|::validate_export_trie_structure_slice(
+    assert_true(|m_ep|::macho_validate_export_trie_structure_slice(
         @st.trie_out[0u64..trie_len],
         @mutable st.visited[..],
         @mutable st.stack_off[..],
@@ -2595,7 +2595,7 @@ public machine test_macho_export_trie_unbounded_slices(
         @mutable st.extents[0u64..1109u64],
         @mutable st.first_bytes[..]
     ).status == |mexp|::EXPORT_ERR_CAPACITY);
-    assert_true(|mexp|::validate_export_trie_structure_slice(
+    assert_true(|m_ep|::macho_validate_export_trie_structure_slice(
         @st.trie_out[0u64..trie_len],
         @mutable st.visited[..],
         @mutable st.stack_off[..],
