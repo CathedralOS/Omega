@@ -794,7 +794,6 @@ fn compile_product(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 fn compile_product_for_extent_target(
     source: &crate::StageSource<'_>,
     activation: Option<symbol_resolved_trees::side_table::SymbolId>,

@@ -1804,7 +1804,6 @@ fn is_mathematical_proof_only_machine(
         })
 }
 
-#[allow(clippy::too_many_arguments)]
 fn plan_machine_states(
     context: &mut SideTableContext<'_>,
     signatures: &mut IdTable<MachineId, Signature>,
@@ -2122,7 +2121,6 @@ fn lower_machine_signature(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 fn lower_machine_signature_with_type_args(
     context: &mut SideTableContext<'_>,
     machine_id: MachineId,
@@ -2183,7 +2181,6 @@ fn lower_machine_signature_inner(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 fn lower_machine_signature_with_args(
     context: &mut SideTableContext<'_>,
     machine_id: MachineId,
