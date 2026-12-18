@@ -7,6 +7,7 @@
 public const PATH_OK: u64 = 0u64;
 public const ERR_INVALID_SOURCE_PATH: u64 = 1u64;
 public const ERR_STEP_LIMIT_EXCEEDED: u64 = 2u64;
+public const ERR_CAPACITY_EXCEEDED: u64 = 3u64;
 
 public const ROLE_PACKAGE: u64 = 0u64;
 public const ROLE_APPLICATION: u64 = 1u64;
@@ -17,6 +18,7 @@ public const CONTRACT_DEPENDENCY_COMPATIBILITY: u64 = 1u64;
 public const CONTRACT_APPLICATION_ACTIVATION: u64 = 2u64;
 
 public const NONE_IDX: u64 = 16u64;
+public const NONE_SENTINEL: u64 = 18446744073709551615u64;
 
 public data EdgeRow [copy] {
     requester_key: u64;
@@ -29,6 +31,14 @@ public data EdgeRow [copy] {
 public data ParentLink [copy] {
     requester_idx: u64;
     edge_idx: u64;
+}
+
+public data BfsHeader [copy] {
+    status: u64;
+    root_idx: u64;
+    root_identity: u64;
+    pkg_count: u64;
+    bfs_pops: u64;
 }
 
 public data BfsTable [copy] {
@@ -49,6 +59,13 @@ public data PathStep [copy] {
     target_identity: u64;
 }
 
+public data ReconstructedPathHeader [copy] {
+    status: u64;
+    root_identity: u64;
+    step_count: u64;
+    identity_hashes: u64;
+}
+
 public data ReconstructedPath [copy] {
     status: u64;
     root_identity: u64;
@@ -65,113 +82,72 @@ public data RootAndSourceDiff [copy] {
     deep_graph_checks: u64;
 }
 
-machine bsearch_key(
-    pkg_keys: @[u64; 16],
+machine bsearch_key_slice(
+    pkg_keys: @[u64],
     lo: u64,
     hi: u64,
-    needle: u64
+    needle: u64,
+    remaining: u64
 ) -> u64
     requires lo <= hi
-    requires hi <= 16u64
-    terminates by hi - lo
+    requires hi <= pkg_keys.length
+    ensures result == NONE_SENTINEL || result < hi
+    terminates by remaining
 {
-    transition lo < hi {
+    transition remaining > 0u64 && lo < hi {
         true -> {
             let span: u64 = hi - lo;
-            let mid: u64 = lo + (span / 2u64);
-            let val: u64 = pkg_keys[mid];
-            transition (val == needle) {
+            let half: u64 = span / 2u64;
+            transition half < span {
                 true -> {
-                    mid
-                },
-                false -> {
-                    transition (val < needle) {
-                        true -> {
-                            transition (mid < hi && hi - (mid + 1u64) < hi - lo) {
-                                true -> bsearch_key(pkg_keys, mid + 1u64, hi, needle),
-                                false -> NONE_IDX
-                            }
-                        },
+                    let mid: u64 = lo + half;
+                    let val: u64 = pkg_keys[mid];
+                    transition val == needle {
+                        true -> mid,
                         false -> {
-                            transition (mid >= lo && mid - lo < hi - lo) {
-                                true -> bsearch_key(pkg_keys, lo, mid, needle),
-                                false -> NONE_IDX
+                            transition val < needle {
+                                true -> bsearch_key_slice(pkg_keys, mid + 1u64, hi, needle, remaining - 1u64),
+                                false -> bsearch_key_slice(pkg_keys, lo, mid, needle, remaining - 1u64)
                             }
                         }
                     }
-                }
-            }
-        },
-        false -> {
-            NONE_IDX
-        }
-    }
-}
-
-machine partition_edges_by_requester(
-    edges: @[EdgeRow; 32],
-    lo: u64,
-    hi: u64,
-    requester_key: u64
-) -> u64
-    requires lo <= hi
-    requires hi <= 32u64
-    ensures result <= 32u64
-    terminates by hi - lo
-{
-    transition lo < hi {
-        true -> {
-            let span: u64 = hi - lo;
-            let mid: u64 = lo + (span / 2u64);
-            transition (edges[mid].requester_key < requester_key) {
-                true -> {
-                    transition (mid < hi && hi - (mid + 1u64) < hi - lo) {
-                        true -> partition_edges_by_requester(edges, mid + 1u64, hi, requester_key),
-                        false -> lo
-                    }
                 },
-                false -> {
-                    transition (mid >= lo && mid - lo < hi - lo) {
-                        true -> partition_edges_by_requester(edges, lo, mid, requester_key),
-                        false -> lo
-                    }
-                }
+                false -> NONE_SENTINEL
             }
         },
-        false -> {
-            lo
-        }
+        false -> NONE_SENTINEL
     }
 }
 
-machine lookup_pkg_key(
-    pkg_keys: @[u64; 16],
+machine lookup_pkg_key_slice(
+    pkg_keys: @[u64],
     pkg_count: u64,
     needle: u64
 ) -> u64
-    requires pkg_count <= 16u64
+    requires pkg_count <= pkg_keys.length
+    ensures result == NONE_SENTINEL || result < pkg_count
 {
     match pkg_count == 0u64 {
-        true -> NONE_IDX,
+        true -> NONE_SENTINEL,
         false -> {
             let first: u64 = pkg_keys[0u64];
             match first == needle {
                 true -> 0u64,
                 false ->
                     match first > needle {
-                        true -> NONE_IDX,
+                        true -> NONE_SENTINEL,
                         false -> {
                             let last_index: u64 = pkg_count - 1u64;
                             match last_index == 0u64 {
-                                true -> NONE_IDX,
+                                true -> NONE_SENTINEL,
                                 false -> {
                                     let last: u64 = pkg_keys[last_index];
                                     match last == needle {
                                         true -> last_index,
                                         false ->
                                             match last < needle || last_index <= 1u64 {
-                                                true -> NONE_IDX,
-                                                false -> bsearch_key(pkg_keys, 1u64, last_index, needle)
+                                                true -> NONE_SENTINEL,
+                                                false -> bsearch_key_slice(pkg_keys, 1u64, last_index, needle, last_index)
                                             }
                                     }
                                 }
@@ -183,13 +159,44 @@ machine lookup_pkg_key(
     }
 }
 
-machine first_requester_edge(
-    edges: @[EdgeRow; 32],
+machine partition_edges_by_requester_slice(
+    edges: @[EdgeRow],
+    lo: u64,
+    hi: u64,
+    requester_key: u64,
+    remaining: u64
+) -> u64
+    requires lo <= hi
+    requires hi <= edges.length
+    ensures result <= hi
+    terminates by remaining
+{
+    transition remaining > 0u64 && lo < hi {
+        true -> {
+            let span: u64 = hi - lo;
+            let half: u64 = span / 2u64;
+            transition half < span {
+                true -> {
+                    let mid: u64 = lo + half;
+                    transition edges[mid].requester_key < requester_key {
+                        true -> partition_edges_by_requester_slice(edges, mid + 1u64, hi, requester_key, remaining - 1u64),
+                        false -> partition_edges_by_requester_slice(edges, lo, mid, requester_key, remaining - 1u64)
+                    }
+                },
+                false -> lo
+            }
+        },
+        false -> lo
+    }
+}
+
+machine first_requester_edge_slice(
+    edges: @[EdgeRow],
     edge_count: u64,
     requester_key: u64
 ) -> u64
-    requires edge_count <= 32u64
-    ensures result <= 32u64
+    requires edge_count <= edges.length
+    ensures result <= edge_count
 {
     match edge_count == 0u64 {
         true -> 0u64,
@@ -203,7 +210,7 @@ machine first_requester_edge(
                         false ->
                             match last_index <= 1u64 {
                                 true -> 1u64,
-                                false -> partition_edges_by_requester(edges, 1u64, last_index, requester_key)
+                                false -> partition_edges_by_requester_slice(edges, 1u64, last_index, requester_key, last_index)
                             }
                     }
                 }
@@ -216,54 +223,62 @@ data RelaxOutcome [copy] {
     q_tail: u64;
 }
 
-machine relax_requester_edges_loop(
-    pkg_keys: @[u64; 16],
+machine relax_requester_edges_slice_loop(
+    pkg_keys: @[u64],
     pkg_count: u64,
-    edges: @[EdgeRow; 32],
+    edges: @[EdgeRow],
     edge_idx: u64,
     edge_count: u64,
     req_idx: u64,
     req_key: u64,
     root_idx: u64,
-    parents: @mutable [ParentLink; 16],
-    queue: @mutable [u64; 16],
+    parents: @mutable [ParentLink],
+    queue: @mutable [u64],
     q_tail: u64
 ) -> RelaxOutcome
-    requires pkg_count <= 16u64
-    requires edge_idx <= 32u64
-    terminates by 32u64 - edge_idx
+    requires pkg_count <= pkg_keys.length
+    requires pkg_count <= parents.length
+    requires pkg_count <= queue.length
+    requires edge_count <= edges.length
+    requires edge_idx <= edge_count
+    requires q_tail <= pkg_count
+    ensures result.q_tail <= pkg_count
+    terminates by edge_count - edge_idx
 {
-    transition (edge_idx < edge_count && edge_idx < 32u64) {
+    transition edge_idx < edge_count {
         true -> {
             let e: EdgeRow = edges[edge_idx];
-            transition (e.requester_key == req_key) {
+            transition e.requester_key == req_key {
                 true -> {
-                    let sel: u64 = lookup_pkg_key(pkg_keys, pkg_count, e.selected_key);
-                    transition (sel >= pkg_count || sel >= 16u64) {
-                        true -> {
-                            RelaxOutcome { status: ERR_INVALID_SOURCE_PATH, q_tail: q_tail }
-                        },
+                    let sel: u64 = lookup_pkg_key_slice(pkg_keys, pkg_count, e.selected_key);
+                    transition sel == NONE_SENTINEL || sel >= pkg_count {
+                        true -> RelaxOutcome { status: ERR_INVALID_SOURCE_PATH, q_tail: q_tail },
                         false -> {
-                            transition (sel != root_idx && parents[sel].edge_idx == 32u64 && q_tail < 16u64) {
+                            transition sel != root_idx && parents[sel].edge_idx == NONE_SENTINEL {
                                 true -> {
-                                    parents[sel] = ParentLink { requester_idx: req_idx, edge_idx: edge_idx };
-                                    queue[q_tail] = sel;
-                                    relax_requester_edges_loop(
-                                        pkg_keys,
-                                        pkg_count,
-                                        edges,
-                                        edge_idx + 1u64,
-                                        edge_count,
-                                        req_idx,
-                                        req_key,
-                                        root_idx,
-                                        parents,
-                                        queue,
-                                        q_tail + 1u64
-                                    )
+                                    transition q_tail < pkg_count {
+                                        true -> {
+                                            parents[sel] = ParentLink { requester_idx: req_idx, edge_idx: edge_idx };
+                                            queue[q_tail] = sel;
+                                            relax_requester_edges_slice_loop(
+                                                pkg_keys,
+                                                pkg_count,
+                                                edges,
+                                                edge_idx + 1u64,
+                                                edge_count,
+                                                req_idx,
+                                                req_key,
+                                                root_idx,
+                                                parents,
+                                                queue,
+                                                q_tail + 1u64
+                                            )
+                                        },
+                                        false -> RelaxOutcome { status: ERR_INVALID_SOURCE_PATH, q_tail: q_tail }
+                                    }
                                 },
-                                false -> {
-                                    relax_requester_edges_loop(
+                                false ->
+                                    relax_requester_edges_slice_loop(
                                         pkg_keys,
                                         pkg_count,
                                         edges,
@@ -276,19 +291,14 @@ machine relax_requester_edges_loop(
                                         queue,
                                         q_tail
                                     )
-                                }
                             }
                         }
                     }
                 },
-                false -> {
-                    RelaxOutcome { status: PATH_OK, q_tail: q_tail }
-                }
+                false -> RelaxOutcome { status: PATH_OK, q_tail: q_tail }
             }
         },
-        false -> {
-            RelaxOutcome { status: PATH_OK, q_tail: q_tail }
-        }
+        false -> RelaxOutcome { status: PATH_OK, q_tail: q_tail }
     }
 }
 
@@ -297,30 +307,33 @@ data BfsLoopOutcome [copy] {
     pops: u64;
 }
 
-machine bfs_loop(
-    pkg_keys: @[u64; 16],
+machine bfs_slice_loop(
+    pkg_keys: @[u64],
     pkg_count: u64,
-    edges: @[EdgeRow; 32],
+    edges: @[EdgeRow],
     edge_count: u64,
     root_idx: u64,
-    parents: @mutable [ParentLink; 16],
-    queue: @mutable [u64; 16],
+    parents: @mutable [ParentLink],
+    queue: @mutable [u64],
     q_head: u64,
     q_tail: u64
 ) -> BfsLoopOutcome
-    requires pkg_count <= 16u64
-    requires edge_count <= 32u64
-    requires q_head <= 16u64
-    terminates by 16u64 - q_head
+    requires pkg_count <= pkg_keys.length
+    requires pkg_count <= parents.length
+    requires pkg_count <= queue.length
+    requires edge_count <= edges.length
+    requires q_head <= pkg_count
+    requires q_tail <= pkg_count
+    terminates by pkg_count - q_head
 {
-    transition (q_head < q_tail && q_head < 16u64) {
+    transition q_head < q_tail && q_head < pkg_count {
         true -> {
             let req_idx: u64 = queue[q_head];
-            transition (req_idx < pkg_count && req_idx < 16u64) {
+            transition req_idx < pkg_count {
                 true -> {
                     let req_key: u64 = pkg_keys[req_idx];
-                    let first: u64 = first_requester_edge(edges, edge_count, req_key);
-                    let rx: RelaxOutcome = relax_requester_edges_loop(
+                    let first: u64 = first_requester_edge_slice(edges, edge_count, req_key);
+                    let rx: RelaxOutcome = relax_requester_edges_slice_loop(
                         pkg_keys,
                         pkg_count,
                         edges,
@@ -333,23 +346,15 @@ machine bfs_loop(
                         queue,
                         q_tail
                     );
-                    transition (rx.status != PATH_OK) {
-                        true -> {
-                            BfsLoopOutcome { status: rx.status, pops: q_head + 1u64 }
-                        },
-                        false -> {
-                            bfs_loop(pkg_keys, pkg_count, edges, edge_count, root_idx, parents, queue, q_head + 1u64, rx.q_tail)
-                        }
+                    transition rx.status != PATH_OK {
+                        true -> BfsLoopOutcome { status: rx.status, pops: q_head + 1u64 },
+                        false -> bfs_slice_loop(pkg_keys, pkg_count, edges, edge_count, root_idx, parents, queue, q_head + 1u64, rx.q_tail)
                     }
                 },
-                false -> {
-                    BfsLoopOutcome { status: ERR_INVALID_SOURCE_PATH, pops: q_head }
-                }
+                false -> BfsLoopOutcome { status: ERR_INVALID_SOURCE_PATH, pops: q_head }
             }
         },
-        false -> {
-            BfsLoopOutcome { status: PATH_OK, pops: q_head }
-        }
+        false -> BfsLoopOutcome { status: PATH_OK, pops: q_head }
     }
 }
 
@@ -359,118 +364,183 @@ machine key_identity(
     (key ^ 0x9E3779B9u64) | 1u64
 }
 
-machine empty_parents(
-) -> [ParentLink; 16] {
-    let p: ParentLink = ParentLink { requester_idx: NONE_IDX, edge_idx: 32u64 };
-    [p, p, p, p, p, p, p, p, p, p, p, p, p, p, p, p]
-}
-
-machine empty_identities(
-) -> [u64; 16] {
-    [
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
-    ]
-}
-
-machine fill_package_identities_loop(
-    pkg_keys: @[u64; 16],
+machine init_parents_slice_loop(
+    parents: @mutable [ParentLink],
     pkg_count: u64,
-    package_index: u64,
-    identities: @mutable [u64; 16]
-) -> u64
-    requires package_index <= 16u64
-    terminates by 16u64 - package_index
+    idx: u64
+)
+    requires pkg_count <= parents.length
+    requires idx <= pkg_count
+    terminates by pkg_count - idx
 {
-    transition (package_index < pkg_count && package_index < 16u64) {
+    transition idx < pkg_count {
         true -> {
-            identities[package_index] = key_identity(pkg_keys[package_index]);
-            fill_package_identities_loop(pkg_keys, pkg_count, package_index + 1u64, identities)
+            parents[idx] = ParentLink { requester_idx: NONE_SENTINEL, edge_idx: NONE_SENTINEL };
+            init_parents_slice_loop(parents, pkg_count, idx + 1u64)
         },
-        false -> {
-            package_index
-        }
+        false -> {}
     }
 }
 
-machine pkg_keys_strictly_ascending_step(
-    pkg_keys: @[u64; 16],
+machine fill_package_identities_slice_loop(
+    pkg_keys: @[u64],
+    pkg_count: u64,
+    package_index: u64,
+    identities: @mutable [u64]
+)
+    requires pkg_count <= pkg_keys.length
+    requires pkg_count <= identities.length
+    requires package_index <= pkg_count
+    terminates by pkg_count - package_index
+{
+    transition package_index < pkg_count {
+        true -> {
+            identities[package_index] = key_identity(pkg_keys[package_index]);
+            fill_package_identities_slice_loop(pkg_keys, pkg_count, package_index + 1u64, identities)
+        },
+        false -> {}
+    }
+}
+
+machine pkg_keys_strictly_ascending_slice_step(
+    pkg_keys: @[u64],
     pkg_count: u64,
     idx: u64
 ) -> bool
-    requires pkg_count <= 16u64
+    requires pkg_count <= pkg_keys.length
     requires idx >= 1u64
-    requires idx <= 16u64
-    terminates by 16u64 - idx
+    requires idx <= pkg_count
+    terminates by pkg_count - idx
 {
-    transition idx < pkg_count && idx < 16u64 {
+    transition idx < pkg_count {
         false -> true,
         true -> {
             transition pkg_keys[idx - 1u64] < pkg_keys[idx] {
                 false -> false,
-                true -> pkg_keys_strictly_ascending_step(pkg_keys, pkg_count, idx + 1u64)
+                true -> pkg_keys_strictly_ascending_slice_step(pkg_keys, pkg_count, idx + 1u64)
             }
         }
     }
 }
 
-machine pkg_keys_strictly_ascending(
-    pkg_keys: @[u64; 16],
+machine pkg_keys_strictly_ascending_slice(
+    pkg_keys: @[u64],
     pkg_count: u64
 ) -> bool
-    requires pkg_count <= 16u64
+    requires pkg_count <= pkg_keys.length
 {
     transition pkg_count <= 1u64 {
         true -> true,
-        false -> pkg_keys_strictly_ascending_step(pkg_keys, pkg_count, 1u64)
+        false -> pkg_keys_strictly_ascending_slice_step(pkg_keys, pkg_count, 1u64)
     }
 }
 
-machine edges_non_decreasing_step(
-    edges: @[EdgeRow; 32],
+machine edges_non_decreasing_slice_step(
+    edges: @[EdgeRow],
     edge_count: u64,
     idx: u64
 ) -> bool
-    requires edge_count <= 32u64
+    requires edge_count <= edges.length
     requires idx >= 1u64
-    requires idx <= 32u64
-    terminates by 32u64 - idx
+    requires idx <= edge_count
+    terminates by edge_count - idx
 {
-    transition idx < edge_count && idx < 32u64 {
+    transition idx < edge_count {
         false -> true,
         true -> {
             transition edges[idx - 1u64].requester_key <= edges[idx].requester_key {
                 false -> false,
-                true -> edges_non_decreasing_step(edges, edge_count, idx + 1u64)
+                true -> edges_non_decreasing_slice_step(edges, edge_count, idx + 1u64)
             }
         }
     }
 }
 
-machine edges_non_decreasing_by_requester(
-    edges: @[EdgeRow; 32],
+machine edges_non_decreasing_by_requester_slice(
+    edges: @[EdgeRow],
     edge_count: u64
 ) -> bool
-    requires edge_count <= 32u64
+    requires edge_count <= edges.length
 {
     transition edge_count <= 1u64 {
         true -> true,
-        false -> edges_non_decreasing_step(edges, edge_count, 1u64)
+        false -> edges_non_decreasing_slice_step(edges, edge_count, 1u64)
     }
+}
+
+machine failed_bfs_header(
+    status: u64,
+    pkg_count: u64
+) -> BfsHeader {
+    BfsHeader {
+        status: status,
+        root_idx: NONE_SENTINEL,
+        root_identity: 0u64,
+        pkg_count: pkg_count,
+        bfs_pops: 0u64
+    }
+}
+
+public machine build_bfs_parents_with_scratch(
+    pkg_keys: @[u64],
+    pkg_count: u64,
+    edges: @[EdgeRow],
+    edge_count: u64,
+    root_key: u64,
+    parents: @mutable [ParentLink],
+    identities: @mutable [u64],
+    queue: @mutable [u64]
+) -> BfsHeader {
+    transition pkg_count == 0u64 || pkg_count > pkg_keys.length || edge_count > edges.length {
+        true -> failed_bfs_header(ERR_INVALID_SOURCE_PATH, 0u64),
+        false -> {
+            transition parents.length < pkg_count || identities.length < pkg_count || queue.length < pkg_count {
+                true -> failed_bfs_header(ERR_CAPACITY_EXCEEDED, 0u64),
+                false -> {
+                    transition !pkg_keys_strictly_ascending_slice(pkg_keys, pkg_count) || !edges_non_decreasing_by_requester_slice(edges, edge_count) {
+                        true -> failed_bfs_header(ERR_INVALID_SOURCE_PATH, 0u64),
+                        false -> {
+                            let root: u64 = lookup_pkg_key_slice(pkg_keys, pkg_count, root_key);
+                            transition root == NONE_SENTINEL || root >= pkg_count {
+                                true -> failed_bfs_header(ERR_INVALID_SOURCE_PATH, pkg_count),
+                                false -> {
+                                    init_parents_slice_loop(parents, pkg_count, 0u64);
+                                    fill_package_identities_slice_loop(pkg_keys, pkg_count, 0u64, identities);
+                                    let root_id: u64 = identities[root];
+                                    transition edge_count == 0u64 {
+                                        true -> BfsHeader {
+                                                status: PATH_OK,
+                                                root_idx: root,
+                                                root_identity: root_id,
+                                                pkg_count: pkg_count,
+                                                bfs_pops: 0u64
+                                            },
+                                        false -> {
+                                            queue[0u64] = root;
+                                            let bres: BfsLoopOutcome = bfs_slice_loop(pkg_keys, pkg_count, edges, edge_count, root, parents, queue, 0u64, 1u64);
+                                            BfsHeader {
+                                                status: bres.status,
+                                                root_idx: root,
+                                                root_identity: root_id,
+                                                pkg_count: pkg_count,
+                                                bfs_pops: bres.pops
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine empty_parents(
+) -> [ParentLink; 16] {
+    let p: ParentLink = ParentLink { requester_idx: NONE_IDX, edge_idx: 32u64 };
+    [p, p, p, p, p, p, p, p, p, p, p, p, p, p, p, p]
 }
 
 public machine build_bfs_parents(
@@ -481,9 +551,10 @@ public machine build_bfs_parents(
     root_key: u64
 ) -> BfsTable {
     mutable parents: [ParentLink; 16] = empty_parents();
-    mutable identities: [u64; 16] = empty_identities();
-    transition (pkg_count == 0u64 || pkg_count > 16u64 || edge_count > 32u64) {
-        true -> {
+    mutable identities: [u64; 16];
+    mutable queue: [u64; 16];
+    transition pkg_count == 0u64 || pkg_count > 16u64 || edge_count > 32u64 {
+        true ->
             BfsTable {
                 status: ERR_INVALID_SOURCE_PATH,
                 root_idx: NONE_IDX,
@@ -492,109 +563,33 @@ public machine build_bfs_parents(
                 bfs_pops: 0u64,
                 parents: parents,
                 package_identities: identities
-            }
-        },
+            },
         false -> {
-            transition (!pkg_keys_strictly_ascending(pkg_keys, pkg_count) || !edges_non_decreasing_by_requester(edges, edge_count)) {
-                true -> {
-                    BfsTable {
-                        status: ERR_INVALID_SOURCE_PATH,
-                        root_idx: NONE_IDX,
-                        root_identity: 0u64,
-                        pkg_count: 0u64,
-                        bfs_pops: 0u64,
-                        parents: parents,
-                        package_identities: identities
-                    }
-                },
-                false -> {
-                    let root: u64 = lookup_pkg_key(pkg_keys, pkg_count, root_key);
-                    transition (root >= pkg_count || root >= 16u64) {
-                        true -> {
-                            BfsTable {
-                                status: ERR_INVALID_SOURCE_PATH,
-                                root_idx: NONE_IDX,
-                                root_identity: 0u64,
-                                pkg_count: pkg_count,
-                                bfs_pops: 0u64,
-                                parents: parents,
-                                package_identities: identities
-                            }
-                        },
-                        false -> {
-                            _ = fill_package_identities_loop(pkg_keys, pkg_count, 0u64, @mutable identities);
-                            let root_id: u64 = identities[root];
-                            transition (edge_count == 0u64) {
-                                true -> {
-                                    BfsTable {
-                                        status: PATH_OK,
-                                        root_idx: root,
-                                        root_identity: root_id,
-                                        pkg_count: pkg_count,
-                                        bfs_pops: 0u64,
-                                        parents: parents,
-                                        package_identities: identities
-                                    }
-                                },
-                                false -> {
-                                    mutable queue: [u64; 16] = [
-                                        root,
-                                        0u64,
-                                        0u64,
-                                        0u64,
-                                        0u64,
-                                        0u64,
-                                        0u64,
-                                        0u64,
-                                        0u64,
-                                        0u64,
-                                        0u64,
-                                        0u64,
-                                        0u64,
-                                        0u64,
-                                        0u64,
-                                        0u64
-                                    ];
-                                    let bres: BfsLoopOutcome = bfs_loop(
-                                        pkg_keys,
-                                        pkg_count,
-                                        edges,
-                                        edge_count,
-                                        root,
-                                        @mutable parents,
-                                        @mutable queue,
-                                        0u64,
-                                        1u64
-                                    );
-                                    BfsTable {
-                                        status: bres.status,
-                                        root_idx: root,
-                                        root_identity: root_id,
-                                        pkg_count: pkg_count,
-                                        bfs_pops: bres.pops,
-                                        parents: parents,
-                                        package_identities: identities
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+            let hdr: BfsHeader = build_bfs_parents_with_scratch(
+                @pkg_keys[..],
+                pkg_count,
+                @edges[..],
+                edge_count,
+                root_key,
+                @mutable parents[..],
+                @mutable identities[..],
+                @mutable queue[..]
+            );
+            let legacy_root: u64 = match hdr.root_idx == NONE_SENTINEL {
+                true -> NONE_IDX,
+                false -> hdr.root_idx
+            };
+            BfsTable {
+                status: hdr.status,
+                root_idx: legacy_root,
+                root_identity: hdr.root_identity,
+                pkg_count: hdr.pkg_count,
+                bfs_pops: hdr.bfs_pops,
+                parents: parents,
+                package_identities: identities
             }
         }
     }
-}
-
-machine empty_steps(
-) -> [PathStep; 16] {
-    let s: PathStep = PathStep {
-        requester_identity: 0u64,
-        purpose: 0u64,
-        dep_index: 0u64,
-        alias_id: 0u64,
-        target_identity: 0u64
-    };
-    [s, s, s, s, s, s, s, s, s, s, s, s, s, s, s, s]
 }
 
 data WalkDepthOutcome [copy] {
@@ -602,45 +597,51 @@ data WalkDepthOutcome [copy] {
     depth: u64;
 }
 
-machine measure_depth_loop(
-    table: BfsTable,
-    pkg_keys: @[u64; 16],
-    edges: @[EdgeRow; 32],
+machine measure_depth_slice_loop(
+    root_idx: u64,
+    pkg_count: u64,
+    parents: @[ParentLink],
+    pkg_keys: @[u64],
+    edges: @[EdgeRow],
     edge_count: u64,
     cur: u64,
     depth: u64,
     max_steps: u64
 ) -> WalkDepthOutcome
-    requires depth <= 16u64
-    terminates by 16u64 - depth
+    requires pkg_count <= parents.length
+    requires pkg_count <= pkg_keys.length
+    requires edge_count <= edges.length
+    requires depth <= pkg_count
+    ensures result.depth <= pkg_count
+    terminates by pkg_count - depth
 {
-    transition (cur != table.root_idx && depth < 16u64) {
+    transition cur != root_idx && depth < pkg_count {
         true -> {
-            let next_depth: u64 = depth + 1u64;
-            transition (next_depth > max_steps) {
-                true -> {
-                    WalkDepthOutcome { status: ERR_STEP_LIMIT_EXCEEDED, depth: next_depth }
-                },
+            transition depth >= max_steps {
+                true -> WalkDepthOutcome { status: ERR_STEP_LIMIT_EXCEEDED, depth: depth + 1u64 },
                 false -> {
-                    transition (next_depth > table.pkg_count || cur >= table.pkg_count || cur >= 16u64) {
-                        true -> {
-                            WalkDepthOutcome { status: ERR_INVALID_SOURCE_PATH, depth: next_depth }
-                        },
+                    transition cur >= pkg_count {
+                        true -> WalkDepthOutcome { status: ERR_INVALID_SOURCE_PATH, depth: depth + 1u64 },
                         false -> {
-                            let link: ParentLink = table.parents[cur];
-                            transition (link.edge_idx >= edge_count || link.edge_idx >= 32u64 || link.requester_idx >= table.pkg_count || link.requester_idx >= 16u64) {
-                                true -> {
-                                    WalkDepthOutcome { status: ERR_INVALID_SOURCE_PATH, depth: next_depth }
-                                },
+                            let link: ParentLink = parents[cur];
+                            transition link.edge_idx >= edge_count || link.requester_idx >= pkg_count {
+                                true -> WalkDepthOutcome { status: ERR_INVALID_SOURCE_PATH, depth: depth + 1u64 },
                                 false -> {
                                     let edge_row: EdgeRow = edges[link.edge_idx];
-                                    transition (edge_row.requester_key != pkg_keys[link.requester_idx] || edge_row.selected_key != pkg_keys[cur]) {
-                                        true -> {
-                                            WalkDepthOutcome { status: ERR_INVALID_SOURCE_PATH, depth: next_depth }
-                                        },
-                                        false -> {
-                                            measure_depth_loop(table, pkg_keys, edges, edge_count, link.requester_idx, next_depth, max_steps)
-                                        }
+                                    transition edge_row.requester_key != pkg_keys[link.requester_idx] || edge_row.selected_key != pkg_keys[cur] {
+                                        true -> WalkDepthOutcome { status: ERR_INVALID_SOURCE_PATH, depth: depth + 1u64 },
+                                        false ->
+                                            measure_depth_slice_loop(
+                                                root_idx,
+                                                pkg_count,
+                                                parents,
+                                                pkg_keys,
+                                                edges,
+                                                edge_count,
+                                                link.requester_idx,
+                                                depth + 1u64,
+                                                max_steps
+                                            )
                                     }
                                 }
                             }
@@ -650,7 +651,7 @@ machine measure_depth_loop(
             }
         },
         false -> {
-            transition (cur != table.root_idx) {
+            transition cur != root_idx {
                 true -> WalkDepthOutcome { status: ERR_INVALID_SOURCE_PATH, depth: depth },
                 false -> WalkDepthOutcome { status: PATH_OK, depth: depth }
             }
@@ -658,29 +659,36 @@ machine measure_depth_loop(
     }
 }
 
-machine collect_steps_loop(
-    table: BfsTable,
-    edges: @[EdgeRow; 32],
+machine collect_steps_slice_loop(
+    header: BfsHeader,
+    parents: @[ParentLink],
+    edges: @[EdgeRow],
+    edge_count: u64,
     cur: u64,
     target_id: u64,
-    steps: @mutable [PathStep; 16],
+    steps_out: @mutable [PathStep],
     step_idx: u64,
+    expected_depth: u64,
     hashes: u64
 ) -> u64
-    requires step_idx <= 16u64
-    terminates by 16u64 - step_idx
+    requires header.pkg_count <= parents.length
+    requires edge_count <= edges.length
+    requires expected_depth <= steps_out.length
+    requires step_idx <= expected_depth
+    requires hashes <= expected_depth
+    terminates by expected_depth - step_idx
 {
-    transition (cur != table.root_idx && cur < 16u64 && step_idx < 16u64 && hashes < 32u64) {
+    transition cur != header.root_idx && cur < header.pkg_count && step_idx < expected_depth {
         true -> {
-            let link: ParentLink = table.parents[cur];
+            let link: ParentLink = parents[cur];
             let e_idx: u64 = link.edge_idx;
-            transition (e_idx < 32u64) {
+            transition e_idx < edge_count {
                 true -> {
                     let e: EdgeRow = edges[e_idx];
-                    transition (link.requester_idx == table.root_idx) {
+                    transition link.requester_idx == header.root_idx {
                         true -> {
-                            steps[step_idx] = PathStep {
-                                requester_identity: table.root_identity,
+                            steps_out[step_idx] = PathStep {
+                                requester_identity: header.root_identity,
                                 purpose: e.purpose,
                                 dep_index: e.dep_index,
                                 alias_id: e.alias_id,
@@ -690,35 +698,100 @@ machine collect_steps_loop(
                         },
                         false -> {
                             let req_id: u64 = key_identity(e.requester_key);
-                            steps[step_idx] = PathStep {
+                            steps_out[step_idx] = PathStep {
                                 requester_identity: req_id,
                                 purpose: e.purpose,
                                 dep_index: e.dep_index,
                                 alias_id: e.alias_id,
                                 target_identity: target_id
                             };
-                            collect_steps_loop(table, edges, link.requester_idx, req_id, steps, step_idx + 1u64, hashes + 1u64)
+                            transition hashes < expected_depth {
+                                true ->
+                                    collect_steps_slice_loop(
+                                        header,
+                                        parents,
+                                        edges,
+                                        edge_count,
+                                        link.requester_idx,
+                                        req_id,
+                                        steps_out,
+                                        step_idx + 1u64,
+                                        expected_depth,
+                                        hashes + 1u64
+                                    ),
+                                false -> hashes
+                            }
                         }
                     }
                 },
-                false -> {
-                    hashes
-                }
+                false -> hashes
             }
         },
-        false -> {
-            hashes
-        }
+        false -> hashes
     }
 }
 
-machine reverse_steps_loop(
-    steps: @mutable [PathStep; 16],
+machine collect_steps_precomputed_slice_loop(
+    header: BfsHeader,
+    parents: @[ParentLink],
+    identities: @[u64],
+    edges: @[EdgeRow],
+    edge_count: u64,
+    cur: u64,
+    target_identity: u64,
+    steps_out: @mutable [PathStep],
+    step_index: u64,
+    expected_depth: u64
+) -> u64
+    requires header.pkg_count <= parents.length
+    requires header.pkg_count <= identities.length
+    requires edge_count <= edges.length
+    requires expected_depth <= steps_out.length
+    requires step_index <= expected_depth
+    terminates by expected_depth - step_index
+{
+    transition cur != header.root_idx && cur < header.pkg_count && step_index < expected_depth {
+        true -> {
+            let link: ParentLink = parents[cur];
+            let edge_index: u64 = link.edge_idx;
+            transition edge_index < edge_count && link.requester_idx < header.pkg_count {
+                true -> {
+                    let edge_row: EdgeRow = edges[edge_index];
+                    let requester_identity: u64 = identities[link.requester_idx];
+                    steps_out[step_index] = PathStep {
+                        requester_identity: requester_identity,
+                        purpose: edge_row.purpose,
+                        dep_index: edge_row.dep_index,
+                        alias_id: edge_row.alias_id,
+                        target_identity: target_identity
+                    };
+                    collect_steps_precomputed_slice_loop(
+                        header,
+                        parents,
+                        identities,
+                        edges,
+                        edge_count,
+                        link.requester_idx,
+                        requester_identity,
+                        steps_out,
+                        step_index + 1u64,
+                        expected_depth
+                    )
+                },
+                false -> step_index
+            }
+        },
+        false -> step_index
+    }
+}
+
+machine reverse_steps_slice_loop(
+    steps: @mutable [PathStep],
     lo: u64,
     hi: u64
-) -> u64
+)
     requires lo <= hi
-    requires hi < 16u64
+    requires hi < steps.length
     terminates by hi - lo
 {
     transition lo < hi {
@@ -727,102 +800,108 @@ machine reverse_steps_loop(
             steps[lo] = steps[hi];
             steps[hi] = tmp;
             transition lo + 1u64 < hi - 1u64 {
-                true -> reverse_steps_loop(steps, lo + 1u64, hi - 1u64),
-                false -> 0u64
+                true -> reverse_steps_slice_loop(steps, lo + 1u64, hi - 1u64),
+                false -> {}
             }
         },
-        false -> {
-            0u64
-        }
+        false -> {}
     }
 }
 
-public machine reconstruct_shortest_path(
-    table: BfsTable,
-    pkg_keys: @[u64; 16],
-    edges: @[EdgeRow; 32],
+machine path_header_error(
+    status: u64,
+    root_identity: u64
+) -> ReconstructedPathHeader {
+    ReconstructedPathHeader {
+        status: status,
+        root_identity: root_identity,
+        step_count: 0u64,
+        identity_hashes: 0u64
+    }
+}
+
+public machine reconstruct_shortest_path_into(
+    header: BfsHeader,
+    parents: @[ParentLink],
+    pkg_keys: @[u64],
+    edges: @[EdgeRow],
     edge_count: u64,
     target_key: u64,
-    max_steps: u64
-) -> ReconstructedPath {
-    mutable steps: [PathStep; 16] = empty_steps();
-    transition (table.status != PATH_OK || table.pkg_count > 16u64 || table.root_idx >= table.pkg_count || edge_count > 32u64) {
-        true -> {
-            ReconstructedPath {
-                status: ERR_INVALID_SOURCE_PATH,
-                root_identity: table.root_identity,
-                step_count: 0u64,
-                identity_hashes: 0u64,
-                steps: steps
-            }
-        },
+    max_steps: u64,
+    steps_out: @mutable [PathStep]
+) -> ReconstructedPathHeader {
+    transition header.status != PATH_OK || header.pkg_count == 0u64 || header.pkg_count > pkg_keys.length || header.pkg_count > parents.length
+            || header.root_idx >= header.pkg_count || edge_count > edges.length {
+        true -> path_header_error(ERR_INVALID_SOURCE_PATH, header.root_identity),
         false -> {
-            transition (!pkg_keys_strictly_ascending(pkg_keys, table.pkg_count)) {
-                true -> {
-                    ReconstructedPath {
-                        status: ERR_INVALID_SOURCE_PATH,
-                        root_identity: table.root_identity,
-                        step_count: 0u64,
-                        identity_hashes: 0u64,
-                        steps: steps
-                    }
-                },
+            transition !pkg_keys_strictly_ascending_slice(pkg_keys, header.pkg_count) {
+                true -> path_header_error(ERR_INVALID_SOURCE_PATH, header.root_identity),
                 false -> {
-                    let idx: u64 = lookup_pkg_key(pkg_keys, table.pkg_count, target_key);
-                    transition (idx >= table.pkg_count || idx >= 16u64) {
-                        true -> {
-                            ReconstructedPath {
-                                status: ERR_INVALID_SOURCE_PATH,
-                                root_identity: table.root_identity,
-                                step_count: 0u64,
-                                identity_hashes: 0u64,
-                                steps: steps
-                            }
-                        },
+                    let idx: u64 = lookup_pkg_key_slice(pkg_keys, header.pkg_count, target_key);
+                    transition idx == NONE_SENTINEL || idx >= header.pkg_count {
+                        true -> path_header_error(ERR_INVALID_SOURCE_PATH, header.root_identity),
                         false -> {
-                            transition (idx == table.root_idx) {
-                                true -> {
-                                    ReconstructedPath {
+                            transition idx == header.root_idx {
+                                true ->
+                                    ReconstructedPathHeader {
                                         status: PATH_OK,
-                                        root_identity: table.root_identity,
+                                        root_identity: header.root_identity,
                                         step_count: 0u64,
-                                        identity_hashes: 0u64,
-                                        steps: steps
-                                    }
-                                },
+                                        identity_hashes: 0u64
+                                    },
                                 false -> {
-                                    let md: WalkDepthOutcome = measure_depth_loop(table, pkg_keys, edges, edge_count, idx, 0u64, max_steps);
-                                    transition (md.status != PATH_OK) {
-                                        true -> {
-                                            ReconstructedPath {
-                                                status: md.status,
-                                                root_identity: table.root_identity,
-                                                step_count: 0u64,
-                                                identity_hashes: 0u64,
-                                                steps: steps
-                                            }
-                                        },
+                                    let md: WalkDepthOutcome = measure_depth_slice_loop(
+                                        header.root_idx,
+                                        header.pkg_count,
+                                        parents,
+                                        pkg_keys,
+                                        edges,
+                                        edge_count,
+                                        idx,
+                                        0u64,
+                                        max_steps
+                                    );
+                                    transition md.status != PATH_OK {
+                                        true -> path_header_error(md.status, header.root_identity),
                                         false -> {
-                                            let start_id: u64 = key_identity(pkg_keys[idx]);
-                                            let total_hashes: u64 = collect_steps_loop(table, edges, idx, start_id, @mutable steps, 0u64, 1u64);
-                                            transition (md.depth > 1u64 && md.depth <= 16u64) {
-                                                true -> {
-                                                    _ = reverse_steps_loop(@mutable steps, 0u64, md.depth - 1u64);
-                                                    ReconstructedPath {
-                                                        status: PATH_OK,
-                                                        root_identity: table.root_identity,
-                                                        step_count: md.depth,
-                                                        identity_hashes: total_hashes,
-                                                        steps: steps
-                                                    }
-                                                },
+                                            transition md.depth == 0u64 {
+                                                true -> path_header_error(ERR_INVALID_SOURCE_PATH, header.root_identity),
                                                 false -> {
-                                                    ReconstructedPath {
-                                                        status: PATH_OK,
-                                                        root_identity: table.root_identity,
-                                                        step_count: md.depth,
-                                                        identity_hashes: total_hashes,
-                                                        steps: steps
+                                                    transition md.depth > steps_out.length {
+                                                        true -> path_header_error(ERR_CAPACITY_EXCEEDED, header.root_identity),
+                                                        false -> {
+                                                            let start_id: u64 = key_identity(pkg_keys[idx]);
+                                                            let total_hashes: u64 = collect_steps_slice_loop(
+                                                                header,
+                                                                parents,
+                                                                edges,
+                                                                edge_count,
+                                                                idx,
+                                                                start_id,
+                                                                steps_out,
+                                                                0u64,
+                                                                md.depth,
+                                                                1u64
+                                                            );
+                                                            transition md.depth > 1u64 {
+                                                                true -> {
+                                                                    reverse_steps_slice_loop(steps_out, 0u64, md.depth - 1u64);
+                                                                    ReconstructedPathHeader {
+                                                                        status: PATH_OK,
+                                                                        root_identity: header.root_identity,
+                                                                        step_count: md.depth,
+                                                                        identity_hashes: total_hashes
+                                                                    }
+                                                                },
+                                                                false ->
+                                                                    ReconstructedPathHeader {
+                                                                        status: PATH_OK,
+                                                                        root_identity: header.root_identity,
+                                                                        step_count: md.depth,
+                                                                        identity_hashes: total_hashes
+                                                                    }
+                                                            }
+                                                        }
                                                     }
                                                 }
                                             }
@@ -838,42 +917,136 @@ public machine reconstruct_shortest_path(
     }
 }
 
-machine collect_steps_precomputed_loop(
-    table: BfsTable,
-    edges: @[EdgeRow; 32],
-    current_package_index: u64,
-    target_identity: u64,
-    steps: @mutable [PathStep; 16],
-    step_index: u64
-) -> u64
-    requires step_index <= 16u64
-    terminates by 16u64 - step_index
-{
-    transition (current_package_index != table.root_idx && current_package_index < 16u64 && step_index < 16u64) {
-        true -> {
-            let link: ParentLink = table.parents[current_package_index];
-            let edge_index: u64 = link.edge_idx;
-            transition (edge_index < 32u64 && link.requester_idx < 16u64) {
-                true -> {
-                    let edge_row: EdgeRow = edges[edge_index];
-                    let requester_identity: u64 = table.package_identities[link.requester_idx];
-                    steps[step_index] = PathStep {
-                        requester_identity: requester_identity,
-                        purpose: edge_row.purpose,
-                        dep_index: edge_row.dep_index,
-                        alias_id: edge_row.alias_id,
-                        target_identity: target_identity
-                    };
-                    collect_steps_precomputed_loop(table, edges, link.requester_idx, requester_identity, steps, step_index + 1u64)
-                },
+public machine reconstruct_shortest_path_precomputed_into(
+    header: BfsHeader,
+    parents: @[ParentLink],
+    identities: @[u64],
+    pkg_keys: @[u64],
+    edges: @[EdgeRow],
+    edge_count: u64,
+    target_key: u64,
+    max_steps: u64,
+    steps_out: @mutable [PathStep]
+) -> ReconstructedPathHeader {
+    transition header.status != PATH_OK || header.pkg_count == 0u64 || header.pkg_count > pkg_keys.length || header.pkg_count > parents.length
+            || header.pkg_count > identities.length || header.root_idx >= header.pkg_count || edge_count > edges.length {
+        true -> path_header_error(ERR_INVALID_SOURCE_PATH, header.root_identity),
+        false -> {
+            transition !pkg_keys_strictly_ascending_slice(pkg_keys, header.pkg_count) {
+                true -> path_header_error(ERR_INVALID_SOURCE_PATH, header.root_identity),
                 false -> {
-                    step_index
+                    let package_index: u64 = lookup_pkg_key_slice(pkg_keys, header.pkg_count, target_key);
+                    transition package_index == NONE_SENTINEL || package_index >= header.pkg_count {
+                        true -> path_header_error(ERR_INVALID_SOURCE_PATH, header.root_identity),
+                        false -> {
+                            transition package_index == header.root_idx {
+                                true ->
+                                    ReconstructedPathHeader {
+                                        status: PATH_OK,
+                                        root_identity: header.root_identity,
+                                        step_count: 0u64,
+                                        identity_hashes: 0u64
+                                    },
+                                false -> {
+                                    let measured: WalkDepthOutcome = measure_depth_slice_loop(
+                                        header.root_idx,
+                                        header.pkg_count,
+                                        parents,
+                                        pkg_keys,
+                                        edges,
+                                        edge_count,
+                                        package_index,
+                                        0u64,
+                                        max_steps
+                                    );
+                                    transition measured.status != PATH_OK {
+                                        true -> path_header_error(measured.status, header.root_identity),
+                                        false -> {
+                                            transition measured.depth == 0u64 {
+                                                true -> path_header_error(ERR_INVALID_SOURCE_PATH, header.root_identity),
+                                                false -> {
+                                                    transition measured.depth > steps_out.length {
+                                                        true -> path_header_error(ERR_CAPACITY_EXCEEDED, header.root_identity),
+                                                        false -> {
+                                                            let start_identity: u64 = identities[package_index];
+                                                            _ = collect_steps_precomputed_slice_loop(
+                                                                header,
+                                                                parents,
+                                                                identities,
+                                                                edges,
+                                                                edge_count,
+                                                                package_index,
+                                                                start_identity,
+                                                                steps_out,
+                                                                0u64,
+                                                                measured.depth
+                                                            );
+                                                            transition measured.depth > 1u64 {
+                                                                true -> {
+                                                                    reverse_steps_slice_loop(steps_out, 0u64, measured.depth - 1u64);
+                                                                    ReconstructedPathHeader {
+                                                                        status: PATH_OK,
+                                                                        root_identity: header.root_identity,
+                                                                        step_count: measured.depth,
+                                                                        identity_hashes: 0u64
+                                                                    }
+                                                                },
+                                                                false ->
+                                                                    ReconstructedPathHeader {
+                                                                        status: PATH_OK,
+                                                                        root_identity: header.root_identity,
+                                                                        step_count: measured.depth,
+                                                                        identity_hashes: 0u64
+                                                                    }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
-        },
-        false -> {
-            step_index
         }
+    }
+}
+
+public machine reconstruct_shortest_path(
+    table: BfsTable,
+    pkg_keys: @[u64; 16],
+    edges: @[EdgeRow; 32],
+    edge_count: u64,
+    target_key: u64,
+    max_steps: u64
+) -> ReconstructedPath {
+    mutable steps: [PathStep; 16];
+    let header: BfsHeader = BfsHeader {
+        status: table.status,
+        root_idx: table.root_idx,
+        root_identity: table.root_identity,
+        pkg_count: table.pkg_count,
+        bfs_pops: table.bfs_pops
+    };
+    let out: ReconstructedPathHeader = reconstruct_shortest_path_into(
+        header,
+        @table.parents[..],
+        @pkg_keys[..],
+        @edges[..],
+        edge_count,
+        target_key,
+        max_steps,
+        @mutable steps[..]
+    );
+    ReconstructedPath {
+        status: out.status,
+        root_identity: out.root_identity,
+        step_count: out.step_count,
+        identity_hashes: out.identity_hashes,
+        steps: steps
     }
 }
 
@@ -887,96 +1060,31 @@ public machine reconstruct_shortest_path_precomputed(
     target_key: u64,
     max_steps: u64
 ) -> ReconstructedPath {
-    mutable steps: [PathStep; 16] = empty_steps();
-    transition (table.status != PATH_OK || table.pkg_count > 16u64 || table.root_idx >= table.pkg_count || edge_count > 32u64) {
-        true -> {
-            ReconstructedPath {
-                status: ERR_INVALID_SOURCE_PATH,
-                root_identity: table.root_identity,
-                step_count: 0u64,
-                identity_hashes: 0u64,
-                steps: steps
-            }
-        },
-        false -> {
-            transition (!pkg_keys_strictly_ascending(pkg_keys, table.pkg_count)) {
-                true -> {
-                    ReconstructedPath {
-                        status: ERR_INVALID_SOURCE_PATH,
-                        root_identity: table.root_identity,
-                        step_count: 0u64,
-                        identity_hashes: 0u64,
-                        steps: steps
-                    }
-                },
-                false -> {
-                    let package_index: u64 = lookup_pkg_key(pkg_keys, table.pkg_count, target_key);
-                    transition (package_index >= table.pkg_count || package_index >= 16u64) {
-                        true -> {
-                            ReconstructedPath {
-                                status: ERR_INVALID_SOURCE_PATH,
-                                root_identity: table.root_identity,
-                                step_count: 0u64,
-                                identity_hashes: 0u64,
-                                steps: steps
-                            }
-                        },
-                        false -> {
-                            transition (package_index == table.root_idx) {
-                                true -> {
-                                    ReconstructedPath {
-                                        status: PATH_OK,
-                                        root_identity: table.root_identity,
-                                        step_count: 0u64,
-                                        identity_hashes: 0u64,
-                                        steps: steps
-                                    }
-                                },
-                                false -> {
-                                    let measured: WalkDepthOutcome = measure_depth_loop(table, pkg_keys, edges, edge_count, package_index, 0u64, max_steps);
-                                    transition (measured.status != PATH_OK) {
-                                        true -> {
-                                            ReconstructedPath {
-                                                status: measured.status,
-                                                root_identity: table.root_identity,
-                                                step_count: 0u64,
-                                                identity_hashes: 0u64,
-                                                steps: steps
-                                            }
-                                        },
-                                        false -> {
-                                            let start_identity: u64 = table.package_identities[package_index];
-                                            _ = collect_steps_precomputed_loop(table, edges, package_index, start_identity, @mutable steps, 0u64);
-                                            transition (measured.depth > 1u64 && measured.depth <= 16u64) {
-                                                true -> {
-                                                    _ = reverse_steps_loop(@mutable steps, 0u64, measured.depth - 1u64);
-                                                    ReconstructedPath {
-                                                        status: PATH_OK,
-                                                        root_identity: table.root_identity,
-                                                        step_count: measured.depth,
-                                                        identity_hashes: 0u64,
-                                                        steps: steps
-                                                    }
-                                                },
-                                                false -> {
-                                                    ReconstructedPath {
-                                                        status: PATH_OK,
-                                                        root_identity: table.root_identity,
-                                                        step_count: measured.depth,
-                                                        identity_hashes: 0u64,
-                                                        steps: steps
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
+    mutable steps: [PathStep; 16];
+    let header: BfsHeader = BfsHeader {
+        status: table.status,
+        root_idx: table.root_idx,
+        root_identity: table.root_identity,
+        pkg_count: table.pkg_count,
+        bfs_pops: table.bfs_pops
+    };
+    let out: ReconstructedPathHeader = reconstruct_shortest_path_precomputed_into(
+        header,
+        @table.parents[..],
+        @table.package_identities[..],
+        @pkg_keys[..],
+        @edges[..],
+        edge_count,
+        target_key,
+        max_steps,
+        @mutable steps[..]
+    );
+    ReconstructedPath {
+        status: out.status,
+        root_identity: out.root_identity,
+        step_count: out.step_count,
+        identity_hashes: out.identity_hashes,
+        steps: steps
     }
 }
 

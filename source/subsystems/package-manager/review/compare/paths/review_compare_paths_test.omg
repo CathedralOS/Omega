@@ -415,3 +415,254 @@ public machine test_root_role_contract_breaks_and_fingerprint_fast_path()
     );
     assert_true(diff_root.root_key_changed && diff_root.root_changed && diff_root.broken_contract == |bpr|::CONTRACT_NONE);
 }
+
+machine fill_large_keys(
+    keys: @mutable [u64],
+    count: u64,
+    idx: u64
+)
+    requires count <= keys.length
+    requires count <= 1000u64
+    requires idx <= count
+    terminates by count - idx
+{
+    transition idx < count {
+        true -> {
+            keys[idx] = (idx + 1u64) * 10u64;
+            fill_large_keys(keys, count, idx + 1u64)
+        },
+        false -> {}
+    }
+}
+
+// Build 38 chain edges (10->20->...->390) across 40 packages (exceeding legacy
+// 16-package and 32-edge caps).
+machine fill_large_chain_edges(
+    edges: @mutable [|bpr|::EdgeRow],
+    chain_len: u64,
+    idx: u64
+)
+    requires chain_len <= edges.length
+    requires chain_len <= 1000u64
+    requires idx <= chain_len
+    terminates by chain_len - idx
+{
+    transition idx < chain_len {
+        true -> {
+            let req_k: u64 = (idx + 1u64) * 10u64;
+            let sel_k: u64 = (idx + 2u64) * 10u64;
+            edges[idx] = |bpr|::EdgeRow {
+                requester_key: req_k,
+                purpose: idx % 2u64,
+                dep_index: 0u64,
+                alias_id: 1000u64 + idx,
+                selected_key: sel_k
+            };
+            fill_large_chain_edges(edges, chain_len, idx + 1u64)
+        },
+        false -> {}
+    }
+}
+
+machine verify_chain_steps(
+    steps: @[|bpr|::PathStep],
+    pre_steps: @[|bpr|::PathStep],
+    count: u64,
+    idx: u64
+) -> bool
+    requires count <= steps.length
+    requires count <= pre_steps.length
+    requires count <= 1000u64
+    requires idx <= count
+    terminates by count - idx
+{
+    transition idx < count {
+        true -> {
+            let a: |bpr|::PathStep = steps[idx];
+            let b: |bpr|::PathStep = pre_steps[idx];
+            let expected_alias: u64 = 1000u64 + idx;
+            let ok_cur: bool = a.alias_id == expected_alias && b.alias_id == expected_alias && a.requester_identity == b.requester_identity && a.target_identity == b.target_identity
+                && a.purpose == b.purpose && a.dep_index == b.dep_index;
+            let ok_chain: bool = match idx > 0u64 {
+                true -> steps[idx - 1u64].target_identity == a.requester_identity,
+                false -> true
+            };
+            transition ok_cur && ok_chain {
+                true -> verify_chain_steps(steps, pre_steps, count, idx + 1u64),
+                false -> false
+            }
+        },
+        false -> true
+    }
+}
+
+machine fill_cycle_parents(
+    parents: @mutable [|bpr|::ParentLink],
+    count: u64,
+    idx: u64
+)
+    requires count <= parents.length
+    requires idx <= count
+    terminates by count - idx
+{
+    transition idx < count {
+        true -> {
+            let next_req: u64 = match idx <= 1u64 {
+                true ->
+                    match count > 1u64 {
+                        true -> count - 1u64,
+                        false -> 0u64
+                    },
+                false -> idx - 1u64
+            };
+            parents[idx] = |bpr|::ParentLink { requester_idx: next_req, edge_idx: 0u64 };
+            fill_cycle_parents(parents, count, idx + 1u64)
+        },
+        false -> {}
+    }
+}
+
+public machine test_unbounded_slice_bfs_beyond_16_pkgs_and_32_edges()
+    satisfies ReviewComparePathsTests::run
+    crashes? Trap
+{
+    // 40 packages (keys 10..400), 39 edges forming a 38-hop chain 10->20->...->390
+    // (package 400 is unreachable). Exceeds both legacy 16-package and 32-edge limits.
+    mutable pkg_keys: [u64; 40];
+    fill_large_keys(@mutable pkg_keys[..], 40u64, 0u64);
+
+    mutable edges: [|bpr|::EdgeRow; 40];
+    fill_large_chain_edges(@mutable edges[..], 38u64, 0u64);
+
+    mutable parents: [|bpr|::ParentLink; 40];
+    mutable identities: [u64; 40];
+    mutable queue: [u64; 40];
+
+    let hdr: |bpr|::BfsHeader = |bpr|::build_bfs_parents_with_scratch(
+        @pkg_keys[..],
+        40u64,
+        @edges[..],
+        38u64,
+        10u64,
+        @mutable parents[..],
+        @mutable identities[..],
+        @mutable queue[..]
+    );
+    assert_true(hdr.status == |bpr|::PATH_OK);
+    assert_true(hdr.root_idx == 0u64);
+    assert_true(hdr.pkg_count == 40u64);
+    assert_true(hdr.bfs_pops == 39u64);
+
+    // Reconstruct the full 38-hop shortest path to key 390 via both standard and precomputed reconstructors.
+    mutable steps: [|bpr|::PathStep; 40];
+    mutable pre_steps: [|bpr|::PathStep; 40];
+
+    let p390: |bpr|::ReconstructedPathHeader = |bpr|::reconstruct_shortest_path_into(
+        hdr,
+        @parents[..],
+        @pkg_keys[..],
+        @edges[..],
+        38u64,
+        390u64,
+        38u64,
+        @mutable steps[..]
+    );
+    assert_true(p390.status == |bpr|::PATH_OK && p390.step_count == 38u64 && p390.identity_hashes == 38u64);
+    assert_true(steps[0u64].requester_identity == hdr.root_identity);
+
+    let p390_pre: |bpr|::ReconstructedPathHeader = |bpr|::reconstruct_shortest_path_precomputed_into(
+        hdr,
+        @parents[..],
+        @identities[..],
+        @pkg_keys[..],
+        @edges[..],
+        38u64,
+        390u64,
+        38u64,
+        @mutable pre_steps[..]
+    );
+    assert_true(p390_pre.status == |bpr|::PATH_OK && p390_pre.step_count == 38u64 && p390_pre.identity_hashes == 0u64);
+    assert_true(verify_chain_steps(@steps[..], @pre_steps[..], 38u64, 0u64));
+
+    // Step limit 37 fails closed with ERR_STEP_LIMIT_EXCEEDED.
+    let p_limit: |bpr|::ReconstructedPathHeader = |bpr|::reconstruct_shortest_path_into(
+        hdr,
+        @parents[..],
+        @pkg_keys[..],
+        @edges[..],
+        38u64,
+        390u64,
+        37u64,
+        @mutable steps[..]
+    );
+    assert_true(p_limit.status == |bpr|::ERR_STEP_LIMIT_EXCEEDED);
+
+    // Unreachable 40th package (key 400) fails closed with ERR_INVALID_SOURCE_PATH.
+    let p_unreach: |bpr|::ReconstructedPathHeader = |bpr|::reconstruct_shortest_path_precomputed_into(
+        hdr,
+        @parents[..],
+        @identities[..],
+        @pkg_keys[..],
+        @edges[..],
+        38u64,
+        400u64,
+        40u64,
+        @mutable pre_steps[..]
+    );
+    assert_true(p_unreach.status == |bpr|::ERR_INVALID_SOURCE_PATH);
+
+    // Undersized steps_out scratch (len 20 < depth 38) fails closed with ERR_CAPACITY_EXCEEDED.
+    mutable small_steps: [|bpr|::PathStep; 20];
+    let p_cap: |bpr|::ReconstructedPathHeader = |bpr|::reconstruct_shortest_path_into(
+        hdr,
+        @parents[..],
+        @pkg_keys[..],
+        @edges[..],
+        38u64,
+        390u64,
+        40u64,
+        @mutable small_steps[..]
+    );
+    assert_true(p_cap.status == |bpr|::ERR_CAPACITY_EXCEEDED);
+    let p_cap_pre: |bpr|::ReconstructedPathHeader = |bpr|::reconstruct_shortest_path_precomputed_into(
+        hdr,
+        @parents[..],
+        @identities[..],
+        @pkg_keys[..],
+        @edges[..],
+        38u64,
+        390u64,
+        40u64,
+        @mutable small_steps[..]
+    );
+    assert_true(p_cap_pre.status == |bpr|::ERR_CAPACITY_EXCEEDED);
+
+    // Undersized BFS scratch slices fail closed with ERR_CAPACITY_EXCEEDED.
+    mutable small_parents: [|bpr|::ParentLink; 16];
+    let bad_cap: |bpr|::BfsHeader = |bpr|::build_bfs_parents_with_scratch(
+        @pkg_keys[..],
+        40u64,
+        @edges[..],
+        38u64,
+        10u64,
+        @mutable small_parents[..],
+        @mutable identities[..],
+        @mutable queue[..]
+    );
+    assert_true(bad_cap.status == |bpr|::ERR_CAPACITY_EXCEEDED);
+
+    // 40-node forged parent cycle fails closed with ERR_INVALID_SOURCE_PATH.
+    mutable cyc_parents: [|bpr|::ParentLink; 40];
+    fill_cycle_parents(@mutable cyc_parents[..], 40u64, 0u64);
+    let p_cyc: |bpr|::ReconstructedPathHeader = |bpr|::reconstruct_shortest_path_into(
+        hdr,
+        @cyc_parents[..],
+        @pkg_keys[..],
+        @edges[..],
+        38u64,
+        20u64,
+        50u64,
+        @mutable steps[..]
+    );
+    assert_true(p_cyc.status == |bpr|::ERR_INVALID_SOURCE_PATH);
+}
