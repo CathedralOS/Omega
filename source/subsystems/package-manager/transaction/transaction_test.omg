@@ -2,7 +2,7 @@ use planning_selection.omg as ps;
 use proposal_encode.omg as pe;
 use proposal_validation.omg as pv;
 use transaction_entrypoints.omg as txe;
-use {package_manager_review_inspect}/rendering.omg as review_render;
+use {package_manager_review_inspect}/reports/rendering.omg as review_render;
 use {package_manager_transaction_review_and_state}/change_decisions_render.omg as cdr;
 use {package_manager_transaction_review_and_state}/source_review_render.omg as srr;
 use {pm_restricted_build_grants}/restricted_build_grants.omg as rbg;

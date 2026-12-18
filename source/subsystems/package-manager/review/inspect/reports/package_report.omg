@@ -2,7 +2,7 @@
 // nominal owner name disambiguation, and build-snapshot summary rendering.
 // Mirrors `source-rust/subsystems/package-manager/review/inspect_packages/report/report.rs` 1:1.
 
-use rendering.omg as ren;
+use reports/rendering.omg as ren;
 
 public const REPORT_OK: u8 = 0u8;
 public const REPORT_ERR_ACCEPTED_TARGET_MISMATCH: u8 = 1u8;

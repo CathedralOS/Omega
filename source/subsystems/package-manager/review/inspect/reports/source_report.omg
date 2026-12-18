@@ -2,7 +2,7 @@
 // inspected local or Git package source.
 // Mirrors `source-rust/subsystems/package-manager/review/inspect_source/{report.rs, inspect_source.rs}`.
 
-use rendering.omg as ren;
+use reports/rendering.omg as ren;
 
 public const SOURCE_KIND_LOCAL_PATH: u8 = 0u8;
 public const SOURCE_KIND_GIT: u8 = 1u8;

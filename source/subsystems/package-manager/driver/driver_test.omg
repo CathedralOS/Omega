@@ -26,7 +26,7 @@ use {package_manager_review_compare}/assembly.omg as compare_assembly;
 use {package_manager_review_compare}/limits.omg as compare_limits;
 use {package_manager_review_compare}/merge.omg as compare_merge;
 use {package_manager_review_compare}/replacements.omg as compare_replacements;
-use {package_manager_review_inspect}/rendering.omg as review_render;
+use {package_manager_review_inspect}/reports/rendering.omg as review_render;
 use {package_manager_review_inspect}/source_request.omg as source_inspect;
 use {package_manager_source_acquisition_identity}/git_locator_and_lineage.omg as git_identity;
 use {package_manager_transaction_review_and_state}/publication_journal.omg as pub_journal;

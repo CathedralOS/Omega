@@ -16,11 +16,11 @@ and streaming `verbose` canonical-policy indentation with proved termination mea
 (zero `terminates?`).
 */
 
-use rendering.omg as ren;
-use package_report.omg as prep;
-use policy_rendering.omg as pol;
-use policy_authority_render.omg as par;
-use policy_sections_render.omg as psr;
+use policy/policy_authority_render.omg as par;
+use policy/policy_rendering.omg as pol;
+use policy/policy_sections_render.omg as psr;
+use reports/package_report.omg as prep;
+use reports/rendering.omg as ren;
 
 public const REPORT_ERR_POLICY_RENDER_FAILED: u8 = 7u8;
 public const REPORT_ERR_NATIVE_BINDING_INVALID: u8 = 8u8;
