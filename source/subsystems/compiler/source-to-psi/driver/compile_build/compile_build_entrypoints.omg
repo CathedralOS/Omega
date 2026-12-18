@@ -87,6 +87,20 @@ public machine collect_build_subject_files(
     |build_mod|::collect_build_subject_files(files, bytes, selection, entry_source_id, check_entry_file, output)
 }
 
+public machine collect_build_subject_files_into(
+    files: @[|custody|::SourceFile],
+    bytes: @[u8],
+    selection: @|sources|::SourceSelection,
+    entry_source_id: u64,
+    check_entry_file: bool,
+    out_ids: @mutable [u64]
+) -> |build_mod|::BuildIdCollectionOutcome
+    reaches none
+    ensures result.count <= out_ids.length
+{
+    |build_mod|::collect_build_subject_files_into(files, bytes, selection, entry_source_id, check_entry_file, out_ids)
+}
+
 public machine collect_build_provider_conformances(
     overrides: @[|build_mod|::BuildProviderChoice],
     defaults: @[|build_mod|::BuildProviderChoice],
@@ -97,6 +111,17 @@ public machine collect_build_provider_conformances(
     |build_mod|::collect_build_provider_conformances(overrides, defaults, output)
 }
 
+public machine collect_build_provider_conformances_into(
+    overrides: @[|build_mod|::BuildProviderChoice],
+    defaults: @[|build_mod|::BuildProviderChoice],
+    out_ids: @mutable [u64]
+) -> |build_mod|::BuildIdCollectionOutcome
+    reaches none
+    ensures result.count <= out_ids.length
+{
+    |build_mod|::collect_build_provider_conformances_into(overrides, defaults, out_ids)
+}
+
 public machine canonicalize_frontier_build_sources(
     raw_sources: @[u64],
     output: @mutable |build_mod|::BuildIdList
@@ -105,6 +130,17 @@ public machine canonicalize_frontier_build_sources(
     requires raw_sources.length <= |build_mod|::MAX_BUILD_ITEMS
 {
     |build_mod|::canonicalize_frontier_build_sources(raw_sources, output);
+}
+
+public machine canonicalize_frontier_build_sources_with_scratch(
+    raw_sources: @[u64],
+    sorted_scratch: @mutable [u64],
+    out_ids: @mutable [u64]
+) -> |build_mod|::BuildIdCollectionOutcome
+    reaches none
+    ensures result.count <= out_ids.length
+{
+    |build_mod|::canonicalize_frontier_build_sources_with_scratch(raw_sources, sorted_scratch, out_ids)
 }
 
 public machine cb_canonicalize_frontier_build_sources(
@@ -127,6 +163,19 @@ public machine collect_build_invocation_roots(
     reaches none
 {
     |build_mod|::collect_build_invocation_roots(entry_has_source_span, entry_symbol_id, override_providers, default_providers, output)
+}
+
+public machine collect_build_invocation_roots_into(
+    entry_has_source_span: bool,
+    entry_symbol_id: u64,
+    override_providers: @[u64],
+    default_providers: @[u64],
+    out_ids: @mutable [u64]
+) -> |build_mod|::BuildIdCollectionOutcome
+    reaches none
+    ensures result.count <= out_ids.length
+{
+    |build_mod|::collect_build_invocation_roots_into(entry_has_source_span, entry_symbol_id, override_providers, default_providers, out_ids)
 }
 
 public machine validate_build_provider_production_inputs(
