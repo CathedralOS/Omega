@@ -12,6 +12,20 @@ public machine installation_conditions_is_bootstrap(
     |env|::is_bootstrap(row)
 }
 
+public machine installation_conditions_validate_provenance_slice(
+    slice: @[u8]
+) -> u8 {
+    |env|::validate_provenance_slice(slice)
+}
+
+public machine installation_conditions_validate_description_slices(
+    digest: @[u8; 32],
+    source: @[u8],
+    caller: @[u8]
+) -> u8 {
+    |env|::validate_description_slices(digest, source, caller)
+}
+
 public machine installation_conditions_requirement_own_bytes(
     req: @|ist|::InstalledInterruptStackRequirement
 ) -> |tp|::OptU64 {
