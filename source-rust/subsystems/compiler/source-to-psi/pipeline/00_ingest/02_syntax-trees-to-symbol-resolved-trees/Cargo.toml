@@ -35,3 +35,7 @@ syntax-trees = { path = "../../../representations/syntax-trees" }
 source-parser = { path = "../01_tokens-to-syntax-trees" }
 source-lexer = { path = "../00_source-files-to-tokens" }
 tokens = { path = "../../../representations/tokens" }
+
+[[test]]
+name = "resolving_adversarial_dos"
+path = "tests/adversarial_resolver_dos.rs"

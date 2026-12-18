@@ -492,6 +492,8 @@ fn parse_nested_data<'tokens, 'source>(
     nested_names: &mut Vec<Identifier>,
     family: &mut NestedData,
 ) -> ParseResult<'tokens, 'source, Identifier> {
+    let outer_call_depth = input.call_depth();
+    let input = input.deepen_call()?;
     let (leaf, _) = input.take_identifier()?;
     let (item, rest) = parse_data_definition(syntax_trees, input, Some(owner), family)?;
     let name = match &item {
@@ -501,7 +503,7 @@ fn parse_nested_data<'tokens, 'source>(
     };
     nested_names.push(leaf);
     family.declarations.push(item);
-    Ok((name, rest))
+    Ok((name, rest.with_call_depth(outer_call_depth)))
 }
 
 // `name: data Type { ... }` in a field or case-payload position is shorthand

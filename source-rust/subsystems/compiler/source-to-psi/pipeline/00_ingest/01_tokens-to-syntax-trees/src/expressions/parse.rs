@@ -151,9 +151,12 @@ pub(crate) fn run<'tokens, 'source>(
     input: Input<'tokens, 'source>,
     goal: Goal,
 ) -> ParseResult<'tokens, 'source, Parsed> {
-    with_machine(input, |machine| {
+    let outer_call_depth = input.call_depth();
+    let input = input.deepen_call()?;
+    let (parsed, rest) = with_machine(input, |machine| {
         run_with_machine(machine, syntax_trees, input, goal)
-    })
+    })?;
+    Ok((parsed, rest.with_call_depth(outer_call_depth)))
 }
 
 // Type applications and lexicographic measures allow an empty list.

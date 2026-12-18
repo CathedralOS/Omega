@@ -126,6 +126,9 @@ pub(crate) fn parse_item<'tokens, 'source>(
     match input.current_word_spelling() {
         Some("public") => {
             let input = input.take_keyword(KeywordKind::Public, "public")?;
+            if input.at_keyword(KeywordKind::Public) {
+                return Err(input.error_here("duplicate `public` visibility modifier"));
+            }
             let (mut declaration, rest) = parse_item(syntax_trees, input)?;
             match &mut declaration {
                 // A nested data declaration inherits its owner's visibility.

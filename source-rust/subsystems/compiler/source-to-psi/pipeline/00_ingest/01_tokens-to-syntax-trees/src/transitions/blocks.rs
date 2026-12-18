@@ -18,7 +18,10 @@ pub(crate) fn parse_transition_block_handles<'tokens, 'source>(
     input: Input<'tokens, 'source>,
 ) -> ParseResult<'tokens, 'source, HandleSpan<StatementHandle>> {
     let transition_start_cursor = input;
-    let input = input.take_keyword(KeywordKind::Transition, "transition")?;
+    let outer_call_depth = input.call_depth();
+    let input = input
+        .take_keyword(KeywordKind::Transition, "transition")?
+        .deepen_call()?;
     let (captures, after_subjects) = if input.at_punctuation(PunctuationKind::LeftBrace) {
         (HandleSpan::empty(), input)
     } else {
@@ -104,7 +107,9 @@ pub(crate) fn parse_transition_block_handles<'tokens, 'source>(
             "a transition block must carry at least one arm; an empty dispatch can never proceed",
         ));
     }
-    let input = input.take_punctuation(PunctuationKind::RightBrace, "}")?;
+    let input = input
+        .take_punctuation(PunctuationKind::RightBrace, "}")?
+        .with_call_depth(outer_call_depth);
     let subjects = if captures.is_empty() {
         HandleSpan::empty()
     } else {

@@ -254,7 +254,8 @@ pub(crate) mod mathematical_proof_evidence_wire {
                     let term = decode_term(reader, &handles)?;
                     handles.push(arena.insert(term));
                 }
-                let signature_count = bounded_count(reader, 1)?;
+                // Minimum Declaration: 4 (level_arity) + 4 (ty) + 1 (has_body) + 1 (kind) = 10 bytes.
+                let signature_count = bounded_count(reader, 10)?;
                 let mut signature = Vec::with_capacity(signature_count);
                 for _ in 0..signature_count {
                     signature.push(Declaration {
@@ -268,7 +269,8 @@ pub(crate) mod mathematical_proof_evidence_wire {
                         kind: DeclKind::read(reader)?,
                     });
                 }
-                let context_count = bounded_count(reader, 1)?;
+                // Each context root is a 4-byte u32 term-table index.
+                let context_count = bounded_count(reader, 4)?;
                 let mut context = Vec::with_capacity(context_count);
                 for _ in 0..context_count {
                     context.push(decode_root(reader, &handles)?);

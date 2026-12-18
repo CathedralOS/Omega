@@ -21,14 +21,19 @@ pub(crate) fn parse_body<'tokens, 'source>(
             input.take_punctuation(PunctuationKind::Semicolon, ";")?,
         ));
     }
-    input = input.take_punctuation(PunctuationKind::LeftBrace, "{")?;
+    let outer_call_depth = input.call_depth();
+    input = input
+        .take_punctuation(PunctuationKind::LeftBrace, "{")?
+        .deepen_call()?;
     let (statements, input) = parse_statements(syntax_trees, input, requires_result)?;
     let (nested_machines, input) = if input.at_punctuation(PunctuationKind::RightBrace) {
         (HandleSpan::empty(), input)
     } else {
         parse_children(syntax_trees, input)?
     };
-    let input = input.take_punctuation(PunctuationKind::RightBrace, "}")?;
+    let input = input
+        .take_punctuation(PunctuationKind::RightBrace, "}")?
+        .with_call_depth(outer_call_depth);
     Ok((
         Some(MachineBody {
             assembly_target_requirement: Default::default(),

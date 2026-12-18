@@ -46,9 +46,32 @@ pub(super) struct ResolveSink<'a> {
     dense_index: &'a DenseSyntaxIndex,
     pub(super) side_table: &'a mut ResolvedSideTable,
     member_types: Option<Vec<SymbolId>>, // Worklist populated by `bind_type_symbol` only during `resolve_member_types` queries.
+    recursion_depth: u16, // Current Rust call-stack depth across expression/type/statement/machine recursion.
 }
 
 impl ResolveSink<'_> {
+    pub(super) const MAX_RESOLUTION_DEPTH: u16 = 128;
+
+    #[inline]
+    pub(super) fn enter_depth(&mut self, span: source_text::SourceSpan) -> bool {
+        if self.recursion_depth >= Self::MAX_RESOLUTION_DEPTH {
+            SideTableSymbolIndex::record_refusal(
+                self.side_table,
+                ResolveRefusalKind::DepthLimit,
+                span,
+                None,
+                None,
+            );
+            return false;
+        }
+        self.recursion_depth += 1;
+        true
+    }
+
+    #[inline]
+    pub(super) fn leave_depth(&mut self) {
+        self.recursion_depth = self.recursion_depth.saturating_sub(1);
+    }
     #[inline]
     pub(super) fn bind_expression_symbol(
         &mut self,
@@ -352,6 +375,7 @@ fn resolve(
             dense_index: &program.dense_index,
             side_table: &mut program.side_table,
             member_types: member.map(|_| Vec::new()),
+            recursion_depth: 0,
         };
         index_imported_interfaces(imported_interfaces, &mut sink, &mut symbol_index);
         declarations::index_file_aliases(

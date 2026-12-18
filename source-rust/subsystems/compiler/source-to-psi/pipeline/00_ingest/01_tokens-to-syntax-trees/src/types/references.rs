@@ -445,7 +445,10 @@ fn run_type_parser<'tokens, 'source>(
     step: Step,
     mut parser: TypeParser<'tokens, 'source>,
 ) -> ParseResult<'tokens, 'source, TypeReferenceHandle> {
+    let outer_call_depth = input.call_depth();
+    let input = input.deepen_call()?;
     let (handle, rest) = parse_reference(syntax_trees, input, step, &mut parser)?;
+    let rest = rest.with_call_depth(outer_call_depth);
     return_type_parser(parser, rest);
     Ok((handle, rest))
 }

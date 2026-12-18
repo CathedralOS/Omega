@@ -35,3 +35,7 @@ numeric-literals = { path = "../../../foundation/numeric-literals" }
 [features]
 # Lets terminal-codec's tests encode deliberately malformed modules.
 test-support = []
+
+[[test]]
+name = "wire_adversarial_dos"
+path = "tests/adversarial_wire_dos.rs"

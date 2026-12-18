@@ -44,6 +44,10 @@ path = "tests/simd_equivalence.rs"
 name = "lexing_utf8_escapes_torture"
 path = "tests/utf8_escapes_torture.rs"
 
+[[test]]
+name = "lexing_adversarial_dos"
+path = "tests/adversarial_lexer_dos.rs"
+
 [[bench]]
 name = "stage1_scan"
 path = "benchmarks/stage1_scan.rs"
