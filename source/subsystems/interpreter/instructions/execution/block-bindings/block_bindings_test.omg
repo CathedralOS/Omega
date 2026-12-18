@@ -219,3 +219,94 @@ public machine test_unified_block_bindings_entrypoints()
     assert_true(|entry|::frontier_has_place(@ft, 11u64));
     assert_true(!|entry|::frontier_has_place(@ft, 99u64));
 }
+
+machine fill_block_bindings_72_loop(
+    changes: @mutable [|am|::QualificationChangeRow],
+    frontier: @mutable [|bc|::FrontierEntry],
+    specs: @mutable [|bc|::EntryClaimSpec],
+    arrived: @mutable [|bc|::ClaimEntry],
+    idx: u64
+)
+    requires changes.length == 72u64 && frontier.length == 72u64 && specs.length == 72u64 && arrived.length == 72u64 && idx <= 72u64
+    terminates by 72u64 - idx
+{
+    transition (idx >= 72u64) {
+        true -> {},
+        false -> {
+            changes[idx] = |am|::QualificationChangeRow {
+                machine_id: 10u64,
+                edge_id: 2u64,
+                arg_ordinal: idx,
+                source_place: 500u64 + idx,
+                dest_place: 600u64 + idx
+            };
+            frontier[idx] = |bc|::FrontierEntry {
+                place: 100u64 + idx,
+                path_len: match idx == 68u64 {
+                    true -> 2u64,
+                    false -> 0u64
+                }
+            };
+            specs[idx] = |bc|::EntryClaimSpec {
+                claim_id: idx,
+                path_tag: 1000u64 + idx,
+                expected_multiplicity: |am|::MULT_LINEAR,
+                active: idx != 70u64
+            };
+            // Reversed arrival order; slot for inactive spec 70 belongs to a different place.
+            let rev: u64 = 71u64 - idx;
+            arrived[idx] = |bc|::ClaimEntry {
+                claim_id: rev,
+                place: match rev == 70u64 {
+                    true -> 999u64,
+                    false -> 42u64
+                },
+                path_tag: 1000u64 + rev,
+                multiplicity: |am|::MULT_LINEAR,
+                kept: false
+            };
+            fill_block_bindings_72_loop(changes, frontier, specs, arrived, idx + 1u64)
+        }
+    }
+}
+
+public machine test_block_bindings_unbounded_slices_and_scratch_72()
+    satisfies BlockBindingsTests::run
+    crashes? Trap
+{
+    // 72 rows (> legacy 8-cap AND > 64-bit bitmask fast-path cap)
+    mutable changes: [|am|::QualificationChangeRow; 72];
+    mutable frontier: [|bc|::FrontierEntry; 72];
+    mutable specs: [|bc|::EntryClaimSpec; 72];
+    mutable arrived: [|bc|::ClaimEntry; 72];
+    mutable scratch: [bool; 72];
+    fill_block_bindings_72_loop(@mutable changes[..], @mutable frontier[..], @mutable specs[..], @mutable arrived[..], 0u64);
+
+    // 1. O(log N) arrival membership lookup at index 69 (> cap 8) + duplicate fail-closed twin
+    let hit: |am|::ArrivalMembershipResult = |entry|::present_arrival_memberships_slice(@changes[..], 10u64, 2u64, 69u64, 569u64, 0u64, 669u64, 1u64, 3u64);
+    assert_true(hit.ok && hit.cast_applied && hit.membership_mask == 3u64);
+    let miss: |am|::ArrivalMembershipResult = |entry|::present_arrival_memberships_slice(@changes[..], 10u64, 2u64, 99u64, 569u64, 0u64, 669u64, 5u64, 3u64);
+    assert_true(miss.ok && !miss.cast_applied && miss.membership_mask == 5u64);
+    changes[70u64].arg_ordinal = 69u64;
+    let dup: |am|::ArrivalMembershipResult = |entry|::present_arrival_memberships_slice(@changes[..], 10u64, 2u64, 69u64, 569u64, 0u64, 669u64, 1u64, 3u64);
+    assert_true(!dup.ok);
+
+    // 2. O(log N) frontier presence and projected lookup at index 68 (> cap 8)
+    assert_true(|entry|::frontier_has_place_slice(@frontier[..], 168u64));
+    assert_true(|entry|::frontier_has_projected_place_slice(@frontier[..], 168u64));
+    assert_true(!|entry|::frontier_has_projected_place_slice(@frontier[..], 167u64));
+    assert_true(!|entry|::frontier_has_place_slice(@frontier[..], 200u64));
+
+    // 3. 72-spec (>64 bitmask) claim matching with scratch + negative twins (short scratch, wrong multiplicity)
+    assert_true(|entry|::check_block_entry_claims_with_scratch(@arrived[..], @specs[..], 42u64, @mutable scratch[..]));
+    assert_true(!|entry|::check_block_entry_claims_with_scratch(@arrived[..], @specs[..], 42u64, @mutable scratch[0u64..64u64]));
+    arrived[0u64].multiplicity = |am|::MULT_AFFINE;
+    assert_true(!|entry|::check_block_entry_claims_with_scratch(@arrived[..], @specs[..], 42u64, @mutable scratch[..]));
+
+    // 4. Unbounded cleanup exit settlement across 72 claims
+    let empty_f: [|bc|::FrontierEntry; 0] = [];
+    assert_true(|entry|::check_cleanup_exit_settled_slice(|bc|::EXIT_RETURN, 0u64, @empty_f[..], @arrived[..]));
+    arrived[71u64].kept = true;
+    assert_true(!|entry|::check_cleanup_exit_settled_slice(|bc|::EXIT_RETURN, 0u64, @empty_f[..], @arrived[..]));
+    assert_true(|entry|::check_cleanup_exit_settled_slice(|bc|::EXIT_RETURN_STRUCTURAL, 42u64, @empty_f[..], @arrived[..]));
+}

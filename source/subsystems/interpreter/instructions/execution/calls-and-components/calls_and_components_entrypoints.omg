@@ -23,6 +23,14 @@ public machine cc_direct_call_role_matches(
     |cc_cd|::direct_call_role_matches(call_role, op_result_role)
 }
 
+public machine cc_partition_provider_parameters_into(
+    specs: @[|cc_cd|::ProviderParamSpec],
+    out_owned_array_positions: @mutable [u64],
+    out_opaque_positions: @mutable [u64]
+) -> |cc_cd|::ProviderPartitionSliceResult {
+    |cc_cd|::partition_provider_parameters_into(specs, out_owned_array_positions, out_opaque_positions)
+}
+
 public machine cc_component_preparation_request_new(
 ) -> |cc_carg|::ComponentPreparationRequest {
     |cc_carg|::component_preparation_request_new()

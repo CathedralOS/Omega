@@ -51,3 +51,49 @@ public machine check_block_entry_claims(
 {
     |bc|::check_block_entry_claims(arrived, specs, param_place)
 }
+
+public machine present_arrival_memberships_slice(
+    rows: @[|am|::QualificationChangeRow],
+    machine_id: u64,
+    edge_id: u64,
+    arg_ordinal: u64,
+    arg_place: u64,
+    arg_path_len: u64,
+    param_place: u64,
+    value_mask: u64,
+    param_mask: u64
+) -> |am|::ArrivalMembershipResult {
+    |am|::present_arrival_memberships_slice(rows, machine_id, edge_id, arg_ordinal, arg_place, arg_path_len, param_place, value_mask, param_mask)
+}
+
+public machine frontier_has_place_slice(
+    entries: @[|bc|::FrontierEntry],
+    place: u64
+) -> bool {
+    |bc|::frontier_has_place_slice(entries, place)
+}
+
+public machine frontier_has_projected_place_slice(
+    entries: @[|bc|::FrontierEntry],
+    place: u64
+) -> bool {
+    |bc|::frontier_has_projected_place_slice(entries, place)
+}
+
+public machine check_block_entry_claims_with_scratch(
+    arrived: @[|bc|::ClaimEntry],
+    specs: @[|bc|::EntryClaimSpec],
+    param_place: u64,
+    active_scratch: @mutable [bool]
+) -> bool {
+    |bc|::check_block_entry_claims_with_scratch(arrived, specs, param_place, active_scratch)
+}
+
+public machine check_cleanup_exit_settled_slice(
+    exit_kind: u64,
+    returned_place: u64,
+    frontier: @[|bc|::FrontierEntry],
+    claims: @[|bc|::ClaimEntry]
+) -> bool {
+    |bc|::check_cleanup_exit_settled_slice(exit_kind, returned_place, frontier, claims)
+}
