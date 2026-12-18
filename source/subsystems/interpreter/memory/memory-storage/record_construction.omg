@@ -332,8 +332,62 @@ machine bind_claims_loop(
     }
 }
 
-// Mirrors `operands.rs::bind_constructor_claims`: assumes `transported` is sorted by claim_id
-// and rejects duplicate IDs, Transfer + nominal root, inactive-claim hiding, or unconsumed claims.
+machine clear_consumed_scratch(
+    consumed_scratch: @mutable [bool],
+    claim_count: u64,
+    claim_cursor: u64
+)
+    requires claim_count <= consumed_scratch.length && claim_cursor <= claim_count
+    terminates by claim_count - claim_cursor
+{
+    transition claim_cursor < claim_count {
+        true -> {
+            consumed_scratch[claim_cursor] = false;
+            clear_consumed_scratch(consumed_scratch, claim_count, claim_cursor + 1u64)
+        },
+        false -> {}
+    }
+}
+
+// Mirrors `operands.rs::bind_constructor_claims` over a caller-owned `consumed_scratch`
+// slice (`consumed_scratch.length >= transported.length`), lifting the legacy 16-claim cap.
+// Assumes `transported` is sorted by claim_id and rejects duplicate IDs, Transfer + nominal
+// root, inactive-claim hiding, undersized scratch, or unconsumed claims.
+public machine bind_constructor_claims_with_scratch(
+    origin: u32,
+    result_slot: u64,
+    transported: @[TransportedClaim],
+    result_claims: @[ResultClaimSpec],
+    has_nominal_root: bool,
+    nominal_root_id: u64,
+    out_bound: @mutable [BoundClaimRow],
+    consumed_scratch: @mutable [bool]
+) -> BindClaimsOutcome {
+    let fail: BindClaimsOutcome = BindClaimsOutcome { status: RC_ERR_CLAIM_TRANSFER_MISMATCH, bound_count: 0u64 };
+    match (origin == RC_CLAIM_ORIGIN_TRANSFER && has_nominal_root) || consumed_scratch.length < transported.length || !claims_strictly_increasing_step(
+            transported,
+            0u64
+        ) {
+        true -> fail,
+        false -> {
+            clear_consumed_scratch(consumed_scratch, transported.length, 0u64);
+            bind_claims_loop(
+                result_slot,
+                transported,
+                @mutable consumed_scratch[0u64..transported.length],
+                result_claims,
+                has_nominal_root,
+                nominal_root_id,
+                out_bound,
+                0u64,
+                transported.length,
+                0u64
+            )
+        }
+    }
+}
+
+// Fixed-capacity (16-claim) compatibility wrapper over `bind_constructor_claims_with_scratch`.
 public machine bind_constructor_claims(
     origin: u32,
     result_slot: u64,
@@ -343,22 +397,19 @@ public machine bind_constructor_claims(
     nominal_root_id: u64,
     out_bound: @mutable [BoundClaimRow]
 ) -> BindClaimsOutcome {
-    let fail: BindClaimsOutcome = BindClaimsOutcome { status: RC_ERR_CLAIM_TRANSFER_MISMATCH, bound_count: 0u64 };
-    match (origin == RC_CLAIM_ORIGIN_TRANSFER && has_nominal_root) || transported.length > 16u64 || !claims_strictly_increasing_step(transported, 0u64) {
-        true -> fail,
+    match transported.length > 16u64 {
+        true -> BindClaimsOutcome { status: RC_ERR_CLAIM_TRANSFER_MISMATCH, bound_count: 0u64 },
         false -> {
             mutable consumed: [bool; 16];
-            bind_claims_loop(
+            bind_constructor_claims_with_scratch(
+                origin,
                 result_slot,
                 transported,
-                @mutable consumed[0u64..transported.length],
                 result_claims,
                 has_nominal_root,
                 nominal_root_id,
                 out_bound,
-                0u64,
-                transported.length,
-                0u64
+                @mutable consumed[..]
             )
         }
     }
