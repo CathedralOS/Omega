@@ -22,3 +22,51 @@ public machine auto_vectorize_base_equal(
 ) -> bool {
     |dag|::base_equal(left, right)
 }
+
+public machine auto_vectorize_trace_linear_loop_chain_slice(
+    blocks: @[|av|::CfgBlockSummary],
+    preds: @[|av|::BlockPredEntry],
+    header_block: u64,
+    first_body_block: u64,
+    out_chain: @mutable [u64]
+) -> |av|::LoopChainResult {
+    |av|::trace_linear_loop_chain_slice(blocks, preds, header_block, first_body_block, out_chain)
+}
+
+public machine auto_vectorize_small_open_map_header_empty(
+) -> |av|::SmallOpenMapHeader
+    reaches none
+{
+    |av|::small_open_map_header_empty()
+}
+
+public machine auto_vectorize_small_open_map_header_reset(
+    header: @mutable |av|::SmallOpenMapHeader
+)
+    reaches none
+{
+    |av|::small_open_map_header_reset(header);
+}
+
+public machine auto_vectorize_small_open_map_get_slices(
+    header: |av|::SmallOpenMapHeader,
+    entries: @[|av|::SmallMapEntry],
+    slots: @[u64],
+    key: u64
+) -> |av|::SmallMapLookup
+    reaches none
+{
+    |av|::small_open_map_get_slices(header, entries, slots, key)
+}
+
+public machine auto_vectorize_small_open_map_insert_slices(
+    header: @mutable |av|::SmallOpenMapHeader,
+    entries: @mutable [|av|::SmallMapEntry],
+    slots: @mutable [u64],
+    key: u64,
+    value: u64
+) -> bool
+    reaches none
+{
+    |av|::small_open_map_insert_slices(header, entries, slots, key, value)
+}

@@ -620,16 +620,15 @@ public machine build_unique_predecessors(
     }
 }
 
-// Mirrors the linear single-predecessor Jump chain walk in `analyze_loop_at_header`.
-public machine trace_linear_loop_chain(
+// Mirrors the linear single-predecessor Jump chain walk in `analyze_loop_at_header`
+// over a caller-owned `out_chain` slice of arbitrary capacity.
+public machine trace_linear_loop_chain_slice(
     blocks: @[CfgBlockSummary],
     preds: @[BlockPredEntry],
     header_block: u64,
     first_body_block: u64,
     out_chain: @mutable [u64]
-) -> LoopChainResult
-    requires out_chain.length >= MAX_CHAIN_BLOCKS
-{
+) -> LoopChainResult {
     walk(blocks, preds, header_block, first_body_block, header_block, out_chain, 0u64)
 
     machine chain_contains(
@@ -660,13 +659,13 @@ public machine trace_linear_loop_chain(
         chain: @mutable [u64],
         count: u64
     ) -> LoopChainResult
-        requires chain.length >= MAX_CHAIN_BLOCKS && count <= MAX_CHAIN_BLOCKS
-        terminates by MAX_CHAIN_BLOCKS - count
+        requires count <= chain.length
+        terminates by chain.length - count
     {
         match cur_block == header {
             true -> LoopChainResult { ok: count > 0u64, block_count: count },
             false -> {
-                transition count < MAX_CHAIN_BLOCKS && cur_block < blocks.length && cur_block < preds.length {
+                transition count < chain.length && cur_block < blocks.length && cur_block < preds.length {
                     false -> LoopChainResult { ok: false, block_count: 0u64 },
                     true -> {
                         let pred: BlockPredEntry = preds[cur_block];
@@ -685,6 +684,19 @@ public machine trace_linear_loop_chain(
             }
         }
     }
+}
+
+// Mirrors the linear single-predecessor Jump chain walk in `analyze_loop_at_header`.
+public machine trace_linear_loop_chain(
+    blocks: @[CfgBlockSummary],
+    preds: @[BlockPredEntry],
+    header_block: u64,
+    first_body_block: u64,
+    out_chain: @mutable [u64]
+) -> LoopChainResult
+    requires out_chain.length >= MAX_CHAIN_BLOCKS
+{
+    trace_linear_loop_chain_slice(blocks, preds, header_block, first_body_block, @mutable out_chain[0u64..MAX_CHAIN_BLOCKS])
 }
 
 // Mirrors the final admission decision in `analyze_loop_at_header`.
@@ -1006,11 +1018,32 @@ public const SMALL_OPEN_MAP_SLOT_COUNT: u64 = 128u64;
 const SMALL_OPEN_MAP_SLOT_MASK: u64 = 127u64;
 const SMALL_OPEN_MAP_ABSENT: u64 = 18446744073709551615u64;
 
+public data SmallOpenMapHeader [copy] {
+    entry_count: u64;
+    use_slots: bool;
+}
+
 public data SmallOpenMap [copy] {
     entries: [SmallMapEntry; 64];
     entry_count: u64;
     use_slots: bool;
     slots: [u16; 128];
+}
+
+public machine small_open_map_header_empty(
+) -> SmallOpenMapHeader
+    reaches none
+{
+    SmallOpenMapHeader { entry_count: 0u64, use_slots: false }
+}
+
+public machine small_open_map_header_reset(
+    header: @mutable SmallOpenMapHeader
+)
+    reaches none
+{
+    header.entry_count = 0u64;
+    header.use_slots = false;
 }
 
 public machine small_open_map_empty(
@@ -1031,13 +1064,13 @@ machine small_open_map_hash(
     mixed ^ (mixed >> 16u64) ^ (mixed >> 32u64)
 }
 
-machine small_open_map_linear_find(
-    table: @SmallOpenMap,
+machine small_open_map_linear_find_slice(
+    entries: @[SmallMapEntry],
     key: u64,
     entry_index: u64,
     limit: u64
 ) -> u64
-    requires limit <= SMALL_OPEN_MAP_MAX_ENTRIES
+    requires limit <= entries.length
     requires entry_index <= limit
     reaches none
     terminates by limit - entry_index
@@ -1045,10 +1078,243 @@ machine small_open_map_linear_find(
     match entry_index == limit {
         true -> SMALL_OPEN_MAP_ABSENT,
         false ->
-            match table.entries[entry_index].key == key {
+            match entries[entry_index].key == key {
                 true -> entry_index,
-                false -> small_open_map_linear_find(table, key, entry_index + 1u64, limit)
+                false -> small_open_map_linear_find_slice(entries, key, entry_index + 1u64, limit)
             }
+    }
+}
+
+machine small_open_map_probe_find_slice(
+    entries: @[SmallMapEntry],
+    entry_count: u64,
+    slots: @[u64],
+    key: u64,
+    slot_position: u64,
+    probes_left: u64
+) -> u64
+    requires entry_count <= entries.length
+    requires slots.length > 0u64
+    requires slot_position < slots.length
+    reaches none
+    terminates by probes_left
+{
+    match probes_left == 0u64 {
+        true -> SMALL_OPEN_MAP_ABSENT,
+        false -> {
+            let encoded: u64 = slots[slot_position];
+            match encoded > 0u64 {
+                false -> SMALL_OPEN_MAP_ABSENT,
+                true -> {
+                    let entry_index: u64 = encoded - 1u64;
+                    match entry_index >= entry_count {
+                        true -> SMALL_OPEN_MAP_ABSENT,
+                        false ->
+                            match entries[entry_index].key == key {
+                                true -> entry_index,
+                                false -> {
+                                    let next_slot: u64 = match slot_position + 1u64 < slots.length {
+                                        true -> slot_position + 1u64,
+                                        false -> 0u64
+                                    };
+                                    small_open_map_probe_find_slice(entries, entry_count, slots, key, next_slot, probes_left - 1u64)
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine small_open_map_find_entry_slices(
+    header: SmallOpenMapHeader,
+    entries: @[SmallMapEntry],
+    slots: @[u64],
+    key: u64
+) -> u64
+    reaches none
+{
+    match header.entry_count > entries.length {
+        true -> SMALL_OPEN_MAP_ABSENT,
+        false ->
+            match header.use_slots {
+                false -> small_open_map_linear_find_slice(entries, key, 0u64, header.entry_count),
+                true ->
+                    match slots.length == 0u64 {
+                        true -> SMALL_OPEN_MAP_ABSENT,
+                        false -> {
+                            let start_slot: u64 = small_open_map_hash(key) % slots.length;
+                            small_open_map_probe_find_slice(entries, header.entry_count, slots, key, start_slot, slots.length)
+                        }
+                    }
+            }
+    }
+}
+
+public machine small_open_map_get_slices(
+    header: SmallOpenMapHeader,
+    entries: @[SmallMapEntry],
+    slots: @[u64],
+    key: u64
+) -> SmallMapLookup
+    reaches none
+{
+    let entry_index: u64 = small_open_map_find_entry_slices(header, entries, slots, key);
+    match entry_index == SMALL_OPEN_MAP_ABSENT || entry_index >= header.entry_count || entry_index >= entries.length {
+        true -> SmallMapLookup { found: false, value: 0u64 },
+        false -> SmallMapLookup { found: true, value: entries[entry_index].value }
+    }
+}
+
+machine small_open_map_clear_slots_slice(
+    slots: @mutable [u64],
+    slot_index: u64
+)
+    requires slot_index <= slots.length
+    reaches none
+    terminates by slots.length - slot_index
+{
+    transition slot_index < slots.length {
+        false -> {},
+        true -> {
+            slots[slot_index] = 0u64;
+            small_open_map_clear_slots_slice(slots, slot_index + 1u64)
+        }
+    }
+}
+
+machine small_open_map_place_slot_slice(
+    slots: @mutable [u64],
+    entry_index: u64,
+    slot_position: u64,
+    probes_left: u64
+) -> bool
+    requires entry_index < SMALL_OPEN_MAP_ABSENT
+    requires slots.length > 0u64
+    requires slot_position < slots.length
+    reaches none
+    terminates by probes_left
+{
+    match probes_left == 0u64 {
+        true -> false,
+        false ->
+            match slots[slot_position] == 0u64 {
+                true -> {
+                    slots[slot_position] = entry_index + 1u64;
+                    true
+                },
+                false -> {
+                    let next_slot: u64 = match slot_position + 1u64 < slots.length {
+                        true -> slot_position + 1u64,
+                        false -> 0u64
+                    };
+                    small_open_map_place_slot_slice(slots, entry_index, next_slot, probes_left - 1u64)
+                }
+            }
+    }
+}
+
+machine small_open_map_rehash_slice(
+    entries: @[SmallMapEntry],
+    slots: @mutable [u64],
+    entry_index: u64,
+    limit: u64
+) -> bool
+    requires limit <= entries.length && limit <= SMALL_OPEN_MAP_ABSENT
+    requires entry_index <= limit
+    requires slots.length > 0u64
+    reaches none
+    terminates by limit - entry_index
+{
+    match entry_index == limit {
+        true -> true,
+        false -> {
+            let entry_key: u64 = entries[entry_index].key;
+            let start_slot: u64 = small_open_map_hash(entry_key) % slots.length;
+            match small_open_map_place_slot_slice(slots, entry_index, start_slot, slots.length) {
+                false -> false,
+                true -> small_open_map_rehash_slice(entries, slots, entry_index + 1u64, limit)
+            }
+        }
+    }
+}
+
+public machine small_open_map_insert_slices(
+    header: @mutable SmallOpenMapHeader,
+    entries: @mutable [SmallMapEntry],
+    slots: @mutable [u64],
+    key: u64,
+    value: u64
+) -> bool
+    reaches none
+{
+    let cur_count: u64 = header.entry_count;
+    let cur_use_slots: bool = header.use_slots;
+    match cur_count > entries.length || (cur_use_slots && slots.length == 0u64) {
+        true -> false,
+        false -> {
+            let existing_index: u64 = small_open_map_find_entry_slices(
+                SmallOpenMapHeader { entry_count: cur_count, use_slots: cur_use_slots },
+                @entries[..],
+                @slots[..],
+                key
+            );
+            match existing_index != SMALL_OPEN_MAP_ABSENT && existing_index < cur_count {
+                true -> {
+                    entries[existing_index].value = value;
+                    true
+                },
+                false ->
+                    match cur_count >= entries.length || cur_count >= SMALL_OPEN_MAP_ABSENT {
+                        true -> false,
+                        false -> {
+                            let next_count: u64 = cur_count + 1u64;
+                            match cur_use_slots {
+                                true ->
+                                    match slots.length < next_count {
+                                        true -> false,
+                                        false -> {
+                                            let start_slot: u64 = small_open_map_hash(key) % slots.length;
+                                            match small_open_map_place_slot_slice(slots, cur_count, start_slot, slots.length) {
+                                                false -> false,
+                                                true -> {
+                                                    entries[cur_count] = SmallMapEntry { key: key, value: value };
+                                                    header.entry_count = next_count;
+                                                    true
+                                                }
+                                            }
+                                        }
+                                    },
+                                false ->
+                                    match next_count > SMALL_OPEN_MAP_INLINE_LIMIT {
+                                        false -> {
+                                            entries[cur_count] = SmallMapEntry { key: key, value: value };
+                                            header.entry_count = next_count;
+                                            true
+                                        },
+                                        true ->
+                                            match slots.length < next_count {
+                                                true -> false,
+                                                false -> {
+                                                    entries[cur_count] = SmallMapEntry { key: key, value: value };
+                                                    small_open_map_clear_slots_slice(slots, 0u64);
+                                                    match small_open_map_rehash_slice(@entries[..], slots, 0u64, next_count) {
+                                                        false -> false,
+                                                        true -> {
+                                                            header.entry_count = next_count;
+                                                            header.use_slots = true;
+                                                            true
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
     }
 }
 
@@ -1094,7 +1360,7 @@ machine small_open_map_find_entry(
         true -> SMALL_OPEN_MAP_ABSENT,
         false ->
             match table.use_slots {
-                false -> small_open_map_linear_find(table, key, 0u64, table.entry_count),
+                false -> small_open_map_linear_find_slice(@table.entries[..], key, 0u64, table.entry_count),
                 true -> {
                     let start_slot: u64 = small_open_map_hash(key) & SMALL_OPEN_MAP_SLOT_MASK;
                     small_open_map_probe_find(table, key, start_slot, SMALL_OPEN_MAP_SLOT_COUNT)
