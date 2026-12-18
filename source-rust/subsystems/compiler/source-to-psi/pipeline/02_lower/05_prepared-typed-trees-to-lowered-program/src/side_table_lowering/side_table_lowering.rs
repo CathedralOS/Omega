@@ -1480,6 +1480,7 @@ pub fn lower_from_side_tables_with_extra_roots(
 /// Keep their declaration origins until the proof scope has been published.
 pub struct SideTableLoweredRoots {
     indexed_helpers: Vec<IndexedHelper>,
+    erased_private_machines: Vec<u32>,
     specializations: Vec<Option<MachineId>>,
     service_aliases: Vec<(
         symbol_resolved_trees::side_table::SymbolId,
@@ -1501,6 +1502,7 @@ pub struct SideTableLoweredRoots {
 pub struct IndexedHelper {
     pub symbol: u32,
     pub instances: Vec<MachineId>,
+    pub member_instances: Vec<(usize, MachineId)>,
 }
 
 fn indexed_helpers(context: &SideTableContext<'_>) -> Vec<IndexedHelper> {
@@ -1512,15 +1514,7 @@ fn indexed_helpers(context: &SideTableContext<'_>) -> Vec<IndexedHelper> {
     for &handle in syntax.root_item_handles() {
         match syntax.root_item(handle) {
             syntax_trees::item::Item::Machine(machine) => {
-                if machine.is_public
-                    || machine.boundary
-                    || machine.bodyless
-                    || !machine.satisfies.is_empty()
-                    || !machine.invokes.is_empty()
-                    || machine.service_reach_is_installation_bound
-                    || machine.suspends
-                    || machine.blocks
-                {
+                if machine.is_public || machine.boundary || machine.bodyless {
                     continue;
                 }
                 let has_erased_indexed_parameter = !context.indexed.records.is_empty()
@@ -1561,6 +1555,7 @@ fn indexed_helpers(context: &SideTableContext<'_>) -> Vec<IndexedHelper> {
                 helpers.push(IndexedHelper {
                     symbol: symbol.raw(),
                     instances,
+                    member_instances: Vec::new(),
                 });
             }
             syntax_trees::item::Item::Conformance(_) => {
@@ -1584,9 +1579,23 @@ fn indexed_helpers(context: &SideTableContext<'_>) -> Vec<IndexedHelper> {
                     })
                     .map(|plan| plan.machine_id)
                     .collect();
+                let member_instances: Vec<_> = context
+                    .machine_plans
+                    .iter()
+                    .filter_map(|plan| match plan.source {
+                        context::MachineSource::ConformanceMember {
+                            conformance_item,
+                            member_index,
+                        } if conformance_item == handle && plan.state_index == 0 => {
+                            Some((member_index, plan.machine_id))
+                        }
+                        _ => None,
+                    })
+                    .collect();
                 helpers.push(IndexedHelper {
                     symbol: symbol.raw(),
                     instances,
+                    member_instances,
                 });
             }
             _ => {}
@@ -1630,13 +1639,23 @@ impl SideTableLoweredRoots {
 
     pub fn into_review_bindings(
         self,
-    ) -> (Vec<(u32, MachineId)>, Vec<IndexedHelper>, Vec<Option<u32>>) {
+    ) -> (
+        Vec<(u32, MachineId)>,
+        Vec<IndexedHelper>,
+        Vec<u32>,
+        Vec<Option<u32>>,
+    ) {
         let service_owners = self
             .service_owners
             .into_iter()
             .map(|owner| owner.map(|symbol| symbol.raw()))
             .collect();
-        (self.machines, self.indexed_helpers, service_owners)
+        (
+            self.machines,
+            self.indexed_helpers,
+            self.erased_private_machines,
+            service_owners,
+        )
     }
 
     pub fn machine_for_symbol(&self, symbol: u32) -> Option<MachineId> {
@@ -4006,6 +4025,7 @@ fn lower_from_side_tables_internal(
             })
             .collect(),
         indexed_helpers: indexed_helpers(&context),
+        erased_private_machines: context.erased_private_machines,
         specializations: context.spec_to_machine,
         machines: extra_root_machines,
         policy_machines,

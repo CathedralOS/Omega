@@ -17,10 +17,20 @@ pub(super) fn plan_machine_states(
     if machine_decl.bodyless || machine_decl.boundary {
         return Ok(());
     }
+    let record_erased_private = |context: &mut SideTableContext<'_>| {
+        if !machine_decl.is_public
+            && !context
+                .erased_private_machines
+                .contains(&declaration_symbol_id)
+        {
+            context.erased_private_machines.push(declaration_symbol_id);
+        }
+    };
     if super::super::contracts::content::is_projection(context, machine_decl)
         || (super::super::views::is_plan(context, source)
             && !(spec_id.is_some() && spec_id == context.explicit_entry_spec))
     {
+        record_erased_private(context);
         return Ok(());
     }
     let states = context.syntax.items.state_handles(machine_decl.states);
@@ -30,9 +40,11 @@ pub(super) fn plan_machine_states(
         declaration_symbol_id,
         MachineId::new((signatures.len() + 1) as u64).expect("nonzero machine id"),
     )? {
+        record_erased_private(context);
         return Ok(());
     }
     if is_mathematical_proof_only_machine(context, machine_decl) {
+        record_erased_private(context);
         return Ok(());
     }
     let state_count = states.len().max(1);

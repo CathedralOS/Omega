@@ -13,13 +13,85 @@ use source_provenance::DependencyScope;
 use syntax_trees::item::Item;
 use target::TargetProfile;
 
-// Private indexed template specializations are not emitted as standalone callable rows,
-// so we require them to be pure, terminating, non-crashing, non-suspending, non-blocking,
-// and free of indirect calls; any richer specialization fails closed.
+fn reachable_from_retained(
+    module: &terminal_psi::TerminalModule,
+    retained: &[semantic_vocabulary::MachineId],
+) -> Vec<semantic_vocabulary::MachineId> {
+    let mut visited = Vec::with_capacity(retained.len());
+    let mut pending: Vec<semantic_vocabulary::MachineId> = retained.to_vec();
+    let provider_candidates = &module.interfaces.provider_candidates;
+    while let Some(machine_id) = pending.pop() {
+        if visited.contains(&machine_id) {
+            continue;
+        }
+        visited.push(machine_id);
+        let Some(body) = module.machine(machine_id) else {
+            continue;
+        };
+        for call in body.module_invocations() {
+            if !visited.contains(&call.inputs.callee) {
+                pending.push(call.inputs.callee);
+            }
+        }
+        for formation in &body.call_formations {
+            if let Some(callee) = formation.tail_callee
+                && !visited.contains(&callee)
+            {
+                pending.push(callee);
+            }
+        }
+        if let Some(original) = module.unoptimized_machine_behavior(machine_id) {
+            for operation in &original.operations {
+                if let terminal_psi::UnoptimizedBehaviorOperation::NominalCleanup { callee, .. } =
+                    operation
+                    && !visited.contains(callee)
+                {
+                    pending.push(*callee);
+                }
+            }
+        }
+        for operation in body.operations() {
+            if let terminal_psi::OperationKind::SelectMachine { descriptor } = operation.kind
+                && let Some(entry) = module.execution.callables.descriptor(descriptor)
+                && !visited.contains(&entry.machine)
+            {
+                pending.push(entry.machine);
+            }
+        }
+        for call in body.callable_invocations() {
+            for descriptor in &module.execution.callables.descriptors {
+                if descriptor.contract == call.inputs.contract
+                    && !visited.contains(&descriptor.machine)
+                {
+                    pending.push(descriptor.machine);
+                }
+            }
+        }
+        if !provider_candidates.is_empty() {
+            for call in body.boundary_invocations() {
+                for candidate in provider_candidates {
+                    if candidate.boundary == call.boundary
+                        && !visited.contains(&candidate.candidate)
+                    {
+                        pending.push(candidate.candidate);
+                    }
+                }
+            }
+        }
+    }
+    visited
+}
+
+// Private indexed template specializations are not emitted as standalone callable rows.
+// Pure specializations are always safe; effectful specializations must be reachable from
+// at least one retained callable (whose checked contract carries all transitive effects)
+// and every reached/invoked service must be reviewed. Instruction services remain gated
+// by `validate_body_effect_inventory`.
 fn check_internal_helper(
     module: &terminal_psi::TerminalModule,
     instance: semantic_vocabulary::MachineId,
     reviewed_services: &[super::services::ReviewedService],
+    reachable_from_retained: &[semantic_vocabulary::MachineId],
 ) -> Result<(), Vec<Diagnostic>> {
     let missing = || unavailable("the complete effects of a private indexed helper");
     let body = module.machine(instance).ok_or_else(missing)?;
@@ -28,9 +100,10 @@ fn check_internal_helper(
         .ok_or_else(missing)?;
     let ([reach, entries], [suspends, blocks]) = callables::body_effects(module, body, original)?;
     let contract = &body.contract;
-    let writes = terminal_semantics::borrowed_storage::portable_write_frame(module, contract)
-        .map_err(unavailable)?
-        .ok_or_else(missing)?;
+    let writes_nonempty =
+        terminal_semantics::borrowed_storage::portable_write_frame(module, contract)
+            .map_err(unavailable)?
+            .is_none_or(|writes| !writes.is_empty());
     let all_reviewed = |services: &[semantic_vocabulary::ServiceId]| {
         services.iter().all(|service_id| {
             reviewed_services
@@ -38,19 +111,22 @@ fn check_internal_helper(
                 .any(|reviewed| reviewed.id == *service_id)
         })
     };
-    if !writes.is_empty()
-        || !all_reviewed(&reach)
+    if !all_reviewed(&reach)
         || !all_reviewed(&entries)
-        || suspends
-        || blocks
         || !all_reviewed(&contract.published_service_ceiling)
         || !all_reviewed(&contract.published_synchronous_entries)
+    {
+        return Err(missing());
+    }
+    let has_effects = writes_nonempty
+        || suspends
+        || blocks
         || contract.published_may_suspend
         || contract.published_may_block
         || !contract.crash_routes.is_empty()
         || contract.termination != semantic_vocabulary::Termination::Terminates
-        || body.callable_invocations().next().is_some()
-    {
+        || body.callable_invocations().next().is_some();
+    if has_effects && !reachable_from_retained.contains(&instance) {
         return Err(missing());
     }
     Ok(())
@@ -88,6 +164,7 @@ pub(super) fn project(
     let mut callables = Vec::new();
     let mut retained = Vec::new();
     let mut entries = Vec::new();
+    let mut deferred_helpers = Vec::new();
     let mut public_data = Vec::new();
     let mut public_domains = Vec::new();
     let mut public_traits = Vec::new();
@@ -184,11 +261,17 @@ pub(super) fn project(
                     .find(|helper| helper.symbol == symbol.raw())
                 {
                     // A private indexed template has no single executable signature.
-                    // Check each specialization against the original effect inventory.
+                    // Defer specialization checks until all retained callables are known.
                     // The module-wide instruction authority check still covers these bodies.
-                    for &instance in &helper.instances {
-                        check_internal_helper(module, instance, &reviewed_services)?;
-                    }
+                    deferred_helpers.extend_from_slice(&helper.instances);
+                    continue;
+                }
+                if !machine.is_public
+                    && declarations.erased_private_machines.contains(&symbol.raw())
+                {
+                    // Stage 05 classified this private machine as non-executable
+                    // (erased content projection, view plan, proved structural law, or
+                    // mathematical proof-only machine), so it has no runtime body.
                     continue;
                 }
                 let body = declarations
@@ -210,24 +293,38 @@ pub(super) fn project(
                     .iter()
                     .find(|helper| helper.symbol == symbol.raw())
                     .ok_or_else(|| unavailable(format!("the complete conformance of {path}")))?;
-                // Retain the complete callable when a concrete private member can
-                // suspend. The effect-free template summary cannot describe it.
-                if let ([syntax_trees::item::ConformanceMember::Machine(member)], [instance]) = (
-                    ast.items.conformance_members(witness.members),
-                    helper.instances.as_slice(),
-                ) && member.suspends
-                    && !member.is_public
-                    && witness.type_parameters.is_empty()
-                {
-                    let mut member_identity = identity;
-                    member_identity.path.push_str("::");
-                    member_identity.path.push_str(member.name.as_str(ast));
-                    retained.push(*instance);
-                    entries.push((member, member_identity, *instance));
-                    continue;
+                let mut retained_members = Vec::new();
+                if witness.type_parameters.is_empty() {
+                    for (member_index, member) in ast
+                        .items
+                        .conformance_members(witness.members)
+                        .iter()
+                        .enumerate()
+                    {
+                        let syntax_trees::item::ConformanceMember::Machine(member) = member else {
+                            continue;
+                        };
+                        if member.bodyless || !member.type_parameters.is_empty() {
+                            continue;
+                        }
+                        let mut matches = helper
+                            .member_instances
+                            .iter()
+                            .filter_map(|&(idx, id)| (idx == member_index).then_some(id));
+                        if let (Some(instance), None) = (matches.next(), matches.next()) {
+                            let mut member_identity = identity.clone();
+                            member_identity.path.push_str("::");
+                            member_identity.path.push_str(member.name.as_str(ast));
+                            retained.push(instance);
+                            retained_members.push(instance);
+                            entries.push((member, member_identity, instance));
+                        }
+                    }
                 }
                 for &instance in &helper.instances {
-                    check_internal_helper(module, instance, &reviewed_services)?;
+                    if !retained_members.contains(&instance) {
+                        deferred_helpers.push(instance);
+                    }
                 }
             }
             Item::Conformance(witness) => {
@@ -239,6 +336,45 @@ pub(super) fn project(
                         witness,
                     )?);
                 } else {
+                    let conformance_identity = identity.clone();
+                    let symbol = syntax
+                        .resolved
+                        .item_symbol(&syntax.dense_index, handle)
+                        .ok_or_else(|| unavailable("a resolved conformance symbol"))?;
+                    let mut retained_members = Vec::new();
+                    if witness.type_parameters.is_empty()
+                        && let Some(helper) = declarations
+                            .indexed_helpers
+                            .iter()
+                            .find(|helper| helper.symbol == symbol.raw())
+                    {
+                        for (member_index, member) in ast
+                            .items
+                            .conformance_members(witness.members)
+                            .iter()
+                            .enumerate()
+                        {
+                            let syntax_trees::item::ConformanceMember::Machine(member) = member
+                            else {
+                                continue;
+                            };
+                            if member.bodyless || !member.type_parameters.is_empty() {
+                                continue;
+                            }
+                            let mut matches = helper
+                                .member_instances
+                                .iter()
+                                .filter_map(|&(idx, id)| (idx == member_index).then_some(id));
+                            if let (Some(instance), None) = (matches.next(), matches.next()) {
+                                let mut member_identity = conformance_identity.clone();
+                                member_identity.path.push_str("::");
+                                member_identity.path.push_str(member.name.as_str(ast));
+                                retained.push(instance);
+                                retained_members.push(instance);
+                                entries.push((member, member_identity, instance));
+                            }
+                        }
+                    }
                     public_conformances.push(super::traits::public_conformance_shape(
                         declarations,
                         files,
@@ -246,8 +382,11 @@ pub(super) fn project(
                         handle,
                         identity,
                         witness,
-                        |module, instance| {
-                            check_internal_helper(module, instance, &reviewed_services)
+                        |_module, instance| {
+                            if !retained_members.contains(&instance) {
+                                deferred_helpers.push(instance);
+                            }
+                            Ok(())
                         },
                     )?);
                 }
@@ -379,6 +518,10 @@ pub(super) fn project(
         PackagePolicyCallableRole::Build,
         entry,
     )?);
+    let reachable = reachable_from_retained(module, &retained);
+    for instance in deferred_helpers {
+        check_internal_helper(module, instance, &reviewed_services, &reachable)?;
+    }
     callables::validate_body_effect_inventory(module, |id| retained.contains(&id))?;
     let inventory = callables::Inventory {
         module,

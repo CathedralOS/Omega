@@ -362,6 +362,7 @@ pub(in crate::planning::package_review) fn selected_provider_plans(
             if source_params.len() != surface_method.parameter_count {
                 return Err(incomplete());
             }
+            let mut region_count = 0usize;
             let mut parameters = Vec::with_capacity(source_params.len());
             for (index, &param_handle) in source_params.iter().enumerate() {
                 let param = ast.items.state_parameter(param_handle);
@@ -377,6 +378,8 @@ pub(in crate::planning::package_review) fn selected_provider_plans(
                     trait_type_params,
                     sig_type_params,
                     preferred_ref,
+                    &mut region_count,
+                    false,
                 )?;
                 parameters.push(PackageReviewSignatureParameter {
                     name: param.name.as_str(ast).to_owned(),
@@ -399,6 +402,8 @@ pub(in crate::planning::package_review) fn selected_provider_plans(
                     trait_type_params,
                     sig_type_params,
                     preferred_ref,
+                    &mut region_count,
+                    true,
                 )?;
                 Some(PackageReviewTypeIdentity { canonical })
             } else {
@@ -532,6 +537,8 @@ fn provider_member_type(
     trait_params: &[TypeParameter],
     sig_params: &[TypeParameter],
     reference: TypeReferenceHandle,
+    region_count: &mut usize,
+    is_result: bool,
 ) -> Result<String, Vec<Diagnostic>> {
     let syntax = &declarations.syntax.ast;
     let is_param = |name: &str| {
@@ -541,6 +548,43 @@ fn provider_member_type(
             .any(|param| param.name.as_str(syntax) == name)
     };
     match syntax.type_references.type_reference(reference) {
+        TypeReferenceNode::Reference {
+            access,
+            lifetime: None,
+            referee,
+        } => {
+            let ordinal = if !is_result {
+                let current = *region_count;
+                *region_count += 1;
+                current
+            } else if *region_count == 1 {
+                0
+            } else {
+                return Err(unavailable(
+                    "a unique input lifetime for the returned borrow",
+                ));
+            };
+            let form = match access {
+                language_core::ReferenceAccess::Mutable => TypeForm::MutableReference,
+                language_core::ReferenceAccess::WriteOnly => TypeForm::WriteOnlyReference,
+                language_core::ReferenceAccess::Shared => TypeForm::Reference,
+            };
+            Ok(compound(
+                form,
+                [
+                    provider_member_type(
+                        declarations,
+                        files,
+                        trait_params,
+                        sig_params,
+                        *referee,
+                        region_count,
+                        is_result,
+                    )?,
+                    application_identity::type_identity::schema_region(ordinal),
+                ],
+            ))
+        }
         TypeReferenceNode::Named(name) if is_param(name.as_str(syntax)) => Ok(compound(
             TypeForm::Named,
             [atom(Label::Name, name.as_str(syntax))],
@@ -549,7 +593,15 @@ fn provider_member_type(
             if !sig_params.is_empty()
                 || declarations.syntax.type_reference_type(reference).is_none() =>
         {
-            provider_member_type(declarations, files, trait_params, sig_params, *base_type)
+            provider_member_type(
+                declarations,
+                files,
+                trait_params,
+                sig_params,
+                *base_type,
+                region_count,
+                is_result,
+            )
         }
         _ => callables::declared_type(declarations, files, reference, None),
     }

@@ -119,6 +119,7 @@ fn trait_requirement(
     {
         return Err(incomplete());
     }
+    let mut region_count = 0usize;
     let parameters = syntax
         .items
         .state_parameters(signature.parameters)
@@ -131,6 +132,8 @@ fn trait_requirement(
                 owner_parameters,
                 parameter.type_reference,
                 &owner.path,
+                &mut region_count,
+                false,
             )?;
             Ok(PackageReviewSignatureParameter {
                 name: parameter.name.as_str(syntax).to_owned(),
@@ -150,6 +153,8 @@ fn trait_requirement(
                 owner_parameters,
                 signature.return_type,
                 &owner.path,
+                &mut region_count,
+                true,
             )?;
             Ok::<_, Vec<Diagnostic>>(PackageReviewTypeIdentity { canonical })
         })
@@ -176,7 +181,21 @@ fn trait_requirement(
         reaches.dedup();
         Some(reaches)
     };
-    let published_crash = (!signature.contract_axes.crashes.is_open()).then(Vec::new);
+    let published_crash = if signature.contract_axes.crashes.is_open() {
+        if !super::contracts::requirement_crash_routes(declarations, files, signature, &owner.path)?
+            .is_empty()
+        {
+            return Err(incomplete());
+        }
+        None
+    } else {
+        Some(super::contracts::requirement_crash_routes(
+            declarations,
+            files,
+            signature,
+            &owner.path,
+        )?)
+    };
     let termination = if signature.terminates_guarantee {
         PackagePolicyTermination::Terminates {
             premises: Vec::new(),
@@ -188,7 +207,7 @@ fn trait_requirement(
         identity,
         spelling: None,
         has_default_realization: false,
-        lifetime_parameter_count: 0,
+        lifetime_parameter_count: region_count,
         type_parameters: Vec::new(),
         conformance_bounds: Vec::new(),
         parameters,
@@ -278,9 +297,48 @@ fn trait_member_type(
     owner_parameters: &[TypeParameter],
     reference: TypeReferenceHandle,
     owner_path: &str,
+    region_count: &mut usize,
+    is_result: bool,
 ) -> Result<String, Vec<Diagnostic>> {
     let syntax = &declarations.syntax.ast;
     match syntax.type_references.type_reference(reference) {
+        TypeReferenceNode::Reference {
+            access,
+            lifetime: None,
+            referee,
+        } => {
+            let ordinal = if !is_result {
+                let current = *region_count;
+                *region_count += 1;
+                current
+            } else if *region_count == 1 {
+                0
+            } else {
+                return Err(unavailable(
+                    "a unique input lifetime for the returned borrow",
+                ));
+            };
+            let form = match access {
+                language_core::ReferenceAccess::Mutable => TypeForm::MutableReference,
+                language_core::ReferenceAccess::WriteOnly => TypeForm::WriteOnlyReference,
+                language_core::ReferenceAccess::Shared => TypeForm::Reference,
+            };
+            Ok(compound(
+                form,
+                [
+                    trait_member_type(
+                        declarations,
+                        files,
+                        owner_parameters,
+                        *referee,
+                        owner_path,
+                        region_count,
+                        is_result,
+                    )?,
+                    application_identity::type_identity::schema_region(ordinal),
+                ],
+            ))
+        }
         TypeReferenceNode::Named(name)
             if owner_parameters
                 .iter()
@@ -305,7 +363,7 @@ pub(super) fn public_conformance_shape(
     handle: syntax_trees::item::ItemHandle,
     identity: PackageReviewNominalIdentity,
     witness: &ConformanceItem,
-    check_helper: impl Fn(
+    mut check_helper: impl FnMut(
         &terminal_psi::TerminalModule,
         semantic_vocabulary::MachineId,
     ) -> Result<(), Vec<Diagnostic>>,

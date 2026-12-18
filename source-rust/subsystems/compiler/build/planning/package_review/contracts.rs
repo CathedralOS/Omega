@@ -3,10 +3,12 @@ use super::declarations::unavailable;
 use diagnostics::Diagnostic;
 use numeric_literals::LandedIntegerType;
 use review_evidence::record::{
-    PackageReviewCallableContract, PackageReviewContractBinaryOperator as Comparison,
+    PackagePolicyCrashGuard, PackagePolicyCrashRoute, PackageReviewCallableContract,
+    PackageReviewConstMeaning, PackageReviewContractBinaryOperator as Comparison,
     PackageReviewContractExpression as Expression, PackageReviewContractFact as Fact,
     PackageReviewContractKind, PackageReviewContractOperatorMeaning,
-    PackageReviewContractUnaryOperator, PackageReviewNominalIdentity,
+    PackageReviewContractUnaryOperator, PackageReviewCrashCause, PackageReviewNominalIdentity,
+    PackageReviewTypeIdentity,
 };
 use source_compiler::{
     compile_product::PackageDeclarations, representations::source_inputs::SourceMap,
@@ -125,6 +127,116 @@ pub(super) fn requirement_clauses(
     )
 }
 
+pub(super) fn crash_routes(
+    declarations: &PackageDeclarations,
+    files: &SourceMap,
+    machine: &Machine,
+    state: &State,
+) -> Result<Vec<PackagePolicyCrashRoute>, Vec<Diagnostic>> {
+    let items = &declarations.syntax.ast.items;
+    reviewed_crash_routes(
+        declarations,
+        files,
+        state,
+        machine
+            .is_public
+            .then_some(machine.name.as_str(&declarations.syntax.ast)),
+        items
+            .capability_contracts(machine.contracts)
+            .iter()
+            .chain(items.capability_contracts(state.contracts)),
+    )
+}
+
+pub(super) fn requirement_crash_routes(
+    declarations: &PackageDeclarations,
+    files: &SourceMap,
+    signature: &syntax_trees::item::StateSignature,
+    owner: &str,
+) -> Result<Vec<PackagePolicyCrashRoute>, Vec<Diagnostic>> {
+    let state = State {
+        parameters: signature.parameters,
+        return_type: signature.return_type,
+        ..Default::default()
+    };
+    reviewed_crash_routes(
+        declarations,
+        files,
+        &state,
+        Some(owner),
+        declarations
+            .syntax
+            .ast
+            .items
+            .capability_contracts(signature.contracts)
+            .iter(),
+    )
+}
+
+fn reviewed_crash_routes<'a>(
+    declarations: &PackageDeclarations,
+    files: &SourceMap,
+    state: &State,
+    owner: Option<&str>,
+    contracts: impl Iterator<Item = &'a syntax_trees::item::CapabilityContract>,
+) -> Result<Vec<PackagePolicyCrashRoute>, Vec<Diagnostic>> {
+    let items = &declarations.syntax.ast.items;
+    let scope = Scope::Callable(state, PackageReviewContractKind::Requires, files, owner);
+    let mut routes: Vec<PackagePolicyCrashRoute> = Vec::new();
+    for clause in contracts {
+        let CapabilityContractKind::Crashes { cause, modality } = clause.kind else {
+            continue;
+        };
+        if clause.binding.is_some() {
+            return Err(unavailable("the checked crash ceiling"));
+        }
+        if modality != language_core::OperationalModality::May
+            && (owner.is_some() || !clause.facts.is_empty())
+        {
+            return Err(unavailable("the checked crash ceiling"));
+        }
+        let review_cause = match cause {
+            semantic_vocabulary::CrashCause::Trap => PackageReviewCrashCause::Trap,
+            semantic_vocabulary::CrashCause::Abort => PackageReviewCrashCause::Abort,
+        };
+        let mut guards = Vec::new();
+        if clause.facts.is_empty() {
+            guards.push(PackagePolicyCrashGuard::Truth);
+        } else {
+            for fact in items.proof_facts(clause.facts) {
+                let Fact::Expression(expression) = scope.fact(declarations, fact)? else {
+                    return Err(unavailable("the checked crash ceiling"));
+                };
+                guards.push(PackagePolicyCrashGuard::Expression(expression));
+            }
+        }
+        if let Some(existing) = routes.iter_mut().find(|route| route.cause == review_cause) {
+            existing.alternative_guards.extend(guards);
+        } else {
+            routes.push(PackagePolicyCrashRoute {
+                cause: review_cause,
+                alternative_guards: guards,
+            });
+        }
+    }
+    routes.sort_by_key(|route| route.cause);
+    for route in &mut routes {
+        if route
+            .alternative_guards
+            .contains(&PackagePolicyCrashGuard::Truth)
+        {
+            route.alternative_guards.clear();
+            route
+                .alternative_guards
+                .push(PackagePolicyCrashGuard::Truth);
+        } else {
+            route.alternative_guards.sort();
+            route.alternative_guards.dedup();
+        }
+    }
+    Ok(routes)
+}
+
 fn reviewed_clauses<'a>(
     declarations: &PackageDeclarations,
     files: &SourceMap,
@@ -140,14 +252,37 @@ fn reviewed_clauses<'a>(
             CapabilityContractKind::Requires => PackageReviewContractKind::Requires,
             CapabilityContractKind::Ensures => PackageReviewContractKind::Ensures,
             CapabilityContractKind::Crashes { cause, modality } => {
-                let header = header.ok_or_else(|| unavailable("the checked crash ceiling"))?;
+                if clause.binding.is_some() {
+                    return Err(unavailable("the checked crash ceiling"));
+                }
+                let Some(header) = header else {
+                    // Trait requirement crash ceilings are projected into `published_crash`.
+                    if modality != language_core::OperationalModality::May {
+                        return Err(unavailable("the checked crash ceiling"));
+                    }
+                    continue;
+                };
                 // The callable's checked_crash publishes these routes separately.
-                // A guarded or guaranteed crash cannot be represented as a may-ceiling.
-                if modality != language_core::OperationalModality::May
-                    || header.declared_must_crash
-                    || clause.binding.is_some()
-                    || !clause.facts.is_empty()
-                    || !has_unconditional_route(header.declared_crash_routes.as_deref(), cause)
+                // Public guaranteed crashes still fail closed until the review record carries must-crash.
+                if modality != language_core::OperationalModality::May || header.declared_must_crash
+                {
+                    if owner.is_some()
+                        || modality != language_core::OperationalModality::Must
+                        || !header.declared_must_crash
+                        || !clause.facts.is_empty()
+                        || !has_unconditional_route(header.declared_crash_routes.as_deref(), cause)
+                    {
+                        return Err(unavailable("the checked crash ceiling"));
+                    }
+                    continue;
+                }
+                let has_bucket = header
+                    .declared_crash_routes
+                    .as_deref()
+                    .is_some_and(|routes| routes.iter().any(|route| route.cause == cause));
+                if !has_bucket
+                    || (clause.facts.is_empty()
+                        && !has_unconditional_route(header.declared_crash_routes.as_deref(), cause))
                 {
                     return Err(unavailable("the checked crash ceiling"));
                 }
@@ -840,6 +975,47 @@ impl Scope<'_> {
             {
                 Some((name(member.receiver), member.member.as_str(ast)))
             }
+            ExpressionNode::Indexed(indexed)
+                if dereferenced.is_none() && matches!(self, Scope::Callable(..)) =>
+            {
+                let Scope::Callable(state, kind, files, _) = self else {
+                    unreachable!();
+                };
+                let (collection, collection_ref) =
+                    callable_place(declarations, state, *kind, files, indexed.collection)?;
+                let target = match ast.type_references.type_reference(collection_ref) {
+                    TypeReferenceNode::Reference {
+                        referee, access, ..
+                    } => {
+                        if *access == language_core::ReferenceAccess::WriteOnly {
+                            return Err(unavailable("a readable indexed collection"));
+                        }
+                        *referee
+                    }
+                    _ => collection_ref,
+                };
+                let element_type = match ast.type_references.type_reference(target) {
+                    TypeReferenceNode::FixedArray { element_type, .. }
+                    | TypeReferenceNode::Slice { element_type } => *element_type,
+                    _ => return Err(unavailable("an indexed collection element type")),
+                };
+                let (index_expr, index_carrier) =
+                    self.arithmetic_operand(declarations, indexed.index, 0)?;
+                if !matches!(
+                    index_carrier,
+                    OperandType::Integer(_) | OperandType::Literal(_)
+                ) {
+                    return Err(unavailable("an integer collection index"));
+                }
+                return Ok((
+                    Expression::Indexed {
+                        meaning: PackageReviewContractOperatorMeaning::Builtin,
+                        collection: Box::new(collection),
+                        index: Box::new(index_expr),
+                    },
+                    comparison_scalar(declarations, element_type)?,
+                ));
+            }
             ExpressionNode::Name { .. } => None,
             _ => return Err(unavailable("a checked predicate operand")),
         };
@@ -909,7 +1085,7 @@ impl Scope<'_> {
                 }
                 _ => Err(unavailable("the domain predicate receiver")),
             },
-            Scope::Callable(state, kind, files, _) => {
+            Scope::Callable(state, kind, files, public_owner) => {
                 let mut root = dereferenced.unwrap_or(handle);
                 let mut fields = Vec::new();
                 while let ExpressionNode::Member(field) = ast.expressions.expression(root) {
@@ -922,6 +1098,13 @@ impl Scope<'_> {
                     }
                     fields.push(field.member.as_str(ast));
                     root = field.receiver;
+                }
+                if fields.is_empty()
+                    && dereferenced.is_none()
+                    && let Some(constant) =
+                        constant_operand(declarations, files, *public_owner, root)?
+                {
+                    return Ok(constant);
                 }
                 let receiver =
                     name(root).ok_or_else(|| unavailable("the parameter of a comparison"))?;
@@ -986,6 +1169,135 @@ impl Scope<'_> {
             }
         }
     }
+}
+
+fn callable_place(
+    declarations: &PackageDeclarations,
+    state: &State,
+    kind: PackageReviewContractKind,
+    files: &SourceMap,
+    handle: ExpressionHandle,
+) -> Result<(Expression, TypeReferenceHandle), Vec<Diagnostic>> {
+    let ast = &declarations.syntax.ast;
+    let mut root = handle;
+    let mut fields = Vec::new();
+    while let ExpressionNode::Member(field) = ast.expressions.expression(root) {
+        if fields.len() >= 64
+            || field.qualifier.is_some()
+            || field.position.is_some()
+            || field.case_variant.is_some()
+        {
+            return Err(unavailable("a direct field path in a comparison"));
+        }
+        fields.push(field.member.as_str(ast));
+        root = field.receiver;
+    }
+    let ExpressionNode::Name {
+        members,
+        application: None,
+    } = ast.expressions.expression(root)
+    else {
+        return Err(unavailable("the parameter of a comparison"));
+    };
+    let [receiver] = ast.expressions.identifier_path_members(*members) else {
+        return Err(unavailable("the parameter of a comparison"));
+    };
+    let (mut expression, mut reference) =
+        comparison_binding(declarations, state, kind, receiver.as_str(ast))?;
+    while let Some(field) = fields.pop() {
+        let owner = match ast.type_references.type_reference(reference) {
+            TypeReferenceNode::Reference {
+                referee, access, ..
+            } => {
+                if *access == language_core::ReferenceAccess::WriteOnly {
+                    return Err(unavailable("a readable field receiver"));
+                }
+                *referee
+            }
+            _ => reference,
+        };
+        let (identity, child) = comparison_field(declarations, files, owner, field)?;
+        expression = Expression::Member {
+            receiver: Box::new(expression),
+            member: identity,
+            case_variant: None,
+        };
+        reference = child;
+    }
+    Ok((expression, reference))
+}
+
+fn constant_operand(
+    declarations: &PackageDeclarations,
+    files: &SourceMap,
+    public_owner: Option<&str>,
+    handle: ExpressionHandle,
+) -> Result<Option<(Expression, OperandType)>, Vec<Diagnostic>> {
+    let syntax = &declarations.syntax;
+    let ast = &syntax.ast;
+    let Some(symbol) = syntax
+        .resolved
+        .expression_symbol(&syntax.dense_index, handle)
+    else {
+        return Ok(None);
+    };
+    let mut matches = ast
+        .root_item_handles()
+        .iter()
+        .copied()
+        .filter(|&item| syntax.resolved.item_symbol(&syntax.dense_index, item) == Some(symbol));
+    let (Some(item_handle), None) = (matches.next(), matches.next()) else {
+        return Ok(None);
+    };
+    let syntax_trees::item::Item::Const(definition) = ast.root_item(item_handle) else {
+        return Ok(None);
+    };
+    let _file = files
+        .file_at(definition.declaration.name.source_span())
+        .filter(|file| files.source_is_selected(file.source_id))
+        .ok_or_else(|| unavailable("a checked constant declaration"))?;
+    let carrier = comparison_scalar(declarations, definition.type_reference)?;
+    if let OperandType::Float(format) = carrier {
+        use numeric_literals::FloatFormat;
+        use review_evidence::record::PackageReviewFloatLiteral;
+        let ExpressionNode::Float(spelling) = ast.expressions.expression(definition.value()) else {
+            return Err(unavailable("the evaluated constant in a predicate"));
+        };
+        let literal = spelling
+            .literal(ast)
+            .ok_or_else(|| unavailable("the floating constant literal"))?;
+        let value = match format {
+            FloatFormat::F32 => PackageReviewFloatLiteral::F32(literal.f32_bits()),
+            FloatFormat::F64 => PackageReviewFloatLiteral::F64(literal.value_f64().to_bits()),
+        };
+        return Ok(Some((Expression::Float(value), carrier)));
+    }
+    let canonical = super::callables::declared_type(
+        declarations,
+        files,
+        definition.type_reference,
+        public_owner,
+    )?;
+    let value = match (ast.expressions.expression(definition.value()), carrier) {
+        (ExpressionNode::Integer(literal), OperandType::Integer(landed)) => {
+            let number = literal
+                .value_bignum()
+                .ok_or_else(|| unavailable("an exact constant literal"))?;
+            if !landed.admits(&number) {
+                return Err(unavailable("a representable constant literal"));
+            }
+            number.to_string()
+        }
+        (ExpressionNode::Boolean(value), OperandType::Boolean) => value.to_string(),
+        _ => return Err(unavailable("the evaluated constant in a predicate")),
+    };
+    Ok(Some((
+        Expression::Constant {
+            declared_type: PackageReviewTypeIdentity { canonical },
+            meaning: Box::new(PackageReviewConstMeaning::Evaluated(value)),
+        },
+        carrier,
+    )))
 }
 
 fn comparison_binding(

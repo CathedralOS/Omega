@@ -744,6 +744,7 @@ pub(crate) struct SideTableContext<'a> {
     pub field_openings: crate::read::field_openings::FieldOpenings,
     /// Ordered list of machines/states/specializations to lower.
     pub machine_plans: Vec<LoweredMachinePlan>,
+    pub erased_private_machines: Vec<u32>,
     /// Resolved generic slots for which Build selected a provider explicitly.
     pub(super) selected_generic_members: Vec<SymbolId>,
     pub(super) selected_provider_methods: Vec<SelectedProviderMethod>,
@@ -871,6 +872,7 @@ impl<'a> SideTableContext<'a> {
             field_openings: Default::default(),
             records: IdTable::default(),
             machine_plans: Vec::new(),
+            erased_private_machines: Vec::new(),
             qualified_arguments: Vec::new(),
             item_to_machine: Vec::new(),
             service_aliases: Vec::new(),
