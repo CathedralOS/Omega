@@ -4054,6 +4054,8 @@ tables follow in wire order (no `HashMap`/`BTreeMap`, no hard caps):
    `u64` `reaches_mask`, `u64` `write_frame`, `i64` `ret_lo`, `i64` `ret_hi`,
    `u64` `abi_hash`, `u32` `crashes_mask`, `u32` `flags`, `u32` `frame_bytes`,
    `u32` `code_offset`) followed by its nonzero 32-byte `content_sha256`.
+   The canonical wire stride is 96 bytes without padding. The aligned lookup
+   table uses only the same first 64 bytes of each row.
 
 <!-- interface-summary-decl-kind-tags -->
 | Tag | Public declaration kind |
