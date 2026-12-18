@@ -1092,21 +1092,31 @@ machine merge_targets_pass(
     width: u64,
     pos: u64
 )
-    requires len <= src.length && len <= dst.length && len <= 4611686018427387903u64
+    requires len <= src.length && len <= dst.length
     requires width > 0u64 && width <= len && pos <= len
     terminates by len - pos
 {
-    transition len - pos <= width {
+    let remaining_after_pos: u64 = len - pos;
+    transition remaining_after_pos <= width {
         true -> copy_targets_range(src, dst, pos, len),
         false -> {
-            let mid: u64 = pos + width;
-            transition len - mid <= width {
-                true -> merge_targets_run(src, dst, mid, len, pos, mid, pos),
+            let tail_after_mid: u64 = remaining_after_pos - width;
+            let mid: u64 = len - tail_after_mid;
+            transition tail_after_mid <= width {
+                true -> {
+                    transition pos <= mid && mid <= len {
+                        true -> merge_targets_run(src, dst, mid, len, pos, mid, pos),
+                        false -> {}
+                    }
+                },
                 false -> {
-                    let right: u64 = mid + width;
-                    merge_targets_run(src, dst, mid, right, pos, mid, pos);
-                    match right <= len && len - right < len - pos {
-                        true -> merge_targets_pass(src, dst, len, width, right),
+                    let tail_after_right: u64 = tail_after_mid - width;
+                    let right: u64 = len - tail_after_right;
+                    transition pos <= mid && mid <= right && right <= len && len - right < len - pos {
+                        true -> {
+                            merge_targets_run(src, dst, mid, right, pos, mid, pos);
+                            merge_targets_pass(src, dst, len, width, right)
+                        },
                         false -> {}
                     }
                 }
@@ -1120,14 +1130,13 @@ machine mergesort_targets_rounds(
     b: @mutable [CallSiteTargetRow],
     len: u64,
     width: u64,
-    in_b: bool,
-    rounds_left: u64
+    in_b: bool
 )
-    requires len <= a.length && len <= b.length && len <= 4611686018427387903u64
+    requires len <= a.length && len <= b.length
     requires width > 0u64 && width <= len
-    terminates by rounds_left
+    terminates by len - width
 {
-    transition width >= len || rounds_left == 0u64 {
+    transition width >= len {
         true ->
             match in_b {
                 true -> copy_targets_range(@b[..], a, 0u64, len),
@@ -1138,11 +1147,15 @@ machine mergesort_targets_rounds(
                 true -> merge_targets_pass(@b[..], a, len, width, 0u64),
                 false -> merge_targets_pass(@a[..], b, len, width, 0u64)
             };
-            let next_width: u64 = match width <= len - width {
-                true -> width + width,
+            let remaining_width: u64 = len - width;
+            let next_width: u64 = match width <= remaining_width {
+                true -> len - (remaining_width - width),
                 false -> len
             };
-            mergesort_targets_rounds(a, b, len, next_width, !in_b, rounds_left - 1u64)
+            transition next_width > 0u64 && next_width <= len && len - next_width < len - width {
+                true -> mergesort_targets_rounds(a, b, len, next_width, !in_b),
+                false -> {}
+            }
         }
     }
 }
@@ -1157,12 +1170,12 @@ public machine dedup_keep_last_targets_with_scratch(
     requires count <= rows.length && count <= scratch.length
     ensures result <= count
 {
-    match count <= 1u64 || count > 4611686018427387903u64 {
+    transition count <= 1u64 {
         true -> count,
         false -> {
             match targets_sorted_loop(@rows[..], count, 1u64) {
                 true -> {},
-                false -> mergesort_targets_rounds(rows, scratch, count, 1u64, false, 64u64)
+                false -> mergesort_targets_rounds(rows, scratch, count, 1u64, false)
             };
             compact_keep_last_loop(rows, count, 1u64, 1u64)
         }
