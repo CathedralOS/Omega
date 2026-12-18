@@ -12,6 +12,9 @@ public const REQ_OK: u8 = 0u8;
 public const REQ_ERR_DUPLICATE: u8 = 1u8;
 public const REQ_ERR_MISSING_BODY: u8 = 2u8;
 public const REQ_ERR_NON_EMPTY_BODY: u8 = 3u8;
+public const REQ_ERR_CAPACITY: u8 = 4u8;
+
+public const PROP_TRAVERSAL_STRIDE: u64 = 268435456u64;
 
 public data BodySummarySpec [copy] {
     machine_id: u64;
@@ -76,6 +79,22 @@ public data AppliedOperationOut [copy] {
 }
 
 public data PublishForwardedResult [copy] {
+    applied_count: u64;
+    skipped_unmatched_clauses: u64;
+}
+
+public data PropMentionsResult [copy] {
+    ok: bool;
+    mentions: bool;
+}
+
+public data PropRemapResult [copy] {
+    ok: bool;
+    remapped_count: u64;
+}
+
+public data PublishForwardedSliceResult [copy] {
+    ok: bool;
     applied_count: u64;
     skipped_unmatched_clauses: u64;
 }
@@ -224,23 +243,38 @@ machine check_req_bodies_step(
     }
 }
 
+public machine validate_requirements_slice(
+    requirements: @[u64],
+    bodies: @[BodySummarySpec],
+    sorted_scratch: @mutable [u64]
+) -> ValidateReqsResult {
+    match requirements.length <= 1u64 {
+        true -> check_req_bodies_step(requirements, bodies, 0u64),
+        false ->
+            match requirements_strictly_ascending(requirements) {
+                true -> check_req_bodies_step(requirements, bodies, 0u64),
+                false ->
+                    match requirements.length > sorted_scratch.length {
+                        true -> ValidateReqsResult { status: REQ_ERR_CAPACITY, offending_machine: 0u64 },
+                        false -> {
+                            _ = copy_u64s_step(requirements, sorted_scratch, requirements.length, 0u64);
+                            _ = sort_u64_step(sorted_scratch, requirements.length, 1u64);
+                            match has_adjacent_dup_step(@sorted_scratch[..], requirements.length, 0u64) {
+                                true -> ValidateReqsResult { status: REQ_ERR_DUPLICATE, offending_machine: 0u64 },
+                                false -> check_req_bodies_step(requirements, bodies, 0u64)
+                            }
+                        }
+                    }
+            }
+    }
+}
+
 public machine validate_requirements(
     requirements: @[u64],
     bodies: @[BodySummarySpec]
 ) -> ValidateReqsResult {
-    let dup_err: bool = match requirements.length > 1u64 && requirements.length <= 64u64 {
-        true -> {
-            mutable sorted: [u64; 64];
-            _ = copy_u64s_step(requirements, @mutable sorted[..], requirements.length, 0u64);
-            _ = sort_u64_step(@mutable sorted[..], requirements.length, 1u64);
-            has_adjacent_dup_step(@sorted[..], requirements.length, 0u64)
-        },
-        false -> false
-    };
-    match dup_err {
-        true -> ValidateReqsResult { status: REQ_ERR_DUPLICATE, offending_machine: 0u64 },
-        false -> check_req_bodies_step(requirements, bodies, 0u64)
-    }
+    mutable sorted: [u64; 64];
+    validate_requirements_slice(requirements, bodies, @mutable sorted[..])
 }
 
 machine find_relation_decl_step(
@@ -280,6 +314,11 @@ machine find_remap_target_step(
     }
 }
 
+data BuildRemapResult [copy] {
+    ok: bool;
+    remap_count: u64;
+}
+
 machine build_app_remap_step(
     args: @[ForwardArgSpec],
     arg_start: u64,
@@ -288,58 +327,84 @@ machine build_app_remap_step(
     relations: @[CallbackRelationEntry],
     out_remap: @mutable [DeclRemapPair],
     remap_count: u64
-) -> u64
+) -> BuildRemapResult
     requires offset <= arg_count
+    requires remap_count <= out_remap.length
+    ensures !result.ok || result.remap_count <= out_remap.length
     terminates by arg_count - offset
 {
     match offset == arg_count {
-        true -> remap_count,
-        false -> {
-            let next_rc: u64 = match arg_start <= args.length && offset < args.length - arg_start {
+        true -> BuildRemapResult { ok: true, remap_count: remap_count },
+        false ->
+            match arg_start <= args.length && offset < args.length - arg_start {
+                false -> BuildRemapResult { ok: false, remap_count: remap_count },
                 true -> {
                     let arg: ForwardArgSpec = args[arg_start + offset];
                     let c_idx: u64 = find_relation_decl_step(relations, arg.requirement, 0u64);
                     let s_idx: u64 = find_relation_decl_step(relations, arg.selected, 0u64);
-                    match c_idx < relations.length && s_idx < relations.length && remap_count < out_remap.length {
-                        true -> {
-                            out_remap[remap_count] = DeclRemapPair {
-                                from_decl: relations[c_idx].decl_id,
-                                to_decl: relations[s_idx].decl_id
-                            };
-                            remap_count + 1u64
-                        },
-                        false -> remap_count
+                    match c_idx < relations.length && s_idx < relations.length {
+                        false -> build_app_remap_step(args, arg_start, arg_count, offset + 1u64, relations, out_remap, remap_count),
+                        true ->
+                            match remap_count < out_remap.length {
+                                false -> BuildRemapResult { ok: false, remap_count: remap_count },
+                                true -> {
+                                    out_remap[remap_count] = DeclRemapPair {
+                                        from_decl: relations[c_idx].decl_id,
+                                        to_decl: relations[s_idx].decl_id
+                                    };
+                                    build_app_remap_step(args, arg_start, arg_count, offset + 1u64, relations, out_remap, remap_count + 1u64)
+                                }
+                            }
                     }
-                },
-                false -> remap_count
-            };
-            build_app_remap_step(args, arg_start, arg_count, offset + 1u64, relations, out_remap, next_rc)
-        }
+                }
+            }
     }
 }
 
-machine push_children_step(
+data PushChildrenResult [copy] {
+    ok: bool;
+    next_sp: u64;
+}
+
+machine push_children_loop(
     children: @[u64],
     start: u64,
     count: u64,
     offset: u64,
     stack: @mutable [u64],
-    sp: u64
-) -> u64
+    base_sp: u64
+)
+    requires start <= children.length
+    requires count <= children.length - start
     requires offset <= count
+    requires base_sp <= stack.length
+    requires count <= stack.length - base_sp
     terminates by count - offset
 {
     match offset == count {
-        true -> sp,
+        true -> {},
         false -> {
-            let next_sp: u64 = match start <= children.length && offset < children.length - start && sp < stack.length {
-                true -> {
-                    stack[sp] = children[start + offset];
-                    sp + 1u64
-                },
-                false -> sp
-            };
-            push_children_step(children, start, count, offset + 1u64, stack, next_sp)
+            stack[base_sp + offset] = children[start + offset];
+            push_children_loop(children, start, count, offset + 1u64, stack, base_sp)
+        }
+    }
+}
+
+machine push_children_checked(
+    children: @[u64],
+    start: u64,
+    count: u64,
+    stack: @mutable [u64],
+    sp: u64
+) -> PushChildrenResult
+    requires sp <= stack.length
+    ensures !result.ok || result.next_sp <= stack.length
+{
+    match start <= children.length && count <= children.length - start && count <= stack.length - sp {
+        false -> PushChildrenResult { ok: false, next_sp: sp },
+        true -> {
+            push_children_loop(children, start, count, 0u64, stack, sp);
+            PushChildrenResult { ok: true, next_sp: sp + count }
         }
     }
 }
@@ -372,18 +437,29 @@ machine any_decl_in_remap_step(
     }
 }
 
-machine zero_prop_visited(
+public machine prop_visited_word_count(
+    node_count: u64
+) -> u64 {
+    match node_count == 0u64 {
+        true -> 0u64,
+        false -> ((node_count - 1u64) >> 6u64) + 1u64
+    }
+}
+
+machine zero_prop_visited_prefix(
     visited: @mutable [u64],
+    limit: u64,
     idx: u64
 )
-    requires idx <= visited.length
-    terminates by visited.length - idx
+    requires limit <= visited.length
+    requires idx <= limit
+    terminates by limit - idx
 {
-    match idx < visited.length {
+    match idx < limit {
         false -> {},
         true -> {
             visited[idx] = 0u64;
-            zero_prop_visited(visited, idx + 1u64)
+            zero_prop_visited_prefix(visited, limit, idx + 1u64)
         }
     }
 }
@@ -398,49 +474,39 @@ machine prop_mentions_remap_loop(
     sp: u64,
     visited: @mutable [u64],
     rem_unvisited: u64
-) -> bool
-    requires stack.length <= 64u64
+) -> PropMentionsResult
+    requires stack.length < PROP_TRAVERSAL_STRIDE
     requires sp <= stack.length
-    requires sp <= 64u64
-    requires visited.length >= 16u64
-    requires rem_unvisited <= 1024u64
-    terminates by 65u64 * rem_unvisited + sp
+    requires rem_unvisited < PROP_TRAVERSAL_STRIDE
+    terminates by PROP_TRAVERSAL_STRIDE * rem_unvisited + sp
 {
     match sp == 0u64 {
-        true -> false,
+        true -> PropMentionsResult { ok: true, mentions: false },
         false -> {
             let top: u64 = sp - 1u64;
             let n_idx: u64 = stack[top];
-            match n_idx >= nodes.length || n_idx >= 1024u64 {
+            match n_idx >= nodes.length {
                 true -> prop_mentions_remap_loop(nodes, children, app_decls, remap, remap_count, stack, top, visited, rem_unvisited),
                 false -> {
-                    let raw_word: u64 = n_idx >> 6u64;
-                    let word_idx: u64 = match raw_word < 16u64 {
-                        true -> raw_word,
-                        false -> 0u64
-                    };
-                    let bit_mask: u64 = 1u64 << (n_idx & 63u64);
-                    match (visited[word_idx] & bit_mask) != 0u64 {
-                        true -> prop_mentions_remap_loop(nodes, children, app_decls, remap, remap_count, stack, top, visited, rem_unvisited),
-                        false ->
-                            match rem_unvisited == 0u64 {
-                                true -> false,
-                                false -> {
-                                    visited[word_idx] = visited[word_idx] | bit_mask;
-                                    let next_rem: u64 = rem_unvisited - 1u64;
-                                    let node: PropNode = nodes[n_idx];
-                                    match node.kind == PROP_DECL_IDENTITY {
-                                        true ->
-                                            match any_decl_in_remap_step(app_decls, node.start, node.count, 0u64, remap, remap_count) {
-                                                true -> true,
-                                                false -> prop_mentions_remap_loop(nodes, children, app_decls, remap, remap_count, stack, top, visited, next_rem)
-                                            },
-                                        false ->
-                                            match node.kind == PROP_CONJUNCTION || node.kind == PROP_DISJUNCTION {
-                                                true -> {
-                                                    let next_sp: u64 = push_children_step(children, node.start, node.count, 0u64, stack, top);
-                                                    match next_sp <= stack.length && next_sp <= 64u64 && 65u64 * next_rem + next_sp < 65u64 * rem_unvisited + sp {
-                                                        true ->
+                    let word_idx: u64 = n_idx >> 6u64;
+                    match word_idx < visited.length {
+                        false -> PropMentionsResult { ok: false, mentions: false },
+                        true -> {
+                            let bit_mask: u64 = 1u64 << (n_idx & 63u64);
+                            match (visited[word_idx] & bit_mask) != 0u64 {
+                                true -> prop_mentions_remap_loop(nodes, children, app_decls, remap, remap_count, stack, top, visited, rem_unvisited),
+                                false ->
+                                    match rem_unvisited == 0u64 {
+                                        true -> PropMentionsResult { ok: false, mentions: false },
+                                        false -> {
+                                            visited[word_idx] = visited[word_idx] | bit_mask;
+                                            let next_rem: u64 = rem_unvisited - 1u64;
+                                            let node: PropNode = nodes[n_idx];
+                                            match node.kind == PROP_DECL_IDENTITY {
+                                                true ->
+                                                    match any_decl_in_remap_step(app_decls, node.start, node.count, 0u64, remap, remap_count) {
+                                                        true -> PropMentionsResult { ok: true, mentions: true },
+                                                        false ->
                                                             prop_mentions_remap_loop(
                                                                 nodes,
                                                                 children,
@@ -448,40 +514,18 @@ machine prop_mentions_remap_loop(
                                                                 remap,
                                                                 remap_count,
                                                                 stack,
-                                                                next_sp,
-                                                                visited,
-                                                                next_rem
-                                                            ),
-                                                        false -> false
-                                                    }
-                                                },
-                                                false ->
-                                                    match node.kind == PROP_IMPLICATION {
-                                                        true -> {
-                                                            stack[top] = node.left;
-                                                            let sp2: u64 = match sp < stack.length {
-                                                                true -> {
-                                                                    stack[sp] = node.right;
-                                                                    sp + 1u64
-                                                                },
-                                                                false -> sp
-                                                            };
-                                                            prop_mentions_remap_loop(
-                                                                nodes,
-                                                                children,
-                                                                app_decls,
-                                                                remap,
-                                                                remap_count,
-                                                                stack,
-                                                                sp2,
+                                                                top,
                                                                 visited,
                                                                 next_rem
                                                             )
-                                                        },
-                                                        false ->
-                                                            match node.kind == PROP_UNARY_WRAPPER {
-                                                                true -> {
-                                                                    stack[top] = node.left;
+                                                    },
+                                                false ->
+                                                    match node.kind == PROP_CONJUNCTION || node.kind == PROP_DISJUNCTION {
+                                                        true -> {
+                                                            let pushed: PushChildrenResult = push_children_checked(children, node.start, node.count, stack, top);
+                                                            match pushed.ok && pushed.next_sp <= stack.length && PROP_TRAVERSAL_STRIDE * next_rem + pushed.next_sp < PROP_TRAVERSAL_STRIDE * rem_unvisited + sp {
+                                                                false -> PropMentionsResult { ok: false, mentions: false },
+                                                                true ->
                                                                     prop_mentions_remap_loop(
                                                                         nodes,
                                                                         children,
@@ -489,30 +533,96 @@ machine prop_mentions_remap_loop(
                                                                         remap,
                                                                         remap_count,
                                                                         stack,
-                                                                        sp,
-                                                                        visited,
-                                                                        next_rem
-                                                                    )
-                                                                },
-                                                                false ->
-                                                                    prop_mentions_remap_loop(
-                                                                        nodes,
-                                                                        children,
-                                                                        app_decls,
-                                                                        remap,
-                                                                        remap_count,
-                                                                        stack,
-                                                                        top,
+                                                                        pushed.next_sp,
                                                                         visited,
                                                                         next_rem
                                                                     )
                                                             }
+                                                        },
+                                                        false ->
+                                                            match node.kind == PROP_IMPLICATION {
+                                                                true ->
+                                                                    match sp < stack.length {
+                                                                        false -> PropMentionsResult { ok: false, mentions: false },
+                                                                        true -> {
+                                                                            stack[top] = node.left;
+                                                                            stack[sp] = node.right;
+                                                                            prop_mentions_remap_loop(
+                                                                                nodes,
+                                                                                children,
+                                                                                app_decls,
+                                                                                remap,
+                                                                                remap_count,
+                                                                                stack,
+                                                                                sp + 1u64,
+                                                                                visited,
+                                                                                next_rem
+                                                                            )
+                                                                        }
+                                                                    },
+                                                                false ->
+                                                                    match node.kind == PROP_UNARY_WRAPPER {
+                                                                        true -> {
+                                                                            stack[top] = node.left;
+                                                                            prop_mentions_remap_loop(
+                                                                                nodes,
+                                                                                children,
+                                                                                app_decls,
+                                                                                remap,
+                                                                                remap_count,
+                                                                                stack,
+                                                                                sp,
+                                                                                visited,
+                                                                                next_rem
+                                                                            )
+                                                                        },
+                                                                        false ->
+                                                                            prop_mentions_remap_loop(
+                                                                                nodes,
+                                                                                children,
+                                                                                app_decls,
+                                                                                remap,
+                                                                                remap_count,
+                                                                                stack,
+                                                                                top,
+                                                                                visited,
+                                                                                next_rem
+                                                                            )
+                                                                    }
+                                                            }
                                                     }
                                             }
+                                        }
                                     }
-                                }
                             }
+                        }
                     }
+                }
+            }
+        }
+    }
+}
+
+public machine proposition_mentions_remap_slice(
+    nodes: @[PropNode],
+    children: @[u64],
+    app_decls: @[u64],
+    root_idx: u64,
+    remap: @[DeclRemapPair],
+    remap_count: u64,
+    stack: @mutable [u64],
+    visited_words: @mutable [u64]
+) -> PropMentionsResult {
+    match nodes.length == 0u64 {
+        true -> PropMentionsResult { ok: true, mentions: false },
+        false -> {
+            let needed_words: u64 = prop_visited_word_count(nodes.length);
+            match nodes.length >= PROP_TRAVERSAL_STRIDE || stack.length == 0u64 || stack.length >= PROP_TRAVERSAL_STRIDE || visited_words.length < needed_words {
+                true -> PropMentionsResult { ok: false, mentions: false },
+                false -> {
+                    zero_prop_visited_prefix(visited_words, needed_words, 0u64);
+                    stack[0u64] = root_idx;
+                    prop_mentions_remap_loop(nodes, children, app_decls, remap, remap_count, stack, 1u64, visited_words, nodes.length)
                 }
             }
         }
@@ -529,9 +639,17 @@ public machine proposition_mentions_remap(
 ) -> bool {
     mutable stack: [u64; 64];
     mutable visited: [u64; 16];
-    zero_prop_visited(@mutable visited[..], 0u64);
-    stack[0u64] = root_idx;
-    prop_mentions_remap_loop(nodes, children, app_decls, remap, remap_count, @mutable stack[..], 1u64, @mutable visited[..], 1024u64)
+    let res: PropMentionsResult = proposition_mentions_remap_slice(
+        nodes,
+        children,
+        app_decls,
+        root_idx,
+        remap,
+        remap_count,
+        @mutable stack[..],
+        @mutable visited[..]
+    );
+    res.ok && res.mentions
 }
 
 machine remap_decls_slice_step(
@@ -557,7 +675,7 @@ machine remap_decls_slice_step(
                     match hit < remap_count && hit < remap.length {
                         true -> {
                             app_decls[idx] = remap[hit].to_decl;
-                            match replaced <= 1048576u64 {
+                            match replaced < 18446744073709551615u64 {
                                 true -> replaced + 1u64,
                                 false -> replaced
                             }
@@ -583,91 +701,54 @@ machine remap_prop_loop(
     replaced: u64,
     visited: @mutable [u64],
     rem_unvisited: u64
-) -> u64
-    requires stack.length <= 64u64
+) -> PropRemapResult
+    requires stack.length < PROP_TRAVERSAL_STRIDE
     requires sp <= stack.length
-    requires sp <= 64u64
-    requires visited.length >= 16u64
-    requires rem_unvisited <= 1024u64
-    terminates by 65u64 * rem_unvisited + sp
+    requires rem_unvisited < PROP_TRAVERSAL_STRIDE
+    terminates by PROP_TRAVERSAL_STRIDE * rem_unvisited + sp
 {
     match sp == 0u64 {
-        true -> replaced,
+        true -> PropRemapResult { ok: true, remapped_count: replaced },
         false -> {
             let top: u64 = sp - 1u64;
             let n_idx: u64 = stack[top];
-            match n_idx >= nodes.length || n_idx >= 1024u64 {
+            match n_idx >= nodes.length {
                 true -> remap_prop_loop(nodes, children, app_decls, remap, remap_count, stack, top, replaced, visited, rem_unvisited),
                 false -> {
-                    let raw_word: u64 = n_idx >> 6u64;
-                    let word_idx: u64 = match raw_word < 16u64 {
-                        true -> raw_word,
-                        false -> 0u64
-                    };
-                    let bit_mask: u64 = 1u64 << (n_idx & 63u64);
-                    match (visited[word_idx] & bit_mask) != 0u64 {
-                        true -> remap_prop_loop(nodes, children, app_decls, remap, remap_count, stack, top, replaced, visited, rem_unvisited),
-                        false ->
-                            match rem_unvisited == 0u64 {
-                                true -> replaced,
-                                false -> {
-                                    visited[word_idx] = visited[word_idx] | bit_mask;
-                                    let next_rem: u64 = rem_unvisited - 1u64;
-                                    let node: PropNode = nodes[n_idx];
-                                    match node.kind == PROP_DECL_IDENTITY {
-                                        true -> {
-                                            let next_rep: u64 = remap_decls_slice_step(app_decls, node.start, node.count, 0u64, remap, remap_count, replaced);
-                                            remap_prop_loop(nodes, children, app_decls, remap, remap_count, stack, top, next_rep, visited, next_rem)
-                                        },
-                                        false ->
-                                            match node.kind == PROP_CONJUNCTION || node.kind == PROP_DISJUNCTION {
+                    let word_idx: u64 = n_idx >> 6u64;
+                    match word_idx < visited.length {
+                        false -> PropRemapResult { ok: false, remapped_count: replaced },
+                        true -> {
+                            let bit_mask: u64 = 1u64 << (n_idx & 63u64);
+                            match (visited[word_idx] & bit_mask) != 0u64 {
+                                true -> remap_prop_loop(nodes, children, app_decls, remap, remap_count, stack, top, replaced, visited, rem_unvisited),
+                                false ->
+                                    match rem_unvisited == 0u64 {
+                                        true -> PropRemapResult { ok: false, remapped_count: replaced },
+                                        false -> {
+                                            visited[word_idx] = visited[word_idx] | bit_mask;
+                                            let next_rem: u64 = rem_unvisited - 1u64;
+                                            let node: PropNode = nodes[n_idx];
+                                            match node.kind == PROP_DECL_IDENTITY {
                                                 true -> {
-                                                    let next_sp: u64 = push_children_step(children, node.start, node.count, 0u64, stack, top);
-                                                    match next_sp <= stack.length && next_sp <= 64u64 && 65u64 * next_rem + next_sp < 65u64 * rem_unvisited + sp {
-                                                        true ->
-                                                            remap_prop_loop(
-                                                                nodes,
-                                                                children,
-                                                                app_decls,
-                                                                remap,
-                                                                remap_count,
-                                                                stack,
-                                                                next_sp,
-                                                                replaced,
-                                                                visited,
-                                                                next_rem
-                                                            ),
-                                                        false -> replaced
-                                                    }
+                                                    let next_rep: u64 = remap_decls_slice_step(
+                                                        app_decls,
+                                                        node.start,
+                                                        node.count,
+                                                        0u64,
+                                                        remap,
+                                                        remap_count,
+                                                        replaced
+                                                    );
+                                                    remap_prop_loop(nodes, children, app_decls, remap, remap_count, stack, top, next_rep, visited, next_rem)
                                                 },
                                                 false ->
-                                                    match node.kind == PROP_IMPLICATION {
+                                                    match node.kind == PROP_CONJUNCTION || node.kind == PROP_DISJUNCTION {
                                                         true -> {
-                                                            stack[top] = node.left;
-                                                            let sp2: u64 = match sp < stack.length {
-                                                                true -> {
-                                                                    stack[sp] = node.right;
-                                                                    sp + 1u64
-                                                                },
-                                                                false -> sp
-                                                            };
-                                                            remap_prop_loop(
-                                                                nodes,
-                                                                children,
-                                                                app_decls,
-                                                                remap,
-                                                                remap_count,
-                                                                stack,
-                                                                sp2,
-                                                                replaced,
-                                                                visited,
-                                                                next_rem
-                                                            )
-                                                        },
-                                                        false ->
-                                                            match node.kind == PROP_UNARY_WRAPPER {
-                                                                true -> {
-                                                                    stack[top] = node.left;
+                                                            let pushed: PushChildrenResult = push_children_checked(children, node.start, node.count, stack, top);
+                                                            match pushed.ok && pushed.next_sp <= stack.length && PROP_TRAVERSAL_STRIDE * next_rem + pushed.next_sp < PROP_TRAVERSAL_STRIDE * rem_unvisited + sp {
+                                                                false -> PropRemapResult { ok: false, remapped_count: replaced },
+                                                                true ->
                                                                     remap_prop_loop(
                                                                         nodes,
                                                                         children,
@@ -675,31 +756,73 @@ machine remap_prop_loop(
                                                                         remap,
                                                                         remap_count,
                                                                         stack,
-                                                                        sp,
-                                                                        replaced,
-                                                                        visited,
-                                                                        next_rem
-                                                                    )
-                                                                },
-                                                                false ->
-                                                                    remap_prop_loop(
-                                                                        nodes,
-                                                                        children,
-                                                                        app_decls,
-                                                                        remap,
-                                                                        remap_count,
-                                                                        stack,
-                                                                        top,
+                                                                        pushed.next_sp,
                                                                         replaced,
                                                                         visited,
                                                                         next_rem
                                                                     )
                                                             }
+                                                        },
+                                                        false ->
+                                                            match node.kind == PROP_IMPLICATION {
+                                                                true ->
+                                                                    match sp < stack.length {
+                                                                        false -> PropRemapResult { ok: false, remapped_count: replaced },
+                                                                        true -> {
+                                                                            stack[top] = node.left;
+                                                                            stack[sp] = node.right;
+                                                                            remap_prop_loop(
+                                                                                nodes,
+                                                                                children,
+                                                                                app_decls,
+                                                                                remap,
+                                                                                remap_count,
+                                                                                stack,
+                                                                                sp + 1u64,
+                                                                                replaced,
+                                                                                visited,
+                                                                                next_rem
+                                                                            )
+                                                                        }
+                                                                    },
+                                                                false ->
+                                                                    match node.kind == PROP_UNARY_WRAPPER {
+                                                                        true -> {
+                                                                            stack[top] = node.left;
+                                                                            remap_prop_loop(
+                                                                                nodes,
+                                                                                children,
+                                                                                app_decls,
+                                                                                remap,
+                                                                                remap_count,
+                                                                                stack,
+                                                                                sp,
+                                                                                replaced,
+                                                                                visited,
+                                                                                next_rem
+                                                                            )
+                                                                        },
+                                                                        false ->
+                                                                            remap_prop_loop(
+                                                                                nodes,
+                                                                                children,
+                                                                                app_decls,
+                                                                                remap,
+                                                                                remap_count,
+                                                                                stack,
+                                                                                top,
+                                                                                replaced,
+                                                                                visited,
+                                                                                next_rem
+                                                                            )
+                                                                    }
+                                                            }
                                                     }
                                             }
+                                        }
                                     }
-                                }
                             }
+                        }
                     }
                 }
             }
@@ -707,19 +830,30 @@ machine remap_prop_loop(
     }
 }
 
-machine remap_proposition_decls(
+public machine remap_proposition_decls_slice(
     nodes: @[PropNode],
     children: @[u64],
     app_decls: @mutable [u64],
     root_idx: u64,
     remap: @[DeclRemapPair],
-    remap_count: u64
-) -> u64 {
-    mutable stack: [u64; 64];
-    mutable visited: [u64; 16];
-    zero_prop_visited(@mutable visited[..], 0u64);
-    stack[0u64] = root_idx;
-    remap_prop_loop(nodes, children, app_decls, remap, remap_count, @mutable stack[..], 1u64, 0u64, @mutable visited[..], 1024u64)
+    remap_count: u64,
+    stack: @mutable [u64],
+    visited_words: @mutable [u64]
+) -> PropRemapResult {
+    match nodes.length == 0u64 {
+        true -> PropRemapResult { ok: true, remapped_count: 0u64 },
+        false -> {
+            let needed_words: u64 = prop_visited_word_count(nodes.length);
+            match nodes.length >= PROP_TRAVERSAL_STRIDE || stack.length == 0u64 || stack.length >= PROP_TRAVERSAL_STRIDE || visited_words.length < needed_words {
+                true -> PropRemapResult { ok: false, remapped_count: 0u64 },
+                false -> {
+                    zero_prop_visited_prefix(visited_words, needed_words, 0u64);
+                    stack[0u64] = root_idx;
+                    remap_prop_loop(nodes, children, app_decls, remap, remap_count, stack, 1u64, 0u64, visited_words, nodes.length)
+                }
+            }
+        }
+    }
 }
 
 machine process_app_ensures_step(
@@ -732,80 +866,147 @@ machine process_app_ensures_step(
     app_decls: @mutable [u64],
     remap: @[DeclRemapPair],
     remap_count: u64,
+    prop_stack: @mutable [u64],
+    prop_visited_words: @mutable [u64],
     out_applied: @mutable [AppliedOperationOut],
     applied_count: u64,
     skipped_count: u64
-) -> PublishForwardedResult
+) -> PublishForwardedSliceResult
     requires offset <= ensures_count
     terminates by ensures_count - offset
 {
     match offset == ensures_count {
-        true -> PublishForwardedResult {
+        true -> PublishForwardedSliceResult {
+                ok: true,
                 applied_count: applied_count,
                 skipped_unmatched_clauses: skipped_count
             },
         false ->
             match app.ensures_start <= ensures_roots.length && offset < ensures_roots.length - app.ensures_start {
+                false -> PublishForwardedSliceResult {
+                        ok: false,
+                        applied_count: applied_count,
+                        skipped_unmatched_clauses: skipped_count
+                    },
                 true -> {
                     let root_idx: u64 = ensures_roots[app.ensures_start + offset];
                     // Zero-copy check before mutating/remapping: skip clauses that
                     // mention no remapped callback relation declaration.
-                    let mentions: bool = proposition_mentions_remap(nodes, children, app_decls, root_idx, remap, remap_count);
-                    match !mentions {
-                        true ->
-                            process_app_ensures_step(
-                                app,
-                                ensures_roots,
-                                offset + 1u64,
-                                ensures_count,
-                                nodes,
-                                children,
-                                app_decls,
-                                remap,
-                                remap_count,
-                                out_applied,
-                                applied_count,
-                                match skipped_count <= 1048576u64 {
-                                    true -> skipped_count + 1u64,
-                                    false -> skipped_count
+                    let mentions_res: PropMentionsResult = proposition_mentions_remap_slice(
+                        nodes,
+                        children,
+                        @app_decls[..],
+                        root_idx,
+                        remap,
+                        remap_count,
+                        prop_stack,
+                        prop_visited_words
+                    );
+                    match !mentions_res.ok {
+                        true -> PublishForwardedSliceResult {
+                                ok: false,
+                                applied_count: applied_count,
+                                skipped_unmatched_clauses: skipped_count
+                            },
+                        false ->
+                            match !mentions_res.mentions {
+                                true ->
+                                    process_app_ensures_step(
+                                        app,
+                                        ensures_roots,
+                                        offset + 1u64,
+                                        ensures_count,
+                                        nodes,
+                                        children,
+                                        app_decls,
+                                        remap,
+                                        remap_count,
+                                        prop_stack,
+                                        prop_visited_words,
+                                        out_applied,
+                                        applied_count,
+                                        match skipped_count < 18446744073709551615u64 {
+                                            true -> skipped_count + 1u64,
+                                            false -> skipped_count
+                                        }
+                                    ),
+                                false -> {
+                                    let rep_res: PropRemapResult = remap_proposition_decls_slice(
+                                        nodes,
+                                        children,
+                                        app_decls,
+                                        root_idx,
+                                        remap,
+                                        remap_count,
+                                        prop_stack,
+                                        prop_visited_words
+                                    );
+                                    match !rep_res.ok {
+                                        true ->
+                                            PublishForwardedSliceResult {
+                                                ok: false,
+                                                applied_count: applied_count,
+                                                skipped_unmatched_clauses: skipped_count
+                                            },
+                                        false ->
+                                            match rep_res.remapped_count > 0u64 {
+                                                false ->
+                                                    process_app_ensures_step(
+                                                        app,
+                                                        ensures_roots,
+                                                        offset + 1u64,
+                                                        ensures_count,
+                                                        nodes,
+                                                        children,
+                                                        app_decls,
+                                                        remap,
+                                                        remap_count,
+                                                        prop_stack,
+                                                        prop_visited_words,
+                                                        out_applied,
+                                                        applied_count,
+                                                        skipped_count
+                                                    ),
+                                                true ->
+                                                    match applied_count < out_applied.length {
+                                                        false ->
+                                                            PublishForwardedSliceResult {
+                                                                ok: false,
+                                                                applied_count: applied_count,
+                                                                skipped_unmatched_clauses: skipped_count
+                                                            },
+                                                        true -> {
+                                                            out_applied[applied_count] = AppliedOperationOut {
+                                                                caller: app.caller,
+                                                                callee: app.callee,
+                                                                site_id: app.site_id,
+                                                                root_prop_idx: root_idx,
+                                                                remapped_count: rep_res.remapped_count
+                                                            };
+                                                            process_app_ensures_step(
+                                                                app,
+                                                                ensures_roots,
+                                                                offset + 1u64,
+                                                                ensures_count,
+                                                                nodes,
+                                                                children,
+                                                                app_decls,
+                                                                remap,
+                                                                remap_count,
+                                                                prop_stack,
+                                                                prop_visited_words,
+                                                                out_applied,
+                                                                applied_count + 1u64,
+                                                                skipped_count
+                                                            )
+                                                        }
+                                                    }
+                                            }
+                                    }
                                 }
-                            ),
-                        false -> {
-                            let rep_count: u64 = remap_proposition_decls(nodes, children, app_decls, root_idx, remap, remap_count);
-                            let next_ac: u64 = match rep_count > 0u64 && applied_count < out_applied.length {
-                                true -> {
-                                    out_applied[applied_count] = AppliedOperationOut {
-                                        caller: app.caller,
-                                        callee: app.callee,
-                                        site_id: app.site_id,
-                                        root_prop_idx: root_idx,
-                                        remapped_count: rep_count
-                                    };
-                                    applied_count + 1u64
-                                },
-                                false -> applied_count
-                            };
-                            process_app_ensures_step(
-                                app,
-                                ensures_roots,
-                                offset + 1u64,
-                                ensures_count,
-                                nodes,
-                                children,
-                                app_decls,
-                                remap,
-                                remap_count,
-                                out_applied,
-                                next_ac,
-                                skipped_count
-                            )
-                        }
+                            }
                     }
-                },
-                false -> PublishForwardedResult {
-                        applied_count: applied_count,
-                        skipped_unmatched_clauses: skipped_count
-                    }
+                }
             }
     }
 }
@@ -819,43 +1020,102 @@ machine publish_forwarded_apps_step(
     children: @[u64],
     app_decls: @mutable [u64],
     idx: u64,
+    remap_scratch: @mutable [DeclRemapPair],
+    prop_stack: @mutable [u64],
+    prop_visited_words: @mutable [u64],
     out_applied: @mutable [AppliedOperationOut],
     applied_count: u64,
     skipped_count: u64
-) -> PublishForwardedResult
+) -> PublishForwardedSliceResult
     requires idx <= applications.length
     terminates by applications.length - idx
 {
     match idx == applications.length {
-        true -> PublishForwardedResult {
+        true -> PublishForwardedSliceResult {
+                ok: true,
                 applied_count: applied_count,
                 skipped_unmatched_clauses: skipped_count
             },
         false -> {
             let app: StaticReachApplicationSpec = applications[idx];
-            mutable remap: [DeclRemapPair; 32];
-            let remap_count: u64 = build_app_remap_step(args, app.arg_start, app.arg_count, 0u64, relations, @mutable remap[..], 0u64);
-            let res: PublishForwardedResult = match remap_count == 0u64 {
-                true -> PublishForwardedResult {
+            let remap_res: BuildRemapResult = build_app_remap_step(args, app.arg_start, app.arg_count, 0u64, relations, remap_scratch, 0u64);
+            match !remap_res.ok {
+                true -> PublishForwardedSliceResult {
+                        ok: false,
                         applied_count: applied_count,
                         skipped_unmatched_clauses: skipped_count
                     },
-                false ->
-                    process_app_ensures_step(
-                        app,
-                        ensures_roots,
-                        0u64,
-                        app.ensures_count,
-                        nodes,
-                        children,
-                        app_decls,
-                        @remap[..],
-                        remap_count,
-                        out_applied,
-                        applied_count,
-                        skipped_count
-                    )
-            };
+                false -> {
+                    let res: PublishForwardedSliceResult = match remap_res.remap_count == 0u64 {
+                        true -> PublishForwardedSliceResult {
+                                ok: true,
+                                applied_count: applied_count,
+                                skipped_unmatched_clauses: skipped_count
+                            },
+                        false ->
+                            process_app_ensures_step(
+                                app,
+                                ensures_roots,
+                                0u64,
+                                app.ensures_count,
+                                nodes,
+                                children,
+                                app_decls,
+                                @remap_scratch[..],
+                                remap_res.remap_count,
+                                prop_stack,
+                                prop_visited_words,
+                                out_applied,
+                                applied_count,
+                                skipped_count
+                            )
+                    };
+                    match !res.ok {
+                        true -> res,
+                        false ->
+                            publish_forwarded_apps_step(
+                                relations,
+                                applications,
+                                args,
+                                ensures_roots,
+                                nodes,
+                                children,
+                                app_decls,
+                                idx + 1u64,
+                                remap_scratch,
+                                prop_stack,
+                                prop_visited_words,
+                                out_applied,
+                                res.applied_count,
+                                res.skipped_unmatched_clauses
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine publish_forwarded_callback_relations_slice(
+    relations: @[CallbackRelationEntry],
+    applications: @[StaticReachApplicationSpec],
+    args: @[ForwardArgSpec],
+    ensures_roots: @[u64],
+    nodes: @[PropNode],
+    children: @[u64],
+    app_decls: @mutable [u64],
+    out_applied: @mutable [AppliedOperationOut],
+    remap_scratch: @mutable [DeclRemapPair],
+    prop_stack: @mutable [u64],
+    prop_visited_words: @mutable [u64]
+) -> PublishForwardedSliceResult {
+    match relations.length == 0u64 || applications.length == 0u64 {
+        true -> PublishForwardedSliceResult {
+                ok: true,
+                applied_count: 0u64,
+                skipped_unmatched_clauses: 0u64
+            },
+        false ->
             publish_forwarded_apps_step(
                 relations,
                 applications,
@@ -864,12 +1124,14 @@ machine publish_forwarded_apps_step(
                 nodes,
                 children,
                 app_decls,
-                idx + 1u64,
+                0u64,
+                remap_scratch,
+                prop_stack,
+                prop_visited_words,
                 out_applied,
-                res.applied_count,
-                res.skipped_unmatched_clauses
+                0u64,
+                0u64
             )
-        }
     }
 }
 
@@ -883,9 +1145,25 @@ public machine publish_forwarded_callback_relations(
     app_decls: @mutable [u64],
     out_applied: @mutable [AppliedOperationOut]
 ) -> PublishForwardedResult {
-    match relations.length == 0u64 || applications.length == 0u64 {
-        true -> PublishForwardedResult { applied_count: 0u64, skipped_unmatched_clauses: 0u64 },
-        false -> publish_forwarded_apps_step(relations, applications, args, ensures_roots, nodes, children, app_decls, 0u64, out_applied, 0u64, 0u64)
+    mutable remap_scratch: [DeclRemapPair; 32];
+    mutable prop_stack: [u64; 64];
+    mutable prop_visited_words: [u64; 16];
+    let res: PublishForwardedSliceResult = publish_forwarded_callback_relations_slice(
+        relations,
+        applications,
+        args,
+        ensures_roots,
+        nodes,
+        children,
+        app_decls,
+        out_applied,
+        @mutable remap_scratch[..],
+        @mutable prop_stack[..],
+        @mutable prop_visited_words[..]
+    );
+    PublishForwardedResult {
+        applied_count: res.applied_count,
+        skipped_unmatched_clauses: res.skipped_unmatched_clauses
     }
 }
 

@@ -716,3 +716,299 @@ public machine test_wired_elaboration_sibling_modules()
     require_true(|elab_ep|::elaboration_sorted_u64_contains(@asc[..], 4u64));
     require_true(!|elab_ep|::elaboration_sorted_u64_contains(@asc[..], 5u64));
 }
+
+machine fill_u64_array(
+    dst: @mutable [u64],
+    val: u64,
+    idx: u64
+)
+    requires idx <= dst.length
+    terminates by dst.length - idx
+{
+    transition idx == dst.length {
+        true -> {},
+        false -> {
+            dst[idx] = val;
+            fill_u64_array(dst, val, idx + 1u64)
+        }
+    }
+}
+
+machine fill_reqs_and_bodies(
+    asc_reqs: @mutable [u64],
+    desc_reqs: @mutable [u64],
+    bodies: @mutable [|prg|::BodySummarySpec],
+    idx: u64
+)
+    requires asc_reqs.length == desc_reqs.length
+    requires bodies.length == asc_reqs.length
+    requires idx <= asc_reqs.length
+    terminates by asc_reqs.length - idx
+{
+    transition idx == asc_reqs.length {
+        true -> {},
+        false -> {
+            let id: u64 = idx + 1u64;
+            asc_reqs[idx] = id;
+            desc_reqs[idx] = asc_reqs.length - idx;
+            bodies[idx] = |prg|::BodySummarySpec { machine_id: id, statement_count: 0u64 };
+            fill_reqs_and_bodies(asc_reqs, desc_reqs, bodies, idx + 1u64)
+        }
+    }
+}
+
+machine fill_long_prop_chain(
+    nodes: @mutable [|prg|::PropNode],
+    idx: u64
+)
+    requires nodes.length >= 2u64
+    requires idx <= nodes.length
+    terminates by nodes.length - idx
+{
+    transition idx == nodes.length {
+        true -> {},
+        false -> {
+            transition idx + 1u64 == nodes.length {
+                true -> {
+                    nodes[idx] = |prg|::PropNode {
+                        kind: |prg|::PROP_DECL_IDENTITY,
+                        start: 0u64,
+                        count: 1u64,
+                        left: 0u64,
+                        right: 0u64
+                    };
+                },
+                false -> {
+                    nodes[idx] = |prg|::PropNode {
+                        kind: |prg|::PROP_UNARY_WRAPPER,
+                        start: 0u64,
+                        count: 0u64,
+                        left: idx + 1u64,
+                        right: 0u64
+                    };
+                    fill_long_prop_chain(nodes, idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine fill_wide_conjunction_children(
+    nodes: @mutable [|prg|::PropNode],
+    children: @mutable [u64],
+    idx: u64
+)
+    requires children.length == 80u64
+    requires nodes.length >= 81u64
+    requires idx <= children.length
+    terminates by children.length - idx
+{
+    transition idx == children.length {
+        true -> {},
+        false -> {
+            let child_node_idx: u64 = idx + 1u64;
+            children[idx] = child_node_idx;
+            match idx == 79u64 {
+                true -> {
+                    nodes[child_node_idx] = |prg|::PropNode {
+                        kind: |prg|::PROP_DECL_IDENTITY,
+                        start: 0u64,
+                        count: 1u64,
+                        left: 0u64,
+                        right: 0u64
+                    };
+                },
+                false -> {
+                    nodes[child_node_idx] = |prg|::PropNode {
+                        kind: |prg|::PROP_OTHER,
+                        start: 0u64,
+                        count: 0u64,
+                        left: 0u64,
+                        right: 0u64
+                    };
+                }
+            };
+            fill_wide_conjunction_children(nodes, children, idx + 1u64)
+        }
+    }
+}
+
+machine fill_many_relations_and_args(
+    relations: @mutable [|prg|::CallbackRelationEntry],
+    args: @mutable [|prg|::ForwardArgSpec],
+    idx: u64
+)
+    requires args.length == 40u64
+    requires relations.length == 80u64
+    requires idx <= args.length
+    terminates by args.length - idx
+{
+    transition idx == args.length {
+        true -> {},
+        false -> {
+            let req_machine: u64 = idx + 1u64;
+            let sel_machine: u64 = idx + 1001u64;
+            relations[idx] = |prg|::CallbackRelationEntry { machine_id: req_machine, decl_id: 10000u64 + idx };
+            relations[40u64 + idx] = |prg|::CallbackRelationEntry { machine_id: sel_machine, decl_id: 20000u64 + idx };
+            args[idx] = |prg|::ForwardArgSpec { requirement: req_machine, selected: sel_machine };
+            fill_many_relations_and_args(relations, args, idx + 1u64)
+        }
+    }
+}
+
+public machine test_program_unbounded_slice_validation_and_remapping()
+    satisfies Stage05ElaborationTests::run
+    crashes? Trap
+{
+    // 1. validate_requirements_slice beyond legacy 64-entry cap (72 requirements).
+    mutable asc_reqs: [u64; 72];
+    mutable desc_reqs: [u64; 72];
+    mutable bodies: [|prg|::BodySummarySpec; 72];
+    fill_reqs_and_bodies(@mutable asc_reqs[..], @mutable desc_reqs[..], @mutable bodies[..], 0u64);
+
+    // Strictly ascending >64 succeeds with ZERO scratch.
+    mutable zero_scratch: [u64; 0];
+    let asc_res: |prg|::ValidateReqsResult = |prg|::validate_requirements_slice(@asc_reqs[..], @bodies[..], @mutable zero_scratch[..]);
+    require_true(asc_res.status == |prg|::REQ_OK);
+
+    // Unsorted >64 succeeds with caller-owned scratch of length 72.
+    mutable sort_scratch: [u64; 72];
+    let desc_res: |prg|::ValidateReqsResult = |prg|::validate_requirements_slice(@desc_reqs[..], @bodies[..], @mutable sort_scratch[..]);
+    require_true(desc_res.status == |prg|::REQ_OK);
+
+    // Negative twin: legacy validate_requirements fails closed with REQ_ERR_CAPACITY on unsorted >64.
+    let legacy_cap: |prg|::ValidateReqsResult = |prg|::validate_requirements(@desc_reqs[..], @bodies[..]);
+    require_true(legacy_cap.status == |prg|::REQ_ERR_CAPACITY);
+
+    // Soundness check: duplicate inside >64 unsorted requirements is caught (not silently ignored!).
+    desc_reqs[70u64] = desc_reqs[5u64];
+    let dup_res: |prg|::ValidateReqsResult = |prg|::validate_requirements_slice(@desc_reqs[..], @bodies[..], @mutable sort_scratch[..]);
+    require_true(dup_res.status == |prg|::REQ_ERR_DUPLICATE);
+    let legacy_dup_cap: |prg|::ValidateReqsResult = |prg|::validate_requirements(@desc_reqs[..], @bodies[..]);
+    require_true(legacy_dup_cap.status == |prg|::REQ_ERR_CAPACITY);
+
+    // 2. Proposition graph with 1060 nodes (> legacy 1024-node visited cap, needs 17 words).
+    require_true(|prg|::prop_visited_word_count(1060u64) == 17u64);
+    mutable long_nodes: [|prg|::PropNode; 1060];
+    fill_long_prop_chain(@mutable long_nodes[..], 0u64);
+    mutable empty_children: [u64; 1];
+    mutable long_decls: [u64; 1] = [10039u64];
+    mutable single_remap: [|prg|::DeclRemapPair; 1] = [|prg|::DeclRemapPair { from_decl: 10039u64, to_decl: 20039u64 }];
+    mutable prop_stack: [u64; 84];
+    mutable visited_words: [u64; 17];
+    // Pre-dirty visited_words with all-ones to prove dirty-scratch safety.
+    fill_u64_array(@mutable visited_words[..], 18446744073709551615u64, 0u64);
+
+    let long_mentions: |prg|::PropMentionsResult = |prg|::proposition_mentions_remap_slice(
+        @long_nodes[..],
+        @empty_children[..],
+        @long_decls[..],
+        0u64,
+        @single_remap[..],
+        1u64,
+        @mutable prop_stack[..],
+        @mutable visited_words[..]
+    );
+    require_true(long_mentions.ok && long_mentions.mentions);
+
+    // Negative twin: 16 visited words (legacy size) fails closed on 1060 nodes.
+    let short_visited: |prg|::PropMentionsResult = |prg|::proposition_mentions_remap_slice(
+        @long_nodes[..],
+        @empty_children[..],
+        @long_decls[..],
+        0u64,
+        @single_remap[..],
+        1u64,
+        @mutable prop_stack[..],
+        @mutable visited_words[0u64..16u64]
+    );
+    require_true(!short_visited.ok);
+
+    // 3. 80-child conjunction (> legacy 64-entry stack cap) + 40 callback remaps (> legacy 32-entry remap cap).
+    mutable wide_nodes: [|prg|::PropNode; 81];
+    wide_nodes[0u64] = |prg|::PropNode {
+        kind: |prg|::PROP_CONJUNCTION,
+        start: 0u64,
+        count: 80u64,
+        left: 0u64,
+        right: 0u64
+    };
+    mutable wide_children: [u64; 80];
+    fill_wide_conjunction_children(@mutable wide_nodes[..], @mutable wide_children[..], 0u64);
+
+    mutable many_relations: [|prg|::CallbackRelationEntry; 80];
+    mutable many_args: [|prg|::ForwardArgSpec; 40];
+    fill_many_relations_and_args(@mutable many_relations[..], @mutable many_args[..], 0u64);
+
+    mutable wide_roots: [u64; 1] = [0u64];
+    mutable wide_apps: [|prg|::StaticReachApplicationSpec; 1] = [|prg|::StaticReachApplicationSpec { caller: 1u64, callee: 2u64, site_id: 9u64, arg_start: 0u64, arg_count: 40u64, ensures_start: 0u64, ensures_count: 1u64 }];
+    mutable remap_scratch: [|prg|::DeclRemapPair; 40];
+    mutable out_applied: [|prg|::AppliedOperationOut; 2];
+
+    // Negative twin: 64-slot stack fails closed instead of silently dropping children 64..79.
+    let small_stack_res: |prg|::PublishForwardedSliceResult = |prg|::publish_forwarded_callback_relations_slice(
+        @many_relations[..],
+        @wide_apps[..],
+        @many_args[..],
+        @wide_roots[..],
+        @wide_nodes[..],
+        @wide_children[..],
+        @mutable long_decls[..],
+        @mutable out_applied[..],
+        @mutable remap_scratch[..],
+        @mutable prop_stack[0u64..64u64],
+        @mutable visited_words[..]
+    );
+    require_true(!small_stack_res.ok && long_decls[0u64] == 10039u64);
+
+    // Negative twin: 32-slot remap_scratch fails closed instead of silently dropping args 32..39.
+    let small_remap_res: |prg|::PublishForwardedSliceResult = |prg|::publish_forwarded_callback_relations_slice(
+        @many_relations[..],
+        @wide_apps[..],
+        @many_args[..],
+        @wide_roots[..],
+        @wide_nodes[..],
+        @wide_children[..],
+        @mutable long_decls[..],
+        @mutable out_applied[..],
+        @mutable remap_scratch[0u64..32u64],
+        @mutable prop_stack[..],
+        @mutable visited_words[..]
+    );
+    require_true(!small_remap_res.ok && long_decls[0u64] == 10039u64);
+
+    // Negative twin: 0-length out_applied fails closed instead of silently dropping the applied record.
+    mutable empty_applied: [|prg|::AppliedOperationOut; 0];
+    mutable tmp_decls: [u64; 1] = [10039u64];
+    let empty_out_res: |prg|::PublishForwardedSliceResult = |prg|::publish_forwarded_callback_relations_slice(
+        @many_relations[..],
+        @wide_apps[..],
+        @many_args[..],
+        @wide_roots[..],
+        @wide_nodes[..],
+        @wide_children[..],
+        @mutable tmp_decls[..],
+        @mutable empty_applied[..],
+        @mutable remap_scratch[..],
+        @mutable prop_stack[..],
+        @mutable visited_words[..]
+    );
+    require_true(!empty_out_res.ok);
+
+    // Positive twin: caller-sized slices succeed and remap decl 10039 -> 20039 at child 79 via remap #40!
+    let ok_res: |prg|::PublishForwardedSliceResult = |prg|::publish_forwarded_callback_relations_slice(
+        @many_relations[..],
+        @wide_apps[..],
+        @many_args[..],
+        @wide_roots[..],
+        @wide_nodes[..],
+        @wide_children[..],
+        @mutable long_decls[..],
+        @mutable out_applied[..],
+        @mutable remap_scratch[..],
+        @mutable prop_stack[..],
+        @mutable visited_words[..]
+    );
+    require_true(ok_res.ok && ok_res.applied_count == 1u64 && ok_res.skipped_unmatched_clauses == 0u64);
+    require_true(out_applied[0u64].remapped_count == 1u64 && long_decls[0u64] == 20039u64);
+}
