@@ -15,6 +15,72 @@ public machine select_function_strategy(
     |fns|::select_function_strategy(spec)
 }
 
+public machine compute_mutual_group_slice(
+    machines: @[|fns|::MachineFunctionSpec],
+    machine_count: u64,
+    origin_id: u64,
+    block_first: u64,
+    block_members: u64,
+    queue: @mutable [u64],
+    reached_ids: @mutable [u64],
+    reached_has_member: @mutable [bool],
+    reached_members: @mutable [u64],
+    reached_subjects: @mutable [u64],
+    origin_seen: @mutable [u64],
+    entries: @mutable [|fns|::MutualGroupEntry],
+    seen_members: @mutable [u64]
+) -> |fns|::MutualGroupSliceResult {
+    |fns|::compute_mutual_group_slice(
+        machines,
+        machine_count,
+        origin_id,
+        block_first,
+        block_members,
+        queue,
+        reached_ids,
+        reached_has_member,
+        reached_members,
+        reached_subjects,
+        origin_seen,
+        entries,
+        seen_members
+    )
+}
+
+public machine validate_mutual_laws_slice(
+    machines: @[|fns|::MachineFunctionSpec],
+    machine_count: u64,
+    origin_id: u64,
+    block_first: u64,
+    block_members: u64,
+    queue: @mutable [u64],
+    reached_ids: @mutable [u64],
+    reached_has_member: @mutable [bool],
+    reached_members: @mutable [u64],
+    reached_subjects: @mutable [u64],
+    origin_seen: @mutable [u64],
+    entries: @mutable [|fns|::MutualGroupEntry],
+    seen_members: @mutable [u64],
+    assigned: @mutable [u64]
+) -> |fns|::MutualLawsSliceResult {
+    |fns|::validate_mutual_laws_slice(
+        machines,
+        machine_count,
+        origin_id,
+        block_first,
+        block_members,
+        queue,
+        reached_ids,
+        reached_has_member,
+        reached_members,
+        reached_subjects,
+        origin_seen,
+        entries,
+        seen_members,
+        assigned
+    )
+}
+
 public machine eval_family_term_valid(
     terms: @[|ifam|::FamilyTermNode],
     term_count: u64,
