@@ -74,12 +74,13 @@ pub fn byte_size(form: TrappingForm) -> u16 {
     let narrow_check = 3;
     let words = match form.operation {
         Convert { source } => {
-            1 + if conversion_high_bit(source, carrier).is_some()
-                || source == IntegerSign::Signed && carrier != SaturatingCarrier::I64
-            {
-                narrow_check
-            } else {
-                0
+            1 + match conversion_high_bit(source, carrier) {
+                Some(63) => 2,
+                Some(_) => narrow_check,
+                None if source == IntegerSign::Signed && carrier != SaturatingCarrier::I64 => {
+                    narrow_check
+                }
+                None => 0,
             }
         }
         Add | Subtract => {
@@ -92,8 +93,10 @@ pub fn byte_size(form: TrappingForm) -> u16 {
         Multiply => {
             if carrier.is_narrow() {
                 1 + narrow_check
-            } else {
+            } else if carrier.is_signed() {
                 5
+            } else {
+                4
             }
         }
         Divide | Remainder => {

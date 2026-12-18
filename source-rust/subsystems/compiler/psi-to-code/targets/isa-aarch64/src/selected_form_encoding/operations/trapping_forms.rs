@@ -33,13 +33,18 @@ pub(crate) fn append_words(w: &mut enc::WordBuf<16>, form: TrappingForm, regs: &
     if let Op::Convert { source } = form.operation {
         let (src, dst) = (regs[0], regs[1]);
         if let Some(bit) = conversion_high_bit(source, c) {
-            w.push(
-                0xf240_001f
-                    | ((64 - u32::from(bit)) << 16)
-                    | ((63 - u32::from(bit)) << 10)
-                    | (u32::from(src) << 5),
-            );
-            skip_trap(w, enc::EQ);
+            if bit == 63 {
+                // Single-bit sign check (`tbz xSrc, #63, +8; brk #0`).
+                w.extend_slice(&[0xb6f8_0040 | u32::from(src), enc::BRK_0]);
+            } else {
+                w.push(
+                    0xf240_001f
+                        | ((64 - u32::from(bit)) << 16)
+                        | ((63 - u32::from(bit)) << 10)
+                        | (u32::from(src) << 5),
+                );
+                skip_trap(w, enc::EQ);
+            }
         } else if source == IntegerSign::Signed && c != C::I64 {
             narrow_check(w, src);
         }
@@ -74,7 +79,7 @@ pub(crate) fn append_words(w: &mut enc::WordBuf<16>, form: TrappingForm, regs: &
         Op::Multiply => {
             // Signed 64-bit multiply overflows iff `smulh` differs from the
             // sign-extension of the low 64-bit product (`xRes asr #63`);
-            // unsigned overflows iff `umulh != 0`.
+            // unsigned overflows iff `umulh != 0` (`cbz xScratch, +8; brk #0`).
             let hi_op = if c.is_signed() {
                 0x9b40_7c00
             } else {
@@ -83,13 +88,15 @@ pub(crate) fn append_words(w: &mut enc::WordBuf<16>, form: TrappingForm, regs: &
             w.extend_slice(&[
                 enc::rrr(hi_op, scratch, left, right),
                 enc::rrr(0x9b00_7c00, result_register, left, right),
-                if c.is_signed() {
-                    0xeb80_fc1f | (u32::from(result_register) << 16) | (u32::from(scratch) << 5)
-                } else {
-                    enc::cmp_imm(true, scratch, 0)
-                },
             ]);
-            skip_trap(w, enc::EQ);
+            if c.is_signed() {
+                w.push(
+                    0xeb80_fc1f | (u32::from(result_register) << 16) | (u32::from(scratch) << 5),
+                );
+                skip_trap(w, enc::EQ);
+            } else {
+                w.extend_slice(&[enc::cbz(scratch, 2), enc::BRK_0]);
+            }
         }
         Op::Divide | Op::Remainder => {
             w.extend_slice(&[enc::cbnz(right, 2), enc::BRK_0]);

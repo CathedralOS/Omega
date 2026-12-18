@@ -966,8 +966,9 @@ public machine trapping_byte_size(
         transition op == TRAP_OP_CONVERT {
             true -> {
                 let hb: OptHighBit = trapping_conversion_high_bit(source_signed, carrier);
-                match hb.some || (source_signed && carrier != |sat|::SAT_CARRIER_I64) {
-                    true -> 4u16,
+                transition {
+                    hb.some && hb.bit == 63u8 -> 3u16,
+                    hb.some || (source_signed && carrier != |sat|::SAT_CARRIER_I64) -> 4u16,
                     _ -> 1u16
                 }
             },
@@ -982,9 +983,10 @@ public machine trapping_byte_size(
                     _ -> {
                         transition op == TRAP_OP_MULTIPLY {
                             true -> {
-                                match narrow {
-                                    true -> 4u16,
-                                    _ -> 5u16
+                                transition {
+                                    narrow -> 4u16,
+                                    signed -> 5u16,
+                                    _ -> 4u16
                                 }
                             },
                             _ -> {

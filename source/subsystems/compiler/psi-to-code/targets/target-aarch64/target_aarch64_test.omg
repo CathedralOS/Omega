@@ -503,10 +503,13 @@ public machine test_form_effects(
     assert_true(!hb_si64.some && hb_su64.some && hb_su64.bit == 63u8);
     assert_true(hb_ui8.some && hb_ui8.bit == 7u8 && hb_uu16.some && hb_uu16.bit == 16u8);
     assert_true(|fe|::trapping_byte_size(|fe|::TRAP_OP_CONVERT, true, |sat|::SAT_CARRIER_I64) == 4u16);
+    assert_true(|fe|::trapping_byte_size(|fe|::TRAP_OP_CONVERT, true, |sat|::SAT_CARRIER_U64) == 12u16);
+    assert_true(|fe|::trapping_byte_size(|fe|::TRAP_OP_CONVERT, false, |sat|::SAT_CARRIER_I64) == 12u16);
     assert_true(|fe|::trapping_byte_size(|fe|::TRAP_OP_CONVERT, true, |sat|::SAT_CARRIER_I32) == 16u16);
     assert_true(|fe|::trapping_byte_size(|fe|::TRAP_OP_ADD, true, |sat|::SAT_CARRIER_I64) == 12u16);
     assert_true(|fe|::trapping_byte_size(|fe|::TRAP_OP_ADD, true, |sat|::SAT_CARRIER_I32) == 16u16);
-    assert_true(|fe|::trapping_byte_size(|fe|::TRAP_OP_MULTIPLY, false, |sat|::SAT_CARRIER_U64) == 20u16);
+    assert_true(|fe|::trapping_byte_size(|fe|::TRAP_OP_MULTIPLY, false, |sat|::SAT_CARRIER_U64) == 16u16);
+    assert_true(|fe|::trapping_byte_size(|fe|::TRAP_OP_MULTIPLY, true, |sat|::SAT_CARRIER_I64) == 20u16);
     assert_true(|fe|::trapping_byte_size(|fe|::TRAP_OP_DIVIDE, true, |sat|::SAT_CARRIER_I64) == 28u16);
     assert_true(|fe|::trapping_byte_size(|fe|::TRAP_OP_REMAINDER, true, |sat|::SAT_CARRIER_I64) == 32u16);
     assert_true(|fe|::trapping_byte_size(|fe|::TRAP_OP_SHIFT_LEFT, false, |sat|::SAT_CARRIER_U64) == 32u16);

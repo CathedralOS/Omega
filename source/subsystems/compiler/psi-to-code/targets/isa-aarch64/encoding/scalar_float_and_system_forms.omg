@@ -951,7 +951,8 @@ machine trap_convert_prefix(
 {
     let bit: u8 = trap_conversion_high_bit(src_signed, carrier);
     transition {
-        bit > 0u8 && bit <= 63u8 -> {
+        bit == 63u8 -> push_w2(out, 0u64, 3069706304u32 | (r0 as u32), |sfe|::BRK_0), // tbz xSrc, #63, +8; brk #0
+        bit > 0u8 && bit < 63u8 -> {
             let tst: u32 = 4064280607u32 | (((64u8 - bit) as u32) << 16u32) | (((63u8 - bit) as u32) << 10u32) | ((r0 as u32) << 5u32);
             let rt: |io|::AppendBytesResult = push_w(out, 0u64, tst);
             transition rt.ok && rt.next_len <= out.length {
@@ -1062,24 +1063,32 @@ public machine encode_trapping_integer_form(
                                     }
                                 },
                                 op == TRAP_OP_MUL -> {
-                                    let hi_op: u32 = match signed_c {
-                                        true -> 2604694528u32, // 0x9b40_7c00
-                                        _ -> 2613083136u32 // 0x9bc0_7c00
-                                    };
-                                    let check_w: u32 = match signed_c {
-                                        true -> 3951098911u32 | ((r2 as u32) << 16u32) | ((r3 as u32) << 5u32),
-                                        _ -> |sfe|::word_cmp_imm(true, r3, 0u16)
-                                    };
-                                    let rm: |io|::AppendBytesResult = push_w3(
-                                        out,
-                                        0u64,
-                                        |sfe|::word_rrr(hi_op, r3, r0, r1),
-                                        |sfe|::word_rrr(2600500224u32, r2, r0, r1),
-                                        check_w
-                                    );
-                                    transition rm.ok && rm.next_len <= out.length {
-                                        true -> push_skip_trap(out, rm.next_len, |sfe|::COND_EQ),
-                                        _ -> fail_at(0u64)
+                                    transition signed_c {
+                                        true -> {
+                                            let rm: |io|::AppendBytesResult = push_w3(
+                                                out,
+                                                0u64,
+                                                |sfe|::word_rrr(2604694528u32, r3, r0, r1), // smulh
+                                                |sfe|::word_rrr(2600500224u32, r2, r0, r1), // mul
+                                                3951098911u32 | ((r2 as u32) << 16u32) | ((r3 as u32) << 5u32)
+                                            );
+                                            transition rm.ok && rm.next_len <= out.length {
+                                                true -> push_skip_trap(out, rm.next_len, |sfe|::COND_EQ),
+                                                _ -> fail_at(0u64)
+                                            }
+                                        },
+                                        _ -> {
+                                            let rm: |io|::AppendBytesResult = push_w2(
+                                                out,
+                                                0u64,
+                                                |sfe|::word_rrr(2613083136u32, r3, r0, r1), // umulh
+                                                |sfe|::word_rrr(2600500224u32, r2, r0, r1) // mul
+                                            );
+                                            transition rm.ok && rm.next_len <= out.length {
+                                                true -> push_w2(out, rm.next_len, |sfe|::word_cbz(r3, 2i64), |sfe|::BRK_0),
+                                                _ -> fail_at(0u64)
+                                            }
+                                        }
                                     }
                                 },
                                 op == TRAP_OP_DIV || op == TRAP_OP_REM -> {
