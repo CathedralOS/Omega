@@ -368,3 +368,197 @@ public machine test_wired_all_policy_exclusions_and_retained_applications_entryp
     require_true(|ep|::origin_is_toolchain(|custody|::SOURCE_ORIGIN_TOOLCHAIN_LIBRARY));
     require_true(!|ep|::origin_is_toolchain(|custody|::SOURCE_ORIGIN_USER));
 }
+
+machine init_service_exclusions_40_loop(
+    cands: @mutable [|exclusions|::ServiceExclusionCandidate],
+    events: @mutable [|exclusions|::ExecutedServiceExclusionEvent],
+    idx: u64
+)
+    requires idx <= 40u64 && cands.length == 40u64 && events.length == 40u64
+    terminates by 40u64 - idx
+{
+    match idx == 40u64 {
+        true -> {},
+        false -> {
+            cands[idx] = |exclusions|::ServiceExclusionCandidate {
+                shape_valid: true,
+                operand_count: 1u64,
+                has_application_argument: false,
+                resolved_visible_trait: true,
+                is_boundary_trait: true,
+                lifetime_parameter_count: 0u64,
+                type_parameter_count: 0u64,
+                has_complete_portable_identity: true,
+                service_symbol_id: 1000u64 + idx,
+                service_identity_id: 2000u64 + idx
+            };
+            events[idx] = |exclusions|::ExecutedServiceExclusionEvent {
+                has_target_argument: false,
+                has_composition_argument: false,
+                has_valid_activation: true,
+                has_valid_author: true,
+                author_symbol_id: 50u64,
+                has_matching_occurrence: true,
+                resolved_candidate_index: idx,
+                source_id: 1u64,
+                span_start: idx * 10u64,
+                span_end: idx * 10u64 + 5u64
+            };
+            init_service_exclusions_40_loop(cands, events, idx + 1u64)
+        }
+    }
+}
+
+machine init_retained_files_24_loop(
+    ambient: @mutable [|retained|::SourceFileDescriptor],
+    receiving: @mutable [|retained|::SourceFileDescriptor],
+    idx: u64
+)
+    requires idx <= 24u64 && ambient.length == 24u64 && receiving.length == 24u64
+    terminates by 24u64 - idx
+{
+    match idx == 24u64 {
+        true -> {},
+        false -> {
+            ambient[idx] = |retained|::SourceFileDescriptor {
+                source_id: 100u64 + idx,
+                path_id: 500u64 + idx,
+                package_root_id: 10u64,
+                has_package_identity: true,
+                package_identity_id: 77u64,
+                dependency_scope: |provenance|::DEP_SCOPE_BUILD,
+                origin_kind: |custody|::SOURCE_ORIGIN_USER,
+                resolution_stratum: |custody|::STRATUM_BASE,
+                source_length: 64u64,
+                source_digest_id: 9000u64 + idx,
+                is_selected: true
+            };
+            receiving[idx] = |retained|::SourceFileDescriptor {
+                source_id: 300u64 + idx,
+                path_id: 500u64 + idx,
+                package_root_id: 10u64,
+                has_package_identity: true,
+                package_identity_id: 77u64,
+                dependency_scope: |provenance|::DEP_SCOPE_PRODUCT,
+                origin_kind: |custody|::SOURCE_ORIGIN_USER,
+                resolution_stratum: |custody|::STRATUM_BASE,
+                source_length: 64u64,
+                source_digest_id: 9000u64 + idx,
+                is_selected: true
+            };
+            init_retained_files_24_loop(ambient, receiving, idx + 1u64)
+        }
+    }
+}
+
+machine init_spans_40_loop(
+    spans: @mutable [|retained|::AnchorSpan],
+    idx: u64
+)
+    requires idx <= 40u64 && spans.length == 40u64
+    terminates by 40u64 - idx
+{
+    match idx == 40u64 {
+        true -> {},
+        false -> {
+            let file_idx: u64 = idx % 24u64;
+            spans[idx] = |retained|::AnchorSpan {
+                source_id: 100u64 + file_idx,
+                span_start: idx,
+                span_end: idx + 2u64
+            };
+            init_spans_40_loop(spans, idx + 1u64)
+        }
+    }
+}
+
+public machine test_policy_exclusions_and_retained_applications_into_exceed_legacy_caps()
+    satisfies CompilerDriverPolicyExclusionsAndRetainedApplicationsTests::run
+    crashes? Trap
+{
+    // 1. 40 distinct service exclusions (> MAX_ADMITTED_EXCLUSIONS = 32).
+    mutable cands40: [|exclusions|::ServiceExclusionCandidate; 40];
+    mutable events40: [|exclusions|::ExecutedServiceExclusionEvent; 40];
+    init_service_exclusions_40_loop(@mutable cands40[..], @mutable events40[..], 0u64);
+
+    mutable out_excl40: [|exclusions|::AdmittedBehaviorExclusion; 40];
+    let admitted40: |exclusions|::BehaviorExclusionOutcome = |exclusions|::admit_service_exclusions_into(
+        @cands40[..],
+        @events40[..],
+        @mutable out_excl40[..],
+        0u64
+    );
+    require_true(admitted40.status == |exclusions|::ADMISSION_OK && admitted40.count == 40u64 && out_excl40[0u64].value_code == 2000u64 && out_excl40[39u64].value_code == 2039u64);
+    // Re-admitting duplicates succeeds without growing count beyond 40.
+    let deduped40: |exclusions|::BehaviorExclusionOutcome = |exclusions|::admit_service_exclusions_into(
+        @cands40[..],
+        @events40[..],
+        @mutable out_excl40[..],
+        admitted40.count
+    );
+    require_true(deduped40.status == |exclusions|::ADMISSION_OK && deduped40.count == 40u64);
+
+    // Undersized 39-entry slice and legacy 32-entry set fail closed with ADMISSION_CAPACITY_EXCEEDED.
+    mutable short_excl39: [|exclusions|::AdmittedBehaviorExclusion; 39];
+    require_true(|exclusions|::admit_service_exclusions_into(@cands40[..], @events40[..], @mutable short_excl39[..], 0u64).status == |exclusions|::ADMISSION_CAPACITY_EXCEEDED);
+    mutable legacy_set: |exclusions|::BehaviorExclusionSet;
+    legacy_set.count = 0u64;
+    require_true(|exclusions|::admit_service_exclusions(@cands40[..], @events40[..], @mutable legacy_set) == |exclusions|::ADMISSION_CAPACITY_EXCEEDED);
+
+    // 2. 24 distinct canonical files (> MAX_CANONICAL_FILES = 16) and 40 anchor spans (> MAX_RETAINED_SPANS = 32).
+    mutable ambient24: [|retained|::SourceFileDescriptor; 24];
+    mutable receiving24: [|retained|::SourceFileDescriptor; 24];
+    init_retained_files_24_loop(@mutable ambient24[..], @mutable receiving24[..], 0u64);
+    mutable spans40: [|retained|::AnchorSpan; 40];
+    init_spans_40_loop(@mutable spans40[..], 0u64);
+
+    mutable out_files24: [|retained|::SourceFileDescriptor; 24];
+    mutable out_spans40: [|retained|::AnchorSpan; 40];
+    let canon: |retained|::CanonicalizedApplicationSummary = |retained|::canonicalize_application_sources_into(
+        @ambient24[..],
+        @spans40[..],
+        @mutable out_files24[..],
+        @mutable out_spans40[..]
+    );
+    require_true(canon.status == |retained|::RETAINED_OK && canon.retained_file_count == 24u64 && canon.remapped_span_count == 40u64);
+    require_true(out_spans40[23u64].source_id == 23u64 && out_spans40[24u64].source_id == 0u64);
+
+    mutable reopened40: [|retained|::AnchorSpan; 40];
+    let reop: |retained|::ReopenedAnchorsSummary = |retained|::reopen_retained_anchors_into(
+        @out_files24[..],
+        @out_spans40[..],
+        @receiving24[..],
+        |provenance|::DEP_SCOPE_PRODUCT,
+        99u64,
+        99u64,
+        @mutable reopened40[..]
+    );
+    require_true(reop.status == |retained|::RETAINED_OK && reop.anchor_count == 40u64);
+    require_true(reopened40[0u64].source_id == 300u64 && reopened40[23u64].source_id == 323u64 && reopened40[39u64].source_id == 315u64);
+
+    // Undersized slices and legacy 16/32 wrappers fail closed with RETAINED_CAPACITY_EXCEEDED.
+    mutable short_files23: [|retained|::SourceFileDescriptor; 23];
+    require_true(|retained|::canonicalize_application_sources_into(@ambient24[..], @spans40[..], @mutable short_files23[..], @mutable out_spans40[..]).status == |retained|::RETAINED_CAPACITY_EXCEEDED);
+    mutable short_spans39: [|retained|::AnchorSpan; 39];
+    require_true(|retained|::reopen_retained_anchors_into(
+        @out_files24[..],
+        @out_spans40[..],
+        @receiving24[..],
+        |provenance|::DEP_SCOPE_PRODUCT,
+        99u64,
+        99u64,
+        @mutable short_spans39[..]
+    ).status == |retained|::RETAINED_CAPACITY_EXCEEDED);
+    mutable legacy_canon: |retained|::CanonicalizedApplicationSources;
+    require_true(|retained|::canonicalize_application_sources(@ambient24[..], @spans40[..], @mutable legacy_canon) == |retained|::RETAINED_CAPACITY_EXCEEDED);
+    mutable legacy_reop: |retained|::ReopenedApplicationAnchors;
+    require_true(|retained|::reopen_retained_anchors(
+        @out_files24[..],
+        @out_spans40[..],
+        @receiving24[..],
+        |provenance|::DEP_SCOPE_PRODUCT,
+        99u64,
+        99u64,
+        @mutable legacy_reop
+    ) == |retained|::RETAINED_CAPACITY_EXCEEDED);
+}
