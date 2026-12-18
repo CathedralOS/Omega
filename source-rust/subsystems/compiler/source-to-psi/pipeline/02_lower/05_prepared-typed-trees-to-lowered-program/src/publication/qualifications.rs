@@ -766,6 +766,33 @@ impl Qualifications {
         structural: StructuralDomains,
         plain_primitives: &[(ScalarType, StructuralTypeId)],
     ) -> Checked<Self> {
+        let mut domain_sources = arena::IdTable::default();
+        let mut initial_semantic: Vec<_> = structural
+            .declarations
+            .iter()
+            .map(|domain| {
+                let application = structural
+                    .source_bindings
+                    .iter()
+                    .find_map(|(instance, _, id)| (*id == domain.id).then_some(*instance))
+                    .unwrap_or(DomainInstance {
+                        declaration: symbols::SymbolHandle::invalid(),
+                        identity: semantic_vocabulary::SemanticDomainId(0),
+                    });
+                let label = identities
+                    .text(domain.identity)
+                    .map(|name| format!("`{name}`"))
+                    .unwrap_or_else(|| format!("domain {}", domain.semantic_domain.get()));
+                (
+                    domain.semantic_domain.get(),
+                    DomainSource { application, label },
+                )
+            })
+            .collect();
+        initial_semantic.sort_by_key(|(semantic, _)| *semantic);
+        for (_, source) in initial_semantic {
+            domain_sources.push(source);
+        }
         let mut result = Self {
             identities: identities.into_builder(),
             last_semantic_domain: structural
@@ -776,6 +803,7 @@ impl Qualifications {
                 .unwrap_or(0),
             structural: structural.declarations,
             structural_domains: structural.source_bindings,
+            domain_sources,
             ..Self::default()
         };
         let initial_structural_domains = &result.structural_domains;
@@ -1174,10 +1202,13 @@ impl Qualifications {
                 }
                 _ => return Err(foreign("unresolved domain carrier")),
             }
-            self.domain_sources.push(DomainSource {
+            let source = self.domain_sources.push(DomainSource {
                 application: domain.instance,
                 label: format!("`{label}`"),
             });
+            if source != semantic_domain {
+                return Err(foreign("issued domain source identity mismatch"));
+            }
         }
         Ok(())
     }
@@ -1502,6 +1533,16 @@ impl Qualifications {
                         )
                         .ok_or_else(|| foreign("arithmetic policy identity"))?;
                     let semantic_domain = self.next_semantic_domain(&foreign)?;
+                    let source = self.domain_sources.push(DomainSource {
+                        application: DomainInstance {
+                            declaration: symbols::SymbolHandle::invalid(),
+                            identity: semantic_vocabulary::SemanticDomainId(0),
+                        },
+                        label: format!("`{identity}`"),
+                    });
+                    if source != semantic_domain {
+                        return Err(foreign("scalar policy source identity mismatch"));
+                    }
                     self.catalog.domains.push(ScalarDomainDeclaration {
                         required_memberships: Some(Vec::new()),
                         predicate: None,

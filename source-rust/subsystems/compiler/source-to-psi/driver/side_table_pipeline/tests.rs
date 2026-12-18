@@ -6133,3 +6133,109 @@ public machine main() -> u64 {
         "must reject cleanly in Stage 05 without Stage 06 ICE, got: {combined}"
     );
 }
+
+#[test]
+fn resource_loan_array_and_domain_diagnostics() {
+    // 1. Exclusive byte view stored in a fixed array literal: valid 1-byte slice checks,
+    //    empty 0-byte slice fails with index bound proof failure (not persistent-loan shape error).
+    let valid_byte_view = r#"
+public machine main() -> bool {
+    mutable backing: [u8; 1] = [19];
+    let windows: [@mutable [u8]; 1] = [@mutable backing[0..1]];
+    let selected: [@mutable [u8]; 1] = windows;
+    selected[0][0] == 19 && selected[0].length == 1
+}
+"#;
+    check_additive_pipeline(valid_byte_view)
+        .unwrap_or_else(|errors| panic!("valid stored exclusive byte view must check: {errors:?}"));
+
+    let invalid_byte_view = r#"
+public machine main() -> bool {
+    mutable backing: [u8; 1] = [19];
+    let windows: [@mutable [u8]; 1] = [@mutable backing[0..0]];
+    let selected: [@mutable [u8]; 1] = windows;
+    selected[0][0] == 19
+}
+"#;
+    let errors = check_additive_pipeline(invalid_byte_view)
+        .err()
+        .expect("empty stored exclusive byte view must be rejected");
+    assert!(
+        errors
+            .iter()
+            .any(|diag| diag.message.contains("cannot prove index")),
+        "expected index proof diagnostic, got: {errors:?}"
+    );
+
+    // 2. Stored reference descriptor inside an array literal (`[view.receipt][0]`):
+    //    violated cleanup contract reports requires failure.
+    let stored_ref_array_invalid = r#"
+data Receipt [linear] dropped by drop_receipt { code: u64; }
+machine drop_receipt(receipt: Receipt) requires receipt.code == 7 {
+    let Receipt { code as _ } = move receipt;
+}
+data View<'borrow> { receipt: @'borrow Receipt; }
+machine capture<'borrow>(receipt: @'borrow Receipt) -> View<'borrow> {
+    View { receipt: receipt }
+}
+machine read_code(receipt: @Receipt) -> u64 { receipt.code }
+public machine main() -> u64 {
+    read_code([capture(@Receipt { code: 6 }).receipt][0])
+}
+"#;
+    let errors = check_additive_pipeline(stored_ref_array_invalid)
+        .err()
+        .expect("violated cleanup contract on borrowed temporary in array literal must reject");
+    assert!(
+        errors.iter().any(|diag| diag
+            .message
+            .contains("cannot prove requires contract for call drop_receipt")),
+        "expected cleanup requires diagnostic, got: {errors:?}"
+    );
+
+    // 3. Use-after-move in call arguments formats as `unestablished storage: ...`.
+    let use_after_move = r#"
+data Cell { value: i64; }
+data Views<'storage> { first: @'storage Cell; }
+machine consume<'storage>(views: Views<'storage>, extra: @'storage Cell) -> i64 {
+    views.first.value + extra.value
+}
+public machine main() -> i64 {
+    let cell: Cell = Cell { value: 1 };
+    let views: Views = Views { first: @cell };
+    consume(views, views.first)
+}
+"#;
+    let errors = check_additive_pipeline(use_after_move)
+        .err()
+        .expect("use after move in call arguments must be rejected");
+    assert!(
+        errors.iter().any(|diag| {
+            diag.message.contains(
+                "unestablished storage: owned storage is used after its value was transferred or consumed",
+            )
+        }),
+        "expected canonical unestablished storage diagnostic, got: {errors:?}"
+    );
+
+    // 4. Scalar domain entry cast diagnostic includes qualified domain name and requires clause.
+    let invalid_domain_cast = r#"
+domain u64::PositiveSmall requires self > 0 && self < 8;
+public machine main() -> u64 in PositiveSmall {
+    0u64 as +PositiveSmall
+}
+"#;
+    let errors = check_additive_pipeline(invalid_domain_cast)
+        .err()
+        .expect("0u64 as +PositiveSmall must be rejected");
+    assert!(
+        errors.iter().any(|diag| {
+            diag.message
+                .contains("cannot prove the value of this cast is in the domain it adds")
+                && diag
+                    .message
+                    .contains("domain `u64::PositiveSmall` requires `self > 0 && self < 8`")
+        }),
+        "expected qualified domain + requires diagnostic, got: {errors:?}"
+    );
+}

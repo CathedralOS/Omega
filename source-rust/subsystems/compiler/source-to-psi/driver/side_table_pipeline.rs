@@ -42,8 +42,16 @@ mod tests;
 /// Only compiler failures need the lowering reason and internal site.
 pub(crate) fn lowering_diagnostics(refusal: terminal_check_tables::Refusal) -> Vec<Diagnostic> {
     let mut diagnostic = match refusal.reason {
+        terminal_check_tables::RefusalReason::Unestablished => {
+            Diagnostic::error(format!("unestablished storage: {}", refusal.detail))
+                .with_refusal_kind(diagnostics::CheckingRefusalKind::UnestablishedStorage)
+        }
         terminal_check_tables::RefusalReason::Violation => Diagnostic::error(refusal.detail)
             .with_refusal_kind(diagnostics::CheckingRefusalKind::RuleViolation),
+        terminal_check_tables::RefusalReason::ConflictingLoan(_) => {
+            Diagnostic::error(refusal.detail)
+                .with_refusal_kind(diagnostics::CheckingRefusalKind::ConflictingLoan)
+        }
         _ => Diagnostic::error(format!(
             "side-table lowering refused ({:?} at {:?}: {})",
             refusal.reason, refusal.site, refusal.detail
