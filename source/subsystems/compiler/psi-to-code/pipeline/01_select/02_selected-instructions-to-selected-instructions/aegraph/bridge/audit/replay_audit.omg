@@ -513,43 +513,36 @@ machine output_order_sift_down(
     outputs: @[FunctionObservationRecord],
     output_order: @mutable [u64],
     heap_len: u64,
-    root: u64,
-    steps_remaining: u64
+    root: u64
 )
     requires heap_len <= output_order.length
     requires root < heap_len
-    terminates by steps_remaining
+    terminates by heap_len - root
 {
-    match steps_remaining > 0u64 && root < 4611686018427387903u64 {
+    let tail_count: u64 = heap_len - root;
+    transition tail_count > root + 1u64 {
         false -> {},
         true -> {
-            let left: u64 = root * 2u64 + 1u64;
-            match left < heap_len && left < output_order.length {
-                false -> {},
+            let rem_after_left: u64 = tail_count - (root + 1u64);
+            let left: u64 = heap_len - rem_after_left;
+            let best: u64 = match rem_after_left > 1u64 {
                 true -> {
-                    let right: u64 = left + 1u64;
-                    let best_left: u64 = match output_order_lt(outputs, output_order[root], output_order[left]) {
-                        true -> left,
-                        false -> root
-                    };
-                    let best: u64 = match right < heap_len && right < output_order.length {
-                        true ->
-                            match output_order_lt(outputs, output_order[best_left], output_order[right]) {
-                                true -> right,
-                                false -> best_left
-                            },
-                        false -> best_left
-                    };
-                    match best == root {
-                        true -> {},
-                        false -> {
-                            let saved: u64 = output_order[root];
-                            output_order[root] = output_order[best];
-                            output_order[best] = saved;
-                            output_order_sift_down(outputs, output_order, heap_len, best, steps_remaining - 1u64)
-                        }
+                    let right: u64 = heap_len - (rem_after_left - 1u64);
+                    match output_order_lt(outputs, output_order[left], output_order[right]) {
+                        true -> right,
+                        false -> left
                     }
-                }
+                },
+                false -> left
+            };
+            transition best > root && heap_len - best < heap_len - root && output_order_lt(outputs, output_order[root], output_order[best]) {
+                true -> {
+                    let saved: u64 = output_order[root];
+                    output_order[root] = output_order[best];
+                    output_order[best] = saved;
+                    output_order_sift_down(outputs, output_order, heap_len, best)
+                },
+                false -> {}
             }
         }
     }
@@ -569,7 +562,7 @@ machine output_order_heapify_loop(
         true -> {},
         false -> {
             let root: u64 = next_root - 1u64;
-            output_order_sift_down(outputs, output_order, heap_len, root, 64u64);
+            output_order_sift_down(outputs, output_order, heap_len, root);
             output_order_heapify_loop(outputs, output_order, heap_len, root)
         }
     }
@@ -590,7 +583,7 @@ machine output_order_extract_loop(
             let top: u64 = output_order[0u64];
             output_order[0u64] = output_order[last];
             output_order[last] = top;
-            output_order_sift_down(outputs, output_order, last, 0u64, 64u64);
+            output_order_sift_down(outputs, output_order, last, 0u64);
             output_order_extract_loop(outputs, output_order, last)
         }
     }
