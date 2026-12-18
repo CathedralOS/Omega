@@ -629,6 +629,7 @@ public data ScalarBodyResult [copy] {
     tail_count: u64;
     crash_exit_count: u64;
     call_obligation_count: u64;
+    reference_obligation_count: u64;
     has_installed_call: bool;
     has_trapping_integer: bool;
     has_safety_obligations: bool;
@@ -1503,6 +1504,14 @@ machine admit_operation(
             body.has_safety_obligations = body.has_safety_obligations || op.obligation != 0 || op.runtime_index.obligation != 0;
             body.has_installed_call = body.has_installed_call || boundary;
             body.has_trapping_integer = body.has_trapping_integer || op.kind == |structural|::OP_TRAPPING_INTEGER;
+            // EstablishReference creates one Loan before the operation.
+            // Its access and source were checked by establish_reference.
+            match op.kind == |storage_ops|::OP_ESTABLISH_REFERENCE {
+                true -> {
+                    body.reference_obligation_count = body.reference_obligation_count +| 1;
+                },
+                false -> {}
+            };
             body.argument_end = op.argument_start +% op.argument_count;
             match direct_call(op.kind) {
                 true -> {
@@ -4972,7 +4981,7 @@ public machine proves_dispatch_arrival(
                     // Rust numbers arrivals by EdgeId after all calls and exits.
                     // Joins have no invariant row, but each edge passing runtime
                     // arguments still consumes one obligation.
-                    let prior: u64 = body.call_obligation_count +| body.crash_exit_count;
+                    let prior: u64 = body.call_obligation_count +| body.reference_obligation_count +| body.crash_exit_count;
                     let before: u64 = earlier_arrivals(table, body.first_block, body.block_count, edge.value, 0);
                     let slot: u64 = block_index(table, body, header.value, body.block_count);
                     edge.ok && edge.value != 0 && obligation.ok && obligation.value == prior +| before +| 1 && body.last_call_obligation <= prior

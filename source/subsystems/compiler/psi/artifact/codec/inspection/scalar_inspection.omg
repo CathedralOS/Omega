@@ -339,8 +339,10 @@ machine bodies(
                         @mutable summary.blocks,
                         heads
                     );
-                    let arrival_only: bool = machine_row.owns_obligations && !body.result_bound.present && !body.has_safety_obligations && !body.has_data_obligations
-                        && body.tail_count == 0 && body.crash_exit_count == 0 && !body.has_trapping_integer && body.call_obligation_count == 0;
+                    let needs_owner: bool = body.tail_count != 0 || body.call_obligation_count != 0 || body.reference_obligation_count != 0 || body.result_bound.present
+                        || body.has_data_obligations;
+                    let arrival_only: bool = machine_row.owns_obligations && !needs_owner && !body.has_safety_obligations && body.crash_exit_count == 0
+                        && !body.has_trapping_integer;
                     let declared_invariant: bool = invariant_offsets[owner - 1] != 0;
                     transition {
                         machine_row.entry_requires != (body.requirements.count != 0) -> false,
@@ -353,8 +355,7 @@ machine bodies(
                         // Rust mints Trap coverage obligations at trapping operations
                         // as well as explicit exits. A declaration alone is insufficient.
                         // Older scalar writers omitted owners for crash sites.
-                        (body.tail_count != 0 || body.call_obligation_count != 0 || body.result_bound.present || body.has_data_obligations) && !machine_row.owns_obligations ->
-                            false,
+                        needs_owner && !machine_row.owns_obligations -> false,
                         body.result_bound.present && invariant_offsets[owner - 1] != 0 -> false,
                         // Argument transfers already passed check_transfer. An explicit
                         // predicate still needs its own edge and substitution proof.
