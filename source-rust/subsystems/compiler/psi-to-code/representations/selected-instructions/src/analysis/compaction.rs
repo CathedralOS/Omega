@@ -250,16 +250,22 @@ fn prune_dead_metadata_inner(
                 live_slots.push(slot);
             }
         }
-        if live_slots.len() > 1 && !live_slots.windows(2).all(|pair| pair[0] < pair[1]) {
-            if !live_slots.is_sorted() {
-                live_slots.sort_unstable();
+        if live_slots.len() <= 8 {
+            function
+                .local_storage_slots
+                .retain(|slot| !is_prunable_slot(slot.id) || live_slots.contains(&slot.id));
+        } else {
+            if !live_slots.windows(2).all(|pair| pair[0] < pair[1]) {
+                if !live_slots.is_sorted() {
+                    live_slots.sort_unstable();
+                }
+                live_slots.dedup();
             }
-            live_slots.dedup();
-        }
 
-        function.local_storage_slots.retain(|slot| {
-            !is_prunable_slot(slot.id) || live_slots.binary_search(&slot.id).is_ok()
-        });
+            function.local_storage_slots.retain(|slot| {
+                !is_prunable_slot(slot.id) || live_slots.binary_search(&slot.id).is_ok()
+            });
+        }
     }
 
     // Also retain any register referenced by a surviving SpillAddress origin.
@@ -574,52 +580,111 @@ pub fn renumber_function(function: &mut SelectedFunction) {
     debug_assert!(function.ids_are_positions());
 }
 
-/// Compact bitset for dense `u32` instruction and virtual-register ids.
-struct DenseIdSet(Vec<u64>);
+/// Compact bitset for dense `u32` instruction, block, and virtual-register ids.
+/// Uses an inline `[u64; 4]` (256 bits) to avoid heap allocations for typical
+/// functions, promoting seamlessly to `Heap(Vec<u64>)` for larger id ranges.
+enum DenseIdSet {
+    Inline([u64; 4]),
+    Heap(Vec<u64>),
+}
 
 impl DenseIdSet {
+    const INLINE_WORDS: usize = 4;
+    const INLINE_BITS: usize = Self::INLINE_WORDS * 64;
+
     fn with_capacity(id_limit: usize) -> Self {
-        Self(vec![0; id_limit.div_ceil(64)])
+        if id_limit <= Self::INLINE_BITS {
+            Self::Inline([0; Self::INLINE_WORDS])
+        } else {
+            Self::Heap(vec![0; id_limit.div_ceil(64)])
+        }
     }
 
+    #[inline]
     fn insert(&mut self, id: u32) {
         let index = id as usize;
-        let word = index / 64;
-        if word >= self.0.len() {
-            self.0.resize(word + 1, 0);
+        let word = index >> 6;
+        let bit = 1u64 << (index & 63);
+        match self {
+            Self::Inline(words) => {
+                if word < Self::INLINE_WORDS {
+                    words[word] |= bit;
+                } else {
+                    let mut heap = vec![0u64; word + 1];
+                    heap[..Self::INLINE_WORDS].copy_from_slice(words);
+                    heap[word] |= bit;
+                    *self = Self::Heap(heap);
+                }
+            }
+            Self::Heap(words) => {
+                if word >= words.len() {
+                    words.resize(word + 1, 0);
+                }
+                words[word] |= bit;
+            }
         }
-        self.0[word] |= 1u64 << (index % 64);
     }
 
+    #[inline]
     fn contains(&self, id: u32) -> bool {
         let index = id as usize;
-        let word = index / 64;
-        self.0
-            .get(word)
-            .is_some_and(|bits| (bits & (1u64 << (index % 64))) != 0)
+        let word = index >> 6;
+        let bit = 1u64 << (index & 63);
+        match self {
+            Self::Inline(words) => word < Self::INLINE_WORDS && (words[word] & bit) != 0,
+            Self::Heap(words) => words.get(word).is_some_and(|bits| (bits & bit) != 0),
+        }
     }
 }
 
 /// New numbers for old block, instruction, or virtual-register ids, indexed by
-/// the old id. A reference to an id the function no longer defines is a broken
-/// function, so `get` panics on it as the map lookup it replaces did.
-struct DenseRenumbering(Vec<u32>);
+/// the old id. Uses inline storage for small functions (`<= 64` ids) to avoid
+/// heap allocations, falling back to `Heap(Vec<u32>)` for larger id spans.
+/// A reference to an id the function no longer defines is a broken function,
+/// so `get` panics on it as the map lookup it replaces did.
+enum DenseRenumbering {
+    Inline { slots: [u32; 64], len: usize },
+    Heap(Vec<u32>),
+}
 
 impl DenseRenumbering {
     const ABSENT: u32 = u32::MAX;
+    const INLINE_CAP: usize = 64;
 
     fn sized(old_ids: impl Iterator<Item = u32>) -> Self {
         let length = old_ids.max().map_or(0, |largest| largest as usize + 1);
-        Self(vec![Self::ABSENT; length])
+        if length <= Self::INLINE_CAP {
+            Self::Inline {
+                slots: [Self::ABSENT; Self::INLINE_CAP],
+                len: length,
+            }
+        } else {
+            Self::Heap(vec![Self::ABSENT; length])
+        }
     }
 
+    #[inline]
     fn assign(&mut self, old: u32, new: u32) {
         debug_assert_ne!(new, Self::ABSENT);
-        self.0[old as usize] = new;
+        match self {
+            Self::Inline { slots, .. } => slots[old as usize] = new,
+            Self::Heap(slots) => slots[old as usize] = new,
+        }
     }
 
+    #[inline]
     fn get(&self, old: u32) -> u32 {
-        let mapped = self.0.get(old as usize).copied().unwrap_or(Self::ABSENT);
+        let idx = old as usize;
+        let mapped = match self {
+            Self::Inline { slots, len } => {
+                if idx < *len {
+                    slots[idx]
+                } else {
+                    Self::ABSENT
+                }
+            }
+            Self::Heap(slots) => slots.get(idx).copied().unwrap_or(Self::ABSENT),
+        };
         assert_ne!(
             mapped,
             Self::ABSENT,
@@ -1127,5 +1192,43 @@ mod tests {
         assert_eq!(ooo_flags.len(), 40);
         assert!(ooo_flags[0]);
         assert!(!ooo_flags[10]);
+    }
+
+    #[test]
+    fn inline_and_heap_dense_id_set_and_renumbering_modes() {
+        // DenseIdSet inline (<= 256) and seamless promotion to heap on >= 256.
+        let mut set = DenseIdSet::with_capacity(64);
+        assert!(matches!(set, DenseIdSet::Inline(_)));
+        set.insert(0);
+        set.insert(63);
+        set.insert(255);
+        assert!(matches!(set, DenseIdSet::Inline(_)));
+        assert!(set.contains(0) && set.contains(63) && set.contains(255));
+        assert!(!set.contains(1) && !set.contains(256));
+
+        set.insert(300);
+        assert!(matches!(set, DenseIdSet::Heap(_)));
+        assert!(set.contains(0) && set.contains(63) && set.contains(255) && set.contains(300));
+        assert!(!set.contains(299) && !set.contains(512));
+
+        let mut big_set = DenseIdSet::with_capacity(400);
+        assert!(matches!(big_set, DenseIdSet::Heap(_)));
+        big_set.insert(399);
+        assert!(big_set.contains(399) && !big_set.contains(398));
+
+        // DenseRenumbering inline (<= 64) and heap (> 64).
+        let mut small_renum = DenseRenumbering::sized([0u32, 63u32].into_iter());
+        assert!(matches!(small_renum, DenseRenumbering::Inline { .. }));
+        small_renum.assign(0, 1);
+        small_renum.assign(63, 0);
+        assert_eq!(small_renum.get(0), 1);
+        assert_eq!(small_renum.get(63), 0);
+
+        let mut large_renum = DenseRenumbering::sized([10u32, 100u32].into_iter());
+        assert!(matches!(large_renum, DenseRenumbering::Heap(_)));
+        large_renum.assign(10, 0);
+        large_renum.assign(100, 1);
+        assert_eq!(large_renum.get(10), 0);
+        assert_eq!(large_renum.get(100), 1);
     }
 }
