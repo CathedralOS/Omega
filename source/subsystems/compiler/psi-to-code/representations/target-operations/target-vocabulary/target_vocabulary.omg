@@ -1,21 +1,28 @@
-// Canonical entrypoint facade for `target_operations_target_vocabulary`,
-// wiring all 12 direct modules (`arithmetic`, `boundary`, `calling`,
-// `calling_and_foreign_identity`, `execution_facts`, `fixed_activation`,
-// `identity_codec`, `operations`, `provenance`, `publication`,
-// `structural_identity`, and `values`).
+// Entry point and directory map for `target_vocabulary`:
+//
+// Root vocabulary:
+//   - `arithmetic.omg`  : closed integer/float arithmetic descriptors
+//   - `operations.omg`  : shared target operation forms
+//   - `values.omg`      : target operand and value descriptors
+//   - `publication.omg` : publication contracts and digests
+//
+// Sub-rooms (mirroring `target-vocabulary/src/`):
+//   - `calling/`  : call contracts, boundary realizations, and fixed activations
+//   - `facts/`    : execution facts and instruction provenance
+//   - `identity/` : identity codecs, calling/foreign identity, and structural identity
 
 use {wire}/hashes/digest_encoder.omg as de;
 use arithmetic.omg as tv_arith;
-use boundary.omg as tv_bnd;
-use calling.omg as tv_call;
-use calling_and_foreign_identity.omg as tv_cfi;
-use execution_facts.omg as tv_ef;
-use fixed_activation.omg as tv_fa;
-use identity_codec.omg as tv_idc;
+use calling/boundary.omg as tv_bnd;
+use calling/calling.omg as tv_call;
+use identity/calling_and_foreign_identity.omg as tv_cfi;
+use facts/execution_facts.omg as tv_ef;
+use calling/fixed_activation.omg as tv_fa;
+use identity/identity_codec.omg as tv_idc;
 use operations.omg as tv_ops;
-use provenance.omg as tv_prov;
+use facts/provenance.omg as tv_prov;
 use publication.omg as tv_pub;
-use structural_identity.omg as tv_sid;
+use identity/structural_identity.omg as tv_sid;
 use values.omg as tv_vals;
 
 public machine tv_is_fixed_integer_word(

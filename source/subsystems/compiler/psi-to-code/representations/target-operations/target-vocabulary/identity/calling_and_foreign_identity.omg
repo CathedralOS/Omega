@@ -4,7 +4,7 @@
 
 use {wire}/hashes/digest_encoder.omg as de;
 use arithmetic.omg as arith;
-use identity_codec.omg as idc;
+use identity/identity_codec.omg as idc;
 
 // --- CallingPolicy wire tags (calling.rs:33-44) ---
 public const POLICY_MICROSOFT_X64: u8 = 1u8;

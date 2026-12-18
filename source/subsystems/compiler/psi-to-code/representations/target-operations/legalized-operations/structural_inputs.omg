@@ -4,7 +4,7 @@
 
 use {target_vocabulary}/arithmetic.omg as arith;
 use {target_vocabulary}/operations.omg as ops;
-use {target_vocabulary}/calling.omg as callv;
+use {target_vocabulary}/calling/calling.omg as callv;
 
 // StructuralTypeShape kind tags (relevant to storage & primitive array queries).
 public const SHAPE_COMPOSITE: u8 = 0u8;
