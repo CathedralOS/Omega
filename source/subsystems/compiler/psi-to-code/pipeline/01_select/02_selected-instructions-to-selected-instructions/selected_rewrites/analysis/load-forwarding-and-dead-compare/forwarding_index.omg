@@ -27,59 +27,99 @@ public machine entry_less(
     a.instruction_id < b.instruction_id || (a.instruction_id == b.instruction_id && a.row_position < b.row_position)
 }
 
-// Sorts `(instruction_id, row_position)` pairs in place by `(instruction_id, row_position)`.
+// Sorts `(instruction_id, row_position)` pairs in place by `(instruction_id, row_position)`
+// using deterministic O(N log N) binary heapsort.
 public machine sort_instruction_rows(
     entries: @mutable [InstAccessEntry],
     count: u64
 )
     requires count <= entries.length
 {
-    match count <= 1u64 {
+    transition count <= 1u64 {
         true -> {},
-        _ -> outer(entries, 1u64, count)
-    }
-
-    machine outer(
-        entries: @mutable [InstAccessEntry],
-        i: u64,
-        n: u64
-    )
-        requires n <= entries.length && i >= 1u64 && i <= n
-        terminates by n - i
-    {
-        transition i < n {
-            true -> {
-                let key: InstAccessEntry = entries[i];
-                insert_step(entries, i, key);
-                outer(entries, i + 1u64, n)
-            },
-            _ -> {}
+        false -> {
+            build_max_heap(entries, count, count / 2u64);
+            extract_max_heap(entries, count);
         }
     }
 
-    machine insert_step(
-        entries: @mutable [InstAccessEntry],
-        pos: u64,
-        key: InstAccessEntry
+    machine sift_down_entry(
+        heap_entries: @mutable [InstAccessEntry],
+        heap_size: u64,
+        root_index: u64,
+        remaining_depth: u64
     )
-        requires pos < entries.length
-        terminates by pos
+        requires heap_size <= heap_entries.length && root_index < heap_size
+        terminates by remaining_depth
     {
-        transition pos > 0u64 {
+        transition remaining_depth > 0u64 {
+            false -> {},
             true -> {
-                let prev: InstAccessEntry = entries[pos - 1u64];
-                match entry_less(key, prev) {
+                let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+                match root_index < remaining_after_root {
+                    false -> {},
                     true -> {
-                        entries[pos] = prev;
-                        insert_step(entries, pos - 1u64, key)
-                    },
-                    _ -> {
-                        entries[pos] = key;
+                        let tail_count: u64 = remaining_after_root - root_index;
+                        let left_child: u64 = heap_size - tail_count;
+                        let largest_child: u64 = match tail_count > 1u64 {
+                            true -> {
+                                let right_child: u64 = heap_size - (tail_count - 1u64);
+                                match entry_less(heap_entries[left_child], heap_entries[right_child]) {
+                                    true -> right_child,
+                                    false -> left_child
+                                }
+                            },
+                            false -> left_child
+                        };
+                        match entry_less(heap_entries[root_index], heap_entries[largest_child]) {
+                            true -> {
+                                let saved: InstAccessEntry = heap_entries[root_index];
+                                heap_entries[root_index] = heap_entries[largest_child];
+                                heap_entries[largest_child] = saved;
+                                sift_down_entry(heap_entries, heap_size, largest_child, remaining_depth - 1u64)
+                            },
+                            false -> {}
+                        }
                     }
                 }
-            },
-            _ -> {
-                entries[0u64] = key;
+            }
+        }
+    }
+
+    machine build_max_heap(
+        heap_entries: @mutable [InstAccessEntry],
+        heap_size: u64,
+        remaining: u64
+    )
+        requires heap_size <= heap_entries.length && remaining <= heap_size
+        terminates by remaining
+    {
+        transition remaining == 0u64 {
+            true -> {},
+            false -> {
+                let start_index: u64 = remaining - 1u64;
+                sift_down_entry(heap_entries, heap_size, start_index, 64u64);
+                build_max_heap(heap_entries, heap_size, start_index)
+            }
+        }
+    }
+
+    machine extract_max_heap(
+        heap_entries: @mutable [InstAccessEntry],
+        heap_size: u64
+    )
+        requires heap_size <= heap_entries.length
+        terminates by heap_size
+    {
+        transition heap_size <= 1u64 {
+            true -> {},
+            false -> {
+                let last_index: u64 = heap_size - 1u64;
+                let saved: InstAccessEntry = heap_entries[0u64];
+                heap_entries[0u64] = heap_entries[last_index];
+                heap_entries[last_index] = saved;
+                sift_down_entry(heap_entries, last_index, 0u64, 64u64);
+                extract_max_heap(heap_entries, last_index)
             }
         }
     }
@@ -180,59 +220,113 @@ public machine lookup_instruction_rows(
     }
 }
 
-// Sorts constant carriers by `value_id` ascending (preserving duplicates to reject ambiguity).
+machine constant_carrier_less(
+    left_carrier: ConstantCarrier,
+    right_carrier: ConstantCarrier
+) -> bool {
+    match left_carrier.value_id != right_carrier.value_id {
+        true -> left_carrier.value_id < right_carrier.value_id,
+        false ->
+            match left_carrier.has_literal != right_carrier.has_literal {
+                true -> !left_carrier.has_literal && right_carrier.has_literal,
+                false -> left_carrier.literal < right_carrier.literal
+            }
+    }
+}
+
+// Sorts constant carriers by `value_id` ascending (preserving duplicates to reject ambiguity)
+// using deterministic O(N log N) binary heapsort.
 public machine sort_constant_carriers(
     carriers: @mutable [ConstantCarrier],
     count: u64
 )
     requires count <= carriers.length
 {
-    match count <= 1u64 {
+    transition count <= 1u64 {
         true -> {},
-        _ -> outer(carriers, 1u64, count)
-    }
-
-    machine outer(
-        carriers: @mutable [ConstantCarrier],
-        i: u64,
-        n: u64
-    )
-        requires n <= carriers.length && i >= 1u64 && i <= n
-        terminates by n - i
-    {
-        transition i < n {
-            true -> {
-                let key: ConstantCarrier = carriers[i];
-                insert_step(carriers, i, key);
-                outer(carriers, i + 1u64, n)
-            },
-            _ -> {}
+        false -> {
+            build_max_heap(carriers, count, count / 2u64);
+            extract_max_heap(carriers, count);
         }
     }
 
-    machine insert_step(
-        carriers: @mutable [ConstantCarrier],
-        pos: u64,
-        key: ConstantCarrier
+    machine sift_down_carrier(
+        heap_carriers: @mutable [ConstantCarrier],
+        heap_size: u64,
+        root_index: u64,
+        remaining_depth: u64
     )
-        requires pos < carriers.length
-        terminates by pos
+        requires heap_size <= heap_carriers.length && root_index < heap_size
+        terminates by remaining_depth
     {
-        transition pos > 0u64 {
+        transition remaining_depth > 0u64 {
+            false -> {},
             true -> {
-                let prev: ConstantCarrier = carriers[pos - 1u64];
-                match prev.value_id > key.value_id {
+                let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+                match root_index < remaining_after_root {
+                    false -> {},
                     true -> {
-                        carriers[pos] = prev;
-                        insert_step(carriers, pos - 1u64, key)
-                    },
-                    _ -> {
-                        carriers[pos] = key;
+                        let tail_count: u64 = remaining_after_root - root_index;
+                        let left_child: u64 = heap_size - tail_count;
+                        let largest_child: u64 = match tail_count > 1u64 {
+                            true -> {
+                                let right_child: u64 = heap_size - (tail_count - 1u64);
+                                match constant_carrier_less(heap_carriers[left_child], heap_carriers[right_child]) {
+                                    true -> right_child,
+                                    false -> left_child
+                                }
+                            },
+                            false -> left_child
+                        };
+                        match constant_carrier_less(heap_carriers[root_index], heap_carriers[largest_child]) {
+                            true -> {
+                                let saved: ConstantCarrier = heap_carriers[root_index];
+                                heap_carriers[root_index] = heap_carriers[largest_child];
+                                heap_carriers[largest_child] = saved;
+                                sift_down_carrier(heap_carriers, heap_size, largest_child, remaining_depth - 1u64)
+                            },
+                            false -> {}
+                        }
                     }
                 }
-            },
-            _ -> {
-                carriers[0u64] = key;
+            }
+        }
+    }
+
+    machine build_max_heap(
+        heap_carriers: @mutable [ConstantCarrier],
+        heap_size: u64,
+        remaining: u64
+    )
+        requires heap_size <= heap_carriers.length && remaining <= heap_size
+        terminates by remaining
+    {
+        transition remaining == 0u64 {
+            true -> {},
+            false -> {
+                let start_index: u64 = remaining - 1u64;
+                sift_down_carrier(heap_carriers, heap_size, start_index, 64u64);
+                build_max_heap(heap_carriers, heap_size, start_index)
+            }
+        }
+    }
+
+    machine extract_max_heap(
+        heap_carriers: @mutable [ConstantCarrier],
+        heap_size: u64
+    )
+        requires heap_size <= heap_carriers.length
+        terminates by heap_size
+    {
+        transition heap_size <= 1u64 {
+            true -> {},
+            false -> {
+                let last_index: u64 = heap_size - 1u64;
+                let saved: ConstantCarrier = heap_carriers[0u64];
+                heap_carriers[0u64] = heap_carriers[last_index];
+                heap_carriers[last_index] = saved;
+                sift_down_carrier(heap_carriers, last_index, 0u64, 64u64);
+                extract_max_heap(heap_carriers, last_index)
             }
         }
     }

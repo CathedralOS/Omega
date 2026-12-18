@@ -1689,3 +1689,90 @@ public machine test_unbounded_load_forwarding_admission_slices()
         }
     }
 }
+
+machine fill_reverse_inst_rows_80(
+    entries: @mutable [|fi|::InstAccessEntry],
+    cursor_index: u64
+)
+    requires entries.length >= 80u64 && cursor_index <= 80u64
+    terminates by 80u64 - cursor_index
+{
+    transition cursor_index == 80u64 {
+        true -> {},
+        false -> {
+            let reverse_slot: u64 = 79u64 - cursor_index;
+            entries[cursor_index] = |fi|::InstAccessEntry {
+                instruction_id: 100u32 + ((reverse_slot / 2u64) as u32),
+                row_position: reverse_slot
+            };
+            fill_reverse_inst_rows_80(entries, cursor_index + 1u64)
+        }
+    }
+}
+
+machine verify_sorted_inst_rows_80(
+    entries: @[|fi|::InstAccessEntry],
+    cursor_index: u64
+)
+    requires entries.length >= 80u64 && cursor_index <= 80u64
+    terminates by 80u64 - cursor_index
+    crashes? Trap
+{
+    transition cursor_index == 80u64 {
+        true -> {},
+        false -> {
+            require_true(entries[cursor_index].instruction_id == 100u32 + ((cursor_index / 2u64) as u32));
+            require_true(entries[cursor_index].row_position == cursor_index);
+            verify_sorted_inst_rows_80(entries, cursor_index + 1u64)
+        }
+    }
+}
+
+machine fill_reverse_constant_carriers_80(
+    carriers: @mutable [|fi|::ConstantCarrier],
+    cursor_index: u64
+)
+    requires carriers.length >= 80u64 && cursor_index <= 80u64
+    terminates by 80u64 - cursor_index
+{
+    transition cursor_index == 80u64 {
+        true -> {},
+        false -> {
+            let reverse_slot: u64 = 79u64 - cursor_index;
+            // Make value_id 110 duplicated (slots 10 and 11) to verify ambiguity rejection after heapsort.
+            let assigned_value_id: u32 = match reverse_slot == 11u64 {
+                true -> 110u32,
+                false -> 100u32 + (reverse_slot as u32)
+            };
+            carriers[cursor_index] = |fi|::ConstantCarrier {
+                value_id: assigned_value_id,
+                has_literal: true,
+                literal: 5000u64 + reverse_slot
+            };
+            fill_reverse_constant_carriers_80(carriers, cursor_index + 1u64)
+        }
+    }
+}
+
+public machine test_forwarding_index_heapsorts_80()
+    satisfies LoadForwardingAndDeadCompareTests::run
+    crashes? Trap
+{
+    mutable inst_rows: [|fi|::InstAccessEntry; 80];
+    fill_reverse_inst_rows_80(@mutable inst_rows[..], 0u64);
+    |fi|::sort_instruction_rows(@mutable inst_rows[..], 80u64);
+    verify_sorted_inst_rows_80(@inst_rows[..], 0u64);
+    let span_120: |fi|::RowSpan = |fi|::lookup_instruction_rows(@inst_rows[..], 80u64, 120u32);
+    require_true(span_120.start == 40u64 && span_120.len == 2u64);
+
+    mutable carriers: [|fi|::ConstantCarrier; 80];
+    fill_reverse_constant_carriers_80(@mutable carriers[..], 0u64);
+    |fi|::sort_constant_carriers(@mutable carriers[..], 80u64);
+
+    let unique_found: |cb|::OptU64 = |fi|::lookup_unique_constant(@carriers[..], 80u64, 179u32);
+    require_true(unique_found.some && unique_found.value == 5079u64);
+
+    // Duplicated value_id 110 must still be rejected as ambiguous after heapsort.
+    let dup_rejected: |cb|::OptU64 = |fi|::lookup_unique_constant(@carriers[..], 80u64, 110u32);
+    require_true(!dup_rejected.some);
+}
