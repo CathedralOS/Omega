@@ -857,6 +857,184 @@ public machine test_discovery_reduction_census()
     require_true(out_ext.hit_extent_limit && out_ext.site_count == 0u64);
 }
 
+machine fill_large_chain_rows(
+    out_rows: @mutable [|po|::SelectedRow],
+    idx: u64,
+    count: u64
+)
+    requires count <= out_rows.length && idx <= count && count <= 1024u64
+    terminates by count - idx
+{
+    match idx >= count {
+        true -> {},
+        false -> {
+            let id_u32: u32 = idx as u32;
+            out_rows[idx] = match idx < 2u64 {
+                true ->
+                    |po|::SelectedRow {
+                        instruction_id: id_u32,
+                        kind: |po|::KIND_CALL_SCALAR,
+                        left_use: |po|::NO_REGISTER,
+                        right_use: |po|::NO_REGISTER,
+                        defined_register: id_u32,
+                        clobber_mask: 0u64,
+                        implicit_use_mask: 0u64,
+                        is_movable_reduction: false,
+                        is_direct_scalar_call: true
+                    },
+                false ->
+                    |po|::SelectedRow {
+                        instruction_id: id_u32,
+                        kind: |po|::KIND_BITWISE_XOR_I64,
+                        left_use: (idx - 1u64) as u32,
+                        right_use: 0u32,
+                        defined_register: id_u32,
+                        clobber_mask: 1u64,
+                        implicit_use_mask: 0u64,
+                        is_movable_reduction: true,
+                        is_direct_scalar_call: false
+                    }
+            };
+            fill_large_chain_rows(out_rows, idx + 1u64, count)
+        }
+    }
+}
+
+machine fill_multi_block_chains(
+    out_blocks: @mutable [|disc|::DiscoveryBlockSpan],
+    out_rows: @mutable [|po|::SelectedRow],
+    blk: u64,
+    block_count: u64
+)
+    requires block_count <= out_blocks.length && blk <= block_count && block_count <= 64u64
+    requires block_count * 2u64 <= out_rows.length
+    terminates by block_count - blk
+{
+    match blk >= block_count {
+        true -> {},
+        false -> {
+            let base: u64 = blk * 2u64;
+            let base1: u64 = base + 1u64;
+            let reg_a: u32 = (base + 2u64) as u32;
+            let reg_b: u32 = (base + 3u64) as u32;
+            match base < out_rows.length && base1 < out_rows.length {
+                true -> {
+                    out_rows[base] = |po|::SelectedRow {
+                        instruction_id: base as u32,
+                        kind: |po|::KIND_BITWISE_XOR_I64,
+                        left_use: 0u32,
+                        right_use: 1u32,
+                        defined_register: reg_a,
+                        clobber_mask: 1u64,
+                        implicit_use_mask: 0u64,
+                        is_movable_reduction: true,
+                        is_direct_scalar_call: false
+                    };
+                    out_rows[base1] = |po|::SelectedRow {
+                        instruction_id: base1 as u32,
+                        kind: |po|::KIND_BITWISE_XOR_I64,
+                        left_use: reg_a,
+                        right_use: 1u32,
+                        defined_register: reg_b,
+                        clobber_mask: 1u64,
+                        implicit_use_mask: 0u64,
+                        is_movable_reduction: true,
+                        is_direct_scalar_call: false
+                    };
+                },
+                false -> {}
+            };
+            out_blocks[blk] = |disc|::DiscoveryBlockSpan {
+                block_id: blk as u32,
+                row_start: base,
+                row_count: 2u64,
+                term_use_a: reg_b,
+                term_use_b: |po|::NO_REGISTER
+            };
+            fill_multi_block_chains(out_blocks, out_rows, blk + 1u64, block_count)
+        }
+    }
+}
+
+public machine test_discovery_unbounded_slices_above_caps()
+    satisfies PressureOrderTests::run
+    crashes? Trap
+{
+    // 1. 80-register / 80-row single-block chain (> MAX_DISCOVERY_REGS=64, > MAX_DISCOVERY_ROWS=64).
+    mutable rows80: [|po|::SelectedRow; 80];
+    fill_large_chain_rows(@mutable rows80[..], 0u64, 80u64);
+    let blk1: [|disc|::DiscoveryBlockSpan; 1] = [|disc|::DiscoveryBlockSpan { block_id: 0u32, row_start: 0u64, row_count: 80u64, term_use_a: 79u32, term_use_b: |po|::NO_REGISTER }];
+    let empty_edges: [|disc|::EdgeUse; 0] = [];
+    mutable uses: [u32; 96];
+    mutable prod_block: [u32; 96];
+    mutable prod_pos: [u32; 96];
+    mutable chains: [|disc|::DiscoveryChain; 80];
+    mutable sites: [|disc|::ReductionSite; 48];
+
+    let out_clean: |disc|::DiscoveryOutcome = |disc|::scan_function_reductions_slices(
+        @blk1[..],
+        1u64,
+        @rows80[..],
+        @empty_edges[..],
+        0u64,
+        80u64,
+        |disc|::DISCOVERY_EXTENT_LIMIT,
+        |disc|::DISCOVERY_SITE_LIMIT,
+        @mutable uses[..],
+        @mutable prod_block[..],
+        @mutable prod_pos[..],
+        @mutable chains[..],
+        @mutable sites[..],
+        0u64
+    );
+    require_true(!out_clean.hit_extent_limit && !out_clean.hit_site_limit && out_clean.site_count == 1u64);
+    require_true(sites[0u64].root_instruction_id == 79u32 && sites[0u64].depth == 78u64 && !sites[0u64].shared && !sites[0u64].constrained);
+
+    // 2. Reuse dirty scratch slices via entrypoint with an external edge use on r40 and constrained row 50.
+    rows80[50u64].is_movable_reduction = false;
+    let shared_edges: [|disc|::EdgeUse; 1] = [|disc|::EdgeUse { register: 40u32, is_read_role: true }];
+    let out_sc: |disc|::DiscoveryOutcome = |po_ep|::po_scan_function_reductions_slices(
+        @blk1[..],
+        1u64,
+        @rows80[..],
+        @shared_edges[..],
+        1u64,
+        80u64,
+        out_clean.remaining_extent,
+        out_clean.remaining_sites,
+        @mutable uses[..],
+        @mutable prod_block[..],
+        @mutable prod_pos[..],
+        @mutable chains[..],
+        @mutable sites[..],
+        out_clean.site_count
+    );
+    require_true(!out_sc.hit_extent_limit && !out_sc.hit_site_limit && out_sc.site_count == 2u64);
+    require_true(sites[1u64].depth == 78u64 && sites[1u64].shared && sites[1u64].constrained);
+
+    // 3. 40-block function (> MAX_DISCOVERY_BLOCKS=32) with 2-row XOR chains in every block.
+    mutable blocks40: [|disc|::DiscoveryBlockSpan; 40];
+    fill_multi_block_chains(@mutable blocks40[..], @mutable rows80[..], 0u64, 40u64);
+    let out_multi: |disc|::DiscoveryOutcome = |po_ep|::po_scan_function_reductions_slices(
+        @blocks40[..],
+        40u64,
+        @rows80[..],
+        @empty_edges[..],
+        0u64,
+        84u64,
+        |disc|::DISCOVERY_EXTENT_LIMIT,
+        |disc|::DISCOVERY_SITE_LIMIT,
+        @mutable uses[..],
+        @mutable prod_block[..],
+        @mutable prod_pos[..],
+        @mutable chains[..],
+        @mutable sites[..],
+        0u64
+    );
+    require_true(!out_multi.hit_extent_limit && !out_multi.hit_site_limit && out_multi.site_count == 40u64);
+    require_true(sites[0u64].block_id == 0u32 && sites[0u64].depth == 2u64 && sites[39u64].block_id == 39u32 && sites[39u64].depth == 2u64);
+}
+
 public machine test_feedback_xor_exchange()
     satisfies PressureOrderTests::run
     crashes? Trap
