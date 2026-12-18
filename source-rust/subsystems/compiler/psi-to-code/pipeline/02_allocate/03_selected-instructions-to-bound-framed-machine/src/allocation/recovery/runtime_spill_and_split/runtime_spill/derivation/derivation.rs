@@ -213,7 +213,7 @@ impl RegisterInstructionSpan {
 use super::{
     BitsConversion, BlockDominance, RuntimeSpillError, RuntimeSpillSpanPolicy, SelfPassBackEdge,
     SpillWidth, StorageDefinition, StructuralArgumentUse, VictimLineage, next_instruction_id,
-    next_register_id, require_dominated_uses, slot, unit_effects,
+    next_register_id, require_defined_uses, require_dominated_uses, slot, unit_effects,
 };
 use register_environment::ValidatedTargetRegisterEnvironment;
 use register_model::{RegisterClassId, RegisterInstructionConstraint};
@@ -360,13 +360,30 @@ pub(crate) fn derive_runtime_spill_with_excluded_slots<'env>(
     if charged(steps)? > ceiling {
         return Err(RuntimeSpillError::WorkBudgetExceeded);
     }
-    require_dominated_uses(
-        dominance,
-        function_index,
-        function,
-        scanned.block_index,
-        &scanned.use_blocks,
-    )?;
+    if scanned.has_pre_origin_use_in_def_block
+        || require_dominated_uses(
+            dominance,
+            function_index,
+            function,
+            scanned.block_index,
+            &scanned.use_blocks,
+        )
+        .is_err()
+    {
+        if scanned.definitions.len() <= 1 {
+            return Err(RuntimeSpillError::UnsupportedUse);
+        }
+        require_defined_uses(
+            dominance,
+            function_index,
+            function,
+            &scanned.definitions,
+            &scanned.use_blocks,
+            &scanned.use_positions,
+            &scanned.retained_uses,
+            &scanned.structural_uses,
+        )?;
+    }
     let first_instruction =
         next_instruction_id(function).ok_or(RuntimeSpillError::IdentityOverflow)?;
     let first_register = next_register_id(function).ok_or(RuntimeSpillError::IdentityOverflow)?;

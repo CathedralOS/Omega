@@ -256,6 +256,141 @@ pub(crate) fn require_dominated_uses(
     Ok(())
 }
 
+/// Refuse a multi-definition runtime spill unless every path from the function
+/// entry to any reachable use passes through at least one storage definition
+/// before that use executes.
+///
+/// For a single-definition register whose origin dominates all uses,
+/// [`require_dominated_uses`] suffices. Multi-definition registers (such as
+/// loop-carried scalar registers initialized in a preheader and updated in a
+/// loop body) can legitimately use the value in the origin block before the
+/// origin instruction executes, or in sibling blocks dominated by another
+/// definition rather than the origin block.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn require_defined_uses(
+    dominance: &BlockDominance,
+    function_index: usize,
+    function: &SelectedFunction,
+    definitions: &[super::StorageDefinition],
+    use_blocks: &[usize],
+    use_positions: &[super::slot::BlockUsePositions],
+    retained_uses: &[(selected_instructions::SelectedInstructionId, u16)],
+    structural_uses: &[super::StructuralArgumentUse],
+) -> Result<(), RuntimeSpillError> {
+    if dominance.function != function_index || dominance.enter.len() != function.blocks.len() {
+        return Err(RuntimeSpillError::SourceMismatch);
+    }
+    let block_count = function.blocks.len();
+    let entry_index = function
+        .block_index(function.entry_block)
+        .ok_or(RuntimeSpillError::SourceMismatch)?;
+
+    // Earliest instruction index in each block strictly after which the
+    // spilled register is defined (0 for BlockStart, instruction_index + 1 for
+    // AfterInstruction / AfterUseDef).
+    let mut earliest_definition_position: Vec<Option<usize>> = vec![None; block_count];
+    for definition in definitions {
+        if definition.block_index >= block_count {
+            return Err(RuntimeSpillError::UnsupportedUse);
+        }
+        let position = match definition.position {
+            super::StoragePosition::BlockStart => 0,
+            super::StoragePosition::AfterInstruction(instruction_id)
+            | super::StoragePosition::AfterUseDef {
+                instruction: instruction_id,
+                ..
+            } => {
+                let instruction_index = function
+                    .blocks
+                    .instruction_index_in_block(definition.block_index, instruction_id)
+                    .ok_or(RuntimeSpillError::UnsupportedUse)?;
+                instruction_index
+                    .checked_add(1)
+                    .ok_or(RuntimeSpillError::IdentityOverflow)?
+            }
+        };
+        let slot = &mut earliest_definition_position[definition.block_index];
+        *slot = Some(slot.map_or(position, |existing| existing.min(position)));
+    }
+
+    let mut requires_live_in = vec![false; block_count];
+    for &block_index in use_blocks {
+        if block_index >= block_count {
+            return Err(RuntimeSpillError::UnsupportedUse);
+        }
+        let positions = &use_positions[block_index];
+        match earliest_definition_position[block_index] {
+            None => {
+                requires_live_in[block_index] = true;
+            }
+            Some(def_position) => {
+                let has_use_before_def = positions
+                    .unpinned
+                    .iter()
+                    .chain(&positions.pinned)
+                    .chain(&positions.dedicated)
+                    .any(|&use_index| use_index < def_position);
+                if has_use_before_def {
+                    requires_live_in[block_index] = true;
+                }
+            }
+        }
+    }
+    for &(instruction_id, _) in retained_uses {
+        let block_index = function
+            .blocks
+            .instruction_block(instruction_id)
+            .ok_or(RuntimeSpillError::UnsupportedUse)?;
+        let instruction_index = function
+            .blocks
+            .instruction_index_in_block(block_index, instruction_id)
+            .ok_or(RuntimeSpillError::UnsupportedUse)?;
+        if earliest_definition_position[block_index]
+            .is_none_or(|def_position| instruction_index < def_position)
+        {
+            requires_live_in[block_index] = true;
+        }
+    }
+    for pending in structural_uses {
+        if pending.block >= block_count {
+            return Err(RuntimeSpillError::UnsupportedUse);
+        }
+        if earliest_definition_position[pending.block] != Some(0) {
+            requires_live_in[pending.block] = true;
+        }
+    }
+
+    // Traverse every block reachable from entry without crossing any block
+    // that defines the register. If any such block requires the register live
+    // on entry, a path exists from entry to that use without a definition.
+    let mut visited_without_definition = vec![false; block_count];
+    let mut worklist = Vec::with_capacity(block_count.min(64));
+    visited_without_definition[entry_index] = true;
+    worklist.push(entry_index);
+    while let Some(block_index) = worklist.pop() {
+        if requires_live_in[block_index] {
+            return Err(RuntimeSpillError::UnsupportedUse);
+        }
+        if earliest_definition_position[block_index].is_some() {
+            continue;
+        }
+        for successor in super::control(&function.blocks[block_index].terminator)
+            .1
+            .into_iter()
+            .flatten()
+        {
+            let successor_index = function
+                .block_index(successor.block)
+                .ok_or(RuntimeSpillError::UnsupportedControlFlow)?;
+            if !visited_without_definition[successor_index] {
+                visited_without_definition[successor_index] = true;
+                worklist.push(successor_index);
+            }
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -250,7 +250,7 @@ fn local_location(
             }
             selected_instructions::SelectedMemoryAccessOrigin::Block(owner) => {
                 instruction.provenance != Default::default()
-                    || !matches!(
+                    || !(matches!(
                         owner_block.origin,
                         selected_instructions::SelectedBlockOrigin::Source(source)
                             | selected_instructions::SelectedBlockOrigin::Operation {
@@ -258,7 +258,7 @@ fn local_location(
                                 ..
                             }
                             if source == owner
-                    )
+                    ) || block_dominates_source_block(selected, owner_block.id, owner))
             }
             selected_instructions::SelectedMemoryAccessOrigin::Edge(_) => true,
         }
@@ -285,4 +285,200 @@ fn local_location(
     Ok(StructuralSourceLocation::Stack {
         byte_offset: u32::try_from(local.frame_offset_bytes).map_err(|_| Error::Overflow)?,
     })
+}
+
+/// Returns whether `dominator` dominates every `Source(owner)` / `Operation { source: owner, .. }`
+/// block in `selected` (e.g. when `LoopInvariantScalarMotion` hoists a pure `FrameAddress`
+/// from a loop header into its dominating preheader).
+fn block_dominates_source_block(
+    selected: &SelectedFunction,
+    dominator: selected_instructions::SelectedBlockId,
+    owner: BlockId,
+) -> bool {
+    let Some(entry_index) = selected.block_index(selected.entry_block) else {
+        return false;
+    };
+    let Some(dominator_index) = selected.block_index(dominator) else {
+        return false;
+    };
+    let is_owner_block = |block: &selected_instructions::SelectedBlock| {
+        matches!(
+            block.origin,
+            selected_instructions::SelectedBlockOrigin::Source(source)
+                | selected_instructions::SelectedBlockOrigin::Operation { source, .. }
+                if source == owner
+        )
+    };
+    if !selected.blocks.iter().any(is_owner_block) {
+        return false;
+    }
+    let mut visited = vec![false; selected.blocks.len()];
+    let mut worklist = Vec::with_capacity(selected.blocks.len().min(64));
+    if entry_index != dominator_index {
+        visited[entry_index] = true;
+        worklist.push(entry_index);
+    }
+    while let Some(block_index) = worklist.pop() {
+        if is_owner_block(&selected.blocks[block_index]) {
+            return false;
+        }
+        for successor in
+            selected_instructions::terminator_successors(&selected.blocks[block_index].terminator)
+        {
+            let Some(successor_index) = selected.block_index(successor.block) else {
+                return false;
+            };
+            if successor_index != dominator_index && !visited[successor_index] {
+                visited[successor_index] = true;
+                worklist.push(successor_index);
+            }
+        }
+    }
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use selected_instructions::{
+        SelectedBlock, SelectedBlockId, SelectedBlockOrigin, SelectedFunctionContracts,
+        SelectedInstruction, SelectedInstructionId, SelectedInstructionProvenance,
+        SelectedSuccessor, SelectedSuccessorRole, SelectedTerminator,
+    };
+    use semantic_vocabulary::{EdgeId, MachineId};
+    use std::sync::Arc;
+
+    fn make_terminator_instruction(id: u32, kind: SelectedInstructionKind) -> SelectedInstruction {
+        SelectedInstruction {
+            id: SelectedInstructionId(id),
+            kind,
+            constraint: register_model::RegisterConstraintKey::instruction(0),
+            operands: Vec::new(),
+            implicit_uses: Vec::new(),
+            implicit_defs: Vec::new(),
+            clobbers: Vec::new(),
+            provenance: SelectedInstructionProvenance::default(),
+        }
+    }
+
+    fn make_successor(target: u32, source_target: u64) -> SelectedSuccessor {
+        SelectedSuccessor {
+            role: SelectedSuccessorRole::Semantic,
+            psi_edge: Some(EdgeId::new(1).unwrap()),
+            source_target: BlockId::new(source_target).unwrap(),
+            block: SelectedBlockId(target),
+            work: Vec::new(),
+            bindings: Vec::new(),
+            structural_bindings: Vec::new(),
+            structural_case: None,
+        }
+    }
+
+    #[test]
+    fn hoisted_frame_address_dominator_admits_preheader_and_refuses_back_edge() {
+        let loop_header_source = BlockId::new(2).unwrap();
+        let function = SelectedFunction {
+            contracts: Arc::new(SelectedFunctionContracts {
+                machine: MachineId::new(1).unwrap(),
+                attachment: None,
+                provenance: target_vocabulary::TerminalPsiProvenance::default(),
+                structural: None,
+                structural_block_parameters: Vec::new(),
+                local_storage_slots: Vec::new(),
+                outgoing_arguments: Vec::new(),
+                calls: Vec::new(),
+                normalized_foreign_calls: Vec::new(),
+                memory_accesses: Vec::new(),
+                boundary_settlements: Vec::new(),
+                virtual_registers: Vec::new(),
+            }),
+            entry_block: SelectedBlockId(0),
+            blocks: vec![
+                // b0 (entry) -> b1 (EdgeTransfer preheader)
+                SelectedBlock {
+                    id: SelectedBlockId(0),
+                    origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                    instructions: Vec::new(),
+                    terminator: SelectedTerminator::Jump {
+                        instruction: make_terminator_instruction(1, SelectedInstructionKind::Jump),
+                        successor: make_successor(1, 2),
+                    },
+                },
+                // b1 (EdgeTransfer preheader for BlockId(2)) -> b2 (loop header)
+                SelectedBlock {
+                    id: SelectedBlockId(1),
+                    origin: SelectedBlockOrigin::EdgeTransfer {
+                        edge: EdgeId::new(1).unwrap(),
+                        target: loop_header_source,
+                    },
+                    instructions: Vec::new(),
+                    terminator: SelectedTerminator::Jump {
+                        instruction: make_terminator_instruction(2, SelectedInstructionKind::Jump),
+                        successor: make_successor(2, 2),
+                    },
+                },
+                // b2 (loop header, Source(BlockId(2))) -> {b3 (latch), b4 (exit)}
+                SelectedBlock {
+                    id: SelectedBlockId(2),
+                    origin: SelectedBlockOrigin::Source(loop_header_source),
+                    instructions: Vec::new(),
+                    terminator: SelectedTerminator::ConditionalBranch {
+                        instruction: make_terminator_instruction(3, SelectedInstructionKind::Jump),
+                        when_nonzero: make_successor(3, 3),
+                        when_zero: make_successor(4, 4),
+                    },
+                },
+                // b3 (back-edge latch) -> b2
+                SelectedBlock {
+                    id: SelectedBlockId(3),
+                    origin: SelectedBlockOrigin::EdgeTransfer {
+                        edge: EdgeId::new(2).unwrap(),
+                        target: loop_header_source,
+                    },
+                    instructions: Vec::new(),
+                    terminator: SelectedTerminator::Jump {
+                        instruction: make_terminator_instruction(4, SelectedInstructionKind::Jump),
+                        successor: make_successor(2, 2),
+                    },
+                },
+                // b4 (exit)
+                SelectedBlock {
+                    id: SelectedBlockId(4),
+                    origin: SelectedBlockOrigin::Source(BlockId::new(4).unwrap()),
+                    instructions: Vec::new(),
+                    terminator: SelectedTerminator::Return {
+                        psi_return_edge: EdgeId::new(3).unwrap(),
+                        instruction: make_terminator_instruction(
+                            5,
+                            SelectedInstructionKind::ReturnUnit,
+                        ),
+                    },
+                },
+            ]
+            .into(),
+        };
+
+        // Positive: entry (b0) and preheader (b1) dominate loop header BlockId(2).
+        assert!(block_dominates_source_block(
+            &function,
+            SelectedBlockId(0),
+            loop_header_source
+        ));
+        assert!(block_dominates_source_block(
+            &function,
+            SelectedBlockId(1),
+            loop_header_source
+        ));
+        // Negative: loop latch (b3) and exit (b4) do NOT dominate BlockId(2).
+        assert!(!block_dominates_source_block(
+            &function,
+            SelectedBlockId(3),
+            loop_header_source
+        ));
+        assert!(!block_dominates_source_block(
+            &function,
+            SelectedBlockId(4),
+            loop_header_source
+        ));
+    }
 }
