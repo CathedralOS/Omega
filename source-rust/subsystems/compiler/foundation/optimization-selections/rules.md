@@ -83,6 +83,16 @@ There is no debug/release bundle and no `O1`, `O2`, or `O3` alias.
 | `PgoBlockLayout` | FunctionRelativeLayout | Target-independent | Experimental | `--disable-optimization PgoBlockLayout` | Required |
 | `PostAllocPeephole` | FunctionRelativeLayout | Target-independent | Experimental | `--disable-optimization PostAllocPeephole` | Required |
 | `SelectedScalarCleanup` | SelectedLowering | Target-independent | Experimental | `--disable-optimization SelectedScalarCleanup` | Required |
+| `LoopLengthHoisting` | TargetOperations | Target-independent | Experimental | `--disable-optimization LoopLengthHoisting` | Required |
+| `InvariantBlockParameterElimination` | TargetOperations | Target-independent | Experimental | `--disable-optimization InvariantBlockParameterElimination` | Required |
+| `TargetTailCallOptimization` | TargetOperations | Target-independent | Experimental | `--disable-optimization TargetTailCallOptimization` | Required |
+| `TargetInstructionFusion` | TargetOperations | Target-independent | Experimental | `--disable-optimization TargetInstructionFusion` | Required |
+| `TargetScalarCleanup` | TargetOperations | Target-independent | Experimental | `--disable-optimization TargetScalarCleanup` | Required |
+| `WasmPostLoweringOptimizations` | TargetOperations | Target-independent | Experimental | `--disable-optimization WasmPostLoweringOptimizations` | Required |
+| `InterproceduralRegisterAllocation` | AllocationRecovery | Target-independent | Experimental | `--disable-optimization InterproceduralRegisterAllocation` | Required |
+| `ColdCallLiveRangeSplitting` | AllocationRecovery | Target-independent | Experimental | `--disable-optimization ColdCallLiveRangeSplitting` | Required |
+| `PostColoringCoalescing` | AllocationRecovery | Target-independent | Experimental | `--disable-optimization PostColoringCoalescing` | Required |
+| `TailCallTrampolineBypass` | FunctionRelativeLayout | Target-independent | Experimental | `--disable-optimization TailCallTrampolineBypass` | Required |
 <!-- exact-rule-inventory:end -->
 
 Rows follow numeric tag order. Every entry in the selection vocabulary has an

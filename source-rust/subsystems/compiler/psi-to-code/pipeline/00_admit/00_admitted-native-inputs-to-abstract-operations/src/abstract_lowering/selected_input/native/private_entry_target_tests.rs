@@ -99,6 +99,7 @@ fn checked_private_entry_recipe_cannot_rebind_target() {
             &NativeExecutionSelection {
                 x86_features: target::X86FeatureSet::EMPTY,
                 fuse_loops: false,
+                hoist_loop_lengths: false,
                 scope: None,
                 scalar_applications: None,
                 providers: &[],

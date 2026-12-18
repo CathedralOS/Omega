@@ -75,7 +75,7 @@ pub type FunctionRelativeLayoutRuleCatalogEntry =
 /// Thread destinations before choosing their branch widths. Elide jumps after shortening.
 /// PGO block layout and post-allocation peepholes apply during framed fragment emission
 /// across all target architectures.
-pub const FUNCTION_RELATIVE_LAYOUT_RULE_CATALOG: [FunctionRelativeLayoutRuleCatalogEntry; 5] = [
+pub const FUNCTION_RELATIVE_LAYOUT_RULE_CATALOG: [FunctionRelativeLayoutRuleCatalogEntry; 6] = [
     FunctionRelativeLayoutRuleCatalogEntry::new(
         Optimization::X86ThreadDirectBranches,
         Some(Architecture::X86_64),
@@ -90,6 +90,7 @@ pub const FUNCTION_RELATIVE_LAYOUT_RULE_CATALOG: [FunctionRelativeLayoutRuleCata
     ),
     FunctionRelativeLayoutRuleCatalogEntry::new(Optimization::PgoBlockLayout, None),
     FunctionRelativeLayoutRuleCatalogEntry::new(Optimization::PostAllocPeephole, None),
+    FunctionRelativeLayoutRuleCatalogEntry::new(Optimization::TailCallTrampolineBypass, None),
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -126,6 +127,7 @@ pub struct SelectedLayoutRules {
     pub elide_fallthrough_jumps: bool,
     pub pgo_block_layout: bool,
     pub post_alloc_peephole: bool,
+    pub tail_call_trampoline_bypass: bool,
 }
 
 /// Check every selected layout rule against the target before transforming a body.
@@ -169,6 +171,9 @@ pub fn selected_layout_rules(
             Optimization::PostAllocPeephole => {
                 rules.post_alloc_peephole = true;
             }
+            Optimization::TailCallTrampolineBypass => {
+                rules.tail_call_trampoline_bypass = true;
+            }
             _ => {}
         }
     }
@@ -203,6 +208,7 @@ mod tests {
                     elide_fallthrough_jumps: bits & 4 != 0,
                     pgo_block_layout: false,
                     post_alloc_peephole: false,
+                    tail_call_trampoline_bypass: false,
                 })
             );
             let expected = match phase.selections().as_slice().first() {
@@ -222,6 +228,7 @@ mod tests {
         let target_independent = OptimizationSelections::new([
             Optimization::PgoBlockLayout,
             Optimization::PostAllocPeephole,
+            Optimization::TailCallTrampolineBypass,
         ])
         .unwrap()
         .project_phase(OptimizationExecutionPhase::FunctionRelativeLayout);
@@ -231,6 +238,7 @@ mod tests {
                 Ok(SelectedLayoutRules {
                     pgo_block_layout: true,
                     post_alloc_peephole: true,
+                    tail_call_trampoline_bypass: true,
                     ..Default::default()
                 })
             );

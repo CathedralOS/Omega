@@ -416,6 +416,7 @@ pub(crate) fn select_function(
         Some(&builder.transport.byte_slice_aliases),
         &absorbed_branch_constants,
         scoped_ranges,
+        input.signed_power_of_two_remainder,
     );
     structural::entry(function, source, hardware_entry, environment, &mut builder)?;
     if let Some(hardware_entry) = hardware_entry {
@@ -1266,14 +1267,20 @@ pub(crate) fn select_function(
     };
     let mut fact_tracking =
         fact_transport::SelectionFactTracking::from_builder(&builder.definitions, &selected);
-    let dissolved = crate::instruction_selection::selection::shared_parameters::share(
-        function,
-        &mut selected,
-        &builder.edge_work,
-        &owned_copies,
-        constraints,
-        catalog,
-    )?;
+    let dissolved = if input.target_scalar_cleanup {
+        Some(
+            crate::instruction_selection::selection::shared_parameters::share(
+                function,
+                &mut selected,
+                &builder.edge_work,
+                &owned_copies,
+                constraints,
+                catalog,
+            )?,
+        )
+    } else {
+        None
+    };
     crate::instruction_selection::selection::edge_transfers::prepare(
         function,
         &mut selected,
@@ -1283,57 +1290,67 @@ pub(crate) fn select_function(
         builder.edge_work,
         builder.allow_vector128_copy,
     )?;
-    crate::instruction_selection::selection::shared_parameters::drop_copies_with_register_flags(
-        &mut selected,
-        dissolved,
-        &mut fact_tracking.canonical_registers,
-    );
-    crate::instruction_selection::selection::jump_contraction::contract_with_tracking(
-        &mut selected,
-        constraints,
-        catalog,
-        &mut fact_tracking,
-    )?;
-    tail_call::promote_with_register_flags(
-        &mut selected,
-        source,
-        hardware_entry,
-        environment,
-        &mut fact_tracking.canonical_registers,
-    )?;
-    crate::instruction_selection::selection::view_descriptor_loads::cleanup_for_target_with_register_flags(
-        &mut selected,
-        environment.target(),
-        &mut fact_tracking.canonical_registers,
-    );
-    crate::instruction_selection::selection::jump_contraction::forward_fixed_views_with_register_flags(
-        &mut selected,
-        environment.physical(),
-        &mut fact_tracking.canonical_registers,
-    );
-    crate::instruction_selection::selection::jump_contraction::fuse_compare_zero_branches(
-        &mut selected,
-        constraints,
-        catalog,
-    )?;
-    crate::instruction_selection::selection::jump_contraction::fuse_multiply_add_with_register_flags(
-        &mut selected,
-        constraints,
-        catalog,
-        &mut fact_tracking.canonical_registers,
-    )?;
-    crate::instruction_selection::selection::jump_contraction::fuse_rotate_right_with_register_flags(
-        &mut selected,
-        constraints,
-        catalog,
-        &mut fact_tracking.canonical_registers,
-    )?;
-    crate::instruction_selection::selection::shifted_alu_fusion::fuse_shifted_alu_with_register_flags(
-        &mut selected,
-        constraints,
-        catalog,
-        &mut fact_tracking.canonical_registers,
-    )?;
+    if let Some(dissolved) = dissolved {
+        crate::instruction_selection::selection::shared_parameters::drop_copies_with_register_flags(
+            &mut selected,
+            dissolved,
+            &mut fact_tracking.canonical_registers,
+        );
+    }
+    if input.target_scalar_cleanup {
+        crate::instruction_selection::selection::jump_contraction::contract_with_tracking(
+            &mut selected,
+            constraints,
+            catalog,
+            &mut fact_tracking,
+        )?;
+    }
+    if input.target_tail_call_optimization {
+        tail_call::promote_with_register_flags(
+            &mut selected,
+            source,
+            hardware_entry,
+            environment,
+            &mut fact_tracking.canonical_registers,
+        )?;
+    }
+    if input.target_scalar_cleanup {
+        crate::instruction_selection::selection::view_descriptor_loads::cleanup_for_target_with_register_flags(
+            &mut selected,
+            environment.target(),
+            &mut fact_tracking.canonical_registers,
+        );
+        crate::instruction_selection::selection::jump_contraction::forward_fixed_views_with_register_flags(
+            &mut selected,
+            environment.physical(),
+            &mut fact_tracking.canonical_registers,
+        );
+    }
+    if input.target_instruction_fusion {
+        crate::instruction_selection::selection::jump_contraction::fuse_compare_zero_branches(
+            &mut selected,
+            constraints,
+            catalog,
+        )?;
+        crate::instruction_selection::selection::jump_contraction::fuse_multiply_add_with_register_flags(
+            &mut selected,
+            constraints,
+            catalog,
+            &mut fact_tracking.canonical_registers,
+        )?;
+        crate::instruction_selection::selection::jump_contraction::fuse_rotate_right_with_register_flags(
+            &mut selected,
+            constraints,
+            catalog,
+            &mut fact_tracking.canonical_registers,
+        )?;
+        crate::instruction_selection::selection::shifted_alu_fusion::fuse_shifted_alu_with_register_flags(
+            &mut selected,
+            constraints,
+            catalog,
+            &mut fact_tracking.canonical_registers,
+        )?;
+    }
     // Selection's x86 packed memory forms emit VEX, which the hosted
     // x86 baseline does not promise. Hosted AArch64 profiles guarantee NEON.
     let has_neon = matches!(

@@ -53,6 +53,7 @@ fn place_block_spans(
 
 pub(crate) fn place_fixed_frame(
     fragments: &FunctionFragmentEmissionPlan,
+    tail_call_trampoline_bypass: bool,
 ) -> Result<RelocationFreeTextSectionPlacement, RelocationFreeTextSectionPlacementError> {
     let section_alignment = match fragments.target.architecture {
         Architecture::Aarch64 => 4,
@@ -89,7 +90,11 @@ pub(crate) fn place_fixed_frame(
     let semantic_entry_offset = offsets
         .get(fragments.entry)
         .ok_or(RelocationFreeTextSectionPlacementError::MissingSemanticEntry(fragments.entry))?;
-    let trampolines = direct_tail_call_trampolines(fragments);
+    let trampolines = if tail_call_trampoline_bypass {
+        direct_tail_call_trampolines(fragments)
+    } else {
+        Vec::new()
+    };
     let mut bytes = Vec::with_capacity(
         usize::try_from(next_offset)
             .map_err(|_| RelocationFreeTextSectionPlacementError::OffsetOverflow)?,

@@ -26,7 +26,7 @@ pub(super) enum Mode {
 
 impl Mode {
     pub(super) fn selected(search: RecoverySearch) -> Option<Self> {
-        if search != RecoverySearch::default() {
+        if search.has_frontier_search() {
             return Some(Self::Compare(search));
         }
         #[cfg(feature = "allocation-research")]
@@ -37,6 +37,7 @@ impl Mode {
                 obstruction: true,
                 rematerialize: true,
                 simultaneous: false,
+                ..Default::default()
             })),
             "predict" => Some(Self::Predict),
             _ => None,
@@ -656,6 +657,7 @@ mod tests {
                     obstruction: false,
                     rematerialize: false,
                     simultaneous: true,
+                    ..Default::default()
                 }),
                 &proof,
                 |route, plan| match route {
@@ -697,6 +699,7 @@ mod tests {
                     obstruction: true,
                     rematerialize: true,
                     simultaneous: false,
+                    ..Default::default()
                 }),
                 &example(),
                 |_, _| {
@@ -720,6 +723,7 @@ mod tests {
                 obstruction: true,
                 rematerialize: true,
                 simultaneous: false,
+                ..Default::default()
             }),
             &proof,
             |route, _| {

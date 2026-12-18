@@ -9,7 +9,7 @@ use optimization-selections/selections.omg as sel;
 
 public data OptSelTestBufs {
     dde: |dde|::DomainDigestEncoder;
-    tags: [u8; 66];
+    tags: [u8; 76];
     tags9: [u8; 9];
     enc_buf: [u8; 32];
     name_buf: [u8; 128];
@@ -186,7 +186,7 @@ public machine test_psi_selections_codec_and_errors(
     require_true(wrong.status == |psi|::PSI_DEC_WRONG_MAGIC);
 }
 
-// 2. Authoritative 69-rule vocabulary has unique nonempty names and round-trips by name.
+// 2. Authoritative 76-rule vocabulary has unique nonempty names and round-trips by name.
 public machine test_authoritative_vocabulary(
     bufs: @mutable OptSelTestBufs
 )
@@ -201,11 +201,11 @@ public machine test_authoritative_vocabulary(
         bufs: @mutable OptSelTestBufs,
         tag: u8
     )
-        requires tag >= 1u8 && tag <= 67u8
+        requires tag >= 1u8 && tag <= 77u8
         crashes? Trap
-        terminates by 67u8 - tag
+        terminates by 77u8 - tag
     {
-        transition tag <= 66u8 {
+        transition tag <= 76u8 {
             true -> {
                 let nlen: u64 = |cat|::opt_name_len(tag);
                 require_true(nlen > 0u64 && nlen <= 128u64);
@@ -401,11 +401,11 @@ public machine test_phase_psi_and_post_terminal_projections(
     machine check_post_terminal_all(
         tag: u8
     )
-        requires tag >= 1u8 && tag <= 67u8
+        requires tag >= 1u8 && tag <= 77u8
         crashes? Trap
-        terminates by 67u8 - tag
+        terminates by 77u8 - tag
     {
-        transition tag <= 66u8 {
+        transition tag <= 76u8 {
             true -> {
                 let single: |sel|::OptimizationSelections = |sel|::OptimizationSelections { mask: |cat|::opt_bit(tag) };
                 let res: |sel|::PostTerminalBuildResult = |sel|::post_terminal_selections_new(single);
@@ -430,17 +430,17 @@ public machine test_every_rule_phase_projection(
     satisfies OptSelTests::run
     crashes? Trap
 {
-    require_true(|cat|::OPT_COUNT == bufs.tags.length && |cat|::OPT_COUNT == 66u64);
+    require_true(|cat|::OPT_COUNT == bufs.tags.length && |cat|::OPT_COUNT == 76u64);
     check_rule(1u8);
 
     machine check_rule(
         tag: u8
     )
-        requires tag >= 1u8 && tag <= 67u8
+        requires tag >= 1u8 && tag <= 77u8
         crashes? Trap
-        terminates by 67u8 - tag
+        terminates by 77u8 - tag
     {
-        transition tag <= 66u8 {
+        transition tag <= 76u8 {
             false -> {},
             true -> {
                 let bit: u128 = 1u128 <<% (tag as u128);

@@ -145,6 +145,7 @@ pub(crate) fn lower_selected_module(
     scalar_applications: Option<&psi_scalar_applications::ScalarApplicationValues>,
     layouts: Option<&psi_target_layouts::AdmittedTargetLayouts>,
     fuse_loops: bool,
+    hoist_loop_lengths: bool,
 ) -> Result<AbstractOperationPlan, LoweringError> {
     let module = closed.module();
     if !module.scalars.scalar_applications.conditions.is_empty() && scalar_applications.is_none() {
@@ -235,8 +236,10 @@ pub(crate) fn lower_selected_module(
     if fuse_loops {
         loop_fusion::fuse_tail_chained_loop_machines(&mut functions, entry);
     }
-    for function in &mut functions {
-        loop_lengths::hoist(function);
+    if hoist_loop_lengths {
+        for function in &mut functions {
+            loop_lengths::hoist(function);
+        }
     }
     Ok(AbstractOperationPlan {
         psi: closed.identity(),

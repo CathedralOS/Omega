@@ -26,6 +26,7 @@ pub(crate) fn lower_default_entry(
         None,
         None,
         false,
+        false,
     )
     .map_err(ArtifactLoweringError::Lowering)?;
     verified_optimization_input::VerifiedPsiOptimizationInput::lowered(
@@ -48,6 +49,7 @@ pub fn admit_native_realization<'execution>(
         &NativeExecutionSelection {
             x86_features: target::X86FeatureSet::EMPTY,
             fuse_loops: false,
+            hoist_loop_lengths: false,
             scope: None,
             scalar_applications: None,
             providers: request.providers.checked_adapters,

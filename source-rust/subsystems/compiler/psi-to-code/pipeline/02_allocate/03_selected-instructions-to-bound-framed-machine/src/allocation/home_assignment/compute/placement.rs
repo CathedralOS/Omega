@@ -42,6 +42,7 @@ pub(crate) struct PlacementScratch {
     selection_tree_u64: PackedSelectionTree<u64>,
     selection_tree_u128: PackedSelectionTree<u128>,
     used_preserved: Vec<bool>,
+    pub(crate) post_coloring_coalescing: bool,
 }
 
 pub(crate) fn compute_function(
@@ -295,13 +296,15 @@ fn assign_with_scratch(
         }
     }
     unplaced.resolve(function, &domains, &scratch.conflicts, &mut scratch.homes)?;
-    recolor::coalesce(
-        &domains,
-        &scratch.conflicts,
-        &mut scratch.homes,
-        &scratch.affinities,
-        &preference,
-    );
+    if scratch.post_coloring_coalescing {
+        recolor::coalesce(
+            &domains,
+            &scratch.conflicts,
+            &mut scratch.homes,
+            &scratch.affinities,
+            &preference,
+        );
+    }
     Ok(assemble_homes(legality, &scratch.homes))
 }
 

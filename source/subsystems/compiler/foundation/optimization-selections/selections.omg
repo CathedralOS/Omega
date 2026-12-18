@@ -80,7 +80,7 @@ public machine opt_selections_contains(
     sel: OptimizationSelections,
     tag: u8
 ) -> bool {
-    match tag >= 1u8 && tag <= 66u8 {
+    match tag >= 1u8 && tag <= 76u8 {
         true -> (sel.mask & |cat|::opt_bit(tag)) != 0u128,
         _ -> false
     }
@@ -105,7 +105,7 @@ public machine opt_selections_partition_subtract(
 public machine opt_selections_count(
     sel: OptimizationSelections
 ) -> u64
-    ensures result <= 66u64
+    ensures result <= 76u64
 {
     count_loop(sel.mask & |cat|::OPT_ALL_MASK, 0u64, 0u64)
 
@@ -114,11 +114,11 @@ public machine opt_selections_count(
         step_index: u64,
         acc: u64
     ) -> u64
-        requires step_index <= 66u64 && acc <= step_index
-        ensures result <= 66u64
-        terminates by 66u64 - step_index
+        requires step_index <= 76u64 && acc <= step_index
+        ensures result <= 76u64
+        terminates by 76u64 - step_index
     {
-        transition mask != 0u128 && step_index < 66u64 {
+        transition mask != 0u128 && step_index < 76u64 {
             true -> count_loop(mask & (mask - 1u128), step_index + 1u64, acc + 1u64),
             _ -> acc
         }
@@ -129,10 +129,10 @@ machine first_set_opt_tag(
     mask: u128,
     tag: u8
 ) -> u8
-    requires tag >= 1u8 && tag <= 67u8
-    terminates by 67u8 - tag
+    requires tag >= 1u8 && tag <= 77u8
+    terminates by 77u8 - tag
 {
-    transition tag <= 66u8 {
+    transition tag <= 76u8 {
         true ->
             match (mask & |cat|::opt_bit(tag)) != 0u128 {
                 true -> tag,
@@ -159,7 +159,7 @@ public machine opt_selections_from_tags(
         transition tag_index < tags.length {
             true -> {
                 let tag: u8 = tags[tag_index];
-                match tag >= 1u8 && tag <= 66u8 {
+                match tag >= 1u8 && tag <= 76u8 {
                     true -> {
                         let bit: u128 = |cat|::opt_bit(tag);
                         let next_dups: u128 = match (mask & bit) != 0u128 {
@@ -197,8 +197,8 @@ public machine opt_selections_to_tags(
     sel: OptimizationSelections,
     out: @mutable [u8]
 ) -> u64
-    requires out.length >= 66u64
-    ensures result <= 66u64
+    requires out.length >= 76u64
+    ensures result <= 76u64
 {
     emit(sel.mask & |cat|::OPT_ALL_MASK, 1u8, out, 0u64)
 
@@ -208,13 +208,13 @@ public machine opt_selections_to_tags(
         out: @mutable [u8],
         pos: u64
     ) -> u64
-        requires tag >= 1u8 && tag <= 67u8
+        requires tag >= 1u8 && tag <= 77u8
         requires pos <= (tag - 1u8) as u64
-        requires out.length >= 66u64
-        ensures result <= 66u64
-        terminates by 67u8 - tag
+        requires out.length >= 76u64
+        ensures result <= 76u64
+        terminates by 77u8 - tag
     {
-        transition tag <= 66u8 {
+        transition tag <= 76u8 {
             true ->
                 match (mask & |cat|::opt_bit(tag)) != 0u128 {
                     true -> {
@@ -248,10 +248,10 @@ public machine opt_selections_identity(
         mask: u128,
         tag: u8
     )
-        requires tag >= 1u8 && tag <= 67u8
-        terminates by 67u8 - tag
+        requires tag >= 1u8 && tag <= 77u8
+        terminates by 77u8 - tag
     {
-        transition tag <= 66u8 {
+        transition tag <= 76u8 {
             true -> {
                 match (mask & |cat|::opt_bit(tag)) != 0u128 {
                     true -> |cat|::opt_feed_name_to_digest(enc, tag),

@@ -16,6 +16,7 @@ pub struct VerifiedNativeArtifactInput {
 pub struct NativeExecutionSelection<'request> {
     pub x86_features: target::X86FeatureSet,
     pub fuse_loops: bool,
+    pub hoist_loop_lengths: bool,
     pub scope: Option<&'request crate::abstract_lowering::NativeExecutionScope>,
     pub scalar_applications: Option<super::NativeScalarApplications<'request>>,
     pub providers: &'request [crate::abstract_lowering::SelectedProviderAdapter],
@@ -31,11 +32,13 @@ impl<'request> NativeExecutionSelection<'request> {
         plans: &'request build_providers::selections::SelectedProviderPlanFacts,
         x86_features: target::X86FeatureSet,
         fuse_loops: bool,
+        hoist_loop_lengths: bool,
         scalar_applications: Option<super::NativeScalarApplications<'request>>,
     ) -> Self {
         Self {
             x86_features,
             fuse_loops,
+            hoist_loop_lengths,
             scope: Some(scope),
             scalar_applications,
             providers: scope.local_adapters(),
@@ -233,6 +236,7 @@ impl<'request> NativeScopePreparation<'request> {
             scalar_applications.map(AdmittedScalarApplications::values),
             Some(&layouts),
             selection.fuse_loops,
+            selection.hoist_loop_lengths,
         )
         .map_err(ArtifactLoweringError::Lowering)?;
         let optimization_input = VerifiedPsiOptimizationInput::lowered(

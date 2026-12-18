@@ -511,6 +511,7 @@ pub fn prepare_fixture_execution_plan(
         // These raw-plan unit controls do not model an optimization run.
         optimization_core::OptimizationSelections::default().identity(),
         standalone_budget(),
+        false,
     )
 }
 

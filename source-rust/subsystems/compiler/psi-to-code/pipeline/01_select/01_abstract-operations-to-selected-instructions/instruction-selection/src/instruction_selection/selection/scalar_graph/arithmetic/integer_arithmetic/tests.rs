@@ -1978,6 +1978,7 @@ fn scoped_ranges_fold_saturating_comparisons_only_inside_the_proved_bound() {
                 None,
                 &[],
                 scoped,
+                false,
             );
             let folded = analysis.static_compare(&function.blocks[0].instructions[3]);
             assert_eq!(

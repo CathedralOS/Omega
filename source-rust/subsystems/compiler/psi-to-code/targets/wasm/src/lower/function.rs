@@ -53,6 +53,7 @@ pub(crate) fn lower_plan_functions(
     arena: &mut MemoryArena,
     stack_limit: u64,
     types: &mut Vec<FuncType>,
+    post_lowering_optimizations: bool,
 ) -> Result<
     (
         Vec<DefinedFunction>,
@@ -238,9 +239,11 @@ pub(crate) fn lower_plan_functions(
         defined_funcs.push(def);
     }
     defined_funcs.extend(worker_step_defs);
-    super::rotate::select_rotates(&mut defined_funcs, types, imported_count);
-    super::arithmetic::expose_arithmetic(&mut defined_funcs, types, imported_count);
-    super::reductions::lower_reductions(&mut defined_funcs, types, arena.is_shared);
+    if post_lowering_optimizations {
+        super::rotate::select_rotates(&mut defined_funcs, types, imported_count);
+        super::arithmetic::expose_arithmetic(&mut defined_funcs, types, imported_count);
+        super::reductions::lower_reductions(&mut defined_funcs, types, arena.is_shared);
+    }
 
     Ok((defined_funcs, fn_metas, table_entries))
 }

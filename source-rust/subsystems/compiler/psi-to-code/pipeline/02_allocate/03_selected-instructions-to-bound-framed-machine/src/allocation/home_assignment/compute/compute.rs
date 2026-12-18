@@ -40,6 +40,7 @@ pub(crate) struct FunctionHomeReuse {
     failures: Vec<Option<ReusableFunctionFailure>>,
     pressure: Vec<RegisterHomeError>,
     ipra: ipra::IpraClobberTable,
+    ipra_enabled: bool,
     scratch: PlacementScratch,
 }
 
@@ -57,6 +58,15 @@ struct ReusableFunctionFailure {
 }
 
 impl FunctionHomeReuse {
+    pub(crate) fn with_options(ipra_enabled: bool, post_coloring_coalescing: bool) -> Self {
+        let mut reuse = Self {
+            ipra_enabled,
+            ..Self::default()
+        };
+        reuse.scratch.post_coloring_coalescing = post_coloring_coalescing;
+        reuse
+    }
+
     pub(crate) fn ipra(&self) -> &ipra::IpraClobberTable {
         &self.ipra
     }
@@ -366,7 +376,8 @@ pub(crate) fn compute_terminal_register_homes(
         }
     }
 
-    let ipra_ctx = (count >= 2 && selected_plan.functions.len() == count)
+    let ipra_enabled = reuse.as_deref().is_some_and(|reuse| reuse.ipra_enabled);
+    let ipra_ctx = (ipra_enabled && count >= 2 && selected_plan.functions.len() == count)
         .then(|| {
             ipra::IpraContext::for_environment(
                 environment,

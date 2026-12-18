@@ -182,6 +182,32 @@ pub(crate) fn recover_single_function(
     availability: &ValidatedAllocatorAvailability,
     budget: OptimizationWorkBudget,
 ) -> Result<SingleFunctionRecovered, RuntimeSpillAllocationError> {
+    recover_single_function_with_search(
+        func_idx,
+        initial_program,
+        initial_facts,
+        initial_failure,
+        pending_pressure,
+        environment,
+        availability,
+        budget,
+        Default::default(),
+    )
+}
+
+#[cfg(test)]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn recover_single_function_with_search(
+    func_idx: usize,
+    initial_program: selected_instructions::SelectedProgram,
+    initial_facts: UnsealedRecoveryFacts,
+    initial_failure: crate::allocation::RegisterHomeError,
+    pending_pressure: Vec<crate::allocation::RegisterHomeError>,
+    environment: &register_environment::ValidatedTargetRegisterEnvironment,
+    availability: &ValidatedAllocatorAvailability,
+    budget: OptimizationWorkBudget,
+    search: selected_instruction_analyses::RecoverySearch,
+) -> Result<SingleFunctionRecovered, RuntimeSpillAllocationError> {
     recover_with_callees(
         func_idx,
         initial_program,
@@ -192,7 +218,7 @@ pub(crate) fn recover_single_function(
         availability,
         budget,
         None,
-        Default::default(),
+        search,
     )
 }
 
@@ -230,6 +256,7 @@ pub(super) fn recover_with_callees(
             allow_shared,
             &mut spilled,
             priorities,
+            search,
         );
         (result, spilled)
     };
@@ -298,6 +325,7 @@ pub(super) fn recover_with_callees(
                 false,
                 &mut retry_spilled,
                 &[],
+                search,
             )
         }
         (Err(error), _) => Err(error),
@@ -398,13 +426,15 @@ fn recover_single_function_pass(
     allow_shared: bool,
     performed_spill: &mut bool,
     priorities: &[VirtualRegisterId],
+    search: selected_instruction_analyses::RecoverySearch,
 ) -> Result<SingleFunctionRecovered, RuntimeSpillAllocationError> {
     #[cfg(feature = "allocation-research")]
     super::trace::event(format_args!(
         "pass function={func_idx} local={} shared={allow_shared}",
         matches!(scope, RewriteScope::FailedDomain)
     ));
-    let mut home_reuse = FunctionHomeReuse::default();
+    let mut home_reuse =
+        FunctionHomeReuse::with_options(search.ipra, search.post_coloring_coalescing);
     let mut recorded = Vec::new();
     // Allow a trial to resolve the initial backlog, but bound additional
     // rewrites. The ordinary pass remains the fallback.
@@ -650,7 +680,8 @@ fn recover_single_function_pass(
         } else {
             None
         };
-        let cold_split = if allow_shared
+        let cold_split = if search.cold_call_split
+            && allow_shared
             && batch.is_none()
             && split.is_none()
             && before_use.is_none()

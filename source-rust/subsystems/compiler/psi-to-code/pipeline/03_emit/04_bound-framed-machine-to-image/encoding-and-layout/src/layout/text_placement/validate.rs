@@ -3,6 +3,7 @@ use super::*;
 pub(super) fn check_placed_section(
     fragments: &FunctionFragmentEmissionPlan,
     section: &RelocationFreeTextSectionPlacement,
+    tail_call_trampoline_bypass: bool,
 ) -> Result<(), RelocationFreeTextSectionPlacementError> {
     let count = fragments.functions.len();
     let (section_alignment, insn_alignment) = match fragments.target.architecture {
@@ -48,7 +49,13 @@ pub(super) fn check_placed_section(
     if section.semantic_entry_offset != entry || section.byte_count != extent {
         return Err(RelocationFreeTextSectionPlacementError::ArtifactMismatch);
     }
-    check_placed_functions(fragments, section, &offsets, insn_alignment)
+    check_placed_functions(
+        fragments,
+        section,
+        &offsets,
+        insn_alignment,
+        tail_call_trampoline_bypass,
+    )
 }
 
 pub(super) fn placed_call_state(
@@ -119,11 +126,16 @@ fn check_placed_functions(
     section: &RelocationFreeTextSectionPlacement,
     offsets: &MachineOffsetTable,
     alignment: u64,
+    tail_call_trampoline_bypass: bool,
 ) -> Result<(), RelocationFreeTextSectionPlacementError> {
     let mut resolutions = section.resolved_internal_machine_calls.iter();
     let mut foreign = section.unresolved_normalized_foreign_calls.iter();
     let mut addresses = section.unresolved_image_addresses.iter();
-    let trampolines = direct_tail_call_trampolines(fragments);
+    let trampolines = if tail_call_trampoline_bypass {
+        direct_tail_call_trampolines(fragments)
+    } else {
+        Vec::new()
+    };
     let mut patches = Vec::new();
     for (index, (source, placed)) in fragments
         .functions

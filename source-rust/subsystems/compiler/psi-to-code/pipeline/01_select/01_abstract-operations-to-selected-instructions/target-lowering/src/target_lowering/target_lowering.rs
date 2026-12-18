@@ -249,6 +249,9 @@ pub(crate) mod optimized {
             &types,
             optimized.selections().identity(),
             optimized.budget_per_pass(),
+            optimized
+                .selections()
+                .contains(optimization_core::Optimization::InvariantBlockParameterElimination),
         )
         .map_err(|error| LoweringError::Preparation(Box::new(error)))
     }
@@ -265,7 +268,13 @@ pub(crate) mod optimized {
             match *rule {
                 Optimization::UnsignedPowerOfTwoRemainderMask
                 | Optimization::LoopFusion
-                | Optimization::AutoVectorize => {}
+                | Optimization::AutoVectorize
+                | Optimization::LoopLengthHoisting
+                | Optimization::InvariantBlockParameterElimination
+                | Optimization::TargetTailCallOptimization
+                | Optimization::TargetInstructionFusion
+                | Optimization::TargetScalarCleanup
+                | Optimization::WasmPostLoweringOptimizations => {}
                 Optimization::X86ScaledIndexedLoad
                     if target.architecture == target::Architecture::X86_64 => {}
                 Optimization::X86ScaledIndexedLoad => {

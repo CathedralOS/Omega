@@ -32,6 +32,7 @@ pub struct WasmEmitRequest<'a> {
     pub image_request: &'a ExecutableImageEmissionRequest,
     pub emit_name_section: bool,
     pub product_name: Option<&'a str>,
+    pub selections: &'a optimization_core::OptimizationSelections,
 }
 
 #[derive(Debug, Clone)]
@@ -76,6 +77,9 @@ pub(crate) fn emit_wasm_module(
         &mut arena,
         layout.stack_limit,
         &mut types,
+        request
+            .selections
+            .contains(optimization_core::Optimization::WasmPostLoweringOptimizations),
     )?;
 
     let imported_count = import_plan.imports.len() as u32;

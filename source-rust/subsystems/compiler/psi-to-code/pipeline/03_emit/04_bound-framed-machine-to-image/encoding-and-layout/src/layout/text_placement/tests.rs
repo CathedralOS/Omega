@@ -268,17 +268,17 @@ fn byte_literal_address_keeps_its_operation_in_merged_provenance() {
         vec![make_fragment(machine, vec![instruction])],
     );
 
-    let placed = place_fixed_frame(&plan).unwrap();
+    let placed = place_fixed_frame(&plan, false).unwrap();
     assert_eq!(
         placed.unresolved_image_addresses[0].operation,
         literal_operation
     );
-    check_placed_section(&plan, &placed).unwrap();
+    check_placed_section(&plan, &placed, false).unwrap();
 
     let mut wrong_operation = placed.clone();
     wrong_operation.unresolved_image_addresses[0].operation = merged_operation;
     assert_eq!(
-        check_placed_section(&plan, &wrong_operation),
+        check_placed_section(&plan, &wrong_operation, false),
         Err(RelocationFreeTextSectionPlacementError::ArtifactMismatch)
     );
 
@@ -287,11 +287,11 @@ fn byte_literal_address_keeps_its_operation_in_merged_provenance() {
         .operations
         .retain(|operation| *operation != literal_operation);
     assert!(matches!(
-        place_fixed_frame(&plan),
+        place_fixed_frame(&plan, false),
         Err(RelocationFreeTextSectionPlacementError::SourceShapeMismatch)
     ));
     assert_eq!(
-        check_placed_section(&plan, &placed),
+        check_placed_section(&plan, &placed, false),
         Err(RelocationFreeTextSectionPlacementError::ArtifactMismatch)
     );
 }
@@ -341,8 +341,16 @@ fn aarch64_multi_hop_tail_call_trampoline_threads_and_validator_rejects_unthread
         ],
     );
 
-    let placed = place_fixed_frame(&plan).unwrap();
-    check_placed_section(&plan, &placed).unwrap();
+    // Empty selection (bypass disabled) preserves direct call to `tramp_a` (offset 8).
+    let unthreaded = place_fixed_frame(&plan, false).unwrap();
+    check_placed_section(&plan, &unthreaded, false).unwrap();
+    assert_eq!(
+        unthreaded.resolved_internal_machine_calls[0].callee_section_offset,
+        8
+    );
+
+    let placed = place_fixed_frame(&plan, true).unwrap();
+    check_placed_section(&plan, &placed, true).unwrap();
 
     // Caller's semantic callee stays `tramp_a`, while the patched branch lands directly on `target` (offset 16).
     let caller_call = &placed.resolved_internal_machine_calls[0];
@@ -364,7 +372,7 @@ fn aarch64_multi_hop_tail_call_trampoline_threads_and_validator_rejects_unthread
     tampered.resolved_internal_machine_calls[0].callee_section_offset = 8;
     tampered.resolved_internal_machine_calls[0].displacement = 8;
     assert_eq!(
-        check_placed_section(&plan, &tampered),
+        check_placed_section(&plan, &tampered, true),
         Err(RelocationFreeTextSectionPlacementError::ArtifactMismatch)
     );
 }
@@ -398,8 +406,15 @@ fn x86_64_tail_call_trampoline_threads_direct_call_to_target() {
         ],
     );
 
-    let placed = place_fixed_frame(&plan).unwrap();
-    check_placed_section(&plan, &placed).unwrap();
+    let unthreaded = place_fixed_frame(&plan, false).unwrap();
+    check_placed_section(&plan, &unthreaded, false).unwrap();
+    assert_eq!(
+        unthreaded.resolved_internal_machine_calls[0].callee_section_offset,
+        16
+    );
+
+    let placed = place_fixed_frame(&plan, true).unwrap();
+    check_placed_section(&plan, &placed, true).unwrap();
 
     let caller_call = &placed.resolved_internal_machine_calls[0];
     assert_eq!(caller_call.callee, tramp);
@@ -421,7 +436,7 @@ fn x86_64_tail_call_trampoline_threads_direct_call_to_target() {
     let mut corrupted = placed.clone();
     corrupted.bytes[6] = 0xcc;
     assert_eq!(
-        check_placed_section(&plan, &corrupted),
+        check_placed_section(&plan, &corrupted, true),
         Err(RelocationFreeTextSectionPlacementError::ArtifactMismatch)
     );
 }
@@ -472,8 +487,8 @@ fn cyclic_tail_call_trampolines_do_not_bypass() {
         ],
     );
 
-    let placed = place_fixed_frame(&plan).unwrap();
-    check_placed_section(&plan, &placed).unwrap();
+    let placed = place_fixed_frame(&plan, true).unwrap();
+    check_placed_section(&plan, &placed, true).unwrap();
     assert_eq!(
         placed.resolved_internal_machine_calls[0].callee_section_offset,
         8
@@ -540,8 +555,8 @@ fn fixed_activation_plan_disables_trampoline_threading() {
         ],
     );
 
-    let placed = place_fixed_frame(&plan).unwrap();
-    check_placed_section(&plan, &placed).unwrap();
+    let placed = place_fixed_frame(&plan, true).unwrap();
+    check_placed_section(&plan, &placed, true).unwrap();
     assert_eq!(
         placed.resolved_internal_machine_calls[0].callee_section_offset,
         12

@@ -39,6 +39,10 @@ pub(super) fn produce(
         image_request,
         emit_name_section: true,
         product_name: product_name_owned,
+        selections: proposal
+            .post_terminal_optimizations()
+            .selections()
+            .selections(),
     })?;
 
     let runtime_provisions = realization.runtime_provisions.map(|provisions| {

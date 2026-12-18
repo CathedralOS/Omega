@@ -170,7 +170,17 @@ pub fn validate_optimized_fixed_frame_text_section<Contracts>(
     }
     validate_function_fragment_frame_application(original)
         .map_err(RelocationFreeTextSectionPlacementError::FrameSource)?;
-    check_placed_section(original.fragments(), staged.text_section())?;
+    let tail_call_trampoline_bypass = original
+        .program()
+        .context
+        .publication
+        .selections()
+        .contains(optimization_core::Optimization::TailCallTrampolineBypass);
+    check_placed_section(
+        original.fragments(),
+        staged.text_section(),
+        tail_call_trampoline_bypass,
+    )?;
     check_internal_calls_resolved(staged.text_section(), original.fragments())?;
     if staged.selections()
         != original

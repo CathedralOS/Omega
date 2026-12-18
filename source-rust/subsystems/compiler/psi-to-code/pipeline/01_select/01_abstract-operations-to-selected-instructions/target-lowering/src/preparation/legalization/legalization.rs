@@ -179,6 +179,7 @@ pub fn prepare_execution_plan(
     types: &crate::preparation::native_geometry::ModuleTypes,
     selection: optimization_core::OptimizationSelectionIdentity,
     budget_per_pass: optimization_core::OptimizationWorkBudget,
+    eliminate_invariant_block_parameters: bool,
 ) -> Result<legalized_operations::PreparedExecutionPlan, LegalizationError> {
     crate::preparation::installed_interrupts::authorize_target(
         target,
@@ -186,7 +187,12 @@ pub fn prepare_execution_plan(
         installed_interrupts,
     )?;
     validate_boundary_origins(target, origins)?;
-    let rosters = source::derive_target_function_rosters(target, evidence, types)?;
+    let rosters = source::derive_target_function_rosters(
+        target,
+        evidence,
+        types,
+        eliminate_invariant_block_parameters,
+    )?;
     if target.publication.functions().len() != target.functions.len()
         || target
             .publication
@@ -309,6 +315,7 @@ fn audit_target_operation_plan_with_module(
             accepted_obligation_facts: &unit.accepted_obligation_facts,
         },
         closed_types,
+        false,
     )?;
     Ok(())
 }
@@ -449,6 +456,9 @@ pub fn verify_execution_plan(
             accepted_obligation_facts: &unit.accepted_obligation_facts,
         },
         &closed_types,
+        optimized
+            .selections()
+            .contains(optimization_core::Optimization::InvariantBlockParameterElimination),
     )?;
     if expected.invariant_scalar_parameters.as_slice() != plan.invariant_scalar_parameters.as_ref()
     {

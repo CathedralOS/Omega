@@ -69,7 +69,7 @@ pub(super) fn recover_before_legality(
             source,
             rewrite,
             initial_facts,
-            FunctionHomeReuse::default(),
+            FunctionHomeReuse::with_options(search.ipra, search.post_coloring_coalescing),
             recorded,
             search,
         );
@@ -153,7 +153,7 @@ pub(super) fn recover_before_legality(
         source,
         RuntimeSpillStepRewrite::Merged(merged_program),
         merged_facts,
-        FunctionHomeReuse::default(),
+        FunctionHomeReuse::with_options(search.ipra, search.post_coloring_coalescing),
         recorded,
         search,
     )
@@ -230,7 +230,7 @@ fn recover_over_unsealed(
         let selected_ref = rewrite.selected();
         let selected_plan = selected_ref.selected_plan();
         let physical = environment.physical();
-        let ipra_ctx = (selected_plan.functions.len() == count)
+        let ipra_ctx = (search.ipra && selected_plan.functions.len() == count)
             .then(|| {
                 crate::allocation::assignment::home_assignment::compute::ipra::IpraContext::with_availability(
                     environment,
@@ -425,6 +425,7 @@ fn recover_over_unsealed(
             // Use the same finalized direct callees as the recovery probes.
             // Do not change a function whose summary a caller may have used.
             if let Some(context) = &ipra_ctx
+                && search.post_coloring_coalescing
                 && crate::allocation::home_assignment::compute::placement::exchanges_enabled()
                 && home_reuse.ipra().get(item.legality.machine).is_none()
                 && let std::borrow::Cow::Owned(refined) =

@@ -25,6 +25,7 @@ use single_function::SingleFunctionNoCandidateRecovered;
 #[cfg(test)]
 pub(crate) use single_function::{
     SingleFunctionRecovered, recover_single_function, recover_single_function_no_candidate_views,
+    recover_single_function_with_search,
 };
 #[cfg(not(test))]
 use single_function::{SingleFunctionRecovered, recover_single_function_no_candidate_views};

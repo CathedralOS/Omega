@@ -53,12 +53,23 @@ impl AllocationRecoveryRuleCatalogPayload {
 pub type AllocationRecoveryRuleCatalogEntry =
     OptimizationCatalogDescriptor<AllocationRecoveryRuleCatalogPayload>;
 
-/// The routes offered to the same bounded recovery comparison.
+/// The routes offered to the same bounded recovery comparison, plus opt-in
+/// allocator optimizations that compose cleanly with runtime recovery.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct RecoverySearch {
     pub obstruction: bool,
     pub rematerialize: bool,
     pub simultaneous: bool,
+    pub ipra: bool,
+    pub cold_call_split: bool,
+    pub post_coloring_coalescing: bool,
+}
+
+impl RecoverySearch {
+    /// Whether any bounded frontier-comparison route is enabled.
+    pub const fn has_frontier_search(self) -> bool {
+        self.obstruction || self.rematerialize || self.simultaneous
+    }
 }
 
 const fn runtime_search(
@@ -75,7 +86,7 @@ const fn runtime_search(
     )
 }
 
-pub const ALLOCATION_RECOVERY_RULE_CATALOG: [AllocationRecoveryRuleCatalogEntry; 5] = [
+pub const ALLOCATION_RECOVERY_RULE_CATALOG: [AllocationRecoveryRuleCatalogEntry; 8] = [
     AllocationRecoveryRuleCatalogEntry::new(
         Optimization::SharedEntryFixedViewCopyAfterCompareBeforeBranch,
         AllocationRecoveryRuleCatalogPayload {
@@ -100,9 +111,12 @@ pub const ALLOCATION_RECOVERY_RULE_CATALOG: [AllocationRecoveryRuleCatalogEntry;
             },
         },
     ),
-    runtime_search(Optimization::AdvancedSpillRecovery, RecoverySearch { obstruction: true, rematerialize: false, simultaneous: false }),
-    runtime_search(Optimization::RematerializationAlternatives, RecoverySearch { obstruction: false, rematerialize: true, simultaneous: false }),
-    runtime_search(Optimization::SimultaneousObstructionCoverage, RecoverySearch { obstruction: false, rematerialize: false, simultaneous: true }),
+    runtime_search(Optimization::AdvancedSpillRecovery, RecoverySearch { obstruction: true, rematerialize: false, simultaneous: false, ipra: false, cold_call_split: false, post_coloring_coalescing: false }),
+    runtime_search(Optimization::RematerializationAlternatives, RecoverySearch { obstruction: false, rematerialize: true, simultaneous: false, ipra: false, cold_call_split: false, post_coloring_coalescing: false }),
+    runtime_search(Optimization::SimultaneousObstructionCoverage, RecoverySearch { obstruction: false, rematerialize: false, simultaneous: true, ipra: false, cold_call_split: false, post_coloring_coalescing: false }),
+    runtime_search(Optimization::InterproceduralRegisterAllocation, RecoverySearch { obstruction: false, rematerialize: false, simultaneous: false, ipra: true, cold_call_split: false, post_coloring_coalescing: false }),
+    runtime_search(Optimization::ColdCallLiveRangeSplitting, RecoverySearch { obstruction: false, rematerialize: false, simultaneous: false, ipra: false, cold_call_split: true, post_coloring_coalescing: false }),
+    runtime_search(Optimization::PostColoringCoalescing, RecoverySearch { obstruction: false, rematerialize: false, simultaneous: false, ipra: false, cold_call_split: false, post_coloring_coalescing: true }),
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -142,6 +156,9 @@ pub fn selected_allocation_recovery(
                 search.obstruction |= additional.obstruction;
                 search.rematerialize |= additional.rematerialize;
                 search.simultaneous |= additional.simultaneous;
+                search.ipra |= additional.ipra;
+                search.cold_call_split |= additional.cold_call_split;
+                search.post_coloring_coalescing |= additional.post_coloring_coalescing;
             }
         }
     }
@@ -156,16 +173,19 @@ mod tests {
     #[test]
     fn runtime_routes_compose_only_with_each_other() {
         use Optimization::*;
-        let select = |rules| {
-            let requested = OptimizationSelections::new(rules).unwrap();
+        let select = |rules: &[Optimization]| {
+            let requested = OptimizationSelections::new(rules.iter().copied()).unwrap();
             selected_allocation_recovery(
                 &requested.project_phase(OptimizationExecutionPhase::AllocationRecovery),
             )
         };
-        let plan = select([
+        let plan = select(&[
             SimultaneousObstructionCoverage,
             RematerializationAlternatives,
             AdvancedSpillRecovery,
+            InterproceduralRegisterAllocation,
+            ColdCallLiveRangeSplitting,
+            PostColoringCoalescing,
         ])
         .unwrap()
         .unwrap();
@@ -175,10 +195,13 @@ mod tests {
                 obstruction: true,
                 rematerialize: true,
                 simultaneous: true,
+                ipra: true,
+                cold_call_split: true,
+                post_coloring_coalescing: true,
             })
         );
         assert!(matches!(
-            select([
+            select(&[
                 AdvancedSpillRecovery,
                 ActiveResidentImmediateU64MultiUseRematerialization,
                 SimultaneousObstructionCoverage
