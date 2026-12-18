@@ -1,16 +1,22 @@
-// Unified entrypoints for all 7 `source_declarations` modules:
-// `declaration_selection`, `domain_contracts`, `flat_span_positions`,
-// `machine_contracts`, `product_operands`, `source_selections`, and `span_index`.
+// Entrypoint for `representations/symbol-resolved-trees/declarations` (`source_declarations`).
+//
+// Directory map:
+// - `contracts/`: domain contracts (`domain_contracts.omg`), machine contracts
+//   (`machine_contracts.omg`), and product operands (`product_operands.omg`)
+// - `selections/`: declaration selection (`declaration_selection.omg`) and
+//   authored source selection ledger (`source_selections.omg`)
+// - `spans/`: flat span positions (`flat_span_positions.omg`) and span index
+//   (`span_index.omg`)
 
 use {omega_source_text}/source_text.omg as st;
 use {source_admission}/custody.omg as cu;
-use declaration_selection.omg as ds;
-use domain_contracts.omg as dc;
-use flat_span_positions.omg as fsp;
-use machine_contracts.omg as mc;
-use product_operands.omg as po;
-use source_selections.omg as ss;
-use span_index.omg as si;
+use selections/declaration_selection.omg as ds;
+use contracts/domain_contracts.omg as dc;
+use spans/flat_span_positions.omg as fsp;
+use contracts/machine_contracts.omg as mc;
+use contracts/product_operands.omg as po;
+use selections/source_selections.omg as ss;
+use spans/span_index.omg as si;
 
 // 1. declaration_selection.omg
 public machine decl_intrinsic_simple(

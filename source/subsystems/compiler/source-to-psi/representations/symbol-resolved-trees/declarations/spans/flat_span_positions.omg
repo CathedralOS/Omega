@@ -5,7 +5,7 @@ Representations/symbol-resolved-trees/declarations/flat_span_positions.omg:
 */
 
 use {omega_source_text}/source_text.omg as st;
-use span_index.omg as si;
+use spans/span_index.omg as si;
 
 public const FSP_INLINE_LIMIT: u64 = 8u64;
 public const FSP_MAX_ENTRIES: u64 = 64u64;
