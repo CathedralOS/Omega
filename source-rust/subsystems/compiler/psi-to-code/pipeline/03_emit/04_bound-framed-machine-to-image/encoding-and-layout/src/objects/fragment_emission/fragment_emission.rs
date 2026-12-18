@@ -316,6 +316,76 @@ pub(super) fn emit_functions(
     })
 }
 
+pub(super) enum BlockOriginLookup<'a> {
+    DirectSorted(&'a [machine_code::fragment_origins::FragmentBlockOrigin]),
+    SmallLinear(&'a [machine_code::fragment_origins::FragmentBlockOrigin]),
+    SortedIndex {
+        blocks: &'a [machine_code::fragment_origins::FragmentBlockOrigin],
+        index: Vec<(selected_instructions::SelectedBlockId, usize)>,
+    },
+}
+
+impl<'a> BlockOriginLookup<'a> {
+    pub(super) fn build(blocks: &'a [machine_code::fragment_origins::FragmentBlockOrigin]) -> Self {
+        if blocks.is_sorted_by_key(|block| block.id) {
+            return Self::DirectSorted(blocks);
+        }
+        if blocks.len() <= 8 {
+            return Self::SmallLinear(blocks);
+        }
+        let mut index: Vec<(selected_instructions::SelectedBlockId, usize)> = blocks
+            .iter()
+            .enumerate()
+            .map(|(block_index, block)| (block.id, block_index))
+            .collect();
+        index.sort_unstable_by_key(|&(id, block_index)| (id, block_index));
+        Self::SortedIndex { blocks, index }
+    }
+
+    pub(super) fn lookup(
+        &self,
+        id: selected_instructions::SelectedBlockId,
+    ) -> Option<&'a machine_code::fragment_origins::FragmentBlockOrigin> {
+        match self {
+            Self::DirectSorted(blocks) => {
+                let direct = id.0 as usize;
+                if let Some(block) = blocks.get(direct)
+                    && block.id == id
+                    && (direct == 0 || blocks[direct - 1].id != id)
+                {
+                    return Some(block);
+                }
+                let pos = blocks.partition_point(|block| block.id < id);
+                blocks.get(pos).filter(|block| block.id == id)
+            }
+            Self::SmallLinear(blocks) => blocks.iter().find(|block| block.id == id),
+            Self::SortedIndex { blocks, index } => {
+                let pos = index.partition_point(|&(candidate, _)| candidate < id);
+                let &(found_id, block_index) = index.get(pos)?;
+                (found_id == id).then_some(&blocks[block_index])
+            }
+        }
+    }
+}
+
+pub(super) fn find_block_origin<'a>(
+    selected: &'a FragmentFunctionOrigin,
+    block_index: usize,
+    id: selected_instructions::SelectedBlockId,
+    lookup: &mut Option<BlockOriginLookup<'a>>,
+) -> Result<&'a machine_code::fragment_origins::FragmentBlockOrigin, ResolvedFragmentEmissionError>
+{
+    if let Some(candidate) = selected.blocks.get(block_index)
+        && candidate.id == id
+    {
+        return Ok(candidate);
+    }
+    lookup
+        .get_or_insert_with(|| BlockOriginLookup::build(&selected.blocks))
+        .lookup(id)
+        .ok_or(ResolvedFragmentEmissionError::MissingBlock(id))
+}
+
 pub(super) fn emit_function(
     selected: &FragmentFunctionOrigin,
     resolved: &ResolvedSelectedFunctionLayout,
@@ -323,8 +393,15 @@ pub(super) fn emit_function(
 ) -> Result<(FunctionFragment, machine_code::FunctionAppliedFrameProtocol), FunctionTextLayoutError>
 {
     let mut blocks = Vec::with_capacity(resolved.blocks.len());
-    for block in &resolved.blocks {
-        blocks.push(emit_block(selected, block, &mut writer)?);
+    let mut block_lookup = None;
+    for (block_index, block) in resolved.blocks.iter().enumerate() {
+        blocks.push(emit_block(
+            selected,
+            block_index,
+            block,
+            &mut block_lookup,
+            &mut writer,
+        )?);
     }
     if writer.source_offset != resolved.byte_count {
         return Err(ResolvedFragmentEmissionError::RootMismatch.into());
@@ -342,18 +419,18 @@ pub(super) fn emit_function(
     ))
 }
 
-fn emit_block(
-    selected: &FragmentFunctionOrigin,
+fn emit_block<'a>(
+    selected: &'a FragmentFunctionOrigin,
+    block_index: usize,
     resolved: &ResolvedSelectedBlockLayout,
+    block_lookup: &mut Option<BlockOriginLookup<'a>>,
     writer: &mut FrameWriter<'_>,
 ) -> Result<FunctionFragmentBlockSpan, FunctionTextLayoutError> {
     if writer.source_offset != resolved.offset {
         return Err(ResolvedFragmentEmissionError::RootMismatch.into());
     }
     let block_start = writer.bytes.len() as u64;
-    let selected_block = selected
-        .block(resolved.block)
-        .ok_or(ResolvedFragmentEmissionError::MissingBlock(resolved.block))?;
+    let selected_block = find_block_origin(selected, block_index, resolved.block, block_lookup)?;
     let mut instructions = Vec::with_capacity(resolved.instructions.len());
     let mut selected_instructions = selected_block.instructions.iter();
     for (index, row) in resolved.instructions.iter().enumerate() {
