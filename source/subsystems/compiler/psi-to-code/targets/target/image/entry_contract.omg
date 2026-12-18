@@ -7,7 +7,7 @@ use {wire}/hashes/digest_encoder.omg as dde;
 use {compiler_foundation}/source-provenance/source_provenance.omg as prov;
 use features/aarch64_features.omg as af;
 
-// ProgramEntryPhysicalContractPackage tags (1..=14; 1..=13 are seeded by ENTRY_PKG_COUNT).
+// ProgramEntryPhysicalContractPackage tags. Tag zero is reserved for targets without a contract.
 public const ENTRY_PKG_UEFI_X64: u8 = 1u8;
 public const ENTRY_PKG_MACOS_ARM64: u8 = 2u8;
 public const ENTRY_PKG_MACOS_X64: u8 = 3u8;
@@ -23,7 +23,7 @@ public const ENTRY_PKG_WASM64_FREESTANDING: u8 = 12u8;
 public const ENTRY_PKG_ALPHA_BOOTSTRAP: u8 = 13u8;
 public const ENTRY_PKG_LINUX_RISCV64: u8 = 14u8;
 
-public const ENTRY_PKG_COUNT: u64 = 13u64;
+public const ENTRY_PKG_COUNT: u64 = ENTRY_PKG_LINUX_RISCV64 as u64;
 
 public data EntryContractDigest [copy] {
     valid: bool;
