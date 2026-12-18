@@ -56,6 +56,7 @@ machine build(
     _ = builder.tests.group::<|record_test|::RecordFieldTests::run, |record_test|::with_record_field_bufs>();
     _ = builder.tests.group::<|integer_test|::TrappingIntegerTests::run, |integer_test|::with_integer_bufs>();
     _ = builder.tests.group::<|test|::CanonicalNativePipelineTests::run, |test|::with_canonical_native_bufs>();
+    _ = builder.tests.group::<|test|::CanonicalNativeEntrypointsTests::run, |test|::with_canonical_native_bufs>();
     _ = builder.tests.group::<|saved_test|::SavedPsiPipelineTests::run, |test|::with_canonical_native_bufs>();
     _ = builder.tests.group::<|multifunc_test|::PsiartMultifuncBridgeTests::run, |multifunc_test|::with_psiart_multifunc_bufs>();
 }

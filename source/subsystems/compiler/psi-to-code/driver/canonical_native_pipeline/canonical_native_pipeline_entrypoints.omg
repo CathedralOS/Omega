@@ -1,0 +1,82 @@
+// Canonical package entrypoints wiring all six sibling modules of
+// `source/subsystems/compiler/psi-to-code/driver/canonical_native_pipeline`.
+
+use canonical_native_pipeline.omg as driver;
+use dense_values.omg as dv;
+use psiart_to_canonical_native.omg as psiart_bridge;
+use stack.omg;
+use value_types.omg as vt;
+use zeroed_record_fields.omg as zrf;
+use {backend_wasm}/emit.omg as wasm;
+use {psi_artifact_codec}/inspection/scalar_inspection.omg;
+use {psi_artifact_codec}/publication/closed_module.omg;
+use {psi_artifact_wire}/codecs/layout/record_inputs.omg as inputs;
+use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
+use {psi_artifact_wire}/codecs/values/semantic_prefix.omg;
+
+// 1. canonical_native_pipeline.omg
+public machine allocation_summary(
+    workspace: @|driver|::CanonicalNativeWorkspace
+) -> |driver|::AllocationSummary {
+    |driver|::allocation_summary(workspace)
+}
+
+public machine abi_for_profile(
+    selected_profile: u8
+) -> u8 {
+    |driver|::abi_for_profile(selected_profile)
+}
+
+// 2. dense_values.omg
+public machine dense_value_by_address(
+    row: |inputs|::Input
+) -> bool {
+    |dv|::by_address(row)
+}
+
+public machine dense_value_width(
+    row: |inputs|::Input
+) -> u64 {
+    |dv|::width(row)
+}
+
+// 3. psiart_to_canonical_native.omg
+public machine compile_psiart_v4(
+    artifact_bytes: @[u8],
+    selected_profile: u8,
+    workspace: @mutable |psiart_bridge|::PsiartCanonicalNativeWorkspace,
+    image_output: @mutable [u8]
+) -> |driver|::CanonicalNativeResult {
+    |psiart_bridge|::compile_psiart_v4_via_canonical_native_pipeline(artifact_bytes, selected_profile, workspace, image_output)
+}
+
+// 4. stack.omg
+public machine compile_wasm_module(
+    artifact: @[u8],
+    limits: |closed_module|::PsiLoadLimits,
+    mode: |wasm|::CoreEntry,
+    ids: @mutable [|semantic_prefix|::IdentitySlot],
+    inspection: @mutable |scalar_inspection|::InspectionWorkspace,
+    workspace: @mutable |stack|::ModuleWorkspace,
+    output: @mutable [u8]
+) -> |wasm|::CompiledWasmModule {
+    |stack|::compile_module(artifact, limits, mode, ids, inspection, workspace, output)
+}
+
+// 5. value_types.omg
+public machine value_type_get(
+    types: @|vt|::ValueTypeTable,
+    id: u64
+) -> |scalar_body|::ScalarType {
+    |vt|::get(types, id)
+}
+
+// 6. zeroed_record_fields.omg
+public machine bind_zeroed_record(
+    locals: @mutable |zrf|::LocalFields,
+    place: u64,
+    reg: u64,
+    count: u64
+) -> bool {
+    |zrf|::bind_record(locals, place, reg, count)
+}
