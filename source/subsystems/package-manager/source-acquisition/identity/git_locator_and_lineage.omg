@@ -3,8 +3,8 @@
 // source-rust/subsystems/package-manager/source-acquisition/identity/{locator.rs, git.rs}.
 //
 // Matches URL schemes case-insensitively without allocating, validates repository paths
-// in a single component pass, and moves already-validated GitLab paths without re-scanning
-// when no `.git` suffix is stripped.
+// in a single component pass, returns zero-copy ByteSpan views over arbitrary-length
+// caller slices, and preserves the legacy Str64 wrappers as thin materializing delegations.
 
 public const ID_OK: u64 = 0u64;
 public const ERR_QUERY_OR_FRAGMENT: u64 = 1u64;
@@ -23,6 +23,39 @@ public const TRANSPORT_SCP_LIKE: u64 = 3u64;
 public const LINEAGE_GITHUB: u64 = 1u64;
 public const LINEAGE_GITLAB: u64 = 2u64;
 public const LINEAGE_GIT: u64 = 3u64;
+
+public const POS_NOT_FOUND: u64 = 18446744073709551615u64;
+
+public data ByteSpan [copy] {
+    start: u64;
+    len: u64;
+}
+
+public data ParsedGitLocatorSpan [copy] {
+    err: u64;
+    transport: u64;
+    has_user: bool;
+    user: ByteSpan;
+    host: ByteSpan;
+    has_port: bool;
+    port_num: u64;
+    repo_path: ByteSpan;
+    scheme_allocs: u64;
+}
+
+public data NormalizedGitLineageSpan [copy] {
+    err: u64;
+    kind: u64;
+    transport: u64;
+    has_user: bool;
+    user: ByteSpan;
+    host: ByteSpan;
+    has_port: bool;
+    port_num: u64;
+    field_a: ByteSpan;
+    field_b: ByteSpan;
+    gitlab_rescans: u64;
+}
 
 public data Str64 [copy] {
     bytes: [u8; 64];
@@ -55,77 +88,15 @@ public data NormalizedGitLineage [copy] {
     gitlab_rescans: u64;
 }
 
+public machine empty_byte_span(
+) -> ByteSpan {
+    ByteSpan { start: 0u64, len: 0u64 }
+}
+
 public machine empty_str64(
 ) -> Str64 {
-    Str64 {
-        bytes: [
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8
-        ],
-        len: 0u64
-    }
+    mutable bytes: [u8; 64];
+    Str64 { bytes: bytes, len: 0u64 }
 }
 
 machine to_ascii_lower(
@@ -179,60 +150,60 @@ machine maybe_lower(
     }
 }
 
-machine copy_range_loop(
-    src: @[u8; 64],
+machine copy_span_to_str64_loop(
+    src: @[u8],
     dst: @mutable Str64,
-    src_idx: u64,
-    dst_idx: u64,
-    src_end: u64,
+    start: u64,
+    idx: u64,
+    len: u64,
     lowercase: bool
 )
-    requires src_end <= 64u64
-    requires src_idx <= src_end
-    requires dst_idx <= 64u64
-    terminates by src_end - src_idx
-{
-    transition (src_idx < src_end && dst_idx < 64u64) {
-        true -> {
-            dst.bytes[dst_idx] = maybe_lower(src[src_idx], lowercase);
-            copy_range_loop(src, dst, src_idx + 1u64, dst_idx + 1u64, src_end, lowercase)
-        },
-        false -> {}
-    }
-}
-
-machine slice_str64(
-    src: Str64,
-    start: u64,
-    end: u64,
-    lowercase: bool
-) -> Str64 {
-    mutable out: Str64 = empty_str64();
-    transition (start <= end && end <= 64u64) {
-        true -> {
-            let count: u64 = end - start;
-            copy_range_loop(@src.bytes, @mutable out, start, 0u64, end, lowercase);
-            out.len = count;
-            out
-        },
-        false -> out
-    }
-}
-
-machine str64_eq_loop(
-    a: @[u8; 64],
-    b: @[u8; 64],
-    idx: u64,
-    len: u64
-) -> bool
+    requires start <= src.length
+    requires len <= src.length - start
     requires len <= 64u64
     requires idx <= len
     terminates by len - idx
 {
     transition (idx < len) {
         true -> {
+            dst.bytes[idx] = maybe_lower(src[start + idx], lowercase);
+            copy_span_to_str64_loop(src, dst, start, idx + 1u64, len, lowercase)
+        },
+        false -> {}
+    }
+}
+
+machine span_to_str64(
+    src: @[u8],
+    span: ByteSpan,
+    lowercase: bool
+) -> Str64 {
+    mutable out: Str64 = empty_str64();
+    let start: u64 = span.start;
+    let len: u64 = span.len;
+    transition (start <= src.length && len <= src.length - start && len <= 64u64) {
+        true -> {
+            copy_span_to_str64_loop(src, @mutable out, start, 0u64, len, lowercase);
+            out.len = len;
+            out
+        },
+        false -> out
+    }
+}
+
+machine bytes_eq_slice_loop(
+    a: @[u8],
+    b: @[u8],
+    idx: u64
+) -> bool
+    requires a.length == b.length
+    requires idx <= a.length
+    terminates by a.length - idx
+{
+    transition (idx < a.length) {
+        true -> {
             transition (a[idx] == b[idx]) {
-                true -> str64_eq_loop(a, b, idx + 1u64, len),
+                true -> bytes_eq_slice_loop(a, b, idx + 1u64),
                 false -> false
             }
         },
@@ -245,39 +216,87 @@ public machine str64_eq(
     b: Str64
 ) -> bool {
     transition (a.len == b.len && a.len <= 64u64) {
-        true -> str64_eq_loop(@a.bytes, @b.bytes, 0u64, a.len),
+        true -> bytes_eq_slice_loop(@a.bytes[0u64..a.len], @b.bytes[0u64..b.len], 0u64),
         false -> false
     }
 }
 
-machine has_query_or_fragment_loop(
-    src: @[u8; 64],
+machine span_eq_loop(
+    src: @[u8],
+    start: u64,
+    expected: @[u8],
     idx: u64,
-    len: u64
+    lowercase_src: bool
 ) -> bool
-    requires len <= 64u64
-    requires idx <= len
-    terminates by len - idx
+    requires start <= src.length
+    requires expected.length <= src.length - start
+    requires idx <= expected.length
+    terminates by expected.length - idx
 {
-    transition (idx < len) {
+    transition (idx < expected.length) {
+        true -> {
+            let actual: u8 = maybe_lower(src[start + idx], lowercase_src);
+            transition (actual == expected[idx]) {
+                true -> span_eq_loop(src, start, expected, idx + 1u64, lowercase_src),
+                false -> false
+            }
+        },
+        false -> true
+    }
+}
+
+public machine span_eq_bytes(
+    src: @[u8],
+    span: ByteSpan,
+    expected: @[u8]
+) -> bool {
+    let start: u64 = span.start;
+    let len: u64 = span.len;
+    transition (len == expected.length && start <= src.length && len <= src.length - start) {
+        true -> span_eq_loop(src, start, expected, 0u64, false),
+        false -> false
+    }
+}
+
+public machine span_eq_ascii_lower(
+    src: @[u8],
+    span: ByteSpan,
+    expected_lower: @[u8]
+) -> bool {
+    let start: u64 = span.start;
+    let len: u64 = span.len;
+    transition (len == expected_lower.length && start <= src.length && len <= src.length - start) {
+        true -> span_eq_loop(src, start, expected_lower, 0u64, true),
+        false -> false
+    }
+}
+
+machine has_query_or_fragment_slice_loop(
+    src: @[u8],
+    idx: u64
+) -> bool
+    requires idx <= src.length
+    terminates by src.length - idx
+{
+    transition (idx < src.length) {
         true -> {
             let b: u8 = src[idx];
             transition (b == 63u8 || b == 35u8) {
                 true -> true,
-                false -> has_query_or_fragment_loop(src, idx + 1u64, len)
+                false -> has_query_or_fragment_slice_loop(src, idx + 1u64)
             }
         },
         false -> false
     }
 }
 
-machine find_byte_loop(
-    src: @[u8; 64],
+machine find_byte_slice_loop(
+    src: @[u8],
     needle: u8,
     idx: u64,
     end: u64
 ) -> u64
-    requires end <= 64u64
+    requires end <= src.length
     requires idx <= end
     terminates by end - idx
 {
@@ -285,20 +304,20 @@ machine find_byte_loop(
         true -> {
             transition (src[idx] == needle) {
                 true -> idx,
-                false -> find_byte_loop(src, needle, idx + 1u64, end)
+                false -> find_byte_slice_loop(src, needle, idx + 1u64, end)
             }
         },
-        false -> 999u64
+        false -> POS_NOT_FOUND
     }
 }
 
-machine rfind_byte_loop(
-    src: @[u8; 64],
+machine rfind_byte_slice_loop(
+    src: @[u8],
     needle: u8,
     idx: u64,
     start: u64
 ) -> u64
-    requires idx <= 64u64
+    requires idx <= src.length
     requires start <= idx
     terminates by idx - start
 {
@@ -307,38 +326,48 @@ machine rfind_byte_loop(
             let pos: u64 = idx - 1u64;
             transition (src[pos] == needle) {
                 true -> pos,
-                false -> rfind_byte_loop(src, needle, pos, start)
+                false -> rfind_byte_slice_loop(src, needle, pos, start)
             }
         },
-        false -> 999u64
+        false -> POS_NOT_FOUND
     }
 }
 
-machine find_scheme_sep_loop(
-    src: @[u8; 64],
-    idx: u64,
-    len: u64
+machine find_scheme_sep_slice_loop(
+    src: @[u8],
+    idx: u64
 ) -> u64
-    requires len <= 64u64
-    requires idx <= len
-    terminates by len - idx
+    requires idx <= src.length
+    terminates by src.length - idx
 {
-    transition (idx + 2u64 < len) {
+    transition (idx < src.length) {
+        false -> POS_NOT_FOUND,
         true -> {
-            transition (src[idx] == 58u8 && src[idx + 1u64] == 47u8 && src[idx + 2u64] == 47u8) {
-                true -> idx,
-                false -> find_scheme_sep_loop(src, idx + 1u64, len)
+            let p1: u64 = idx + 1u64;
+            transition (p1 < src.length) {
+                false -> POS_NOT_FOUND,
+                true -> {
+                    let p2: u64 = p1 + 1u64;
+                    transition (p2 < src.length) {
+                        false -> POS_NOT_FOUND,
+                        true -> {
+                            transition (src[idx] == 58u8 && src[p1] == 47u8 && src[p2] == 47u8) {
+                                true -> idx,
+                                false -> find_scheme_sep_slice_loop(src, p1)
+                            }
+                        }
+                    }
+                }
             }
-        },
-        false -> 999u64
+        }
     }
 }
 
-machine is_https_scheme(
-    src: @[u8; 64],
+machine is_https_scheme_slice(
+    src: @[u8],
     scheme_len: u64
 ) -> bool {
-    transition (scheme_len == 5u64) {
+    transition (scheme_len == 5u64 && src.length >= 5u64) {
         true -> {
             to_ascii_lower(src[0u64]) == 104u8 && to_ascii_lower(src[1u64]) == 116u8 && to_ascii_lower(src[2u64]) == 116u8 && to_ascii_lower(src[3u64]) == 112u8
                 && to_ascii_lower(src[4u64]) == 115u8
@@ -347,11 +376,11 @@ machine is_https_scheme(
     }
 }
 
-machine is_ssh_scheme(
-    src: @[u8; 64],
+machine is_ssh_scheme_slice(
+    src: @[u8],
     scheme_len: u64
 ) -> bool {
-    transition (scheme_len == 3u64) {
+    transition (scheme_len == 3u64 && src.length >= 3u64) {
         true -> {
             to_ascii_lower(src[0u64]) == 115u8 && to_ascii_lower(src[1u64]) == 115u8 && to_ascii_lower(src[2u64]) == 104u8
         },
@@ -359,39 +388,40 @@ machine is_ssh_scheme(
     }
 }
 
-machine is_git_user(
-    u: Str64
+machine is_git_user_span(
+    src: @[u8],
+    u: ByteSpan
 ) -> bool {
-    u.len == 3u64 && u.bytes[0u64] == 103u8 && u.bytes[1u64] == 105u8 && u.bytes[2u64] == 116u8
+    span_eq_bytes(src, u, "git")
 }
 
-machine is_github_host(
-    h: Str64
+machine is_github_host_span(
+    src: @[u8],
+    h: ByteSpan
 ) -> bool {
-    h.len == 10u64 && h.bytes[0u64] == 103u8 && h.bytes[1u64] == 105u8 && h.bytes[2u64] == 116u8 && h.bytes[3u64] == 104u8 && h.bytes[4u64] == 117u8
-        && h.bytes[5u64] == 98u8 && h.bytes[6u64] == 46u8 && h.bytes[7u64] == 99u8 && h.bytes[8u64] == 111u8 && h.bytes[9u64] == 109u8
+    span_eq_ascii_lower(src, h, "github.com")
 }
 
-machine is_gitlab_host(
-    h: Str64
+machine is_gitlab_host_span(
+    src: @[u8],
+    h: ByteSpan
 ) -> bool {
-    h.len == 10u64 && h.bytes[0u64] == 103u8 && h.bytes[1u64] == 105u8 && h.bytes[2u64] == 116u8 && h.bytes[3u64] == 108u8 && h.bytes[4u64] == 97u8
-        && h.bytes[5u64] == 98u8 && h.bytes[6u64] == 46u8 && h.bytes[7u64] == 99u8 && h.bytes[8u64] == 111u8 && h.bytes[9u64] == 109u8
+    span_eq_ascii_lower(src, h, "gitlab.com")
 }
 
-machine validate_ssh_user_loop(
-    src: @[u8; 64],
+machine validate_ssh_user_slice_loop(
+    src: @[u8],
     idx: u64,
     end: u64
 ) -> bool
-    requires end <= 64u64
+    requires end <= src.length
     requires idx <= end
     terminates by end - idx
 {
     transition (idx < end) {
         true -> {
             transition (is_ssh_user_byte(src[idx])) {
-                true -> validate_ssh_user_loop(src, idx + 1u64, end),
+                true -> validate_ssh_user_slice_loop(src, idx + 1u64, end),
                 false -> false
             }
         },
@@ -399,25 +429,25 @@ machine validate_ssh_user_loop(
     }
 }
 
-machine validate_ssh_user(
-    src: Str64,
+machine validate_ssh_user_slice(
+    src: @[u8],
     start: u64,
     end: u64
 ) -> bool {
-    transition (start < end && end <= 64u64) {
-        true -> validate_ssh_user_loop(@src.bytes, start, end),
+    transition (start < end && end <= src.length) {
+        true -> validate_ssh_user_slice_loop(src, start, end),
         false -> false
     }
 }
 
-machine validate_host_loop(
-    src: @[u8; 64],
+machine validate_host_slice_loop(
+    src: @[u8],
     idx: u64,
     end: u64,
     label_len: u64,
     prev_dash: bool
 ) -> bool
-    requires end <= 64u64
+    requires end <= src.length
     requires idx <= end
     terminates by end - idx
 {
@@ -431,7 +461,7 @@ machine validate_host_loop(
                 true -> {
                     transition (label_len == 0u64 || prev_dash) {
                         true -> false,
-                        false -> validate_host_loop(src, idx + 1u64, end, 0u64, false)
+                        false -> validate_host_slice_loop(src, idx + 1u64, end, 0u64, false)
                     }
                 },
                 false -> {
@@ -441,7 +471,7 @@ machine validate_host_loop(
                                 true -> false,
                                 false -> {
                                     transition (label_len < 64u64) {
-                                        true -> validate_host_loop(src, idx + 1u64, end, label_len + 1u64, true),
+                                        true -> validate_host_slice_loop(src, idx + 1u64, end, label_len + 1u64, true),
                                         false -> false
                                     }
                                 }
@@ -449,7 +479,7 @@ machine validate_host_loop(
                         },
                         false -> {
                             transition (is_ascii_alnum(b) && label_len < 64u64) {
-                                true -> validate_host_loop(src, idx + 1u64, end, label_len + 1u64, false),
+                                true -> validate_host_slice_loop(src, idx + 1u64, end, label_len + 1u64, false),
                                 false -> false
                             }
                         }
@@ -460,73 +490,24 @@ machine validate_host_loop(
     }
 }
 
-machine validate_host_range(
-    src: Str64,
+machine validate_host_range_slice(
+    src: @[u8],
     start: u64,
     end: u64
 ) -> bool {
-    transition (start < end && end <= 64u64) {
-        true -> validate_host_loop(@src.bytes, start, end, 0u64, false),
+    transition (start < end && end <= src.length) {
+        true -> validate_host_slice_loop(src, start, end, 0u64, false),
         false -> false
     }
 }
 
-machine digit_u8_to_u64(
-    b: u8
-) -> u64 {
-    transition (b == 48u8) {
-        true -> 0u64,
-        false -> {
-            transition (b == 49u8) {
-                true -> 1u64,
-                false -> {
-                    transition (b == 50u8) {
-                        true -> 2u64,
-                        false -> {
-                            transition (b == 51u8) {
-                                true -> 3u64,
-                                false -> {
-                                    transition (b == 52u8) {
-                                        true -> 4u64,
-                                        false -> {
-                                            transition (b == 53u8) {
-                                                true -> 5u64,
-                                                false -> {
-                                                    transition (b == 54u8) {
-                                                        true -> 6u64,
-                                                        false -> {
-                                                            transition (b == 55u8) {
-                                                                true -> 7u64,
-                                                                false -> {
-                                                                    transition (b == 56u8) {
-                                                                        true -> 8u64,
-                                                                        false -> 9u64
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine parse_port_loop(
-    src: @[u8; 64],
+machine parse_port_slice_loop(
+    src: @[u8],
     idx: u64,
     end: u64,
     acc: u64
 ) -> u64
-    requires end <= 64u64
+    requires end <= src.length
     requires idx <= end
     terminates by end - idx
 {
@@ -539,13 +520,10 @@ machine parse_port_loop(
         },
         false -> {
             let b: u8 = src[idx];
-            transition (is_ascii_digit(b) && acc <= 65535u64) {
+            transition (b >= 48u8 && b <= 57u8 && acc <= 65535u64) {
                 true -> {
-                    let d: u64 = digit_u8_to_u64(b);
-                    transition (d <= 9u64) {
-                        true -> parse_port_loop(src, idx + 1u64, end, acc * 10u64 + d),
-                        false -> 0u64
-                    }
+                    let d: u64 = (b - 48u8) as u64;
+                    parse_port_slice_loop(src, idx + 1u64, end, acc * 10u64 + d)
                 },
                 false -> 0u64
             }
@@ -553,28 +531,30 @@ machine parse_port_loop(
     }
 }
 
-machine parse_canonical_port(
-    src: Str64,
+machine parse_canonical_port_slice(
+    src: @[u8],
     start: u64,
     end: u64
 ) -> u64 {
-    transition (start < end && end <= 64u64 && end - start <= 5u64 && src.bytes[start] != 48u8) {
-        true -> parse_port_loop(@src.bytes, start, end, 0u64),
+    transition (start < end && end <= src.length && end - start <= 5u64 && src[start] != 48u8) {
+        true -> parse_port_slice_loop(src, start, end, 0u64),
         false -> 0u64
     }
 }
 
 // Single-pass repository path validation: rejects empty, leading/trailing '/', empty
 // segments, '.', '..', and any byte outside `[A-Za-z0-9._-]` (including '\\', '%', controls).
-machine validate_repo_path_loop(
-    src: @[u8; 64],
+machine validate_repo_path_slice_loop(
+    src: @[u8],
     idx: u64,
     end: u64,
     seg_len: u64,
     seg_dots: u64
 ) -> bool
-    requires end <= 64u64
+    requires end <= src.length
     requires idx <= end
+    requires seg_len <= idx
+    requires seg_dots <= seg_len
     terminates by end - idx
 {
     transition (idx >= end) {
@@ -587,15 +567,15 @@ machine validate_repo_path_loop(
                 true -> {
                     transition (seg_len == 0u64 || (seg_len == seg_dots && seg_len <= 2u64)) {
                         true -> false,
-                        false -> validate_repo_path_loop(src, idx + 1u64, end, 0u64, 0u64)
+                        false -> validate_repo_path_slice_loop(src, idx + 1u64, end, 0u64, 0u64)
                     }
                 },
                 false -> {
-                    transition (is_repo_path_byte(b) && seg_len < 64u64 && seg_dots < 64u64) {
+                    transition (is_repo_path_byte(b)) {
                         true -> {
                             transition (b == 46u8) {
-                                true -> validate_repo_path_loop(src, idx + 1u64, end, seg_len + 1u64, seg_dots + 1u64),
-                                false -> validate_repo_path_loop(src, idx + 1u64, end, seg_len + 1u64, seg_dots)
+                                true -> validate_repo_path_slice_loop(src, idx + 1u64, end, seg_len + 1u64, seg_dots + 1u64),
+                                false -> validate_repo_path_slice_loop(src, idx + 1u64, end, seg_len + 1u64, seg_dots)
                             }
                         },
                         false -> false
@@ -606,14 +586,47 @@ machine validate_repo_path_loop(
     }
 }
 
+machine validate_repo_path_range_slice(
+    src: @[u8],
+    start: u64,
+    end: u64
+) -> bool {
+    transition (start < end && end <= src.length) {
+        true -> validate_repo_path_slice_loop(src, start, end, 0u64, 0u64),
+        false -> false
+    }
+}
+
+public machine validate_repository_path_slice(
+    src: @[u8]
+) -> bool {
+    validate_repo_path_range_slice(src, 0u64, src.length)
+}
+
 public machine validate_repository_path(
     src: Str64,
     start: u64,
     end: u64
 ) -> bool {
     transition (start < end && end <= 64u64) {
-        true -> validate_repo_path_loop(@src.bytes, start, end, 0u64, 0u64),
+        true -> validate_repo_path_range_slice(@src.bytes[..], start, end),
         false -> false
+    }
+}
+
+machine locator_span_err(
+    err: u64
+) -> ParsedGitLocatorSpan {
+    ParsedGitLocatorSpan {
+        err: err,
+        transport: 0u64,
+        has_user: false,
+        user: empty_byte_span(),
+        host: empty_byte_span(),
+        has_port: false,
+        port_num: 0u64,
+        repo_path: empty_byte_span(),
+        scheme_allocs: 0u64
     }
 }
 
@@ -633,42 +646,42 @@ machine locator_err(
     }
 }
 
-machine parse_url_host_port_path(
-    locator: Str64,
+machine parse_url_host_port_path_slice(
+    src: @[u8],
     transport: u64,
     has_user: bool,
-    user: Str64,
+    user: ByteSpan,
     hp_start: u64,
     hp_end: u64,
     path_start: u64,
     path_end: u64
-) -> ParsedGitLocator {
-    transition (hp_start >= hp_end || hp_end > 64u64 || path_start >= path_end || path_end > 64u64) {
-        true -> locator_err(ERR_MALFORMED_LOCATOR),
+) -> ParsedGitLocatorSpan {
+    transition (hp_start >= hp_end || hp_end > src.length || path_start >= path_end || path_end > src.length) {
+        true -> locator_span_err(ERR_MALFORMED_LOCATOR),
         false -> {
-            let lbrack: u64 = find_byte_loop(@locator.bytes, 91u8, hp_start, hp_end);
-            let rbrack: u64 = find_byte_loop(@locator.bytes, 93u8, hp_start, hp_end);
-            transition (lbrack != 999u64 || rbrack != 999u64) {
-                true -> locator_err(ERR_MALFORMED_LOCATOR),
+            let lbrack: u64 = find_byte_slice_loop(src, 91u8, hp_start, hp_end);
+            let rbrack: u64 = find_byte_slice_loop(src, 93u8, hp_start, hp_end);
+            transition (lbrack != POS_NOT_FOUND || rbrack != POS_NOT_FOUND) {
+                true -> locator_span_err(ERR_MALFORMED_LOCATOR),
                 false -> {
-                    let colon: u64 = rfind_byte_loop(@locator.bytes, 58u8, hp_end, hp_start);
-                    transition (colon == 999u64) {
+                    let colon: u64 = rfind_byte_slice_loop(src, 58u8, hp_end, hp_start);
+                    transition (colon == POS_NOT_FOUND) {
                         true -> {
-                            transition (!validate_host_range(locator, hp_start, hp_end)) {
-                                true -> locator_err(ERR_MALFORMED_LOCATOR),
+                            transition (!validate_host_range_slice(src, hp_start, hp_end)) {
+                                true -> locator_span_err(ERR_MALFORMED_LOCATOR),
                                 false -> {
-                                    transition (!validate_repository_path(locator, path_start, path_end)) {
-                                        true -> locator_err(ERR_MALFORMED_REPO_PATH),
+                                    transition (!validate_repo_path_range_slice(src, path_start, path_end)) {
+                                        true -> locator_span_err(ERR_MALFORMED_REPO_PATH),
                                         false ->
-                                            ParsedGitLocator {
+                                            ParsedGitLocatorSpan {
                                                 err: ID_OK,
                                                 transport: transport,
                                                 has_user: has_user,
                                                 user: user,
-                                                host: slice_str64(locator, hp_start, hp_end, true),
+                                                host: ByteSpan { start: hp_start, len: hp_end - hp_start },
                                                 has_port: false,
                                                 port_num: 0u64,
-                                                repo_path: slice_str64(locator, path_start, path_end, false),
+                                                repo_path: ByteSpan { start: path_start, len: path_end - path_start },
                                                 scheme_allocs: 0u64
                                             }
                                     }
@@ -678,30 +691,30 @@ machine parse_url_host_port_path(
                         false -> {
                             transition (colon >= hp_start && colon < hp_end) {
                                 true -> {
-                                    let earlier_colon: u64 = find_byte_loop(@locator.bytes, 58u8, hp_start, colon);
-                                    let port: u64 = parse_canonical_port(locator, colon + 1u64, hp_end);
-                                    transition (earlier_colon != 999u64 || port == 0u64 || !validate_host_range(locator, hp_start, colon)) {
-                                        true -> locator_err(ERR_MALFORMED_LOCATOR),
+                                    let earlier_colon: u64 = find_byte_slice_loop(src, 58u8, hp_start, colon);
+                                    let port: u64 = parse_canonical_port_slice(src, colon + 1u64, hp_end);
+                                    transition (earlier_colon != POS_NOT_FOUND || port == 0u64 || !validate_host_range_slice(src, hp_start, colon)) {
+                                        true -> locator_span_err(ERR_MALFORMED_LOCATOR),
                                         false -> {
-                                            transition (!validate_repository_path(locator, path_start, path_end)) {
-                                                true -> locator_err(ERR_MALFORMED_REPO_PATH),
+                                            transition (!validate_repo_path_range_slice(src, path_start, path_end)) {
+                                                true -> locator_span_err(ERR_MALFORMED_REPO_PATH),
                                                 false ->
-                                                    ParsedGitLocator {
+                                                    ParsedGitLocatorSpan {
                                                         err: ID_OK,
                                                         transport: transport,
                                                         has_user: has_user,
                                                         user: user,
-                                                        host: slice_str64(locator, hp_start, colon, true),
+                                                        host: ByteSpan { start: hp_start, len: colon - hp_start },
                                                         has_port: true,
                                                         port_num: port,
-                                                        repo_path: slice_str64(locator, path_start, path_end, false),
+                                                        repo_path: ByteSpan { start: path_start, len: path_end - path_start },
                                                         scheme_allocs: 0u64
                                                     }
                                             }
                                         }
                                     }
                                 },
-                                false -> locator_err(ERR_MALFORMED_LOCATOR)
+                                false -> locator_span_err(ERR_MALFORMED_LOCATOR)
                             }
                         }
                     }
@@ -711,57 +724,123 @@ machine parse_url_host_port_path(
     }
 }
 
-machine parse_url(
-    locator: Str64,
+machine parse_url_slice(
+    src: @[u8],
     transport: u64,
-    rem_start: u64,
-    len: u64
-) -> ParsedGitLocator {
-    transition (rem_start >= len || len > 64u64) {
-        true -> locator_err(ERR_MALFORMED_LOCATOR),
+    rem_start: u64
+) -> ParsedGitLocatorSpan {
+    let len: u64 = src.length;
+    transition (rem_start >= len) {
+        true -> locator_span_err(ERR_MALFORMED_LOCATOR),
         false -> {
-            let slash: u64 = find_byte_loop(@locator.bytes, 47u8, rem_start, len);
-            transition (slash > rem_start && slash < len && slash + 1u64 < len) {
-                false -> locator_err(ERR_MALFORMED_LOCATOR),
+            let slash: u64 = find_byte_slice_loop(src, 47u8, rem_start, len);
+            transition (slash != POS_NOT_FOUND && slash > rem_start && slash < len) {
+                false -> locator_span_err(ERR_MALFORMED_LOCATOR),
                 true -> {
                     let path_start: u64 = slash + 1u64;
-                    transition (locator.bytes[path_start] == 47u8) {
-                        true -> locator_err(ERR_MALFORMED_LOCATOR),
-                        false -> {
-                            let at_pos: u64 = rfind_byte_loop(@locator.bytes, 64u8, slash, rem_start);
-                            transition (at_pos == 999u64) {
-                                true -> {
-                                    transition (transport == TRANSPORT_SSH_URL) {
-                                        true -> locator_err(ERR_MALFORMED_LOCATOR),
-                                        false -> parse_url_host_port_path(locator, transport, false, empty_str64(), rem_start, slash, path_start, len)
-                                    }
-                                },
+                    transition (path_start < len) {
+                        false -> locator_span_err(ERR_MALFORMED_LOCATOR),
+                        true -> {
+                            transition (src[path_start] == 47u8) {
+                                true -> locator_span_err(ERR_MALFORMED_LOCATOR),
                                 false -> {
-                                    transition (at_pos > rem_start && at_pos < slash) {
+                                    let at_pos: u64 = rfind_byte_slice_loop(src, 64u8, slash, rem_start);
+                                    transition (at_pos == POS_NOT_FOUND) {
                                         true -> {
-                                            let u_colon: u64 = find_byte_loop(@locator.bytes, 58u8, rem_start, at_pos);
-                                            let u_at: u64 = find_byte_loop(@locator.bytes, 64u8, rem_start, at_pos);
-                                            transition (u_colon != 999u64 || u_at != 999u64 || transport == TRANSPORT_HTTPS) {
-                                                true -> locator_err(ERR_CREDENTIALS_NOT_ALLOWED),
+                                            transition (transport == TRANSPORT_SSH_URL) {
+                                                true -> locator_span_err(ERR_MALFORMED_LOCATOR),
+                                                false ->
+                                                    parse_url_host_port_path_slice(src, transport, false, empty_byte_span(), rem_start, slash, path_start, len)
+                                            }
+                                        },
+                                        false -> {
+                                            transition (at_pos > rem_start && at_pos < slash) {
+                                                true -> {
+                                                    let u_colon: u64 = find_byte_slice_loop(src, 58u8, rem_start, at_pos);
+                                                    let u_at: u64 = find_byte_slice_loop(src, 64u8, rem_start, at_pos);
+                                                    transition (u_colon != POS_NOT_FOUND || u_at != POS_NOT_FOUND || transport == TRANSPORT_HTTPS) {
+                                                        true -> locator_span_err(ERR_CREDENTIALS_NOT_ALLOWED),
+                                                        false -> {
+                                                            transition (!validate_ssh_user_slice(src, rem_start, at_pos)) {
+                                                                true -> locator_span_err(ERR_MALFORMED_LOCATOR),
+                                                                false ->
+                                                                    parse_url_host_port_path_slice(
+                                                                        src,
+                                                                        transport,
+                                                                        true,
+                                                                        ByteSpan { start: rem_start, len: at_pos - rem_start },
+                                                                        at_pos + 1u64,
+                                                                        slash,
+                                                                        path_start,
+                                                                        len
+                                                                    )
+                                                            }
+                                                        }
+                                                    }
+                                                },
+                                                false -> locator_span_err(ERR_CREDENTIALS_NOT_ALLOWED)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine parse_scp_like_slice(
+    src: @[u8]
+) -> ParsedGitLocatorSpan {
+    let len: u64 = src.length;
+    transition (len == 0u64) {
+        true -> locator_span_err(ERR_MALFORMED_LOCATOR),
+        false -> {
+            let colon: u64 = find_byte_slice_loop(src, 58u8, 0u64, len);
+            transition (colon != POS_NOT_FOUND && colon > 0u64 && colon < len) {
+                false -> locator_span_err(ERR_MALFORMED_LOCATOR),
+                true -> {
+                    let path_start: u64 = colon + 1u64;
+                    transition (path_start < len) {
+                        false -> locator_span_err(ERR_MALFORMED_LOCATOR),
+                        true -> {
+                            let at_pos: u64 = find_byte_slice_loop(src, 64u8, 0u64, colon);
+                            transition (at_pos != POS_NOT_FOUND && at_pos > 0u64 && at_pos < colon) {
+                                false -> locator_span_err(ERR_MALFORMED_LOCATOR),
+                                true -> {
+                                    let host_start: u64 = at_pos + 1u64;
+                                    transition (host_start < colon) {
+                                        false -> locator_span_err(ERR_MALFORMED_LOCATOR),
+                                        true -> {
+                                            let host_at: u64 = find_byte_slice_loop(src, 64u8, host_start, colon);
+                                            transition (host_at != POS_NOT_FOUND || !validate_ssh_user_slice(src, 0u64, at_pos) || !validate_host_range_slice(
+                                                    src,
+                                                    host_start,
+                                                    colon
+                                                )) {
+                                                true -> locator_span_err(ERR_MALFORMED_LOCATOR),
                                                 false -> {
-                                                    transition (!validate_ssh_user(locator, rem_start, at_pos)) {
-                                                        true -> locator_err(ERR_MALFORMED_LOCATOR),
+                                                    transition (!validate_repo_path_range_slice(src, path_start, len)) {
+                                                        true -> locator_span_err(ERR_MALFORMED_REPO_PATH),
                                                         false ->
-                                                            parse_url_host_port_path(
-                                                                locator,
-                                                                transport,
-                                                                true,
-                                                                slice_str64(locator, rem_start, at_pos, false),
-                                                                at_pos + 1u64,
-                                                                slash,
-                                                                path_start,
-                                                                len
-                                                            )
+                                                            ParsedGitLocatorSpan {
+                                                                err: ID_OK,
+                                                                transport: TRANSPORT_SCP_LIKE,
+                                                                has_user: true,
+                                                                user: ByteSpan { start: 0u64, len: at_pos },
+                                                                host: ByteSpan { start: host_start, len: colon - host_start },
+                                                                has_port: false,
+                                                                port_num: 0u64,
+                                                                repo_path: ByteSpan { start: path_start, len: len - path_start },
+                                                                scheme_allocs: 0u64
+                                                            }
                                                     }
                                                 }
                                             }
-                                        },
-                                        false -> locator_err(ERR_CREDENTIALS_NOT_ALLOWED)
+                                        }
                                     }
                                 }
                             }
@@ -773,45 +852,26 @@ machine parse_url(
     }
 }
 
-machine parse_scp_like(
-    locator: Str64,
-    len: u64
-) -> ParsedGitLocator {
-    transition (len == 0u64 || len > 64u64) {
-        true -> locator_err(ERR_MALFORMED_LOCATOR),
+public machine parse_git_locator_slice(
+    src: @[u8]
+) -> ParsedGitLocatorSpan {
+    transition (has_query_or_fragment_slice_loop(src, 0u64)) {
+        true -> locator_span_err(ERR_QUERY_OR_FRAGMENT),
         false -> {
-            let colon: u64 = find_byte_loop(@locator.bytes, 58u8, 0u64, len);
-            transition (colon > 0u64 && colon < len && colon + 1u64 < len) {
-                false -> locator_err(ERR_MALFORMED_LOCATOR),
+            let sep: u64 = find_scheme_sep_slice_loop(src, 0u64);
+            transition (sep != POS_NOT_FOUND && sep <= src.length && src.length - sep >= 3u64) {
                 true -> {
-                    let at_pos: u64 = find_byte_loop(@locator.bytes, 64u8, 0u64, colon);
-                    transition (at_pos > 0u64 && at_pos < colon && at_pos + 1u64 < colon) {
-                        false -> locator_err(ERR_MALFORMED_LOCATOR),
-                        true -> {
-                            let host_at: u64 = find_byte_loop(@locator.bytes, 64u8, at_pos + 1u64, colon);
-                            transition (host_at != 999u64 || !validate_ssh_user(locator, 0u64, at_pos) || !validate_host_range(locator, at_pos + 1u64, colon)) {
-                                true -> locator_err(ERR_MALFORMED_LOCATOR),
-                                false -> {
-                                    transition (!validate_repository_path(locator, colon + 1u64, len)) {
-                                        true -> locator_err(ERR_MALFORMED_REPO_PATH),
-                                        false ->
-                                            ParsedGitLocator {
-                                                err: ID_OK,
-                                                transport: TRANSPORT_SCP_LIKE,
-                                                has_user: true,
-                                                user: slice_str64(locator, 0u64, at_pos, false),
-                                                host: slice_str64(locator, at_pos + 1u64, colon, true),
-                                                has_port: false,
-                                                port_num: 0u64,
-                                                repo_path: slice_str64(locator, colon + 1u64, len, false),
-                                                scheme_allocs: 0u64
-                                            }
-                                    }
-                                }
+                    transition (is_https_scheme_slice(src, sep)) {
+                        true -> parse_url_slice(src, TRANSPORT_HTTPS, sep + 3u64),
+                        false -> {
+                            transition (is_ssh_scheme_slice(src, sep)) {
+                                true -> parse_url_slice(src, TRANSPORT_SSH_URL, sep + 3u64),
+                                false -> locator_span_err(ERR_UNSUPPORTED_PROTOCOL)
                             }
                         }
                     }
-                }
+                },
+                false -> parse_scp_like_slice(src)
             }
         }
     }
@@ -823,49 +883,50 @@ public machine parse_git_locator(
     transition (locator.len > 64u64) {
         true -> locator_err(ERR_MALFORMED_LOCATOR),
         false -> {
-            let len: u64 = locator.len;
-            transition (has_query_or_fragment_loop(@locator.bytes, 0u64, len)) {
-                true -> locator_err(ERR_QUERY_OR_FRAGMENT),
-                false -> {
-                    let sep: u64 = find_scheme_sep_loop(@locator.bytes, 0u64, len);
-                    transition (sep <= len && sep + 3u64 <= len) {
-                        true -> {
-                            transition (is_https_scheme(@locator.bytes, sep)) {
-                                true -> parse_url(locator, TRANSPORT_HTTPS, sep + 3u64, len),
-                                false -> {
-                                    transition (is_ssh_scheme(@locator.bytes, sep)) {
-                                        true -> parse_url(locator, TRANSPORT_SSH_URL, sep + 3u64, len),
-                                        false -> locator_err(ERR_UNSUPPORTED_PROTOCOL)
-                                    }
-                                }
-                            }
-                        },
-                        false -> parse_scp_like(locator, len)
+            let slice: @[u8] = @locator.bytes[0u64..locator.len];
+            let parsed: ParsedGitLocatorSpan = parse_git_locator_slice(slice);
+            transition (parsed.err != ID_OK) {
+                true -> locator_err(parsed.err),
+                false ->
+                    ParsedGitLocator {
+                        err: ID_OK,
+                        transport: parsed.transport,
+                        has_user: parsed.has_user,
+                        user: span_to_str64(slice, parsed.user, false),
+                        host: span_to_str64(slice, parsed.host, true),
+                        has_port: parsed.has_port,
+                        port_num: parsed.port_num,
+                        repo_path: span_to_str64(slice, parsed.repo_path, false),
+                        scheme_allocs: parsed.scheme_allocs
                     }
-                }
             }
         }
     }
 }
 
-machine ends_with_dot_git(
-    s: Str64
+machine ends_with_dot_git_slice(
+    src: @[u8],
+    start: u64,
+    end: u64
 ) -> bool {
-    transition (s.len >= 4u64 && s.len <= 64u64) {
+    transition (start <= end && end <= src.length && end - start >= 4u64) {
         true -> {
-            let base: u64 = s.len - 4u64;
-            s.bytes[base] == 46u8 && s.bytes[base + 1u64] == 103u8 && s.bytes[base + 2u64] == 105u8 && s.bytes[base + 3u64] == 116u8
+            let b0: u64 = end - 4u64;
+            let b1: u64 = end - 3u64;
+            let b2: u64 = end - 2u64;
+            let b3: u64 = end - 1u64;
+            src[b0] == 46u8 && src[b1] == 103u8 && src[b2] == 105u8 && src[b3] == 116u8
         },
         false -> false
     }
 }
 
-machine is_github_owner_loop(
-    src: @[u8; 64],
+machine is_github_owner_slice_loop(
+    src: @[u8],
     idx: u64,
     end: u64
 ) -> bool
-    requires end <= 64u64
+    requires end <= src.length
     requires idx <= end
     terminates by end - idx
 {
@@ -873,7 +934,7 @@ machine is_github_owner_loop(
         true -> {
             let b: u8 = src[idx];
             transition (is_ascii_alnum(b) || b == 45u8) {
-                true -> is_github_owner_loop(src, idx + 1u64, end),
+                true -> is_github_owner_slice_loop(src, idx + 1u64, end),
                 false -> false
             }
         },
@@ -881,32 +942,32 @@ machine is_github_owner_loop(
     }
 }
 
-machine is_github_owner(
-    s: Str64,
+machine is_github_owner_slice(
+    src: @[u8],
     start: u64,
     end: u64
 ) -> bool {
-    transition (start < end && end <= 64u64 && end - start <= 39u64) {
+    transition (start < end && end <= src.length && end - start <= 39u64) {
         true -> {
-            s.bytes[start] != 45u8 && s.bytes[end - 1u64] != 45u8 && is_github_owner_loop(@s.bytes, start, end)
+            src[start] != 45u8 && src[end - 1u64] != 45u8 && is_github_owner_slice_loop(src, start, end)
         },
         false -> false
     }
 }
 
-machine is_github_repo_loop(
-    src: @[u8; 64],
+machine is_github_repo_slice_loop(
+    src: @[u8],
     idx: u64,
     end: u64
 ) -> bool
-    requires end <= 64u64
+    requires end <= src.length
     requires idx <= end
     terminates by end - idx
 {
     transition (idx < end) {
         true -> {
             transition (is_repo_path_byte(src[idx])) {
-                true -> is_github_repo_loop(src, idx + 1u64, end),
+                true -> is_github_repo_slice_loop(src, idx + 1u64, end),
                 false -> false
             }
         },
@@ -914,19 +975,37 @@ machine is_github_repo_loop(
     }
 }
 
-machine is_github_repo(
-    s: Str64,
+machine is_github_repo_slice(
+    src: @[u8],
     start: u64,
     end: u64
 ) -> bool {
-    transition (start < end && end <= 64u64) {
+    transition (start < end && end <= src.length) {
         true -> {
             let rlen: u64 = end - start;
-            let is_dot: bool = rlen == 1u64 && s.bytes[start] == 46u8;
-            let is_dotdot: bool = rlen == 2u64 && s.bytes[start] == 46u8 && s.bytes[start + 1u64] == 46u8;
-            !is_dot && !is_dotdot && is_github_repo_loop(@s.bytes, start, end)
+            let is_dot: bool = rlen == 1u64 && src[start] == 46u8;
+            let is_dotdot: bool = rlen == 2u64 && start + 1u64 < end && src[start] == 46u8 && src[start + 1u64] == 46u8;
+            !is_dot && !is_dotdot && is_github_repo_slice_loop(src, start, end)
         },
         false -> false
+    }
+}
+
+machine lineage_span_err(
+    err: u64
+) -> NormalizedGitLineageSpan {
+    NormalizedGitLineageSpan {
+        err: err,
+        kind: 0u64,
+        transport: 0u64,
+        has_user: false,
+        user: empty_byte_span(),
+        host: empty_byte_span(),
+        has_port: false,
+        port_num: 0u64,
+        field_a: empty_byte_span(),
+        field_b: empty_byte_span(),
+        gitlab_rescans: 0u64
     }
 }
 
@@ -948,64 +1027,74 @@ machine lineage_err(
     }
 }
 
-machine strip_git_end(
-    s: Str64,
-    plen: u64,
+machine strip_git_end_slice(
+    src: @[u8],
+    start: u64,
+    end: u64,
     min_end: u64
 ) -> u64 {
-    transition (ends_with_dot_git(s) && plen >= 4u64 && plen - 4u64 >= min_end) {
+    transition (ends_with_dot_git_slice(src, start, end) && end >= 4u64 && end - 4u64 >= min_end) {
         true -> {
-            plen - 4u64
+            end - 4u64
         },
-        false -> plen
+        false -> end
     }
 }
 
-machine normalize_github(
-    p: ParsedGitLocator
-) -> NormalizedGitLineage {
+machine normalize_github_slice(
+    src: @[u8],
+    p: ParsedGitLocatorSpan
+) -> NormalizedGitLineageSpan {
     transition (p.has_port) {
-        true -> lineage_err(ERR_PORT_NOT_ALLOWED),
+        true -> lineage_span_err(ERR_PORT_NOT_ALLOWED),
         false -> {
             transition (p.transport == TRANSPORT_HTTPS && p.has_user) {
-                true -> lineage_err(ERR_CREDENTIALS_NOT_ALLOWED),
+                true -> lineage_span_err(ERR_CREDENTIALS_NOT_ALLOWED),
                 false -> {
-                    transition ((p.transport == TRANSPORT_SSH_URL || p.transport == TRANSPORT_SCP_LIKE) && (!p.has_user || !is_git_user(p.user))) {
-                        true -> lineage_err(ERR_UNEXPECTED_GITHUB_SSH_USER),
+                    transition ((p.transport == TRANSPORT_SSH_URL || p.transport == TRANSPORT_SCP_LIKE) && (!p.has_user || !is_git_user_span(src, p.user))) {
+                        true -> lineage_span_err(ERR_UNEXPECTED_GITHUB_SSH_USER),
                         false -> {
-                            transition (p.repo_path.len > 64u64) {
-                                true -> lineage_err(ERR_MALFORMED_REPO_PATH),
-                                false -> {
-                                    let plen: u64 = p.repo_path.len;
-                                    let slash1: u64 = find_byte_loop(@p.repo_path.bytes, 47u8, 0u64, plen);
-                                    transition (slash1 > 0u64 && slash1 < plen && slash1 + 1u64 < plen) {
-                                        false -> lineage_err(ERR_MALFORMED_REPO_PATH),
+                            let pstart: u64 = p.repo_path.start;
+                            let plen: u64 = p.repo_path.len;
+                            transition (pstart <= src.length && plen <= src.length - pstart) {
+                                false -> lineage_span_err(ERR_MALFORMED_REPO_PATH),
+                                true -> {
+                                    let pend: u64 = pstart + plen;
+                                    let slash1: u64 = find_byte_slice_loop(src, 47u8, pstart, pend);
+                                    transition (slash1 != POS_NOT_FOUND && slash1 > pstart && slash1 < pend) {
+                                        false -> lineage_span_err(ERR_MALFORMED_REPO_PATH),
                                         true -> {
-                                            let slash2: u64 = find_byte_loop(@p.repo_path.bytes, 47u8, slash1 + 1u64, plen);
-                                            transition (slash2 != 999u64) {
-                                                true -> lineage_err(ERR_MALFORMED_REPO_PATH),
-                                                false -> {
-                                                    let repo_end: u64 = strip_git_end(p.repo_path, plen, slash1 + 1u64);
-                                                    transition (!is_github_owner(p.repo_path, 0u64, slash1) || !is_github_repo(
-                                                            p.repo_path,
-                                                            slash1 + 1u64,
-                                                            repo_end
-                                                        )) {
-                                                        true -> lineage_err(ERR_MALFORMED_REPO_PATH),
-                                                        false ->
-                                                            NormalizedGitLineage {
-                                                                err: ID_OK,
-                                                                kind: LINEAGE_GITHUB,
-                                                                transport: p.transport,
-                                                                has_user: false,
-                                                                user: empty_str64(),
-                                                                host: p.host,
-                                                                has_port: false,
-                                                                port_num: 0u64,
-                                                                field_a: slice_str64(p.repo_path, 0u64, slash1, true),
-                                                                field_b: slice_str64(p.repo_path, slash1 + 1u64, repo_end, true),
-                                                                gitlab_rescans: 0u64
+                                            let repo_start: u64 = slash1 + 1u64;
+                                            transition (repo_start < pend) {
+                                                false -> lineage_span_err(ERR_MALFORMED_REPO_PATH),
+                                                true -> {
+                                                    let slash2: u64 = find_byte_slice_loop(src, 47u8, repo_start, pend);
+                                                    transition (slash2 != POS_NOT_FOUND) {
+                                                        true -> lineage_span_err(ERR_MALFORMED_REPO_PATH),
+                                                        false -> {
+                                                            let repo_end: u64 = strip_git_end_slice(src, pstart, pend, repo_start);
+                                                            transition (repo_end < repo_start || !is_github_owner_slice(src, pstart, slash1) || !is_github_repo_slice(
+                                                                    src,
+                                                                    repo_start,
+                                                                    repo_end
+                                                                )) {
+                                                                true -> lineage_span_err(ERR_MALFORMED_REPO_PATH),
+                                                                false ->
+                                                                    NormalizedGitLineageSpan {
+                                                                        err: ID_OK,
+                                                                        kind: LINEAGE_GITHUB,
+                                                                        transport: p.transport,
+                                                                        has_user: false,
+                                                                        user: empty_byte_span(),
+                                                                        host: p.host,
+                                                                        has_port: false,
+                                                                        port_num: 0u64,
+                                                                        field_a: ByteSpan { start: pstart, len: slash1 - pstart },
+                                                                        field_b: ByteSpan { start: repo_start, len: repo_end - repo_start },
+                                                                        gitlab_rescans: 0u64
+                                                                    }
                                                             }
+                                                        }
                                                     }
                                                 }
                                             }
@@ -1021,43 +1110,46 @@ machine normalize_github(
     }
 }
 
-machine normalize_gitlab(
-    p: ParsedGitLocator
-) -> NormalizedGitLineage {
+machine normalize_gitlab_slice(
+    src: @[u8],
+    p: ParsedGitLocatorSpan
+) -> NormalizedGitLineageSpan {
     transition (p.has_port) {
-        true -> lineage_err(ERR_PORT_NOT_ALLOWED),
+        true -> lineage_span_err(ERR_PORT_NOT_ALLOWED),
         false -> {
             transition (p.transport == TRANSPORT_HTTPS && p.has_user) {
-                true -> lineage_err(ERR_CREDENTIALS_NOT_ALLOWED),
+                true -> lineage_span_err(ERR_CREDENTIALS_NOT_ALLOWED),
                 false -> {
-                    transition ((p.transport == TRANSPORT_SSH_URL || p.transport == TRANSPORT_SCP_LIKE) && (!p.has_user || !is_git_user(p.user))) {
-                        true -> lineage_err(ERR_UNEXPECTED_GITLAB_SSH_USER),
+                    transition ((p.transport == TRANSPORT_SSH_URL || p.transport == TRANSPORT_SCP_LIKE) && (!p.has_user || !is_git_user_span(src, p.user))) {
+                        true -> lineage_span_err(ERR_UNEXPECTED_GITLAB_SSH_USER),
                         false -> {
-                            transition (p.repo_path.len > 64u64) {
-                                true -> lineage_err(ERR_MALFORMED_REPO_PATH),
-                                false -> {
-                                    let plen: u64 = p.repo_path.len;
-                                    transition (ends_with_dot_git(p.repo_path) && plen >= 4u64) {
+                            let pstart: u64 = p.repo_path.start;
+                            let plen: u64 = p.repo_path.len;
+                            transition (pstart <= src.length && plen <= src.length - pstart) {
+                                false -> lineage_span_err(ERR_MALFORMED_REPO_PATH),
+                                true -> {
+                                    let pend: u64 = pstart + plen;
+                                    transition (ends_with_dot_git_slice(src, pstart, pend) && plen >= 4u64) {
                                         true -> {
-                                            let stripped_len: u64 = plen - 4u64;
-                                            transition (!validate_repository_path(p.repo_path, 0u64, stripped_len)) {
-                                                true -> lineage_err(ERR_MALFORMED_REPO_PATH),
+                                            let stripped_end: u64 = pend - 4u64;
+                                            transition (!validate_repo_path_range_slice(src, pstart, stripped_end)) {
+                                                true -> lineage_span_err(ERR_MALFORMED_REPO_PATH),
                                                 false -> {
-                                                    let slash: u64 = find_byte_loop(@p.repo_path.bytes, 47u8, 0u64, stripped_len);
-                                                    transition (slash == 999u64) {
-                                                        true -> lineage_err(ERR_MALFORMED_REPO_PATH),
+                                                    let slash: u64 = find_byte_slice_loop(src, 47u8, pstart, stripped_end);
+                                                    transition (slash == POS_NOT_FOUND) {
+                                                        true -> lineage_span_err(ERR_MALFORMED_REPO_PATH),
                                                         false ->
-                                                            NormalizedGitLineage {
+                                                            NormalizedGitLineageSpan {
                                                                 err: ID_OK,
                                                                 kind: LINEAGE_GITLAB,
                                                                 transport: p.transport,
                                                                 has_user: false,
-                                                                user: empty_str64(),
+                                                                user: empty_byte_span(),
                                                                 host: p.host,
                                                                 has_port: false,
                                                                 port_num: 0u64,
-                                                                field_a: slice_str64(p.repo_path, 0u64, stripped_len, false),
-                                                                field_b: empty_str64(),
+                                                                field_a: ByteSpan { start: pstart, len: stripped_end - pstart },
+                                                                field_b: empty_byte_span(),
                                                                 gitlab_rescans: 1u64
                                                             }
                                                     }
@@ -1065,21 +1157,21 @@ machine normalize_gitlab(
                                             }
                                         },
                                         false -> {
-                                            let slash: u64 = find_byte_loop(@p.repo_path.bytes, 47u8, 0u64, plen);
-                                            transition (slash == 999u64) {
-                                                true -> lineage_err(ERR_MALFORMED_REPO_PATH),
+                                            let slash: u64 = find_byte_slice_loop(src, 47u8, pstart, pend);
+                                            transition (slash == POS_NOT_FOUND) {
+                                                true -> lineage_span_err(ERR_MALFORMED_REPO_PATH),
                                                 false ->
-                                                    NormalizedGitLineage {
+                                                    NormalizedGitLineageSpan {
                                                         err: ID_OK,
                                                         kind: LINEAGE_GITLAB,
                                                         transport: p.transport,
                                                         has_user: false,
-                                                        user: empty_str64(),
+                                                        user: empty_byte_span(),
                                                         host: p.host,
                                                         has_port: false,
                                                         port_num: 0u64,
                                                         field_a: p.repo_path,
-                                                        field_b: empty_str64(),
+                                                        field_b: empty_byte_span(),
                                                         gitlab_rescans: 0u64
                                                     }
                                             }
@@ -1095,20 +1187,20 @@ machine normalize_gitlab(
     }
 }
 
-public machine normalize_git_lineage(
-    locator: Str64
-) -> NormalizedGitLineage {
-    let parsed: ParsedGitLocator = parse_git_locator(locator);
+public machine normalize_git_lineage_slice(
+    src: @[u8]
+) -> NormalizedGitLineageSpan {
+    let parsed: ParsedGitLocatorSpan = parse_git_locator_slice(src);
     transition (parsed.err != ID_OK) {
-        true -> lineage_err(parsed.err),
+        true -> lineage_span_err(parsed.err),
         false -> {
-            transition (is_github_host(parsed.host)) {
-                true -> normalize_github(parsed),
+            transition (is_github_host_span(src, parsed.host)) {
+                true -> normalize_github_slice(src, parsed),
                 false -> {
-                    transition (is_gitlab_host(parsed.host)) {
-                        true -> normalize_gitlab(parsed),
+                    transition (is_gitlab_host_span(src, parsed.host)) {
+                        true -> normalize_gitlab_slice(src, parsed),
                         false ->
-                            NormalizedGitLineage {
+                            NormalizedGitLineageSpan {
                                 err: ID_OK,
                                 kind: LINEAGE_GIT,
                                 transport: parsed.transport,
@@ -1118,9 +1210,40 @@ public machine normalize_git_lineage(
                                 has_port: parsed.has_port,
                                 port_num: parsed.port_num,
                                 field_a: parsed.repo_path,
-                                field_b: empty_str64(),
+                                field_b: empty_byte_span(),
                                 gitlab_rescans: 0u64
                             }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine normalize_git_lineage(
+    locator: Str64
+) -> NormalizedGitLineage {
+    transition (locator.len > 64u64) {
+        true -> lineage_err(ERR_MALFORMED_LOCATOR),
+        false -> {
+            let slice: @[u8] = @locator.bytes[0u64..locator.len];
+            let norm: NormalizedGitLineageSpan = normalize_git_lineage_slice(slice);
+            transition (norm.err != ID_OK) {
+                true -> lineage_err(norm.err),
+                false -> {
+                    let lower_fields: bool = norm.kind == LINEAGE_GITHUB;
+                    NormalizedGitLineage {
+                        err: ID_OK,
+                        kind: norm.kind,
+                        transport: norm.transport,
+                        has_user: norm.has_user,
+                        user: span_to_str64(slice, norm.user, false),
+                        host: span_to_str64(slice, norm.host, true),
+                        has_port: norm.has_port,
+                        port_num: norm.port_num,
+                        field_a: span_to_str64(slice, norm.field_a, lower_fields),
+                        field_b: span_to_str64(slice, norm.field_b, lower_fields),
+                        gitlab_rescans: norm.gitlab_rescans
                     }
                 }
             }

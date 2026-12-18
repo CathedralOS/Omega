@@ -625,3 +625,47 @@ public machine test_wired_source_acquisition_identity_entrypoints()
     assert_true(|ep|::identity_resolution_matches_lineage(|ir|::FAMILY_GIT, |ir|::FAMILY_GIT));
     assert_true(!|ep|::identity_resolution_matches_lineage(|ir|::FAMILY_GIT, |ir|::FAMILY_BUNDLED));
 }
+
+public machine test_unbounded_slice_git_locators_lineage_and_oid_parsing()
+    satisfies SourceAcquisitionIdentityTests::run
+    crashes? Trap
+{
+    // 84-byte GitHub HTTPS URL (> legacy 64-byte Str64 cap)
+    let gh_long: @[u8] = "HTTPS://GitHub.COM/CathedralOS-Systems-Org/omega-package-manager-source-registry.git";
+    let gh_norm: |gl|::NormalizedGitLineageSpan = |ep|::identity_normalize_git_lineage_slice(gh_long);
+    assert_true(gh_norm.err == |gl|::ID_OK);
+    assert_true(gh_norm.kind == |gl|::LINEAGE_GITHUB);
+    assert_true(gh_norm.transport == |gl|::TRANSPORT_HTTPS);
+    assert_true(|gl|::span_eq_ascii_lower(gh_long, gh_norm.host, "github.com"));
+    assert_true(|gl|::span_eq_ascii_lower(gh_long, gh_norm.field_a, "cathedralos-systems-org"));
+    assert_true(|gl|::span_eq_ascii_lower(gh_long, gh_norm.field_b, "omega-package-manager-source-registry"));
+
+    // 92-byte GitLab nested group URL without .git -> 0 rescans
+    let gl_long: @[u8] = "https://gitlab.com/cathedral-systems/compiler/subsystems/package-manager/source-acquisition";
+    let gl_norm: |gl|::NormalizedGitLineageSpan = |gl|::normalize_git_lineage_slice(gl_long);
+    assert_true(gl_norm.err == |gl|::ID_OK);
+    assert_true(gl_norm.kind == |gl|::LINEAGE_GITLAB);
+    assert_true(gl_norm.gitlab_rescans == 0u64);
+    assert_true(|gl|::span_eq_bytes(gl_long, gl_norm.field_a, "cathedral-systems/compiler/subsystems/package-manager/source-acquisition"));
+
+    // 88-byte generic SSH URL with explicit port (> 64 bytes)
+    let ssh_long: @[u8] = "ssh://builder_ci@git.internal.cathedral.example:2222/platform/packages/omega-runtime.git";
+    let ssh_parsed: |gl|::ParsedGitLocatorSpan = |ep|::identity_parse_git_locator_slice(ssh_long);
+    assert_true(ssh_parsed.err == |gl|::ID_OK);
+    assert_true(ssh_parsed.transport == |gl|::TRANSPORT_SSH_URL);
+    assert_true(ssh_parsed.has_user && |gl|::span_eq_bytes(ssh_long, ssh_parsed.user, "builder_ci"));
+    assert_true(|gl|::span_eq_ascii_lower(ssh_long, ssh_parsed.host, "git.internal.cathedral.example"));
+    assert_true(ssh_parsed.has_port && ssh_parsed.port_num == 2222u64);
+    assert_true(|gl|::span_eq_bytes(ssh_long, ssh_parsed.repo_path, "platform/packages/omega-runtime.git"));
+
+    // Reject query string past byte 64
+    let bad_query: @[u8] = "https://github.com/cathedralos/very-long-repository-name-exceeding-sixty-four?ref=main";
+    assert_true(|gl|::parse_git_locator_slice(bad_query).err == |gl|::ERR_QUERY_OR_FRAGMENT);
+
+    // Slice Git OID parsing (40-char SHA-1 and 64-char SHA-256)
+    let sha1: |ir|::GitObjectId = |ep|::identity_parse_git_object_id_slice("0123456789abcdef0123456789ABCDEF01234567");
+    let sha256: |ir|::GitObjectId = |ep|::identity_parse_git_object_id_slice("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef");
+    assert_true(sha1.err == |ir|::RES_OK && sha1.algorithm == |ir|::ALG_SHA1 && sha1.byte_len == 20u64);
+    assert_true(sha256.err == |ir|::RES_OK && sha256.algorithm == |ir|::ALG_SHA256 && sha256.byte_len == 32u64);
+    assert_true(|ir|::parse_git_object_id_slice("0123456789").err == |ir|::ERR_INVALID_GIT_OID);
+}

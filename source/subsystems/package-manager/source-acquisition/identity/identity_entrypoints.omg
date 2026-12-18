@@ -7,6 +7,24 @@ public machine identity_parse_git_locator(
     |gl|::parse_git_locator(locator)
 }
 
+public machine identity_parse_git_locator_slice(
+    locator: @[u8]
+) -> |gl|::ParsedGitLocatorSpan {
+    |gl|::parse_git_locator_slice(locator)
+}
+
+public machine identity_normalize_git_lineage_slice(
+    locator: @[u8]
+) -> |gl|::NormalizedGitLineageSpan {
+    |gl|::normalize_git_lineage_slice(locator)
+}
+
+public machine identity_parse_git_object_id_slice(
+    hex: @[u8]
+) -> |ir|::GitObjectId {
+    |ir|::parse_git_object_id_slice(hex)
+}
+
 public machine identity_resolution_matches_lineage(
     res_family: u64,
     lineage_family: u64
