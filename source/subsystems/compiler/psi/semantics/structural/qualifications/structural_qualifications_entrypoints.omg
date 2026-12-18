@@ -89,3 +89,48 @@ public machine sq_path_segment_eq(
 ) -> bool {
     |sq|::path_segment_eq(left, right)
 }
+
+public machine sq_path_slices_eq_loop(
+    pool_a: @[|sq|::PathSegment],
+    start_a: u64,
+    pool_b: @[|sq|::PathSegment],
+    start_b: u64,
+    len: u64,
+    idx: u64
+) -> bool
+    requires idx <= len
+{
+    |sq|::path_slices_eq_loop(pool_a, start_a, pool_b, start_b, len, idx)
+}
+
+public machine sq_path_slices_eq(
+    pool_a: @[|sq|::PathSegment],
+    start_a: u64,
+    len_a: u64,
+    pool_b: @[|sq|::PathSegment],
+    start_b: u64,
+    len_b: u64
+) -> bool {
+    |sq|::path_slices_eq(pool_a, start_a, len_a, pool_b, start_b, len_b)
+}
+
+public machine sq_u64_slice_contains_loop(
+    items: @[u64],
+    start: u64,
+    len: u64,
+    target: u64,
+    idx: u64
+) -> bool
+    requires idx <= len
+{
+    |sq|::u64_slice_contains_loop(items, start, len, target, idx)
+}
+
+public machine sq_u64_slice_contains(
+    items: @[u64],
+    start: u64,
+    len: u64,
+    target: u64
+) -> bool {
+    |sq|::u64_slice_contains(items, start, len, target)
+}
