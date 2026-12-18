@@ -3,6 +3,23 @@
 use super::*;
 
 impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
+    // Conflicts between arguments point at the call. Conflicts with a
+    // live loan can instead point at the individual borrow expression.
+    fn record_call_loan(
+        &mut self,
+        call: source_text::SourceSpan,
+        borrow: SourceOrigin,
+        position: usize,
+        lender: &str,
+    ) {
+        self.names.push_loan(call, position, lender);
+        if let Some(operand) = borrow.span()
+            && operand != call
+        {
+            self.names.push_loan(operand, position, lender);
+        }
+    }
+
     pub(super) fn lower_call_expression(
         &mut self,
         handle: ExpressionHandle,
@@ -398,8 +415,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             let adapted =
                 self.adapt_call_argument(call.receiver, recv_expr, 0, callee_sig_info.as_ref());
             if matches!(adapted.kind, ExpressionKind::Borrow { .. }) {
-                let loan_span = adapted.source.span().unwrap_or(call_span);
-                self.names.push_loan(loan_span, 0, &recv_text);
+                self.record_call_loan(call_span, adapted.source, 0, &recv_text);
             }
             call_arg_texts.push(recv_text);
             arguments.push(adapted);
@@ -572,8 +588,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     .expressions
                     .expression(arg_handle)
                     .display_name(syntax);
-                let loan_span = adapted.source.span().unwrap_or(call_span);
-                self.names.push_loan(loan_span, arg_pos, &lender);
+                self.record_call_loan(call_span, adapted.source, arg_pos, &lender);
             }
             arguments.push(adapted);
         }

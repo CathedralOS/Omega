@@ -1075,6 +1075,7 @@ impl<'input> SideTableTyper<'input> {
                     return None;
                 }
                 let _ = self.type_expression(*expression, Some(TypeId::U64));
+                self.check_static_arithmetic(*expression);
                 if let Some(value) = self.eval_const_u64(*expression, 0) {
                     Some(self.typed.type_pool.intern_const_u64(value))
                 } else if let Some(transfer) = self.integer_supplier_exit(*expression)

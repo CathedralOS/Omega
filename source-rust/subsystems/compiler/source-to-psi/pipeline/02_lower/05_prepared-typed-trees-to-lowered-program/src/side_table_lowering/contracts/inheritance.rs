@@ -179,6 +179,26 @@ pub(super) fn lower_ensures_for_result_case(
     facts: Vec<ProofFact>,
     ensures_clauses: &mut Vec<Proposition>,
 ) -> Checked<()> {
+    lower_result_case_clauses(
+        context,
+        machine_id,
+        ensures_scope,
+        result_case,
+        facts,
+        ensures_clauses,
+        |_, _| {},
+    )
+}
+
+pub(super) fn lower_result_case_clauses(
+    context: &SideTableContext<'_>,
+    machine_id: MachineId,
+    ensures_scope: &ClauseScope<'_>,
+    result_case: arena::HandleSpan<syntax_trees::identifier::Identifier>,
+    facts: Vec<ProofFact>,
+    ensures_clauses: &mut Vec<Proposition>,
+    mut record_text: impl FnMut(&ProofFact, usize),
+) -> Checked<()> {
     let Some((result_place, record_id)) = ensures_scope.result_place else {
         return Err(refuse(
             machine_id,
@@ -251,15 +271,37 @@ pub(super) fn lower_ensures_for_result_case(
     let arm_scope = ensures_scope.with_active_case(case.id);
     for fact in facts {
         let mut arm_clauses = Vec::new();
-        lower_proof_fact(context, &arm_scope, fact, &mut arm_clauses)?;
+        lower_proof_fact(context, &arm_scope, fact.clone(), &mut arm_clauses)?;
         for clause in arm_clauses {
             ensures_clauses.push(Proposition::Implication {
                 premise: Box::new(membership.clone()),
                 conclusion: Box::new(clause),
             });
         }
+        record_text(&fact, ensures_clauses.len());
     }
     Ok(())
+}
+
+// Bind the selected trait application in the scope that supplies its
+// arguments, both on the declaration and at specialized uses.
+fn bind_trait_argument(
+    context: &SideTableContext<'_>,
+    parameter: &syntax_trees::item::TypeParameter,
+    argument: syntax_trees::types::TypeReferenceHandle,
+    actuals: &[u32],
+    requires: &mut ClauseScope<'_>,
+    ensures: &mut ClauseScope<'_>,
+) {
+    if let Some(symbol) = context
+        .resolved
+        .parameter_symbol(parameter.name.source_span())
+        && let Some(declared) = context.type_reference_type(argument)
+    {
+        let concrete = substitute_generic_param_type(context, declared, actuals);
+        requires.type_param_bindings.push((symbol, concrete));
+        ensures.type_param_bindings.push((symbol, concrete));
+    }
 }
 
 /// Propagates trait requirement contracts (including `crashes?` routes, `requires`,
@@ -540,6 +582,14 @@ pub(crate) fn propagate_conformance_trait_bound_contracts(
                         trait_params.iter().zip(trait_args_handles.iter())
                     {
                         let param_name = trait_param.name.as_str(context.syntax).to_owned();
+                        bind_trait_argument(
+                            context,
+                            trait_param,
+                            arg_handle,
+                            spec_type_args,
+                            &mut sat_req_scope,
+                            &mut sat_ens_scope,
+                        );
                         match context.syntax.type_references.type_reference(arg_handle) {
                             syntax_trees::types::TypeReferenceNode::Named(arg_ident) => {
                                 let arg_name = arg_ident.as_str(context.syntax);
@@ -965,6 +1015,14 @@ pub(super) fn inherit_enclosing_conformance_trait_contracts(
         .type_reference_handles(conf.trait_arguments);
     for (trait_param, &arg_handle) in trait_params.iter().zip(trait_args.iter()) {
         let param_name = trait_param.name.as_str(context.syntax).to_owned();
+        bind_trait_argument(
+            context,
+            trait_param,
+            arg_handle,
+            requires_scope.spec_type_args,
+            &mut sat_req_scope,
+            &mut sat_ens_scope,
+        );
         let arg_name_opt = match context.syntax.type_references.type_reference(arg_handle) {
             syntax_trees::types::TypeReferenceNode::Named(arg_ident) => {
                 Some(arg_ident.as_str(context.syntax).to_owned())
@@ -1044,14 +1102,14 @@ pub(super) fn inherit_enclosing_conformance_trait_contracts(
         }
     }
     if trait_has_explicit_requires && trait_requires_all_trivial {
-        let member_has_nontrivial_requires = context
+        let stronger_requirement = context
             .syntax
             .items
             .capability_contracts(machine_decl.contracts)
             .iter()
             .filter(|c| c.kind == CapabilityContractKind::Requires)
             .flat_map(|c| context.syntax.items.proof_facts(c.facts))
-            .any(|fact| {
+            .find(|fact| {
                 !matches!(
                     fact,
                     ProofFact::Expression(expr)
@@ -1061,11 +1119,28 @@ pub(super) fn inherit_enclosing_conformance_trait_contracts(
                         )
                 )
             });
-        if member_has_nontrivial_requires {
+        if let Some(fact) = stronger_requirement {
+            let owner = conf
+                .alias
+                .as_ref()
+                .unwrap_or(&conf.trait_name)
+                .as_str(context.syntax);
+            // Compare the declarations as written. The obligation must
+            // hold for every specialization of the member's const binders.
+            let names = &requires_scope.formal_names;
+            let clause = clause_text_from_proof_fact(context.syntax, names, &[], &[], false, fact)
+                .render(&|position| {
+                    names
+                        .get(position)
+                        .cloned()
+                        .unwrap_or_else(|| format!("argument {}", position + 1))
+                });
             return Err(crate::reject(
                 machine_id,
                 crate::SourceOrigin::of(machine_decl.name.source_span()),
-                "conformance member requires clause is stronger than its trait requirement",
+                format!(
+                    "conformance member requires clause is stronger than its trait requirement: cannot prove that requirement `{machine_name}` implies `{clause}` required by implementation `{owner}::{machine_name}`"
+                ),
             ));
         }
     }

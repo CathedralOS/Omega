@@ -113,11 +113,28 @@ impl SideTableTyper<'_> {
                         if let Some(actual) =
                             self.conflicting_field(subject, *expression, parameter, active)
                         {
-                            self.record_refusal(
+                            let field =
+                                self.typed.type_pool.scalar_name(actual).unwrap_or_default();
+                            let name = machine.name.as_str(syntax);
+                            let requirement = match syntax.expressions.expression(*expression) {
+                                ExpressionNode::Binary(binary)
+                                    if binary.operator == BinaryOperator::Equal =>
+                                {
+                                    "type == type"
+                                }
+                                ExpressionNode::Binary(binary)
+                                    if binary.operator == BinaryOperator::NotEqual =>
+                                {
+                                    "type != type"
+                                }
+                                _ => "compound type condition",
+                            };
+                            self.record_diagnostic(
                                 TypeRefusalKind::VisitorTypeRequirement,
                                 machine.name.source_span(),
                                 None,
                                 Some(actual),
+                                format!("{name}$specialized$named(name({field})): the type arguments of this application do not meet its requirement `{requirement}` in the signature of `{name}`"),
                             );
                         }
                     } else {
@@ -333,16 +350,6 @@ impl TypedSyntaxProgram {
                 "`{}` does not satisfy the callback binder of reflect::inspect_record_fields: it declares a precondition on its inputs that the binder does not publish",
                 name()
             ),
-            TypeRefusalKind::VisitorTypeRequirement => {
-                let field = refusal
-                    .found_type
-                    .and_then(|actual| self.typed.type_pool.scalar_name(actual))
-                    .unwrap_or_default();
-                format!(
-                    "{}$specialized$named(name({field})): the type arguments of this application do not meet its requirement",
-                    name()
-                )
-            }
             _ => self.refusal_messages[index].clone(),
         }
     }

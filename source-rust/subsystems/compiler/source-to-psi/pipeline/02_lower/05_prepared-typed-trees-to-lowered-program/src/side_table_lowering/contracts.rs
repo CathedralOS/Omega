@@ -2,6 +2,7 @@
 //! and domain membership predicate expansion) directly from frozen `SyntaxTrees` and
 //! Stage 02â€“04 additive side-tables into canonical `semantic_vocabulary::Proposition`.
 
+mod constructor_result;
 pub(crate) mod content;
 #[cfg(test)]
 mod contract_tests;

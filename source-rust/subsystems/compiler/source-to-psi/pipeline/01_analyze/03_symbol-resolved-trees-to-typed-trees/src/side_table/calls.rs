@@ -580,6 +580,24 @@ impl<'input> SideTableTyper<'input> {
                     0,
                 ));
             }
+            if let Some(symbol) = self
+                .resolved
+                .static_argument_symbol(self.dense_index, argument)
+                && let Some(value) = self.const_value_for_symbol(symbol)
+            {
+                return Some(self.typed.type_pool.intern_const_u64(value));
+            }
+            if let Some(symbol) = self
+                .resolved
+                .static_argument_symbol(self.dense_index, argument)
+                && self.resolved.conformance_trait(symbol).is_some()
+                && argument
+                    .application
+                    .as_ref()
+                    .is_none_or(|application| application.arguments.is_empty())
+            {
+                return Some(self.typed.type_pool.intern_data(symbol.raw()));
+            }
             // A qualified argument can name a different type with the same leaf
             // as a local declaration. Use only the declaration selected in Stage 02.
             let data_symbol = match self

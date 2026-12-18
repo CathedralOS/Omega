@@ -431,6 +431,31 @@ pub(super) fn is_mathematical_proof_only_machine(
         return false;
     };
     let state = syntax.items.state(state_handle);
+    // Identity over runtime records has ordinary field obligations, even
+    // when the body consists entirely of citations to other machines.
+    if syntax
+        .items
+        .state_parameters(state.parameters)
+        .iter()
+        .any(|&handle| {
+            let formal = syntax.items.state_parameter(handle);
+            formal.relevance != language_core::BindingRelevance::Erased
+                && context
+                    .type_reference_type(formal.type_reference)
+                    .is_some_and(|ty| {
+                        let pool = &context.typed.type_pool;
+                        pool.row(pool.peel_references(ty)).is_some_and(|row| {
+                            matches!(
+                                row.kind,
+                                typed_trees::side_table::TypeKind::Data
+                                    | typed_trees::side_table::TypeKind::GenericInstance
+                            ) && context.record_for_symbol(row.data_first).is_some()
+                        })
+                    })
+        })
+    {
+        return false;
+    }
     let returns_unit = !state.return_type.is_valid()
         || matches!(
             syntax.type_references.type_reference(state.return_type),

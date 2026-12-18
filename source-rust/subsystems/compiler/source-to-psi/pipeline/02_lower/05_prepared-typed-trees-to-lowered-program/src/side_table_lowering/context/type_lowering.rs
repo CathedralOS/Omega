@@ -2107,9 +2107,16 @@ impl<'a> SideTableContext<'a> {
                 Unserved::Type("unit element type in fixed array"),
             )
         })?;
+        // Lowering a reference yields its referent. A stored array element
+        // also needs the descriptor, including when T specializes to @Item.
+        let stored_type = crate::side_table_lowering::declarations::substitute_generic_param_type(
+            self,
+            element_type_id,
+            spec_type_args,
+        );
         let element_value = if let Some(reference) = element_reference {
-            self.stored_field_type(machine_id, reference, element_type_id, element_value)?
-        } else if let Some(access) = self.reference_access(element_type_id) {
+            self.stored_field_type(machine_id, reference, stored_type, element_value)?
+        } else if let Some(access) = self.reference_access(stored_type) {
             let descriptor = self.intern_reference_record(
                 machine_id,
                 element_value,

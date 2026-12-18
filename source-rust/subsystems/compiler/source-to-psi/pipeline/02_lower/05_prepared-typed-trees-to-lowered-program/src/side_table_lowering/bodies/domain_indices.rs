@@ -161,7 +161,11 @@ impl BodyLowerer<'_, '_> {
             Err(crate::reject(
                 self.machine_id,
                 self.origin_for_expression(target.index),
-                "domain indices must match or follow from a selected trait equality",
+                if source.domain == target.domain {
+                    "cannot prove same-family record indices are equal: domain indices must match or follow from a selected trait equality"
+                } else {
+                    "domain indices must match or follow from a selected trait equality"
+                },
             ))
         }
     }

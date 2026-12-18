@@ -67,6 +67,7 @@ impl<'a> SideTableContext<'a> {
             declaration,
             accessor: None,
             result_lifetime_inputs: None,
+            returns_stored_element: false,
             execution: None,
         })
     }
@@ -639,6 +640,7 @@ impl<'a> SideTableContext<'a> {
             declaration,
             accessor: None,
             result_lifetime_inputs: None,
+            returns_stored_element: false,
             execution: None,
         });
         self.numeric_boundaries.push((boundary_id, operation));

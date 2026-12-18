@@ -319,6 +319,20 @@ pub(super) fn lower_inlined_machine_proposition(
     machine: &Machine,
     call_args: &[ExpressionHandle],
 ) -> Checked<Option<Proposition>> {
+    lower_inlined_result(context, scope, machine, call_args, |inner, result| {
+        lower_proposition(context, inner, result).map(Some)
+    })
+}
+
+// Project a contract through every possible result of a pure helper. A
+// missing projection leaves the complete call unsupported.
+pub(super) fn lower_inlined_result(
+    context: &SideTableContext<'_>,
+    scope: &ClauseScope<'_>,
+    machine: &Machine,
+    call_args: &[ExpressionHandle],
+    project: impl Fn(&ClauseScope<'_>, ExpressionHandle) -> Checked<Option<Proposition>>,
+) -> Checked<Option<Proposition>> {
     let state_handles = context.syntax.items.state_handles(machine.states);
     if state_handles.len() != 1 {
         return Ok(None);
@@ -370,9 +384,7 @@ pub(super) fn lower_inlined_machine_proposition(
     }
     let last_stmt = stmts[stmts.len() - 1];
     match context.syntax.statements.statement(last_stmt) {
-        StatementNode::Expression(expr) => {
-            lower_proposition(context, &inlined_scope, *expr).map(Some)
-        }
+        StatementNode::Expression(expr) => project(&inlined_scope, *expr),
         StatementNode::Transition(transition)
             if matches!(transition.guard, TransitionGuardNode::Always)
                 && transition.exit == TransitionExit::Ordinary =>
@@ -383,7 +395,7 @@ pub(super) fn lower_inlined_machine_proposition(
                 .transition_target(transition.target)
             {
                 TransitionTargetNode::Value(expr) | TransitionTargetNode::Named(expr) => {
-                    lower_proposition(context, &inlined_scope, *expr).map(Some)
+                    project(&inlined_scope, *expr)
                 }
                 TransitionTargetNode::Terminal => Ok(None),
             }
@@ -433,11 +445,15 @@ pub(super) fn lower_inlined_machine_proposition(
                 try_eval_const_bool_expr(context, &inlined_scope, subject_expr)
             {
                 let chosen = if const_guard { on_true } else { on_false };
-                return lower_proposition(context, &inlined_scope, chosen).map(Some);
+                return project(&inlined_scope, chosen);
             }
             let guard_prop = lower_proposition(context, &inlined_scope, subject_expr)?;
-            let true_prop = lower_proposition(context, &inlined_scope, on_true)?;
-            let false_prop = lower_proposition(context, &inlined_scope, on_false)?;
+            let Some(true_prop) = project(&inlined_scope, on_true)? else {
+                return Ok(None);
+            };
+            let Some(false_prop) = project(&inlined_scope, on_false)? else {
+                return Ok(None);
+            };
             let combined = match (true_prop, false_prop) {
                 (t, Proposition::Falsehood) => {
                     let mut parts = Vec::new();
@@ -1092,13 +1108,56 @@ pub(super) fn float_identity(
     Ok(Some(Proposition::DeclarationIdentity(equation)))
 }
 
+// A transparent mathematical definition can forward its arguments unchanged
+// to Identity. Keep the caller's concrete type and argument expressions.
+fn forwards_identity(
+    context: &SideTableContext<'_>,
+    scope: &ClauseScope<'_>,
+    expression: ExpressionHandle,
+    call: &syntax_trees::expression::TableCallExpression,
+) -> bool {
+    let Some(symbol) = context
+        .resolved
+        .expression_symbol(context.dense_index, expression)
+    else {
+        return false;
+    };
+    if !context
+        .resolved
+        .mathematical_definitions
+        .iter()
+        .any(|(definition, _)| *definition == symbol)
+    {
+        return false;
+    }
+    let Some((parameters, body)) = resolve_inline_callable_body(context, scope, expression, call)
+    else {
+        return false;
+    };
+    let expressions = &context.syntax.expressions;
+    let ExpressionNode::Call(inner) = expressions.expression(body) else {
+        return false;
+    };
+    let arguments = expressions.expression_handles(inner.arguments);
+    if !is_identity(context, body, inner) || parameters.len() != 2 || arguments.len() != 2 {
+        return false;
+    }
+    parameters.iter().zip(arguments).all(|(parameter,&argument)| {
+        let ExpressionNode::Name {members,application:None,..}=expressions.expression(argument) else {
+            return false;
+        };
+        matches!(expressions.identifier_path_members(*members), [name] if name.as_str(context.syntax)==parameter)
+    })
+}
+
 pub(super) fn try_lower_identity_call(
     context: &SideTableContext<'_>,
     scope: &ClauseScope<'_>,
     expression: ExpressionHandle,
     call: &syntax_trees::expression::TableCallExpression,
 ) -> Checked<Option<Proposition>> {
-    if !is_identity(context, expression, call) {
+    let direct = is_identity(context, expression, call);
+    if !direct && !forwards_identity(context, scope, expression, call) {
         return Ok(None);
     }
     let args = context
@@ -1120,6 +1179,15 @@ pub(super) fn try_lower_identity_call(
         } else {
             &[]
         };
+    if !direct
+        && (static_args.len() != 1
+            || context
+                .effective_expression_symbol(None, args[1])
+                .and_then(|symbol| context.resolved.variant_owner(symbol))
+                .is_none())
+    {
+        return Ok(None);
+    }
     if let Some(first_type_arg) = static_args.first() {
         let intrinsic = context
             .resolved
@@ -1163,6 +1231,22 @@ pub(super) fn try_lower_identity_call(
                 right_math,
             )
             .map(Some);
+        }
+        if static_args.len() == 1
+            && let Some(symbol) = context.effective_expression_symbol(None, args[1])
+            && let Some(case) = context.resolved.variant_owner(symbol)
+            && resolve_record_identity_owner(context, scope, first_type_arg) == Some(case.0.raw())
+        {
+            if let Some(identity) =
+                constructor_result::project_call(context, scope, args[0], case, Some(args[1]))?
+            {
+                return Ok(Some(identity));
+            }
+            if let Some(identity) =
+                constructor_result::place_identity(context, scope, args[0], case, args[1])?
+            {
+                return Ok(Some(identity));
+            }
         }
         // A primitive float argument may have no static type slot. Generic
         // substitutions and direct arguments must use the same bit identity.
@@ -1361,6 +1445,19 @@ pub(super) fn try_lower_record_identity(
     let Some((right_version, right_root, right_path, right_record_id)) =
         resolve_structural_place_with_version(context, scope, right_expr)
     else {
+        if context
+            .record_metadata_for(left_record_id)
+            .and_then(|metadata| metadata.owner)
+            .map(|owner| owner.raw())
+            == Some(expected_owner)
+        {
+            return constructor_result::record_literal(
+                context,
+                scope,
+                (left_version, left_root, left_path, left_record_id),
+                right_expr,
+            );
+        }
         return Ok(None);
     };
     if left_record_id != right_record_id {

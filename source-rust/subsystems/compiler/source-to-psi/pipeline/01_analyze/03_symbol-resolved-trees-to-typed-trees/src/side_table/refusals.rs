@@ -209,6 +209,98 @@ impl SideTableTyper<'_> {
         )))
     }
 
+    // A nested machine may return a type parameter of the enclosing
+    // declaration. Keep the generic error and show a concrete failing use.
+    pub(super) fn explain_generic_mismatch(
+        &mut self,
+        destination: Destination,
+        expected: TypeId,
+        actual: TypeId,
+        message: &mut String,
+    ) {
+        use std::fmt::Write;
+        let pool = &self.typed.type_pool;
+        let formal = pool.peel_references(expected);
+        let supplied = pool.peel_references(actual);
+        if matches!(destination, Destination::Argument)
+            && pool.kind(supplied) == Some(TypeKind::GenericParam)
+            && let Some(required) = pool.scalar_name(formal)
+            && let Some((_, bound)) = self
+                .active_type_equations
+                .iter()
+                .find(|(parameter, _)| *parameter == supplied)
+            && let Some(bound) = pool.scalar_name(*bound)
+            && bound != required
+            && !self.receiving.machine.is_empty()
+        {
+            let _ = write!(
+                message,
+                ": the type arguments of this application do not meet its requirement `type == type` in the signature of `{}` (`{required}` conflicts with `{bound}`)",
+                self.receiving.machine
+            );
+        }
+        if !matches!(destination, Destination::Result) {
+            return;
+        }
+        let Some(found) = pool.scalar_name(actual) else {
+            return;
+        };
+        let Some(row) = pool
+            .row(expected)
+            .filter(|row| row.kind == TypeKind::GenericParam)
+        else {
+            return;
+        };
+        let Some(parameter) = self.generic_params.iter().find(|parameter| {
+            parameter
+                .param_symbol
+                .is_some_and(|symbol| symbol.raw() == row.data_first)
+        }) else {
+            return;
+        };
+        for (handle, node) in self.ast.expressions.iter_expressions() {
+            let super::ExpressionNode::Call(call) = node else {
+                continue;
+            };
+            if !call.callee.is_valid()
+                || self
+                    .resolved
+                    .expression_symbol(self.dense_index, handle)
+                    .or_else(|| {
+                        self.resolved
+                            .expression_symbol(self.dense_index, call.callee)
+                    })
+                    .is_none_or(|symbol| symbol.raw() != parameter.owner_symbol)
+            {
+                continue;
+            }
+            let arguments = if call.machine_arguments.is_empty()
+                && let super::ExpressionNode::Name {
+                    application: Some(application),
+                    ..
+                } = self.ast.expressions.expression(call.callee)
+            {
+                &application.arguments[..]
+            } else {
+                &call.machine_arguments[..]
+            };
+            if let Some(argument) = arguments.get(parameter.param_index as usize)
+                && let [name] = argument.path.as_ref()
+                && let Some(carrier) =
+                    super::builtin_type_from_name(&mut self.typed.type_pool, name.as_str(self.ast))
+                && carrier != actual
+                && let Some(required) = self.typed.type_pool.scalar_name(carrier)
+            {
+                let _ = write!(
+                    message,
+                    ": with `{} = {required}`, this value has scalar carrier `{found}` but the machine's result requires `{required}`",
+                    parameter.param_name
+                );
+                break;
+            }
+        }
+    }
+
     pub(super) fn refusal_message(
         &self,
         kind: TypeRefusalKind,
