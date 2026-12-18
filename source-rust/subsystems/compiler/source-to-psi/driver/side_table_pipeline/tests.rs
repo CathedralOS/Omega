@@ -1921,6 +1921,21 @@ fn public_forwarder_infers_only_the_invoked_callback() {
 }
 
 #[test]
+fn transition_result_rejects_a_unit_arm_in_a_value_machine() {
+    let source = include_str!("../../tests/fixtures/transition_result/run/scalar/main.omg");
+    assert_main_returns_true(source);
+    let invalid = source.replace("true -> 2u64", "true -> {}");
+    let errors = publish_additive_portable_for_entry(&invalid, "main", false)
+        .expect_err("a unit arm cannot return the declared scalar");
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.message.contains("cannot return unit")),
+        "{errors:?}"
+    );
+}
+
+#[test]
 fn boolean_value_match_requires_complementary_unguarded_patterns() {
     let source = include_str!("../../tests/fixtures/boolean_match/run/wrapping_subject/main.omg");
     let pair = "true -> true,\n        false -> false,";
