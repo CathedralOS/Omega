@@ -10,7 +10,6 @@ use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
 use {build_inputs_declarations_and_library}/build_declarations.omg as declarations;
 use {pm_staged_handoff_and_publication}/handoff_and_publication.omg as staged;
 use {wire}/record_views.omg as views;
-use {pm_dependency_declarations_edit}/identity.omg;
 
 public machine apply(
     host: @|requests|::Host,
@@ -68,7 +67,7 @@ machine append(
     transition {
         i == rows.length -> |children|::Result::Checked { count: i },
         i >= manifest.dependencies.length -> |children|::Result::Capacity,
-        i >= work.bindings.length || i >= work.sources.length || i >= work.prepared.length -> |children|::Result::InvalidRegistration,
+        i >= work.bindings.length || i >= work.keys.length -> |children|::Result::InvalidRegistration,
         _ -> {
             let binding: |staged|::SuccessorBinding = work.bindings[i];
             let locator: |views|::FieldSpan = rows[i].locator;
@@ -90,52 +89,17 @@ machine append(
                         true -> store(manifest, kind, source, issued, alias),
                         false -> store(manifest, kind, source, names, alias)
                     };
-                    let transferred: |children|::Result = match {
-                        !(result in |children|::Result::Retained) -> result,
-                        !retain_identity(work.sources[i], work.prepared[i].package_name, names, @mutable manifest.dependencies[i]) ->
-                            |children|::Result::InvalidRegistration,
-                        _ -> transfer_reach(host, rows[i], i, manifest)
+                    let transferred: |children|::Result = match result in |children|::Result::Retained {
+                        false -> result,
+                        true -> {
+                            manifest.dependencies[i].identity = work.keys[i];
+                            transfer_reach(host, rows[i], i, manifest)
+                        }
                     };
                     transition transferred in |children|::Result::Retained {
                         false -> transferred,
                         true -> append(host, rows, work, issued, names, manifest, i + 1)
                     }
-                }
-            }
-        }
-    }
-}
-
-// Only the package name returned by the checked Build participates in
-// PackageKey. The issuer may rename the edge without renaming its target.
-machine retain_identity(
-    source: |children|::Captured,
-    name: |views|::FieldSpan,
-    names: @[u8],
-    row: @mutable |planner|::ManifestDependencyRow
-) -> bool {
-    transition source {
-        |children|::Captured::Bundled { member } ->
-            match member {
-                |children|::Member::Installed { package_key,.. } -> {
-                    row.identity = |planner|::DependencyIdentity::Acquired { digest: package_key };
-                    true
-                },
-                _ -> true
-            },
-        |children|::Captured::Path { directory,.. } -> {
-            let start: u64 = directory.offset;
-            let size: u64 = directory.length;
-            transition {
-                size == 0 || start >= names.length || size > names.length - start -> false,
-                name.length == 0 || name.offset >= names.length || name.length > names.length - name.offset -> false,
-                // Workspace-relative members await their workspace lineage.
-                names[start] != 47 -> true,
-                _ -> {
-                    row.identity = |planner|::DependencyIdentity::Acquired {
-                        digest: |identity|::package_key_identity_local_project(@names[name.offset..name.offset + name.length], @names[start..start + size])
-                    };
-                    true
                 }
             }
         }

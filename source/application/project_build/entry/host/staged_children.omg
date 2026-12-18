@@ -14,6 +14,7 @@ use {pm_staged_handoff_and_publication}/handoff_and_publication.omg as staged;
 use {psi_artifact_codec}/publication/canonical_publish.omg as publish;
 use {omega_interpreter}/memory/storage.omg;
 use {wire}/record_views.omg as views;
+use {pm_dependency_declarations_edit}/identity.omg;
 use {wire}/codec_bytes.omg as codec;
 
 // The name alone suffices for alias planning. Source selection additionally
@@ -38,6 +39,7 @@ public data Workspace {
     markers: [|handles|::MintedMarker; |publish|::CANONICAL_MAX_STRUCT_OPS];
     prepared: [|staged|::PreparedEntry; |publish|::CANONICAL_MAX_STRUCT_OPS];
     issued: [|staged|::IssuedDepRequest; |publish|::CANONICAL_MAX_STRUCT_OPS];
+    keys: [|planner|::DependencyIdentity; |publish|::CANONICAL_MAX_STRUCT_OPS];
     bindings: [|staged|::SuccessorBinding; |publish|::CANONICAL_MAX_STRUCT_OPS];
 }
 
@@ -393,13 +395,52 @@ machine issued_rows(
     }
 }
 
-// A bundled request selects a Package by its declared name. An explicit
-// alias changes the successor binding, never the requested Package.
-machine bundled_names_match(
+// Only the package name returned by the checked Build participates in
+// PackageKey. The issuer may rename the edge without renaming its target.
+machine retain_identity(
+    source: Captured,
+    name: |views|::FieldSpan,
+    names: @[u8],
+    selected: @mutable |planner|::DependencyIdentity
+) -> bool {
+    $selected = |planner|::DependencyIdentity::Provisional;
+    transition source {
+        Captured::Bundled { member } ->
+            match member {
+                Member::Installed { package_key,.. } -> {
+                    $selected = |planner|::DependencyIdentity::Acquired { digest: package_key };
+                    true
+                },
+                _ -> true
+            },
+        Captured::Path { directory,.. } -> {
+            let start: u64 = directory.offset;
+            let size: u64 = directory.length;
+            transition {
+                size == 0 || start >= names.length || size > names.length - start -> false,
+                name.length == 0 || name.offset >= names.length || name.length > names.length - name.offset -> false,
+                // Workspace-relative members await their workspace lineage.
+                names[start] != 47 -> true,
+                _ -> {
+                    $selected = |planner|::DependencyIdentity::Acquired {
+                        digest: |identity|::package_key_identity_local_project(@names[name.offset..name.offset + name.length], @names[start..start + size])
+                    };
+                    true
+                }
+            }
+        }
+    }
+}
+
+// A bundled request selects a Package by its declared name. Only
+// publish identities for a complete batch with all aliases resolved.
+machine bind_sources(
     rows: @[|requests|::Dependency],
+    sources: @[Captured],
     prepared: @[|staged|::PreparedEntry],
     issued: @[u8],
     names: @[u8],
+    keys: @mutable [|planner|::DependencyIdentity],
     index: u64
 ) -> bool
     requires index <= prepared.length
@@ -407,14 +448,16 @@ machine bundled_names_match(
 {
     transition {
         index == prepared.length -> true,
-        index >= rows.length -> false,
-        !(rows[index].source in |requests|::Source::Bundled) -> bundled_names_match(rows, prepared, issued, names, index + 1),
+        index >= rows.length || index >= sources.length || index >= keys.length -> false,
         _ -> {
             let locator: |views|::FieldSpan = rows[index].locator;
+            let name: |views|::FieldSpan = prepared[index].package_name;
             transition {
                 locator.length == 0 || locator.offset > issued.length || locator.length > issued.length - locator.offset -> false,
-                !|views|::view_bytes_equal(names, prepared[index].package_name, @issued[locator.offset..locator.offset + locator.length]) -> false,
-                _ -> bundled_names_match(rows, prepared, issued, names, index + 1)
+                rows[index].source in |requests|::Source::Bundled && !|views|::view_bytes_equal(names, name, @issued[locator.offset..locator.offset + locator.length]) ->
+                    false,
+                !retain_identity(sources[index], name, names, @mutable keys[index]) -> false,
+                _ -> bind_sources(rows, sources, prepared, issued, names, keys, index + 1)
             }
         }
     }
@@ -453,7 +496,7 @@ public machine check(
                 joined.err == |staged|::ERR_INVALID_STAGED_NAME -> Result::InvalidName,
                 joined.err != |staged|::STATUS_OK || joined.binding_count != count || joined.library_count != count || joined.input_count != count ->
                     Result::InvalidRegistration,
-                !bundled_names_match(@host.dependencies[..], @work.prepared[..count], @host.text[..aliases], @work.names[..used], 0) ->
+                !bind_sources(@host.dependencies[..], @work.sources[..count], @work.prepared[..count], @host.text[..aliases], @work.names[..used], @mutable work.keys[..], 0) ->
                     Result::InvalidRegistration,
                 _ -> Result::Checked { count: count }
             }

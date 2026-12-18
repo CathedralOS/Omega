@@ -1,3 +1,6 @@
+use host/package_closure.omg as closure;
+use host/dependency_scope.omg as descent;
+use {build_inputs}/dependency_graph.omg as graph;
 use host/planned_children.omg as planned;
 use {pm_dependency_declarations_edit}/identity.omg;
 use host/successor_return.omg as predecessor;
@@ -142,6 +145,25 @@ public machine test_external_member_uses_the_checked_name_instead_of_the_alias(
         proof: |receiver|::ProofLimit::Absent,
         destination: |product|::Destination::Named { variant: |project|::PRODUCT_VARIANT_PACKAGE, length: 6 }
     };
+    // The nested issuer is timing. Its own registration binds clocks
+    // to a different package. Restore the parent's workspace before the
+    // parent supplies its identically spelled alias.
+    check(|descent|::enter(@buffers.host, "/project/lib", child, "timing", @mutable buffers.work, @mutable buffers.stack) in |descent|::Step::Entered);
+    check(|children|::retain_external(
+        @buffers.host,
+        0,
+        buffers.host.issued[0].marker,
+        buffers.host.dependencies[0].alias,
+        "/project/lib",
+        "/project/lib/lib",
+        child,
+        0,
+        "source",
+        @mutable buffers.work
+    ) in |children|::Result::Retained);
+    mutable product_name: [u8; 6];
+    check(|descent|::leave(@mutable buffers.stack, @mutable buffers.host, @mutable buffers.work, @mutable product_name[..]) in |descent|::Return::Joined);
+    check(buffers.stack.packages.length == 1 && buffers.stack.packages.count == 2);
     check(|children|::retain_external(
         @buffers.host,
         0,
@@ -166,6 +188,23 @@ public machine test_external_member_uses_the_checked_name_instead_of_the_alias(
             crash Trap;
         }
     };
+    mutable plan: |planner|::ValidatedBuildPlan;
+    plan.status = |planner|::PLAN_OK;
+    plan.product_kind = |planner|::PRODUCT_KIND_APPLICATION;
+    plan.dependency_count = 1;
+    plan.product_name = |planner|::ManifestTextSpan { offset: 1, length: 3 };
+    check(|codec|::patch_bytes(@mutable plan.normalized_pool[..], 0, "/app"));
+    plan.normalized_pool_len = 4;
+    check(|closure|::finish_application(@mutable buffers.stack.packages, "/project", @buffers.host, @buffers.work, @mutable plan) in |closure|::Status::Closed);
+    let root: [u8; 32] = |identity|::package_key_identity_local_project("app", "/project");
+    check(|views|::view_bytes_equal(@plan.root_package_digest.bytes[..], |views|::FieldSpan { offset: 0, length: 32 }, @root[..]));
+    |children|::reset(@mutable buffers.work);
+    check(|codec|::patch_bytes(@mutable buffers.host.text[..], 0, "broken"));
+    check(buffers.stack.packages.count == 3 && buffers.stack.packages.length == 2);
+    check(|views|::view_bytes_equal(@buffers.stack.packages.aliases[..], |views|::FieldSpan { offset: 0, length: 12 }, "clocksclocks"));
+    |descent|::reset(@mutable buffers.stack);
+    check(buffers.stack.packages.length == 0 && buffers.stack.packages.count == 0 && buffers.stack.packages.used == 0);
+    check(|closure|::validate(@mutable buffers.stack.packages, |graph|::DECL_APPLICATION) in |closure|::Status::Invalid);
 }
 
 public machine test_successor_uses_the_normalized_dependency_alias_for_each_import(

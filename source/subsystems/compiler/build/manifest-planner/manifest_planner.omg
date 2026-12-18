@@ -1282,7 +1282,7 @@ machine copy_services(
 }
 
 // Insertion-sort package digests into strict ascending order for `validate_canonical_closure`.
-machine insert_sorted_digest(
+public machine insert_sorted_digest(
     packages: @mutable [|dep_graph|::PackageKeyDigest],
     count: u64,
     candidate: |dep_graph|::PackageKeyDigest
@@ -1371,7 +1371,7 @@ machine edge_less_than(
     }
 }
 
-machine insert_sorted_edge(
+public machine insert_sorted_edge(
     edges: @mutable [|dep_graph|::PackageDependencyEdge],
     pool: @[u8],
     count: u64,
