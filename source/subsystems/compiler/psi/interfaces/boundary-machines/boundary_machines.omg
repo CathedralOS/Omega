@@ -796,9 +796,10 @@ machine hash_scalar_node(
     segments: @[TextSpan],
     nodes: @[ScalarNodeKind],
     node_index: u64,
-    pending: @mutable [u64]
+    pending: @mutable [u64],
+    step_budget: u64
 ) -> HashResult {
-    hash_scalar_loop(hash, text_buf, segments, nodes, node_index, pending, 0u64, 64u64)
+    hash_scalar_loop(hash, text_buf, segments, nodes, node_index, pending, 0u64, step_budget)
 }
 
 machine hash_intervals_step(
@@ -809,7 +810,8 @@ machine hash_intervals_step(
     intervals: @[IntervalMember],
     interval_index: u64,
     end: u64,
-    pending: @mutable [u64]
+    pending: @mutable [u64],
+    step_budget: u64
 ) -> HashResult
     requires interval_index <= end
     requires end <= intervals.length
@@ -819,14 +821,14 @@ machine hash_intervals_step(
         true -> HashResult { ok: true, hash: hash },
         false -> {
             let member: IntervalMember = intervals[interval_index];
-            let r1: HashResult = hash_scalar_node(hash, text_buf, segments, nodes, member.start_node, pending);
+            let r1: HashResult = hash_scalar_node(hash, text_buf, segments, nodes, member.start_node, pending, step_budget);
             transition r1.ok {
                 false -> HashResult { ok: false, hash: 0u64 },
                 true -> {
-                    let r2: HashResult = hash_scalar_node(r1.hash, text_buf, segments, nodes, member.end_node, pending);
+                    let r2: HashResult = hash_scalar_node(r1.hash, text_buf, segments, nodes, member.end_node, pending, step_budget);
                     transition r2.ok {
                         false -> HashResult { ok: false, hash: 0u64 },
-                        true -> hash_intervals_step(r2.hash, text_buf, segments, nodes, intervals, interval_index + 1u64, end, pending)
+                        true -> hash_intervals_step(r2.hash, text_buf, segments, nodes, intervals, interval_index + 1u64, end, pending, step_budget)
                     }
                 }
             }
@@ -834,15 +836,16 @@ machine hash_intervals_step(
     }
 }
 
-machine hash_capacity_body(
+machine hash_capacity_body_into(
     h8: u64,
     text_buf: @[u8],
     schema: RootIntroductionSchema,
     segments: @[TextSpan],
     nodes: @[ScalarNodeKind],
-    intervals: @[IntervalMember]
+    intervals: @[IntervalMember],
+    pending: @mutable [u64],
+    step_budget: u64
 ) -> HashResult {
-    mutable pending: [u64; 32];
     transition schema.capacity_kind == CAPACITY_INTERVAL_SET {
         true -> {
             let hi: u64 = fnv1a_u64_le(fnv1a_byte(h8, 1u8), schema.interval_len);
@@ -853,7 +856,7 @@ machine hash_capacity_body(
                 true -> {
                     transition ilen <= intervals.length - istart {
                         false -> HashResult { ok: false, hash: 0u64 },
-                        true -> hash_intervals_step(hi, text_buf, segments, nodes, intervals, istart, istart + ilen, @mutable pending[..])
+                        true -> hash_intervals_step(hi, text_buf, segments, nodes, intervals, istart, istart + ilen, pending, step_budget)
                     }
                 }
             }
@@ -861,15 +864,16 @@ machine hash_capacity_body(
         false -> {
             transition schema.capacity_kind == CAPACITY_COUNTED_QUANTITY {
                 false -> HashResult { ok: false, hash: 0u64 },
-                true -> hash_scalar_node(fnv1a_byte(h8, 2u8), text_buf, segments, nodes, schema.magnitude_node, @mutable pending[..])
+                true -> hash_scalar_node(fnv1a_byte(h8, 2u8), text_buf, segments, nodes, schema.magnitude_node, pending, step_budget)
             }
         }
     }
 }
 
-// Mirrors `program_local_root_introduction_compatibility_report_identity`.
+// Mirrors `program_local_root_introduction_compatibility_report_identity` with caller-sized
+// traversal scratch (`pending`) and per-expression `step_budget`.
 // Returns `0u64` on corrupt spans, out-of-bounds indices, unknown kinds, or traversal overflow.
-public machine root_introduction_compatibility_report_identity(
+public machine root_introduction_compatibility_report_identity_into(
     domain_tag: @[u8],
     text_buf: @[u8],
     requirement_identity: TextSpan,
@@ -878,7 +882,9 @@ public machine root_introduction_compatibility_report_identity(
     schema: RootIntroductionSchema,
     segments: @[TextSpan],
     nodes: @[ScalarNodeKind],
-    intervals: @[IntervalMember]
+    intervals: @[IntervalMember],
+    pending: @mutable [u64],
+    step_budget: u64
 ) -> u64 {
     let valid_algebra: bool = schema.algebra_kind == ALGEBRA_INTERVAL_SET || schema.algebra_kind == ALGEBRA_COUNTED_QUANTITY;
     transition valid_algebra {
@@ -905,7 +911,16 @@ public machine root_introduction_compatibility_report_identity(
                                     transition r8.ok {
                                         false -> 0u64,
                                         true -> {
-                                            let r9: HashResult = hash_capacity_body(r8.hash, text_buf, schema, segments, nodes, intervals);
+                                            let r9: HashResult = hash_capacity_body_into(
+                                                r8.hash,
+                                                text_buf,
+                                                schema,
+                                                segments,
+                                                nodes,
+                                                intervals,
+                                                pending,
+                                                step_budget
+                                            );
                                             transition r9.ok {
                                                 false -> 0u64,
                                                 true -> {
@@ -925,4 +940,33 @@ public machine root_introduction_compatibility_report_identity(
             }
         }
     }
+}
+
+// Mirrors `program_local_root_introduction_compatibility_report_identity` with a 32-slot stack and 64-step budget.
+// Returns `0u64` on corrupt spans, out-of-bounds indices, unknown kinds, or traversal overflow.
+public machine root_introduction_compatibility_report_identity(
+    domain_tag: @[u8],
+    text_buf: @[u8],
+    requirement_identity: TextSpan,
+    qualification_identity: TextSpan,
+    carrier_identity: TextSpan,
+    schema: RootIntroductionSchema,
+    segments: @[TextSpan],
+    nodes: @[ScalarNodeKind],
+    intervals: @[IntervalMember]
+) -> u64 {
+    mutable pending: [u64; 32];
+    root_introduction_compatibility_report_identity_into(
+        domain_tag,
+        text_buf,
+        requirement_identity,
+        qualification_identity,
+        carrier_identity,
+        schema,
+        segments,
+        nodes,
+        intervals,
+        @mutable pending[..],
+        64u64
+    )
 }

@@ -2,6 +2,13 @@
 
 use applications.omg as app;
 
+public data ScopedDemandsHeader [copy] {
+    ok: bool;
+    terminal_psi_lo: u64;
+    terminal_psi_hi: u64;
+    len: u64;
+}
+
 public data ScopedDemandsResult [copy] {
     ok: bool;
     terminal_psi_lo: u64;
@@ -108,6 +115,52 @@ machine copy_sorted_step(
     }
 }
 
+// Mirrors `TerminalBoundaryApplicationDemands::new` into a caller-provided slice without the 16-row cap.
+// Fails closed (`ok == false, len == 0`) if `output` is shorter than `length` or duplicates remain.
+public machine build_scoped_demands_into(
+    terminal_psi_lo: u64,
+    terminal_psi_hi: u64,
+    input: @[|app|::BoundaryApplicationDemand],
+    length: u64,
+    output: @mutable [|app|::BoundaryApplicationDemand]
+) -> ScopedDemandsHeader
+    requires length <= input.length
+{
+    transition length <= output.length {
+        false -> ScopedDemandsHeader {
+                ok: false,
+                terminal_psi_lo: terminal_psi_lo,
+                terminal_psi_hi: terminal_psi_hi,
+                len: 0u64
+            },
+        true -> {
+            copy_sorted_step(input, 0u64, length, output);
+            let ok: bool = match |app|::demands_catalog_strictly_ordered(input, length) {
+                true -> true,
+                false -> {
+                    match length > 1u64 {
+                        true -> {
+                            demand_build_heap(output, length, length / 2u64);
+                            demand_drain_heap(output, length);
+                        },
+                        false -> {}
+                    };
+                    |app|::demands_catalog_strictly_ordered(output, length)
+                }
+            };
+            ScopedDemandsHeader {
+                ok: ok,
+                terminal_psi_lo: terminal_psi_lo,
+                terminal_psi_hi: terminal_psi_hi,
+                len: match ok {
+                    true -> length,
+                    false -> 0u64
+                }
+            }
+        }
+    }
+}
+
 // Mirrors `TerminalBoundaryApplicationDemands::new`: sorts by `terminal_operation` and rejects duplicates.
 public machine build_scoped_demands(
     terminal_psi_lo: u64,
@@ -119,30 +172,22 @@ public machine build_scoped_demands(
     requires length <= 16u64
 {
     mutable rows: [|app|::BoundaryApplicationDemand; 16];
-    copy_sorted_step(input, 0u64, length, @mutable rows[..]);
-    let ok: bool = match |app|::demands_catalog_strictly_ordered(input, length) {
-        true -> true,
-        false -> {
-            match length > 1u64 {
-                true -> {
-                    demand_build_heap(@mutable rows[..], length, length / 2u64);
-                    demand_drain_heap(@mutable rows[..], length);
-                },
-                false -> {}
-            };
-            |app|::demands_catalog_strictly_ordered(@rows[..], length)
-        }
-    };
+    let header: ScopedDemandsHeader = build_scoped_demands_into(terminal_psi_lo, terminal_psi_hi, input, length, @mutable rows[..]);
     ScopedDemandsResult {
-        ok: ok,
-        terminal_psi_lo: terminal_psi_lo,
-        terminal_psi_hi: terminal_psi_hi,
-        len: match ok {
-            true -> length,
-            false -> 0u64
-        },
+        ok: header.ok,
+        terminal_psi_lo: header.terminal_psi_lo,
+        terminal_psi_hi: header.terminal_psi_hi,
+        len: header.len,
         rows: rows
     }
+}
+
+public machine validate_header_for_terminal(
+    demands: ScopedDemandsHeader,
+    terminal_psi_lo: u64,
+    terminal_psi_hi: u64
+) -> bool {
+    demands.ok && demands.terminal_psi_lo == terminal_psi_lo && demands.terminal_psi_hi == terminal_psi_hi
 }
 
 public machine validate_for_terminal(

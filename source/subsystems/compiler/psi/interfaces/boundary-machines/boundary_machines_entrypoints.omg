@@ -16,3 +16,31 @@ public machine boundary_machines_find_service(
 {
     |q|::find_service(services, len, target_id)
 }
+
+public machine boundary_machines_root_introduction_compatibility_report_identity_into(
+    domain_tag: @[u8],
+    text_buf: @[u8],
+    requirement_identity: |bm|::TextSpan,
+    qualification_identity: |bm|::TextSpan,
+    carrier_identity: |bm|::TextSpan,
+    schema: |bm|::RootIntroductionSchema,
+    segments: @[|bm|::TextSpan],
+    nodes: @[|bm|::ScalarNodeKind],
+    intervals: @[|bm|::IntervalMember],
+    pending: @mutable [u64],
+    step_budget: u64
+) -> u64 {
+    |bm|::root_introduction_compatibility_report_identity_into(
+        domain_tag,
+        text_buf,
+        requirement_identity,
+        qualification_identity,
+        carrier_identity,
+        schema,
+        segments,
+        nodes,
+        intervals,
+        pending,
+        step_budget
+    )
+}

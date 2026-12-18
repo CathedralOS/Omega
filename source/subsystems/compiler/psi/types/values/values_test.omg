@@ -310,3 +310,155 @@ public machine test_wired_all_values_entrypoints()
     param.multiplicity = |sig|::MULT_UNRESTRICTED;
     require_true(|entry|::psi_types_values_param_is_unqualified_root(param));
 }
+
+machine fill_opaque_fixture(
+    types: @mutable [|opq|::StructuralTypeRow],
+    ids: @mutable [u64],
+    idx: u64,
+    count: u64
+)
+    requires idx <= count
+    requires count <= types.length
+    requires count <= ids.length
+    terminates by count - idx
+{
+    transition idx == count {
+        true -> {},
+        false -> {
+            let is_even: bool = (idx % 2u64) == 0u64;
+            types[idx] = |opq|::StructuralTypeRow {
+                id: idx + 1u64,
+                shape_kind: match is_even {
+                    true -> |opq|::SHAPE_RECORD,
+                    false -> |opq|::SHAPE_SCALAR
+                },
+                has_scalar_restriction: is_even,
+                restriction_tag: match is_even {
+                    true -> 5u32,
+                    false -> 0u32
+                },
+                requires_len: 0u64,
+                has_quotient_carrier: false
+            };
+            ids[idx] = idx + 1u64;
+            fill_opaque_fixture(types, ids, idx + 1u64, count)
+        }
+    }
+}
+
+machine fill_bool_true(
+    buf: @mutable [bool],
+    idx: u64,
+    count: u64
+)
+    requires idx <= count
+    requires count <= buf.length
+    terminates by count - idx
+{
+    transition idx == count {
+        true -> {},
+        false -> {
+            buf[idx] = true;
+            fill_bool_true(buf, idx + 1u64, count)
+        }
+    }
+}
+
+machine all_types_opaque(
+    types: @[|opq|::StructuralTypeRow],
+    idx: u64,
+    count: u64
+) -> bool
+    requires idx <= count
+    requires count <= types.length
+    terminates by count - idx
+{
+    transition idx == count {
+        true -> true,
+        false -> {
+            transition types[idx].shape_kind == |opq|::SHAPE_OPAQUE && !types[idx].has_scalar_restriction {
+                false -> false,
+                true -> all_types_opaque(types, idx + 1u64, count)
+            }
+        }
+    }
+}
+
+machine all_types_restored(
+    types: @[|opq|::StructuralTypeRow],
+    idx: u64,
+    count: u64
+) -> bool
+    requires idx <= count
+    requires count <= types.length
+    terminates by count - idx
+{
+    transition idx == count {
+        true -> true,
+        false -> {
+            let is_even: bool = (idx % 2u64) == 0u64;
+            let expected_shape: u8 = match is_even {
+                true -> |opq|::SHAPE_RECORD,
+                false -> |opq|::SHAPE_SCALAR
+            };
+            let expected_tag: u32 = match is_even {
+                true -> 5u32,
+                false -> 0u32
+            };
+            transition types[idx].shape_kind == expected_shape && types[idx].has_scalar_restriction == is_even && types[idx].restriction_tag == expected_tag {
+                false -> false,
+                true -> all_types_restored(types, idx + 1u64, count)
+            }
+        }
+    }
+}
+
+public machine opaque_storage_into_beyond_16_and_linear_restore_test()
+    satisfies PsiTypesValuesTests::run
+    crashes? Trap
+{
+    mutable types_24: [|opq|::StructuralTypeRow; 24];
+    mutable ids_24: [u64; 24];
+    fill_opaque_fixture(@mutable types_24[..], @mutable ids_24[..], 0u64, 24u64);
+
+    // Negative twin 1: undersized out_items (16 < 24) fails closed without hiding types.
+    mutable saved_16: [|opq|::SavedOpaqueShape; 16];
+    let bad_take: |opq|::SavedOpaqueShapesHeader = |opq|::take_opaque_storage_shapes_into(
+        @mutable types_24[..],
+        24u64,
+        @ids_24[..],
+        24u64,
+        @mutable saved_16[..]
+    );
+    require_true(bad_take.status == |opq|::OPAQUE_ERR_BUFFER_TOO_SMALL && bad_take.len == 0u64 && all_types_restored(@types_24[..], 0u64, 24u64));
+
+    // Positive twin: hide all 24 types (>16 legacy cap) into caller slice.
+    mutable saved_24: [|opq|::SavedOpaqueShape; 24];
+    let hdr_ok: |opq|::SavedOpaqueShapesHeader = |entry|::psi_types_values_take_opaque_storage_shapes_into(
+        @mutable types_24[..],
+        24u64,
+        @ids_24[..],
+        24u64,
+        @mutable saved_24[..]
+    );
+    require_true(hdr_ok.status == |opq|::OPAQUE_OK && hdr_ok.len == 24u64 && all_types_opaque(@types_24[..], 0u64, 24u64));
+
+    // Negative twin 2: undersized seen_slots (16 < 24) fails closed without mutating types.
+    mutable seen_16: [bool; 16];
+    let bad_seen: u8 = |opq|::restore_opaque_storage_shapes_into(hdr_ok, @saved_24[..], @mutable types_24[..], 24u64, @mutable seen_16[..]);
+    require_true(bad_seen == |opq|::OPAQUE_ERR_BUFFER_TOO_SMALL && all_types_opaque(@types_24[..], 0u64, 24u64));
+
+    // Negative twin 3: duplicate slot in saved_24 is caught in O(1) via seen_slots.
+    mutable seen_24: [bool; 24];
+    fill_bool_true(@mutable seen_24[..], 0u64, 24u64);
+    let saved_last: |opq|::SavedOpaqueShape = saved_24[23u64];
+    saved_24[23u64] = saved_24[0u64];
+    let bad_dup: u8 = |opq|::restore_opaque_storage_shapes_into(hdr_ok, @saved_24[..], @mutable types_24[..], 24u64, @mutable seen_24[..]);
+    require_true(bad_dup == |opq|::OPAQUE_ERR_CHANGED_DURING_CHECK && all_types_opaque(@types_24[..], 0u64, 24u64));
+    saved_24[23u64] = saved_last;
+
+    // Positive twin: dirty seen_slots (all true) is zeroed on entry and all 24 types restore cleanly.
+    fill_bool_true(@mutable seen_24[..], 0u64, 24u64);
+    let restore_ok: u8 = |entry|::psi_types_values_restore_opaque_storage_shapes_into(hdr_ok, @saved_24[..], @mutable types_24[..], 24u64, @mutable seen_24[..]);
+    require_true(restore_ok == |opq|::OPAQUE_OK && all_types_restored(@types_24[..], 0u64, 24u64));
+}
