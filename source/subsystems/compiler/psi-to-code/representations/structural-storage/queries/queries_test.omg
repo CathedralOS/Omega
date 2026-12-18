@@ -874,3 +874,137 @@ public machine test_wired_all_queries_entrypoints()
     // 5. storage_projection
     require_true(|ssqe|::ssq_proj_none().kind == |sp|::PROJ_NONE);
 }
+
+machine fill_nested_carrier_chain(
+    decls: @mutable [|sch|::StructuralTypeDesc],
+    fields: @mutable [|sch|::StructuralFieldDesc],
+    node_index: u64,
+    total_nodes: u64
+)
+    requires total_nodes <= decls.length && total_nodes <= fields.length && node_index <= total_nodes && total_nodes <= 65536u64
+    terminates by total_nodes - node_index
+{
+    transition node_index < total_nodes {
+        false -> {},
+        true -> {
+            let decl_id: u64 = node_index + 1u64;
+            decls[node_index] = |sch|::StructuralTypeDesc {
+                id: decl_id,
+                identity: decl_id as u32,
+                shape_kind: |sch|::SHAPE_RECORD,
+                members_range: |sch|::PoolRange { start: node_index, end: node_index + 1u64 },
+                target_type: 0u64,
+                extent: 0u64,
+                access_or_scalar: 0u8
+            };
+            match node_index + 1u64 < total_nodes {
+                true -> {
+                    fields[node_index] = |sch|::StructuralFieldDesc {
+                        id: decl_id,
+                        identity: decl_id as u32,
+                        erased: false,
+                        kind: |sch|::FIELD_STRUCTURAL,
+                        target_or_capacity: decl_id + 1u64,
+                        access_or_scalar: 0u8,
+                        predicates: 0u32
+                    };
+                },
+                false -> {
+                    fields[node_index] = |sch|::StructuralFieldDesc {
+                        id: decl_id,
+                        identity: decl_id as u32,
+                        erased: false,
+                        kind: |sch|::FIELD_SCALAR,
+                        target_or_capacity: 0u64,
+                        access_or_scalar: |sch|::SCALAR_U64,
+                        predicates: 0u32
+                    };
+                }
+            };
+            fill_nested_carrier_chain(decls, fields, node_index + 1u64, total_nodes)
+        }
+    }
+}
+
+machine poison_visit_scratch(
+    visit_state: @mutable [u8],
+    slot_index: u64
+)
+    requires slot_index <= visit_state.length
+    terminates by visit_state.length - slot_index
+{
+    transition slot_index < visit_state.length {
+        false -> {},
+        true -> {
+            visit_state[slot_index] = 1u8;
+            poison_visit_scratch(visit_state, slot_index + 1u64)
+        }
+    }
+}
+
+public machine test_owner_loans_unbounded_scratch_exceeds_legacy_caps()
+    satisfies QueriesTests::run
+    crashes? Trap
+{
+    // 70-deep chain (> legacy 16-depth stack cap and > legacy 64-decl bitmask cap).
+    mutable decls: [|sch|::StructuralTypeDesc; 70];
+    mutable fields: [|sch|::StructuralFieldDesc; 70];
+    fill_nested_carrier_chain(@mutable decls[..], @mutable fields[..], 0u64, 70u64);
+
+    let root_param: |sch|::StructuralParamDesc = |sch|::StructuralParamDesc {
+        structural_type: 1u64,
+        access: |stc|::ACCESS_SHARED_BORROW,
+        multiplicity: |sch|::MULT_UNRESTRICTED,
+        projected_qual_count: 0u32,
+        all_projected_are_element_membership: true
+    };
+    mutable stack_scratch: [|ol|::CarrierFrame; 70];
+    mutable visit_state_scratch: [u8; 70];
+
+    // Negative twin: legacy fixed-16/64 wrapper refuses the 70-deep chain.
+    require_true(!|ol|::is_shared_view_carrier_loan(root_param, @decls[..], @fields[..]));
+
+    // Negative twins: undersized stack (69) and undersized visit state (69) fail closed.
+    require_true(!|ol|::is_shared_view_carrier_loan_with_scratch(
+        root_param,
+        @decls[..],
+        @fields[..],
+        @mutable stack_scratch[0u64..69u64],
+        @mutable visit_state_scratch[..]
+    ));
+    require_true(!|ol|::is_shared_view_carrier_loan_with_scratch(
+        root_param,
+        @decls[..],
+        @fields[..],
+        @mutable stack_scratch[..],
+        @mutable visit_state_scratch[0u64..69u64]
+    ));
+
+    // Positive run with dirty visit_state_scratch poisoned to VISIT_ACTIVE (1u8).
+    poison_visit_scratch(@mutable visit_state_scratch[..], 0u64);
+    require_true(|ol|::is_shared_view_carrier_loan_with_scratch(
+        root_param,
+        @decls[..],
+        @fields[..],
+        @mutable stack_scratch[..],
+        @mutable visit_state_scratch[..]
+    ));
+
+    // Negative twin: deep cycle back-edge from node 69 -> node 10 rejected cleanly.
+    fields[69u64] = |sch|::StructuralFieldDesc {
+        id: 70u64,
+        identity: 70u32,
+        erased: false,
+        kind: |sch|::FIELD_STRUCTURAL,
+        target_or_capacity: 11u64,
+        access_or_scalar: 0u8,
+        predicates: 0u32
+    };
+    require_true(!|ol|::is_shared_view_carrier_loan_with_scratch(
+        root_param,
+        @decls[..],
+        @fields[..],
+        @mutable stack_scratch[..],
+        @mutable visit_state_scratch[..]
+    ));
+}
