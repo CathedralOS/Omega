@@ -21,6 +21,11 @@ public const CTX_CATALOG_U64: u64 = 1u64;
 public const CTX_FROM_LOWER: u64 = 2u64;
 public const CTX_FROM_UPPER: u64 = 3u64;
 
+public const MAX_RANKING_FRAMES: u64 = 65536u64;
+public const MAX_RANKING_OUT_NODES: u64 = 1048576u64;
+const RANKING_PHASE2_WEIGHT: u64 = 65537u64;
+const RANKING_FREE_OUT_WEIGHT: u64 = 65539u64;
+
 public data DistanceOrderPlan [copy] {
     eval_upper_first: bool;
     lower_context: u64;
@@ -137,14 +142,14 @@ machine subst_loop(
     requires src.length > 0u64
     requires out.length > 0u64
     requires out_len <= out.length
-    requires frame_node.length <= 256u64
+    requires frame_node.length <= MAX_RANKING_FRAMES
     requires frame_node.length == frame_phase.length
     requires frame_node.length == frame_child0.length
     requires sp <= frame_node.length
     requires vp <= val_stack.length
-    requires free_out <= 1000000u64
-    requires phase2_count <= 256u64
-    terminates by 66049u64 * free_out + 257u64 * phase2_count + sp
+    requires free_out <= MAX_RANKING_OUT_NODES
+    requires phase2_count <= MAX_RANKING_FRAMES
+    terminates by RANKING_FREE_OUT_WEIGHT * free_out + RANKING_PHASE2_WEIGHT * phase2_count + sp
 {
     match sp == 0u64 {
         true ->
@@ -237,7 +242,7 @@ machine subst_loop(
                                                         false -> SubstResult { ok: false, root_id: 0u64, node_count: out_len }
                                                     },
                                                 false ->
-                                                    match is_binary && free_out > 0u64 && sp < frame_node.length && phase2_count < 256u64 {
+                                                    match is_binary && free_out > 0u64 && sp < frame_node.length && phase2_count < MAX_RANKING_FRAMES {
                                                         true -> {
                                                             frame_phase[top] = 2u64;
                                                             frame_node[sp] = node.child0;
@@ -377,7 +382,7 @@ public machine substitute_measure_slot(
     requires val_stack.length > 0u64
 {
     let out_cap: u64 = out.length;
-    match frame_node.length <= 256u64 && out_cap <= 1000000u64 {
+    match frame_node.length <= MAX_RANKING_FRAMES && out_cap <= MAX_RANKING_OUT_NODES {
         false -> SubstResult { ok: false, root_id: 0u64, node_count: 0u64 },
         true -> {
             frame_node[0u64] = root_id;
