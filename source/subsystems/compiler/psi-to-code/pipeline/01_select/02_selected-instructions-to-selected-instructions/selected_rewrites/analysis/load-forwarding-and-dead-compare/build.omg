@@ -6,5 +6,5 @@ machine build(
 ) {
     builder.product = BuildProduct::Package { name: "load_forwarding_and_dead_compare" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../../../../foundation/wire" }));
-    _ = builder.tests.group::<|test|::LoadForwardingAndDeadCompareTests::run>();
+    _ = builder.tests.group::<|test|::LoadForwardingAndDeadCompareTests::run, |test|::run_load_forwarding_and_dead_compare_test>();
 }

@@ -7,6 +7,14 @@ public trait PairMemoryAndCleanupTests {
         crashes? Trap;
 }
 
+public data PairMemoryAndCleanupTestFn = machine() crashes? Trap;
+
+public machine run_pair_memory_and_cleanup_test<const Test: PairMemoryAndCleanupTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine require_true(
     ok: bool
 )

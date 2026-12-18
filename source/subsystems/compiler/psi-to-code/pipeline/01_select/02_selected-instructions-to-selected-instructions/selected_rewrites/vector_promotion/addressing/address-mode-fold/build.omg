@@ -4,5 +4,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "address_mode_fold" };
-    _ = builder.tests.group::<|test|::AddressModeFoldTests::run>();
+    _ = builder.tests.group::<|test|::AddressModeFoldTests::run, |test|::run_address_mode_fold_test>();
 }

@@ -9,6 +9,14 @@ public trait AegraphTrialTests {
         crashes? Trap;
 }
 
+public data AegraphTrialTestFn = machine() crashes? Trap;
+
+public machine run_aegraph_trial_test<const Test: AegraphTrialTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine require_true(
     condition: bool
 )

@@ -911,14 +911,15 @@ fn compute_callee_cycles(
     edge_offsets.push(0);
     let mut edge_targets = Vec::with_capacity(n.saturating_mul(2));
     let mut has_self_loop = vec![false; n];
+    let mut seen_stamp = vec![usize::MAX; n];
     for (src_idx, block) in callee.blocks.iter().enumerate() {
-        let row_start = edge_targets.len();
         for succ in terminator_successors(&block.terminator) {
             let &dst_idx = index_by_id.get(succ.block.0)?;
             pred_counts[dst_idx] += 1;
             if dst_idx == src_idx {
                 has_self_loop[src_idx] = true;
-            } else if !edge_targets[row_start..].contains(&dst_idx) {
+            } else if seen_stamp[dst_idx] != src_idx {
+                seen_stamp[dst_idx] = src_idx;
                 edge_targets.push(dst_idx);
             }
         }

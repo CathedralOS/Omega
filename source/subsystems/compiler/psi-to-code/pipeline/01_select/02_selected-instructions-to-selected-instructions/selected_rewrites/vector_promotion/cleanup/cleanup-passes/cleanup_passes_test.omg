@@ -7,6 +7,14 @@ public trait CleanupPassesTests {
         crashes? Trap;
 }
 
+public data CleanupPassesTestFn = machine() crashes? Trap;
+
+public machine run_cleanup_passes_test<const Test: CleanupPassesTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine require_true(
     cond: bool
 )

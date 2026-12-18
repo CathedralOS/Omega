@@ -13,6 +13,14 @@ public trait PressureOrderTests {
         crashes? Trap;
 }
 
+public data PressureOrderTestFn = machine() crashes? Trap;
+
+public machine run_pressure_order_test<const Test: PressureOrderTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine require_true(
     condition: bool
 )

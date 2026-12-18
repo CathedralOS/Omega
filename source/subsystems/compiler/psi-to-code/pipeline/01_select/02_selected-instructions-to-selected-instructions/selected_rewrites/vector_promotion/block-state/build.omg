@@ -4,5 +4,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "block_state" };
-    _ = builder.tests.group::<|test|::BlockStateTests::run>();
+    _ = builder.tests.group::<|test|::BlockStateTests::run, |test|::run_block_state_test>();
 }

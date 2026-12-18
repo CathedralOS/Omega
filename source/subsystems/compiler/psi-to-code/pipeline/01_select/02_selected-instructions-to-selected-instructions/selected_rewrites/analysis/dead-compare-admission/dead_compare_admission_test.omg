@@ -5,6 +5,14 @@ public trait DeadCompareAdmissionTests {
         crashes? Trap;
 }
 
+public data DeadCompareAdmissionTestFn = machine() crashes? Trap;
+
+public machine run_dead_compare_admission_test<const Test: DeadCompareAdmissionTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine require_true(
     cond: bool
 )

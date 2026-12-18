@@ -7,6 +7,14 @@ public trait BlockPromotionTests {
         crashes? Trap;
 }
 
+public data BlockPromotionTestFn = machine() crashes? Trap;
+
+public machine run_block_promotion_test<const Test: BlockPromotionTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine require_true(
     cond: bool
 )

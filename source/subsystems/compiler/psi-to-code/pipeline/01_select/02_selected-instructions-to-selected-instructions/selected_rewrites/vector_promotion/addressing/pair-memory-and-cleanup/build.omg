@@ -4,5 +4,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "pair_memory_and_cleanup" };
-    _ = builder.tests.group::<|pmtest|::PairMemoryAndCleanupTests::run>();
+    _ = builder.tests.group::<|pmtest|::PairMemoryAndCleanupTests::run, |pmtest|::run_pair_memory_and_cleanup_test>();
 }

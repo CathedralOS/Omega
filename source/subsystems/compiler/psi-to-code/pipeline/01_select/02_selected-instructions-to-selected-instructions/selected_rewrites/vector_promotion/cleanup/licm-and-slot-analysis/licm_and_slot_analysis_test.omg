@@ -7,6 +7,14 @@ public trait LicmAndSlotAnalysisTests {
         crashes? Trap;
 }
 
+public data LicmAndSlotAnalysisTestFn = machine() crashes? Trap;
+
+public machine run_licm_and_slot_analysis_test<const Test: LicmAndSlotAnalysisTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine require_true(
     ok: bool
 )
