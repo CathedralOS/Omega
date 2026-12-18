@@ -16,6 +16,8 @@ use layout/ordinary_order.omg as oo;
 use layout/text_placement.omg as tplace;
 use post_alloc_opt/aarch64_arguments.omg as aarg;
 use post_alloc_opt/aarch64_arithmetic.omg as aa;
+use post_alloc_opt/aarch64_bounds.omg as abnd;
+use post_alloc_opt/aarch64_control.omg as actl;
 use post_alloc_opt/aarch64_ldpstp.omg as ldp;
 use post_alloc_opt/post_alloc_decode_and_liveness.omg as pdl;
 use post_alloc_opt/post_alloc_scheduler.omg as pas;
@@ -98,6 +100,36 @@ public machine el_aarch64_reschedule_tail_copies(
     scratch_mask: u32
 ) -> bool {
     |aarg|::reschedule_tail_copies(words, scratch_mask)
+}
+
+public machine el_aarch64_subtract_and_test(
+    subtraction: u32,
+    compare: u32,
+    is_zero_or_nonzero_pred: bool,
+    flags_dead: bool
+) -> |ldp|::OptWord {
+    |actl|::subtract_and_test(subtraction, compare, is_zero_or_nonzero_pred, flags_dead)
+}
+
+public machine el_aarch64_can_append_counter_test(
+    compare_word: u32,
+    update_word: u32
+) -> bool {
+    |actl|::can_append_counter_test(compare_word, update_word)
+}
+
+public machine el_aarch64_decode_entry_cmp_bound(
+    word: u32,
+    predicate_tag: u8
+) -> |abnd|::A64EntryBound {
+    |abnd|::decode_entry_cmp_bound(word, predicate_tag)
+}
+
+public machine el_aarch64_collect_single_use_registers(
+    words: @[u32],
+    input_reg: u32
+) -> |abnd|::A64SingleUseResult {
+    |abnd|::collect_single_use_registers(words, input_reg)
 }
 
 public machine el_aarch64_fold_register_operations(

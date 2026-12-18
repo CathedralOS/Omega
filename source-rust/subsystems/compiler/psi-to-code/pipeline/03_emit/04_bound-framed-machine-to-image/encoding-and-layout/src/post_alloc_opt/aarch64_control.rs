@@ -350,9 +350,6 @@ pub(super) fn rotate_loop_tests(
             .get(target as usize + 1)
             .map_or(body.block, |block| block.block);
         let register_test = word & 0x7e00_0000 == 0x3400_0000;
-        if !register_test {
-            sites.populate_from_rows(&body.instructions);
-        }
         let Some((latch, updates)) = body.instructions.split_last_mut() else {
             continue;
         };
@@ -387,8 +384,11 @@ pub(super) fn rotate_loop_tests(
         {
             continue;
         }
-        if !register_test && !append_counter_test(header, updates, &sites) {
-            continue;
+        if !register_test {
+            sites.populate_from_rows(updates);
+            if !append_counter_test(header, updates, &sites) {
+                continue;
+            }
         }
         let mut backedge = condition.clone();
         backedge.source_block = body.block;

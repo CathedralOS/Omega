@@ -9,6 +9,8 @@ use post_alloc_opt/post_alloc_scheduler.omg as pas;
 use post_alloc_opt/spill_reload.omg as sr;
 use post_alloc_opt/aarch64_arguments.omg as aarg;
 use post_alloc_opt/aarch64_arithmetic.omg as aa;
+use post_alloc_opt/aarch64_bounds.omg as abnd;
+use post_alloc_opt/aarch64_control.omg as actl;
 use post_alloc_opt/aarch64_ldpstp.omg as ldp;
 use post_alloc_opt/post_alloc_decode_and_liveness.omg as pdl;
 use encoding/publication_and_control_encoding.omg as pce;
@@ -4184,4 +4186,70 @@ public machine test_aarch64_arguments_tail_copy_rescheduling()
     require_true(fanout[1u64] == |aarg|::encode_tail_copy(3u8, 1u8));
     require_true(fanout[2u64] == |aarg|::encode_tail_copy(1u8, |aarg|::A64_COPY_ZERO));
     require_true(fanout[3u64] == |ldp|::WORD_ELIDED);
+}
+
+// Mirrors `post_alloc_opt/{aarch64_control.rs,aarch64_bounds.rs}` positive and negative cases.
+public machine test_aarch64_control_and_bounds_folding()
+    satisfies EncodingAndLayoutTests::run
+    crashes? Trap
+{
+    // 1. `subtract_and_test`:
+    //    - SUB x3, x1, x2 (0xcb02_0023) + CMP x1, x2 (0xeb02_003f) -> SUBS x3, x1, x2 (0xeb02_0023)
+    let sub_same: |ldp|::OptWord = |el_ep|::el_aarch64_subtract_and_test(0xcb02_0023u32, 0xeb02_003fu32, false, false);
+    require_true(sub_same.some && sub_same.word == 0xeb02_0023u32);
+    //    - Clobbered source: SUB x1, x1, x2 (0xcb02_0021) + CMP x1, x2 (0xeb02_003f) must NOT fold.
+    require_true(!|el_ep|::el_aarch64_subtract_and_test(0xcb02_0021u32, 0xeb02_003fu32, false, false).some);
+    //    - Result compared with zero: SUB x1, x1, #1 (0xd100_0421) + CMP x1, #0 (0xf100_003f)
+    //      folds ONLY when equality predicate AND flags_dead are both true.
+    let sub_zero: |ldp|::OptWord = |el_ep|::el_aarch64_subtract_and_test(0xd100_0421u32, 0xf100_003fu32, true, true);
+    require_true(sub_zero.some && sub_zero.word == 0xf100_0421u32);
+    require_true(!|el_ep|::el_aarch64_subtract_and_test(0xd100_0421u32, 0xf100_003fu32, false, true).some);
+    require_true(!|el_ep|::el_aarch64_subtract_and_test(0xd100_0421u32, 0xf100_003fu32, true, false).some);
+    //    - 32-bit SUB W1, W1, #1 (0x5100_0421) + 64-bit CMP X1, #0 (0xf100_003f) folds (W zero-extends into X).
+    let sub_w_x: |ldp|::OptWord = |el_ep|::el_aarch64_subtract_and_test(0x5100_0421u32, 0xf100_003fu32, true, true);
+    require_true(sub_w_x.some && sub_w_x.word == 0x7100_0421u32);
+    //    - 64-bit SUB X1, X1, #1 (0xd100_0421) + 32-bit CMP W1, #0 (0x7100_003f) must NOT fold (drops high 32 bits).
+    require_true(!|el_ep|::el_aarch64_subtract_and_test(0xd100_0421u32, 0x7100_003fu32, true, true).some);
+
+    // 2. `can_append_counter_test` & `flags_unused_along_straight_path`:
+    //    CMP x0, x1 (0xeb01_001f) + ADD x0, x0, #4 (0x9100_1000) -> legal; ADD x2, x2, #4 (0x9100_1042) -> rejected.
+    require_true(|el_ep|::el_aarch64_can_append_counter_test(0xeb01_001fu32, 0x9100_1000u32));
+    require_true(!|el_ep|::el_aarch64_can_append_counter_test(0xeb01_001fu32, 0x9100_1042u32));
+    //    Straight path ending in CMP (writes_flags) -> flags unused; path with Return -> unused; path with unknown/barrier -> live.
+    let dead_by_cmp: [u32; 2] = [0x9100_1000u32, 0xf100_003fu32];
+    require_true(|actl|::flags_unused_along_straight_path(@dead_by_cmp[..], false));
+    let dead_by_ret: [u32; 1] = [0x9100_1000u32];
+    require_true(|actl|::flags_unused_along_straight_path(@dead_by_ret[..], true));
+    require_true(!|actl|::flags_unused_along_straight_path(@dead_by_ret[..], false));
+    let live_by_barrier: [u32; 2] = [0xd503_3bbfu32, 0xf100_003fu32];
+    require_true(!|actl|::flags_unused_along_straight_path(@live_by_barrier[..], true));
+
+    // 3. `decode_entry_cmp_bound`, `decode_movz_imm64`, `is_redundant_unsigned_reg_guard`:
+    //    CMP x0, #257 (0xf104_041f) with U64_LT -> maximum = 256, accepted_on_taken = true.
+    let eb_lt: |abnd|::A64EntryBound = |el_ep|::el_aarch64_decode_entry_cmp_bound(0xf104_041fu32, |abnd|::A64_PRED_U64_LT);
+    require_true(eb_lt.matched && eb_lt.input_register == 0u32 && eb_lt.maximum == 256u64 && eb_lt.accepted_on_taken);
+    //    CMP x0, #0 with U64_LT -> rejected (immediate - 1 underflows).
+    require_true(!|el_ep|::el_aarch64_decode_entry_cmp_bound(0xf100_001fu32, |abnd|::A64_PRED_U64_LT).matched);
+    //    CMP x0, #1, lsl #12 (0xf140_041f) with U64_LE -> maximum = 4096.
+    let eb_lsl12: |abnd|::A64EntryBound = |el_ep|::el_aarch64_decode_entry_cmp_bound(0xf140_041fu32, |abnd|::A64_PRED_U64_LE);
+    require_true(eb_lsl12.matched && eb_lsl12.maximum == 4096u64 && eb_lsl12.accepted_on_taken);
+    //    MOVZ x9, #1, lsl #16 (0xd2a0_0029) -> reg = 9, value = 65536 (> 256).
+    let mz: |abnd|::A64MovzImm = |abnd|::decode_movz_imm64(0xd2a0_0029u32);
+    require_true(mz.matched && mz.register == 9u32 && mz.value == 65536u64);
+    //    CMP x0, x9 (0xeb09_001f) with U64_GE -> redundant unsigned reg guard.
+    require_true(|abnd|::is_redundant_unsigned_reg_guard(0xeb09_001fu32, |abnd|::A64_PRED_U64_GE, 0u32, 9u32));
+    require_true(!|abnd|::is_redundant_unsigned_reg_guard(0xeb09_001fu32, |abnd|::A64_PRED_U64_LT, 0u32, 9u32));
+
+    // 4. `collect_single_use_registers`:
+    //    MOVZ x9, #1, lsl #16 (writes x9 once); CMP x0, x9 (reads x0, x9 once) -> x9 is single-use.
+    let su_words: [u32; 2] = [0xd2a0_0029u32, 0xeb09_001fu32];
+    let su_ok: |abnd|::A64SingleUseResult = |el_ep|::el_aarch64_collect_single_use_registers(@su_words[..], 0u32);
+    require_true(su_ok.valid && (su_ok.single_use_mask & (1u32 <<% 9u32)) != 0u32);
+    //    Second read of x9 clears x9 from single_use_mask.
+    let su_twice: [u32; 3] = [0xd2a0_0029u32, 0xeb09_001fu32, 0xeb09_001fu32];
+    let su_dup: |abnd|::A64SingleUseResult = |el_ep|::el_aarch64_collect_single_use_registers(@su_twice[..], 0u32);
+    require_true(su_dup.valid && (su_dup.single_use_mask & (1u32 <<% 9u32)) == 0u32);
+    //    Writing input_reg x0 invalidates the entire proof immediately.
+    let su_clobber_in: [u32; 2] = [0x9100_0400u32, 0xd2a0_0029u32];
+    require_true(!|el_ep|::el_aarch64_collect_single_use_registers(@su_clobber_in[..], 0u32).valid);
 }
