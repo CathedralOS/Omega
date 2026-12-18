@@ -29,8 +29,7 @@ machine require_true(
     crashes? Trap
 {
     match condition {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -206,4 +205,179 @@ public machine test_scoped_exact_and_ambient_depth_shift_reuse(
     );
     require_true(local_exact.outcome == |term_cache|::CACHE_LOOKUP_EXACT && local_exact.term_handle == 201u32 && local_exact.uses_local);
     require_true(local_other_scope.outcome == |term_cache|::CACHE_LOOKUP_MISS);
+}
+
+machine insert_prime_ambient_batch(
+    scoped_entries: @mutable [|term_cache|::ScopedTermEntry],
+    scoped_count: u64,
+    scoped_buckets: @mutable [u32],
+    ambient_entries: @mutable [|term_cache|::AmbientTermEntry],
+    ambient_count: u64,
+    ambient_buckets: @mutable [u32],
+    i: u64,
+    count: u64
+) -> |term_cache|::CacheRecordOutcome
+    requires i <= count && count <= 1000u64 && scoped_count <= scoped_entries.length && ambient_count <= ambient_entries.length
+    ensures result.scoped_entry_count <= scoped_entries.length && result.ambient_entry_count <= ambient_entries.length
+    crashes? Trap
+    terminates by count - i
+{
+    transition i < count {
+        false -> |term_cache|::CacheRecordOutcome {
+                recorded: true,
+                scoped_entry_count: scoped_count,
+                ambient_entry_count: ambient_count
+            },
+        true -> {
+            let outcome: |term_cache|::CacheRecordOutcome = |term_cache|::elaboration_term_cache_record(
+                scoped_entries,
+                scoped_count,
+                scoped_buckets,
+                ambient_entries,
+                ambient_count,
+                ambient_buckets,
+                10u64 + (i % 3u64),
+                1000u64 + i,
+                (i % 4u64) as u32,
+                (500u64 + i) as u32,
+                false
+            );
+            require_true(outcome.recorded);
+            insert_prime_ambient_batch(
+                scoped_entries,
+                outcome.scoped_entry_count,
+                scoped_buckets,
+                ambient_entries,
+                outcome.ambient_entry_count,
+                ambient_buckets,
+                i + 1u64,
+                count
+            )
+        }
+    }
+}
+
+machine verify_prime_ambient_batch(
+    scoped_entries: @[|term_cache|::ScopedTermEntry],
+    scoped_count: u64,
+    scoped_buckets: @[u32],
+    ambient_entries: @[|term_cache|::AmbientTermEntry],
+    ambient_count: u64,
+    ambient_buckets: @[u32],
+    i: u64,
+    count: u64
+)
+    requires i <= count && count <= 1000u64 && scoped_count <= scoped_entries.length && ambient_count <= ambient_entries.length
+    crashes? Trap
+    terminates by count - i
+{
+    transition i < count {
+        false -> {},
+        true -> {
+            let exact: |term_cache|::CachedTermLookup = |term_cache|::elaboration_term_cache_lookup(
+                scoped_entries,
+                scoped_count,
+                scoped_buckets,
+                ambient_entries,
+                ambient_count,
+                ambient_buckets,
+                10u64 + (i % 3u64),
+                1000u64 + i,
+                (i % 4u64) as u32
+            );
+            require_true(exact.outcome == |term_cache|::CACHE_LOOKUP_EXACT && exact.term_handle == (500u64 + i) as u32);
+            let shifted: |term_cache|::CachedTermLookup = |term_cache|::elaboration_term_cache_lookup(
+                scoped_entries,
+                scoped_count,
+                scoped_buckets,
+                ambient_entries,
+                ambient_count,
+                ambient_buckets,
+                999u64,
+                1000u64 + i,
+                ((i % 4u64) + 2u64) as u32
+            );
+            require_true(shifted.outcome == |term_cache|::CACHE_LOOKUP_AMBIENT_SHIFT && shifted.term_handle == (500u64 + i) as u32 && shifted.shift_amount == 2u32);
+            verify_prime_ambient_batch(scoped_entries, scoped_count, scoped_buckets, ambient_entries, ambient_count, ambient_buckets, i + 1u64, count)
+        }
+    }
+}
+
+public machine test_arbitrary_prime_bucket_capacities_wraparound_and_fail_closed(
+    _workspace: @mutable ElaborationCacheWorkspace
+)
+    satisfies ElaborationTermCacheTests::run
+    crashes? Trap
+{
+    // Non-power-of-two prime capacities: 29 scoped buckets, 19 ambient buckets.
+    mutable scoped_entries: [|term_cache|::ScopedTermEntry; 19];
+    mutable scoped_buckets: [u32; 29];
+    mutable ambient_entries: [|term_cache|::AmbientTermEntry; 19];
+    mutable ambient_buckets: [u32; 19];
+    let s0: u64 = |term_cache|::elaboration_cache_clear_buckets(@mutable scoped_buckets[..]);
+    let a0: u64 = |term_cache|::elaboration_cache_clear_buckets(@mutable ambient_buckets[..]);
+
+    // Fill all 19 ambient buckets (100% load factor on prime capacity 19, forcing collision wraparound).
+    let filled: |term_cache|::CacheRecordOutcome = insert_prime_ambient_batch(
+        @mutable scoped_entries[..],
+        s0,
+        @mutable scoped_buckets[..],
+        @mutable ambient_entries[..],
+        a0,
+        @mutable ambient_buckets[..],
+        0u64,
+        19u64
+    );
+    require_true(filled.recorded && filled.scoped_entry_count == 19u64 && filled.ambient_entry_count == 19u64);
+    verify_prime_ambient_batch(
+        @scoped_entries[..],
+        filled.scoped_entry_count,
+        @scoped_buckets[..],
+        @ambient_entries[..],
+        filled.ambient_entry_count,
+        @ambient_buckets[..],
+        0u64,
+        19u64
+    );
+
+    // Lookup miss on a 100%-full prime ambient table must terminate cleanly with MISS.
+    let miss_full: |term_cache|::CachedTermLookup = |term_cache|::elaboration_term_cache_lookup(
+        @scoped_entries[..],
+        filled.scoped_entry_count,
+        @scoped_buckets[..],
+        @ambient_entries[..],
+        filled.ambient_entry_count,
+        @ambient_buckets[..],
+        777u64,
+        999999u64,
+        10u32
+    );
+    require_true(miss_full.outcome == |term_cache|::CACHE_LOOKUP_MISS);
+
+    // Negative twins: empty bucket slice and full entry slice fail closed.
+    let empty_scoped_ins: |term_cache|::CacheCountOutcome = |term_cache|::elaboration_term_cache_insert_scoped(
+        @mutable scoped_entries[..],
+        0u64,
+        @mutable scoped_buckets[..0u64],
+        1u64,
+        1u64,
+        1u32,
+        false
+    );
+    require_true(!empty_scoped_ins.inserted && empty_scoped_ins.entry_count == 0u64);
+
+    let full_rec: |term_cache|::CacheRecordOutcome = |term_cache|::elaboration_term_cache_record(
+        @mutable scoped_entries[..],
+        filled.scoped_entry_count,
+        @mutable scoped_buckets[..],
+        @mutable ambient_entries[..],
+        filled.ambient_entry_count,
+        @mutable ambient_buckets[..],
+        55u64,
+        88888u64,
+        0u32,
+        777u32,
+        false
+    );
+    require_true(!full_rec.recorded && full_rec.scoped_entry_count == 19u64 && full_rec.ambient_entry_count == 19u64);
 }
