@@ -2233,3 +2233,144 @@ public machine test_record_construction_unbounded_claims_with_scratch()
     );
     assert_true(legacy_out.status == |rcon|::RC_ERR_CLAIM_TRANSFER_MISMATCH && legacy_out.bound_count == 0u64);
 }
+
+machine insert_140_whole_identities(
+    header: @mutable |sstor|::RetainedTrackerHeader,
+    whole_slots: @mutable [u64],
+    id_cursor: u64,
+    id_count: u64
+) -> bool
+    requires id_count == 140u64 && id_cursor <= id_count
+    terminates by id_count - id_cursor
+{
+    transition id_cursor < id_count {
+        false -> true,
+        true -> {
+            let ok: bool = |sstor|::retained_insert_whole_in_slices(header, whole_slots, 1000u64 + id_cursor);
+            match ok {
+                false -> false,
+                true -> insert_140_whole_identities(header, whole_slots, id_cursor + 1u64, id_count)
+            }
+        }
+    }
+}
+
+machine insert_70_partial_regions(
+    header: @mutable |sstor|::RetainedTrackerHeader,
+    whole_slots: @mutable [u64],
+    regions: @mutable [|sstor|::RetainedRegion],
+    region_cursor: u64,
+    region_count: u64
+) -> bool
+    requires region_count == 70u64 && region_cursor <= region_count
+    terminates by region_count - region_cursor
+{
+    transition region_cursor < region_count {
+        false -> true,
+        true -> {
+            let field_atom: |sstor|::SegAtom = |sstor|::SegAtom { tag: |sstor|::SS_SEG_TAG_FIELD, val: region_cursor + 1u64 };
+            let seg: |sstor|::SegChain3 = |sstor|::SegChain3 { len: 1u32, s0: field_atom, s1: field_atom, s2: field_atom };
+            let zero_step: |sstor|::OriginStep = |sstor|::OriginStep { kind: 0u32, exact: field_atom };
+            let region: |sstor|::RetainedRegion = |sstor|::RetainedRegion {
+                kind: |sstor|::SS_REGION_SUBTREE,
+                root: |sstor|::RefHome { opaque_identity: 5000u64 + region_cursor, seg: seg },
+                window_start: 0u64,
+                window_end: 0u64,
+                step_len: 0u32,
+                step0: zero_step,
+                step1: zero_step
+            };
+            let ok: bool = |mse|::retained_insert_region_in_slices(header, whole_slots, regions, region);
+            match ok {
+                false -> false,
+                true -> insert_70_partial_regions(header, whole_slots, regions, region_cursor + 1u64, region_count)
+            }
+        }
+    }
+}
+
+machine insert_40_frame_arrays(
+    header: @mutable |sstor|::RetainedTrackerHeader,
+    frame_arrays: @mutable [|sstor|::FrameArrayEntry],
+    entry_cursor: u64,
+    entry_count: u64
+) -> bool
+    requires entry_count == 40u64 && entry_cursor <= entry_count
+    terminates by entry_count - entry_cursor
+{
+    transition entry_cursor < entry_count {
+        false -> true,
+        true -> {
+            let ok: bool = |mse|::retained_insert_frame_array_in_slices(header, frame_arrays, entry_cursor + 1u64, 900u64 + entry_cursor);
+            match ok {
+                false -> false,
+                true -> insert_40_frame_arrays(header, frame_arrays, entry_cursor + 1u64, entry_count)
+            }
+        }
+    }
+}
+
+public machine test_retained_tracker_unbounded_slices()
+    satisfies InterpreterMemoryStorageTests::run
+    crashes? Trap
+{
+    mutable header: |sstor|::RetainedTrackerHeader = |sstor|::empty_retained_tracker_header();
+    // Non-power-of-two 200-slot table holds 140 whole identities (> legacy 128 cap) plus identity 0.
+    mutable whole_slots: [u64; 200];
+    |sstor|::clear_whole_slots(@mutable whole_slots[..], 0u64);
+    mutable regions: [|sstor|::RetainedRegion; 70];
+    mutable frame_arrays: [|sstor|::FrameArrayEntry; 40];
+
+    assert_true(|sstor|::retained_insert_whole_in_slices(@mutable header, @mutable whole_slots[..], 0u64));
+    assert_true(!|sstor|::retained_insert_whole_in_slices(@mutable header, @mutable whole_slots[..], 0u64));
+    assert_true(insert_140_whole_identities(@mutable header, @mutable whole_slots[..], 0u64, 140u64));
+    assert_true(header.whole_has_zero && header.whole_count == 140u64);
+    assert_true(|sstor|::retained_whole_contains_in_slices(@header, @whole_slots[..], 1000u64));
+    assert_true(|sstor|::retained_whole_contains_in_slices(@header, @whole_slots[..], 1139u64));
+    assert_true(!|sstor|::retained_whole_contains_in_slices(@header, @whole_slots[..], 1140u64));
+    // Duplicate whole identity rejected.
+    assert_true(!|sstor|::retained_insert_whole_in_slices(@mutable header, @mutable whole_slots[..], 1139u64));
+
+    // 70 partial regions (> legacy 64 cap) inserted and queried via facade.
+    assert_true(insert_70_partial_regions(@mutable header, @mutable whole_slots[..], @mutable regions[..], 0u64, 70u64));
+    assert_true(header.region_count == 70u64);
+    assert_true(|sstor|::retained_retains_identity_in_slices(@header, @whole_slots[..], @regions[..], 5069u64));
+    assert_true(!|sstor|::retained_retains_identity_in_slices(@header, @whole_slots[..], @regions[..], 5070u64));
+
+    let f70: |sstor|::SegAtom = |sstor|::SegAtom { tag: |sstor|::SS_SEG_TAG_FIELD, val: 70u64 };
+    let idx0: |sstor|::SegAtom = |sstor|::SegAtom { tag: |sstor|::SS_SEG_TAG_FIXED_INDEX, val: 0u64 };
+    let exact_q: |sstor|::RefHome = |sstor|::RefHome {
+        opaque_identity: 5069u64,
+        seg: |sstor|::SegChain3 { len: 1u32, s0: f70, s1: f70, s2: f70 }
+    };
+    let elem_q: |sstor|::RefHome = |sstor|::RefHome {
+        opaque_identity: 5069u64,
+        seg: |sstor|::SegChain3 { len: 2u32, s0: f70, s1: idx0, s2: idx0 }
+    };
+    assert_true(|mse|::retained_reference_is_retained_in_slices(@header, @whole_slots[..], @regions[..], exact_q));
+    assert_true(|mse|::retained_view_is_retained_in_slices(@header, @whole_slots[..], @regions[..], elem_q));
+
+    // 71st distinct region fails closed when caller slice is full.
+    let extra_step: |sstor|::OriginStep = |sstor|::OriginStep { kind: 0u32, exact: f70 };
+    let extra_region: |sstor|::RetainedRegion = |sstor|::RetainedRegion {
+        kind: |sstor|::SS_REGION_SUBTREE,
+        root: |sstor|::RefHome {
+            opaque_identity: 9999u64,
+            seg: |sstor|::SegChain3 { len: 1u32, s0: f70, s1: f70, s2: f70 }
+        },
+        window_start: 0u64,
+        window_end: 0u64,
+        step_len: 0u32,
+        step0: extra_step,
+        step1: extra_step
+    };
+    assert_true(!|mse|::retained_insert_region_in_slices(@mutable header, @mutable whole_slots[..], @mutable regions[..], extra_region));
+
+    // 40 frame arrays (> legacy 32 cap) inserted, queried, deduplicated, and fail-closed on overflow.
+    assert_true(insert_40_frame_arrays(@mutable header, @mutable frame_arrays[..], 0u64, 40u64));
+    assert_true(header.frame_array_count == 40u64);
+    assert_true(|sstor|::retained_contains_frame_array_in_slices(@header, @frame_arrays[..], 40u64, 939u64));
+    assert_true(!|sstor|::retained_contains_frame_array_in_slices(@header, @frame_arrays[..], 41u64, 940u64));
+    assert_true(!|mse|::retained_insert_frame_array_in_slices(@mutable header, @mutable frame_arrays[..], 40u64, 939u64));
+    assert_true(!|mse|::retained_insert_frame_array_in_slices(@mutable header, @mutable frame_arrays[..], 41u64, 940u64));
+}
