@@ -1089,3 +1089,1007 @@ public machine test_ownership_and_sync_verifier_entrypoints_wiring(
     bundle.sync_and_borrows.inline_carrier_fields[0u64].payload_tag = 32u64;
     require_true(|ep|::verifier_semantic_refusal_code(|ep|::verifier_verify_ownership_lock_order_and_sync(bundle)) == |refusals|::REFUSAL_SHARED_MUTATION_CONFLICT);
 }
+
+machine init_linear_csr_graph(
+    node_count: u64,
+    idx: u64,
+    conflict_offsets: @mutable [u64],
+    conflict_nodes: @mutable [u64],
+    kernel_edges: @mutable [|sync_kernel|::LockEdge],
+    masked_reachable: @mutable [bool],
+    masked_edges: @mutable [|sync_masked|::MaskedCfgEdge]
+)
+    requires node_count >= 2u64
+    requires node_count <= 128u64
+    requires node_count + 1u64 <= conflict_offsets.length
+    requires node_count <= conflict_nodes.length
+    requires node_count - 1u64 <= kernel_edges.length
+    requires node_count <= masked_reachable.length
+    requires node_count - 1u64 <= masked_edges.length
+    requires idx <= node_count
+    terminates by node_count - idx
+{
+    transition idx == node_count {
+        true -> {
+            conflict_offsets[idx] = node_count;
+        },
+        false -> {
+            conflict_offsets[idx] = idx;
+            conflict_nodes[idx] = idx;
+            masked_reachable[idx] = true;
+            match idx < node_count - 1u64 {
+                true -> {
+                    kernel_edges[idx] = |sync_kernel|::LockEdge { before: idx, after: idx + 1u64 };
+                    masked_edges[idx] = |sync_masked|::MaskedCfgEdge {
+                        from: idx,
+                        to: idx + 1u64,
+                        must_unmask: false,
+                        consumed_wake_edge: false
+                    };
+                },
+                false -> {}
+            };
+            init_linear_csr_graph(node_count, idx + 1u64, conflict_offsets, conflict_nodes, kernel_edges, masked_reachable, masked_edges)
+        }
+    }
+}
+
+machine test_stage1_kernel_slices()
+    crashes? Trap
+{
+    // 70 nodes (> 64 bitmask cap and > 8 legacy cap), 6 participants (> 4), 10 protocol steps (> 8).
+    mutable conflict_offsets: [u64; 71];
+    mutable conflict_nodes: [u64; 70];
+    mutable kernel_edges: [|sync_kernel|::LockEdge; 70];
+    mutable masked_reachable: [bool; 70];
+    mutable masked_edges: [|sync_masked|::MaskedCfgEdge; 70];
+    init_linear_csr_graph(
+        70u64,
+        0u64,
+        @mutable conflict_offsets[..],
+        @mutable conflict_nodes[..],
+        @mutable kernel_edges[..],
+        @mutable masked_reachable[..],
+        @mutable masked_edges[..]
+    );
+
+    // 6 participants, 10 steps: participant 0 enables signal 1, participants 1..5 wait on signal 1 then enable next signal.
+    mutable pool_caps: [u64; 6] = [1u64, 1u64, 1u64, 1u64, 1u64, 1u64];
+    mutable steps: [|sync_kernel|::ProtocolStep; 10];
+    steps[0u64] = |sync_kernel|::ProtocolStep {
+        kind: |sync_kernel|::STEP_ENABLE_SIGNAL,
+        signal_mask: 1u64,
+        pool: |sync_kernel|::NO_POOL,
+        permits: 0u64
+    };
+    steps[1u64] = |sync_kernel|::ProtocolStep {
+        kind: |sync_kernel|::STEP_WAIT_SIGNAL,
+        signal_mask: 1u64,
+        pool: |sync_kernel|::NO_POOL,
+        permits: 0u64
+    };
+    steps[2u64] = |sync_kernel|::ProtocolStep {
+        kind: |sync_kernel|::STEP_ENABLE_SIGNAL,
+        signal_mask: 2u64,
+        pool: |sync_kernel|::NO_POOL,
+        permits: 0u64
+    };
+    steps[3u64] = |sync_kernel|::ProtocolStep {
+        kind: |sync_kernel|::STEP_WAIT_SIGNAL,
+        signal_mask: 2u64,
+        pool: |sync_kernel|::NO_POOL,
+        permits: 0u64
+    };
+    steps[4u64] = |sync_kernel|::ProtocolStep {
+        kind: |sync_kernel|::STEP_ENABLE_SIGNAL,
+        signal_mask: 4u64,
+        pool: |sync_kernel|::NO_POOL,
+        permits: 0u64
+    };
+    steps[5u64] = |sync_kernel|::ProtocolStep {
+        kind: |sync_kernel|::STEP_WAIT_SIGNAL,
+        signal_mask: 4u64,
+        pool: |sync_kernel|::NO_POOL,
+        permits: 0u64
+    };
+    steps[6u64] = |sync_kernel|::ProtocolStep {
+        kind: |sync_kernel|::STEP_ENABLE_SIGNAL,
+        signal_mask: 8u64,
+        pool: |sync_kernel|::NO_POOL,
+        permits: 0u64
+    };
+    steps[7u64] = |sync_kernel|::ProtocolStep {
+        kind: |sync_kernel|::STEP_WAIT_SIGNAL,
+        signal_mask: 8u64,
+        pool: |sync_kernel|::NO_POOL,
+        permits: 0u64
+    };
+    steps[8u64] = |sync_kernel|::ProtocolStep {
+        kind: |sync_kernel|::STEP_ENABLE_SIGNAL,
+        signal_mask: 16u64,
+        pool: |sync_kernel|::NO_POOL,
+        permits: 0u64
+    };
+    steps[9u64] = |sync_kernel|::ProtocolStep {
+        kind: |sync_kernel|::STEP_WAIT_SIGNAL,
+        signal_mask: 16u64,
+        pool: |sync_kernel|::NO_POOL,
+        permits: 0u64
+    };
+    let participants: [|sync_kernel|::ParticipantSlice; 6] = [
+        |sync_kernel|::ParticipantSlice { start: 0u64, len: 1u64 },
+        |sync_kernel|::ParticipantSlice { start: 1u64, len: 2u64 },
+        |sync_kernel|::ParticipantSlice { start: 3u64, len: 2u64 },
+        |sync_kernel|::ParticipantSlice { start: 5u64, len: 2u64 },
+        |sync_kernel|::ParticipantSlice { start: 7u64, len: 2u64 },
+        |sync_kernel|::ParticipantSlice { start: 9u64, len: 1u64 }
+    ];
+
+    mutable graph_offsets: [u64; 71];
+    mutable graph_targets: [u64; 256];
+    mutable graph_color: [u8; 70];
+    mutable graph_stack_node: [u64; 70];
+    mutable graph_stack_cursor: [u64; 70];
+    mutable graph_active: [bool; 70];
+    mutable proto_rows: [|sync_model|::ProtocolStepRow; 10];
+    mutable proto_slices: [|sync_model|::ParticipantProtocolRow; 6];
+    mutable proto_pc: [u64; 6];
+    mutable proto_enabled: [bool; 64];
+    mutable proto_caps: [u64; 6];
+
+    let cfg: |sync_and_borrows_verifier|::SyncKernelScalarConfig = |sync_and_borrows_verifier|::SyncKernelScalarConfig {
+        kernel_node_count: 70u64,
+        masked_block_count: 70u64,
+        signal_write_effect: |sync_predicates|::eff_store(1u64),
+        required_wait_predicate: |sync_predicates|::pred_ne(0u64),
+        protocol_initial_signals: 0u64,
+        protocol_pool_count: 6u64,
+        protocol_participant_count: 6u64
+    };
+
+    let ok_res: |refusals|::PillarVerifyOutcome = |sync_and_borrows_verifier|::verify_sync_kernel_slices(
+        @cfg,
+        @conflict_offsets[..],
+        @conflict_nodes[..],
+        @kernel_edges[0u64..69u64],
+        @masked_reachable[..],
+        @masked_edges[0u64..69u64],
+        @mutable pool_caps[..],
+        @steps[..],
+        @participants[..],
+        @mutable graph_offsets[..],
+        @mutable graph_targets[..],
+        @mutable graph_color[..],
+        @mutable graph_stack_node[..],
+        @mutable graph_stack_cursor[..],
+        @mutable graph_active[..],
+        @mutable proto_rows[..],
+        @mutable proto_slices[..],
+        @mutable proto_pc[..],
+        @mutable proto_enabled[..],
+        @mutable proto_caps[..]
+    );
+    require_true(|refusals|::pillar_refusal_code(ok_res) == 0u8);
+
+    // Negative twin: undersized color scratch fails closed with REFUSAL_SYNC_KERNEL_FAILED.
+    let small_res: |refusals|::PillarVerifyOutcome = |sync_and_borrows_verifier|::verify_sync_kernel_slices(
+        @cfg,
+        @conflict_offsets[..],
+        @conflict_nodes[..],
+        @kernel_edges[0u64..69u64],
+        @masked_reachable[..],
+        @masked_edges[0u64..69u64],
+        @mutable pool_caps[..],
+        @steps[..],
+        @participants[..],
+        @mutable graph_offsets[..],
+        @mutable graph_targets[..],
+        @mutable graph_color[0u64..32u64],
+        @mutable graph_stack_node[..],
+        @mutable graph_stack_cursor[..],
+        @mutable graph_active[..],
+        @mutable proto_rows[..],
+        @mutable proto_slices[..],
+        @mutable proto_pc[..],
+        @mutable proto_enabled[..],
+        @mutable proto_caps[..]
+    );
+    require_true(|refusals|::pillar_refusal_code(small_res) == |refusals|::REFUSAL_SYNC_KERNEL_FAILED);
+
+    // Negative twin: lock-order cycle 69 -> 0 above 64 nodes fails closed.
+    kernel_edges[69u64] = |sync_kernel|::LockEdge { before: 69u64, after: 0u64 };
+    let cyc_res: |refusals|::PillarVerifyOutcome = |sync_and_borrows_verifier|::verify_sync_kernel_slices(
+        @cfg,
+        @conflict_offsets[..],
+        @conflict_nodes[..],
+        @kernel_edges[..],
+        @masked_reachable[..],
+        @masked_edges[0u64..69u64],
+        @mutable pool_caps[..],
+        @steps[..],
+        @participants[..],
+        @mutable graph_offsets[..],
+        @mutable graph_targets[..],
+        @mutable graph_color[..],
+        @mutable graph_stack_node[..],
+        @mutable graph_stack_cursor[..],
+        @mutable graph_active[..],
+        @mutable proto_rows[..],
+        @mutable proto_slices[..],
+        @mutable proto_pc[..],
+        @mutable proto_enabled[..],
+        @mutable proto_caps[..]
+    );
+    require_true(|refusals|::pillar_refusal_code(cyc_res) == |refusals|::REFUSAL_SYNC_KERNEL_FAILED);
+}
+
+machine test_stage2_3_wait_boundary_slices()
+    crashes? Trap
+{
+    // 6 wait participants (> 4 legacy cap) in a 5-step monotone discharge chain,
+    // plus a 5-parameter external boundary (> 3 legacy BoundaryDecl cap).
+    let initial_writes: [|sync_model|::MustWriteRow; 0] = [];
+    let wait_participants: [|sync_model|::WaitParticipantRow; 6] = [
+        |sync_model|::WaitParticipantRow {
+            wait_start: 0u64,
+            wait_len: 0u64,
+            write_start: 0u64,
+            write_len: 1u64,
+            may_diverge: false,
+            may_crash: false,
+            has_unknown_call: false
+        },
+        |sync_model|::WaitParticipantRow {
+            wait_start: 0u64,
+            wait_len: 1u64,
+            write_start: 1u64,
+            write_len: 1u64,
+            may_diverge: false,
+            may_crash: false,
+            has_unknown_call: false
+        },
+        |sync_model|::WaitParticipantRow {
+            wait_start: 1u64,
+            wait_len: 1u64,
+            write_start: 2u64,
+            write_len: 1u64,
+            may_diverge: false,
+            may_crash: false,
+            has_unknown_call: false
+        },
+        |sync_model|::WaitParticipantRow {
+            wait_start: 2u64,
+            wait_len: 1u64,
+            write_start: 3u64,
+            write_len: 1u64,
+            may_diverge: false,
+            may_crash: false,
+            has_unknown_call: false
+        },
+        |sync_model|::WaitParticipantRow {
+            wait_start: 3u64,
+            wait_len: 1u64,
+            write_start: 4u64,
+            write_len: 1u64,
+            may_diverge: false,
+            may_crash: false,
+            has_unknown_call: false
+        },
+        |sync_model|::WaitParticipantRow {
+            wait_start: 4u64,
+            wait_len: 1u64,
+            write_start: 5u64,
+            write_len: 0u64,
+            may_diverge: false,
+            may_crash: false,
+            has_unknown_call: false
+        }
+    ];
+    let wait_obligations: [|sync_model|::WaitObligationRow; 5] = [
+        |sync_model|::WaitObligationRow {
+            resource_id: 1u64,
+            exact_path: true,
+            predicate: |sync_model|::ValuePredicateRow { kind: |sync_model|::PRED_NE, mask: 0u64, value: 0u64 },
+            machine_id: 1u64,
+            operation_id: 1u64
+        },
+        |sync_model|::WaitObligationRow {
+            resource_id: 2u64,
+            exact_path: true,
+            predicate: |sync_model|::ValuePredicateRow { kind: |sync_model|::PRED_NE, mask: 0u64, value: 0u64 },
+            machine_id: 2u64,
+            operation_id: 2u64
+        },
+        |sync_model|::WaitObligationRow {
+            resource_id: 3u64,
+            exact_path: true,
+            predicate: |sync_model|::ValuePredicateRow { kind: |sync_model|::PRED_NE, mask: 0u64, value: 0u64 },
+            machine_id: 3u64,
+            operation_id: 3u64
+        },
+        |sync_model|::WaitObligationRow {
+            resource_id: 4u64,
+            exact_path: true,
+            predicate: |sync_model|::ValuePredicateRow { kind: |sync_model|::PRED_NE, mask: 0u64, value: 0u64 },
+            machine_id: 4u64,
+            operation_id: 4u64
+        },
+        |sync_model|::WaitObligationRow {
+            resource_id: 5u64,
+            exact_path: true,
+            predicate: |sync_model|::ValuePredicateRow { kind: |sync_model|::PRED_NE, mask: 0u64, value: 0u64 },
+            machine_id: 5u64,
+            operation_id: 5u64
+        }
+    ];
+    let participant_writes: [|sync_model|::MustWriteRow; 5] = [
+        |sync_model|::MustWriteRow {
+            resource_id: 1u64,
+            exact_path: true,
+            effect: |sync_model|::WriteEffectRow { kind: |sync_model|::EFF_STORE_CONST, value: 1u64 }
+        },
+        |sync_model|::MustWriteRow {
+            resource_id: 2u64,
+            exact_path: true,
+            effect: |sync_model|::WriteEffectRow { kind: |sync_model|::EFF_STORE_CONST, value: 1u64 }
+        },
+        |sync_model|::MustWriteRow {
+            resource_id: 3u64,
+            exact_path: true,
+            effect: |sync_model|::WriteEffectRow { kind: |sync_model|::EFF_STORE_CONST, value: 1u64 }
+        },
+        |sync_model|::MustWriteRow {
+            resource_id: 4u64,
+            exact_path: true,
+            effect: |sync_model|::WriteEffectRow { kind: |sync_model|::EFF_STORE_CONST, value: 1u64 }
+        },
+        |sync_model|::MustWriteRow {
+            resource_id: 5u64,
+            exact_path: true,
+            effect: |sync_model|::WriteEffectRow { kind: |sync_model|::EFF_STORE_CONST, value: 1u64 }
+        }
+    ];
+
+    let sync_types: [|sync_reach|::TypeNode; 2] = [
+        |sync_reach|::TypeNode {
+            type_id: 1u64,
+            has_erased_lifetimes: false,
+            shape: |sync_reach|::SHAPE_SCALAR,
+            has_atomic_field: false,
+            child_a: 0u64,
+            child_b: 0u64
+        },
+        |sync_reach|::TypeNode {
+            type_id: 2u64,
+            has_erased_lifetimes: false,
+            shape: |sync_reach|::SHAPE_ATOMIC_CELL,
+            has_atomic_field: true,
+            child_a: 0u64,
+            child_b: 0u64
+        }
+    ];
+    let sync_boundaries: [|sync_reach|::BoundarySliceDecl; 1] = [|sync_reach|::BoundarySliceDecl { boundary_id: 99u64, exec_kind: |sync_reach|::EXEC_NORMAL, has_abi: true, has_callbacks_or_sync: false, attachment_type: 0u64, result_type: 0u64, params_start: 0u64, params_len: 5u64 }];
+    mutable param_pool: [u64; 5] = [1u64, 1u64, 1u64, 1u64, 1u64];
+    mutable unblocked: [bool; 6];
+    mutable reach_seen: [bool; 4];
+    mutable reach_queue: [u64; 4];
+
+    let cfg: |sync_and_borrows_verifier|::SyncWaitAndBoundaryScalarConfig = |sync_and_borrows_verifier|::SyncWaitAndBoundaryScalarConfig {
+        checked_boundary_id: 99u64,
+        sync_admission_granted: false
+    };
+
+    let ok_res: |refusals|::PillarVerifyOutcome = |sync_and_borrows_verifier|::verify_wait_discharge_and_boundaries_slices(
+        @cfg,
+        @initial_writes[..],
+        @wait_participants[..],
+        @wait_obligations[..],
+        @participant_writes[..],
+        @mutable unblocked[..],
+        @sync_types[..],
+        @sync_boundaries[..],
+        @param_pool[..],
+        @mutable reach_seen[..],
+        @mutable reach_queue[..]
+    );
+    require_true(|refusals|::pillar_refusal_code(ok_res) == 0u8);
+
+    // Negative twin: undersized unblocked_participants scratch fails closed.
+    let small_unblocked: |refusals|::PillarVerifyOutcome = |sync_and_borrows_verifier|::verify_wait_discharge_and_boundaries_slices(
+        @cfg,
+        @initial_writes[..],
+        @wait_participants[..],
+        @wait_obligations[..],
+        @participant_writes[..],
+        @mutable unblocked[0u64..4u64],
+        @sync_types[..],
+        @sync_boundaries[..],
+        @param_pool[..],
+        @mutable reach_seen[..],
+        @mutable reach_queue[..]
+    );
+    require_true(|refusals|::pillar_refusal_code(small_unblocked) == |refusals|::REFUSAL_SYNC_WAIT_DISCHARGE);
+
+    // Negative twin: atomic type in 5th parameter (index 4, beyond legacy 3-param cap) is caught.
+    param_pool[4u64] = 2u64;
+    let atomic_p4: |refusals|::PillarVerifyOutcome = |sync_and_borrows_verifier|::verify_wait_discharge_and_boundaries_slices(
+        @cfg,
+        @initial_writes[..],
+        @wait_participants[..],
+        @wait_obligations[..],
+        @participant_writes[..],
+        @mutable unblocked[..],
+        @sync_types[..],
+        @sync_boundaries[..],
+        @param_pool[..],
+        @mutable reach_seen[..],
+        @mutable reach_queue[..]
+    );
+    require_true(|refusals|::pillar_refusal_code(atomic_p4) == |refusals|::REFUSAL_SYNC_BOUNDARY_UNADMITTED);
+}
+
+machine init_async_block_chain(
+    blocks: @mutable [|async_mutations|::BlockDesc],
+    count: u64,
+    idx: u64
+)
+    requires count >= 1u64
+    requires count <=
+    blocks.length
+    requires idx <= count
+    terminates by count - idx
+{
+    transition idx == count {
+        true -> {},
+        false -> {
+            let next_slot: u64 = match idx + 1u64 < count {
+                true -> idx + 1u64,
+                false -> |async_mutations|::NO_BLOCK
+            };
+            blocks[idx] = |async_mutations|::BlockDesc {
+                in_cycle: false,
+                has_trap_before_block: false,
+                has_blocking_call: false,
+                is_unconditional_jump: idx + 1u64 < count,
+                jump_target: next_slot,
+                succ_a: next_slot,
+                succ_b: |async_mutations|::NO_BLOCK
+            };
+            init_async_block_chain(blocks, count, idx + 1u64)
+        }
+    }
+}
+
+machine test_stage4_5_async_forwarding_slices()
+    crashes? Trap
+{
+    // 40 async blocks (> 32 bitmask cap and > 4 legacy struct cap), targeting block 39.
+    let path_segs: [|async_mutations|::PathSeg; 1] = [|async_mutations|::PathSeg { kind: |async_mutations|::SEG_FIELD, id: 2u64 }];
+    mutable blocks: [|async_mutations|::BlockDesc; 40];
+    init_async_block_chain(@mutable blocks[..], 40u64, 0u64);
+    mutable reach_states: [u8; 40];
+    mutable async_stack: [u64; 40];
+    let fwd_nodes: [|sync_forwarding|::ForwardNode; 2] = [
+        |sync_forwarding|::ForwardNode {
+            kind: |sync_forwarding|::NODE_FORWARD_LOCAL,
+            wait_tag: 0u64,
+            callee_id: 1u64,
+            remap_ok: true,
+            remap_delta: 0u64
+        },
+        |sync_forwarding|::ForwardNode {
+            kind: |sync_forwarding|::NODE_LEAF_WAIT,
+            wait_tag: 7u64,
+            callee_id: 0u64,
+            remap_ok: true,
+            remap_delta: 0u64
+        }
+    ];
+    let cfg: |sync_and_borrows_verifier|::SyncAsyncAndForwardingScalarConfig = |sync_and_borrows_verifier|::SyncAsyncAndForwardingScalarConfig {
+        async_event_kind: |async_mutations|::EVENT_STORE,
+        async_has_known_scalar: true,
+        async_scalar_is_nonzero: true,
+        async_entry_slot: 0u64,
+        async_target_block_slot: 39u64,
+        require_async_enabling_write: true,
+        forward_entry_node: 0u64,
+        require_forwarded_wait_found: true,
+        owned_step_spec: |sync_forwarding|::OwnedTransferSpec {
+            action: |sync_forwarding|::ACT_PREPARE,
+            has_structural_result: true,
+            has_backing_arg: true,
+            scalar_arg_count: 1u64,
+            extra_structural_arg_count: 0u64,
+            has_owner_arg: false,
+            token_is_ready: true,
+            shape_matches_worker: true,
+            has_rejected_case: false,
+            selected_arm: |sync_forwarding|::ARM_EXECUTE,
+            worker_scalar_param_count: 0u64,
+            worker_structural_param_count: 1u64
+        }
+    };
+
+    let ok_res: |refusals|::PillarVerifyOutcome = |sync_and_borrows_verifier|::verify_async_and_forwarding_slices(
+        @cfg,
+        @path_segs[..],
+        @blocks[..],
+        @mutable reach_states[..],
+        @mutable async_stack[..],
+        @fwd_nodes[..]
+    );
+    require_true(|refusals|::pillar_refusal_code(ok_res) == 0u8);
+
+    // Negative twin: undersized reach scratch fails closed.
+    let small_res: |refusals|::PillarVerifyOutcome = |sync_and_borrows_verifier|::verify_async_and_forwarding_slices(
+        @cfg,
+        @path_segs[..],
+        @blocks[..],
+        @mutable reach_states[0u64..32u64],
+        @mutable async_stack[..],
+        @fwd_nodes[..]
+    );
+    require_true(|refusals|::pillar_refusal_code(small_res) == |refusals|::REFUSAL_SYNC_ASYNC_MUTATION);
+
+    // Negative twin: cycle on block 35 prevents entry-must reachability at block 39.
+    blocks[35u64].in_cycle = true;
+    let cyc_res: |refusals|::PillarVerifyOutcome = |sync_and_borrows_verifier|::verify_async_and_forwarding_slices(
+        @cfg,
+        @path_segs[..],
+        @blocks[..],
+        @mutable reach_states[..],
+        @mutable async_stack[..],
+        @fwd_nodes[..]
+    );
+    require_true(|refusals|::pillar_refusal_code(cyc_res) == |refusals|::REFUSAL_SYNC_ASYNC_MUTATION);
+}
+
+machine init_suspension_births_and_surviving(
+    births: @mutable [|suspension_loans|::BirthNode],
+    surviving: @mutable [|suspension_loans|::SurvivingEntry],
+    count: u64,
+    idx: u64
+)
+    requires count <= 64u64
+    requires count <= births.length
+    requires count <= surviving.length
+    requires idx <= count
+    terminates by count - idx
+{
+    transition idx == count {
+        true -> {},
+        false -> {
+            births[idx] = |suspension_loans|::BirthNode {
+                kind: |suspension_loans|::BIRTH_FORMATION,
+                origin_kind: |suspension_loans|::ORIGIN_DIRECT_OWNER,
+                owner_or_param: 100u64 + idx,
+                at_pos: 0u64,
+                parent_loc: 0u64,
+                access: |suspension_loans|::ACCESS_SHARED
+            };
+            surviving[idx] = |suspension_loans|::SurvivingEntry { pos: 1u64, loc: 50u64 + idx, birth_idx: idx };
+            init_suspension_births_and_surviving(births, surviving, count, idx + 1u64)
+        }
+    }
+}
+
+machine test_stage6_7_suspension_slices()
+    crashes? Trap
+{
+    // 18 suspension births & surviving entries (> 16 MAX_BIRTHS, > 8 materialized_loans, > 4 legacy cap)
+    // and 10 frontier ops (> 4 legacy cap) with call at pos 6.
+    let arg_path: [|suspension_loans|::ArgPathSeg; 0] = [];
+    mutable births: [|suspension_loans|::BirthNode; 18];
+    mutable surviving: [|suspension_loans|::SurvivingEntry; 18];
+    init_suspension_births_and_surviving(@mutable births[..], @mutable surviving[..], 18u64, 0u64);
+    mutable mat_loans: [|suspension_loans|::LoanRecord; 24];
+    mutable birth_handles: [u64; 18];
+    mutable birth_emitted: [bool; 18];
+    mutable parent_handles: [u64; 18];
+    let op_defs: [u64; 10] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let op_uses: [u64; 10] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 1u64];
+
+    mutable cfg: |sync_and_borrows_verifier|::SyncSuspensionScalarConfig = |sync_and_borrows_verifier|::SyncSuspensionScalarConfig {
+        loan_arg_place_id: 10u64,
+        loan_arg_place_kind: |suspension_loans|::PLACE_SIG_PARAM,
+        loan_arg_place_access: |suspension_loans|::ACCESS_SHARED,
+        loan_arg_is_byte_literal: false,
+        loan_arg_tip_is_descriptor: false,
+        loan_arg_tip_access: |suspension_loans|::ACCESS_SHARED,
+        loan_surviving_count: 18u64,
+        loan_query_pos: 1u64,
+        loan_query_loc: 67u64,
+        require_surviving_birth: true,
+        frontier_call_kind: |suspension_frontier|::CALL_DECLARED_MACHINE,
+        frontier_has_contract: true,
+        frontier_contract_suspends: true,
+        frontier_op_count: 10u64,
+        frontier_call_pos: 6u64,
+        frontier_term_uses: 0u64,
+        frontier_live_out: 0u64,
+        frontier_borrow_bearing_roots_mask: 1u64,
+        frontier_any_arg_non_owned_or_borrows: false,
+        frontier_loans_materialized_for_suspension: true
+    };
+
+    let ok_res: |refusals|::PillarVerifyOutcome = |sync_and_borrows_verifier|::verify_suspension_loans_and_frontier_slices(
+        @cfg,
+        @arg_path[..],
+        @births[..],
+        @mutable surviving[..],
+        @mutable mat_loans[..],
+        @mutable birth_handles[..],
+        @mutable birth_emitted[..],
+        @mutable parent_handles[..],
+        @op_defs[..],
+        @op_uses[..]
+    );
+    require_true(|refusals|::pillar_refusal_code(ok_res) == 0u8);
+
+    // Negative twin: undersized materialized_loans scratch (8 < 18) must fail closed
+    // instead of silently treating loan_count == 0 as vacuously backed.
+    let small_loans: |refusals|::PillarVerifyOutcome = |sync_and_borrows_verifier|::verify_suspension_loans_and_frontier_slices(
+        @cfg,
+        @arg_path[..],
+        @births[..],
+        @mutable surviving[..],
+        @mutable mat_loans[0u64..8u64],
+        @mutable birth_handles[..],
+        @mutable birth_emitted[..],
+        @mutable parent_handles[..],
+        @op_defs[..],
+        @op_uses[..]
+    );
+    require_true(|refusals|::pillar_refusal_code(small_loans) == |refusals|::REFUSAL_SUSPENSION_LOAN_DANGLING);
+
+    // Negative twin: unmaterialized frontier at op 6 (> legacy 4-op cap) fails closed.
+    cfg.frontier_loans_materialized_for_suspension = false;
+    let unsafe_frontier: |refusals|::PillarVerifyOutcome = |sync_and_borrows_verifier|::verify_suspension_loans_and_frontier_slices(
+        @cfg,
+        @arg_path[..],
+        @births[..],
+        @mutable surviving[..],
+        @mutable mat_loans[..],
+        @mutable birth_handles[..],
+        @mutable birth_emitted[..],
+        @mutable parent_handles[..],
+        @op_defs[..],
+        @op_uses[..]
+    );
+    require_true(|refusals|::pillar_refusal_code(unsafe_frontier) == |refusals|::REFUSAL_SUSPENSION_FRONTIER_UNSAFE);
+}
+
+machine test_stage8_10_borrows_shared_mut_slices(
+    bundle: @mutable |verifier|::OwnershipAndSyncBundle
+)
+    crashes? Trap
+{
+    init_valid_bundle(bundle);
+    // 6 native homes (> 4 legacy cap), 6 shared-mutation types in a 5-deep record chain,
+    // and 6 inline-carrier types/fields (> 4 legacy cap).
+    let homes: [|native_borrows|::HomeRow; 6] = [
+        |native_borrows|::HomeRow {
+            kind: |native_borrows|::HOME_LOCAL,
+            ordinal: 0u64,
+            parent_place: 0u64,
+            parent_path_start: 0u64,
+            parent_path_len: 0u64,
+            path_is_inline: true
+        },
+        |native_borrows|::HomeRow {
+            kind: |native_borrows|::HOME_LOCAL,
+            ordinal: 1u64,
+            parent_place: 0u64,
+            parent_path_start: 0u64,
+            parent_path_len: 0u64,
+            path_is_inline: true
+        },
+        |native_borrows|::HomeRow {
+            kind: |native_borrows|::HOME_LOCAL,
+            ordinal: 2u64,
+            parent_place: 0u64,
+            parent_path_start: 0u64,
+            parent_path_len: 0u64,
+            path_is_inline: true
+        },
+        |native_borrows|::HomeRow {
+            kind: |native_borrows|::HOME_LOCAL,
+            ordinal: 3u64,
+            parent_place: 0u64,
+            parent_path_start: 0u64,
+            parent_path_len: 0u64,
+            path_is_inline: true
+        },
+        |native_borrows|::HomeRow {
+            kind: |native_borrows|::HOME_LOCAL,
+            ordinal: 4u64,
+            parent_place: 0u64,
+            parent_path_start: 0u64,
+            parent_path_len: 0u64,
+            path_is_inline: true
+        },
+        |native_borrows|::HomeRow {
+            kind: |native_borrows|::HOME_FORMAL_BORROWED,
+            ordinal: 5u64,
+            parent_place: 0u64,
+            parent_path_start: 0u64,
+            parent_path_len: 0u64,
+            path_is_inline: true
+        }
+    ];
+    let segments: [|native_borrows|::SegmentRow; 0] = [];
+    let shared_types: [|shared_mutation|::SharedMutTypeRow; 6] = [
+        |shared_mutation|::SharedMutTypeRow {
+            type_id: 1u32,
+            shape: |shared_mutation|::SM_SHAPE_COMPOSITE,
+            array_len_zero: false,
+            child_type_id: 0u32,
+            fields_start: 0u64,
+            fields_len: 1u64
+        },
+        |shared_mutation|::SharedMutTypeRow {
+            type_id: 2u32,
+            shape: |shared_mutation|::SM_SHAPE_COMPOSITE,
+            array_len_zero: false,
+            child_type_id: 0u32,
+            fields_start: 1u64,
+            fields_len: 1u64
+        },
+        |shared_mutation|::SharedMutTypeRow {
+            type_id: 3u32,
+            shape: |shared_mutation|::SM_SHAPE_COMPOSITE,
+            array_len_zero: false,
+            child_type_id: 0u32,
+            fields_start: 2u64,
+            fields_len: 1u64
+        },
+        |shared_mutation|::SharedMutTypeRow {
+            type_id: 4u32,
+            shape: |shared_mutation|::SM_SHAPE_COMPOSITE,
+            array_len_zero: false,
+            child_type_id: 0u32,
+            fields_start: 3u64,
+            fields_len: 1u64
+        },
+        |shared_mutation|::SharedMutTypeRow {
+            type_id: 5u32,
+            shape: |shared_mutation|::SM_SHAPE_COMPOSITE,
+            array_len_zero: false,
+            child_type_id: 0u32,
+            fields_start: 4u64,
+            fields_len: 1u64
+        },
+        |shared_mutation|::SharedMutTypeRow {
+            type_id: 6u32,
+            shape: |shared_mutation|::SM_SHAPE_PRIMITIVE_SCALAR,
+            array_len_zero: false,
+            child_type_id: 0u32,
+            fields_start: 0u64,
+            fields_len: 0u64
+        }
+    ];
+    let shared_fields: [|shared_mutation|::SharedMutFieldRow; 5] = [
+        |shared_mutation|::SharedMutFieldRow {
+            is_erased: false,
+            kind: |shared_mutation|::SM_FIELD_STRUCTURAL,
+            structural_type_id: 2u32
+        },
+        |shared_mutation|::SharedMutFieldRow {
+            is_erased: false,
+            kind: |shared_mutation|::SM_FIELD_STRUCTURAL,
+            structural_type_id: 3u32
+        },
+        |shared_mutation|::SharedMutFieldRow {
+            is_erased: false,
+            kind: |shared_mutation|::SM_FIELD_STRUCTURAL,
+            structural_type_id: 4u32
+        },
+        |shared_mutation|::SharedMutFieldRow {
+            is_erased: false,
+            kind: |shared_mutation|::SM_FIELD_STRUCTURAL,
+            structural_type_id: 5u32
+        },
+        |shared_mutation|::SharedMutFieldRow {
+            is_erased: false,
+            kind: |shared_mutation|::SM_FIELD_STRUCTURAL,
+            structural_type_id: 6u32
+        }
+    ];
+    mutable mut_frames: [|shared_mutation|::MutFrame; 16];
+    mutable mut_marks: [u8; 16];
+
+    let ic_types: [|inline_carriers|::InlineCarrierTypeRow; 6] = [
+        |inline_carriers|::InlineCarrierTypeRow {
+            type_id: 10u32,
+            shape: |inline_carriers|::IC_SHAPE_PRIMITIVE_SCALAR,
+            payload_tag: 64u64,
+            has_scalar_restriction: false,
+            restriction_min: 0i64,
+            restriction_max: 0i64
+        },
+        |inline_carriers|::InlineCarrierTypeRow {
+            type_id: 11u32,
+            shape: |inline_carriers|::IC_SHAPE_PRIMITIVE_SCALAR,
+            payload_tag: 64u64,
+            has_scalar_restriction: false,
+            restriction_min: 0i64,
+            restriction_max: 0i64
+        },
+        |inline_carriers|::InlineCarrierTypeRow {
+            type_id: 12u32,
+            shape: |inline_carriers|::IC_SHAPE_PRIMITIVE_SCALAR,
+            payload_tag: 64u64,
+            has_scalar_restriction: false,
+            restriction_min: 0i64,
+            restriction_max: 0i64
+        },
+        |inline_carriers|::InlineCarrierTypeRow {
+            type_id: 13u32,
+            shape: |inline_carriers|::IC_SHAPE_PRIMITIVE_SCALAR,
+            payload_tag: 64u64,
+            has_scalar_restriction: false,
+            restriction_min: 0i64,
+            restriction_max: 0i64
+        },
+        |inline_carriers|::InlineCarrierTypeRow {
+            type_id: 14u32,
+            shape: |inline_carriers|::IC_SHAPE_PRIMITIVE_SCALAR,
+            payload_tag: 64u64,
+            has_scalar_restriction: false,
+            restriction_min: 0i64,
+            restriction_max: 0i64
+        },
+        |inline_carriers|::InlineCarrierTypeRow {
+            type_id: 15u32,
+            shape: |inline_carriers|::IC_SHAPE_PRIMITIVE_SCALAR,
+            payload_tag: 64u64,
+            has_scalar_restriction: false,
+            restriction_min: 0i64,
+            restriction_max: 0i64
+        }
+    ];
+    mutable ic_fields: [|inline_carriers|::InlineCarrierFieldRow; 6] = [
+        |inline_carriers|::InlineCarrierFieldRow {
+            field_id: 1u32,
+            has_inline_carrier: true,
+            carrier_type_id: 10u32,
+            is_erased: false,
+            kind: |inline_carriers|::IC_FIELD_SCALAR,
+            payload_tag: 64u64,
+            has_bounds: false,
+            bound_min: 0i64,
+            bound_max: 0i64
+        },
+        |inline_carriers|::InlineCarrierFieldRow {
+            field_id: 2u32,
+            has_inline_carrier: true,
+            carrier_type_id: 11u32,
+            is_erased: false,
+            kind: |inline_carriers|::IC_FIELD_SCALAR,
+            payload_tag: 64u64,
+            has_bounds: false,
+            bound_min: 0i64,
+            bound_max: 0i64
+        },
+        |inline_carriers|::InlineCarrierFieldRow {
+            field_id: 3u32,
+            has_inline_carrier: true,
+            carrier_type_id: 12u32,
+            is_erased: false,
+            kind: |inline_carriers|::IC_FIELD_SCALAR,
+            payload_tag: 64u64,
+            has_bounds: false,
+            bound_min: 0i64,
+            bound_max: 0i64
+        },
+        |inline_carriers|::InlineCarrierFieldRow {
+            field_id: 4u32,
+            has_inline_carrier: true,
+            carrier_type_id: 13u32,
+            is_erased: false,
+            kind: |inline_carriers|::IC_FIELD_SCALAR,
+            payload_tag: 64u64,
+            has_bounds: false,
+            bound_min: 0i64,
+            bound_max: 0i64
+        },
+        |inline_carriers|::InlineCarrierFieldRow {
+            field_id: 5u32,
+            has_inline_carrier: true,
+            carrier_type_id: 14u32,
+            is_erased: false,
+            kind: |inline_carriers|::IC_FIELD_SCALAR,
+            payload_tag: 64u64,
+            has_bounds: false,
+            bound_min: 0i64,
+            bound_max: 0i64
+        },
+        |inline_carriers|::InlineCarrierFieldRow {
+            field_id: 6u32,
+            has_inline_carrier: true,
+            carrier_type_id: 15u32,
+            is_erased: false,
+            kind: |inline_carriers|::IC_FIELD_SCALAR,
+            payload_tag: 64u64,
+            has_bounds: false,
+            bound_min: 0i64,
+            bound_max: 0i64
+        }
+    ];
+
+    let cfg: |sync_and_borrows_verifier|::SyncBorrowsAndSharedMutScalarConfig = |sync_and_borrows_verifier|::SyncBorrowsAndSharedMutScalarConfig {
+        native_op_kind: |native_borrows|::OP_BORROW_AT,
+        native_result_is_ref: true,
+        native_result_access: |native_borrows|::ACCESS_SHARED,
+        build_admitted_native_borrow_mask: |sync_and_borrows_verifier|::NATIVE_AUTH_BIT_RAW_READ,
+        native_return_root: 5u64,
+        native_return_path_start: 0u64,
+        native_return_path_len: 0u64,
+        require_non_escaping_native_return: true,
+        address_call: bundle.sync_and_borrows.address_call,
+        require_exact_returned_addresses: true,
+        shared_root_type_id: 1u32,
+        allow_inline_shared_mutation: false
+    };
+
+    let ok_res: |refusals|::PillarVerifyOutcome = |sync_and_borrows_verifier|::verify_native_borrows_escape_and_shared_mutation_slices(
+        @cfg,
+        @homes[..],
+        @segments[..],
+        @mutable bundle.returned_sources,
+        @bundle.returned_catalog,
+        @shared_types[..],
+        @shared_fields[..],
+        @mutable mut_frames[..],
+        @mutable mut_marks[..],
+        @ic_types[..],
+        @ic_fields[..]
+    );
+    require_true(|refusals|::pillar_refusal_code(ok_res) == 0u8);
+
+    // Negative twin: undersized shared_mut_marks scratch fails closed to MUT_UNBOUNDED -> REFUSAL_SHARED_MUTATION_CONFLICT.
+    let small_marks: |refusals|::PillarVerifyOutcome = |sync_and_borrows_verifier|::verify_native_borrows_escape_and_shared_mutation_slices(
+        @cfg,
+        @homes[..],
+        @segments[..],
+        @mutable bundle.returned_sources,
+        @bundle.returned_catalog,
+        @shared_types[..],
+        @shared_fields[..],
+        @mutable mut_frames[..],
+        @mutable mut_marks[0u64..2u64],
+        @ic_types[..],
+        @ic_fields[..]
+    );
+    require_true(|refusals|::pillar_refusal_code(small_marks) == |refusals|::REFUSAL_SHARED_MUTATION_CONFLICT);
+
+    // Negative twin: invalid inline carrier at index 5 (beyond legacy 4-field cap) is caught.
+    ic_fields[5u64].payload_tag = 32u64;
+    let bad_ic: |refusals|::PillarVerifyOutcome = |sync_and_borrows_verifier|::verify_native_borrows_escape_and_shared_mutation_slices(
+        @cfg,
+        @homes[..],
+        @segments[..],
+        @mutable bundle.returned_sources,
+        @bundle.returned_catalog,
+        @shared_types[..],
+        @shared_fields[..],
+        @mutable mut_frames[..],
+        @mutable mut_marks[..],
+        @ic_types[..],
+        @ic_fields[..]
+    );
+    require_true(|refusals|::pillar_refusal_code(bad_ic) == |refusals|::REFUSAL_SHARED_MUTATION_CONFLICT);
+}
+
+public machine test_unbounded_sync_and_borrows_verifier_slices_and_fail_closed_bounds(
+    bundle: @mutable |verifier|::OwnershipAndSyncBundle
+)
+    satisfies OwnershipAndSyncVerifierTests::run
+    crashes? Trap
+{
+    test_stage1_kernel_slices();
+    test_stage2_3_wait_boundary_slices();
+    test_stage4_5_async_forwarding_slices();
+    test_stage6_7_suspension_slices();
+    test_stage8_10_borrows_shared_mut_slices(bundle);
+}
