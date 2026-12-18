@@ -1434,3 +1434,190 @@ public machine test_wired_all_stage04_image_entrypoints(
     let stats: |sdb|::SectionStats = |img_ep|::img_section_size_and_alignment(@empty_secs[..], 0u8);
     require_ok(stats.size == 0u64);
 }
+
+machine fill_extent_payload(
+    buf: @mutable [u8],
+    i: u64
+)
+    requires buf.length <= 1024u64 && i <= buf.length
+    terminates by buf.length - i
+{
+    transition i < buf.length {
+        true -> {
+            buf[i] = ((i * 13u64 + 7u64) & 255u64) as u8;
+            fill_extent_payload(buf, i + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine fill_region_specs_interleaved(
+    specs: @mutable [|re|::RegionSpec],
+    i: u64
+)
+    requires specs.length <= 64u64 && i <= specs.length
+    terminates by specs.length - i
+{
+    transition i < specs.length {
+        true -> {
+            // 1-byte leading gap, then alternating 2-byte regions and 1-byte gaps:
+            // region i sits at offset (1 + 3*i), width 2, leaving a 1-byte trailing gap at 1 + 3*N.
+            specs[i] = |re|::RegionSpec {
+                origin_tag: ((i & 3u64) + 1u64) as u8,
+                section_offset: 1u64 + i * 3u64,
+                byte_count: 2u64,
+                symbol_id: (100u64 + i) as u32
+            };
+            fill_region_specs_interleaved(specs, i + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+public machine test_unbounded_region_extent_place_and_replay_slices(
+    bufs: @mutable ImageTestBufs
+)
+    satisfies ImageTests::run
+    crashes? Trap
+{
+    // 40 regions + 41 interleaved gaps exceed both MAX_PLACED_REGIONS (32) and MAX_PLACED_GAPS (33).
+    // Total extent length = 1 + 40 * 3 = 121 bytes (with 1-byte trailing gap at offset 120).
+    let ext_dom: [u8; 4] = [101u8, 120u8, 116u8, 0u8];
+    let reg_dom: [u8; 4] = [114u8, 101u8, 103u8, 0u8];
+    let gap_dom: [u8; 4] = [103u8, 97u8, 112u8, 0u8];
+    let inv_dom: [u8; 4] = [105u8, 110u8, 118u8, 0u8];
+    mutable payload: [u8; 121];
+    fill_extent_payload(@mutable payload[..], 0u64);
+    mutable specs: [|re|::RegionSpec; 40];
+    fill_region_specs_interleaved(@mutable specs[..], 0u64);
+
+    // Fixed-capacity compatibility wrapper still fails closed past 32 regions.
+    let fixed_st: u8 = |re|::place_extent(
+        @mutable bufs.enc,
+        @ext_dom[..],
+        @reg_dom[..],
+        @gap_dom[..],
+        @inv_dom[..],
+        0x400000u64,
+        @payload[..],
+        @specs[..],
+        @mutable bufs.inv
+    );
+    require_ok(fixed_st == |re|::EXTENT_ERR_CAPACITY);
+
+    mutable header: |re|::PlacedExtentHeader;
+    mutable placed_regions: [|re|::PlacedRegion; 40];
+    mutable placed_gaps: [|re|::PlacedGap; 41];
+
+    // Negative twin 1: caller region slice too small (39 < 40) fails closed with EXTENT_ERR_CAPACITY.
+    let small_reg_st: u8 = |img_ep|::img_place_extent_slices(
+        @mutable bufs.enc,
+        @ext_dom[..],
+        @reg_dom[..],
+        @gap_dom[..],
+        @inv_dom[..],
+        0x400000u64,
+        @payload[..],
+        @specs[..],
+        @mutable header,
+        @mutable placed_regions[0u64..39u64],
+        @mutable placed_gaps[..]
+    );
+    require_ok(small_reg_st == |re|::EXTENT_ERR_CAPACITY);
+
+    // Negative twin 2: caller gap slice too small (40 < 41) fails closed with EXTENT_ERR_CAPACITY.
+    let small_gap_st: u8 = |img_ep|::img_place_extent_slices(
+        @mutable bufs.enc,
+        @ext_dom[..],
+        @reg_dom[..],
+        @gap_dom[..],
+        @inv_dom[..],
+        0x400000u64,
+        @payload[..],
+        @specs[..],
+        @mutable header,
+        @mutable placed_regions[..],
+        @mutable placed_gaps[0u64..40u64]
+    );
+    require_ok(small_gap_st == |re|::EXTENT_ERR_CAPACITY);
+
+    // Positive: unbounded slice placement succeeds for 40 regions and 41 gaps.
+    let ok_st: u8 = |img_ep|::img_place_extent_slices(
+        @mutable bufs.enc,
+        @ext_dom[..],
+        @reg_dom[..],
+        @gap_dom[..],
+        @inv_dom[..],
+        0x400000u64,
+        @payload[..],
+        @specs[..],
+        @mutable header,
+        @mutable placed_regions[..],
+        @mutable placed_gaps[..]
+    );
+    require_ok(ok_st == |re|::EXTENT_OK);
+    require_ok(header.region_count == 40u64);
+    require_ok(header.gap_count == 41u64);
+    require_ok(placed_regions[39u64].section_offset == 118u64);
+    require_ok(placed_regions[39u64].address == 0x400076u64);
+    require_ok(placed_gaps[40u64].section_offset == 120u64);
+    require_ok(placed_gaps[40u64].byte_count == 1u64);
+
+    // Positive: slice replay verifies all 40 regions, 41 gaps, and inventory evidence.
+    let rep_ok: u8 = |img_ep|::img_replay_extent_slices(
+        @mutable bufs.enc,
+        @ext_dom[..],
+        @reg_dom[..],
+        @gap_dom[..],
+        @inv_dom[..],
+        @header,
+        @placed_regions[..],
+        @placed_gaps[..],
+        @payload[..]
+    );
+    require_ok(rep_ok == |re|::EXTENT_OK);
+
+    // Negative twin 3: tampered region address past the old 32 cap is caught.
+    placed_regions[39u64].address = 0x400077u64;
+    require_ok(|img_ep|::img_replay_extent_slices(
+        @mutable bufs.enc,
+        @ext_dom[..],
+        @reg_dom[..],
+        @gap_dom[..],
+        @inv_dom[..],
+        @header,
+        @placed_regions[..],
+        @placed_gaps[..],
+        @payload[..]
+    ) == |re|::EXTENT_ERR_REGION_ADDRESS_MISMATCH);
+    placed_regions[39u64].address = 0x400076u64;
+
+    // Negative twin 4: tampered trailing gap past the old 33 cap is caught.
+    placed_gaps[40u64].section_offset = 119u64;
+    require_ok(|img_ep|::img_replay_extent_slices(
+        @mutable bufs.enc,
+        @ext_dom[..],
+        @reg_dom[..],
+        @gap_dom[..],
+        @inv_dom[..],
+        @header,
+        @placed_regions[..],
+        @placed_gaps[..],
+        @payload[..]
+    ) == |re|::EXTENT_ERR_GAP_PARTITION_MISMATCH);
+    placed_gaps[40u64].section_offset = 120u64;
+
+    // Negative twin 5: tampered inventory digest fails closed.
+    header.inventory_digest[0u64] = header.inventory_digest[0u64] ^ 1u8;
+    require_ok(|img_ep|::img_replay_extent_slices(
+        @mutable bufs.enc,
+        @ext_dom[..],
+        @reg_dom[..],
+        @gap_dom[..],
+        @inv_dom[..],
+        @header,
+        @placed_regions[..],
+        @placed_gaps[..],
+        @payload[..]
+    ) == |re|::EXTENT_ERR_INVENTORY_DIGEST_MISMATCH);
+}

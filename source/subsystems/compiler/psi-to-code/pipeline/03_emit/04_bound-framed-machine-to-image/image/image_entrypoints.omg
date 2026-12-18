@@ -4,6 +4,7 @@
 // `region_extent`, `relocations`, `symbol_digest_and_builder`, and
 // `unwind_and_line_tables`).
 
+use {wire}/hashes/digest_encoder.omg as de;
 use dirty_buffer.omg as img_db;
 use final_image_exports_and_layout.omg as img_fel;
 use imports_and_thunks.omg as img_it;
@@ -50,6 +51,36 @@ public machine img_align_to_u64(
     alignment: u64
 ) -> u64 {
     |img_re|::align_to_u64(value, alignment)
+}
+
+public machine img_place_extent_slices(
+    enc: @mutable |de|::DomainDigestEncoder,
+    extent_domain: @[u8],
+    region_domain: @[u8],
+    gap_domain: @[u8],
+    inv_domain: @[u8],
+    base_address: u64,
+    bytes: @[u8],
+    regions: @[|img_re|::RegionSpec],
+    out_header: @mutable |img_re|::PlacedExtentHeader,
+    out_regions: @mutable [|img_re|::PlacedRegion],
+    out_gaps: @mutable [|img_re|::PlacedGap]
+) -> u8 {
+    |img_re|::place_extent_slices(enc, extent_domain, region_domain, gap_domain, inv_domain, base_address, bytes, regions, out_header, out_regions, out_gaps)
+}
+
+public machine img_replay_extent_slices(
+    enc: @mutable |de|::DomainDigestEncoder,
+    extent_domain: @[u8],
+    region_domain: @[u8],
+    gap_domain: @[u8],
+    inv_domain: @[u8],
+    header: @|img_re|::PlacedExtentHeader,
+    placed_regions: @[|img_re|::PlacedRegion],
+    placed_gaps: @[|img_re|::PlacedGap],
+    bytes: @[u8]
+) -> u8 {
+    |img_re|::replay_extent_slices(enc, extent_domain, region_domain, gap_domain, inv_domain, header, placed_regions, placed_gaps, bytes)
 }
 
 public machine img_relocation_kind_arch_ok(
