@@ -217,6 +217,39 @@ public machine static_reach_param_cmp(
     }
 }
 
+public data SortedU64SetSliceInsertResult [copy] {
+    length: u64;
+    inserted: bool;
+    overflowed: bool;
+}
+
+public data SortedU64SetSliceUnionResult [copy] {
+    length: u64;
+    overflowed: bool;
+}
+
+public data StaticReachTermUnionSlicesResult [copy] {
+    services_length: u64;
+    services_overflowed: bool;
+    parameters_length: u64;
+    parameters_overflowed: bool;
+}
+
+public data StaticOperationalTermSlicesResult [copy] {
+    concrete: bool;
+    parameters_length: u64;
+}
+
+public data StaticReachSummaryMergeSlicesResult [copy] {
+    machine_id: u64;
+    term: StaticReachTermUnionSlicesResult;
+    suspension: StaticOperationalTermSlicesResult;
+    blocking: StaticOperationalTermSlicesResult;
+    crash_trap: StaticOperationalTermSlicesResult;
+    crash_abort: StaticOperationalTermSlicesResult;
+    termination: StaticOperationalTermSlicesResult;
+}
+
 public machine sorted_set_empty(
 ) -> SortedU64Set16
     reaches none
@@ -225,41 +258,504 @@ public machine sorted_set_empty(
     SortedU64Set16 { items: items, len: 0u32, overflowed: false }
 }
 
-machine sorted_set_find_loop(
-    s: @SortedU64Set16,
-    val: u64,
-    idx: u32
-) -> u32
-    requires idx <= 16u32
+machine sorted_u64_lower_bound_loop(
+    items: @[u64],
+    target_value: u64,
+    low_index: u64,
+    high_index: u64,
+    remaining_steps: u64
+) -> u64
+    requires low_index <= high_index && high_index <= items.length
+    ensures result <= high_index
     reaches none
-    terminates by 16u32 - idx
+    terminates by remaining_steps
 {
-    match idx >= s.len || idx >= 16u32 {
-        true -> idx,
-        _ ->
-            match s.items[idx as u64] >= val {
-                true -> idx,
-                _ -> sorted_set_find_loop(s, val, idx + 1u32)
+    transition low_index < high_index && remaining_steps > 0u64 {
+        false -> low_index,
+        true -> {
+            let middle_index: u64 = low_index + ((high_index - low_index) / 2u64);
+            match items[middle_index] < target_value {
+                true -> sorted_u64_lower_bound_loop(items, target_value, middle_index + 1u64, high_index, remaining_steps - 1u64),
+                false -> sorted_u64_lower_bound_loop(items, target_value, low_index, middle_index, remaining_steps - 1u64)
             }
+        }
     }
 }
 
-machine sorted_set_shift_right_loop(
+machine sorted_set_shift_right_slice_loop(
     items: @mutable [u64],
-    pos: u32,
-    cur: u32
+    insert_position: u64,
+    cursor_index: u64
 )
-    requires pos <= cur && (cur as u64) < items.length
+    requires insert_position <= cursor_index && cursor_index < items.length
     reaches none
-    terminates by cur - pos
+    terminates by cursor_index - insert_position
 {
-    match cur <= pos {
+    transition cursor_index <= insert_position {
         true -> {},
-        _ -> {
-            let prev: u32 = cur - 1u32;
-            items[cur as u64] = items[prev as u64];
-            sorted_set_shift_right_loop(items, pos, prev)
+        false -> {
+            let previous_index: u64 = cursor_index - 1u64;
+            items[cursor_index] = items[previous_index];
+            sorted_set_shift_right_slice_loop(items, insert_position, previous_index)
         }
+    }
+}
+
+// Unbounded caller-slice sorted u64 set insertion using O(log N) lower-bound search.
+public machine sorted_set_insert_slice(
+    items: @mutable [u64],
+    current_length: u64,
+    value: u64
+) -> SortedU64SetSliceInsertResult
+    ensures result.length <= items.length
+    reaches none
+{
+    transition current_length > items.length {
+        true -> SortedU64SetSliceInsertResult { length: items.length, inserted: false, overflowed: true },
+        false -> {
+            let insert_position: u64 = sorted_u64_lower_bound_loop(@items[..], value, 0u64, current_length, current_length);
+            transition insert_position < current_length && items[insert_position] == value {
+                true -> SortedU64SetSliceInsertResult { length: current_length, inserted: false, overflowed: false },
+                false -> {
+                    transition current_length >= items.length {
+                        true -> SortedU64SetSliceInsertResult { length: current_length, inserted: false, overflowed: true },
+                        false -> {
+                            sorted_set_shift_right_slice_loop(items, insert_position, current_length);
+                            items[insert_position] = value;
+                            SortedU64SetSliceInsertResult {
+                                length: current_length + 1u64,
+                                inserted: true,
+                                overflowed: false
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine sorted_set_merge_slices_loop(
+    left_items: @[u64],
+    left_length: u64,
+    right_items: @[u64],
+    right_length: u64,
+    left_index: u64,
+    right_index: u64,
+    output_items: @mutable [u64],
+    output_length: u64,
+    overflowed: bool
+) -> SortedU64SetSliceUnionResult
+    requires left_length <= left_items.length
+    requires right_length <= right_items.length
+    requires left_length <= 4611686018427387903u64
+    requires right_length <= 4611686018427387903u64
+    requires left_index <= left_length
+    requires right_index <= right_length
+    requires output_length <= output_items.length
+    ensures result.length <= output_items.length
+    reaches none
+    terminates by left_length - left_index + right_length - right_index
+{
+    let has_left: bool = left_index < left_length;
+    let has_right: bool = right_index < right_length;
+    transition !has_left && !has_right {
+        true -> SortedU64SetSliceUnionResult { length: output_length, overflowed: overflowed },
+        false -> {
+            transition output_length >= output_items.length {
+                true -> SortedU64SetSliceUnionResult { length: output_length, overflowed: true },
+                false -> {
+                    transition has_left && has_right {
+                        true -> {
+                            let left_value: u64 = left_items[left_index];
+                            let right_value: u64 = right_items[right_index];
+                            transition left_value == right_value {
+                                true -> {
+                                    output_items[output_length] = left_value;
+                                    sorted_set_merge_slices_loop(
+                                        left_items,
+                                        left_length,
+                                        right_items,
+                                        right_length,
+                                        left_index + 1u64,
+                                        right_index + 1u64,
+                                        output_items,
+                                        output_length + 1u64,
+                                        overflowed
+                                    )
+                                },
+                                false -> {
+                                    transition left_value < right_value {
+                                        true -> {
+                                            output_items[output_length] = left_value;
+                                            sorted_set_merge_slices_loop(
+                                                left_items,
+                                                left_length,
+                                                right_items,
+                                                right_length,
+                                                left_index + 1u64,
+                                                right_index,
+                                                output_items,
+                                                output_length + 1u64,
+                                                overflowed
+                                            )
+                                        },
+                                        false -> {
+                                            output_items[output_length] = right_value;
+                                            sorted_set_merge_slices_loop(
+                                                left_items,
+                                                left_length,
+                                                right_items,
+                                                right_length,
+                                                left_index,
+                                                right_index + 1u64,
+                                                output_items,
+                                                output_length + 1u64,
+                                                overflowed
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        false -> {
+                            transition has_left {
+                                true -> {
+                                    output_items[output_length] = left_items[left_index];
+                                    sorted_set_merge_slices_loop(
+                                        left_items,
+                                        left_length,
+                                        right_items,
+                                        right_length,
+                                        left_index + 1u64,
+                                        right_index,
+                                        output_items,
+                                        output_length + 1u64,
+                                        overflowed
+                                    )
+                                },
+                                false -> {
+                                    output_items[output_length] = right_items[right_index];
+                                    sorted_set_merge_slices_loop(
+                                        left_items,
+                                        left_length,
+                                        right_items,
+                                        right_length,
+                                        left_index,
+                                        right_index + 1u64,
+                                        output_items,
+                                        output_length + 1u64,
+                                        overflowed
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Unbounded caller-slice O(N + M) sorted set union.
+public machine sorted_set_union_slices(
+    left_items: @[u64],
+    left_length: u64,
+    left_overflowed: bool,
+    right_items: @[u64],
+    right_length: u64,
+    right_overflowed: bool,
+    output_items: @mutable [u64]
+) -> SortedU64SetSliceUnionResult
+    ensures result.length <= output_items.length
+    reaches none
+{
+    let bounded_left_length: u64 = match left_length <= left_items.length {
+        true -> left_length,
+        false -> left_items.length
+    };
+    let bounded_right_length: u64 = match right_length <= right_items.length {
+        true -> right_length,
+        false -> right_items.length
+    };
+    let initial_overflow: bool = left_overflowed || right_overflowed || left_length > left_items.length || right_length > right_items.length;
+    transition bounded_left_length > 4611686018427387903u64 || bounded_right_length > 4611686018427387903u64 {
+        true -> SortedU64SetSliceUnionResult { length: 0u64, overflowed: true },
+        false ->
+            sorted_set_merge_slices_loop(left_items, bounded_left_length, right_items, bounded_right_length, 0u64, 0u64, output_items, 0u64, initial_overflow)
+    }
+}
+
+machine copy_u64_prefix_loop(
+    source_items: @[u64],
+    count: u64,
+    cursor_index: u64,
+    destination_items: @mutable [u64]
+)
+    requires count <= source_items.length
+    requires count <= destination_items.length
+    requires cursor_index <= count
+    reaches none
+    terminates by count - cursor_index
+{
+    transition cursor_index < count {
+        false -> {},
+        true -> {
+            destination_items[cursor_index] = source_items[cursor_index];
+            copy_u64_prefix_loop(source_items, count, cursor_index + 1u64, destination_items)
+        }
+    }
+}
+
+public machine static_reach_term_union_slices(
+    left_services: @[u64],
+    left_services_length: u64,
+    left_services_overflowed: bool,
+    right_services: @[u64],
+    right_services_length: u64,
+    right_services_overflowed: bool,
+    left_parameters: @[u64],
+    left_parameters_length: u64,
+    left_parameters_overflowed: bool,
+    right_parameters: @[u64],
+    right_parameters_length: u64,
+    right_parameters_overflowed: bool,
+    output_services: @mutable [u64],
+    output_parameters: @mutable [u64]
+) -> StaticReachTermUnionSlicesResult
+    ensures result.services_length <= output_services.length
+    ensures result.parameters_length <= output_parameters.length
+    reaches none
+{
+    let services_union: SortedU64SetSliceUnionResult = sorted_set_union_slices(
+        left_services,
+        left_services_length,
+        left_services_overflowed,
+        right_services,
+        right_services_length,
+        right_services_overflowed,
+        output_services
+    );
+    let parameters_union: SortedU64SetSliceUnionResult = sorted_set_union_slices(
+        left_parameters,
+        left_parameters_length,
+        left_parameters_overflowed,
+        right_parameters,
+        right_parameters_length,
+        right_parameters_overflowed,
+        output_parameters
+    );
+    StaticReachTermUnionSlicesResult {
+        services_length: services_union.length,
+        services_overflowed: services_union.overflowed,
+        parameters_length: parameters_union.length,
+        parameters_overflowed: parameters_union.overflowed
+    }
+}
+
+public machine static_operational_term_normalize_slices(
+    concrete: bool,
+    parameters: @[u64],
+    parameters_length: u64,
+    parameters_overflowed: bool,
+    output_parameters: @mutable [u64]
+) -> StaticOperationalTermSlicesResult
+    ensures result.parameters_length <= output_parameters.length
+    reaches none
+{
+    transition concrete || parameters_overflowed || parameters_length > parameters.length || parameters_length > output_parameters.length {
+        true -> StaticOperationalTermSlicesResult { concrete: true, parameters_length: 0u64 },
+        false -> {
+            copy_u64_prefix_loop(parameters, parameters_length, 0u64, output_parameters);
+            StaticOperationalTermSlicesResult { concrete: false, parameters_length: parameters_length }
+        }
+    }
+}
+
+public machine static_operational_term_union_slices(
+    left_concrete: bool,
+    left_parameters: @[u64],
+    left_parameters_length: u64,
+    left_overflowed: bool,
+    right_concrete: bool,
+    right_parameters: @[u64],
+    right_parameters_length: u64,
+    right_overflowed: bool,
+    output_parameters: @mutable [u64]
+) -> StaticOperationalTermSlicesResult
+    ensures result.parameters_length <= output_parameters.length
+    reaches none
+{
+    transition left_concrete || right_concrete {
+        true -> StaticOperationalTermSlicesResult { concrete: true, parameters_length: 0u64 },
+        false -> {
+            let merged: SortedU64SetSliceUnionResult = sorted_set_union_slices(
+                left_parameters,
+                left_parameters_length,
+                left_overflowed,
+                right_parameters,
+                right_parameters_length,
+                right_overflowed,
+                output_parameters
+            );
+            match merged.overflowed {
+                true -> StaticOperationalTermSlicesResult { concrete: true, parameters_length: 0u64 },
+                false -> StaticOperationalTermSlicesResult { concrete: false, parameters_length: merged.length }
+            }
+        }
+    }
+}
+
+public machine static_reach_summary_merge_slices(
+    machine_id: u64,
+    left_services: @[u64],
+    left_services_length: u64,
+    left_services_overflowed: bool,
+    right_services: @[u64],
+    right_services_length: u64,
+    right_services_overflowed: bool,
+    left_parameters: @[u64],
+    left_parameters_length: u64,
+    left_parameters_overflowed: bool,
+    right_parameters: @[u64],
+    right_parameters_length: u64,
+    right_parameters_overflowed: bool,
+    left_suspension_concrete: bool,
+    left_suspension_parameters: @[u64],
+    left_suspension_length: u64,
+    left_suspension_overflowed: bool,
+    right_suspension_concrete: bool,
+    right_suspension_parameters: @[u64],
+    right_suspension_length: u64,
+    right_suspension_overflowed: bool,
+    left_blocking_concrete: bool,
+    left_blocking_parameters: @[u64],
+    left_blocking_length: u64,
+    left_blocking_overflowed: bool,
+    right_blocking_concrete: bool,
+    right_blocking_parameters: @[u64],
+    right_blocking_length: u64,
+    right_blocking_overflowed: bool,
+    left_crash_trap_concrete: bool,
+    left_crash_trap_parameters: @[u64],
+    left_crash_trap_length: u64,
+    left_crash_trap_overflowed: bool,
+    right_crash_trap_concrete: bool,
+    right_crash_trap_parameters: @[u64],
+    right_crash_trap_length: u64,
+    right_crash_trap_overflowed: bool,
+    left_crash_abort_concrete: bool,
+    left_crash_abort_parameters: @[u64],
+    left_crash_abort_length: u64,
+    left_crash_abort_overflowed: bool,
+    right_crash_abort_concrete: bool,
+    right_crash_abort_parameters: @[u64],
+    right_crash_abort_length: u64,
+    right_crash_abort_overflowed: bool,
+    left_termination_concrete: bool,
+    left_termination_parameters: @[u64],
+    left_termination_length: u64,
+    left_termination_overflowed: bool,
+    right_termination_concrete: bool,
+    right_termination_parameters: @[u64],
+    right_termination_length: u64,
+    right_termination_overflowed: bool,
+    output_services: @mutable [u64],
+    output_parameters: @mutable [u64],
+    output_suspension_parameters: @mutable [u64],
+    output_blocking_parameters: @mutable [u64],
+    output_crash_trap_parameters: @mutable [u64],
+    output_crash_abort_parameters: @mutable [u64],
+    output_termination_parameters: @mutable [u64]
+) -> StaticReachSummaryMergeSlicesResult
+    ensures result.term.services_length <= output_services.length
+    ensures result.term.parameters_length <= output_parameters.length
+    ensures result.suspension.parameters_length <= output_suspension_parameters.length
+    ensures result.blocking.parameters_length <= output_blocking_parameters.length
+    ensures result.crash_trap.parameters_length <= output_crash_trap_parameters.length
+    ensures result.crash_abort.parameters_length <= output_crash_abort_parameters.length
+    ensures result.termination.parameters_length <= output_termination_parameters.length
+    reaches none
+{
+    let merged_term: StaticReachTermUnionSlicesResult = static_reach_term_union_slices(
+        left_services,
+        left_services_length,
+        left_services_overflowed,
+        right_services,
+        right_services_length,
+        right_services_overflowed,
+        left_parameters,
+        left_parameters_length,
+        left_parameters_overflowed,
+        right_parameters,
+        right_parameters_length,
+        right_parameters_overflowed,
+        output_services,
+        output_parameters
+    );
+    let merged_suspension: StaticOperationalTermSlicesResult = static_operational_term_union_slices(
+        left_suspension_concrete,
+        left_suspension_parameters,
+        left_suspension_length,
+        left_suspension_overflowed,
+        right_suspension_concrete,
+        right_suspension_parameters,
+        right_suspension_length,
+        right_suspension_overflowed,
+        output_suspension_parameters
+    );
+    let merged_blocking: StaticOperationalTermSlicesResult = static_operational_term_union_slices(
+        left_blocking_concrete,
+        left_blocking_parameters,
+        left_blocking_length,
+        left_blocking_overflowed,
+        right_blocking_concrete,
+        right_blocking_parameters,
+        right_blocking_length,
+        right_blocking_overflowed,
+        output_blocking_parameters
+    );
+    let merged_crash_trap: StaticOperationalTermSlicesResult = static_operational_term_union_slices(
+        left_crash_trap_concrete,
+        left_crash_trap_parameters,
+        left_crash_trap_length,
+        left_crash_trap_overflowed,
+        right_crash_trap_concrete,
+        right_crash_trap_parameters,
+        right_crash_trap_length,
+        right_crash_trap_overflowed,
+        output_crash_trap_parameters
+    );
+    let merged_crash_abort: StaticOperationalTermSlicesResult = static_operational_term_union_slices(
+        left_crash_abort_concrete,
+        left_crash_abort_parameters,
+        left_crash_abort_length,
+        left_crash_abort_overflowed,
+        right_crash_abort_concrete,
+        right_crash_abort_parameters,
+        right_crash_abort_length,
+        right_crash_abort_overflowed,
+        output_crash_abort_parameters
+    );
+    let merged_termination: StaticOperationalTermSlicesResult = static_operational_term_union_slices(
+        left_termination_concrete,
+        left_termination_parameters,
+        left_termination_length,
+        left_termination_overflowed,
+        right_termination_concrete,
+        right_termination_parameters,
+        right_termination_length,
+        right_termination_overflowed,
+        output_termination_parameters
+    );
+    StaticReachSummaryMergeSlicesResult {
+        machine_id: machine_id,
+        term: merged_term,
+        suspension: merged_suspension,
+        blocking: merged_blocking,
+        crash_trap: merged_crash_trap,
+        crash_abort: merged_crash_abort,
+        termination: merged_termination
     }
 }
 
@@ -269,97 +765,15 @@ public machine sorted_set_insert(
 ) -> bool
     reaches none
 {
-    let len: u32 = s.len;
-    let pos: u32 = sorted_set_find_loop(s, val, 0u32);
-    match pos < len && pos < 16u32 && s.items[pos as u64] == val {
-        true -> false,
-        _ ->
-            match len >= 16u32 || pos >= 16u32 || pos > len {
-                true -> {
-                    s.overflowed = true;
-                    false
-                },
-                _ -> {
-                    sorted_set_shift_right_loop(@mutable s.items[..], pos, len);
-                    s.items[pos as u64] = val;
-                    s.len = len + 1u32;
-                    true
-                }
-            }
-    }
-}
-
-machine sorted_set_merge_loop(
-    a: @SortedU64Set16,
-    b: @SortedU64Set16,
-    ai: u32,
-    bi: u32,
-    out: @mutable SortedU64Set16
-)
-    requires ai <= 16u32 && bi <= 16u32
-    reaches none
-    terminates by 16u32 - ai + 16u32 - bi
-{
-    let has_a: bool = ai < a.len && ai < 16u32;
-    let has_b: bool = bi < b.len && bi < 16u32;
-    match out.len >= 16u32 {
+    let outcome: SortedU64SetSliceInsertResult = sorted_set_insert_slice(@mutable s.items[..], s.len as u64, val);
+    s.len = outcome.length as u32;
+    match outcome.overflowed {
         true -> {
-            match has_a || has_b {
-                true -> {
-                    out.overflowed = true;
-                },
-                _ -> {}
-            }
+            s.overflowed = true;
         },
-        _ -> {
-            match has_a && has_b {
-                true -> {
-                    let av: u64 = a.items[ai as u64];
-                    let bv: u64 = b.items[bi as u64];
-                    let ol: u32 = out.len;
-                    match av == bv {
-                        true -> {
-                            out.items[ol as u64] = av;
-                            out.len = ol + 1u32;
-                            sorted_set_merge_loop(a, b, ai + 1u32, bi + 1u32, out)
-                        },
-                        _ ->
-                            match av < bv {
-                                true -> {
-                                    out.items[ol as u64] = av;
-                                    out.len = ol + 1u32;
-                                    sorted_set_merge_loop(a, b, ai + 1u32, bi, out)
-                                },
-                                _ -> {
-                                    out.items[ol as u64] = bv;
-                                    out.len = ol + 1u32;
-                                    sorted_set_merge_loop(a, b, ai, bi + 1u32, out)
-                                }
-                            }
-                    }
-                },
-                _ ->
-                    match has_a {
-                        true -> {
-                            let ol: u32 = out.len;
-                            out.items[ol as u64] = a.items[ai as u64];
-                            out.len = ol + 1u32;
-                            sorted_set_merge_loop(a, b, ai + 1u32, bi, out)
-                        },
-                        _ ->
-                            match has_b {
-                                true -> {
-                                    let ol: u32 = out.len;
-                                    out.items[ol as u64] = b.items[bi as u64];
-                                    out.len = ol + 1u32;
-                                    sorted_set_merge_loop(a, b, ai, bi + 1u32, out)
-                                },
-                                _ -> {}
-                            }
-                    }
-            }
-        }
-    }
+        false -> {}
+    };
+    outcome.inserted
 }
 
 public machine sorted_set_union(
@@ -369,9 +783,17 @@ public machine sorted_set_union(
     reaches none
 {
     mutable out: SortedU64Set16;
-    out.len = 0u32;
-    out.overflowed = a.overflowed || b.overflowed || a.len > 16u32 || b.len > 16u32;
-    sorted_set_merge_loop(@a, @b, 0u32, 0u32, @mutable out);
+    let outcome: SortedU64SetSliceUnionResult = sorted_set_union_slices(
+        @a.items[..],
+        a.len as u64,
+        a.overflowed,
+        @b.items[..],
+        b.len as u64,
+        b.overflowed,
+        @mutable out.items[..]
+    );
+    out.len = outcome.length as u32;
+    out.overflowed = outcome.overflowed;
     out
 }
 

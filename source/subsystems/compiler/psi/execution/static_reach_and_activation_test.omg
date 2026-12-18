@@ -1,4 +1,5 @@
 use static_reach_and_activation.omg as sra;
+use psi_execution_entrypoints.omg as ep;
 
 public trait StaticReachAndActivationTests {
     machine run()
@@ -191,4 +192,207 @@ public machine test_dynamic_origin_and_task_activation()
         root_frame: 0u64
     };
     require_true(|sra|::task_activation_demand_storage(demand) == |sra|::STORAGE_SPLIT);
+}
+
+machine insert_descending_range_loop(
+    items: @mutable [u64],
+    current_length: u64,
+    start_value: u64,
+    remaining_count: u64
+) -> u64
+    requires current_length <= items.length
+    requires remaining_count <= items.length - current_length
+    requires items.length <= 1000000u64 && start_value <= 1000000u64 && remaining_count <= 1000000u64
+    terminates by remaining_count
+    crashes? Trap
+{
+    transition remaining_count == 0u64 {
+        true -> current_length,
+        false -> {
+            let value_to_insert: u64 = start_value + (remaining_count - 1u64);
+            let outcome: |sra|::SortedU64SetSliceInsertResult = |ep|::exec_sorted_set_insert_slice(items, current_length, value_to_insert);
+            require_true(outcome.inserted && !outcome.overflowed && outcome.length == current_length + 1u64);
+            insert_descending_range_loop(items, current_length + 1u64, start_value, remaining_count - 1u64)
+        }
+    }
+}
+
+machine verify_contiguous_range_loop(
+    items: @[u64],
+    expected_start: u64,
+    count: u64,
+    slot_index: u64
+)
+    requires count <= items.length && slot_index <= count
+    requires expected_start <= 1000000u64 && count <= 1000000u64
+    terminates by count - slot_index
+    crashes? Trap
+{
+    transition slot_index == count {
+        true -> {},
+        false -> {
+            require_true(items[slot_index] == expected_start + slot_index);
+            verify_contiguous_range_loop(items, expected_start, count, slot_index + 1u64)
+        }
+    }
+}
+
+public machine test_unbounded_static_reach_slices()
+    satisfies StaticReachAndActivationTests::run
+    crashes? Trap
+{
+    // 1. Insert 40 distinct items (> 16 legacy cap) in reverse order via O(log N) slice API.
+    mutable full_set: [u64; 40];
+    let inserted_len: u64 = insert_descending_range_loop(@mutable full_set[..], 0u64, 100u64, 40u64);
+    require_true(inserted_len == 40u64);
+    verify_contiguous_range_loop(@full_set[..], 100u64, 40u64, 0u64);
+
+    // Duplicate insertion into a full 40-element slice succeeds without overflow; a 41st distinct item overflows.
+    let dup_res: |sra|::SortedU64SetSliceInsertResult = |ep|::exec_sorted_set_insert_slice(@mutable full_set[..], 40u64, 125u64);
+    require_true(!dup_res.inserted && !dup_res.overflowed && dup_res.length == 40u64);
+    let over_res: |sra|::SortedU64SetSliceInsertResult = |ep|::exec_sorted_set_insert_slice(@mutable full_set[..], 40u64, 999u64);
+    require_true(!over_res.inserted && over_res.overflowed && over_res.length == 40u64);
+
+    // 2. Union two 24-element sets overlapping on [116..124) -> 40 distinct elements [100..140).
+    mutable left_set: [u64; 24];
+    mutable right_set: [u64; 24];
+    let left_len: u64 = insert_descending_range_loop(@mutable left_set[..], 0u64, 100u64, 24u64);
+    let right_len: u64 = insert_descending_range_loop(@mutable right_set[..], 0u64, 116u64, 24u64);
+    require_true(left_len == 24u64 && right_len == 24u64);
+
+    mutable union_out: [u64; 40];
+    let union_ok: |sra|::SortedU64SetSliceUnionResult = |ep|::exec_sorted_set_union_slices(
+        @left_set[..],
+        24u64,
+        false,
+        @right_set[..],
+        24u64,
+        false,
+        @mutable union_out[..]
+    );
+    require_true(!union_ok.overflowed && union_ok.length == 40u64);
+    verify_contiguous_range_loop(@union_out[..], 100u64, 40u64, 0u64);
+
+    // Tight 39-slot output slice flags overflow cleanly.
+    mutable tight_out: [u64; 39];
+    let union_tight: |sra|::SortedU64SetSliceUnionResult = |ep|::exec_sorted_set_union_slices(
+        @left_set[..],
+        24u64,
+        false,
+        @right_set[..],
+        24u64,
+        false,
+        @mutable tight_out[..]
+    );
+    require_true(union_tight.overflowed && union_tight.length == 39u64);
+
+    // 3. Operational term union preserves 40 parameters when capacity suffices and absorbs to concrete=true when tight.
+    mutable op_out_40: [u64; 40];
+    let op_40: |sra|::StaticOperationalTermSlicesResult = |ep|::exec_static_operational_term_union_slices(
+        false,
+        @left_set[..],
+        24u64,
+        false,
+        false,
+        @right_set[..],
+        24u64,
+        false,
+        @mutable op_out_40[..]
+    );
+    require_true(!op_40.concrete && op_40.parameters_length == 40u64);
+    verify_contiguous_range_loop(@op_out_40[..], 100u64, 40u64, 0u64);
+
+    let op_tight: |sra|::StaticOperationalTermSlicesResult = |ep|::exec_static_operational_term_union_slices(
+        false,
+        @left_set[..],
+        24u64,
+        false,
+        false,
+        @right_set[..],
+        24u64,
+        false,
+        @mutable tight_out[..]
+    );
+    require_true(op_tight.concrete && op_tight.parameters_length == 0u64);
+
+    // 4. Full 7-channel static reach summary merge across 40-element slices.
+    mutable out_services: [u64; 40];
+    mutable out_parameters: [u64; 40];
+    mutable out_susp: [u64; 40];
+    mutable out_block: [u64; 40];
+    mutable out_trap: [u64; 40];
+    mutable out_abort: [u64; 40];
+    mutable out_term: [u64; 40];
+    let summary_merged: |sra|::StaticReachSummaryMergeSlicesResult = |ep|::exec_static_reach_summary_merge_slices(
+        77u64,
+        @left_set[..],
+        24u64,
+        false,
+        @right_set[..],
+        24u64,
+        false,
+        @left_set[..],
+        24u64,
+        false,
+        @right_set[..],
+        24u64,
+        false,
+        false,
+        @left_set[..],
+        24u64,
+        false,
+        false,
+        @right_set[..],
+        24u64,
+        false,
+        true,
+        @left_set[..],
+        24u64,
+        false,
+        false,
+        @right_set[..],
+        24u64,
+        false,
+        false,
+        @left_set[..],
+        24u64,
+        false,
+        false,
+        @right_set[..],
+        24u64,
+        false,
+        false,
+        @left_set[..],
+        0u64,
+        false,
+        false,
+        @right_set[..],
+        0u64,
+        false,
+        false,
+        @left_set[..],
+        24u64,
+        false,
+        false,
+        @right_set[..],
+        24u64,
+        false,
+        @mutable out_services[..],
+        @mutable out_parameters[..],
+        @mutable out_susp[..],
+        @mutable out_block[..],
+        @mutable out_trap[..],
+        @mutable out_abort[..],
+        @mutable out_term[..]
+    );
+    require_true(summary_merged.machine_id == 77u64);
+    require_true(!summary_merged.term.services_overflowed && summary_merged.term.services_length == 40u64);
+    require_true(!summary_merged.term.parameters_overflowed && summary_merged.term.parameters_length == 40u64);
+    require_true(!summary_merged.suspension.concrete && summary_merged.suspension.parameters_length == 40u64);
+    require_true(summary_merged.blocking.concrete && summary_merged.blocking.parameters_length == 0u64);
+    require_true(!summary_merged.crash_trap.concrete && summary_merged.crash_trap.parameters_length == 40u64);
+    require_true(!summary_merged.crash_abort.concrete && summary_merged.crash_abort.parameters_length == 0u64);
+    require_true(!summary_merged.termination.concrete && summary_merged.termination.parameters_length == 40u64);
+    verify_contiguous_range_loop(@out_services[..], 100u64, 40u64, 0u64);
+    verify_contiguous_range_loop(@out_susp[..], 100u64, 40u64, 0u64);
 }
