@@ -46,7 +46,7 @@ use {build_registered_tests_observations}/bindings_inventory.omg as cb_44;
 use {build_planning_source}/build_recheck.omg as cb_45;
 use {compiler_project_build}/project_build.omg as cb_46;
 use {build_provider_schema_method_validation}/schema_method_validation.omg as cb_47;
-use {compiler_build_providers}/plans.omg as cb_48;
+use {compiler_build_providers}/model/plans.omg as cb_48;
 use {build_provider_closure_recovery}/closure_recovery.omg as cb_49;
 use {build_providers_settled_roster}/settled_roster.omg as cb_50;
 use {product_publication}/output.omg as cb_51;
@@ -80,7 +80,7 @@ use {build_time_evaluation}/invocations.omg as cb_w_25;
 use {build_time_evaluation}/projection.omg as cb_w_26;
 use {compiler_build_inputs_build_observations}/completed_outputs.omg as cb_w_27;
 use {compiler_build_model}/model.omg as cb_w_28;
-use {compiler_build_providers}/providers_entrypoints.omg as cb_w_29;
+use {compiler_build_providers}/providers.omg as cb_w_29;
 use {product_publication}/alpha.omg as cb_w_30;
 
 public const CB_OK: u64 = 0u64;
@@ -609,7 +609,7 @@ public machine verify_all_compiler_build_submodules_wired(
     let cur_meas: |cb_39|::EvaluationMeasurementIdentity = |cb_w_28|::bm_measurement_current();
     let ok28: bool = cur_meas.work_schedule == |cb_39|::CURRENT_WORK_SCHEDULE_MARKER && cur_meas.storage_schedule == |cb_39|::CURRENT_STORAGE_SCHEDULE_MARKER;
 
-    // 30. compiler_build_providers/providers_entrypoints.omg
+    // 30. compiler_build_providers/providers.omg
     let ok29: bool = |cb_w_29|::settled_roster_contains_identity(@sorted_ids[..], 3u64, 20u64) && !|cb_w_29|::settled_roster_contains_identity(
         @sorted_ids[..],
         3u64,
