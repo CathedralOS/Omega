@@ -132,7 +132,7 @@ machine increment_count_if(
     base: u64,
     cond: bool
 ) -> u64
-    requires base <= 8u64
+    requires base < 18446744073709551615u64
     ensures result <= base + 1u64
 {
     transition (cond) {
@@ -141,25 +141,23 @@ machine increment_count_if(
     }
 }
 
-machine summarize_entries_loop(
-    entries: @[CapturedEntry; 8],
-    count: u64,
+machine summarize_entries_slice_loop(
+    entries: @[CapturedEntry],
     idx: u64,
     prev_key: u64,
     sorted: bool,
     files: u64,
     bytes: u64
 ) -> CaptureSummary
-    requires count <= 8u64
-    requires idx <= count
+    requires idx <= entries.length
     requires files <= idx
-    terminates by count - idx
+    terminates by entries.length - idx
 {
-    transition (idx >= count) {
+    transition (idx >= entries.length) {
         true -> CaptureSummary {
                 valid: true,
                 already_sorted: sorted,
-                entry_count: count,
+                entry_count: entries.length,
                 file_count: files,
                 byte_count: bytes
             },
@@ -177,10 +175,10 @@ machine summarize_entries_loop(
                         true -> {
                             transition (e.byte_len > 18446744073709551615u64 - bytes) {
                                 true -> invalid_capture_summary(),
-                                false -> summarize_entries_loop(entries, count, idx + 1u64, e.sort_key, sorted && step_sorted, next_files, bytes + e.byte_len)
+                                false -> summarize_entries_slice_loop(entries, idx + 1u64, e.sort_key, sorted && step_sorted, next_files, bytes + e.byte_len)
                             }
                         },
-                        false -> summarize_entries_loop(entries, count, idx + 1u64, e.sort_key, sorted && step_sorted, next_files, bytes)
+                        false -> summarize_entries_slice_loop(entries, idx + 1u64, e.sort_key, sorted && step_sorted, next_files, bytes)
                     }
                 }
             }
@@ -190,13 +188,19 @@ machine summarize_entries_loop(
 
 // Mirrors `capture.rs` single-pass in-place entry accounting and sorted-order
 // detection (skipping `sort_unstable_by` when already in canonical order).
+public machine summarize_captured_entries_slice(
+    entries: @[CapturedEntry]
+) -> CaptureSummary {
+    summarize_entries_slice_loop(entries, 0u64, 0u64, true, 0u64, 0u64)
+}
+
 public machine summarize_captured_entries(
     entries: @[CapturedEntry; 8],
     count: u64
 ) -> CaptureSummary {
     transition (count > 8u64) {
         true -> invalid_capture_summary(),
-        false -> summarize_entries_loop(entries, count, 0u64, 0u64, true, 0u64, 0u64)
+        false -> summarize_captured_entries_slice(@entries[0u64..count])
     }
 }
 

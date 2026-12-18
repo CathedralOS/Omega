@@ -256,3 +256,62 @@ public machine test_fail_closed_capture_policy_counts_tags_and_overflow()
     ];
     assert_eq_bool(|ltco|::summarize_captured_entries(@overflow_files, 2u64).valid, false);
 }
+
+machine fill_captured_entries_loop(
+    entries: @mutable [|ltco|::CapturedEntry],
+    idx: u64
+)
+    requires entries.length <= 1024u64
+    requires idx <= entries.length
+    terminates by entries.length - idx
+{
+    transition (idx >= entries.length) {
+        true -> {},
+        false -> {
+            let rem: u64 = idx % 3u64;
+            let kind: u64 = match rem == 0u64 {
+                true -> |ltco|::ENTRY_DIR,
+                false ->
+                    match rem == 1u64 {
+                        true -> |ltco|::ENTRY_FILE,
+                        false -> |ltco|::ENTRY_SYMLINK
+                    }
+            };
+            let byte_len: u64 = match kind == |ltco|::ENTRY_FILE {
+                true -> 100u64,
+                false -> 0u64
+            };
+            entries[idx] = |ltco|::CapturedEntry {
+                sort_key: (idx + 1u64) * 10u64,
+                kind: kind,
+                byte_len: byte_len,
+                executable: false
+            };
+            fill_captured_entries_loop(entries, idx + 1u64)
+        }
+    }
+}
+
+public machine test_unbounded_slice_captured_entries_48()
+    satisfies LocalTreeCaptureAndObservationTests::run
+    crashes? Trap
+{
+    mutable entries: [|ltco|::CapturedEntry; 48];
+    fill_captured_entries_loop(@mutable entries[..], 0u64);
+
+    // 48 entries = 16 dirs + 16 files (1600 bytes) + 16 symlinks => 32 non-dir files
+    let sorted: |ltco|::CaptureSummary = |ltco|::summarize_captured_entries_slice(@entries[..]);
+    assert_eq_bool(sorted.valid, true);
+    assert_eq_bool(sorted.already_sorted, true);
+    assert_eq_u64(sorted.entry_count, 48u64);
+    assert_eq_u64(sorted.file_count, 32u64);
+    assert_eq_u64(sorted.byte_count, 1600u64);
+
+    // Out-of-order key at index 47 clears already_sorted without invalidating counts
+    entries[47u64].sort_key = 5u64;
+    let unsorted: |ltco|::CaptureSummary = |ltco|::summarize_captured_entries_slice(@entries[..]);
+    assert_eq_bool(unsorted.valid, true);
+    assert_eq_bool(unsorted.already_sorted, false);
+    assert_eq_u64(unsorted.file_count, 32u64);
+    assert_eq_u64(unsorted.byte_count, 1600u64);
+}

@@ -490,3 +490,133 @@ public machine test_scoped_path_table_tail_fast_path_and_binary_search()
     assert_true(l_miss.status == |tfcs|::SCOPED_PATH_NOT_FOUND);
     assert_eq_u64(l_miss.slot_index, 5u64);
 }
+
+machine fill_normal_components_loop(
+    kinds: @mutable [u64],
+    idx: u64
+)
+    requires idx <= kinds.length
+    terminates by kinds.length - idx
+{
+    transition (idx >= kinds.length) {
+        true -> {},
+        false -> {
+            kinds[idx] = |tfcs|::COMP_NORMAL;
+            fill_normal_components_loop(kinds, idx + 1u64)
+        }
+    }
+}
+
+machine fill_scoped_arena_loop(
+    arena: @mutable [u8],
+    idx: u64
+)
+    requires idx <= 33u64
+    requires arena.length >= 132u64
+    terminates by 33 - idx
+{
+    transition (idx >= 33u64) {
+        true -> {},
+        false -> {
+            let off: u64 = idx * 4u64;
+            arena[off] = 112u8; // 'p'
+            arena[off + 1u64] = (48u64 + (idx / 10u64)) as u8;
+            arena[off + 2u64] = (48u64 + (idx % 10u64)) as u8;
+            arena[off + 3u64] = 47u8; // '/'
+            fill_scoped_arena_loop(arena, idx + 1u64)
+        }
+    }
+}
+
+machine insert_ascending_scoped_loop(
+    arena: @[u8],
+    entries: @mutable [|tfcs|::ScopedPathSlice],
+    idx: u64,
+    limit: u64,
+    count: u64
+) -> u64
+    requires arena.length >= 132u64
+    requires limit <= 32u64
+    requires idx <= limit
+    requires count <= entries.length
+    ensures result <= entries.length
+    terminates by limit - idx
+    crashes? Trap
+{
+    transition (idx >= limit) {
+        true -> count,
+        false -> {
+            let off: u64 = idx * 4u64;
+            let res: |tfcs|::ScopedInsertResult = |tfcs|::insert_scoped_path_if_absent_slice(arena, entries, count, off, 3u64, idx % 2u64 == 0u64);
+            assert_true(res.status == |tfcs|::SCOPED_INSERT_OK);
+            insert_ascending_scoped_loop(arena, entries, idx + 1u64, limit, res.new_count)
+        }
+    }
+}
+
+public machine test_unbounded_slice_components_paths_and_scoped_table_32()
+    satisfies TreeFilesystemAndCaptureSelectionTests::run
+    crashes? Trap
+{
+    // 32 components (> legacy 8-component cap)
+    mutable kinds: [u64; 32];
+    fill_normal_components_loop(@mutable kinds[..], 0u64);
+    kinds[0u64] = |tfcs|::COMP_ROOT_DIR;
+    let plan: |tfcs|::PathOpenPlan = |tfcs|::validate_absolute_nofollow_components_slice(@kinds[..]);
+    assert_eq_u64(plan.status, |tfcs|::OPEN_PLAN_OK);
+    assert_eq_u64(plan.normal_count, 31u64);
+    assert_true(plan.used_unix_root_fast_path);
+
+    kinds[30u64] = |tfcs|::COMP_PARENT_DIR;
+    assert_eq_u64(|tfcs|::validate_absolute_nofollow_components_slice(@kinds[..]).status, |tfcs|::OPEN_PLAN_ERR_PARENT_DIR);
+
+    // 56-byte canonical Unix path (> legacy 32-byte cap)
+    let long_ok: [u8; 56] = "packages/subsystems/source-acquisition/local/capture.omg";
+    assert_true(|tfcs|::native_capture_path_is_canonical_unix_slice(@long_ok[..]));
+    let long_bad: [u8; 59] = "packages/subsystems/source-acquisition/local/../capture.omg";
+    assert_true(!|tfcs|::native_capture_path_is_canonical_unix_slice(@long_bad[..]));
+
+    // 32-entry scoped path table (> legacy SCOPED_MAX_ENTRIES = 16)
+    mutable arena: [u8; 132];
+    fill_scoped_arena_loop(@mutable arena[..], 0u64);
+    mutable entries: [|tfcs|::ScopedPathSlice; 32];
+    // Insert p02..p31 (30 ascending entries), then out-of-order p00 and p01 to exercise binary search + shift.
+    mutable count: u64 = insert_ascending_scoped_loop(@arena[..], @mutable entries[..], 2u64, 32u64, 0u64);
+    assert_eq_u64(count, 30u64);
+
+    let ins1: |tfcs|::ScopedInsertResult = |tfcs|::insert_scoped_path_if_absent_slice(@arena[..], @mutable entries[..], count, 4u64, 3u64, false);
+    assert_true(ins1.status == |tfcs|::SCOPED_INSERT_OK);
+    assert_eq_u64(ins1.slot_index, 0u64);
+    count = ins1.new_count;
+
+    let ins0: |tfcs|::ScopedInsertResult = |tfcs|::insert_scoped_path_if_absent_slice(@arena[..], @mutable entries[..], count, 0u64, 3u64, true);
+    assert_true(ins0.status == |tfcs|::SCOPED_INSERT_OK);
+    assert_eq_u64(ins0.slot_index, 0u64);
+    count = ins0.new_count;
+    assert_eq_u64(count, 32u64);
+
+    // Duplicate check and full-slice refusal
+    let dup: |tfcs|::ScopedInsertResult = |tfcs|::insert_scoped_path_if_absent_slice(@arena[..], @mutable entries[..], count, 20u64 * 4u64, 3u64, false);
+    assert_true(dup.status == |tfcs|::SCOPED_INSERT_DUPLICATE);
+    assert_eq_u64(dup.slot_index, 20u64);
+
+    let full: |tfcs|::ScopedInsertResult = |tfcs|::insert_scoped_path_if_absent_slice(@arena[..], @mutable entries[..], count, 32u64 * 4u64, 3u64, false);
+    assert_true(full.status == |tfcs|::SCOPED_INSERT_FULL);
+    assert_eq_u64(full.new_count, 32u64);
+
+    // Lookups across the full 32-entry table
+    let q_even: [u8; 3] = "p24";
+    let l_even: |tfcs|::ScopedPathLookup = |tfcs|::lookup_scoped_path_slice(@arena[..], @entries[..], count, @q_even[..]);
+    assert_true(l_even.status == |tfcs|::SCOPED_PATH_PARTIAL_ANCESTOR);
+    assert_eq_u64(l_even.slot_index, 24u64);
+
+    let q_odd: [u8; 3] = "p31";
+    let l_odd: |tfcs|::ScopedPathLookup = |tfcs|::lookup_scoped_path_slice(@arena[..], @entries[..], count, @q_odd[..]);
+    assert_true(l_odd.status == |tfcs|::SCOPED_PATH_DECLARED);
+    assert_eq_u64(l_odd.slot_index, 31u64);
+
+    let q_miss: [u8; 3] = "p32";
+    let l_miss: |tfcs|::ScopedPathLookup = |tfcs|::lookup_scoped_path_slice(@arena[..], @entries[..], count, @q_miss[..]);
+    assert_true(l_miss.status == |tfcs|::SCOPED_PATH_NOT_FOUND);
+    assert_eq_u64(l_miss.slot_index, 32u64);
+}
