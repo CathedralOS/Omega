@@ -1,14 +1,49 @@
 // Package names, snake_case dependency aliases, and domain-separated BLAKE3 `PackageKey` identities.
-// Mirrors `source-rust/subsystems/package-manager/dependencies/declarations/identity.rs` 1:1.
+// Mirrors `source-rust/subsystems/package-manager/dependencies/declarations/identity.rs` 1:1
+// and implements OCREQ V1 Phase 3 structured lineage decoding and strict key ordering
+// (`wiki/spec/build/compiler_request.md#shared-package-identity`).
 
 use {omega}/language/core/cryptography/blake3.omg;
 use {wire}/hashes/digest_encoder.omg as digest;
 
 const DOMAIN_PACKAGE_KEY_V1: [u8; 29] = "omega-package-key-identity-v1";
 const TAG_GITHUB: [u8; 6] = "github";
+const TAG_GITLAB: [u8; 6] = "gitlab";
 const TAG_GIT: [u8; 3] = "git";
+const TAG_WORKSPACE: [u8; 9] = "workspace";
 const TAG_BUNDLED: [u8; 7] = "bundled";
 const TAG_EXTERNAL_LOCAL: [u8; 14] = "external-local";
+const TAG_TRANSPORT_HTTPS: [u8; 5] = "https";
+const TAG_TRANSPORT_SSH_URL: [u8; 7] = "ssh-url";
+const TAG_TRANSPORT_SCP_LIKE: [u8; 8] = "scp-like";
+
+public data Phase3Outcome [copy] {
+    complete: bool;
+    malformed_offset: u64;
+    package_count: u64;
+    last_key: [u8; 32];
+}
+
+data DecodeU32Result [copy] {
+    ok: bool;
+    value: u64;
+    next_offset: u64;
+    error_offset: u64;
+}
+
+data DecodeSpanResult [copy] {
+    ok: bool;
+    start: u64;
+    end: u64;
+    next_offset: u64;
+    error_offset: u64;
+}
+
+data KeyDecodeResult [copy] {
+    ok: bool;
+    in_name: bool;
+    error_offset: u64;
+}
 
 machine u64_to_be_bytes(
     v: u64
@@ -31,10 +66,28 @@ machine is_ascii_lower(
     b >= 97u8 && b <= 122u8
 }
 
+machine is_ascii_upper(
+    b: u8
+) -> bool {
+    b >= 65u8 && b <= 90u8
+}
+
 machine is_ascii_digit(
     b: u8
 ) -> bool {
     b >= 48u8 && b <= 57u8
+}
+
+machine is_ascii_alnum(
+    b: u8
+) -> bool {
+    is_ascii_lower(b) || is_ascii_upper(b) || is_ascii_digit(b)
+}
+
+machine is_repo_path_byte(
+    b: u8
+) -> bool {
+    is_ascii_alnum(b) || b == 46u8 || b == 45u8 || b == 95u8
 }
 
 machine snake_case_loop(
@@ -121,6 +174,20 @@ public machine package_key_identity_github(
     |blake3|::finalize(hasher)
 }
 
+// 1:1 port of `PackageKey::identity` for `SourceLineage::GitLab`.
+public machine package_key_identity_gitlab(
+    hasher: @mutable |blake3|::Hasher,
+    name: @[u8],
+    repository_path: @[u8]
+) -> [u8; 32] {
+    |blake3|::reset(hasher);
+    hash_field_be(hasher, @DOMAIN_PACKAGE_KEY_V1[..]);
+    hash_field_be(hasher, name);
+    hash_field_be(hasher, @TAG_GITLAB[..]);
+    hash_field_be(hasher, repository_path);
+    |blake3|::finalize(hasher)
+}
+
 // 1:1 port of `PackageKey::identity` for generic `SourceLineage::Git`.
 public machine package_key_identity_git(
     hasher: @mutable |blake3|::Hasher,
@@ -142,6 +209,22 @@ public machine package_key_identity_git(
     hash_field_be(hasher, host);
     hash_optional_field_be(hasher, has_port, port);
     hash_field_be(hasher, repository_path);
+    |blake3|::finalize(hasher)
+}
+
+// 1:1 port of `PackageKey::identity` for `SourceLineage::Workspace`.
+public machine package_key_identity_workspace(
+    hasher: @mutable |blake3|::Hasher,
+    name: @[u8],
+    workspace_identity: [u8; 32],
+    member_path: @[u8]
+) -> [u8; 32] {
+    |blake3|::reset(hasher);
+    hash_field_be(hasher, @DOMAIN_PACKAGE_KEY_V1[..]);
+    hash_field_be(hasher, name);
+    hash_field_be(hasher, @TAG_WORKSPACE[..]);
+    hash_field_be(hasher, @workspace_identity[..]);
+    hash_field_be(hasher, member_path);
     |blake3|::finalize(hasher)
 }
 
@@ -190,4 +273,1223 @@ public machine package_key_identity_local_project(
     |digest|::dde_bytes(@mutable encoder, "omega-local-project-v1");
     let context: [u8; 32] = |digest|::dde_finish(@encoder);
     package_key_identity_external_local(@mutable encoder.hasher, name, @context[..], canonical_root)
+}
+
+// ---- OCREQ V1 structured lineage canonicality and Phase 3 validation ----
+
+machine bytes_eq_loop(
+    left: @[u8],
+    right: @[u8],
+    index: u64
+) -> bool
+    requires left.length == right.length
+    requires index <= left.length
+    terminates by left.length - index
+{
+    transition index >= left.length {
+        true -> true,
+        false ->
+            match left[index] == right[index] {
+                true -> bytes_eq_loop(left, right, index + 1u64),
+                false -> false
+            }
+    }
+}
+
+machine bytes_eq(
+    left: @[u8],
+    right: @[u8]
+) -> bool {
+    match left.length == right.length {
+        true -> bytes_eq_loop(left, right, 0u64),
+        false -> false
+    }
+}
+
+machine has_git_suffix(
+    bytes: @[u8]
+) -> bool {
+    match bytes.length >= 4u64 {
+        false -> false,
+        true -> {
+            let base: u64 = bytes.length - 4u64;
+            let b0: u8 = bytes[base];
+            let b1: u8 = bytes[base + 1u64];
+            let b2: u8 = bytes[base + 2u64];
+            let b3: u8 = bytes[base + 3u64];
+            b0 == 46u8 && (b1 == 103u8 || b1 == 71u8) && (b2 == 105u8 || b2 == 73u8) && (b3 == 116u8 || b3 == 84u8)
+        }
+    }
+}
+
+machine github_owner_loop(
+    bytes: @[u8],
+    index: u64
+) -> bool
+    requires index <= bytes.length
+    terminates by bytes.length - index
+{
+    transition index >= bytes.length {
+        true -> true,
+        false -> {
+            let b: u8 = bytes[index];
+            match is_ascii_lower(b) || is_ascii_digit(b) || b == 45u8 {
+                true -> github_owner_loop(bytes, index + 1u64),
+                false -> false
+            }
+        }
+    }
+}
+
+machine is_canonical_github_owner(
+    bytes: @[u8]
+) -> bool {
+    match bytes.length >= 1u64 && bytes.length <= 39u64 {
+        false -> false,
+        true ->
+            match bytes[0u64] != 45u8 && bytes[bytes.length - 1u64] != 45u8 {
+                true -> github_owner_loop(bytes, 0u64),
+                false -> false
+            }
+    }
+}
+
+machine github_repo_loop(
+    bytes: @[u8],
+    index: u64
+) -> bool
+    requires index <= bytes.length
+    terminates by bytes.length - index
+{
+    transition index >= bytes.length {
+        true -> true,
+        false -> {
+            let b: u8 = bytes[index];
+            match is_ascii_lower(b) || is_ascii_digit(b) || b == 46u8 || b == 45u8 || b == 95u8 {
+                true -> github_repo_loop(bytes, index + 1u64),
+                false -> false
+            }
+        }
+    }
+}
+
+machine is_canonical_github_repo(
+    bytes: @[u8]
+) -> bool {
+    match bytes.length >= 1u64 && bytes.length <= 100u64 && !has_git_suffix(bytes) {
+        false -> false,
+        true -> {
+            let is_dot: bool = bytes.length == 1u64 && bytes[0u64] == 46u8;
+            let is_dotdot: bool = bytes.length == 2u64 && bytes[0u64] == 46u8 && bytes[1u64] == 46u8;
+            match is_dot || is_dotdot {
+                true -> false,
+                false -> github_repo_loop(bytes, 0u64)
+            }
+        }
+    }
+}
+
+machine relative_path_loop(
+    bytes: @[u8],
+    comp_start: u64,
+    index: u64,
+    saw_slash: bool,
+    require_slash: bool
+) -> bool
+    requires comp_start <= index
+    requires index <= bytes.length
+    terminates by bytes.length - index
+{
+    transition index >= bytes.length {
+        true ->
+            match comp_start >= index {
+                true -> false,
+                false -> {
+                    let is_dot: bool = index - comp_start == 1u64 && bytes[comp_start] == 46u8;
+                    let is_dotdot: bool = index - comp_start == 2u64 && bytes[comp_start] == 46u8 && bytes[comp_start + 1u64] == 46u8;
+                    !is_dot && !is_dotdot && (!require_slash || saw_slash)
+                }
+            },
+        false -> {
+            let b: u8 = bytes[index];
+            match b == 47u8 {
+                true ->
+                    match comp_start >= index {
+                        true -> false,
+                        false -> {
+                            let is_dot: bool = index - comp_start == 1u64 && bytes[comp_start] == 46u8;
+                            let is_dotdot: bool = index - comp_start == 2u64 && bytes[comp_start] == 46u8 && bytes[comp_start + 1u64] == 46u8;
+                            match is_dot || is_dotdot {
+                                true -> false,
+                                false -> relative_path_loop(bytes, index + 1u64, index + 1u64, true, require_slash)
+                            }
+                        }
+                    },
+                false ->
+                    match is_repo_path_byte(b) {
+                        true -> relative_path_loop(bytes, comp_start, index + 1u64, saw_slash, require_slash),
+                        false -> false
+                    }
+            }
+        }
+    }
+}
+
+machine is_canonical_relative_path(
+    bytes: @[u8],
+    require_slash: bool
+) -> bool {
+    match bytes.length > 0u64 {
+        false -> false,
+        true ->
+            match bytes[0u64] != 47u8 && bytes[bytes.length - 1u64] != 47u8 {
+                true -> relative_path_loop(bytes, 0u64, 0u64, false, require_slash),
+                false -> false
+            }
+    }
+}
+
+machine ssh_user_loop(
+    bytes: @[u8],
+    index: u64
+) -> bool
+    requires index <= bytes.length
+    terminates by bytes.length - index
+{
+    transition index >= bytes.length {
+        true -> true,
+        false -> {
+            let b: u8 = bytes[index];
+            match is_ascii_alnum(b) || b == 45u8 || b == 95u8 {
+                true -> ssh_user_loop(bytes, index + 1u64),
+                false -> false
+            }
+        }
+    }
+}
+
+machine is_canonical_ssh_user(
+    bytes: @[u8]
+) -> bool {
+    match bytes.length > 0u64 {
+        true -> ssh_user_loop(bytes, 0u64),
+        false -> false
+    }
+}
+
+machine git_host_loop(
+    bytes: @[u8],
+    label_start: u64,
+    index: u64
+) -> bool
+    requires label_start <= index
+    requires index <= bytes.length
+    terminates by bytes.length - index
+{
+    transition index >= bytes.length {
+        true ->
+            match label_start < index {
+                true -> bytes[label_start] != 45u8 && bytes[index - 1u64] != 45u8,
+                false -> false
+            },
+        false -> {
+            let b: u8 = bytes[index];
+            match b == 46u8 {
+                true ->
+                    match label_start < index && bytes[label_start] != 45u8 && bytes[index - 1u64] != 45u8 {
+                        true -> git_host_loop(bytes, index + 1u64, index + 1u64),
+                        false -> false
+                    },
+                false ->
+                    match is_ascii_lower(b) || is_ascii_digit(b) || b == 45u8 {
+                        true -> git_host_loop(bytes, label_start, index + 1u64),
+                        false -> false
+                    }
+            }
+        }
+    }
+}
+
+machine is_canonical_git_host(
+    bytes: @[u8]
+) -> bool {
+    match bytes.length > 0u64 {
+        false -> false,
+        true ->
+            match bytes[0u64] != 46u8 && bytes[bytes.length - 1u64] != 46u8 && !bytes_eq(bytes, "github.com") && !bytes_eq(bytes, "gitlab.com") {
+                true -> git_host_loop(bytes, 0u64, 0u64),
+                false -> false
+            }
+    }
+}
+
+machine external_path_loop(
+    bytes: @[u8],
+    comp_start: u64,
+    index: u64
+) -> bool
+    requires comp_start <= index
+    requires index <= bytes.length
+    terminates by bytes.length - index
+{
+    transition index >= bytes.length {
+        true ->
+            match comp_start >= index {
+                true -> false,
+                false -> {
+                    let is_dot: bool = index - comp_start == 1u64 && bytes[comp_start] == 46u8;
+                    let is_dotdot: bool = index - comp_start == 2u64 && bytes[comp_start] == 46u8 && bytes[comp_start + 1u64] == 46u8;
+                    !is_dot && !is_dotdot
+                }
+            },
+        false -> {
+            let b: u8 = bytes[index];
+            match b == 0u8 {
+                true -> false,
+                false ->
+                    match b == 47u8 {
+                        true ->
+                            match comp_start >= index {
+                                true -> false,
+                                false -> {
+                                    let is_dot: bool = index - comp_start == 1u64 && bytes[comp_start] == 46u8;
+                                    let is_dotdot: bool = index - comp_start == 2u64 && bytes[comp_start] == 46u8 && bytes[comp_start + 1u64] == 46u8;
+                                    match is_dot || is_dotdot {
+                                        true -> false,
+                                        false -> external_path_loop(bytes, index + 1u64, index + 1u64)
+                                    }
+                                }
+                            },
+                        false -> external_path_loop(bytes, comp_start, index + 1u64)
+                    }
+            }
+        }
+    }
+}
+
+machine is_canonical_external_path(
+    bytes: @[u8]
+) -> bool {
+    match bytes.length > 0u64 && bytes[0u64] == 47u8 {
+        false -> false,
+        true ->
+            match bytes.length == 1u64 {
+                true -> true,
+                false ->
+                    match bytes[bytes.length - 1u64] == 47u8 {
+                        true -> false,
+                        false -> external_path_loop(bytes, 1u64, 1u64)
+                    }
+            }
+    }
+}
+
+machine zero_digest32(
+) -> [u8; 32] {
+    mutable out: [u8; 32];
+    out
+}
+
+machine fail_phase3(
+    offset: u64,
+    total_count: u64
+) -> Phase3Outcome {
+    Phase3Outcome {
+        complete: false,
+        malformed_offset: offset,
+        package_count: total_count,
+        last_key: zero_digest32()
+    }
+}
+
+machine copy_digest32(
+    src: @[u8; 32],
+    dst: @mutable [u8; 32],
+    index: u64
+)
+    requires index <= 32u64
+    terminates by 32u64 - index
+{
+    transition index >= 32u64 {
+        true -> {},
+        false -> {
+            dst[index] = src[index];
+            copy_digest32(src, dst, index + 1u64)
+        }
+    }
+}
+
+machine digest32_is_nonzero(
+    d: @[u8; 32],
+    index: u64
+) -> bool
+    requires index <= 32u64
+    terminates by 32u64 - index
+{
+    transition index >= 32u64 {
+        true -> false,
+        false ->
+            match d[index] != 0u8 {
+                true -> true,
+                false -> digest32_is_nonzero(d, index + 1u64)
+            }
+    }
+}
+
+machine digest32_strictly_less(
+    left: @[u8; 32],
+    right: @[u8; 32],
+    index: u64
+) -> bool
+    requires index <= 32u64
+    terminates by 32u64 - index
+{
+    transition index >= 32u64 {
+        true -> false,
+        false ->
+            match left[index] < right[index] {
+                true -> true,
+                false ->
+                    match left[index] > right[index] {
+                        true -> false,
+                        false -> digest32_strictly_less(left, right, index + 1u64)
+                    }
+            }
+    }
+}
+
+machine read_ocreq_u32(
+    bytes: @[u8],
+    cursor: u64,
+    limit: u64
+) -> DecodeU32Result
+    requires cursor <= limit
+    requires limit <= bytes.length
+    ensures result.next_offset <= limit
+    ensures result.error_offset <= limit
+{
+    match limit >= 4u64 && cursor <= limit - 4u64 {
+        false -> DecodeU32Result {
+                ok: false,
+                value: 0u64,
+                next_offset: cursor,
+                error_offset: limit
+            },
+        true -> {
+            let b3: u8 = bytes[cursor + 3u64];
+            match b3 >= 128u8 {
+                true -> DecodeU32Result {
+                        ok: false,
+                        value: 0u64,
+                        next_offset: cursor,
+                        error_offset: cursor
+                    },
+                false -> {
+                    let v: u64 = (bytes[cursor] as u64) | ((bytes[cursor + 1u64] as u64) << 8u64) | ((bytes[cursor + 2u64] as u64) << 16u64) | ((b3 as u64) << 24u64);
+                    DecodeU32Result {
+                        ok: true,
+                        value: v,
+                        next_offset: cursor + 4u64,
+                        error_offset: 0u64
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine read_ocreq_span(
+    bytes: @[u8],
+    cursor: u64,
+    limit: u64
+) -> DecodeSpanResult
+    requires cursor <= limit
+    requires limit <= bytes.length
+    ensures result.start <= result.end
+    ensures result.end <= limit
+    ensures result.next_offset <= limit
+    ensures result.error_offset <= limit
+{
+    let len_res: DecodeU32Result = read_ocreq_u32(bytes, cursor, limit);
+    match !len_res.ok {
+        true -> DecodeSpanResult {
+                ok: false,
+                start: cursor,
+                end: cursor,
+                next_offset: cursor,
+                error_offset: len_res.error_offset
+            },
+        false -> {
+            let start: u64 = len_res.next_offset;
+            match len_res.value <= limit - start {
+                false -> DecodeSpanResult {
+                        ok: false,
+                        start: start,
+                        end: start,
+                        next_offset: start,
+                        error_offset: limit
+                    },
+                true -> DecodeSpanResult {
+                        ok: true,
+                        start: start,
+                        end: start + len_res.value,
+                        next_offset: start + len_res.value,
+                        error_offset: 0u64
+                    }
+            }
+        }
+    }
+}
+
+machine hash_port_u16_be(
+    hasher: @mutable |blake3|::Hasher,
+    port_value: u64
+)
+    requires port_value >= 1u64 && port_value <= 65535u64
+{
+    mutable digits: [u8; 5];
+    let count: u64 = fill_port_digits(port_value, @mutable digits, 0u64);
+    let len_be: [u8; 8] = u64_to_be_bytes(count);
+    |blake3|::update_slice(hasher, @len_be[..]);
+    emit_port_digits_reverse(hasher, @digits, count);
+}
+
+machine fill_port_digits(
+    remaining: u64,
+    digits: @mutable [u8; 5],
+    count: u64
+) -> u64
+    requires remaining >= 1u64 && remaining <= 65535u64
+    requires count < 5u64
+    ensures result <= 5u64
+    terminates by 5u64 - count
+{
+    let q: u64 = remaining / 10u64;
+    let d: u64 = remaining % 10u64;
+    digits[count] = (48u64 + d) as u8;
+    transition q > 0u64 && count + 1u64 < 5u64 {
+        true -> fill_port_digits(q, digits, count + 1u64),
+        false -> count + 1u64
+    }
+}
+
+machine emit_port_digits_reverse(
+    hasher: @mutable |blake3|::Hasher,
+    digits: @[u8; 5],
+    remaining: u64
+)
+    requires remaining <= 5u64
+    terminates by remaining
+{
+    transition remaining == 0u64 {
+        true -> {},
+        false -> {
+            let idx: u64 = remaining - 1u64;
+            |blake3|::update_byte(hasher, digits[idx]);
+            emit_port_digits_reverse(hasher, digits, idx)
+        }
+    }
+}
+
+machine decode_and_hash_ocreq_lineage(
+    hasher: @mutable |blake3|::Hasher,
+    name: @[u8],
+    lineage: @[u8],
+    digest_out: @mutable [u8; 32]
+) -> KeyDecodeResult
+    ensures result.error_offset <= lineage.length
+{
+    match !is_snake_case(name) {
+        true -> KeyDecodeResult { ok: false, in_name: true, error_offset: 0u64 },
+        false ->
+            match lineage.length == 0u64 {
+                true -> KeyDecodeResult { ok: false, in_name: false, error_offset: 0u64 },
+                false -> {
+                    |blake3|::reset(hasher);
+                    hash_field_be(hasher, @DOMAIN_PACKAGE_KEY_V1[..]);
+                    hash_field_be(hasher, name);
+                    let family: u8 = lineage[0u64];
+                    let res: KeyDecodeResult = match family {
+                        0u8 -> decode_hash_github(hasher, lineage),
+                        1u8 -> decode_hash_gitlab(hasher, lineage),
+                        2u8 -> decode_hash_git(hasher, lineage),
+                        3u8 -> decode_hash_digest_path(hasher, lineage, @TAG_WORKSPACE[..], false),
+                        4u8 -> decode_hash_digest_path(hasher, lineage, @TAG_EXTERNAL_LOCAL[..], true),
+                        5u8 -> decode_hash_digest_path(hasher, lineage, @TAG_BUNDLED[..], false),
+                        _ -> KeyDecodeResult { ok: false, in_name: false, error_offset: 0u64 }
+                    };
+                    match !res.ok {
+                        true -> res,
+                        false -> {
+                            let finalized: [u8; 32] = |blake3|::finalize(hasher);
+                            match digest32_is_nonzero(@finalized, 0u64) {
+                                false -> KeyDecodeResult { ok: false, in_name: false, error_offset: 0u64 },
+                                true -> {
+                                    copy_digest32(@finalized, digest_out, 0u64);
+                                    KeyDecodeResult { ok: true, in_name: false, error_offset: 0u64 }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine decode_hash_github(
+    hasher: @mutable |blake3|::Hasher,
+    lineage: @[u8]
+) -> KeyDecodeResult
+    requires lineage.length >= 1u64
+    ensures result.error_offset <= lineage.length
+{
+    let owner_res: DecodeSpanResult = read_ocreq_span(lineage, 1u64, lineage.length);
+    match !owner_res.ok {
+        true -> KeyDecodeResult {
+                ok: false,
+                in_name: false,
+                error_offset: owner_res.error_offset
+            },
+        false ->
+            match !is_canonical_github_owner(@lineage[owner_res.start..owner_res.end]) {
+                true -> KeyDecodeResult { ok: false, in_name: false, error_offset: owner_res.start },
+                false -> {
+                    let repo_res: DecodeSpanResult = read_ocreq_span(lineage, owner_res.next_offset, lineage.length);
+                    match !repo_res.ok {
+                        true -> KeyDecodeResult {
+                                ok: false,
+                                in_name: false,
+                                error_offset: repo_res.error_offset
+                            },
+                        false ->
+                            match !is_canonical_github_repo(@lineage[repo_res.start..repo_res.end]) {
+                                true -> KeyDecodeResult { ok: false, in_name: false, error_offset: repo_res.start },
+                                false ->
+                                    match repo_res.next_offset != lineage.length {
+                                        true -> KeyDecodeResult {
+                                                ok: false,
+                                                in_name: false,
+                                                error_offset: repo_res.next_offset
+                                            },
+                                        false -> {
+                                            hash_field_be(hasher, @TAG_GITHUB[..]);
+                                            hash_field_be(hasher, @lineage[owner_res.start..owner_res.end]);
+                                            hash_field_be(hasher, @lineage[repo_res.start..repo_res.end]);
+                                            KeyDecodeResult { ok: true, in_name: false, error_offset: 0u64 }
+                                        }
+                                    }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+machine decode_hash_gitlab(
+    hasher: @mutable |blake3|::Hasher,
+    lineage: @[u8]
+) -> KeyDecodeResult
+    requires lineage.length >= 1u64
+    ensures result.error_offset <= lineage.length
+{
+    let path_res: DecodeSpanResult = read_ocreq_span(lineage, 1u64, lineage.length);
+    match !path_res.ok {
+        true -> KeyDecodeResult {
+                ok: false,
+                in_name: false,
+                error_offset: path_res.error_offset
+            },
+        false -> {
+            let path_slice: @[u8] = @lineage[path_res.start..path_res.end];
+            match !is_canonical_relative_path(path_slice, true) || has_git_suffix(path_slice) {
+                true -> KeyDecodeResult { ok: false, in_name: false, error_offset: path_res.start },
+                false ->
+                    match path_res.next_offset != lineage.length {
+                        true -> KeyDecodeResult {
+                                ok: false,
+                                in_name: false,
+                                error_offset: path_res.next_offset
+                            },
+                        false -> {
+                            hash_field_be(hasher, @TAG_GITLAB[..]);
+                            hash_field_be(hasher, path_slice);
+                            KeyDecodeResult { ok: true, in_name: false, error_offset: 0u64 }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine decode_hash_git(
+    hasher: @mutable |blake3|::Hasher,
+    lineage: @[u8]
+) -> KeyDecodeResult
+    requires lineage.length >= 1u64
+    ensures result.error_offset <= lineage.length
+{
+    match lineage.length < 2u64 {
+        true -> KeyDecodeResult { ok: false, in_name: false, error_offset: lineage.length },
+        false -> {
+            let transport: u8 = lineage[1u64];
+            match transport > 2u8 {
+                true -> KeyDecodeResult { ok: false, in_name: false, error_offset: 1u64 },
+                false -> {
+                    hash_field_be(hasher, @TAG_GIT[..]);
+                    match transport {
+                        0u8 -> hash_field_be(hasher, @TAG_TRANSPORT_HTTPS[..]),
+                        1u8 -> hash_field_be(hasher, @TAG_TRANSPORT_SSH_URL[..]),
+                        _ -> hash_field_be(hasher, @TAG_TRANSPORT_SCP_LIKE[..])
+                    };
+                    match lineage.length < 3u64 {
+                        true -> KeyDecodeResult { ok: false, in_name: false, error_offset: lineage.length },
+                        false -> {
+                            let user_tag: u8 = lineage[2u64];
+                            match user_tag == 0u8 {
+                                true -> {
+                                    |blake3|::update_byte(hasher, 0u8);
+                                    decode_hash_git_host(hasher, lineage, transport, 3u64)
+                                },
+                                false ->
+                                    match user_tag == 1u8 {
+                                        false -> KeyDecodeResult { ok: false, in_name: false, error_offset: 2u64 },
+                                        true ->
+                                            match transport == 0u8 {
+                                                true -> KeyDecodeResult { ok: false, in_name: false, error_offset: 2u64 },
+                                                false -> {
+                                                    let user_res: DecodeSpanResult = read_ocreq_span(lineage, 3u64, lineage.length);
+                                                    match !user_res.ok {
+                                                        true -> KeyDecodeResult {
+                                                                ok: false,
+                                                                in_name: false,
+                                                                error_offset: user_res.error_offset
+                                                            },
+                                                        false -> {
+                                                            let user_slice: @[u8] = @lineage[user_res.start..user_res.end];
+                                                            match !is_canonical_ssh_user(user_slice) {
+                                                                true -> KeyDecodeResult { ok: false, in_name: false, error_offset: user_res.start },
+                                                                false -> {
+                                                                    |blake3|::update_byte(hasher, 1u8);
+                                                                    hash_field_be(hasher, user_slice);
+                                                                    decode_hash_git_host(hasher, lineage, transport, user_res.next_offset)
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine decode_hash_git_host(
+    hasher: @mutable |blake3|::Hasher,
+    lineage: @[u8],
+    transport: u8,
+    cursor: u64
+) -> KeyDecodeResult
+    requires cursor <= lineage.length
+    ensures result.error_offset <= lineage.length
+{
+    let host_res: DecodeSpanResult = read_ocreq_span(lineage, cursor, lineage.length);
+    match !host_res.ok {
+        true -> KeyDecodeResult {
+                ok: false,
+                in_name: false,
+                error_offset: host_res.error_offset
+            },
+        false -> {
+            let host_slice: @[u8] = @lineage[host_res.start..host_res.end];
+            match !is_canonical_git_host(host_slice) {
+                true -> KeyDecodeResult { ok: false, in_name: false, error_offset: host_res.start },
+                false -> {
+                    hash_field_be(hasher, host_slice);
+                    let port_tag_at: u64 = host_res.next_offset;
+                    match port_tag_at >= lineage.length {
+                        true -> KeyDecodeResult { ok: false, in_name: false, error_offset: lineage.length },
+                        false -> {
+                            let port_tag: u8 = lineage[port_tag_at];
+                            match port_tag == 0u8 {
+                                true -> {
+                                    |blake3|::update_byte(hasher, 0u8);
+                                    decode_hash_git_path(hasher, lineage, port_tag_at + 1u64)
+                                },
+                                false ->
+                                    match port_tag == 1u8 {
+                                        false -> KeyDecodeResult { ok: false, in_name: false, error_offset: port_tag_at },
+                                        true ->
+                                            match transport == 2u8 {
+                                                true -> KeyDecodeResult { ok: false, in_name: false, error_offset: port_tag_at },
+                                                false -> {
+                                                    let port_at: u64 = port_tag_at + 1u64;
+                                                    match lineage.length >= 2u64 && port_at <= lineage.length - 2u64 {
+                                                        false -> KeyDecodeResult { ok: false, in_name: false, error_offset: lineage.length },
+                                                        true -> {
+                                                            let port_hi: u64 = port_at + 1u64;
+                                                            let port_val: u64 = (lineage[port_at] as u64) + (lineage[port_hi] as u64) * 256u64;
+                                                            match port_val >= 1u64 && port_val <= 65535u64 {
+                                                                false -> KeyDecodeResult { ok: false, in_name: false, error_offset: port_at },
+                                                                true -> {
+                                                                    |blake3|::update_byte(hasher, 1u8);
+                                                                    hash_port_u16_be(hasher, port_val);
+                                                                    decode_hash_git_path(hasher, lineage, port_at + 2u64)
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine decode_hash_git_path(
+    hasher: @mutable |blake3|::Hasher,
+    lineage: @[u8],
+    cursor: u64
+) -> KeyDecodeResult
+    requires cursor <= lineage.length
+    ensures result.error_offset <= lineage.length
+{
+    let path_res: DecodeSpanResult = read_ocreq_span(lineage, cursor, lineage.length);
+    match !path_res.ok {
+        true -> KeyDecodeResult {
+                ok: false,
+                in_name: false,
+                error_offset: path_res.error_offset
+            },
+        false -> {
+            let path_slice: @[u8] = @lineage[path_res.start..path_res.end];
+            match !is_canonical_relative_path(path_slice, false) {
+                true -> KeyDecodeResult { ok: false, in_name: false, error_offset: path_res.start },
+                false ->
+                    match path_res.next_offset != lineage.length {
+                        true -> KeyDecodeResult {
+                                ok: false,
+                                in_name: false,
+                                error_offset: path_res.next_offset
+                            },
+                        false -> {
+                            hash_field_be(hasher, path_slice);
+                            KeyDecodeResult { ok: true, in_name: false, error_offset: 0u64 }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine decode_hash_digest_path(
+    hasher: @mutable |blake3|::Hasher,
+    lineage: @[u8],
+    family_tag: @[u8],
+    is_external: bool
+) -> KeyDecodeResult
+    requires lineage.length >= 1u64
+    ensures result.error_offset <= lineage.length
+{
+    match lineage.length < 33u64 {
+        true -> KeyDecodeResult { ok: false, in_name: false, error_offset: lineage.length },
+        false -> {
+            let path_res: DecodeSpanResult = read_ocreq_span(lineage, 33u64, lineage.length);
+            match !path_res.ok {
+                true -> KeyDecodeResult {
+                        ok: false,
+                        in_name: false,
+                        error_offset: path_res.error_offset
+                    },
+                false -> {
+                    let path_slice: @[u8] = @lineage[path_res.start..path_res.end];
+                    let path_ok: bool = match is_external {
+                        true -> is_canonical_external_path(path_slice),
+                        false -> is_canonical_relative_path(path_slice, false)
+                    };
+                    match !path_ok {
+                        true -> KeyDecodeResult { ok: false, in_name: false, error_offset: path_res.start },
+                        false ->
+                            match path_res.next_offset != lineage.length {
+                                true -> KeyDecodeResult {
+                                        ok: false,
+                                        in_name: false,
+                                        error_offset: path_res.next_offset
+                                    },
+                                false -> {
+                                    hash_field_be(hasher, family_tag);
+                                    hash_field_be(hasher, @lineage[1u64..33u64]);
+                                    hash_field_be(hasher, path_slice);
+                                    KeyDecodeResult { ok: true, in_name: false, error_offset: 0u64 }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Decodes the OCREQ V1 structured lineage payload (tags 0..5, no retired
+// two-tag compatibility readers), validates canonical spellings, and computes
+// the shared 32-byte BLAKE3 `PackageKeyIdentity`.
+public machine package_key_identity_from_ocreq_lineage(
+    hasher: @mutable |blake3|::Hasher,
+    name: @[u8],
+    lineage: @[u8],
+    digest_out: @mutable [u8; 32]
+) -> bool {
+    let res: KeyDecodeResult = decode_and_hash_ocreq_lineage(hasher, name, lineage, digest_out);
+    res.ok
+}
+
+machine skip_ocreq_snapshots_loop(
+    request: @[u8],
+    cursor: u64,
+    limit: u64,
+    remaining: u64
+) -> DecodeU32Result
+    requires cursor <= limit
+    requires limit <= request.length
+    ensures result.next_offset <= limit
+    terminates by remaining
+{
+    transition remaining == 0u64 {
+        true -> DecodeU32Result {
+                ok: true,
+                value: 0u64,
+                next_offset: cursor,
+                error_offset: 0u64
+            },
+        false -> {
+            let kind_res: DecodeU32Result = read_ocreq_u32(request, cursor, limit);
+            match !kind_res.ok || kind_res.value < 1u64 || kind_res.value > 3u64 {
+                true -> DecodeU32Result {
+                        ok: false,
+                        value: 0u64,
+                        next_offset: cursor,
+                        error_offset: kind_res.error_offset
+                    },
+                false -> {
+                    let path_res: DecodeSpanResult = read_ocreq_span(request, kind_res.next_offset, limit);
+                    match !path_res.ok {
+                        true -> DecodeU32Result {
+                                ok: false,
+                                value: 0u64,
+                                next_offset: cursor,
+                                error_offset: path_res.error_offset
+                            },
+                        false ->
+                            match kind_res.value == 1u64 {
+                                true -> skip_ocreq_snapshots_loop(request, path_res.next_offset, limit, remaining - 1u64),
+                                false ->
+                                    match kind_res.value == 2u64 {
+                                        true -> {
+                                            let exec_res: DecodeU32Result = read_ocreq_u32(request, path_res.next_offset, limit);
+                                            match !exec_res.ok || exec_res.value > 1u64 {
+                                                true -> DecodeU32Result {
+                                                        ok: false,
+                                                        value: 0u64,
+                                                        next_offset: cursor,
+                                                        error_offset: exec_res.error_offset
+                                                    },
+                                                false -> {
+                                                    let content_res: DecodeSpanResult = read_ocreq_span(request, exec_res.next_offset, limit);
+                                                    match !content_res.ok {
+                                                        true ->
+                                                            DecodeU32Result {
+                                                                ok: false,
+                                                                value: 0u64,
+                                                                next_offset: cursor,
+                                                                error_offset: content_res.error_offset
+                                                            },
+                                                        false -> skip_ocreq_snapshots_loop(request, content_res.next_offset, limit, remaining - 1u64)
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        false -> {
+                                            let target_res: DecodeSpanResult = read_ocreq_span(request, path_res.next_offset, limit);
+                                            match !target_res.ok {
+                                                true -> DecodeU32Result {
+                                                        ok: false,
+                                                        value: 0u64,
+                                                        next_offset: cursor,
+                                                        error_offset: target_res.error_offset
+                                                    },
+                                                false -> skip_ocreq_snapshots_loop(request, target_res.next_offset, limit, remaining - 1u64)
+                                            }
+                                        }
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine phase3_packages_loop(
+    hasher: @mutable |blake3|::Hasher,
+    request: @[u8],
+    cursor: u64,
+    limit: u64,
+    index: u64,
+    total_count: u64,
+    named_count: u64,
+    saw_anonymous: bool,
+    prev_key: [u8; 32]
+) -> Phase3Outcome
+    requires cursor <= limit
+    requires limit <= request.length
+    requires index <= total_count
+    requires named_count <= index
+    terminates by total_count - index
+{
+    transition index >= total_count {
+        true -> Phase3Outcome {
+                complete: true,
+                malformed_offset: 0u64,
+                package_count: total_count,
+                last_key: prev_key
+            },
+        false -> {
+            let row_start: u64 = cursor;
+            let owner_res: DecodeU32Result = read_ocreq_u32(request, cursor, limit);
+            match !owner_res.ok || (owner_res.value != 1u64 && owner_res.value != 2u64) {
+                true -> fail_phase3(row_start, total_count),
+                false ->
+                    match saw_anonymous {
+                        true -> fail_phase3(row_start, total_count),
+                        false -> {
+                            let build_res: DecodeU32Result = read_ocreq_u32(request, owner_res.next_offset, limit);
+                            match !build_res.ok || (build_res.value != 1u64 && build_res.value != 2u64) {
+                                true -> fail_phase3(owner_res.next_offset, total_count),
+                                false -> {
+                                    let rev_bytes: u64 = match build_res.value == 2u64 {
+                                        true -> 64u64,
+                                        false -> 32u64
+                                    };
+                                    match limit - build_res.next_offset < rev_bytes {
+                                        true -> fail_phase3(limit, total_count),
+                                        false -> {
+                                            let after_rev: u64 = build_res.next_offset + rev_bytes;
+                                            match owner_res.value == 2u64 {
+                                                true -> {
+                                                    let role_res: DecodeU32Result = read_ocreq_u32(request, after_rev, limit);
+                                                    match !role_res.ok || (role_res.value != 1u64 && role_res.value != 2u64) {
+                                                        true -> fail_phase3(role_res.error_offset, total_count),
+                                                        false -> {
+                                                            let snap_cnt: DecodeU32Result = read_ocreq_u32(request, role_res.next_offset, limit);
+                                                            match !snap_cnt.ok {
+                                                                true -> fail_phase3(snap_cnt.error_offset, total_count),
+                                                                false -> {
+                                                                    let snap_res: DecodeU32Result = skip_ocreq_snapshots_loop(
+                                                                        request,
+                                                                        snap_cnt.next_offset,
+                                                                        limit,
+                                                                        snap_cnt.value
+                                                                    );
+                                                                    match !snap_res.ok {
+                                                                        true -> fail_phase3(snap_res.error_offset, total_count),
+                                                                        false ->
+                                                                            phase3_packages_loop(
+                                                                                hasher,
+                                                                                request,
+                                                                                snap_res.next_offset,
+                                                                                limit,
+                                                                                index + 1u64,
+                                                                                total_count,
+                                                                                named_count,
+                                                                                true,
+                                                                                prev_key
+                                                                            )
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                },
+                                                false -> {
+                                                    let name_res: DecodeSpanResult = read_ocreq_span(request, after_rev, limit);
+                                                    match !name_res.ok {
+                                                        true -> fail_phase3(name_res.error_offset, total_count),
+                                                        false -> {
+                                                            let lin_res: DecodeSpanResult = read_ocreq_span(request, name_res.next_offset, limit);
+                                                            match !lin_res.ok {
+                                                                true -> fail_phase3(lin_res.error_offset, total_count),
+                                                                false -> {
+                                                                    mutable cur_key: [u8; 32];
+                                                                    let key_res: KeyDecodeResult = decode_and_hash_ocreq_lineage(
+                                                                        hasher,
+                                                                        @request[name_res.start..name_res.end],
+                                                                        @request[lin_res.start..lin_res.end],
+                                                                        @mutable cur_key
+                                                                    );
+                                                                    match !key_res.ok {
+                                                                        true -> {
+                                                                            let err_at: u64 = match key_res.in_name {
+                                                                                true -> name_res.start,
+                                                                                false -> lin_res.start + key_res.error_offset
+                                                                            };
+                                                                            fail_phase3(err_at, total_count)
+                                                                        },
+                                                                        false -> {
+                                                                            let order_ok: bool = match named_count == 0u64 {
+                                                                                true -> true,
+                                                                                false -> digest32_strictly_less(@prev_key, @cur_key, 0u64)
+                                                                            };
+                                                                            match !order_ok {
+                                                                                true -> fail_phase3(row_start, total_count),
+                                                                                false -> {
+                                                                                    let rev_res: DecodeSpanResult = read_ocreq_span(
+                                                                                        request,
+                                                                                        lin_res.next_offset,
+                                                                                        limit
+                                                                                    );
+                                                                                    match !rev_res.ok {
+                                                                                        true -> fail_phase3(rev_res.error_offset, total_count),
+                                                                                        false -> {
+                                                                                            let tree_res: DecodeSpanResult = read_ocreq_span(
+                                                                                                request,
+                                                                                                rev_res.next_offset,
+                                                                                                limit
+                                                                                            );
+                                                                                            match !tree_res.ok {
+                                                                                                true -> fail_phase3(tree_res.error_offset, total_count),
+                                                                                                false -> {
+                                                                                                    let cont_res: DecodeSpanResult = read_ocreq_span(
+                                                                                                        request,
+                                                                                                        tree_res.next_offset,
+                                                                                                        limit
+                                                                                                    );
+                                                                                                    match !cont_res.ok {
+                                                                                                        true -> fail_phase3(cont_res.error_offset, total_count),
+                                                                                                        false -> {
+                                                                                                            let mem_res: DecodeSpanResult = read_ocreq_span(
+                                                                                                                request,
+                                                                                                                cont_res.next_offset,
+                                                                                                                limit
+                                                                                                            );
+                                                                                                            match !mem_res.ok {
+                                                                                                                true ->
+                                                                                                                    fail_phase3(
+                                                                                                                        mem_res.error_offset,
+                                                                                                                        total_count
+                                                                                                                    ),
+                                                                                                                false -> {
+                                                                                                                    let role_res: DecodeU32Result = read_ocreq_u32(
+                                                                                                                        request,
+                                                                                                                        mem_res.next_offset,
+                                                                                                                        limit
+                                                                                                                    );
+                                                                                                                    match !role_res.ok || (role_res.value != 1u64
+                                                                                                                            && role_res.value != 2u64) {
+                                                                                                                        true ->
+                                                                                                                            fail_phase3(
+                                                                                                                                role_res.error_offset,
+                                                                                                                                total_count
+                                                                                                                            ),
+                                                                                                                        false -> {
+                                                                                                                            let snap_cnt: DecodeU32Result = read_ocreq_u32(
+                                                                                                                                request,
+                                                                                                                                role_res.next_offset,
+                                                                                                                                limit
+                                                                                                                            );
+                                                                                                                            match !snap_cnt.ok {
+                                                                                                                                true ->
+                                                                                                                                    fail_phase3(
+                                                                                                                                        snap_cnt.error_offset,
+                                                                                                                                        total_count
+                                                                                                                                    ),
+                                                                                                                                false -> {
+                                                                                                                                    let snap_res: DecodeU32Result = skip_ocreq_snapshots_loop(
+                                                                                                                                        request,
+                                                                                                                                        snap_cnt.next_offset,
+                                                                                                                                        limit,
+                                                                                                                                        snap_cnt.value
+                                                                                                                                    );
+                                                                                                                                    match !snap_res.ok {
+                                                                                                                                        true ->
+                                                                                                                                            fail_phase3(
+                                                                                                                                                snap_res.error_offset,
+                                                                                                                                                total_count
+                                                                                                                                            ),
+                                                                                                                                        false ->
+                                                                                                                                            phase3_packages_loop(
+                                                                                                                                                hasher,
+                                                                                                                                                request,
+                                                                                                                                                snap_res.next_offset,
+                                                                                                                                                limit,
+                                                                                                                                                index + 1u64,
+                                                                                                                                                total_count,
+                                                                                                                                                named_count + 1u64,
+                                                                                                                                                false,
+                                                                                                                                                cur_key
+                                                                                                                                            )
+                                                                                                                                    }
+                                                                                                                                }
+                                                                                                                            }
+                                                                                                                        }
+                                                                                                                    }
+                                                                                                                }
+                                                                                                            }
+                                                                                                        }
+                                                                                                    }
+                                                                                                }
+                                                                                            }
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+// Phase 3 over an OCREQ V1 subject section in Omega C: recomputes every
+// named package row's `PackageKeyIdentity` from `(name, structured lineage)`,
+// validates canonical spellings, and enforces strict unsigned lexicographic
+// digest ordering across named rows followed by at most one anonymous root.
+public machine validate_ocreq_package_identities_phase3(
+    hasher: @mutable |blake3|::Hasher,
+    request: @[u8],
+    subject_start: u64,
+    subject_end: u64
+) -> Phase3Outcome
+    requires subject_start <= subject_end
+    requires subject_end <= request.length
+{
+    let count_res: DecodeU32Result = read_ocreq_u32(request, subject_start, subject_end);
+    match !count_res.ok {
+        true -> fail_phase3(count_res.error_offset, 0u64),
+        false ->
+            match count_res.value == 0u64 {
+                true -> fail_phase3(subject_start, 0u64),
+                false -> phase3_packages_loop(hasher, request, count_res.next_offset, subject_end, 0u64, count_res.value, 0u64, false, zero_digest32())
+            }
+    }
 }

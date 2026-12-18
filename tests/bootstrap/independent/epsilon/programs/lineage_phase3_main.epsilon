@@ -1,0 +1,69 @@
+data Main {
+    console: Console;
+    bytes: [u8; 8192];
+    structure: OmegaRequestStructure;
+    phase3: OmegaPackageIdentityPhase3;
+}
+
+machine Main::word(@mutable self, value: i32) {
+    self.console.write_byte(value & 255);
+    self.console.write_byte((value >> 8) & 255);
+    self.console.write_byte((value >> 16) & 255);
+    self.console.write_byte((value >> 24) & 255);
+}
+
+machine Main::emit_key(@mutable self) {
+    transition true { true -> byte(0) }
+    machine byte(index: i32) {
+        transition index < 32 {
+            true -> write(index)
+            _ -> {}
+        }
+    }
+    machine write(index: i32) {
+        self.console.write_byte(self.phase3.current_key[index]);
+        transition true { true -> byte(index + 1) }
+    }
+}
+
+machine Main::main(@mutable self) {
+    transition true { true -> read(0) }
+    machine read(length: i32) {
+        let value: i32 = self.console.read_byte();
+        transition value >= 0 {
+            true -> append(length, value)
+            _ -> inspect(length)
+        }
+    }
+    machine append(length: i32, value: i32) {
+        assert length < 8192;
+        self.bytes[length] = value;
+        transition true { true -> read(length + 1) }
+    }
+    machine inspect(length: i32) {
+        let request: @[u8] = self.bytes[0..length];
+        self.structure.check(request);
+        transition self.structure.complete {
+            1 -> run_phase3(request)
+            _ -> emit()
+        }
+    }
+    machine run_phase3(request: @[u8]) {
+        self.phase3.check(
+            request,
+            self.structure.envelope.subject_start,
+            self.structure.envelope.subject_end
+        );
+        transition true { true -> emit() }
+    }
+    machine emit() {
+        self.word(self.structure.complete);
+        self.word(self.structure.malformed_offset);
+        self.word(self.phase3.complete);
+        self.word(self.phase3.malformed_offset);
+        self.word(self.phase3.outcome_code);
+        self.word(self.phase3.outcome_coordinate);
+        self.emit_key();
+        self.console.exit_process(42);
+    }
+}

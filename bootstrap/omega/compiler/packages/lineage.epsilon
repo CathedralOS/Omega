@@ -1,0 +1,1780 @@
+// Structured package lineage validation, BLAKE3-256 hashing, and OCREQ V1
+// Phase 3 package-identity computation and strict ordering.
+//
+// Specification: wiki/spec/build/compiler_request.md#shared-package-identity.
+// No compatibility readers exist for the retired two-tag origin text.
+
+machine omega_add32(left: i32, right: i32) -> i32 {
+    let left_low: i32 = left & 65535;
+    let right_low: i32 = right & 65535;
+    let left_high: i32 = (left >> 16) & 65535;
+    let right_high: i32 = (right >> 16) & 65535;
+    let sum_low: i32 = left_low + right_low;
+    let sum_high: i32 = (left_high + right_high + (sum_low >> 16)) & 65535;
+    return (sum_high << 16) | (sum_low & 65535);
+}
+
+machine omega_rotr32(value: i32, shift: i32) -> i32 {
+    let mask: i32 = 2147483647 >> (shift - 1);
+    return ((value >> shift) & mask) | (value << (32 - shift));
+}
+
+machine omega_blake3_start_flag(blocks_compressed: i32) -> i32 {
+    transition blocks_compressed {
+        0 -> 1
+        _ -> 0
+    }
+}
+
+machine omega_blake3_iv(index: i32) -> i32 {
+    transition index {
+        0 -> 1779033703
+        1 -> -1150833019
+        2 -> 1013904242
+        3 -> -1521486534
+        4 -> 1359893119
+        5 -> -1694144372
+        6 -> 528734635
+        _ -> 1541459225
+    }
+}
+
+machine omega_blake3_perm(index: i32) -> i32 {
+    transition index {
+        0 -> 2
+        1 -> 6
+        2 -> 3
+        3 -> 10
+        4 -> 7
+        5 -> 0
+        6 -> 4
+        7 -> 13
+        8 -> 1
+        9 -> 11
+        10 -> 12
+        11 -> 5
+        12 -> 9
+        13 -> 14
+        14 -> 15
+        _ -> 8
+    }
+}
+
+data OmegaBlake3 {
+    cv: [i32; 8];
+    cv_stack: [i32; 256];
+    block: [u8; 64];
+    message: [i32; 16];
+    scratch_message: [i32; 16];
+    state: [i32; 16];
+    out_cv: [i32; 8];
+    digest: [u8; 32];
+    block_len: i32;
+    blocks_compressed: i32;
+    chunk_counter: i32;
+    cv_stack_len: i32;
+}
+
+machine OmegaBlake3::init(@mutable self) {
+    self.block_len = 0;
+    self.blocks_compressed = 0;
+    self.chunk_counter = 0;
+    self.cv_stack_len = 0;
+    transition true { true -> load_iv(0) }
+
+    machine load_iv(index: i32) {
+        transition index < 8 {
+            true -> set_iv(index)
+            _ -> {}
+        }
+    }
+
+    machine set_iv(index: i32) {
+        self.cv[index] = omega_blake3_iv(index);
+        transition true { true -> load_iv(index + 1) }
+    }
+}
+
+machine OmegaBlake3::quarter_round(@mutable self, a: i32, b: i32, c: i32, d: i32, mx: i32, my: i32) {
+    self.state[a] = omega_add32(omega_add32(self.state[a], self.state[b]), mx);
+    self.state[d] = omega_rotr32(self.state[d] ^ self.state[a], 16);
+    self.state[c] = omega_add32(self.state[c], self.state[d]);
+    self.state[b] = omega_rotr32(self.state[b] ^ self.state[c], 12);
+    self.state[a] = omega_add32(omega_add32(self.state[a], self.state[b]), my);
+    self.state[d] = omega_rotr32(self.state[d] ^ self.state[a], 8);
+    self.state[c] = omega_add32(self.state[c], self.state[d]);
+    self.state[b] = omega_rotr32(self.state[b] ^ self.state[c], 7);
+    return;
+}
+
+machine OmegaBlake3::permute_message(@mutable self) {
+    transition true { true -> copy_in(0) }
+
+    machine copy_in(index: i32) {
+        transition index < 16 {
+            true -> take(index)
+            _ -> copy_out(0)
+        }
+    }
+
+    machine take(index: i32) {
+        self.scratch_message[index] = self.message[omega_blake3_perm(index)];
+        transition true { true -> copy_in(index + 1) }
+    }
+
+    machine copy_out(index: i32) {
+        transition index < 16 {
+            true -> store(index)
+            _ -> {}
+        }
+    }
+
+    machine store(index: i32) {
+        self.message[index] = self.scratch_message[index];
+        transition true { true -> copy_out(index + 1) }
+    }
+}
+
+machine OmegaBlake3::compress(@mutable self, use_iv: i32, counter_lo: i32, block_len: i32, flags: i32) {
+    transition true { true -> init_cv(0) }
+
+    machine init_cv(index: i32) {
+        transition index < 8 {
+            true -> set_cv(index)
+            _ -> init_tail()
+        }
+    }
+
+    machine set_cv(index: i32) {
+        transition use_iv {
+            1 -> set_iv(index)
+            _ -> set_cur(index)
+        }
+    }
+
+    machine set_iv(index: i32) {
+        self.state[index] = omega_blake3_iv(index);
+        transition true { true -> init_cv(index + 1) }
+    }
+
+    machine set_cur(index: i32) {
+        self.state[index] = self.cv[index];
+        transition true { true -> init_cv(index + 1) }
+    }
+
+    machine init_tail() {
+        self.state[8] = omega_blake3_iv(0);
+        self.state[9] = omega_blake3_iv(1);
+        self.state[10] = omega_blake3_iv(2);
+        self.state[11] = omega_blake3_iv(3);
+        self.state[12] = counter_lo;
+        self.state[13] = 0;
+        self.state[14] = block_len;
+        self.state[15] = flags;
+        transition true { true -> round(0) }
+    }
+
+    machine round(index: i32) {
+        self.quarter_round(0, 4, 8, 12, self.message[0], self.message[1]);
+        self.quarter_round(1, 5, 9, 13, self.message[2], self.message[3]);
+        self.quarter_round(2, 6, 10, 14, self.message[4], self.message[5]);
+        self.quarter_round(3, 7, 11, 15, self.message[6], self.message[7]);
+        self.quarter_round(0, 5, 10, 15, self.message[8], self.message[9]);
+        self.quarter_round(1, 6, 11, 12, self.message[10], self.message[11]);
+        self.quarter_round(2, 7, 8, 13, self.message[12], self.message[13]);
+        self.quarter_round(3, 4, 9, 14, self.message[14], self.message[15]);
+        transition index < 6 {
+            true -> next_round(index)
+            _ -> finish(0)
+        }
+    }
+
+    machine next_round(index: i32) {
+        self.permute_message();
+        transition true { true -> round(index + 1) }
+    }
+
+    machine finish(index: i32) {
+        transition index < 8 {
+            true -> xor_word(index)
+            _ -> {}
+        }
+    }
+
+    machine xor_word(index: i32) {
+        self.out_cv[index] = self.state[index] ^ self.state[index + 8];
+        transition true { true -> finish(index + 1) }
+    }
+}
+
+machine OmegaBlake3::load_block_words(@mutable self) {
+    transition true { true -> word(0) }
+
+    machine word(index: i32) {
+        transition index < 16 {
+            true -> pack(index)
+            _ -> {}
+        }
+    }
+
+    machine pack(index: i32) {
+        let base: i32 = index * 4;
+        self.message[index] = self.block[base]
+            | (self.block[base + 1] << 8)
+            | (self.block[base + 2] << 16)
+            | (self.block[base + 3] << 24);
+        transition true { true -> word(index + 1) }
+    }
+}
+
+machine OmegaBlake3::push_cv(@mutable self) {
+    let base: i32 = self.cv_stack_len * 8;
+    self.cv_stack_len = self.cv_stack_len + 1;
+    transition true { true -> word(base, 0) }
+
+    machine word(base: i32, index: i32) {
+        transition index < 8 {
+            true -> store(base, index)
+            _ -> {}
+        }
+    }
+
+    machine store(base: i32, index: i32) {
+        self.cv_stack[base + index] = self.out_cv[index];
+        transition true { true -> word(base, index + 1) }
+    }
+}
+
+machine OmegaBlake3::merge_parent(@mutable self, flags: i32) {
+    self.cv_stack_len = self.cv_stack_len - 1;
+    let base: i32 = self.cv_stack_len * 8;
+    transition true { true -> load_left(base, 0) }
+
+    machine load_left(base: i32, index: i32) {
+        transition index < 8 {
+            true -> set_left(base, index)
+            _ -> load_right(0)
+        }
+    }
+
+    machine set_left(base: i32, index: i32) {
+        self.message[index] = self.cv_stack[base + index];
+        transition true { true -> load_left(base, index + 1) }
+    }
+
+    machine load_right(index: i32) {
+        transition index < 8 {
+            true -> set_right(index)
+            _ -> run()
+        }
+    }
+
+    machine set_right(index: i32) {
+        self.message[8 + index] = self.out_cv[index];
+        transition true { true -> load_right(index + 1) }
+    }
+
+    machine run() {
+        self.compress(1, 0, 64, flags);
+        return;
+    }
+}
+
+machine OmegaBlake3::copy_out_to_cv(@mutable self) {
+    transition true { true -> word(0) }
+
+    machine word(index: i32) {
+        transition index < 8 {
+            true -> store(index)
+            _ -> {}
+        }
+    }
+
+    machine store(index: i32) {
+        self.cv[index] = self.out_cv[index];
+        transition true { true -> word(index + 1) }
+    }
+}
+
+machine OmegaBlake3::update_byte(@mutable self, byte_value: i32) {
+    transition (self.blocks_compressed == 15) && (self.block_len == 64) {
+        true -> finish_chunk()
+        _ -> check_block()
+    }
+
+    machine finish_chunk() {
+        self.load_block_words();
+        self.compress(0, self.chunk_counter, 64, 2);
+        let total_chunks: i32 = self.chunk_counter + 1;
+        transition true { true -> merge_loop(total_chunks) }
+    }
+
+    machine merge_loop(total_chunks: i32) {
+        transition (total_chunks & 1) == 0 {
+            true -> do_merge(total_chunks)
+            _ -> after_merge()
+        }
+    }
+
+    machine do_merge(total_chunks: i32) {
+        self.merge_parent(4);
+        transition true { true -> merge_loop(total_chunks >> 1) }
+    }
+
+    machine after_merge() {
+        self.push_cv();
+        self.chunk_counter = self.chunk_counter + 1;
+        self.blocks_compressed = 0;
+        self.block_len = 0;
+        transition true { true -> reset_cv(0) }
+    }
+
+    machine reset_cv(index: i32) {
+        transition index < 8 {
+            true -> set_iv(index)
+            _ -> store_byte()
+        }
+    }
+
+    machine set_iv(index: i32) {
+        self.cv[index] = omega_blake3_iv(index);
+        transition true { true -> reset_cv(index + 1) }
+    }
+
+    machine check_block() {
+        transition self.block_len == 64 {
+            true -> flush_block()
+            _ -> store_byte()
+        }
+    }
+
+    machine flush_block() {
+        self.load_block_words();
+        let flags: i32 = omega_blake3_start_flag(self.blocks_compressed);
+        self.compress(0, self.chunk_counter, 64, flags);
+        self.copy_out_to_cv();
+        self.blocks_compressed = self.blocks_compressed + 1;
+        self.block_len = 0;
+        transition true { true -> store_byte() }
+    }
+
+    machine store_byte() {
+        self.block[self.block_len] = byte_value & 255;
+        self.block_len = self.block_len + 1;
+        return;
+    }
+}
+
+machine OmegaBlake3::update_slice(@mutable self, bytes: @[u8], start: i32, end: i32) {
+    transition true { true -> step(start) }
+
+    machine step(index: i32) {
+        transition index < end {
+            true -> feed(index)
+            _ -> {}
+        }
+    }
+
+    machine feed(index: i32) {
+        self.update_byte(bytes[index]);
+        transition true { true -> step(index + 1) }
+    }
+}
+
+machine OmegaBlake3::update_text(@mutable self, text: @[u8]) {
+    self.update_slice(text, 0, text.len);
+    return;
+}
+
+machine OmegaBlake3::update_field_be(@mutable self, bytes: @[u8], start: i32, end: i32) {
+    let length: i32 = end - start;
+    self.update_byte(0);
+    self.update_byte(0);
+    self.update_byte(0);
+    self.update_byte(0);
+    self.update_byte((length >> 24) & 255);
+    self.update_byte((length >> 16) & 255);
+    self.update_byte((length >> 8) & 255);
+    self.update_byte(length & 255);
+    self.update_slice(bytes, start, end);
+    return;
+}
+
+machine OmegaBlake3::update_text_field_be(@mutable self, text: @[u8]) {
+    self.update_field_be(text, 0, text.len);
+    return;
+}
+
+machine OmegaBlake3::finalize(@mutable self) {
+    transition true { true -> zero_pad(self.block_len) }
+
+    machine zero_pad(index: i32) {
+        transition index < 64 {
+            true -> clear_byte(index)
+            _ -> compress_final()
+        }
+    }
+
+    machine clear_byte(index: i32) {
+        self.block[index] = 0;
+        transition true { true -> zero_pad(index + 1) }
+    }
+
+    machine compress_final() {
+        self.load_block_words();
+        let start_flag: i32 = omega_blake3_start_flag(self.blocks_compressed);
+        transition self.cv_stack_len {
+            0 -> single_chunk(start_flag)
+            _ -> multi_chunk(start_flag)
+        }
+    }
+
+    machine single_chunk(start_flag: i32) {
+        self.compress(0, self.chunk_counter, self.block_len, start_flag | 2 | 8);
+        transition true { true -> write_digest(0) }
+    }
+
+    machine multi_chunk(start_flag: i32) {
+        self.compress(0, self.chunk_counter, self.block_len, start_flag | 2);
+        transition true { true -> parent_loop() }
+    }
+
+    machine parent_loop() {
+        transition self.cv_stack_len > 1 {
+            true -> merge_non_root()
+            _ -> merge_root()
+        }
+    }
+
+    machine merge_non_root() {
+        self.merge_parent(4);
+        transition true { true -> parent_loop() }
+    }
+
+    machine merge_root() {
+        self.merge_parent(4 | 8);
+        transition true { true -> write_digest(0) }
+    }
+
+    machine write_digest(index: i32) {
+        transition index < 8 {
+            true -> store_word(index)
+            _ -> {}
+        }
+    }
+
+    machine store_word(index: i32) {
+        let word: i32 = self.out_cv[index];
+        let base: i32 = index * 4;
+        self.digest[base] = word & 255;
+        self.digest[base + 1] = (word >> 8) & 255;
+        self.digest[base + 2] = (word >> 16) & 255;
+        self.digest[base + 3] = (word >> 24) & 255;
+        transition true { true -> write_digest(index + 1) }
+    }
+}
+
+// Canonical ASCII character classifiers for Phase 3 package names and lineage fields.
+
+machine omega_is_ascii_lower(byte_value: i32) -> i32 {
+    return (byte_value >= 97) && (byte_value <= 122);
+}
+
+machine omega_is_ascii_upper(byte_value: i32) -> i32 {
+    return (byte_value >= 65) && (byte_value <= 90);
+}
+
+machine omega_is_ascii_digit(byte_value: i32) -> i32 {
+    return (byte_value >= 48) && (byte_value <= 57);
+}
+
+machine omega_is_ascii_alnum(byte_value: i32) -> i32 {
+    return (omega_is_ascii_lower(byte_value) == 1)
+        || (omega_is_ascii_upper(byte_value) == 1)
+        || (omega_is_ascii_digit(byte_value) == 1);
+}
+
+machine omega_is_repo_path_byte(byte_value: i32) -> i32 {
+    return (omega_is_ascii_alnum(byte_value) == 1)
+        || (byte_value == 46)
+        || (byte_value == 45)
+        || (byte_value == 95);
+}
+
+machine omega_is_canonical_package_name(request: @[u8], start: i32, end: i32) -> i32 {
+    transition (start < end)
+        && (omega_is_ascii_lower(request[start]) == 1)
+        && (request[end - 1] != 95) {
+        true -> scan(start, 0)
+        _ -> 0
+    }
+
+    machine scan(index: i32, prev_underscore: i32) {
+        transition index < end {
+            true -> check_byte(index, prev_underscore)
+            _ -> 1
+        }
+    }
+
+    machine check_byte(index: i32, prev_underscore: i32) {
+        let byte_value: i32 = request[index];
+        transition byte_value == 95 {
+            true -> check_underscore(index, prev_underscore)
+            _ -> check_alnum(index, byte_value)
+        }
+    }
+
+    machine check_underscore(index: i32, prev_underscore: i32) {
+        transition prev_underscore {
+            1 -> 0
+            _ -> scan(index + 1, 1)
+        }
+    }
+
+    machine check_alnum(index: i32, byte_value: i32) {
+        transition (omega_is_ascii_lower(byte_value) == 1) || (omega_is_ascii_digit(byte_value) == 1) {
+            true -> scan(index + 1, 0)
+            _ -> 0
+        }
+    }
+}
+
+machine omega_has_git_suffix(request: @[u8], start: i32, end: i32) -> i32 {
+    transition end - start >= 4 {
+        true -> check_chars()
+        _ -> 0
+    }
+
+    machine check_chars() {
+        return (request[end - 4] == 46)
+            && ((request[end - 3] == 103) || (request[end - 3] == 71))
+            && ((request[end - 2] == 105) || (request[end - 2] == 73))
+            && ((request[end - 1] == 116) || (request[end - 1] == 84));
+    }
+}
+
+machine omega_is_canonical_github_owner(request: @[u8], start: i32, end: i32) -> i32 {
+    let length: i32 = end - start;
+    transition (length >= 1) && (length <= 39) && (request[start] != 45) && (request[end - 1] != 45) {
+        true -> scan(start)
+        _ -> 0
+    }
+
+    machine scan(index: i32) {
+        transition index < end {
+            true -> check(index)
+            _ -> 1
+        }
+    }
+
+    machine check(index: i32) {
+        let byte_value: i32 = request[index];
+        transition (omega_is_ascii_lower(byte_value) == 1)
+            || (omega_is_ascii_digit(byte_value) == 1)
+            || (byte_value == 45) {
+            true -> scan(index + 1)
+            _ -> 0
+        }
+    }
+}
+
+machine omega_is_canonical_github_repo(request: @[u8], start: i32, end: i32) -> i32 {
+    let length: i32 = end - start;
+    transition (length >= 1) && (length <= 100) && (omega_has_git_suffix(request, start, end) == 0) {
+        true -> check_dots(length)
+        _ -> 0
+    }
+
+    machine check_dots(length: i32) {
+        transition ((length == 1) && (request[start] == 46))
+            || ((length == 2) && (request[start] == 46) && (request[start + 1] == 46)) {
+            true -> 0
+            _ -> scan(start)
+        }
+    }
+
+    machine scan(index: i32) {
+        transition index < end {
+            true -> check(index)
+            _ -> 1
+        }
+    }
+
+    machine check(index: i32) {
+        let byte_value: i32 = request[index];
+        transition (omega_is_ascii_lower(byte_value) == 1)
+            || (omega_is_ascii_digit(byte_value) == 1)
+            || (byte_value == 46)
+            || (byte_value == 45)
+            || (byte_value == 95) {
+            true -> scan(index + 1)
+            _ -> 0
+        }
+    }
+}
+
+machine omega_is_canonical_relative_path(request: @[u8], start: i32, end: i32, require_slash: i32) -> i32 {
+    transition (start < end) && (request[start] != 47) && (request[end - 1] != 47) {
+        true -> component(start, 0)
+        _ -> 0
+    }
+
+    machine component(comp_start: i32, saw_slash: i32) {
+        transition true { true -> scan(comp_start, comp_start, saw_slash) }
+    }
+
+    machine scan(comp_start: i32, index: i32, saw_slash: i32) {
+        transition index < end {
+            true -> check_char(comp_start, index, saw_slash)
+            _ -> finish_component(comp_start, index, saw_slash, 1)
+        }
+    }
+
+    machine check_char(comp_start: i32, index: i32, saw_slash: i32) {
+        let byte_value: i32 = request[index];
+        transition byte_value == 47 {
+            true -> finish_component(comp_start, index, 1, 0)
+            _ -> check_allowed(comp_start, index, saw_slash, byte_value)
+        }
+    }
+
+    machine check_allowed(comp_start: i32, index: i32, saw_slash: i32, byte_value: i32) {
+        transition omega_is_repo_path_byte(byte_value) {
+            1 -> scan(comp_start, index + 1, saw_slash)
+            _ -> 0
+        }
+    }
+
+    machine finish_component(comp_start: i32, comp_end: i32, saw_slash: i32, at_end: i32) {
+        let length: i32 = comp_end - comp_start;
+        transition (length == 0)
+            || ((length == 1) && (request[comp_start] == 46))
+            || ((length == 2) && (request[comp_start] == 46) && (request[comp_start + 1] == 46)) {
+            true -> 0
+            _ -> next_step(comp_end, saw_slash, at_end)
+        }
+    }
+
+    machine next_step(comp_end: i32, saw_slash: i32, at_end: i32) {
+        transition at_end {
+            1 -> check_slash_req(saw_slash)
+            _ -> component(comp_end + 1, saw_slash)
+        }
+    }
+
+    machine check_slash_req(saw_slash: i32) {
+        transition (require_slash == 0) || (saw_slash == 1) {
+            true -> 1
+            _ -> 0
+        }
+    }
+}
+
+machine omega_is_canonical_ssh_user(request: @[u8], start: i32, end: i32) -> i32 {
+    transition start < end {
+        true -> scan(start)
+        _ -> 0
+    }
+
+    machine scan(index: i32) {
+        transition index < end {
+            true -> check(index)
+            _ -> 1
+        }
+    }
+
+    machine check(index: i32) {
+        let byte_value: i32 = request[index];
+        transition (omega_is_ascii_alnum(byte_value) == 1) || (byte_value == 45) || (byte_value == 95) {
+            true -> scan(index + 1)
+            _ -> 0
+        }
+    }
+}
+
+machine omega_span_equals_literal(request: @[u8], start: i32, end: i32, literal: @[u8]) -> i32 {
+    transition end - start == literal.len {
+        true -> scan(0)
+        _ -> 0
+    }
+
+    machine scan(offset: i32) {
+        transition offset < literal.len {
+            true -> compare(offset)
+            _ -> 1
+        }
+    }
+
+    machine compare(offset: i32) {
+        transition request[start + offset] == literal[offset] {
+            true -> scan(offset + 1)
+            _ -> 0
+        }
+    }
+}
+
+machine omega_is_canonical_git_host(request: @[u8], start: i32, end: i32) -> i32 {
+    transition (start < end)
+        && (request[start] != 46)
+        && (request[end - 1] != 46)
+        && (omega_span_equals_literal(request, start, end, "github.com") == 0)
+        && (omega_span_equals_literal(request, start, end, "gitlab.com") == 0) {
+        true -> label(start)
+        _ -> 0
+    }
+
+    machine label(label_start: i32) {
+        transition true { true -> scan(label_start, label_start) }
+    }
+
+    machine scan(label_start: i32, index: i32) {
+        transition index < end {
+            true -> check_char(label_start, index)
+            _ -> finish_label(label_start, index, 1)
+        }
+    }
+
+    machine check_char(label_start: i32, index: i32) {
+        let byte_value: i32 = request[index];
+        transition byte_value == 46 {
+            true -> finish_label(label_start, index, 0)
+            _ -> check_allowed(label_start, index, byte_value)
+        }
+    }
+
+    machine check_allowed(label_start: i32, index: i32, byte_value: i32) {
+        transition (omega_is_ascii_lower(byte_value) == 1)
+            || (omega_is_ascii_digit(byte_value) == 1)
+            || (byte_value == 45) {
+            true -> scan(label_start, index + 1)
+            _ -> 0
+        }
+    }
+
+    machine finish_label(label_start: i32, label_end: i32, at_end: i32) {
+        transition (label_start < label_end)
+            && (request[label_start] != 45)
+            && (request[label_end - 1] != 45) {
+            true -> next_step(label_end, at_end)
+            _ -> 0
+        }
+    }
+
+    machine next_step(label_end: i32, at_end: i32) {
+        transition at_end {
+            1 -> 1
+            _ -> label(label_end + 1)
+        }
+    }
+}
+
+machine omega_is_canonical_external_path(request: @[u8], start: i32, end: i32) -> i32 {
+    transition (start < end) && (request[start] == 47) {
+        true -> check_root()
+        _ -> 0
+    }
+
+    machine check_root() {
+        transition end - start == 1 {
+            true -> 1
+            _ -> check_trailing()
+        }
+    }
+
+    machine check_trailing() {
+        transition request[end - 1] == 47 {
+            true -> 0
+            _ -> component(start + 1)
+        }
+    }
+
+    machine component(comp_start: i32) {
+        transition true { true -> scan(comp_start, comp_start) }
+    }
+
+    machine scan(comp_start: i32, index: i32) {
+        transition index < end {
+            true -> check_char(comp_start, index)
+            _ -> finish_component(comp_start, index, 1)
+        }
+    }
+
+    machine check_char(comp_start: i32, index: i32) {
+        let byte_value: i32 = request[index];
+        transition byte_value {
+            0 -> 0
+            47 -> finish_component(comp_start, index, 0)
+            _ -> scan(comp_start, index + 1)
+        }
+    }
+
+    machine finish_component(comp_start: i32, comp_end: i32, at_end: i32) {
+        let length: i32 = comp_end - comp_start;
+        transition (length == 0)
+            || ((length == 1) && (request[comp_start] == 46))
+            || ((length == 2) && (request[comp_start] == 46) && (request[comp_start + 1] == 46)) {
+            true -> 0
+            _ -> next_step(comp_end, at_end)
+        }
+    }
+
+    machine next_step(comp_end: i32, at_end: i32) {
+        transition at_end {
+            1 -> 1
+            _ -> component(comp_end + 1)
+        }
+    }
+}
+
+data OmegaPackageIdentityPhase3 {
+    hasher: OmegaBlake3;
+    previous_key: [u8; 32];
+    current_key: [u8; 32];
+    port_ascii: [u8; 5];
+    cursor: i32;
+    section_end: i32;
+    complete: i32;
+    malformed_offset: i32;
+    package_count: i32;
+    outcome_tag: i32;
+    outcome_space: i32;
+    outcome_code: i32;
+    outcome_coordinate: i32;
+}
+
+machine OmegaPackageIdentityPhase3::fail(@mutable self, offset: i32) -> i32 {
+    self.complete = 0;
+    self.malformed_offset = offset;
+    self.outcome_tag = 1;
+    self.outcome_space = 1;
+    self.outcome_code = 1;
+    self.outcome_coordinate = offset;
+    return -1;
+}
+
+machine OmegaPackageIdentityPhase3::read_u32(@mutable self, request: @[u8]) -> i32 {
+    transition self.section_end - self.cursor >= 4 {
+        true -> decode()
+        _ -> self.fail(self.section_end)
+    }
+
+    machine decode() {
+        let at: i32 = self.cursor;
+        let b3: i32 = request[at + 3];
+        transition b3 >= 128 {
+            true -> self.fail(at)
+            _ -> value(at, b3)
+        }
+    }
+
+    machine value(at: i32, b3: i32) {
+        let result: i32 = request[at]
+            | (request[at + 1] << 8)
+            | (request[at + 2] << 16)
+            | (b3 << 24);
+        self.cursor = at + 4;
+        return result;
+    }
+}
+
+machine OmegaPackageIdentityPhase3::skip_bytes(@mutable self, request: @[u8]) -> i32 {
+    let length: i32 = self.read_u32(request);
+    transition length >= 0 {
+        true -> check_extent(length)
+        _ -> -1
+    }
+
+    machine check_extent(length: i32) {
+        transition self.section_end - self.cursor >= length {
+            true -> advance(length)
+            _ -> self.fail(self.section_end)
+        }
+    }
+
+    machine advance(length: i32) {
+        let start: i32 = self.cursor;
+        self.cursor = start + length;
+        return start;
+    }
+}
+
+machine OmegaPackageIdentityPhase3::hash_port_decimal(@mutable self, port_value: i32) {
+    transition true { true -> extract(port_value, 0) }
+
+    machine extract(remaining: i32, count: i32) {
+        let quotient: i32 = remaining / 10;
+        let digit: i32 = remaining - quotient * 10;
+        self.port_ascii[count] = 48 + digit;
+        transition quotient > 0 {
+            true -> extract(quotient, count + 1)
+            _ -> emit_header(count + 1)
+        }
+    }
+
+    machine emit_header(count: i32) {
+        self.hasher.update_byte(0);
+        self.hasher.update_byte(0);
+        self.hasher.update_byte(0);
+        self.hasher.update_byte(0);
+        self.hasher.update_byte(0);
+        self.hasher.update_byte(0);
+        self.hasher.update_byte(0);
+        self.hasher.update_byte(count);
+        transition true { true -> emit_digits(count - 1) }
+    }
+
+    machine emit_digits(index: i32) {
+        transition index >= 0 {
+            true -> write_digit(index)
+            _ -> {}
+        }
+    }
+
+    machine write_digit(index: i32) {
+        self.hasher.update_byte(self.port_ascii[index]);
+        transition true { true -> emit_digits(index - 1) }
+    }
+}
+
+machine OmegaPackageIdentityPhase3::compute_key(
+    @mutable self,
+    request: @[u8],
+    name_start: i32,
+    name_end: i32,
+    lineage_start: i32,
+    lineage_end: i32
+) -> i32 {
+    transition omega_is_canonical_package_name(request, name_start, name_end) {
+        1 -> begin_lineage()
+        _ -> fail_name()
+    }
+
+    machine fail_name() {
+        self.fail(name_start);
+        return 0;
+    }
+
+    machine begin_lineage() {
+        let saved_cursor: i32 = self.cursor;
+        let saved_end: i32 = self.section_end;
+        self.cursor = lineage_start;
+        self.section_end = lineage_end;
+        self.hasher.init();
+        self.hasher.update_text_field_be("omega-package-key-identity-v1");
+        self.hasher.update_field_be(request, name_start, name_end);
+        transition self.section_end - self.cursor >= 1 {
+            true -> read_family(saved_cursor, saved_end)
+            _ -> abort_lineage(saved_cursor, saved_end, self.section_end)
+        }
+    }
+
+    machine read_family(saved_cursor: i32, saved_end: i32) {
+        let family_at: i32 = self.cursor;
+        let family: i32 = request[family_at];
+        self.cursor = family_at + 1;
+        transition family {
+            0 -> family_github(saved_cursor, saved_end)
+            1 -> family_gitlab(saved_cursor, saved_end)
+            2 -> family_git(saved_cursor, saved_end)
+            3 -> family_workspace(saved_cursor, saved_end)
+            4 -> family_external_local(saved_cursor, saved_end)
+            5 -> family_bundled(saved_cursor, saved_end)
+            _ -> abort_lineage(saved_cursor, saved_end, family_at)
+        }
+    }
+
+    machine family_github(saved_cursor: i32, saved_end: i32) {
+        let owner_start: i32 = self.skip_bytes(request);
+        let owner_end: i32 = self.cursor;
+        transition owner_start >= 0 {
+            true -> check_github_owner(saved_cursor, saved_end, owner_start, owner_end)
+            _ -> restore_failed(saved_cursor, saved_end)
+        }
+    }
+
+    machine check_github_owner(saved_cursor: i32, saved_end: i32, owner_start: i32, owner_end: i32) {
+        transition omega_is_canonical_github_owner(request, owner_start, owner_end) {
+            1 -> read_github_repo(saved_cursor, saved_end, owner_start, owner_end)
+            _ -> abort_lineage(saved_cursor, saved_end, owner_start)
+        }
+    }
+
+    machine read_github_repo(saved_cursor: i32, saved_end: i32, owner_start: i32, owner_end: i32) {
+        let repo_start: i32 = self.skip_bytes(request);
+        let repo_end: i32 = self.cursor;
+        transition repo_start >= 0 {
+            true -> check_github_repo(saved_cursor, saved_end, owner_start, owner_end, repo_start, repo_end)
+            _ -> restore_failed(saved_cursor, saved_end)
+        }
+    }
+
+    machine check_github_repo(
+        saved_cursor: i32,
+        saved_end: i32,
+        owner_start: i32,
+        owner_end: i32,
+        repo_start: i32,
+        repo_end: i32
+    ) {
+        transition omega_is_canonical_github_repo(request, repo_start, repo_end) {
+            1 -> hash_github(saved_cursor, saved_end, owner_start, owner_end, repo_start, repo_end)
+            _ -> abort_lineage(saved_cursor, saved_end, repo_start)
+        }
+    }
+
+    machine hash_github(
+        saved_cursor: i32,
+        saved_end: i32,
+        owner_start: i32,
+        owner_end: i32,
+        repo_start: i32,
+        repo_end: i32
+    ) {
+        self.hasher.update_text_field_be("github");
+        self.hasher.update_field_be(request, owner_start, owner_end);
+        self.hasher.update_field_be(request, repo_start, repo_end);
+        transition true { true -> finish_lineage(saved_cursor, saved_end) }
+    }
+
+    machine family_gitlab(saved_cursor: i32, saved_end: i32) {
+        let path_start: i32 = self.skip_bytes(request);
+        let path_end: i32 = self.cursor;
+        transition path_start >= 0 {
+            true -> check_gitlab_path(saved_cursor, saved_end, path_start, path_end)
+            _ -> restore_failed(saved_cursor, saved_end)
+        }
+    }
+
+    machine check_gitlab_path(saved_cursor: i32, saved_end: i32, path_start: i32, path_end: i32) {
+        transition (omega_is_canonical_relative_path(request, path_start, path_end, 1) == 1)
+            && (omega_has_git_suffix(request, path_start, path_end) == 0) {
+            true -> hash_gitlab(saved_cursor, saved_end, path_start, path_end)
+            _ -> abort_lineage(saved_cursor, saved_end, path_start)
+        }
+    }
+
+    machine hash_gitlab(saved_cursor: i32, saved_end: i32, path_start: i32, path_end: i32) {
+        self.hasher.update_text_field_be("gitlab");
+        self.hasher.update_field_be(request, path_start, path_end);
+        transition true { true -> finish_lineage(saved_cursor, saved_end) }
+    }
+
+    machine family_git(saved_cursor: i32, saved_end: i32) {
+        transition self.section_end - self.cursor >= 1 {
+            true -> read_git_transport(saved_cursor, saved_end)
+            _ -> abort_lineage(saved_cursor, saved_end, self.section_end)
+        }
+    }
+
+    machine read_git_transport(saved_cursor: i32, saved_end: i32) {
+        let transport_at: i32 = self.cursor;
+        let transport: i32 = request[transport_at];
+        self.cursor = transport_at + 1;
+        transition transport <= 2 {
+            true -> hash_git_transport(saved_cursor, saved_end, transport)
+            _ -> abort_lineage(saved_cursor, saved_end, transport_at)
+        }
+    }
+
+    machine hash_git_transport(saved_cursor: i32, saved_end: i32, transport: i32) {
+        self.hasher.update_text_field_be("git");
+        transition transport {
+            0 -> git_https(saved_cursor, saved_end, transport)
+            1 -> git_ssh(saved_cursor, saved_end, transport)
+            _ -> git_scp(saved_cursor, saved_end, transport)
+        }
+    }
+
+    machine git_https(saved_cursor: i32, saved_end: i32, transport: i32) {
+        self.hasher.update_text_field_be("https");
+        transition true { true -> read_git_user_tag(saved_cursor, saved_end, transport) }
+    }
+
+    machine git_ssh(saved_cursor: i32, saved_end: i32, transport: i32) {
+        self.hasher.update_text_field_be("ssh-url");
+        transition true { true -> read_git_user_tag(saved_cursor, saved_end, transport) }
+    }
+
+    machine git_scp(saved_cursor: i32, saved_end: i32, transport: i32) {
+        self.hasher.update_text_field_be("scp-like");
+        transition true { true -> read_git_user_tag(saved_cursor, saved_end, transport) }
+    }
+
+    machine read_git_user_tag(saved_cursor: i32, saved_end: i32, transport: i32) {
+        transition self.section_end - self.cursor >= 1 {
+            true -> check_git_user_tag(saved_cursor, saved_end, transport)
+            _ -> abort_lineage(saved_cursor, saved_end, self.section_end)
+        }
+    }
+
+    machine check_git_user_tag(saved_cursor: i32, saved_end: i32, transport: i32) {
+        let tag_at: i32 = self.cursor;
+        let present: i32 = request[tag_at];
+        self.cursor = tag_at + 1;
+        transition present {
+            0 -> git_user_absent(saved_cursor, saved_end, transport)
+            1 -> git_user_present(saved_cursor, saved_end, transport, tag_at)
+            _ -> abort_lineage(saved_cursor, saved_end, tag_at)
+        }
+    }
+
+    machine git_user_absent(saved_cursor: i32, saved_end: i32, transport: i32) {
+        self.hasher.update_byte(0);
+        transition true { true -> read_git_host(saved_cursor, saved_end, transport) }
+    }
+
+    machine git_user_present(saved_cursor: i32, saved_end: i32, transport: i32, tag_at: i32) {
+        transition transport == 0 {
+            true -> abort_lineage(saved_cursor, saved_end, tag_at)
+            _ -> read_git_user(saved_cursor, saved_end, transport)
+        }
+    }
+
+    machine read_git_user(saved_cursor: i32, saved_end: i32, transport: i32) {
+        let user_start: i32 = self.skip_bytes(request);
+        let user_end: i32 = self.cursor;
+        transition user_start >= 0 {
+            true -> check_git_user(saved_cursor, saved_end, transport, user_start, user_end)
+            _ -> restore_failed(saved_cursor, saved_end)
+        }
+    }
+
+    machine check_git_user(saved_cursor: i32, saved_end: i32, transport: i32, user_start: i32, user_end: i32) {
+        transition omega_is_canonical_ssh_user(request, user_start, user_end) {
+            1 -> hash_git_user(saved_cursor, saved_end, transport, user_start, user_end)
+            _ -> abort_lineage(saved_cursor, saved_end, user_start)
+        }
+    }
+
+    machine hash_git_user(saved_cursor: i32, saved_end: i32, transport: i32, user_start: i32, user_end: i32) {
+        self.hasher.update_byte(1);
+        self.hasher.update_field_be(request, user_start, user_end);
+        transition true { true -> read_git_host(saved_cursor, saved_end, transport) }
+    }
+
+    machine read_git_host(saved_cursor: i32, saved_end: i32, transport: i32) {
+        let host_start: i32 = self.skip_bytes(request);
+        let host_end: i32 = self.cursor;
+        transition host_start >= 0 {
+            true -> check_git_host(saved_cursor, saved_end, transport, host_start, host_end)
+            _ -> restore_failed(saved_cursor, saved_end)
+        }
+    }
+
+    machine check_git_host(saved_cursor: i32, saved_end: i32, transport: i32, host_start: i32, host_end: i32) {
+        transition omega_is_canonical_git_host(request, host_start, host_end) {
+            1 -> hash_git_host(saved_cursor, saved_end, transport, host_start, host_end)
+            _ -> abort_lineage(saved_cursor, saved_end, host_start)
+        }
+    }
+
+    machine hash_git_host(saved_cursor: i32, saved_end: i32, transport: i32, host_start: i32, host_end: i32) {
+        self.hasher.update_field_be(request, host_start, host_end);
+        transition self.section_end - self.cursor >= 1 {
+            true -> read_git_port_tag(saved_cursor, saved_end, transport)
+            _ -> abort_lineage(saved_cursor, saved_end, self.section_end)
+        }
+    }
+
+    machine read_git_port_tag(saved_cursor: i32, saved_end: i32, transport: i32) {
+        let tag_at: i32 = self.cursor;
+        let present: i32 = request[tag_at];
+        self.cursor = tag_at + 1;
+        transition present {
+            0 -> git_port_absent(saved_cursor, saved_end)
+            1 -> git_port_present(saved_cursor, saved_end, transport, tag_at)
+            _ -> abort_lineage(saved_cursor, saved_end, tag_at)
+        }
+    }
+
+    machine git_port_absent(saved_cursor: i32, saved_end: i32) {
+        self.hasher.update_byte(0);
+        transition true { true -> read_git_repo_path(saved_cursor, saved_end) }
+    }
+
+    machine git_port_present(saved_cursor: i32, saved_end: i32, transport: i32, tag_at: i32) {
+        transition transport == 2 {
+            true -> abort_lineage(saved_cursor, saved_end, tag_at)
+            _ -> check_git_port_bytes(saved_cursor, saved_end)
+        }
+    }
+
+    machine check_git_port_bytes(saved_cursor: i32, saved_end: i32) {
+        transition self.section_end - self.cursor >= 2 {
+            true -> read_git_port_value(saved_cursor, saved_end)
+            _ -> abort_lineage(saved_cursor, saved_end, self.section_end)
+        }
+    }
+
+    machine read_git_port_value(saved_cursor: i32, saved_end: i32) {
+        let port_at: i32 = self.cursor;
+        let port_value: i32 = request[port_at] | (request[port_at + 1] << 8);
+        self.cursor = port_at + 2;
+        transition port_value > 0 {
+            true -> hash_git_port(saved_cursor, saved_end, port_value)
+            _ -> abort_lineage(saved_cursor, saved_end, port_at)
+        }
+    }
+
+    machine hash_git_port(saved_cursor: i32, saved_end: i32, port_value: i32) {
+        self.hasher.update_byte(1);
+        self.hash_port_decimal(port_value);
+        transition true { true -> read_git_repo_path(saved_cursor, saved_end) }
+    }
+
+    machine read_git_repo_path(saved_cursor: i32, saved_end: i32) {
+        let path_start: i32 = self.skip_bytes(request);
+        let path_end: i32 = self.cursor;
+        transition path_start >= 0 {
+            true -> check_git_repo_path(saved_cursor, saved_end, path_start, path_end)
+            _ -> restore_failed(saved_cursor, saved_end)
+        }
+    }
+
+    machine check_git_repo_path(saved_cursor: i32, saved_end: i32, path_start: i32, path_end: i32) {
+        transition omega_is_canonical_relative_path(request, path_start, path_end, 0) {
+            1 -> hash_git_repo_path(saved_cursor, saved_end, path_start, path_end)
+            _ -> abort_lineage(saved_cursor, saved_end, path_start)
+        }
+    }
+
+    machine hash_git_repo_path(saved_cursor: i32, saved_end: i32, path_start: i32, path_end: i32) {
+        self.hasher.update_field_be(request, path_start, path_end);
+        transition true { true -> finish_lineage(saved_cursor, saved_end) }
+    }
+
+    machine family_workspace(saved_cursor: i32, saved_end: i32) {
+        transition self.section_end - self.cursor >= 32 {
+            true -> read_workspace_path(saved_cursor, saved_end)
+            _ -> abort_lineage(saved_cursor, saved_end, self.section_end)
+        }
+    }
+
+    machine read_workspace_path(saved_cursor: i32, saved_end: i32) {
+        let digest_start: i32 = self.cursor;
+        self.cursor = digest_start + 32;
+        let path_start: i32 = self.skip_bytes(request);
+        let path_end: i32 = self.cursor;
+        transition path_start >= 0 {
+            true -> check_workspace_path(saved_cursor, saved_end, digest_start, path_start, path_end)
+            _ -> restore_failed(saved_cursor, saved_end)
+        }
+    }
+
+    machine check_workspace_path(
+        saved_cursor: i32,
+        saved_end: i32,
+        digest_start: i32,
+        path_start: i32,
+        path_end: i32
+    ) {
+        transition omega_is_canonical_relative_path(request, path_start, path_end, 0) {
+            1 -> hash_workspace(saved_cursor, saved_end, digest_start, path_start, path_end)
+            _ -> abort_lineage(saved_cursor, saved_end, path_start)
+        }
+    }
+
+    machine hash_workspace(
+        saved_cursor: i32,
+        saved_end: i32,
+        digest_start: i32,
+        path_start: i32,
+        path_end: i32
+    ) {
+        self.hasher.update_text_field_be("workspace");
+        self.hasher.update_field_be(request, digest_start, digest_start + 32);
+        self.hasher.update_field_be(request, path_start, path_end);
+        transition true { true -> finish_lineage(saved_cursor, saved_end) }
+    }
+
+    machine family_external_local(saved_cursor: i32, saved_end: i32) {
+        transition self.section_end - self.cursor >= 32 {
+            true -> read_external_path(saved_cursor, saved_end)
+            _ -> abort_lineage(saved_cursor, saved_end, self.section_end)
+        }
+    }
+
+    machine read_external_path(saved_cursor: i32, saved_end: i32) {
+        let digest_start: i32 = self.cursor;
+        self.cursor = digest_start + 32;
+        let path_start: i32 = self.skip_bytes(request);
+        let path_end: i32 = self.cursor;
+        transition path_start >= 0 {
+            true -> check_external_path(saved_cursor, saved_end, digest_start, path_start, path_end)
+            _ -> restore_failed(saved_cursor, saved_end)
+        }
+    }
+
+    machine check_external_path(
+        saved_cursor: i32,
+        saved_end: i32,
+        digest_start: i32,
+        path_start: i32,
+        path_end: i32
+    ) {
+        transition omega_is_canonical_external_path(request, path_start, path_end) {
+            1 -> hash_external(saved_cursor, saved_end, digest_start, path_start, path_end)
+            _ -> abort_lineage(saved_cursor, saved_end, path_start)
+        }
+    }
+
+    machine hash_external(
+        saved_cursor: i32,
+        saved_end: i32,
+        digest_start: i32,
+        path_start: i32,
+        path_end: i32
+    ) {
+        self.hasher.update_text_field_be("external-local");
+        self.hasher.update_field_be(request, digest_start, digest_start + 32);
+        self.hasher.update_field_be(request, path_start, path_end);
+        transition true { true -> finish_lineage(saved_cursor, saved_end) }
+    }
+
+    machine family_bundled(saved_cursor: i32, saved_end: i32) {
+        transition self.section_end - self.cursor >= 32 {
+            true -> read_bundled_dir(saved_cursor, saved_end)
+            _ -> abort_lineage(saved_cursor, saved_end, self.section_end)
+        }
+    }
+
+    machine read_bundled_dir(saved_cursor: i32, saved_end: i32) {
+        let digest_start: i32 = self.cursor;
+        self.cursor = digest_start + 32;
+        let path_start: i32 = self.skip_bytes(request);
+        let path_end: i32 = self.cursor;
+        transition path_start >= 0 {
+            true -> check_bundled_dir(saved_cursor, saved_end, digest_start, path_start, path_end)
+            _ -> restore_failed(saved_cursor, saved_end)
+        }
+    }
+
+    machine check_bundled_dir(
+        saved_cursor: i32,
+        saved_end: i32,
+        digest_start: i32,
+        path_start: i32,
+        path_end: i32
+    ) {
+        transition omega_is_canonical_relative_path(request, path_start, path_end, 0) {
+            1 -> hash_bundled(saved_cursor, saved_end, digest_start, path_start, path_end)
+            _ -> abort_lineage(saved_cursor, saved_end, path_start)
+        }
+    }
+
+    machine hash_bundled(
+        saved_cursor: i32,
+        saved_end: i32,
+        digest_start: i32,
+        path_start: i32,
+        path_end: i32
+    ) {
+        self.hasher.update_text_field_be("bundled");
+        self.hasher.update_field_be(request, digest_start, digest_start + 32);
+        self.hasher.update_field_be(request, path_start, path_end);
+        transition true { true -> finish_lineage(saved_cursor, saved_end) }
+    }
+
+    machine finish_lineage(saved_cursor: i32, saved_end: i32) {
+        transition self.cursor == self.section_end {
+            true -> finalize_key(saved_cursor, saved_end)
+            _ -> abort_lineage(saved_cursor, saved_end, self.cursor)
+        }
+    }
+
+    machine finalize_key(saved_cursor: i32, saved_end: i32) {
+        self.cursor = saved_cursor;
+        self.section_end = saved_end;
+        self.hasher.finalize();
+        transition true { true -> copy_key(0, 0) }
+    }
+
+    machine copy_key(index: i32, nonzero: i32) {
+        transition index < 32 {
+            true -> take_byte(index, nonzero)
+            _ -> check_nonzero(nonzero)
+        }
+    }
+
+    machine take_byte(index: i32, nonzero: i32) {
+        let byte_value: i32 = self.hasher.digest[index];
+        self.current_key[index] = byte_value;
+        transition byte_value != 0 {
+            true -> copy_key(index + 1, 1)
+            _ -> copy_key(index + 1, nonzero)
+        }
+    }
+
+    machine check_nonzero(nonzero: i32) {
+        transition nonzero {
+            1 -> 1
+            _ -> fail_zero_digest()
+        }
+    }
+
+    machine fail_zero_digest() {
+        self.fail(lineage_start);
+        return 0;
+    }
+
+    machine abort_lineage(saved_cursor: i32, saved_end: i32, offset: i32) {
+        self.cursor = saved_cursor;
+        self.section_end = saved_end;
+        self.fail(offset);
+        return 0;
+    }
+
+    machine restore_failed(saved_cursor: i32, saved_end: i32) {
+        self.cursor = saved_cursor;
+        self.section_end = saved_end;
+        return 0;
+    }
+}
+
+machine OmegaPackageIdentityPhase3::previous_strictly_less(@mutable self) -> i32 {
+    transition true { true -> compare(0) }
+
+    machine compare(index: i32) {
+        transition index < 32 {
+            true -> byte(index)
+            _ -> 0
+        }
+    }
+
+    machine byte(index: i32) {
+        let left: i32 = self.previous_key[index];
+        let right: i32 = self.current_key[index];
+        transition left < right {
+            true -> 1
+            _ -> check_greater(index, left, right)
+        }
+    }
+
+    machine check_greater(index: i32, left: i32, right: i32) {
+        transition left > right {
+            true -> 0
+            _ -> compare(index + 1)
+        }
+    }
+}
+
+machine OmegaPackageIdentityPhase3::store_previous_key(@mutable self) {
+    transition true { true -> copy(0) }
+
+    machine copy(index: i32) {
+        transition index < 32 {
+            true -> store(index)
+            _ -> {}
+        }
+    }
+
+    machine store(index: i32) {
+        self.previous_key[index] = self.current_key[index];
+        transition true { true -> copy(index + 1) }
+    }
+}
+
+machine OmegaPackageIdentityPhase3::skip_snapshot_table(@mutable self, request: @[u8]) -> i32 {
+    let count: i32 = self.read_u32(request);
+    transition count >= 0 {
+        true -> row(0, count)
+        _ -> -1
+    }
+
+    machine row(index: i32, count: i32) {
+        transition index < count {
+            true -> kind(index, count)
+            _ -> 0
+        }
+    }
+
+    machine kind(index: i32, count: i32) {
+        let tag: i32 = self.read_u32(request);
+        transition (tag >= 1) && (tag <= 3) {
+            true -> path(index, count, tag)
+            _ -> -1
+        }
+    }
+
+    machine path(index: i32, count: i32, tag: i32) {
+        let result: i32 = self.skip_bytes(request);
+        transition result >= 0 {
+            true -> payload(index, count, tag)
+            _ -> -1
+        }
+    }
+
+    machine payload(index: i32, count: i32, tag: i32) {
+        transition tag {
+            1 -> row(index + 1, count)
+            2 -> regular_file(index, count)
+            _ -> symlink(index, count)
+        }
+    }
+
+    machine regular_file(index: i32, count: i32) {
+        let executable: i32 = self.read_u32(request);
+        transition (executable == 0) || (executable == 1) {
+            true -> regular_content(index, count)
+            _ -> -1
+        }
+    }
+
+    machine regular_content(index: i32, count: i32) {
+        let result: i32 = self.skip_bytes(request);
+        transition result >= 0 {
+            true -> row(index + 1, count)
+            _ -> -1
+        }
+    }
+
+    machine symlink(index: i32, count: i32) {
+        let result: i32 = self.skip_bytes(request);
+        transition result >= 0 {
+            true -> row(index + 1, count)
+            _ -> -1
+        }
+    }
+}
+
+// Phase 3: recompute every package row's PackageKeyIdentity from (name,
+// structured lineage), verify canonical spellings, and require strict unsigned
+// lexicographic ordering across the package table.
+machine OmegaPackageIdentityPhase3::check(
+    @mutable self,
+    request: @[u8],
+    subject_start: i32,
+    subject_end: i32
+) -> i32 {
+    self.complete = 0;
+    self.malformed_offset = -1;
+    self.package_count = 0;
+    self.outcome_tag = 0;
+    self.outcome_space = 0;
+    self.outcome_code = -1;
+    self.outcome_coordinate = 0;
+    self.cursor = subject_start;
+    self.section_end = subject_end;
+    let count: i32 = self.read_u32(request);
+    transition count > 0 {
+        true -> begin(count)
+        _ -> refuse_empty()
+    }
+
+    machine refuse_empty() {
+        transition self.malformed_offset < 0 {
+            true -> fail_zero()
+            _ -> 0
+        }
+    }
+
+    machine fail_zero() {
+        self.fail(subject_start);
+        return 0;
+    }
+
+    machine begin(count: i32) {
+        self.package_count = count;
+        transition true { true -> package_row(0, count, 0, 0) }
+    }
+
+    machine package_row(index: i32, count: i32, named_count: i32, saw_anonymous: i32) {
+        transition index < count {
+            true -> read_owner(index, count, named_count, saw_anonymous)
+            _ -> accept()
+        }
+    }
+
+    machine read_owner(index: i32, count: i32, named_count: i32, saw_anonymous: i32) {
+        let row_start: i32 = self.cursor;
+        let owner: i32 = self.read_u32(request);
+        transition (owner == 1) || (owner == 2) {
+            true -> check_owner_order(index, count, named_count, saw_anonymous, row_start, owner)
+            _ -> refuse_at(row_start)
+        }
+    }
+
+    machine refuse_at(offset: i32) {
+        transition self.malformed_offset < 0 {
+            true -> do_fail(offset)
+            _ -> 0
+        }
+    }
+
+    machine do_fail(offset: i32) {
+        self.fail(offset);
+        return 0;
+    }
+
+    machine check_owner_order(
+        index: i32,
+        count: i32,
+        named_count: i32,
+        saw_anonymous: i32,
+        row_start: i32,
+        owner: i32
+    ) {
+        transition saw_anonymous {
+            1 -> refuse_order(row_start)
+            _ -> read_build(index, count, named_count, row_start, owner)
+        }
+    }
+
+    machine read_build(index: i32, count: i32, named_count: i32, row_start: i32, owner: i32) {
+        let build_at: i32 = self.cursor;
+        let build: i32 = self.read_u32(request);
+        transition (build == 1) || (build == 2) {
+            true -> skip_revisions(index, count, named_count, row_start, owner, build)
+            _ -> refuse_at(build_at)
+        }
+    }
+
+    machine skip_revisions(index: i32, count: i32, named_count: i32, row_start: i32, owner: i32, build: i32) {
+        transition build {
+            2 -> check_rev_bytes(index, count, named_count, row_start, owner, 64)
+            _ -> check_rev_bytes(index, count, named_count, row_start, owner, 32)
+        }
+    }
+
+    machine check_rev_bytes(
+        index: i32,
+        count: i32,
+        named_count: i32,
+        row_start: i32,
+        owner: i32,
+        rev_bytes: i32
+    ) {
+        transition self.section_end - self.cursor >= rev_bytes {
+            true -> advance_revisions(index, count, named_count, row_start, owner, rev_bytes)
+            _ -> refuse_at(self.section_end)
+        }
+    }
+
+    machine advance_revisions(
+        index: i32,
+        count: i32,
+        named_count: i32,
+        row_start: i32,
+        owner: i32,
+        rev_bytes: i32
+    ) {
+        self.cursor = self.cursor + rev_bytes;
+        transition owner {
+            1 -> read_name(index, count, named_count, row_start)
+            _ -> skip_role(index, count, named_count, 1)
+        }
+    }
+
+    machine read_name(index: i32, count: i32, named_count: i32, row_start: i32) {
+        let name_start: i32 = self.skip_bytes(request);
+        let name_end: i32 = self.cursor;
+        transition name_start >= 0 {
+            true -> read_lineage(index, count, named_count, row_start, name_start, name_end)
+            _ -> 0
+        }
+    }
+
+    machine read_lineage(
+        index: i32,
+        count: i32,
+        named_count: i32,
+        row_start: i32,
+        name_start: i32,
+        name_end: i32
+    ) {
+        let lineage_start: i32 = self.skip_bytes(request);
+        let lineage_end: i32 = self.cursor;
+        transition lineage_start >= 0 {
+            true -> verify_identity(index, count, named_count, row_start, name_start, name_end, lineage_start, lineage_end)
+            _ -> 0
+        }
+    }
+
+    machine verify_identity(
+        index: i32,
+        count: i32,
+        named_count: i32,
+        row_start: i32,
+        name_start: i32,
+        name_end: i32,
+        lineage_start: i32,
+        lineage_end: i32
+    ) {
+        transition self.compute_key(request, name_start, name_end, lineage_start, lineage_end) {
+            1 -> check_order(index, count, named_count, row_start)
+            _ -> 0
+        }
+    }
+
+    machine check_order(index: i32, count: i32, named_count: i32, row_start: i32) {
+        transition named_count == 0 {
+            true -> save_key(index, count, named_count)
+            _ -> compare_order(index, count, named_count, row_start)
+        }
+    }
+
+    machine compare_order(index: i32, count: i32, named_count: i32, row_start: i32) {
+        transition self.previous_strictly_less() {
+            1 -> save_key(index, count, named_count)
+            _ -> refuse_order(row_start)
+        }
+    }
+
+    machine refuse_order(row_start: i32) {
+        self.fail(row_start);
+        return 0;
+    }
+
+    machine save_key(index: i32, count: i32, named_count: i32) {
+        self.store_previous_key();
+        transition true { true -> skip_revision(index, count, named_count + 1) }
+    }
+
+    machine skip_revision(index: i32, count: i32, named_count: i32) {
+        transition self.skip_bytes(request) >= 0 {
+            true -> skip_tree(index, count, named_count)
+            _ -> 0
+        }
+    }
+
+    machine skip_tree(index: i32, count: i32, named_count: i32) {
+        transition self.skip_bytes(request) >= 0 {
+            true -> skip_content(index, count, named_count)
+            _ -> 0
+        }
+    }
+
+    machine skip_content(index: i32, count: i32, named_count: i32) {
+        transition self.skip_bytes(request) >= 0 {
+            true -> skip_member(index, count, named_count)
+            _ -> 0
+        }
+    }
+
+    machine skip_member(index: i32, count: i32, named_count: i32) {
+        transition self.skip_bytes(request) >= 0 {
+            true -> skip_role(index, count, named_count, 0)
+            _ -> 0
+        }
+    }
+
+    machine skip_role(index: i32, count: i32, named_count: i32, saw_anonymous: i32) {
+        let role: i32 = self.read_u32(request);
+        transition (role == 1) || (role == 2) {
+            true -> skip_snapshot(index, count, named_count, saw_anonymous)
+            _ -> 0
+        }
+    }
+
+    machine skip_snapshot(index: i32, count: i32, named_count: i32, saw_anonymous: i32) {
+        transition self.skip_snapshot_table(request) >= 0 {
+            true -> package_row(index + 1, count, named_count, saw_anonymous)
+            _ -> 0
+        }
+    }
+
+    machine accept() {
+        self.complete = 1;
+        return 1;
+    }
+}

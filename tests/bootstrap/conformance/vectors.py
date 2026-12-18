@@ -538,3 +538,241 @@ def ocreq_lineage_cases():
         # Kind becomes a one- or two-byte frame. Its contents cannot encode
         # a complete GitHub or workspace lineage.
         yield f"retired-origin-{kind}", request, payload_at + kind
+
+
+def _hash_field_be(payload):
+    return struct.pack(">Q", len(payload)) + payload
+
+
+def blake3_package_key(name, lineage_payload):
+    """Compute the spec PackageKeyIdentity BLAKE3 digest from (name, structured lineage)."""
+    def take_bytes(buf, cursor):
+        length = struct.unpack_from("<I", buf, cursor)[0]
+        start = cursor + 4
+        return buf[start:start + length], start + length
+
+    parts = [
+        _hash_field_be(b"omega-package-key-identity-v1"),
+        _hash_field_be(name),
+    ]
+    family = lineage_payload[0]
+    cursor = 1
+    if family == 0:
+        owner, cursor = take_bytes(lineage_payload, cursor)
+        repo, cursor = take_bytes(lineage_payload, cursor)
+        parts.extend([_hash_field_be(b"github"), _hash_field_be(owner), _hash_field_be(repo)])
+    elif family == 1:
+        repo_path, cursor = take_bytes(lineage_payload, cursor)
+        parts.extend([_hash_field_be(b"gitlab"), _hash_field_be(repo_path)])
+    elif family == 2:
+        transport_tag = {0: b"https", 1: b"ssh-url", 2: b"scp-like"}[lineage_payload[cursor]]
+        cursor += 1
+        parts.extend([_hash_field_be(b"git"), _hash_field_be(transport_tag)])
+        has_user = lineage_payload[cursor]
+        cursor += 1
+        parts.append(bytes([has_user]))
+        if has_user == 1:
+            user, cursor = take_bytes(lineage_payload, cursor)
+            parts.append(_hash_field_be(user))
+        host, cursor = take_bytes(lineage_payload, cursor)
+        parts.append(_hash_field_be(host))
+        has_port = lineage_payload[cursor]
+        cursor += 1
+        parts.append(bytes([has_port]))
+        if has_port == 1:
+            port_val = struct.unpack_from("<H", lineage_payload, cursor)[0]
+            cursor += 2
+            parts.append(_hash_field_be(str(port_val).encode("ascii")))
+        repo_path, cursor = take_bytes(lineage_payload, cursor)
+        parts.append(_hash_field_be(repo_path))
+    elif family in (3, 4, 5):
+        tag = {3: b"workspace", 4: b"external-local", 5: b"bundled"}[family]
+        digest = lineage_payload[cursor:cursor + 32]
+        cursor += 32
+        path, cursor = take_bytes(lineage_payload, cursor)
+        parts.extend([_hash_field_be(tag), _hash_field_be(digest), _hash_field_be(path)])
+    else:
+        raise ValueError(f"unknown lineage family {family}")
+    assert cursor == len(lineage_payload), (cursor, len(lineage_payload))
+    return blake3_digest(b"".join(parts))
+
+
+def ocreq_multi_package_request(
+    packages,
+    edges=(),
+    root_package=0,
+    root_role=2,
+    *,
+    product=4,
+    target_profile=b"alpha_bootstrap",
+    commitment_override=None,
+):
+    """Frame a multi-package OCREQ V1 request with explicit resolutions and edges.
+
+    Each element of `packages` is a dict with keys:
+      name, lineage_payload, revision (default b""), tree (default b""),
+      content (default b""), member (default b""), role (default 2),
+      snapshots (default ()).
+    Each element of `edges` is `(requester, scope, alias, target)`.
+    Returns `(request_bytes, row_offsets)` where `row_offsets[i]` is the
+    request-space byte offset of package row `i`.
+    """
+    def u32(value):
+        return struct.pack("<I", value)
+
+    def field(payload):
+        return u32(len(payload)) + payload
+
+    subject_parts = [u32(len(packages))]
+    row_offsets = []
+    offset = 16 + 4
+    for pkg in packages:
+        row_offsets.append(offset)
+        snaps = pkg.get("snapshots", ())
+        snap_bytes = [u32(len(snaps))]
+        for kind, path, extra in snaps:
+            if kind == 1:
+                snap_bytes.append(u32(1) + field(path))
+            elif kind == 2:
+                executable, content = extra
+                snap_bytes.append(u32(2) + field(path) + u32(executable) + field(content))
+            else:
+                snap_bytes.append(u32(3) + field(path) + field(extra))
+        row = (
+            _owner(pkg.get("owner", 1), pkg.get("build", 2))
+            + (
+                field(pkg["name"])
+                + field(pkg["lineage_payload"])
+                + field(pkg.get("revision", b""))
+                + field(pkg.get("tree", b""))
+                + field(pkg.get("content", b""))
+                + field(pkg.get("member", b""))
+                if pkg.get("owner", 1) == 1
+                else b""
+            )
+            + u32(pkg.get("role", 2))
+            + b"".join(snap_bytes)
+        )
+        subject_parts.append(row)
+        offset += len(row)
+
+    subject_parts.append(u32(len(edges)))
+    for requester, scope, alias, target in edges:
+        subject_parts.append(u32(requester) + u32(scope) + field(alias) + u32(target))
+    subject_parts.append(u32(root_package) + u32(root_role))
+    subject = b"".join(subject_parts)
+    commitment = (
+        commitment_override
+        if commitment_override is not None
+        else blake3_digest(b"omega.ocreq.subject.blake3.v1\x00" + subject)
+    )
+    invocation = u32(product) + field(target_profile) + u32(0) + commitment
+    request = b"OCREQ\x01\x00\x00" + u32(len(subject)) + u32(len(invocation)) + subject + invocation
+    return request, row_offsets
+
+
+def ocreq_phase3_lineage_cases():
+    """Shared Phase 3 identity & ordering vectors for Omega D and Omega C.
+
+    Yields `(label, request_bytes, expected_phase3_failure_offset_or_None, expected_last_key_or_None)`.
+    Covers every supported origin (tags 0..5), alias-only changes, changed
+    lineage, changed resolution (same key, different instance), canonicality
+    rejections, strict unsigned lexicographic ordering, duplicate keys, and
+    Phase 3 failure precedence before later phases.
+    """
+    def field(text):
+        return struct.pack("<I", len(text)) + text
+
+    digest = bytes(range(32))
+    host = field(b"git.example")
+    repo = field(b"org/pkg")
+
+    origins = [
+        ("origin-github", b"\x00" + field(b"example") + field(b"pkg")),
+        ("origin-gitlab", b"\x01" + repo),
+        ("origin-git-https", b"\x02\x00\x00" + host + b"\x00" + repo),
+        ("origin-git-ssh", b"\x02\x01\x01" + field(b"git") + host + b"\x01" + struct.pack("<H", 2222) + repo),
+        ("origin-git-scp", b"\x02\x02\x01" + field(b"git") + host + b"\x00" + repo),
+        ("origin-workspace", b"\x03" + digest + field(b"member")),
+        ("origin-external-local", b"\x04" + digest + field(b"/example/pkg")),
+        ("origin-bundled", b"\x05" + digest + field(b"system")),
+    ]
+    for label, payload in origins:
+        key = blake3_package_key(b"program", payload)
+        req, _ = ocreq_multi_package_request([{"name": b"program", "lineage_payload": payload}])
+        yield label, req, None, key
+
+    gh_payload = origins[0][1]
+    ssh_payload = origins[3][1]
+    gh_key = blake3_package_key(b"program", gh_payload)
+    ssh_key = blake3_package_key(b"program", ssh_payload)
+    assert gh_key < ssh_key
+
+    # Changed resolution: same (name, lineage) with different revision/tree/content -> identical key.
+    req_res1, _ = ocreq_multi_package_request([{
+        "name": b"program", "lineage_payload": gh_payload,
+        "revision": b"rev-1", "tree": b"tree-1", "content": b"cnt-1",
+    }])
+    req_res2, _ = ocreq_multi_package_request([{
+        "name": b"program", "lineage_payload": gh_payload,
+        "revision": b"rev-2", "tree": b"tree-2", "content": b"cnt-2",
+    }])
+    yield "changed-resolution-a", req_res1, None, gh_key
+    yield "changed-resolution-b", req_res2, None, gh_key
+
+    # Alias-only change on dependency edges -> identical package keys, both pass Phase 3.
+    two_ordered = [
+        {"name": b"program", "lineage_payload": gh_payload, "role": 2},
+        {"name": b"program", "lineage_payload": ssh_payload, "role": 1},
+    ]
+    req_alias_a, _ = ocreq_multi_package_request(two_ordered, edges=[(0, 1, b"alpha_dep", 1)])
+    req_alias_b, _ = ocreq_multi_package_request(two_ordered, edges=[(0, 1, b"beta_dep", 1)])
+    yield "alias-only-a", req_alias_a, None, ssh_key
+    yield "alias-only-b", req_alias_b, None, ssh_key
+
+    # Changed lineage (same name, distinct structured lineage), strictly ordered.
+    req_ordered, _ = ocreq_multi_package_request(two_ordered)
+    yield "changed-lineage-ordered", req_ordered, None, ssh_key
+
+    # Misordered package rows (0xf4.. before 0x42..): rejected at second row start.
+    two_misordered = [two_ordered[1], two_ordered[0]]
+    req_mis, offsets_mis = ocreq_multi_package_request(two_misordered)
+    yield "misordered-keys", req_mis, offsets_mis[1], None
+
+    # Duplicate key (same name + lineage, different resolution): rejected at second row start.
+    two_dup = [
+        {"name": b"program", "lineage_payload": gh_payload, "revision": b"r1"},
+        {"name": b"program", "lineage_payload": gh_payload, "revision": b"r2"},
+    ]
+    req_dup, offsets_dup = ocreq_multi_package_request(two_dup)
+    yield "duplicate-key-diff-resolution", req_dup, offsets_dup[1], None
+
+    # Phase 3 precedes Phase 4 (dangling edge target) and Phase 8 (bad commitment).
+    req_precedence, offsets_prec = ocreq_multi_package_request(
+        two_misordered,
+        edges=[(0, 1, b"bad_edge", 99)],
+        commitment_override=b"\x00" * 32,
+    )
+    yield "phase3-before-phase4-and-phase8", req_precedence, offsets_prec[1], None
+
+    # Canonical spelling rejections (Phase 3 on Phase-2-valid shapes).
+    payload_at = 16 + 4 + len(_owner(1, 2)) + 4 + len(b"program") + 4
+    canonical_bad = [
+        ("bad-github-owner-upper", b"\x00" + field(b"Example") + field(b"pkg"), 1 + 4),
+        ("bad-github-repo-dotgit", b"\x00" + field(b"example") + field(b"pkg.git"), 1 + 4 + len(b"example") + 4),
+        ("bad-gitlab-no-slash", b"\x01" + field(b"pkg"), 1 + 4),
+        ("bad-gitlab-dotgit", b"\x01" + field(b"org/pkg.git"), 1 + 4),
+        ("bad-git-https-user", b"\x02\x00\x01" + field(b"git") + host + b"\x00" + repo, 2),
+        ("bad-git-host-github", b"\x02\x00\x00" + field(b"github.com") + b"\x00" + repo, 3 + 4),
+        ("bad-git-scp-port", b"\x02\x02\x01" + field(b"git") + host + b"\x01" + struct.pack("<H", 22) + repo, 3 + 4 + len(b"git") + len(host)),
+        ("bad-git-port-zero", b"\x02\x01\x01" + field(b"git") + host + b"\x01" + struct.pack("<H", 0) + repo, 3 + 4 + len(b"git") + len(host) + 1),
+        ("bad-workspace-dotdot", b"\x03" + digest + field(b"a/../b"), 33 + 4),
+        ("bad-external-relative", b"\x04" + digest + field(b"relative/path"), 33 + 4),
+    ]
+    for label, payload, rel_bad in canonical_bad:
+        req, _ = ocreq_multi_package_request([{"name": b"program", "lineage_payload": payload}])
+        yield label, req, payload_at + rel_bad, None
+
+    # Non-canonical package name (uppercase) rejected at name start.
+    req_bad_name, offsets_bn = ocreq_multi_package_request([{"name": b"Program", "lineage_payload": gh_payload}])
+    yield "bad-package-name", req_bad_name, offsets_bn[0] + len(_owner(1, 2)) + 4, None
