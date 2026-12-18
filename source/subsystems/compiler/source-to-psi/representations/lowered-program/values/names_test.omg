@@ -1,5 +1,6 @@
 // Unit & parity tests for `lowered-program/names.omg`.
 
+use lowered_program_entrypoints.omg as ep;
 use values/names.omg as nm;
 
 public data NamesTestBufs {
@@ -28,17 +29,13 @@ machine require_true(
     ok: bool
 )
     crashes? Trap
+    ensures ok
 {
-    transition ok {
-        true -> pass(),
-        _ -> fail()
-    }
-    machine pass() {
-    }
-    machine fail()
-        crashes? Trap
-    {
-        crash Trap;
+    match ok {
+        true -> {},
+        _ -> {
+            crash Trap;
+        }
     }
 }
 
@@ -118,4 +115,191 @@ public machine test_slab_lookups_formal_projection_and_authored_rendering(
     // "count > ?" -> 'c'(99), 't'(116), ' '(32), '>'(62), ' '(32), '?'(63)
     require_true(bufs.rendered.bytes[0u64] == 99u8 && bufs.rendered.bytes[4u64] == 116u8);
     require_true(bufs.rendered.bytes[5u64] == 32u8 && bufs.rendered.bytes[6u64] == 62u8 && bufs.rendered.bytes[7u64] == 32u8 && bufs.rendered.bytes[8u64] == 63u8);
+}
+
+public machine test_names_slice_apis_exceed_legacy_caps_and_fail_closed(
+    bufs: @mutable NamesTestBufs
+)
+    satisfies NamesTests::run
+    crashes? Trap
+{
+    |nm|::names_init(@mutable bufs.names);
+
+    // Exceed all 4 legacy caps: 1024-byte text slab (> 512), 48 formals/bindings/callees/loans/exits (> 32),
+    // 24 clause pieces (> 16), and 256-byte rendered clause (> 128).
+    mutable text_slab: [u8; 1024];
+    mutable formals: [|nm|::NameSpan; 48];
+    mutable formal_sources: [u32; 48];
+    mutable bindings: [|nm|::BindingEntry; 48];
+    mutable callees: [|nm|::SpanNameEntry; 48];
+    mutable loans: [|nm|::LoanEntry; 48];
+    mutable exits: [|nm|::ExitEntry; 48];
+    mutable pieces: [|nm|::ClausePiece; 24];
+    mutable rendered: [u8; 256];
+
+    // Push 48 formals of 12 bytes each = 576 bytes (> 512 legacy text cap and > 32 legacy entry cap).
+    let after_formals_text: u64 = fill_formals(@mutable text_slab[..], 0u64, @mutable formals[..], @mutable formal_sources[..], 0u64);
+    require_true(after_formals_text == 576u64);
+
+    // Check projected formal 0 -> authored 47, and projected formal 47 -> authored 0.
+    let f0: |nm|::LookupNameResult = |ep|::lp_names_formal_name_slice(@formals[..], 48u64, @formal_sources[..], 48u64, 0u64);
+    let f47: |nm|::LookupNameResult = |ep|::lp_names_formal_name_slice(@formals[..], 48u64, @formal_sources[..], 48u64, 47u64);
+    require_true(f0.found && f0.span.start == 564u32 && f0.span.len == 12u32);
+    require_true(f47.found && f47.span.start == 0u32 && f47.span.len == 12u32);
+
+    // Negative twin: 49th formal fails closed without mutating text_len.
+    let f_overflow: |nm|::PushTextEntryOutcome = |ep|::lp_names_push_formal_slice(
+        @mutable text_slab[..],
+        after_formals_text,
+        @mutable formals[..],
+        48u64,
+        "extra_formal"
+    );
+    require_true(!f_overflow.ok && f_overflow.next_text_len == after_formals_text && f_overflow.next_count == 48u64);
+
+    // Push 48 bindings, callees, loans, and exits (> 32 legacy entry cap) and verify lookups.
+    let after_tables_text: u64 = fill_tables(
+        @mutable text_slab[..],
+        after_formals_text,
+        @mutable bindings[..],
+        @mutable callees[..],
+        @mutable loans[..],
+        @mutable exits[..],
+        0u64
+    );
+    require_true(after_tables_text == 576u64 + 48u64 * 6u64);
+    let site_47: |nm|::SourceSpanKey = |nm|::SourceSpanKey { source_id: 2u32, start: 470u32, end: 475u32 };
+    let b47: |nm|::BinderRef = |ep|::lp_names_lookup_binder_slice(@bindings[..], 48u64, site_47);
+    let c47: |nm|::LookupNameResult = |ep|::lp_names_lookup_span_name_slice(@callees[..], 48u64, site_47);
+    let l47: |nm|::LookupNameResult = |ep|::lp_names_lookup_lender_slice(@loans[..], 48u64, site_47, 47u32);
+    let e47: |nm|::LookupU32Result = |ep|::lp_names_exit_statement_slice(@exits[..], 48u64, 99u32, |nm|::EXIT_ORIGIN_AUTHORED, site_47);
+    require_true(b47.kind == |nm|::BINDER_LOCAL && b47.name.len == 12u32);
+    require_true(c47.found && c47.span.len == 3u32);
+    require_true(l47.found && l47.span.len == 3u32);
+    require_true(e47.found && e47.value == 147u32);
+
+    // Build a 24-piece clause (> 16 legacy cap) alternating 12 formals (12 bytes each = 144) and 12 text separators (" + " = 36) -> 180 bytes (> 128 legacy render cap).
+    let clause_text_end: u64 = fill_clause(@mutable text_slab[..], after_tables_text, @mutable pieces[..], 0u64);
+    require_true(clause_text_end == 576u64 + 48u64 * 6u64 + 36u64);
+
+    // Coalescing adjacent text still succeeds at piece_count == 24 without allocating a 25th piece.
+    let piece_overflow: |nm|::PushTextEntryOutcome = |ep|::lp_clause_push_text_slice(@mutable text_slab[..], clause_text_end, @mutable pieces[..], 24u64, "!");
+    require_true(piece_overflow.ok && piece_overflow.next_count == 24u64);
+    // Negative twin: pushing a 25th formal fails closed!
+    let formal_piece_overflow: |nm|::PushCountOutcome = |ep|::lp_clause_push_formal_slice(@mutable pieces[..], 24u64, 0u32);
+    require_true(!formal_piece_overflow.ok && formal_piece_overflow.next_count == 24u64);
+
+    // Render all 24 pieces (181 bytes > 128 legacy render cap) into 256-byte caller slice.
+    let render_ok: |nm|::RenderClauseOutcome = |ep|::lp_names_render_authored_slice(
+        @text_slab[..],
+        piece_overflow.next_text_len,
+        @formals[..],
+        48u64,
+        @pieces[..],
+        24u64,
+        @mutable rendered[..]
+    );
+    require_true(render_ok.ok && render_ok.len == 181u64);
+    require_true(rendered[0u64] == 112u8 && rendered[180u64] == 33u8);
+
+    // Negative twin: rendering 181 bytes into a 128-byte buffer reports ok = false and caps len at 128.
+    let render_short: |nm|::RenderClauseOutcome = |ep|::lp_names_render_authored_slice(
+        @text_slab[..],
+        piece_overflow.next_text_len,
+        @formals[..],
+        48u64,
+        @pieces[..],
+        24u64,
+        @mutable rendered[0u64..128u64]
+    );
+    require_true(!render_short.ok && render_short.len == 128u64);
+
+    machine fill_formals(
+        text: @mutable [u8],
+        text_len: u64,
+        formals: @mutable [|nm|::NameSpan],
+        sources: @mutable [u32],
+        idx: u64
+    ) -> u64
+        crashes? Trap
+        requires formals.length == 48u64 && sources.length == 48u64 && idx <= 48u64
+        terminates by 48u64 - idx
+    {
+        transition idx < 48u64 {
+            false -> text_len,
+            true -> {
+                let res: |nm|::PushTextEntryOutcome = |nm|::names_push_formal_slice(text, text_len, formals, idx, "param_formal");
+                require_true(res.ok && res.next_count == idx + 1u64);
+                let sres: |nm|::PushCountOutcome = |nm|::names_push_formal_source_slice(sources, idx, (47u64 - idx) as u32);
+                require_true(sres.ok && sres.next_count == idx + 1u64);
+                fill_formals(text, res.next_text_len, formals, sources, idx + 1u64)
+            }
+        }
+    }
+
+    machine fill_tables(
+        text: @mutable [u8],
+        text_len: u64,
+        bindings: @mutable [|nm|::BindingEntry],
+        callees: @mutable [|nm|::SpanNameEntry],
+        loans: @mutable [|nm|::LoanEntry],
+        exits: @mutable [|nm|::ExitEntry],
+        idx: u64
+    ) -> u64
+        crashes? Trap
+        requires bindings.length == 48u64 && callees.length == 48u64 && loans.length == 48u64 && exits.length == 48u64 && idx <= 48u64
+        terminates by 48u64 - idx
+    {
+        transition idx < 48u64 {
+            false -> text_len,
+            true -> {
+                let idx_u32: u32 = idx as u32;
+                let site: |nm|::SourceSpanKey = |nm|::SourceSpanKey {
+                    source_id: 2u32,
+                    start: idx_u32 * 10u32,
+                    end: idx_u32 * 10u32 + 5u32
+                };
+                let bres: |nm|::PushCountOutcome = |nm|::names_push_binding_slice(
+                    bindings,
+                    idx,
+                    site,
+                    |nm|::BinderRef {
+                        kind: |nm|::BINDER_LOCAL,
+                        name: |nm|::NameSpan { start: 0u32, len: 12u32 }
+                    }
+                );
+                require_true(bres.ok && bres.next_count == idx + 1u64);
+                let cres: |nm|::PushTextEntryOutcome = |nm|::names_push_span_name_slice(text, text_len, callees, idx, site, "cal");
+                require_true(cres.ok && cres.next_count == idx + 1u64);
+                let lres: |nm|::PushTextEntryOutcome = |nm|::names_push_loan_slice(text, cres.next_text_len, loans, idx, site, idx_u32, "buf");
+                require_true(lres.ok && lres.next_count == idx + 1u64);
+                let eres: |nm|::PushCountOutcome = |nm|::names_push_exit_slice(exits, idx, site, 100u32 + idx_u32);
+                require_true(eres.ok && eres.next_count == idx + 1u64);
+                fill_tables(text, lres.next_text_len, bindings, callees, loans, exits, idx + 1u64)
+            }
+        }
+    }
+
+    machine fill_clause(
+        text: @mutable [u8],
+        text_len: u64,
+        pieces: @mutable [|nm|::ClausePiece],
+        pair_idx: u64
+    ) -> u64
+        crashes? Trap
+        requires pieces.length == 24u64 && pair_idx <= 12u64
+        terminates by 12u64 - pair_idx
+    {
+        transition pair_idx < 12u64 {
+            false -> text_len,
+            true -> {
+                let piece_count: u64 = pair_idx * 2u64;
+                let pf: |nm|::PushCountOutcome = |nm|::clause_push_formal_slice(pieces, piece_count, pair_idx as u32);
+                require_true(pf.ok && pf.next_count == piece_count + 1u64);
+                let pt: |nm|::PushTextEntryOutcome = |nm|::clause_push_text_slice(text, text_len, pieces, pf.next_count, " + ");
+                require_true(pt.ok && pt.next_count == piece_count + 2u64);
+                fill_clause(text, pt.next_text_len, pieces, pair_idx + 1u64)
+            }
+        }
+    }
 }

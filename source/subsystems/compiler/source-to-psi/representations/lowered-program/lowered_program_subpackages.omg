@@ -252,6 +252,168 @@ public machine lp_names_intern_text(
     |lp_names|::names_intern_text(names, value)
 }
 
+public machine lp_names_intern_text_slice(
+    text: @mutable [u8],
+    text_len: u64,
+    value: @[u8]
+) -> |lp_names|::InternTextOutcome
+    ensures result.next_text_len <= text.length || !result.ok
+{
+    |lp_names|::names_intern_text_slice(text, text_len, value)
+}
+
+public machine lp_names_push_formal_slice(
+    text: @mutable [u8],
+    text_len: u64,
+    formals: @mutable [|lp_names|::NameSpan],
+    formal_count: u64,
+    name: @[u8]
+) -> |lp_names|::PushTextEntryOutcome
+    ensures result.next_count <= formals.length || !result.ok
+{
+    |lp_names|::names_push_formal_slice(text, text_len, formals, formal_count, name)
+}
+
+public machine lp_names_push_formal_source_slice(
+    formal_sources: @mutable [u32],
+    formal_source_count: u64,
+    authored_pos: u32
+) -> |lp_names|::PushCountOutcome
+    ensures result.next_count <= formal_sources.length || !result.ok
+{
+    |lp_names|::names_push_formal_source_slice(formal_sources, formal_source_count, authored_pos)
+}
+
+public machine lp_names_formal_name_slice(
+    formals: @[|lp_names|::NameSpan],
+    formal_count: u64,
+    formal_sources: @[u32],
+    formal_source_count: u64,
+    checked_position: u64
+) -> |lp_names|::LookupNameResult {
+    |lp_names|::names_formal_name_slice(formals, formal_count, formal_sources, formal_source_count, checked_position)
+}
+
+public machine lp_names_push_binding_slice(
+    bindings: @mutable [|lp_names|::BindingEntry],
+    binding_count: u64,
+    site: |lp_names|::SourceSpanKey,
+    binder: |lp_names|::BinderRef
+) -> |lp_names|::PushCountOutcome
+    ensures result.next_count <= bindings.length || !result.ok
+{
+    |lp_names|::names_push_binding_slice(bindings, binding_count, site, binder)
+}
+
+public machine lp_names_lookup_binder_slice(
+    bindings: @[|lp_names|::BindingEntry],
+    binding_count: u64,
+    site: |lp_names|::SourceSpanKey
+) -> |lp_names|::BinderRef {
+    |lp_names|::names_lookup_binder_slice(bindings, binding_count, site)
+}
+
+public machine lp_names_push_span_name_slice(
+    text: @mutable [u8],
+    text_len: u64,
+    entries: @mutable [|lp_names|::SpanNameEntry],
+    count: u64,
+    site: |lp_names|::SourceSpanKey,
+    name: @[u8]
+) -> |lp_names|::PushTextEntryOutcome
+    ensures result.next_count <= entries.length || !result.ok
+{
+    |lp_names|::names_push_span_name_slice(text, text_len, entries, count, site, name)
+}
+
+public machine lp_names_lookup_span_name_slice(
+    entries: @[|lp_names|::SpanNameEntry],
+    count: u64,
+    site: |lp_names|::SourceSpanKey
+) -> |lp_names|::LookupNameResult {
+    |lp_names|::names_lookup_span_name_slice(entries, count, site)
+}
+
+public machine lp_names_push_loan_slice(
+    text: @mutable [u8],
+    text_len: u64,
+    loans: @mutable [|lp_names|::LoanEntry],
+    loan_count: u64,
+    site: |lp_names|::SourceSpanKey,
+    position: u32,
+    lender: @[u8]
+) -> |lp_names|::PushTextEntryOutcome
+    ensures result.next_count <= loans.length || !result.ok
+{
+    |lp_names|::names_push_loan_slice(text, text_len, loans, loan_count, site, position, lender)
+}
+
+public machine lp_names_lookup_lender_slice(
+    loans: @[|lp_names|::LoanEntry],
+    loan_count: u64,
+    site: |lp_names|::SourceSpanKey,
+    position: u32
+) -> |lp_names|::LookupNameResult {
+    |lp_names|::names_lookup_lender_slice(loans, loan_count, site, position)
+}
+
+public machine lp_names_push_exit_slice(
+    exits: @mutable [|lp_names|::ExitEntry],
+    exit_count: u64,
+    site: |lp_names|::SourceSpanKey,
+    statement_index: u32
+) -> |lp_names|::PushCountOutcome
+    ensures result.next_count <= exits.length || !result.ok
+{
+    |lp_names|::names_push_exit_slice(exits, exit_count, site, statement_index)
+}
+
+public machine lp_names_exit_statement_slice(
+    exits: @[|lp_names|::ExitEntry],
+    exit_count: u64,
+    fall_off: u32,
+    origin_kind: u8,
+    site: |lp_names|::SourceSpanKey
+) -> |lp_names|::LookupU32Result {
+    |lp_names|::names_exit_statement_slice(exits, exit_count, fall_off, origin_kind, site)
+}
+
+public machine lp_clause_push_text_slice(
+    text: @mutable [u8],
+    text_len: u64,
+    pieces: @mutable [|lp_names|::ClausePiece],
+    piece_count: u64,
+    value: @[u8]
+) -> |lp_names|::PushTextEntryOutcome
+    ensures result.next_count <= pieces.length || !result.ok
+{
+    |lp_names|::clause_push_text_slice(text, text_len, pieces, piece_count, value)
+}
+
+public machine lp_clause_push_formal_slice(
+    pieces: @mutable [|lp_names|::ClausePiece],
+    piece_count: u64,
+    formal_index: u32
+) -> |lp_names|::PushCountOutcome
+    ensures result.next_count <= pieces.length || !result.ok
+{
+    |lp_names|::clause_push_formal_slice(pieces, piece_count, formal_index)
+}
+
+public machine lp_names_render_authored_slice(
+    text: @[u8],
+    text_len: u64,
+    formals: @[|lp_names|::NameSpan],
+    formal_count: u64,
+    pieces: @[|lp_names|::ClausePiece],
+    piece_count: u64,
+    out_bytes: @mutable [u8]
+) -> |lp_names|::RenderClauseOutcome
+    ensures result.len <= out_bytes.length
+{
+    |lp_names|::names_render_authored_slice(text, text_len, formals, formal_count, pieces, piece_count, out_bytes)
+}
+
 public machine lp_value_origin_is_storage_observation(
     origin: |lp_val|::ValueOrigin
 ) -> bool {
